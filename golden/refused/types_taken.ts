@@ -12,7 +12,7 @@ type Sized<T> = T extends { size: number } ? T["size"] : never;
 // ---
 { function f<T>(x: If<T>) { const s: string | number = x; } }
 { function f<T>(x: If<T>) { const s: defined = x; } }
-{ function f<T>(x: If<T>) { const s: string = x; } } // wording: shown without its alias
+{ function f<T>(x: If<T>) { const s: string = x; } }
 { function f<T>(x: Text<T>) { const s: string = x; } }
 { function f<T>(x: Text<T>) { const s: number = x; } } // wording: shown without its alias
 { function f<T>(x: Text<T>) { const s: T = x; } }
@@ -22,7 +22,7 @@ type Sized<T> = T extends { size: number } ? T["size"] : never;
 { function f<T, K extends keyof T>(x: Named<T, K>) { const s: string = x; } }
 { function f<T, K extends keyof T>(x: Named<T, K>) { const s: T[K] = x; } }
 { function f<T>(x: Twice<T>) { const s: "a" | "b" | 1 | 2 = x; } }
-{ function f<T>(x: Twice<T>) { const s: string = x; } } // wording: shown without its alias
+{ function f<T>(x: Twice<T>) { const s: string = x; } }
 { function f<T>(x: Wrapped<T>) { const s: string = x.text; } }
 { function f<T>(x: Wrapped<T>) { const s: Has<string> = x; } }
 { function f<T>(x: Lists<T>) { const s: unknown[] = x.all; } }

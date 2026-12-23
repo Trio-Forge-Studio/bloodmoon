@@ -242,7 +242,7 @@ pub fn Checker.ref_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     match a.nodes[at].data {
         .Ident(_) => if c.b.of[at] == NO_SYM { ANY } else { c.symbol_type(a, c.b.of[at]) }
         .Member { object, name, .. } => {
-            let base = c.ref_type(a, object)
+            let base = c.ref_whole(a, object)
             let solid = c.non_null(base)
             if c.prop(a, solid, name) is .Some(p) { c.read_type(p) } else { ANY }
         }
@@ -255,6 +255,10 @@ pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
     let at = referred(a, id)
     let .Some(key) = c.ref_key(a, at) else { return }
     let now = c.ref_type(a, at)
+    if c.has_bound(a, at, now) {
+        let whole = c.bound_of_ref(a, at, now)
+        c.bound_left(key, whole, c.apply(a, whole, how))
+    }
     let then = c.apply(a, now, how)
     if then != now {
         c.flow.facts.insert(key.clone(), then)
@@ -262,7 +266,9 @@ pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
     }
     if a.nodes[at].data is .Member { object, name, opt } {
         // `x.kind === "a"` narrows the union `x` too.
-        let owner = c.ref_type(a, object)
+        let plain = c.ref_type(a, object)
+        let bounded = c.has_bound(a, object, plain)
+        let owner = if bounded { c.bound_of_ref(a, object, plain) } else { plain }
         if c.t.is_union(owner) {
             let kept: Vec<u32> = []
             for part in c.t.parts(owner) {
@@ -277,7 +283,7 @@ pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
             }
             let narrowed = c.t.union(kept)
             if narrowed != owner && c.ref_key(a, object) is .Some(owner_key) {
-                c.flow.facts.insert(owner_key.clone(), narrowed)
+                c.flow.facts.insert(if bounded { bound_key(owner_key) } else { owner_key.clone() }, narrowed)
             }
         }
     }
@@ -954,6 +960,7 @@ pub fn Checker.expr(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>)
     let outer = c.site
     if !c.is_lib(id) { c.site = id }
     let ty = c.expr_type(a, id, wanted)
+    ty = c.read_as(a, id, ty, wanted)
     if c.meets_later(ty) { ty = ANY }
     c.site = outer
     c.node_ty[id] = ty
