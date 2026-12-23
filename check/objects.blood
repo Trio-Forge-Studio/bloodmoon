@@ -1,0 +1,129 @@
+namespace check
+
+/// The properties written since the last spread of an object literal.
+priv struct Run {
+    shape: Shape = Shape {}
+    /// What each holds, and whether its name is a number.
+    held: Vec<(u32, bool)> = []
+    /// Some name is only known to be a string, or a number.
+    by_str: bool = false
+    by_num: bool = false
+}
+
+/// Whether TypeScript takes a property's name for a number: `"1.50"` is not one.
+pub fn is_numeric(name: str) -> bool {
+    if name == "" { return false }
+    let first = name.byte(0)
+    if !syntax.is_digit(first) && first != '-' && name != "Infinity" && name != "NaN" { return false }
+    syntax.plain_number(name) == name && syntax.number_value(if first == '-' { name[1..].clone() } else { name.clone() }) is .Some(_)
+}
+
+pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
+    let target: Option<u32> = .None
+    if wanted is .Some(w) && w != ANY {
+        let picked = c.pick_target(a, props, w)
+        if picked != NEVER { target = .Some(picked) }
+    }
+    if target is .Some(w) { c.f.literal_want.insert(id, w) } else { let _ = c.f.literal_want.remove(id) }
+    let _ = c.f.literal_ty.remove(id)
+    // Every shape the literal can take, once a union was spread into it.
+    let forms: Vec<Shape> = [Shape {}]
+    let whole: Vec<u32> = []
+    let any = false
+    let run = Run {}
+    // Where each name was last written.
+    let named: Map<str, u32> = Map.new()
+    for p in props {
+        let value: u32 = 0
+        let name: Option<str> = .None
+        let by = STR
+        match a.nodes[p].data {
+            .Prop { key, value: held } => {
+                name = c.key_name(a, key)
+                if name is .None { by = c.node_ty[a.children(key)[0]] }
+                value = held
+            }
+            .Short(held) => {
+                name = .Some(a.text(held))
+                value = held
+            }
+            .MethodDef { key, func } => {
+                name = c.key_name(a, key)
+                if name is .None { by = c.node_ty[a.children(key)[0]] }
+                value = func
+            }
+            .ShortInit { .. } => {
+                c.report(p, 1312, "Did you mean to use a ':'? An '=' can only follow a property name when the containing object literal is part of a destructuring pattern.")
+                continue
+            }
+            .Spread(expr) => {
+                let ty = c.expr(a, expr, target)
+                c.node_ty[p] = ty
+                if target is .Some(w) { c.node_want.insert(p, w) }
+                c.join_run(mut forms, run)
+                run = Run {}
+                if ty == ANY {
+                    any = true
+                    continue
+                }
+                c.spread_into(a, expr, ty, named, mut forms, mut whole)
+                continue
+            }
+            _ => { continue }
+        }
+        let want: Option<u32> = .None
+        if name is .Some(n) { want = c.wanted_prop(a, target, n) } else if target is .Some(t) { want = c.wanted_index(a, t, by) }
+        if want is .Some(w) { c.node_want.insert(p, w) }
+        let ty = c.expr(a, value, want)
+        let is_method = a.nodes[p].data is .MethodDef { .. }
+        if !is_method && (want is .None || (want is .Some(w) && !c.has_literal(w))) { ty = c.t.widen(ty) }
+        let .Some(n) = name else {
+            let numeric = !c.t.is_stringy(by) && by != ANY
+            if numeric { run.by_num = true } else { run.by_str = true }
+            run.held.push((ty, numeric))
+            continue
+        }
+        if named.contains(n) { c.report(p, 1117, "An object literal cannot have multiple properties with the same name.") }
+        named.insert(n.clone(), p)
+        run.held.push((ty, is_numeric(n)))
+        put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p })
+    }
+    c.join_run(mut forms, run)
+    let ty = if any { ANY } else { c.joined_forms(forms, whole) }
+    c.f.literal_ty.insert(id, ty)
+    ty
+}
+
+/// What `target` wants of a property whose name is only known to be a string or a number.
+priv fn Checker.wanted_index(mut c: Checker, a: syntax.Ast, target: u32, by: u32) -> Option<u32> {
+    let types: Vec<u32> = []
+    for part in c.t.parts(target) {
+        let found: Option<u32> = .None
+        if !c.t.is_stringy(by) { found = c.element_type(a, part) }
+        if found is .None { found = c.string_index(a, part) }
+        if found is .Some(ty) { types.push(ty) }
+    }
+    if types.len() == 0 { .None } else { .Some(c.t.union(types)) }
+}
+
+/// Puts what was written since the last spread over each form.
+priv fn Checker.join_run(mut c: Checker, mut forms: Vec<Shape>, run: Run) {
+    if run.held.len() == 0 { return }
+    let next = run.shape.clone()
+    if run.by_str { next.str_index = .Some(c.t.union([h.0 for h in run.held])) }
+    if run.by_num { next.num_index = .Some(c.t.union([h.0 for h in run.held if h.1])) }
+    for f in mut forms { c.join_shape(mut f, next) }
+}
+
+priv fn Checker.join_shape(mut c: Checker, mut shape: Shape, over: Shape) {
+    let empty = shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None
+    // Only an index both sides have is still sure.
+    shape.num_index = if empty { over.num_index } else { c.both_ways(shape.num_index, over.num_index) }
+    shape.str_index = if empty { over.str_index } else { c.both_ways(shape.str_index, over.str_index) }
+    for p in over.props { put_prop(mut shape, p) }
+}
+
+test "a numeric name prints as its number does" {
+    assert is_numeric("0") && is_numeric("1.5") && is_numeric("-2")
+    assert !is_numeric("01") && !is_numeric("1.50") && !is_numeric("a") && !is_numeric("") && !is_numeric("-")
+}

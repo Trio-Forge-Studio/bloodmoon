@@ -1043,7 +1043,11 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
     if c.element_type(a, to) is .Some(wanted) {
         if c.element_type(a, from) is .Some(given) {
             if !c.assignable(a, given, wanted) { return false }
-        } else if !literal || c.all_props(a, from).len() > 0 {
+        } else if literal {
+            for p in c.all_props(a, from) {
+                if is_numeric(p.name) && !c.assignable(a, c.read_type(p), wanted) { return false }
+            }
+        } else {
             return false
         }
     }
@@ -1145,10 +1149,12 @@ pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u3
     }
     let .Object(props) = a.nodes[at].data else { return }
     let targets: Vec<u32> = []
+    // Whether some target takes any number.
+    let listed = false
     for part in c.t.parts(wanted) {
         if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
         if c.string_index(a, part) is .Some(_) { return }
-        if c.element_type(a, part) is .Some(_) { return }
+        if c.element_type(a, part) is .Some(_) { listed = true }
         targets.push(part)
     }
     for p in props {
@@ -1158,7 +1164,7 @@ pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u3
             _ => { continue }
         }
         let .Some(name) = c.key_name(a, key) else { continue }
-        let known = false
+        let known = listed && is_numeric(name)
         for part in targets {
             if c.prop(a, part, name) is .Some(_) { known = true }
         }
@@ -1714,83 +1720,6 @@ pub fn Checker.pick_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wante
         if fits { kept.push(part) }
     }
     c.t.union(kept)
-}
-
-pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
-    // One shape for each way the unions spread into it can turn out.
-    let forms: Vec<Shape> = [Shape {}]
-    let whole: Vec<u32> = []
-    let named: Map<str, u32> = Map.new()
-    let any = false
-    let target: Option<u32> = .None
-    if wanted is .Some(w) && w != ANY {
-        let picked = c.pick_target(a, props, w)
-        if picked != NEVER { target = .Some(picked) }
-    }
-    if target is .Some(w) { c.f.literal_want.insert(id, w) } else { let _ = c.f.literal_want.remove(id) }
-    let _ = c.f.literal_ty.remove(id)
-    for p in props {
-        let prop: Prop = Prop { name: "", ty: ANY, opt: false, decl: p }
-        match a.nodes[p].data {
-            .Prop { key, value } => {
-                let name = c.key_name(a, key)
-                let want: Option<u32> = if name is .Some(n) { c.wanted_prop(a, target, n) } else { .None }
-                if want is .Some(w) { c.node_want.insert(p, w) }
-                let ty = c.expr(a, value, want)
-                if want is .None || (want is .Some(w) && !c.has_literal(w)) { ty = c.t.widen(ty) }
-                if name is .Some(n) {
-                    prop = Prop { name: n, ty, opt: false, decl: p }
-                } else {
-                    let by = c.node_ty[a.children(key)[0]]
-                    let stringy = c.t.is_stringy(by)
-                    for shape in mut forms {
-                        if stringy {
-                            shape.str_index = .Some(if shape.str_index is .Some(old) { c.t.union([old, ty]) } else { ty })
-                        } else {
-                            shape.num_index = .Some(if shape.num_index is .Some(old) { c.t.union([old, ty]) } else { ty })
-                        }
-                    }
-                    continue
-                }
-            }
-            .ShortInit { .. } => {
-                c.report(p, 1312, "Did you mean to use a ':'? An '=' can only follow a property name when the containing object literal is part of a destructuring pattern.")
-                continue
-            }
-            .Short(name) => {
-                let .Ident(text) = a.nodes[name].data else { continue }
-                let want = c.wanted_prop(a, target, text)
-                if want is .Some(w) { c.node_want.insert(p, w) }
-                let ty = c.expr(a, name, want)
-                if want is .None || (want is .Some(w) && !c.has_literal(w)) { ty = c.t.widen(ty) }
-                prop = Prop { name: text.clone(), ty, opt: false, decl: p }
-            }
-            .MethodDef { key, func } => {
-                let .Some(name) = c.key_name(a, key) else {
-                    c.report(key, 0, "Bloodmoon needs a constant name for a method")
-                    continue
-                }
-                let want = c.wanted_prop(a, target, name)
-                if want is .Some(w) { c.node_want.insert(p, w) }
-                let ty = c.expr(a, func, want)
-                prop = Prop { name, ty, opt: false, decl: p }
-            }
-            .Spread(expr) => {
-                let ty = c.expr(a, expr, target)
-                c.node_ty[p] = ty
-                if target is .Some(w) { c.node_want.insert(p, w) }
-                if ty == ANY { any = true } else { c.spread_into(a, expr, ty, named, mut forms, mut whole) }
-                continue
-            }
-            _ => { continue }
-        }
-        if named.contains(prop.name) { c.report(p, 1117, "An object literal cannot have multiple properties with the same name.") }
-        named.insert(prop.name.clone(), p)
-        for shape in mut forms { put_prop(mut shape, prop) }
-    }
-    let ty = if any { ANY } else { c.joined_forms(forms, whole) }
-    c.f.literal_ty.insert(id, ty)
-    ty
 }
 
 /// Adds a property, or replaces the one of that name.
