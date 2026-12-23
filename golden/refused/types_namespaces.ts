@@ -24,7 +24,7 @@ namespace A24 { export const x = 1; export const x = 2; } print(A24.x); // diffe
 namespace A25.B25 { const x = 1; print(x); } print(A25.B25.x); // differs: the message or its place
 declare namespace A26 { const x: number; } A26.x = 2; // differs: the message or its place
 declare namespace A27 { const x: number; } print(A27.y); // differs: the message or its place
-namespace A28 { export interface I { a28: number } } const i28: A28.I = { b28: 1 }; print(i28); // differs: the message or its place
+namespace A28 { export interface I { a28: number } } const i28: A28.I = { b28: 1 }; print(i28);
 namespace A29 { return; }
 namespace A30 { export const x = 1; } print(A30.toString()); // differs: the message or its place
 namespace A31 { let y = 1; export const f31 = () => y; } print(A31.y, A31.f31()); // differs: the message or its place

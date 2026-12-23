@@ -22,7 +22,7 @@ declare const e: unknown;
 { const s: Promise.Status = "Other"; } // differs: the message or its place
 { const s: Promise.Status = pn.getStatus(); }
 { const x = new Promise.Error({ kind: "TimedOut" }); const k: Promise.Error.Kind | undefined = x.kind; }
-{ const x = new Promise.Error({ kind: "Other" }); } // differs: the message or its place
+{ const x = new Promise.Error({ kind: "Other" }); } // wording: the lines under the message
 { const x: Promise.Error = new Promise.Error(); print(x.error, x.getErrorChain().size()); }
 { if (Promise.Error.is(e)) print(e.createdTrace); }
 { if (Promise.Error.isKind(e, Promise.Error.Kind.TimedOut)) print(e.kind); }

@@ -136,7 +136,7 @@ pub fn check(a: syntax.Ast) -> Checker {
         if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) { let _ = c.base_bound(a, ty) }
     }
     for d in c.b.diags.clone() {
-        if !c.is_lib(d.node) { c.report(d.node, d.code, d.text.clone()) }
+        if !c.is_lib(d.node) { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
     for d in c.f.circles.clone() { c.report(d.node, d.code, d.text.clone()) }
     for d in c.later.clone() { c.report(d.node, d.code, d.text.clone()) }
@@ -146,12 +146,15 @@ pub fn check(a: syntax.Ast) -> Checker {
 
 pub fn Checker.array_of(mut c: Checker, elem: u32) -> u32 { c.t.reference(c.array_sym, "Array", [elem]) }
 
-pub fn Checker.report(mut c: Checker, node: u32, code: u32, move text: str) {
+pub fn Checker.report(mut c: Checker, node: u32, code: u32, move text: str) { c.report_over(node, .None, code, move text) }
+
+/// Reports something about `node` at the bytes of `span`.
+pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, code: u32, move text: str) {
     // A lazily typed initializer is checked twice.
     for d in c.diags {
-        if d.node == node && d.code == code && d.text == text { return }
+        if d.node == node && d.code == code && d.text == text && d.span == span { return }
     }
-    c.diags.push(Diag { node, code, text: move text })
+    c.diags.push(Diag { node, code, text: move text, span })
 }
 
 // ---- Flow ----
@@ -902,35 +905,12 @@ priv fn Checker.sig_takes(mut c: Checker, a: syntax.Ast, mine: u32, want: u32) -
 
 /// Reports `node`, of type `given`, where `wanted` was asked for.
 pub fn Checker.expect_assignable(mut c: Checker, a: syntax.Ast, node: u32, given: u32, wanted: u32, code: u32) {
-    if !c.assignable(a, given, wanted) {
-        // Point at the property that is wrong rather than the whole literal.
-        let at = a.skip_down(node)
-        if a.nodes[at].data is .Object(props) && !c.t.is_union(wanted) {
-            let found = false
-            for p in props {
-                if a.nodes[p].data is .Prop { key, value } && c.key_name(a, key) is .Some(name) && c.prop(a, wanted, name) is .Some(w) {
-                    let mine = c.node_ty[value]
-                    let want = c.read_type(w)
-                    if !c.assignable(a, mine, want) {
-                        c.expect_assignable(a, value, mine, want, 2322)
-                        found = true
-                    }
-                }
-            }
-            if found { return }
-        }
-        let shown = if c.t.is_unit(wanted) || c.has_literal(wanted) { c.t.show(given) } else { c.t.show(c.t.widen(given)) }
-        let what = if code == 2345 { "Argument of type" } else { "Type" }
-        let slot = if code == 2345 { "parameter of type" } else { "type" }
-        let up = a.parent(node)
-        if code == 1360 && a.nodes[up].data is .Satisfies { .. } {
-            c.report(up, code, "Type '$shown' does not satisfy the expected type '${c.t.show(wanted)}'.")
-            return
-        }
-        c.report(node, code, "$what '$shown' is not assignable to $slot '${c.t.show(wanted)}'.")
-        return
+    let up = a.parent(node)
+    if c.assignable(a, given, wanted) {
+        let _ = c.excess_props(a, node, wanted)
+    } else {
+        c.misfit(a, if code == 1360 && a.nodes[up].data is .Satisfies { .. } { up } else { node }, .Some(node), given, wanted, code)
     }
-    c.excess_props(a, node, wanted)
 }
 
 /// Whether `ty` contains a literal type, so that literals meant for it stay literal.

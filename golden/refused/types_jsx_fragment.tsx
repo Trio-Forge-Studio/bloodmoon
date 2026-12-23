@@ -21,10 +21,10 @@ declare const count: number;
 // ---
 print(<>{count}</>);
 print(<>{count}{1}</>);
-print(<></>); // differs: the message or its place
-print(<>{}</>); // differs: the message or its place
-print(<>text</>); // differs: the message or its place
-print(<><frame /></>); // differs: the message or its place
-print(<>{count}text</>); // differs: the message or its place
+print(<></>); // wording: the lines under the message
+print(<>{}</>); // wording: the lines under the message
+print(<>text</>); // wording: the lines under the message
+print(<><frame /></>); // wording: the lines under the message
+print(<>{count}text</>); // wording: the lines under the message
 print(<>{count}{missing}</>);
-print(<frame><></></frame>); // differs: the message or its place
+print(<frame><></></frame>); // wording: the lines under the message

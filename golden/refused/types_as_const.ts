@@ -41,19 +41,19 @@ let v3 = { a: "x" as const }; v3.a = "y"; // differs: the message or its place
 const c1 = { ...o }; c1.a = 1; print(c1);
 const c2 = { ...o }; c2.a = 2; // differs: the message or its place
 const { a: a1 } = o; const b1: 1 = a1; print(b1);
-const r1 = { d: "u" } satisfies { d: Dir }; // differs: the message or its place
+const r1 = { d: "u" } satisfies { d: Dir }; // wording: the lines under the message
 const r2 = { d: "l", e: 1 } satisfies { d: Dir }; // wording: the message
 const r3 = { d: "l" } satisfies { d: Dir; e: number }; // wording: the message
 const r4 = { d: "l" } satisfies { d: Dir }; const d4: "l" = r4.d; print(d4);
 const r5 = { d: "l" } satisfies { d: string }; const d5: "l" = r5.d; // differs: the message or its place
 const r6 = 1 satisfies string;
-const r7 = [1, "a"] satisfies number[]; // differs: the message or its place
+const r7 = [1, "a"] satisfies number[];
 const r8 = [1, 2] satisfies [number, number]; print(r8[2]);
 const r9 = ((x) => x.size()) satisfies (x: string) => number; print(r9("a"));
-const s1 = ((x) => x.size()) satisfies (x: string) => string; // differs: the message or its place
+const s1 = ((x) => x.size()) satisfies (x: string) => string;
 const s2 = "a" satisfies Dir; // wording: the message
-const s3 = { a: { b: 1 } } satisfies { a: { b: string } }; // differs: the message or its place
-const s4 = [{ d: "l" }, { d: "x" }] satisfies { d: Dir }[]; // differs: the message or its place
+const s3 = { a: { b: 1 } } satisfies { a: { b: string } };
+const s4 = [{ d: "l" }, { d: "x" }] satisfies { d: Dir }[]; // wording: the lines under the message
 const s5 = {} satisfies { [k: string]: number }; print(s5.z); // differs: the message or its place
 const s6 = { a: 1 } satisfies { [k: string]: number }; print(s6.a, s6.b); // differs: the message or its place
 const s7 = (n satisfies number) satisfies string;
@@ -66,7 +66,7 @@ const q4: `a${number}` = `a${s}`; // differs: the message or its place
 const q5: `a${number}` = `b${n}`; // differs: the message or its place
 const q6: "ab" = `a${"b"}`; print(q6);
 const q7: "ab" = `a${s}`; // differs: the message or its place
-const z1: { a: number } = { a: 1, b: 2 } as const; // wording: the message
-const z2: { a: number }[] = [{ a: 1, b: 2 }]; // wording: the message
-const z3: readonly { a: number }[] = [{ a: 1, b: 2 }] as const; // wording: the message
+const z1: { a: number } = { a: 1, b: 2 } as const;
+const z2: { a: number }[] = [{ a: 1, b: 2 }];
+const z3: readonly { a: number }[] = [{ a: 1, b: 2 }] as const;
 const z4 = { a: 1, b: 2 } satisfies { a: number } | { b: string }; // differs: the message or its place

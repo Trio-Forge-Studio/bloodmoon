@@ -20,7 +20,7 @@ declare const n: number;
 { const c2: () => Promise<"a"> = async () => "a"; }
 { const c3: () => void = async () => {}; }
 { const c4: () => Promise<void> = async () => { return 1; }; } // differs: the message or its place
-{ const c5: () => Promise<number> = () => 1; } // differs: the message or its place
+{ const c5: () => Promise<number> = () => 1; }
 { async function d1() { const x: string = await pn; } } // differs: the message or its place
 { async function d2() { const x: number = await n; } }
 { async function d3() { const x: number = await await pn; } }
@@ -52,7 +52,7 @@ declare const n: number;
 { async function g3(x: number) { if (x > 1) return "a"; return 1; } const g4: Promise<string | number> = g3(1); }
 { async function g3(x: number) { if (x > 1) return "a"; return 1; } const g5: Promise<string> = g3(1); } // differs: the message or its place
 { interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k2: W = { async m() { return 1; }, f: async x => `${x}` }; }
-{ interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k3: W = { async m() { return "a"; }, f: async x => "a" }; } // differs: the message or its place
+{ interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k3: W = { async m() { return "a"; }, f: async x => "a" }; } // wording: the lines under the message
 { function f() { await pn; } }
 { pn.then(x => x + 1).then(x => x.size()); } // differs: the message or its place
 { const a: Promise<number> = pn.then(x => `${x}`); } // differs: the message or its place

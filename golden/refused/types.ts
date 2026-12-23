@@ -21,14 +21,14 @@ declare function h<T extends { id: number }>(x: T): T;
 { const a: P = { x: 1, z: true }; }
 { const a: P = { x: 1, z: true, q: 1 }; }
 { f(); } // differs: the message or its place
-{ f(1, 2); } // wording: the message
+{ f(1, 2); }
 { f(1, "a", 3); } // differs: the message or its place
 { f("a"); }
 { f(1, undefined); }
 { g(1, 2, "3"); }
 { g(...xs); }
 { h({ id: 1, z: 2 }).z; }
-{ h({ z: 2 }); } // differs: the message or its place
+{ h({ z: 2 }); }
 { ms.size(); } // differs: the message or its place
 { if (ms) ms.size(); }
 { if (!ms) ms.size(); } // differs: the message or its place
@@ -53,7 +53,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { xs["a"]; } // differs: the message or its place
 { const a: string[] = xs; } // differs: the message or its place
 { const a = (q) => q; }
-{ const a: (q: number) => string = q => q; } // differs: the message or its place
+{ const a: (q: number) => string = q => q; }
 { const a: (q: number) => string = q => `${q}`; }
 { const a: () => void = () => 1; }
 { function z(): number {} }
@@ -73,11 +73,11 @@ declare function h<T extends { id: number }>(x: T): T;
 { "a" - 1; }
 { ln === "a"; } // wording: the message
 { const t: [number, string] = [1, "a"]; t[0] + 1; }
-{ const t: [number, string] = ["a", 1]; } // differs: the message or its place
+{ const t: [number, string] = ["a", 1]; }
 { const t: [number, string] = [1]; } // differs: the message or its place
 { const a: "x" | "y" = "z"; } // differs: the message or its place
 { const a: "x" | "y" = "x"; }
-{ const a: { [k: string]: number } = { a: "1" }; } // differs: the message or its place
+{ const a: { [k: string]: number } = { a: "1" }; }
 { const a: { [k: string]: number } = { a: 1 }; a.q + 1; }
 { let a: Nope; }
 { let a: P<number>; }

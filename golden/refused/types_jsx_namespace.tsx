@@ -68,62 +68,89 @@ declare function One(props: { children: string }): React.Element;
 declare function Two(props: { children: [React.Element, React.Element] }): React.Element;
 declare function List<T>(props: { items: Array<T>; children: (item: T) => React.Element }): React.Element;
 // ---
-print(<frame size="a" />); // differs: the message or its place
-print(<frame nope={1} />); // differs: the message or its place
+print(<frame size="a" />);
+print(<frame nope={1} />);
 print(<frame data-x={1} />);
 print(<frame>{1}</frame>);
-print(<frame>{{}}</frame>); // differs: the message or its place
+print(<frame>{{}}</frame>); // wording: the lines under the message
 print(<frame children="a">b</frame>);
 print(<frame children="a" />);
 print(<nope />);
-print(<textlabel bold={1} />); // differs: the message or its place
-print(<Button />); // wording: the message
+print(<textlabel bold={1} />);
+print(<Button />);
 print(<Button label="a" />);
 print(<Button label="a" key={1} />);
-print(<Button label="a" key={{}} />); // differs: the message or its place
-print(<Button label="a" ref={1} />); // differs: the message or its place
-print(<Button label="a">text</Button>); // wording: the message
-print(<Button label="a"> </Button>); // wording: the message
-print(<Button label="a" press={(x: string) => {}} />); // differs: the message or its place
+print(<Button label="a" key={{}} />);
+print(<Button label="a" ref={1} />);
+print(<Button label="a">text</Button>);
+print(<Button label="a"> </Button>);
+print(<Button label="a" press={(x: string) => {}} />); // wording: the lines under the message
 print(<Maybe on />);
 print(<Panel title="a">text</Panel>);
 print(<Panel title="a">{element}</Panel>);
 print(<Panel title="a">{element}{element}</Panel>);
-print(<Panel title="a">{element}{1}</Panel>); // differs: the message or its place
+print(<Panel title="a">{element}{1}</Panel>);
 print(<Counter from={1} />);
-print(<Counter from="a" />); // differs: the message or its place
-print(<Counter />); // wording: the message
+print(<Counter from="a" />);
+print(<Counter />);
 print(<Counter from={1} ref={it => print(it.nope)} />); // differs: the message or its place
-print(<Counter from={1} ref={1} />); // differs: the message or its place
+print(<Counter from={1} ref={1} />);
 print(<Counter from={1}>{element}</Counter>);
 print(<Counter from={1}>text</Counter>);
 print(<Either id={1} />);
-print(<Either id="a" />); // differs: the message or its place
-print(<Either />); // wording: the message
+print(<Either id="a" />);
+print(<Either />);
 print(<Mixed id={1} name="a" />);
-print(<Mixed id={1} />); // wording: the message
-print(<Bad />); // wording: the message
+print(<Mixed id={1} />);
+print(<Bad />);
 print(<Loose />);
 print(<Plain />); // wording: the message
 print(<Propless />);
-print(<Propless a={1} />); // differs: the message or its place
+print(<Propless a={1} />);
 print(<Tag size={1} />);
-print(<Tag size="a" />); // differs: the message or its place
-print(<Tag nope={1} />); // differs: the message or its place
+print(<Tag size="a" />);
+print(<Tag nope={1} />);
 print(<Wrong />);
-print(<Any whatever={1} />); // differs: the message or its place
+print(<Any whatever={1} />);
 print(<One>text</One>);
 print(<One>{text}</One>);
-print(<One>{1}</One>); // differs: the message or its place
+print(<One>{1}</One>);
 print(<One>a{text}</One>);
-print(<One />); // wording: the message
+print(<One />);
 print(<Two><frame /><frame /></Two>);
 print(<Two><frame /></Two>);
 print(<List items={[1, 2]}>{x => <frame size={x} />}</List>);
-print(<List items={["a"]}>{x => <frame size={x} />}</List>); // differs: the message or its place
-print(<List items={[1]} />); // wording: the message
-print(<><frame size="a" /></>); // differs: the message or its place
+print(<List items={["a"]}>{x => <frame size={x} />}</List>);
+print(<List items={[1]} />);
+print(<><frame size="a" /></>);
 print((<frame />).key);
 print((<frame />).nope); // differs: the message or its place
 count = <frame />; // differs: the message or its place
 const made: React.JSX.Element = <frame />;
+print(<nope></nope>);
+print(<nope size={1}>text</nope>);
+print(<Wrong></Wrong>);
+print(<Button label="a" key={[]} />);
+print(<Button {...{ label: 1 }} />); // wording: the lines under the message
+print(<Button {...{ press: () => {} }} />);
+print(<Button more={1} />);
+print(<Panel title="a">{1}</Panel>);
+print(<Panel title={1}>{element}{"a"}{2}</Panel>);
+print(<Panel title="a"><Bad /></Panel>);
+print(<Two>{1}{element}</Two>);
+print(<Two>{element}</Two>);
+print(<One><frame /></One>);
+print(<One>a{1}</One>);
+print(<One children="a">b</One>);
+print(<One⏎	children="a"⏎>b</One>);
+print(<Counter from={1}><frame size="a"></frame></Counter>);
+print(<Counter {...{ from: "a" }} />); // wording: the lines under the message
+print(<Mixed id="a" name={1} />);
+print(<frame event={{ click: 1 }} />);
+print(<frame event={{ click: at => at.nope }} />); // differs: the message or its place
+print(<frame event={{ press: 1 }} />);
+print(<frame>{...items}{...rows}</frame>);
+print(<frame>{...count}</frame>);
+print(<Render>{at => at}</Render>);
+print(<Render>{at => { return 1; }}</Render>); // wording: the lines under the message
+print(<Render>{element}</Render>); // wording: the lines under the message
