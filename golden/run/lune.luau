@@ -10,7 +10,11 @@ local jobsPath, linesPath, include = process.args[1], process.args[2], process.a
 local runtimeSource = fs.readFile(include .. "/RuntimeLib.luau")
 local promiseSource = fs.readFile(include .. "/Promise.luau")
 
-local ESCAPES = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
+local ESCAPES = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ["\b"] = "\\b", ["\f"] = "\\f", ['"'] = '\\"', ["\\"] = "\\\\" }
+for code = 0, 31 do
+	local char = string.char(code)
+	ESCAPES[char] = ESCAPES[char] or string.format("\\u%04x", code)
+end
 
 -- A value as `prelude.js` writes it.
 local function show(v: any, open: { any }?): string
@@ -24,7 +28,7 @@ local function show(v: any, open: { any }?): string
 		end
 		return string.format("%.10e", v)
 	elseif type(v) == "string" then
-		return '"' .. string.gsub(v, '[\n\r\t"\\]', ESCAPES) .. '"'
+		return '"' .. string.gsub(v, '[%z\1-\31"\\]', ESCAPES) .. '"'
 	elseif type(v) ~= "table" then
 		return if type(v) == "function" then "function" else tostring(v)
 	elseif getmetatable(v) and rawget(getmetatable(v), "__call") then
