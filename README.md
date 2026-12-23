@@ -66,6 +66,8 @@ rest elements in tuple types.
 Namespaces hold types and `const enum`s, or are declared; both may nest and merge, also with a
 function, and `import A = N.B` is typed.
 
+Also `async` functions, `await`, and `Promise`.
+
 ## What does not yet
 
 - `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
@@ -74,14 +76,15 @@ function, and `import A = N.B` is typed.
   `check/lib.blood` stands in for a small part of them.
 - In classes: decorators, a class inside a generic function, and the errors TypeScript has for
   visibility, `abstract`, `override`, `implements` and fields left without a value.
-- Namespaces with values, `import A = N.B`, `declare module`, `async` and generators.
+- Namespaces with values, `import A = N.B`, `declare module`, and generator functions.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
-- Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library
-  lacks, and TS2774, a function tested without being called.
+- `Promise.all` and awaiting a type parameter.
+- One case of `golden/refused` differs: `typeIs(x, "function")`, which the stand-in library
+  lacks.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the

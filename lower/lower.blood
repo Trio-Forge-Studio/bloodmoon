@@ -391,6 +391,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     if l.c.b.syms[sym].lib {
         if name == "undefined" { return .Nil }
         if sym == l.c.b.global_this { l.report(id, "`globalThis` is not supported!") }
+        if name == "Promise" { return l.ts("Promise") }
         if is_call_macro(name) {
             let up = a.parent(a.skip_up(id))
             let called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
@@ -421,7 +422,8 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     // What a file as a whole declares comes after its statements.
     if statement != block && a.nodes[at].start > a.nodes[statement].start { return }
     if at == statement {
-        if a.nodes[statement].data is .Func { .. } | .Class { .. } { return }
+        if a.nodes[statement].data is .Func { mods, .. } && !mods.is_async { return }
+        if a.nodes[statement].data is .Class { .. } { return }
         // Outside any function, a variable cannot refer to itself anyway.
         let up = a.parent(id)
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
@@ -540,6 +542,7 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
 pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, op: syntax.UnaryOp, expr: u32) -> luau.Expr {
     if op is .Not | .Minus | .BitNot { l.not_any(a, expr) }
     match op {
+        .Await => luau.call(l.ts("await"), [l.expr(a, mut out, a.skip_down(expr))])
         .Not => {
             let value = l.expr(a, mut out, expr)
             luau.unary("not", l.truthy(a, mut out, move value, expr))
@@ -990,5 +993,5 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
             code.push(.Return(move values))
         }
     }
-    .Func { params: std.mem.take(mut head.0), varargs: head.1, body: move code }
+    l.wrapped(a, id, move head, move code)
 }

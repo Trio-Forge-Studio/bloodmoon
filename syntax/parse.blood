@@ -18,6 +18,7 @@ pub struct Parser {
     pub broken: Option<Syntax> = .None
     /// How many statements, expressions, types and patterns the parser is inside of.
     pub depth: u64 = 0
+    pub words: Words = Words {}
 }
 
 /// Parses `text` into `ast`, adding a `SourceFile`.
@@ -26,7 +27,7 @@ pub fn parse_file(move ast: Ast, path: str, text: str) -> Ast fails { Syntax } {
 pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fails { Syntax } {
     let tsx = path.ends_with(".tsx")
     let toks = if tsx { [] } else { scan(text)? }
-    let p = Parser { src: text.clone(), toks: move toks, pos: 0, ast: move ast, closes: [], no_cond: false, tsx }
+    let p = Parser { src: text.clone(), toks: move toks, pos: 0, ast: move ast, closes: [], no_cond: false, tsx, words: Words { ambient: origin != Origin.Module || path.ends_with(".d.ts") } }
     if tsx { p.rescan(0) } else { close_brackets(p.toks, 0, mut p.closes) }
     let first = p.ast.nodes.len().to_u32()
     // Programs have fewer nodes than tokens. Growing step by step would copy every node again.
@@ -168,7 +169,7 @@ pub fn Parser.end_statement(mut p: Parser) fails { Syntax } {
 pub fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
     if !p.at(.Word) { fail p.wanted("a name") }
     let name = p.text_at(p.pos)
-    if is_reserved(name) { fail p.wanted("a name") }
+    if is_reserved(name) || p.keeps(name) { fail p.wanted("a name") }
     let from = p.pos
     p.pos += 1
     p.finish(from, .Ident(move name))
@@ -338,7 +339,8 @@ pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
     if one_of(["const", "let", "var", "function", "class", "enum"], word) || p.at_import() || p.at_global() { return true }
     if word == "module" && p.peek(1) == Tok.Str && !p.toks[p.pos + 1].newline { return true }
-    one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
+    if word == "async" { return p.peek_word(1, "function") && !p.toks[p.pos + 1].newline }
+    one_of(["interface", "type", "namespace", "module", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
 }
 
 /// A declaration after its modifiers; `from` is where they began.
@@ -354,9 +356,16 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
     }
     if word == "function" {
         p.pos += 1
-        if p.at(.Star) { fail unsupported(p, "generators") }
+        let full = mods
+        p.star(mut full)?
         let name = p.ident()?
-        return p.function_rest(from, .Decl, .Some(name), mods)?
+        return p.function_rest(from, .Decl, .Some(name), full)?
+    }
+    if word == "async" {
+        if mods.declared { fail p.refuse("'async' modifier cannot be used in an ambient context.") }
+        p.pos += 1
+        if !p.at_word("function") { fail p.wanted("`function`") }
+        return p.declaration(from, Mods { exported: mods.exported, is_async: true })?
     }
     if word == "interface" {
         p.pos += 1
@@ -472,9 +481,11 @@ pub fn Parser.switch_statement(mut p: Parser) -> u32 fails { Syntax } {
 
 /// Everything after a function's name.
 pub fn Parser.function_rest(mut p: Parser, from: u64, kind: FuncKind, name: Option<u32>, mods: Mods) -> u32 fails { Syntax } {
+    let outer = p.enter_function(mods)
     let type_params = p.type_params()?
     let params = p.params()?
     let ret: Option<u32> = if p.eat(.Colon) { .Some(p.return_type()?) } else { .None }
+    p.words.params = false
     let body: Option<u32> = .None
     if p.at(.LBrace) {
         body = .Some(p.block()?)
@@ -483,6 +494,7 @@ pub fn Parser.function_rest(mut p: Parser, from: u64, kind: FuncKind, name: Opti
     } else {
         fail p.wanted("`{`")
     }
+    p.words = outer
     p.finish(from, .Func { kind, name, type_params: move type_params, params: move params, ret, body, mods })
 }
 
@@ -563,20 +575,29 @@ pub fn Parser.at_arrow(p: Parser) -> bool {
 
 pub fn Parser.arrow(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
+    let mods = Mods {}
+    if p.at_async_arrow() {
+        mods.is_async = true
+        p.pos += 1
+    }
+    let outer = p.enter_function(mods)
     let type_params: Vec<u32> = []
     let params: Vec<u32> = []
     let ret: Option<u32> = .None
     if p.at(.Word) {
+        let at = p.pos
         let name = p.ident()?
-        params.push(p.finish(from, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
+        params.push(p.finish(at, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
     } else {
         type_params = p.type_params()?
         params = p.params()?
         if p.eat(.Colon) { ret = .Some(p.return_type()?) }
     }
     p.expect(.Arrow, "`=>`")?
+    p.words.params = false
     let body = if p.at(.LBrace) { p.block()? } else { p.assign()? }
-    p.finish(from, .Func { kind: .Arrow, name: .None, type_params: move type_params, params: move params, ret, body: .Some(body), mods: Mods {} })
+    p.words = outer
+    p.finish(from, .Func { kind: .Arrow, name: .None, type_params: move type_params, params: move params, ret, body: .Some(body), mods })
 }
 
 // ---- Expressions ----
@@ -625,11 +646,8 @@ pub fn Parser.adjacent(p: Parser, n: u64, t: Tok) -> bool {
 pub fn Parser.assign(mut p: Parser) -> u32 fails { Syntax } {
     p.enter()?
     defer p.leave()
-    if p.at_word("async") && (p.peek(1) == Tok.LParen || p.peek(1) == Tok.Word) && !p.toks[p.pos + 1].newline {
-        fail unsupported(p, "async functions")
-    }
-    if p.at_word("yield") { fail unsupported(p, "generators") }
-    if (p.at(.Word) && p.peek(1) == Tok.Arrow) || p.at_arrow() { return p.arrow()? }
+    if p.at_word("yield") { return p.yield_expression()? }
+    if (p.at(.Word) && p.peek(1) == Tok.Arrow) || p.at_arrow() || p.at_async_arrow() { return p.arrow()? }
     let left = p.conditional()?
     if p.assign_op() is .Some(op) {
         let target = p.ast.skip_down(left)
@@ -712,6 +730,7 @@ pub fn Parser.binary(mut p: Parser, min: u64) -> u32 fails { Syntax } {
         }
         let .Some(op) = p.binary_op() else { break }
         if op.1 < min { break }
+        if op.0 == Op.Pow && p.ast.nodes[left].data is .Unary { .. } { fail p.refuse("a unary operator needs parentheses before `**`") }
         p.pos += op.2
         // `**` groups to the right, everything else to the left.
         let right = p.binary(if op.0 == Op.Pow { op.1 } else { op.1 + 1 })?
@@ -737,6 +756,10 @@ pub fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
                 .Some(UnaryOp.Void)
             } else if p.at_word("delete") {
                 .Some(UnaryOp.Delete)
+            } else if p.at_await() {
+                p.take_await()?
+                p.pos -= 1
+                .Some(UnaryOp.Await)
             } else {
                 .None
             }
@@ -887,10 +910,10 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
         } else {
             let accessor = (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket)
             if accessor { fail p.refuse("roblox-ts does not support getters and setters") }
-            if p.at(.Star) || (p.at_word("async") && p.peek(1) == Tok.Word) { fail unsupported(p, "async and generator methods") }
+            let mods = p.method_mods()?
             let key = p.prop_key()?
-            if p.at(.LParen) || p.at(.Lt) {
-                let func = p.function_rest(at, .Method, .None, Mods {})?
+            if mods.is_async || mods.is_gen || p.at(.LParen) || p.at(.Lt) {
+                let func = p.function_rest(at, .Method, .None, mods)?
                 if p.ast.nodes[func].data is .Func { body: .None, .. } { fail p.wanted("`{`") }
                 props.push(p.finish(at, .MethodDef { key, func }))
             } else if p.eat(.Colon) {
@@ -951,7 +974,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         _ => fail p.wanted("an expression")
     }
     let word = p.text_at(p.pos)
-    if !is_reserved(word) && word != "await" {
+    if !is_reserved(word) && word != "await" && word != "yield" && word != "async" {
         p.pos += 1
         return p.finish(from, .Ident(move word))
     }
@@ -967,11 +990,12 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
             p.finish(from, .This)
         }
     }
-    if word == "function" {
-        p.pos += 1
-        if p.at(.Star) { fail unsupported(p, "generators") }
+    if word == "function" || (p.at_async() && p.peek_word(1, "function")) {
+        let mods = Mods { is_async: word == "async" }
+        p.pos += if mods.is_async { 2 } else { 1 }
+        p.star(mut mods)?
         if p.at(.Word) { fail p.refuse("roblox-ts does not support naming a function expression") }
-        return p.function_rest(from, .Expr, .None, Mods {})?
+        return p.function_rest(from, .Expr, .None, mods)?
     }
     if word == "new" {
         p.pos += 1
@@ -983,7 +1007,6 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     if word == "class" { return p.class_like(from, [], Mods {}, true)? }
     if word == "super" { return p.super_word()? }
     if word == "import" { return p.import_call()? }
-    if word == "await" { fail unsupported(p, "`await` expressions") }
     p.ident()?
 }
 

@@ -112,14 +112,19 @@ pub fn Parser.export_statement(mut p: Parser, from: u64) -> Option<u32> fails { 
 /// `export default`, from the token after `default`.
 pub fn Parser.export_default(mut p: Parser, from: u64) -> u32 fails { Syntax } {
     let mods = Mods { exported: true, is_default: true }
-    if p.at_word("function") && !(p.peek(1) is .Word | .Star) {
+    if p.at_async() && p.peek_word(1, "function") {
         p.pos += 1
+        mods.is_async = true
+    }
+    let named: u64 = if p.peek(1) is .Star { 2 } else { 1 }
+    if p.at_word("function") && !(p.peek(named) is .Word) {
+        p.pos += 1
+        p.star(mut mods)?
         return p.function_rest(from, .Decl, .None, mods)?
     }
     let declares = p.at_word("function") || (p.at_word("interface") && p.peek(1) is .Word && !p.toks[p.pos + 1].newline)
     if declares { return p.declaration(from, mods)? }
     if p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) { return p.class_like(from, [], mods, false)? }
-    if p.at_word("async") && p.peek_word(1, "function") { fail unsupported(p, "`async` declarations") }
     let expr = p.assign()?
     p.end_statement()?
     p.finish(from, .ExportDefault(expr))
@@ -160,4 +165,6 @@ test "every import parses" {
 test "every export parses" {
     assert forms("export {}; export { a, b as default, type C }; export * from 'a'; export * as n from 'a'; export type { X } from 'b'")? == "list 0 false false; list 3 false false; all false false; all true false; list 1 true true"
     assert forms("export default a + b; export default function f() {}\nexport default function () {}")? == "default; func true true; func false true"
+    assert forms("export default async function f() {}\nexport default async function () {}\nexport default function* () {}\nexport default function* g() {}\nexport default async () => 1")? == "func true true; func false true; func false true; func true true; default"
+    assert forms("export async function f() {}\nexport function* g() {}")? == "func true false; func true false"
 }
