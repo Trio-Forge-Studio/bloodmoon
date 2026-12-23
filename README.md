@@ -39,6 +39,9 @@ finds what costs more than its share as a program grows.
 `node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript.
 Both must print the same.
 
+`node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
+difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
+
 ## What works
 
 One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and

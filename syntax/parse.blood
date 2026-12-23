@@ -16,6 +16,8 @@ pub struct Parser {
     pub jsx_brace: Option<u64> = .None
     /// Why the scanner stopped at the last token. JSX text can look broken until it is reached.
     pub broken: Option<Syntax> = .None
+    /// How many statements, expressions, types and patterns the parser is inside of.
+    pub depth: u64 = 0
 }
 
 /// Parses `text` into `ast`, adding a `SourceFile`.
@@ -38,6 +40,7 @@ pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fail
     let root = p.finish_at(0, 0, .File(move stmts))
     p.ast.nodes[root].end = text.len().to_u32()
     p.ast.link(first, root)
+    if p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
     let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, origin }
     if tsx { jsx_pragmas(mut file)? }
     p.ast.files.push(move file)
@@ -193,6 +196,8 @@ pub fn Parser.prop_key(mut p: Parser) -> u32 fails { Syntax } {
 }
 
 pub fn Parser.binding(mut p: Parser) -> u32 fails { Syntax } {
+    p.enter()?
+    defer p.leave()
     let from = p.pos
     let items: Vec<u32> = []
     if p.eat(.LBrace) {
@@ -243,6 +248,8 @@ pub fn Parser.binding(mut p: Parser) -> u32 fails { Syntax } {
 pub fn unsupported(p: Parser, what: str) -> Syntax { p.refuse("Bloodmoon does not support $what yet") }
 
 pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
+    p.enter()?
+    defer p.leave()
     let from = p.pos
     match p.tok() {
         .LBrace => { return p.block()? }
@@ -616,6 +623,8 @@ pub fn Parser.adjacent(p: Parser, n: u64, t: Tok) -> bool {
 }
 
 pub fn Parser.assign(mut p: Parser) -> u32 fails { Syntax } {
+    p.enter()?
+    defer p.leave()
     if p.at_word("async") && (p.peek(1) == Tok.LParen || p.peek(1) == Tok.Word) && !p.toks[p.pos + 1].newline {
         fail unsupported(p, "async functions")
     }
@@ -712,6 +721,8 @@ pub fn Parser.binary(mut p: Parser, min: u64) -> u32 fails { Syntax } {
 }
 
 pub fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
+    p.enter()?
+    defer p.leave()
     if p.tsx && p.at(.Lt) { return p.jsx()? }
     let from = p.pos
     let op: Option<UnaryOp> = match p.tok() {

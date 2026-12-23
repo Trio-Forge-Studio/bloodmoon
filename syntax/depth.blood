@@ -1,0 +1,45 @@
+namespace syntax
+
+/// How deep a program may nest. Every pass follows the tree with calls of its own, so a
+/// deeper one would run out of stack. roblox-ts runs out at about the same depth.
+const MAX_DEPTH: u32 = 800
+pub const TOO_DEEP: str = "Bloodmoon does not support code nested this deep"
+
+/// Guards what the parser calls itself for. `leave` goes with it.
+pub fn Parser.enter(mut p: Parser) fails { Syntax } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH.to_u64() { fail p.refuse(TOO_DEEP) }
+}
+
+pub fn Parser.leave(mut p: Parser) { p.depth -= 1 }
+
+/// A node of a file that is too deep in its tree. `a + b + c` nests too, though the parser
+/// reads it in a loop.
+pub fn Ast.too_deep(a: Ast, first: u32, root: u32) -> Option<u32> {
+    // By node, from `first`. A node comes after everything in it.
+    let depths: Vec<u32> = [0 for _ in first..root + 1]
+    let id = root
+    while id > first {
+        id -= 1
+        let up = a.nodes[id].parent
+        // Nothing holds what the parser read and then gave up on.
+        if up < first { continue }
+        let deep = depths[up - first] + 1
+        if deep > MAX_DEPTH { return .Some(id) }
+        depths[id - first] = deep
+    }
+    .None
+}
+
+test "nesting too deep is refused where it is" {
+    let sum = "let x = 1"
+    let parens = "let x = "
+    for _ in 0..2000 {
+        sum.push(" + 1")
+        parens.push("(")
+    }
+    for text in [sum, parens] {
+        let refused = try parse_file(Ast.new(), "t.ts", text)
+        assert refused is .Err(why) && why.text == TOO_DEEP
+    }
+}
