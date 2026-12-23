@@ -1,0 +1,414 @@
+namespace lower
+
+// Where a function that returns several values meets code that was told it returns one.
+// TypeScript sees no difference between `LuaTuple<T>` and `T` there; Luau does.
+// This follows roblox-ts's `validateLuaTuple.ts`.
+
+/// What `specializes` has compared, by what declares the first type of each pair.
+struct Compared {
+    pairs: Map<str, Vec<(u32, u32)>> = Map.new()
+}
+
+/// A generic that makes new types each time it is asked is followed this far.
+const MOST_PAIRS: u64 = 8
+
+/// Whether `ty`, or what it extends, is a `LuaTuple`.
+pub fn Lower.is_row(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    let parts = l.c.t.parts(ty)
+    for part in parts {
+        let up = if l.c.t.kinds[part] is .Param { .. } | .Access { .. } | .Cond { .. } { l.c.apparent(a, part) } else { part }
+        if !l.c.is_lua_tuple(up) { return false }
+    }
+    parts.len() > 0
+}
+
+/// Whether putting `to` in the place of `from` makes one value several.
+pub fn Lower.makes_row(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool { l.is_row(a, to) && !l.is_row(a, from) }
+
+/// The `T` of `LuaTuple<T>` when that is a type parameter.
+pub fn Lower.row_param(l: Lower, ty: u32) -> Option<u32> {
+    let .Inter(items) = l.c.t.kinds[ty] else { return .None }
+    if items.len() != 2 { return .None }
+    let .Some(inner) = l.c.t.branded(ty) else { return .None }
+    if l.c.t.kinds[inner] is .Param { .. } { .Some(inner) } else { .None }
+}
+
+/// What tells the members of a union apart when a type parameter in them is replaced: what
+/// declares each.
+priv fn Lower.declared_by(l: Lower, ty: u32) -> str {
+    match l.c.t.kinds[ty] {
+        .Ref { sym, .. } | .Param { sym, .. } | .Space { sym, .. } => "s$sym"
+        .ClassOf { sym, .. } => "c$sym"
+        .Object(at) => {
+            let shape: view check.Shape = l.c.t.shapes[at]
+            if shape.calls.len() > 0 { return "n${l.c.t.sigs[shape.calls[0]].node}" }
+            if shape.news.len() > 0 { return "n${l.c.t.sigs[shape.news[0]].node}" }
+            if shape.props.len() > 0 { "n${shape.props[0].decl}" } else { "{}" }
+        }
+        _ => ""
+    }
+}
+
+/// Each member of the union `from` with the one of `to` it became, when they can be told apart.
+pub fn Lower.union_pairs(l: Lower, from: u32, to: u32) -> Option<Vec<(u32, Option<u32>)>> {
+    let mine = l.c.t.parts(from)
+    let theirs = l.c.t.parts(to)
+    if mine.len() < 2 || mine.len() != theirs.len() { return .None }
+    let by: Map<str, u32> = Map.new()
+    for t in theirs { by.insert(l.declared_by(t), t) }
+    if by.len() != theirs.len() { return .None }
+    let out: Vec<(u32, Option<u32>)> = []
+    for f in mine {
+        let key = l.declared_by(f)
+        out.push((f, if key == "" { .None } else { by.lookup(key) }))
+    }
+    .Some(move out)
+}
+
+/// The signatures of `ty`, which may be nullish. A union has those all its members share.
+pub fn Lower.shared_sigs(mut l: Lower, a: syntax.Ast, ty: u32, news: bool) -> Vec<u32> {
+    let parts = l.c.t.parts(l.c.non_null(ty))
+    if parts.len() == 0 { return [] }
+    let first = if news { l.c.news_of(a, parts[0]) } else { l.c.calls_of(a, parts[0]) }
+    if parts.len() == 1 { return first }
+    let rets: Vec<u32> = []
+    let same = true
+    for part in parts {
+        let own = if news { l.c.news_of(a, part) } else { l.c.calls_of(a, part) }
+        if own != first { same = false }
+        if own.len() == 1 { rets.push(l.c.ret_of(a, own[0])) }
+    }
+    if same { return first }
+    if rets.len() != parts.len() { return [] }
+    let both = l.c.t.sigs[first[0]].clone()
+    both.pending = false
+    both.ret = l.c.t.union(rets)
+    [l.c.t.sig(move both)]
+}
+
+/// What calling `ty` gives, when there is one way to call it.
+priv fn Lower.only_result(mut l: Lower, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let calls = l.shared_sigs(a, ty, false)
+    if calls.len() == 1 { .Some(l.c.ret_of(a, calls[0])) } else { .None }
+}
+
+// ---- Giving a function where another is wanted ----
+
+priv fn Lower.results_clash(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool {
+    from != to && from != check.NEVER && to != check.VOID && to != check.NEVER && to != check.ANY && l.is_row(a, from) != l.is_row(a, to)
+}
+
+priv fn Lower.callbacks_clash(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if from == to { return false }
+    let .Some(mine) = l.only_result(a, from) else { return false }
+    let .Some(theirs) = l.only_result(a, to) else { return false }
+    l.results_clash(a, mine, theirs)
+}
+
+/// Whether what expects the signature `to` would miscount what `from` returns, or `from`
+/// what the callbacks it is given return.
+pub fn Lower.sigs_clash(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let mine = l.c.ret_of(a, from)
+    let theirs = l.c.ret_of(a, to)
+    if l.results_clash(a, mine, theirs) || l.callbacks_clash(a, mine, theirs) { return true }
+    // A generic function can be given a type without a call that says so.
+    let generic = l.c.t.sigs[from].type_params.len() > 0
+    if generic && l.specializes(a, mine, theirs) { return true }
+    for i in 0..l.c.t.sigs[from].params.len() {
+        let taken = l.c.param_at(a, from, i) ?? check.ANY
+        let given = l.c.param_at(a, to, i) ?? check.ANY
+        if generic && l.c.t.kinds[taken] is .Param { .. } && l.makes_row(a, taken, given) { return true }
+        if l.callbacks_clash(a, given, taken) { return true }
+    }
+    false
+}
+
+/// Whether a function of type `from` cannot stand for one of type `to`.
+pub fn Lower.functions_clash(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if from == to { return false }
+    for news in [false, true] {
+        let mine = l.shared_sigs(a, from, news)
+        if mine.len() == 0 { continue }
+        let theirs = l.shared_sigs(a, to, news)
+        if mine.len() == 1 {
+            for t in theirs {
+                if l.sigs_clash(a, mine[0], t) { return true }
+            }
+        } else if theirs.len() == 1 {
+            // Whoever calls it can pick the overload that fits.
+            let fits = for m in mine {
+                if !l.sigs_clash(a, m, theirs[0]) { break true }
+            } else {
+                false
+            }
+            if !fits { return true }
+        }
+    }
+    false
+}
+
+/// Reports `node`, of type `have`, where a function that returns another count is wanted.
+pub fn Lower.same_count(mut l: Lower, a: syntax.Ast, node: u32, have: u32, want: u32) {
+    if l.functions_clash(a, have, want) { l.refuse(node, rbxts.NO_LUA_TUPLE_CALLBACK) }
+}
+
+/// Checks a value nothing asks a type of: the branches of `?:` and the items of a list become
+/// one type, which can forget that some of them return several values.
+pub fn Lower.check_blend(mut l: Lower, a: syntax.Ast, id: u32) {
+    let up = a.parent(id)
+    if is_told(a, up) { return }
+    let have = l.type_of(a, id)
+    match a.nodes[up].data {
+        .Cond { cond, .. } => {
+            if cond != id { l.same_count(a, id, have, l.type_of(a, up)) }
+        }
+        .Array(_) => {
+            let list = l.type_of(a, up)
+            let kind = l.c.t.kinds[list].clone()
+            if kind is .Ref { args, .. } && args.len() == 1 && list == l.c.array_of(args[0]) { l.same_count(a, id, have, args[0]) }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `id` is the value of a variable that says `: any`.
+priv fn is_told(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].data is .Paren(_) | .Array(_) | .Cond { .. } { at = a.parent(at) }
+    a.nodes[at].data is .Decl { ty: .Some(_), .. }
+}
+
+/// Checks what `return` gives, `expr`, against what the function around it returns.
+pub fn Lower.check_returned(mut l: Lower, a: syntax.Ast, expr: u32) {
+    let at = a.parent(expr)
+    while !(a.nodes[at].data is .Func { .. }) {
+        if a.nodes[at].data is .File(_) { return }
+        at = a.parent(at)
+    }
+    let want = l.returned_type(a, at)
+    l.same_count(a, a.skip_down(expr), l.type_of(a, expr), want)
+}
+
+/// Reports a function whose overloads promise something else than its body gives.
+pub fn Lower.check_overloads(mut l: Lower, a: syntax.Ast, func: u32) {
+    let .Func { name, body: .Some(_), .. } = a.nodes[func].data else { return }
+    let all: Vec<u32> = []
+    let node = func
+    let up = a.parent(func)
+    if a.nodes[up].data is .CMethod { key, .. } {
+        node = up
+        for m in a.children(a.parent(up)) {
+            if a.nodes[m].data is .CMethod { key: other, func: f, .. } && a.text(other) == a.text(key) && check.is_static(a, m) == check.is_static(a, up) { all.push(f) }
+        }
+    } else if name is .Some(n) && a.nodes[func].data is .Func { kind: .Decl, .. } && l.c.b.of[n] != check.NO_SYM {
+        all = l.c.b.syms[l.c.b.of[n]].decls.clone()
+    }
+    let own = l.own_sig(a, func)
+    for f in all {
+        if a.nodes[f].data is .Func { body: .None, .. } && l.sigs_clash(a, own, l.own_sig(a, f)) {
+            l.refuse(node, rbxts.NO_LUA_TUPLE_CALLBACK)
+            return
+        }
+    }
+}
+
+/// The signature the function `func` declares.
+pub fn Lower.own_sig(mut l: Lower, a: syntax.Ast, func: u32) -> u32 {
+    // Asking for it again would type the body of an arrow without its context.
+    l.c.f.sigs.lookup(func) ?? l.c.signature(a, func)
+}
+
+// ---- Calling a generic ----
+
+/// Whether what the call `id` puts in the place of type parameters leaves the count of
+/// values alone. Reports it otherwise.
+pub fn Lower.check_generic(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Some(made) = l.c.node_generic.lookup(id) else { return true }
+    let formal = l.c.t.sigs[made.sig].type_params.clone()
+    if l.generic_clashes(a, made.sig, formal, made.args) {
+        l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT)
+        return false
+    }
+    true
+}
+
+priv fn Lower.generic_clashes(mut l: Lower, a: syntax.Ast, sig: u32, formal: Vec<u32>, args: Vec<u32>) -> bool {
+    let made = l.c.subst_sig(a, sig, formal, args)
+    for i in 0..formal.len() {
+        if l.makes_row(a, formal[i], args[i]) && !l.is_callback_param(a, sig, made, formal[i]) { return true }
+        if l.c.base_bound(a, formal[i]) is .Some(limit) && l.functions_clash(a, args[i], limit) { return true }
+    }
+    let seen = Compared {}
+    if l.alias_specializes(a, sig, formal, args, mut seen) { return true }
+    l.compare(a, l.c.ret_of(a, sig), l.c.ret_of(a, made), mut seen)
+}
+
+/// Compares the arguments of the alias that `sig` names as its result: `Api<T, K>` can stand
+/// for a type that no longer shows them.
+priv fn Lower.alias_specializes(mut l: Lower, a: syntax.Ast, sig: u32, formal: Vec<u32>, args: Vec<u32>, mut seen: Compared) -> bool {
+    let func = l.c.t.sigs[sig].node
+    let .Func { ret: .Some(ret), .. } = a.nodes[func].data else { return false }
+    let .TName { args: written, .. } = a.nodes[ret].data else { return false }
+    let sym = l.c.b.of[ret]
+    if sym == check.NO_SYM || !(l.c.b.syms[sym].kind is .Alias) || l.row_param(l.c.ret_of(a, sig)) is .Some(_) { return false }
+    for w in written {
+        let from = l.c.type_node(a, w)
+        if l.compare(a, from, l.c.subst(a, from, formal, args), mut seen) { return true }
+    }
+    false
+}
+
+/// Whether `to`, made from `from` by replacing type parameters, returns several values
+/// somewhere that `from` returns one.
+priv fn Lower.specializes(mut l: Lower, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let seen = Compared {}
+    l.compare(a, from, to, mut seen)
+}
+
+/// Follows type arguments and the results and members of types written in place, but not
+/// what classes, interfaces and mapped types hold.
+priv fn Lower.compare(mut l: Lower, a: syntax.Ast, before: u32, after: u32, mut seen: Compared) -> bool {
+    if before == after || before == check.NEVER { return false }
+    if l.makes_row(a, before, after) { return true }
+    let from = l.without_null(before)
+    let to = l.without_null(after)
+    if !l.is_structured(from) || !l.is_structured(to) { return false }
+    let kind = l.c.t.kinds[from].clone()
+    let in_place = match kind {
+        .Object(_) => true
+        .Ref { sym, name, .. } => name == "" || l.c.b.syms[sym].kind is .Alias
+        _ => false
+    }
+    let owner = if in_place { l.declared_by(from) } else { "t$from" }
+    let pairs = seen.pairs.lookup(owner) ?? []
+    if pairs.len() >= MOST_PAIRS { return l.callbacks_clash(a, from, to) }
+    for p in pairs {
+        if p.0 == from && p.1 == to { return false }
+    }
+    pairs.push((from, to))
+    seen.pairs.insert(owner, pairs)
+    match kind {
+        .Union(_) => {
+            for pair in l.union_pairs(from, to) ?? [] {
+                if pair.1 is .Some(other) && l.compare(a, pair.0, other, mut seen) { return true }
+            }
+            false
+        }
+        .Inter(_) => {
+            if l.row_param(from) is .Some(_) { return false }
+            let .Some(mine) = l.c.t.branded(from) else { return false }
+            let .Some(theirs) = l.c.t.branded(to) else { return false }
+            l.compare(a, mine, theirs, mut seen)
+        }
+        .Tuple { items, .. } => {
+            let .Tuple { items: theirs, .. } = l.c.t.kinds[to].clone() else { return false }
+            l.compare_all(a, items, theirs, mut seen)
+        }
+        .Ref { sym, args, .. } => {
+            let other = l.c.t.kinds[to].clone()
+            if other is .Ref { sym: same, args: theirs, .. } && same == sym && l.compare_all(a, args, theirs, mut seen) { return true }
+            in_place && l.compare_members(a, from, to, mut seen)
+        }
+        .Object(_) => l.compare_members(a, from, to, mut seen)
+        _ => false
+    }
+}
+
+priv fn Lower.compare_all(mut l: Lower, a: syntax.Ast, from: Vec<u32>, to: Vec<u32>, mut seen: Compared) -> bool {
+    for i in 0..from.len() {
+        if i < to.len() && l.compare(a, from[i], to[i], mut seen) { return true }
+    }
+    false
+}
+
+priv fn Lower.compare_members(mut l: Lower, a: syntax.Ast, from: u32, to: u32, mut seen: Compared) -> bool {
+    if l.only_result(a, from) is .Some(mine) && l.only_result(a, to) is .Some(theirs) { return l.compare(a, mine, theirs, mut seen) }
+    for p in l.c.all_props(a, from) {
+        let ty = l.c.read_type(p)
+        if !l.is_structured(ty) { continue }
+        if l.c.prop(a, to, p.name) is .Some(q) && l.compare(a, ty, l.c.read_type(q), mut seen) { return true }
+    }
+    false
+}
+
+priv fn Lower.is_structured(l: Lower, ty: u32) -> bool { l.c.t.kinds[ty] is .Object(_) | .Ref { .. } | .ClassOf { .. } | .Space { .. } | .Tuple { .. } | .Mapped { .. } | .Union(_) | .Inter(_) }
+
+/// `ty` without `undefined`, when what is left has members.
+priv fn Lower.without_null(mut l: Lower, ty: u32) -> u32 {
+    if !(l.c.t.kinds[ty] is .Union(_)) { return ty }
+    for part in l.c.t.parts(ty) {
+        if l.is_structured(part) { return l.c.non_null(ty) }
+    }
+    ty
+}
+
+// ---- Reading a function that was written to give one value ----
+
+/// Whether `sig` gives a `LuaTuple` only because a type parameter became one: the function
+/// itself returns a single value. `callee` is where it is read from `receiver`.
+pub fn Lower.gives_one(mut l: Lower, a: syntax.Ast, sig: u32, callee: u32, receiver: Option<u32>) -> bool {
+    let func = l.c.t.sigs[sig].node
+    let .Func { kind, .. } = a.nodes[func].data else { return false }
+    let first = l.returned_type(a, func)
+    if l.is_row(a, first) { return false }
+    let runs = kind is .Decl | .Expr | .Arrow | .Ctor || (kind is .Method && !(a.nodes[a.parent(func)].data is .MMethod { .. }))
+    if runs || l.c.t.kinds[first] is .Access { .. } { return true }
+    if !(l.c.t.kinds[first] is .Param { .. }) { return false }
+    // A member can inherit `() => T[K]` as the `() => T` of what it extends.
+    let from: Option<u32> = receiver
+    let name: Option<str> = .None
+    match a.nodes[callee].data {
+        .Member { object, name: text, .. } => {
+            name = .Some(text.clone())
+            if from is .None { from = .Some(l.type_of(a, object)) }
+        }
+        .Index { object, index, .. } => {
+            name = l.said_name(a, index)
+            if from is .None { from = .Some(l.type_of(a, object)) }
+        }
+        .Computed(expr) => { name = l.said_name(a, expr) }
+        _ => { name = l.c.key_name(a, callee) }
+    }
+    let .Some(whole) = from else { return false }
+    let .Some(text) = name else { return false }
+    let .Ref { sym, .. } = l.c.t.kinds[l.c.non_null(whole)] else { return false }
+    if !(l.c.b.syms[sym].kind is .Interface | .Class) { return false }
+    let .Some(member) = l.c.prop(a, l.c.instance_of(a, sym), text) else { return false }
+    let ty = l.c.read_type(member)
+    let sigs = l.shared_sigs(a, ty, false)
+    sigs.append_move(l.shared_sigs(a, ty, true))
+    for s in sigs {
+        if l.c.t.sigs[s].node == func && l.c.t.kinds[l.c.ret_of(a, s)] is .Access { .. } { return true }
+    }
+    false
+}
+
+/// The one name the key `expr` can have.
+priv fn Lower.said_name(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<str> {
+    if l.c.key_from(l.type_of(a, expr)) is .Some(named) { .Some(named.0) } else { .None }
+}
+
+/// Reports the function `node`, of type `ty`, taken from `receiver`, when it gives one value
+/// and its type says several.
+pub fn Lower.check_taken(mut l: Lower, a: syntax.Ast, node: u32, ty: u32, receiver: u32) {
+    for sig in l.shared_sigs(a, ty, false) {
+        if l.is_row(a, l.c.ret_of(a, sig)) && l.gives_one(a, sig, node, .Some(receiver)) {
+            l.refuse(node, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT)
+            return
+        }
+    }
+}
+
+/// Whether the call `id` gives as many values as it says. Reports it otherwise.
+pub fn Lower.check_count(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    if !l.check_generic(a, id) { return false }
+    let .Some(sig) = l.c.node_sig.lookup(id) else { return true }
+    let callee = match a.nodes[id].data {
+        .Call { callee, .. } | .New { callee, .. } => callee
+        .Tagged { tag, .. } => tag
+        _ => { return true }
+    }
+    if !l.is_row(a, l.c.ret_of(a, sig)) || !l.gives_one(a, sig, a.skip_down(callee), .None) { return true }
+    l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT)
+    false
+}

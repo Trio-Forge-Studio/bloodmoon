@@ -33,6 +33,12 @@ pub struct FuncFrame {
     pub wall: u64
 }
 
+/// A signature with type parameters, and what a call puts in their place.
+pub struct Generic {
+    pub sig: u32
+    pub args: Vec<u32>
+}
+
 /// Everything the checker learns, and what lowering reads.
 pub struct Checker {
     pub t: Types
@@ -76,6 +82,8 @@ pub struct Checker {
     pub f: Functions = Functions {}
     /// By call: the signature chosen, with its type arguments applied.
     pub node_sig: Map<u32, u32> = Map.new()
+    /// By call of a generic: its signature before the type arguments are put in, and those.
+    pub node_generic: Map<u32, Generic> = Map.new()
     pub array_sym: u32
     pub string_sym: u32
     pub number_sym: u32
@@ -1196,15 +1204,18 @@ pub fn Checker.expr(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>)
     if c.meets_later(ty) { ty = ANY }
     c.site = outer
     c.node_ty[id] = ty
-    if wanted is .Some(w) && w != ty && c.may_be_called(ty) { c.node_want.insert(id, w) }
+    if wanted is .Some(w) && c.may_be_called(ty) {
+        // An overload that was tried before may have wanted something else.
+        if w != ty { c.node_want.insert(id, w) } else { let _ = c.node_want.remove(id) }
+    }
     ty
 }
 
 /// Whether a value of this type may be a function, as far as can be told at once.
 priv fn Checker.may_be_called(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
-        .Object(shape) => c.t.shapes[shape].calls.len() > 0
-        .Ref { .. } | .Inter(_) | .Union(_) | .Param { .. } => true
+        .Object(shape) => c.t.shapes[shape].calls.len() > 0 || c.t.shapes[shape].news.len() > 0
+        .ClassOf { .. } | .Ref { .. } | .Inter(_) | .Union(_) | .Param { .. } => true
         _ => false
     }
 }
@@ -1903,6 +1914,7 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
     }
     if c.diags.len() == quiet { c.fits_lists(a, id, chosen, passed) }
     c.node_sig.insert(id, chosen)
+    if formal.len() > 0 { c.node_generic.insert(id, Generic { sig, args: actual }) } else { let _ = c.node_generic.remove(id) }
     if c.t.sigs[chosen].guard is .Some(g) && guard_target(a, id, args, g) is .Some(target) {
         c.guards.insert(id, (target, g.ty))
         if asserts_this(a, c.t.sigs[chosen].node) { c.narrow_ref(a, target, .Guard(g.ty)) }

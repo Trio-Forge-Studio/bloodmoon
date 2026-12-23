@@ -1,0 +1,242 @@
+namespace lower
+
+// `run<T>(fn: () => LuaTuple<T>)` finds the whole `LuaTuple` as `T`. That is fine as long as
+// nothing else takes `T` for a single value.
+
+/// A signature before and after its type parameters were replaced, and the one in question.
+struct Asked {
+    sig: u32
+    made: u32
+    param: u32
+    /// What declares the type parameter.
+    home: u32
+    sym: u32
+    /// The signature is itself a member of a generic made for some types. TypeScript gives
+    /// such a one type parameters of its own, which its declaration does not name.
+    renewed: bool
+}
+
+/// Whether only callbacks that return `LuaTuple<param>` decide what `param` is.
+pub fn Lower.is_callback_param(mut l: Lower, a: syntax.Ast, sig: u32, made: u32, param: u32) -> bool {
+    let .Param { sym, .. } = l.c.t.kinds[param] else { return false }
+    let func = l.c.t.sigs[sig].node
+    let ask = Asked { sig, made, param, home: a.parent(l.c.b.syms[sym].decls[0]), sym, renewed: l.own_sig(a, func) != sig }
+    if l.other_inputs(a, ask, sig, made) { return false }
+    let found = false
+    let nodes = param_nodes(a, func)
+    for i in 0..l.c.t.sigs[sig].params.len() {
+        if i < nodes.len() && !l.says(a, ask, nodes[i]) { continue }
+        let slot = l.c.t.sigs[sig].params[i].ty
+        let held = l.c.t.sigs[made].params[i].ty
+        if !l.is_row_callback(a, ask, slot, held) { return false }
+        found = true
+    }
+    if !found { return false }
+    let from = l.c.ret_of(a, sig)
+    let to = l.c.ret_of(a, made)
+    from == to || l.row_param(from) == .Some(param) || (l.is_row(a, from) && (l.forwards(a, ask, from) || l.gives_plain(a, to, true))) || l.is_row_callback(a, ask, from, to)
+}
+
+/// The parameters of `func` besides `this`.
+priv fn param_nodes(a: syntax.Ast, func: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Func { params, .. } = a.nodes[func].data else { return out }
+    for p in params {
+        if a.nodes[p].data is .Param { name, .. } && !(a.nodes[name].data is .This) { out.push(p) }
+    }
+    out
+}
+
+priv fn this_node(a: syntax.Ast, func: u32) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    for p in params {
+        if a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This { return .Some(p) }
+    }
+    .None
+}
+
+/// Whether the declaration `node` may use the type parameter. One written elsewhere may.
+priv fn Lower.says(l: Lower, a: syntax.Ast, ask: Asked, node: u32) -> bool {
+    if l.c.b.syms[ask.sym].decls.len() != 1 { return true }
+    let at = node
+    while at != ask.home {
+        if a.nodes[at].data is .Block(_) || a.parent(at) == at { return true }
+        if a.nodes[at].data is .TCond { bound, .. } && l.names_param(a, ask, bound) { return true }
+        at = a.parent(at)
+    }
+    l.names_param(a, ask, node)
+}
+
+priv fn Lower.names_param(l: Lower, a: syntax.Ast, ask: Asked, node: u32) -> bool {
+    match a.nodes[node].data {
+        .TName { .. } => {
+            if !ask.renewed && l.c.b.of[node] == ask.sym { return true }
+        }
+        .TTypeof { expr, args } => {
+            let first = expr
+            while a.nodes[first].data is .Member { object, .. } { first = object }
+            let sym = if a.nodes[first].data is .Ident(_) { l.c.b.of[first] } else { check.NO_SYM }
+            if sym == check.NO_SYM { return true }
+            for d in l.c.b.syms[sym].decls {
+                if a.within(d, ask.home) { return true }
+            }
+            for x in args {
+                if l.names_param(a, ask, x) { return true }
+            }
+            return false
+        }
+        .Func { kind: .Method, ret: .None, body: .Some(_), .. } => { return true }
+        _ => {}
+    }
+    for child in a.children(node) {
+        if l.names_param(a, ask, child) { return true }
+    }
+    false
+}
+
+/// Whether the receiver of `sig`, or a bound of its type parameters, uses the parameter.
+priv fn Lower.other_inputs(l: Lower, a: syntax.Ast, ask: Asked, sig: u32, made: u32) -> bool {
+    let func = l.c.t.sigs[sig].node
+    if l.c.t.sigs[sig].this_ty is .Some(ty) && l.c.t.sigs[made].this_ty != Option<u32>.Some(ty) {
+        let .Some(node) = this_node(a, func) else { return true }
+        if l.says(a, ask, node) { return true }
+    }
+    if a.nodes[func].data is .Func { type_params, .. } {
+        for p in a.list(type_params) {
+            if l.says(a, ask, p) { return true }
+        }
+    }
+    false
+}
+
+/// Whether all `ty` can do with the parameter is return it as a `LuaTuple`.
+priv fn Lower.is_row_callback(mut l: Lower, a: syntax.Ast, ask: Asked, slot: u32, held: u32) -> bool {
+    let ty = l.c.non_null(slot)
+    let now = l.c.non_null(held)
+    if !(l.c.t.kinds[ty] is .Union(_)) { return l.is_row_part(a, ask, ty, now) }
+    let .Some(pairs) = l.union_pairs(ty, now) else { return false }
+    for pair in pairs {
+        let .Some(other) = pair.1 else { return false }
+        if !l.is_row_part(a, ask, pair.0, other) { return false }
+    }
+    true
+}
+
+priv fn Lower.is_row_part(mut l: Lower, a: syntax.Ast, ask: Asked, ty: u32, now: u32) -> bool {
+    let calls = l.c.calls_of(a, ty)
+    let after = l.c.calls_of(a, now)
+    if calls.len() == 0 || calls.len() != after.len() || l.c.news_of(a, ty).len() > 0 || l.has_index(a, ty) { return false }
+    for p in l.c.all_props(a, ty) {
+        let held: Option<u32> = if l.c.prop(a, now, p.name) is .Some(q) { .Some(q.ty) } else { .None }
+        if held == Option<u32>.Some(p.ty) { continue }
+        if l.says(a, ask, p.decl) { return false }
+    }
+    for i in 0..calls.len() {
+        if l.row_param(l.c.ret_of(a, calls[i])) != Option<u32>.Some(ask.param) || l.other_inputs(a, ask, calls[i], after[i]) { return false }
+        let nodes = param_nodes(a, l.c.t.sigs[calls[i]].node)
+        for j in 0..l.c.t.sigs[calls[i]].params.len() {
+            if j < l.c.t.sigs[after[i]].params.len() && l.c.t.sigs[calls[i]].params[j].ty == l.c.t.sigs[after[i]].params[j].ty { continue }
+            if j >= nodes.len() || l.says(a, ask, nodes[j]) { return false }
+        }
+    }
+    true
+}
+
+/// Whether `ty` or something it is built on has an index signature.
+priv fn Lower.has_index(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    match l.c.t.kinds[ty].clone() {
+        .Object(at) => {
+            let shape: view check.Shape = l.c.t.shapes[at]
+            shape.num_index is .Some(_) || shape.str_index is .Some(_) || shape.more_index.len() > 0
+        }
+        .Ref { sym, args, .. } => {
+            if !(l.c.b.syms[sym].kind is .Class) {
+                let at = l.c.list_members(a, sym)
+                if l.c.ops.members[at].indexes.len() > 0 { return true }
+            }
+            for base in l.c.bases_of(a, sym, args) {
+                if l.has_index(a, base) { return true }
+            }
+            false
+        }
+        .Inter(items) => {
+            for i in items {
+                if l.has_index(a, i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// The tuple each member of `ty` marks as a `LuaTuple`, or `None` when one marks no tuple.
+priv fn Lower.rows_in(l: Lower, ty: u32) -> Option<Vec<u32>> {
+    let out: Vec<u32> = []
+    for part in l.c.t.parts(ty) {
+        let .Some(row) = l.c.t.branded(part) else { return .None }
+        if !(l.c.t.kinds[row] is .Tuple { .. }) { return .None }
+        out.push(row)
+    }
+    .Some(move out)
+}
+
+/// Whether each value of the `LuaTuple` `ty` is a primitive or comes from spreading a tuple
+/// that the parameter only counts the values of.
+priv fn Lower.forwards(mut l: Lower, a: syntax.Ast, ask: Asked, ty: u32) -> bool {
+    let .Some(rows) = l.rows_in(ty) else { return false }
+    for row in rows {
+        let .Tuple { items, form } = l.c.t.kinds[row].clone() else { return false }
+        for i in 0..items.len() {
+            let flags: view Vec<check.Elem> = l.c.t.forms[form].flags
+            let flag = if i < flags.len() { flags[i] } else { check.Elem.Req }
+            if flag != .Opt && l.is_one_primitive(items[i]) { continue }
+            if flag != .Variadic || !l.is_forwarded(a, ask, items[i]) { return false }
+        }
+    }
+    true
+}
+
+priv fn Lower.is_forwarded(mut l: Lower, a: syntax.Ast, ask: Asked, ty: u32) -> bool {
+    if l.c.t.kinds[ty] is .Param { .. } { return true }
+    let .Mapped { node, args } = l.c.t.kinds[ty].clone() else { return false }
+    let .TMapped { ty: .Some(value), .. } = a.nodes[node].data else { return false }
+    // `pcall` and `xpcall` use it only for how many errors there can be.
+    if !l.says(a, ask, value) { return true }
+    let item = l.c.type_node(a, value)
+    if l.c.t.kinds[item] is .Param { .. } { item = l.c.subst(a, item, l.c.outer_params(a, node), args) }
+    l.c.t.kinds[item] is .Access { object, .. } && object == ask.param
+}
+
+/// Whether each value of the `LuaTuple` `ty` is a primitive, or with `callbacks` a function
+/// written there that takes nothing and gives primitives.
+priv fn Lower.gives_plain(mut l: Lower, a: syntax.Ast, ty: u32, callbacks: bool) -> bool {
+    let .Some(rows) = l.rows_in(ty) else { return false }
+    for row in rows {
+        let .Tuple { items, form } = l.c.t.kinds[row].clone() else { return false }
+        for i in 0..items.len() {
+            let flags: view Vec<check.Elem> = l.c.t.forms[form].flags
+            let optional = i < flags.len() && flags[i] == .Opt
+            if !optional && (l.is_one_primitive(items[i]) || (callbacks && l.is_plain_callback(a, items[i]))) { continue }
+            return false
+        }
+    }
+    true
+}
+
+priv fn Lower.is_plain_callback(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if !(l.c.t.kinds[ty] is .Object(_) | .Ref { .. }) { return false }
+    let calls = l.c.calls_of(a, ty)
+    if calls.len() != 1 { return false }
+    let func = l.c.t.sigs[calls[0]].node
+    let .Func { kind: .Type, type_params, params, ret: .Some(ret), .. } = a.nodes[func].data else { return false }
+    if !(a.nodes[a.parent(func)].data is .TFunc(_)) || params.len() > 0 || a.list(type_params).len() > 0 { return false }
+    let result = l.c.type_node(a, ret)
+    if result != check.NEVER && l.is_one_primitive(result) { return true }
+    l.is_row(a, result) && l.gives_plain(a, l.c.ret_of(a, calls[0]), false)
+}
+
+/// Whether `ty` is one primitive, or `never`: not a union of several.
+priv fn Lower.is_one_primitive(l: Lower, ty: u32) -> bool {
+    if ty == check.BOOL { return true }
+    l.c.t.kinds[ty] is .Never | .Undefined | .Null | .Void | .Str | .Num | .Symbol | .UniqueSym { .. } | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Tpl { .. } | .Casing { .. }
+}
