@@ -42,8 +42,8 @@ do
 	function Point:__tostring()
 		return self:toString()
 	end
-	Point.origin = Point.new(0, 0)
 	Point.count = 0
+	Point.origin = Point.new(0, 0)
 end
 local p = Point.new(1, 2):add(Point.origin):scale(2)
 print(p.x, p.y, p.tag, Point:of(3):scale(2):toString())

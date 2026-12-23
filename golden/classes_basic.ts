@@ -1,7 +1,7 @@
 // Fields, methods, statics and constructors.
 export class Point {
-	static origin = new Point(0, 0);
 	static count = 0;
+	static origin = new Point(0, 0);
 	readonly tag = "point";
 	label?: string;
 
