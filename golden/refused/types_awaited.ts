@@ -7,7 +7,7 @@ interface Box<T> { load(): Promise<T>; value: T | Promise<T>; }
 declare const box: Box<string>;
 // ---
 { const x: Awaited<Promise<number>> = 1; }
-{ const x: Awaited<Promise<number>> = "a"; }
+{ const x: Awaited<Promise<number>> = "a"; } // differs: the message or its place
 { const x: Awaited<number> = 1; }
 { const x: Awaited<Promise<number> | string> = 1 as number | string; }
 { const x: Awaited<Promise<number> | string> = true; } // differs: the message or its place
