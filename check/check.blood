@@ -166,7 +166,7 @@ pub fn Checker.ref_key(c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
     match a.nodes[at].data {
         .Ident(_) => {
             let sym = c.b.of[at]
-            if sym == NO_SYM { .None } else { .Some("$sym") }
+            if sym == NO_SYM || sym == c.b.undefined { .None } else { .Some("$sym") }
         }
         .This => .Some("this")
         .Member { object, name, .. } => {
@@ -1402,7 +1402,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             c.flow = rest.clone()
             let ty = c.expr(a, e, .Some(subject))
-            if !c.assignable(a, ty, subject) && !c.assignable(a, subject, ty) {
+            if ty != UNDEFINED && !c.share_values(a, ty, subject) {
                 c.report(e, 2678, "Type '${c.t.show(ty)}' is not comparable to type '${c.t.show(subject)}'.")
             }
             c.narrow_ref(a, expr, .Is(ty))
@@ -1969,13 +1969,27 @@ pub fn Checker.is_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool
 }
 
 pub fn Checker.comparable(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
-    if c.is_nullish(x) || c.is_nullish(y) { return true }
+    x == UNDEFINED || y == UNDEFINED || c.share_values(a, x, y)
+}
+
+/// Whether some member of `x` and some member of `y` can be the same value.
+fn Checker.share_values(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
     for i in c.t.parts(x) {
         for j in c.t.parts(y) {
             if c.assignable(a, i, j) || c.assignable(a, j, i) || c.lists_compare(a, i, j) { return true }
+            // A type parameter is only as far from a type as its bound is.
+            let bound_i = c.t.kinds[i] is .Param { .. }
+            let bound_j = c.t.kinds[j] is .Param { .. }
+            if bound_i && c.bound_shares(a, i, j, bound_j) || bound_j && c.bound_shares(a, j, i, bound_i) { return true }
         }
     }
     x == NEVER || y == NEVER
+}
+
+fn Checker.bound_shares(mut c: Checker, a: syntax.Ast, param: u32, other: u32, both: bool) -> bool {
+    let .Param { bound: .Some(bound), .. } = c.t.kinds[param] else { return !both }
+    if both && !(c.t.kinds[bound] is .Param { .. }) { return false }
+    c.share_values(a, bound, other)
 }
 
 pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 {
