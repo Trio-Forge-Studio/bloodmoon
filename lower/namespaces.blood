@@ -5,10 +5,108 @@ pub fn emits_namespace(a: syntax.Ast, id: u32) -> bool {
     a.nodes[id].data is .Namespace { .. } && check.has_values(a, id) && !check.is_ambient(a, id)
 }
 
-pub fn Lower.namespace_declaration(mut l: Lower, a: syntax.Ast, id: u32) {
-    if emits_namespace(a, id) { l.report(id, "Bloodmoon does not support a namespace with values yet") }
+/// Lowers `namespace N { ... }`: a table, and a block that fills it.
+pub fn Lower.namespace_declaration(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
+    if !emits_namespace(a, id) { return }
+    let .Namespace { name, body, .. } = a.nodes[id].data else { return }
+    let sym = l.c.b.of[name]
+    l.check_name(a, name)
+    let table = l.declared(a, name)
+    // A namespace that reads itself is hoisted below, and roblox-ts still declares it here.
+    done.push(if l.hoisted.contains(sym) { .Assign { target: table.clone(), op: "=", value: .Table([]) } } else { .Local { names: [table.clone()], values: [.Table([])] } })
+    let code: Vec<luau.Stmt> = []
+    let container = l.temp("container")
+    if l.has_exports(sym) { code.push(.Local { names: [container.clone()], values: [move table] }) }
+    l.containers.insert(sym, container.clone())
+    if a.nodes[body].data is .Block(stmts) {
+        l.plan_exports(a, sym, container)
+        code.append_move(l.statements(a, body, stmts))
+    } else if a.nodes[body].data is .Namespace { name: inner, .. } {
+        l.namespace_declaration(a, mut code, body)
+        code.push(l.exported_name(a, container, inner))
+    }
+    done.push(.Do(move code))
 }
 
-pub fn Lower.import_alias(mut l: Lower, a: syntax.Ast, id: u32) {
-    if !check.is_ambient(a, id) { l.report(id, "Bloodmoon does not support `import A = B` yet") }
+priv fn Lower.exported_name(mut l: Lower, a: syntax.Ast, container: luau.Expr, name: u32) -> luau.Stmt {
+    .Assign { target: luau.prop(container.clone(), a.text(name)), op: "=", value: l.declared(a, name) }
+}
+
+/// Whether a namespace exports anything, types included.
+priv fn Lower.has_exports(l: Lower, sym: u32) -> bool {
+    let .Some(held) = l.c.b.members.get_view(sym) else { return false }
+    held.values.len() + held.types.len() + held.spaces.len() > 0
+}
+
+/// Plans `_container.x = x` after the statement that declares each exported `x`. One that
+/// can change only lives in the container.
+priv fn Lower.plan_exports(mut l: Lower, a: syntax.Ast, owner: u32, container: luau.Expr) {
+    let .Some(held) = l.c.b.members.get_view(owner) else { return }
+    for name in held.values.keys_view().clone() {
+        let sym = l.c.b.member_of(owner, name, .Value) ?? check.NO_SYM
+        if !l.leaves_name(sym) { continue }
+        if l.is_mutable(l.c.b.value_of(sym)) {
+            // roblox-ts forgets it, and the Luau reads what is not there.
+            let decl = l.c.b.syms[sym].decls[0]
+            if in_module(a, decl) { l.report(decl, "Bloodmoon does not support an exported `let` in a `module`; write `namespace`") }
+            continue
+        }
+        if l.value_statement(a, sym) is .Some(statement) {
+            let after = l.exporting.lookup(statement) ?? []
+            after.push(.Assign { target: luau.prop(container.clone(), name), op: "=", value: luau.name(name) })
+            l.exporting.insert(statement, move after)
+        }
+    }
+}
+
+/// Whether a node is in a namespace written with the old word for it, `module`.
+priv fn in_module(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        let .Namespace { name, .. } = a.nodes[at].data else { continue }
+        if a.files[a.file_of(at)].text[a.nodes[at].start..a.nodes[name].start].trim().ends_with("module") { return true }
+    }
+    false
+}
+
+/// Whether roblox-ts exports a name: not when it only stands for types or a `const enum`.
+pub fn Lower.leaves_name(l: Lower, sym: u32) -> bool {
+    let real = l.c.b.value_of(sym)
+    real != check.NO_SYM && !(l.c.b.syms[real].kind is .ConstEnum | .Interface | .Alias | .TypeParam)
+}
+
+/// The first statement that declares a symbol as more than a type.
+priv fn Lower.value_statement(l: Lower, a: syntax.Ast, sym: u32) -> Option<u32> {
+    let best: Option<u32> = .None
+    for d in l.c.b.syms[sym].decls {
+        let at = d
+        while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+        let kept = match a.nodes[at].data {
+            .Func { body: .None, .. } | .Alias { .. } | .Interface { .. } => false
+            .Var { mods, .. } | .Func { mods, .. } | .Enum { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } => !mods.declared
+            _ => true
+        }
+        if kept && (best is .None || a.nodes[at].start < a.nodes[best ?? at].start) { best = .Some(at) }
+    }
+    best
+}
+
+/// Lowers `import A = N.B`, which is a variable even when it only names a type.
+pub fn Lower.import_alias(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
+    let .ImportAlias { name, target, .. } = a.nodes[id].data else { return }
+    let value = l.entity_name(a, target)
+    let _ = l.define(a, mut done, name, .Some(move value))
+}
+
+priv fn Lower.entity_name(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
+    if a.nodes[id].data is .Member { object, name, .. } { return luau.prop(l.entity_name(a, object), name) }
+    l.check_name(a, id)
+    l.variable(a, id)
+}
+
+/// Where the `let` that a namespace exports lives.
+pub fn Lower.container_of(l: Lower, sym: u32) -> Option<luau.Expr> {
+    let .Some(container) = l.containers.lookup(l.c.b.syms[sym].home) else { return .None }
+    .Some(luau.prop(container.clone(), l.c.b.syms[sym].name))
 }
