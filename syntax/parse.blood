@@ -238,13 +238,9 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
             if p.at_word("export") { mods.exported = true } else { mods.declared = true }
             p.pos += 1
         }
-        if p.at_word("default") { fail unsupported(p, "`export default`") }
-        if p.at(.LBrace) && p.peek(1) == Tok.RBrace {
-            p.pos += 2
-            if p.at(.Semi) { p.pos += 1 }
-            return p.finish(from, .Empty)
-        }
-        if !p.at(.Word) || (p.at_word("import") && !p.at_import_alias()) { fail unsupported(p, "this form of `export`") }
+        if mods.exported && p.eat_word("default") { return p.export_default(from)? }
+        if mods.exported && p.export_statement(from)? is .Some(done) { return done }
+        if !p.at(.Word) { fail p.wanted("a declaration") }
         return p.declaration(from, mods)?
     }
     if word == "if" {
@@ -309,8 +305,7 @@ pub fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
-    if one_of(["const", "let", "var", "function", "class", "enum", "import"], word) { return true }
-    if p.at_global() { return true }
+    if one_of(["const", "let", "var", "function", "class", "enum"], word) || p.at_import() || p.at_global() { return true }
     if word == "module" && p.peek(1) == Tok.Str && !p.toks[p.pos + 1].newline { return true }
     one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
 }
@@ -358,6 +353,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
     if word == "enum" { return p.enum_declaration(from, mods)? }
     if word == "namespace" || word == "module" { return p.namespace_declaration(from, mods)? }
     if p.at_import_alias() { return p.import_alias(from, mods)? }
+    if p.at_import() { return p.import_statement(from, mods)? }
     fail unsupported(p, "`$word` declarations")
 }
 
@@ -943,7 +939,8 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     }
     if word == "class" { return p.class_like(from, [], Mods {}, true)? }
     if word == "super" { return p.super_word()? }
-    if one_of(["import", "await"], word) { fail unsupported(p, "`$word` expressions") }
+    if word == "import" { return p.import_call()? }
+    if word == "await" { fail unsupported(p, "`await` expressions") }
     p.ident()?
 }
 
