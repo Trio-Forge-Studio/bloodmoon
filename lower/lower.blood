@@ -11,6 +11,8 @@ pub struct Lower {
     pub next_temp: u32
     /// Variables that go by a temporary's name for now.
     pub renamed: Map<u32, luau.Expr>
+    /// By `for` loop: what carries its variables into the next turn, needed before each `continue`.
+    pub finishers: Map<u32, Vec<luau.Stmt>> = Map.new()
     /// Symbols declared before their own declaration, and whether one was considered.
     pub hoisted: Set<u32>
     /// By statement or case clause: the names to declare ahead of it.
@@ -249,7 +251,7 @@ pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
 /// Whether running other code first could change what `e` gives.
 pub fn Lower.might_change(l: Lower, a: syntax.Ast, e: luau.Expr, node: Option<u32>) -> bool {
     match e {
-        .Temp { .. } | .Nil | .True | .False | .Num(_) | .Str(_) | .Func { .. } | .VarArgs => false
+        .Temp { .. } | .Nil | .True | .False | .Num(_) | .Str { .. } | .Func { .. } | .VarArgs => false
         .Paren(inner) => l.might_change(a, inner.view(), .None)
         .If { cond, yes, no } => l.might_change(a, cond.view(), .None) || l.might_change(a, yes.view(), .None) || l.might_change(a, no.view(), .None)
         .Bin { left, right, .. } => l.might_change(a, left.view(), .None) || l.might_change(a, right.view(), .None)
@@ -266,7 +268,7 @@ pub fn Lower.might_change(l: Lower, a: syntax.Ast, e: luau.Expr, node: Option<u3
             }
             false
         }
-        _ => if node is .Some(n) { !l.is_const_name(a, a.skip_down(n)) } else { true }
+        _ => if node is .Some(n) { !l.is_const_name(a, a.skip_down(n)) && !l.is_enum_read(a, a.skip_down(n)) } else { true }
     }
 }
 
@@ -489,13 +491,13 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
         .Super => luau.name("super")
         .Class { .. } => l.class(a, mut out, id)
         .Num(text) => .Num(text.clone())
-        .Str(raw) => luau.string(raw)
-        .TplText(raw) => .Interp([.Text(raw.clone())])
+        .Str(raw) => .Str { text: luau_text(raw, false), quote: a.text(id).byte(0) }
+        .TplText(raw) => .Interp([.Text(luau_text(raw, true))])
         .Tpl { texts, exprs } => {
             let values = l.in_order(a, mut out, exprs)
             let parts: Vec<luau.Part> = []
             for i in 0..texts.len() {
-                if texts[i].len() > 0 { parts.push(.Text(texts[i].clone())) }
+                if texts[i].len() > 0 { parts.push(.Text(luau_text(texts[i], true))) }
                 if i < values.len() { parts.push(.Value(luau.take(mut values[i]))) }
             }
             .Interp(move parts)
@@ -865,7 +867,7 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
                     fields.push(luau.Field { key: move name, value: move value })
                     continue
                 }
-                if name is .Str(text) && luau.is_name(text) && value is .Func { params, varargs, body } {
+                if name is .Str { text, .. } && luau.is_name(text) && value is .Func { params, varargs, body } {
                     let takes_self = params.len() > 0 && params[0] is .Name(first) && first == "self"
                     let rest = if takes_self { params.slice(1, params.len()) } else { params.clone() }
                     let whole = if takes_self { target.clone() } else { luau.prop(target.clone(), text) }

@@ -8,8 +8,9 @@ pub enum Expr {
     True
     False
     Num { text: str }
-    /// The text between the quotes, escapes untouched.
-    Str { text: str }
+    /// The text between the quotes, escapes untouched. `quote` is the byte of the one it was
+    /// written with, or 0 to take what fits.
+    Str { text: str, quote: u8 }
     VarArgs
     Name { name: str }
     /// A variable the compiler introduced. `names.blood` gives it a free name.
@@ -83,7 +84,7 @@ pub fn is_name(name: str) -> bool {
 
 pub fn name(text: str) -> Expr { .Name(text.clone()) }
 
-pub fn string(text: str) -> Expr { .Str(text.clone()) }
+pub fn string(text: str) -> Expr { .Str { text: text.clone(), quote: 0 } }
 
 pub fn number(value: i64) -> Expr {
     if value < 0 { unary("-", .Num("${0 - value}")) } else { .Num("$value") }
@@ -125,7 +126,7 @@ pub fn prop(move base: Expr, field: str) -> Expr { .Prop { base: Box.new(indexab
 
 pub fn index(move base: Expr, move at: Expr) -> Expr { .Index { base: Box.new(indexable(move base)), index: Box.new(move at) } }
 
-pub fn Expr.is_primitive(e: Expr) -> bool { e is .Nil | .True | .False | .Num(_) | .Str(_) }
+pub fn Expr.is_primitive(e: Expr) -> bool { e is .Nil | .True | .False | .Num(_) | .Str { .. } }
 
 pub fn Expr.is_id(e: Expr) -> bool { e is .Name(_) | .Temp { .. } }
 
@@ -142,6 +143,7 @@ pub fn float(value: f64) -> Expr {
 /// The number a literal spells.
 pub fn literal_value(e: Expr) -> Option<f64> {
     match e {
+        .Paren(inner) => literal_value(inner.view())
         .Num(text) => syntax.number_value(text)
         .Un { op, expr } => {
             if op != "-" { return .None }
@@ -156,7 +158,8 @@ pub fn literal_value(e: Expr) -> Option<f64> {
 pub fn offset(expr: Expr, by: i64) -> Expr {
     if by == 0 { return expr.clone() }
     if expr is .Bin { op, left, right } && (op == "+" || op == "-") {
-        if literal_value(right.view()) is .Some(n) {
+        // A fraction would be rounded.
+        if literal_value(right.view()) is .Some(n) && n.to_i64().to_f64() == n {
             let moved = if op == "-" { n - by.to_f64() } else { n + by.to_f64() }
             return if moved == 0.0 { left.get() } else { binary(left.get(), op, float(moved)) }
         }

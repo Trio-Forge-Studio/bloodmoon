@@ -1,0 +1,240 @@
+namespace lower
+
+/// The whole number `id` always is, told from its text and from the `const`s it names, never
+/// from its type. With `started`, those must have run before `id` does.
+pub fn Lower.constant_whole(l: Lower, a: syntax.Ast, id: u32, started: bool) -> Option<f64> {
+    let known: Map<u32, Option<f64>> = Map.new()
+    l.whole_of(a, id, started, mut known)
+}
+
+priv fn Lower.whole_of(l: Lower, a: syntax.Ast, id: u32, started: bool, mut known: Map<u32, Option<f64>>) -> Option<f64> {
+    let at = a.skip_down(id)
+    if known.lookup(at) is .Some(value) { return value }
+    // What a constant that names itself finds.
+    known.insert(at, .None)
+    let value = l.number_of(a, at, started, mut known)
+    // Past this a number is not exact.
+    if value is .Some(n) && !(n.abs() <= 9007199254740991.0 && n.to_i64().to_f64() == n) { value = .None }
+    known.insert(at, value)
+    value
+}
+
+priv fn Lower.number_of(l: Lower, a: syntax.Ast, id: u32, started: bool, mut known: Map<u32, Option<f64>>) -> Option<f64> {
+    match a.nodes[id].data {
+        .Num(text) => syntax.number_value(text)
+        .Unary { op: .Minus, expr } => {
+            let .Some(n) = l.whole_of(a, expr, started, mut known) else { return .None }
+            .Some(0.0 - n)
+        }
+        .Binary { op, left, right } => {
+            let .Some(x) = l.whole_of(a, left, started, mut known) else { return .None }
+            let .Some(y) = l.whole_of(a, right, started, mut known) else { return .None }
+            match op {
+                .Add => .Some(x + y)
+                .Sub => .Some(x - y)
+                .Mul => .Some(x * y)
+                .Div => .Some(x / y)
+                .Pow => .Some(x.pow(y))
+                _ => .None
+            }
+        }
+        .Ident(_) => {
+            let sym = l.c.b.of[id]
+            if sym == check.NO_SYM || l.c.b.uses.contains(id) || l.c.b.syms[sym].decls.len() == 0 { return .None }
+            let .Some(from) = l.start_of(a, id, l.c.b.syms[sym].decls[0], started) else { return .None }
+            l.whole_of(a, from, started, mut known)
+        }
+        _ => .None
+    }
+}
+
+/// What the `const` declared at `decl` starts as, when `id` may count on it.
+priv fn Lower.start_of(l: Lower, a: syntax.Ast, id: u32, decl: u32, started: bool) -> Option<u32> {
+    // A declared name, or the `Decl` or pattern item around it.
+    let own = if a.nodes[decl].data is .Ident(_) { a.parent(decl) } else { decl }
+    let whole = own
+    while (a.nodes[whole].data is .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { whole = a.parent(whole) }
+    let .Decl { name, init: .Some(init), .. } = a.nodes[whole].data else { return .None }
+    let list = a.parent(whole)
+    let .Var { kind: .Const, mods, .. } = a.nodes[list].data else { return .None }
+    if mods.declared || a.file_of(whole) != a.file_of(id) { return .None }
+    if started {
+        // The step is read before the loop starts, and a function may run before the constant.
+        if a.nodes[whole].end > a.nodes[id].full || !a.within(id, a.parent(list)) || function_of(a, whole) != function_of(a, id) { return .None }
+    }
+    if own == whole { return .Some(init) }
+    // `const [a, b] = [1, 2]`.
+    if a.parent(own) != name { return .None }
+    let .ArrPat(targets) = a.nodes[name].data else { return .None }
+    let .Array(items) = a.nodes[a.skip_down(init)].data else { return .None }
+    if a.nodes[own].data is .PatItem { rest: true, .. } { return .None }
+    for i in items {
+        if a.nodes[i].data is .Spread(_) { return .None }
+    }
+    for i in 0..targets.len() {
+        if targets[i] == own && i < items.len() && !(a.nodes[items[i]].data is .Hole) { return .Some(items[i]) }
+    }
+    .None
+}
+
+priv fn function_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while !(a.nodes[at].data is .Func { .. } | .StaticBlock(_) | .File(_)) { at = a.parent(at) }
+    at
+}
+
+/// How far each turn of a loop moves its variable. `expr` is what the source calls that, and
+/// `back` whether it is taken away.
+priv struct Stride {
+    value: f64
+    expr: Option<u32> = .None
+    back: bool = false
+}
+
+priv fn Lower.is_var(l: Lower, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    let at = a.skip_down(id)
+    a.nodes[at].data is .Ident(_) && l.c.b.of[at] == sym
+}
+
+/// The stride of `i++`, `i -= 2` or `i = 2 + i`, for the variable `sym`.
+priv fn Lower.stride(l: Lower, a: syntax.Ast, update: u32, sym: u32) -> Option<Stride> {
+    match a.nodes[a.skip_down(update)].data {
+        .Step { expr, up, .. } => if l.is_var(a, expr, sym) { .Some(Stride { value: if up { 1.0 } else { -1.0 } }) } else { .None }
+        .Assign { op, left, right } => {
+            if !l.is_var(a, left, sym) { return .None }
+            let by = right
+            let back = op == syntax.Op.Sub
+            if op == syntax.Op.Set {
+                let .Binary { op: inner, left: x, right: y } = a.nodes[a.skip_down(right)].data else { return .None }
+                if !(inner is .Add | .Sub) { return .None }
+                back = inner == syntax.Op.Sub
+                if l.is_var(a, x, sym) {
+                    by = y
+                } else if !back && l.is_var(a, y, sym) {
+                    by = x
+                } else {
+                    return .None
+                }
+            } else if !(op is .Add | .Sub) {
+                return .None
+            }
+            let .Some(n) = l.constant_whole(a, by, true) else { return .None }
+            .Some(Stride { value: if back { 0.0 - n } else { n }, expr: .Some(by), back })
+        }
+        _ => .None
+    }
+}
+
+/// `for (let i = a; i < b; i++)` as Luau's numeric `for`, when nothing tells them apart.
+priv fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<luau.Stmt>> {
+    let .For { init: .Some(init), cond: .Some(cond), update: .Some(update), body } = a.nodes[id].data else { return .None }
+    let .Var { kind: .Let, decls, .. } = a.nodes[init].data else { return .None }
+    if decls.len() != 1 { return .None }
+    let .Decl { name, init: .Some(first), .. } = a.nodes[decls[0]].data else { return .None }
+    if !(a.nodes[name].data is .Ident(_)) || l.constant_whole(a, first, false) is .None { return .None }
+    let sym = l.c.b.of[name]
+    let .Some(stride) = l.stride(a, update, sym) else { return .None }
+    if stride.value == 0.0 { return .None }
+    let .Binary { op, left, right } = a.nodes[a.skip_down(cond)].data else { return .None }
+    if !(op is .Lt | .Le | .Gt | .Ge) { return .None }
+    let flipped = !l.is_var(a, left, sym)
+    if flipped && !l.is_var(a, right, sym) { return .None }
+    let limit = if flipped { left } else { right }
+    let up = (op is .Lt | .Le) != flipped
+    if up != (stride.value > 0.0) || l.constant_whole(a, limit, false) is .None { return .None }
+    for r in l.uses(a, sym, body) {
+        if is_written(a, r) { return .None }
+    }
+    let out: Vec<luau.Stmt> = []
+    let var = l.declared(a, name)
+    let from = l.expr(a, mut out, first)
+    let to = l.expr(a, mut out, limit)
+    let step = luau.float(stride.value)
+    if stride.expr is .Some(e) {
+        let written = l.expr(a, mut out, e)
+        if luau.literal_value(written) is .None { step = if stride.back { luau.unary("-", move written) } else { move written } }
+    }
+    let code = l.nested(a, body)
+    if op is .Lt | .Gt { to = luau.offset(to, if up { -1 } else { 1 }) }
+    out.push(.NumFor { range: Box.new(luau.Range { name: move var, from: move from, to: move to, step: .Some(move step) }), body: move code })
+    .Some(out)
+}
+
+/// Declares the variables of a loop. JavaScript gives each turn its own copy of them, which
+/// shows when a closure keeps one, or when the body writes it: then a temporary outside the loop
+/// carries the value from one turn to the next.
+priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut code: Vec<luau.Stmt>, id: u32, init: u32, decls: Vec<u32>, update: Option<u32>) {
+    let copied: Vec<u32> = []
+    for d in decls {
+        let .Decl { name: whole, .. } = a.nodes[d].data else { continue }
+        for name in declared_names(a, whole) {
+            if l.needs_copy(a, l.c.b.of[name], id, update) { copied.push(name) }
+        }
+    }
+    for name in copied {
+        let sym = l.c.b.of[name]
+        let text = l.c.b.syms[sym].name.clone()
+        // What the initializer reads must stay the very first variable.
+        if l.uses(a, sym, init).len() > 0 { text.push("Copy") }
+        l.renamed.insert(sym, l.temp(text))
+    }
+    for d in decls { l.declaration(a, mut out, d) }
+    let finish: Vec<luau.Stmt> = []
+    for name in copied {
+        let sym = l.c.b.of[name]
+        let carried = l.declared(a, name)
+        let _ = l.renamed.remove(sym)
+        let real = l.declared(a, name)
+        if l.uses(a, sym, init).len() > 0 { carried = l.keep(mut out, move carried, l.c.b.syms[sym].name) }
+        code.push(.Local { names: [real.clone()], values: [carried.clone()] })
+        finish.push(.Assign { target: move carried, op: "=", value: move real })
+    }
+    l.finishers.insert(id, move finish)
+}
+
+priv fn Lower.needs_copy(mut l: Lower, a: syntax.Ast, sym: u32, id: u32, update: Option<u32>) -> bool {
+    for r in l.uses(a, sym, id) {
+        if is_written(a, r) && !(update is .Some(u) && a.within(r, u)) { return true }
+        let at = r
+        while at != id {
+            if a.nodes[at].data is .Func { .. } { return true }
+            at = a.parent(at)
+        }
+    }
+    false
+}
+
+pub fn Lower.for_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    if l.numeric_for(a, id) is .Some(done) { return done }
+    let .For { init, cond, update, body } = a.nodes[id].data else { return [] }
+    let out: Vec<luau.Stmt> = []
+    let code: Vec<luau.Stmt> = []
+    if init is .Some(i) {
+        if a.nodes[i].data is .Var { decls, .. } {
+            l.loop_variables(a, mut out, mut code, id, i, decls, update)
+        } else {
+            let done = l.eval(a, mut out, i)
+            out.append_move(move done)
+        }
+    }
+    if update is .Some(u) {
+        let again = l.keep(mut out, .False, "shouldIncrement")
+        let step: Vec<luau.Stmt> = []
+        let done = l.eval(a, mut step, u)
+        step.append_move(move done)
+        code.push(.If { cond: again.clone(), yes: move step, no: [.Assign { target: again.clone(), op: "=", value: .True }], chained: false })
+    }
+    let holds: luau.Expr = .True
+    if cond is .Some(c) {
+        let value = l.expr(a, mut code, c)
+        holds = l.truthy(a, mut code, move value, c)
+    }
+    if code.len() > 0 {
+        if cond is .Some(_) { code.push(.If { cond: luau.unary("not", move holds), yes: [.Break], no: [], chained: false }) }
+        holds = .True
+    }
+    code.append_move(l.nested(a, body))
+    if l.finishers.lookup(id) is .Some(finish) && !ends_final(code) { code.append_cloned(finish) }
+    out.push(.While { cond: move holds, body: move code })
+    if out.len() == 1 { out } else { [.Do(move out)] }
+}
