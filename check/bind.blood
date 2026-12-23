@@ -11,6 +11,9 @@ pub enum SymKind {
     Interface
     Alias
     TypeParam
+    Enum
+    ConstEnum
+    EnumMember
 }
 
 /// One name, in either the value or the type namespace.
@@ -41,6 +44,8 @@ pub struct Bound {
     pub undefined: u32
     /// The first node of the program's own files. The library's come before it.
     pub user: u32
+    /// By symbol: the members of an enum.
+    pub members: Map<u32, Scope>
     priv scopes: Vec<Scope>
     priv lib: bool
 }
@@ -56,6 +61,8 @@ pub struct Diag {
 pub struct Scope {
     pub values: Map<str, u32>
     pub types: Map<str, u32>
+    /// What can stand before the `.` of a type name.
+    pub spaces: Map<str, u32>
 }
 
 /// Type names the checker knows without a declaration.
@@ -71,10 +78,13 @@ pub fn is_intrinsic(name: str) -> bool {
     false
 }
 
+/// Whether `name` is a type no declaration can replace.
+pub fn is_keyword_type(name: str) -> bool { is_intrinsic(name) && name != "defined" && name != "NonNullable" }
+
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, user: a.nodes.len().to_u32(), scopes: [], lib: true }
+    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), scopes: [], lib: true }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
     }
@@ -110,7 +120,7 @@ pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
     b.pop()
 }
 
-pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new() } }
+pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new(), spaces: Map.new() } }
 
 pub fn Bound.push(mut b: Bound) { b.scopes.push(Scope.new()) }
 
@@ -181,6 +191,7 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             }
             .Interface { name, mods, .. } => b.declare(a, name, s, .Interface, mods.exported)
             .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
+            .Enum { .. } => b.declare_enum(a, s)
             _ => {}
         }
     }
@@ -210,6 +221,9 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
             } else if b.syms[sym].kind is .Func {
                 let name = b.syms[sym].name.clone()
                 b.report(id, 2630, "Cannot assign to '$name' because it is a function.")
+            } else if b.syms[sym].kind is .Enum | .ConstEnum {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2628, "Cannot assign to '$name' because it is an enum.")
             }
         }
         .Array(items) => {
@@ -281,6 +295,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .TName { name, args } => {
             b.visit_all(a, args)
+            if is_keyword_type(name) { return }
             if b.find(name, true) is .Some(sym) {
                 b.of[id] = sym
             } else if !is_intrinsic(name) {
@@ -381,6 +396,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, ty)
             b.pop()
         }
+        .Enum { .. } => b.visit_enum(a, id)
+        .TQualified { .. } => b.visit_qualified(a, id)
         .Assign { left, right, .. } => {
             b.visit(a, left)
             b.visit(a, right)
@@ -394,7 +411,6 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .TMapped { param, renamed, ty, .. } => b.visit_mapped(a, param, renamed, ty)
         .TInfer(param) => b.visit_infer(a, param)
         // Its namespace is not resolved yet.
-        .TQualified { args, .. } => b.visit_all(a, args)
         .MAccessor { key, func, .. } => {
             b.visit_key(a, key)
             b.visit(a, func)

@@ -1,0 +1,478 @@
+namespace check
+
+// ---- Names ----
+
+/// The text of a member's name, when it is known before the program runs.
+pub fn member_name(a: syntax.Ast, key: u32) -> Option<str> {
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Str(raw) | .TplText(raw) => .Some(cooked(raw))
+        .Num(text) => .Some(js_number(number_of(text)))
+        .Computed(expr) => match a.nodes[expr].data {
+            .Str(_) | .TplText(_) | .Num(_) => member_name(a, expr)
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// Declares an enum, which is a value, a type and a space of types at once.
+pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Enum { name, members, is_const, mods } = a.nodes[id].data else { return }
+    let .Ident(text) = a.nodes[name].data else { return }
+    let top = b.scopes.len() - 1
+    let kind: SymKind = if is_const { .ConstEnum } else { .Enum }
+    let value = b.scopes[top].values.lookup(text)
+    let sym = value ?? b.scopes[top].types.lookup(text) ?? NO_SYM
+    if sym != NO_SYM && b.syms[sym].kind != kind {
+
+        b.report(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+        b.of[name] = sym
+        return
+    }
+    if sym == NO_SYM {
+        sym = b.syms.len().to_u32()
+        b.syms.push(Symbol { name: text.clone(), kind, decls: [], exported: mods.exported, assigned: false, lib: b.lib })
+        b.scopes[top].values.insert(text.clone(), sym)
+        b.scopes[top].types.insert(text.clone(), sym)
+        b.scopes[top].spaces.insert(text.clone(), sym)
+        b.members.insert(sym, Scope.new())
+    }
+    b.syms[sym].decls.push(id)
+    b.of[name] = sym
+    let held = b.members.lookup(sym) ?? Scope.new()
+    for m in members {
+        let .EnumMember { key, .. } = a.nodes[m].data else { continue }
+        let .Some(own) = member_name(a, key) else { continue }
+        if held.values.contains(own) {
+            b.report(key, 2300, "Duplicate identifier '$own'.")
+            continue
+        }
+        let member = b.syms.len().to_u32()
+        b.syms.push(Symbol { name: own.clone(), kind: .EnumMember, decls: [m], exported: false, assigned: false, lib: b.lib })
+        held.values.insert(own.clone(), member)
+        held.types.insert(move own, member)
+        b.of[key] = member
+    }
+    b.members.insert(sym, move held)
+}
+
+/// Resolves the initializers of an enum, which see its members by their bare names.
+pub fn Bound.visit_enum(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Enum { name, members, .. } = a.nodes[id].data else { return }
+    let sym = b.of[name]
+    b.push()
+    let top = b.scopes.len() - 1
+    if b.members.lookup(sym) is .Some(held) { b.scopes[top].values = held.values.clone() }
+    for m in members {
+        let .EnumMember { key, init } = a.nodes[m].data else { continue }
+        b.visit_key(a, key)
+        b.visit_opt(a, init)
+    }
+    b.pop()
+}
+
+/// Resolves the type `N.T`.
+pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .TQualified { space, name, args } = a.nodes[id].data else { return }
+    b.visit_all(a, args)
+    let owner = b.visit_space(a, space)
+    if owner == NO_SYM { return }
+    let found: Option<u32> = if b.members.get_view(owner) is .Some(held) { held.types.lookup(name) } else { .None }
+    if found is .Some(sym) {
+        b.of[id] = sym
+        return
+    }
+    b.report(id, 2694, "Namespace '${a.text(space)}' has no exported member '$name'.")
+}
+
+/// Resolves what stands before the last `.` of a qualified type.
+pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
+    let found: Option<u32> = .None
+    match a.nodes[id].data {
+        .Ident(name) => {
+            let i = b.scopes.len()
+            while i > 0 && found is .None {
+                i -= 1
+                found = b.scopes[i].spaces.lookup(name)
+            }
+            if found is .None { b.report(id, 2503, "Cannot find namespace '$name'.") }
+        }
+        .Member { object, name, .. } => {
+            let owner = b.visit_space(a, object)
+            if owner == NO_SYM { return NO_SYM }
+            if b.members.get_view(owner) is .Some(held) { found = held.spaces.lookup(name) }
+            if found is .None { b.report(id, 2694, "Namespace '${a.text(object)}' has no exported member '$name'.") }
+        }
+        _ => {}
+    }
+    let sym = found ?? NO_SYM
+    b.of[id] = sym
+    sym
+}
+
+// ---- Constants ----
+
+/// The symbol that `A` or `A.B.C` names, or `NO_SYM`.
+pub fn Checker.entity(c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Ident(_) => c.b.of[id]
+        .Member { object, name, .. } => {
+            let owner = c.entity(a, object)
+            if owner == NO_SYM { return NO_SYM }
+            if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) ?? NO_SYM } else { NO_SYM }
+        }
+        _ => NO_SYM
+    }
+}
+
+/// The enum a member belongs to.
+pub fn enum_of(a: syntax.Ast, member: u32) -> u32 { a.parent(member) }
+
+pub fn is_const_enum(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Enum { is_const: true, .. } }
+
+/// Whether `declare` covers a node, or its file only holds declarations.
+pub fn is_ambient(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Enum { mods, .. } | .Namespace { mods, .. } | .Var { mods, .. } | .Func { mods, .. } => {
+                if mods.declared { return true }
+            }
+            .File(_) => { return a.origin(at) != syntax.Origin.Module }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+/// What the program knows of a member before it runs.
+pub fn Checker.enum_value(mut c: Checker, a: syntax.Ast, member: u32) -> Const {
+    c.enum_values(a, enum_of(a, member))
+    c.constants.lookup(member) ?? Const.Unknown
+}
+
+/// Works out the members of one enum declaration, each from the one before it.
+priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
+    if !c.valued.insert(id) { return }
+    let .Enum { members, is_const, .. } = a.nodes[id].data else { return }
+    let next: Option<f64> = .Some(0.0)
+    for m in members {
+        let .EnumMember { key, init } = a.nodes[m].data else { continue }
+        if member_name(a, key) is .Some(name) {
+            if is_numeric_name(name) { c.report(key, 2452, "An enum member cannot have a numeric name.") }
+        } else {
+            c.report(key, 1164, "Computed property names are not allowed in enums.")
+        }
+        let value: Const = .Unknown
+        if init is .Some(e) {
+            value = c.member_value(a, m, e, is_const)
+        } else if is_ambient(a, id) && !is_const {
+            value = .Unknown
+        } else if next is .Some(n) {
+            value = .Number(n)
+        } else {
+            c.report(key, 1061, "Enum member must have initializer.")
+        }
+        next = if value is .Number(n) { .Some(n + 1.0) } else { .None }
+        c.constants.insert(m, move value)
+    }
+}
+
+priv fn is_numeric_name(name: str) -> bool {
+    if name == "Infinity" || name == "-Infinity" || name == "NaN" { return false }
+    let value = std.num.parse_f64(name) catch { std.Malformed { .. } => { return false } }
+    js_number(value) == name
+}
+
+priv fn Checker.member_value(mut c: Checker, a: syntax.Ast, member: u32, init: u32, is_const: bool) -> Const {
+    let value = c.constant(a, init, .Some(member))
+    if is_const {
+        match value {
+            .Number(n) => {
+                if std.f64.is_nan(n) {
+                    c.report(init, 2478, "'const' enum member initializer was evaluated to disallowed value 'NaN'.")
+                } else if std.f64.is_infinite(n) {
+                    c.report(init, 2477, "'const' enum member initializer was evaluated to a non-finite value.")
+                }
+            }
+            .Unknown => c.report(init, 2474, "const enum member initializers must be constant expressions.")
+            _ => {}
+        }
+    } else if value is .Unknown {
+        if is_ambient(a, member) {
+            c.report(init, 1066, "In ambient enum declarations member initializer must be constant expression.")
+        } else {
+            let given = c.expr(a, init, .None)
+            if !c.assignable(a, given, NUM) {
+                c.report(init, 18033, "Type '${c.t.show(given)}' is not assignable to type 'number' as required for computed enum member values.")
+            }
+        }
+    }
+    value
+}
+
+/// The value of an expression TypeScript works out itself. `site` is the enum member it is
+/// written in: a member can only use what comes before it.
+pub fn Checker.constant(mut c: Checker, a: syntax.Ast, id: u32, site: Option<u32>) -> Const {
+    match a.nodes[id].data {
+        .Paren(expr) => c.constant(a, expr, site)
+        .Str(raw) | .TplText(raw) => .Text(cooked(raw))
+        .Num(text) => .Number(number_of(text))
+        .Unary { op, expr } => {
+            let .Number(n) = c.constant(a, expr, site) else { return .Unknown }
+            match op {
+                .Plus => .Number(n)
+                .Minus => .Number(-n)
+                .BitNot => .Number(flipped(n))
+                _ => .Unknown
+            }
+        }
+        .Binary { op, left, right } => {
+            let x = c.constant(a, left, site)
+            let y = c.constant(a, right, site)
+            if x is .Number(m) && y is .Number(n) {
+                let .Some(value) = fold(op, m, n) else { return .Unknown }
+                return .Number(value)
+            }
+            if x is .Unknown || y is .Unknown || op != syntax.Op.Add { return .Unknown }
+            .Text("${const_text(x)}${const_text(y)}")
+        }
+        .Tpl { texts, exprs } => {
+            let out = cooked(texts[0])
+            for i in 0..exprs.len() {
+                let part = c.constant(a, exprs[i], site)
+                if part is .Unknown { return .Unknown }
+                out.push(const_text(part))
+                out.push(cooked(texts[i + 1]))
+            }
+            .Text(move out)
+        }
+        .Ident(_) | .Member { .. } => c.named_constant(a, id, c.entity(a, id), site)
+        .Index { object, index, .. } => {
+            let owner = c.entity(a, object)
+            if owner == NO_SYM || !(c.b.syms[owner].kind is .Enum | .ConstEnum) { return .Unknown }
+            if !(a.nodes[index].data is .Str(_) | .TplText(_)) { return .Unknown }
+            let .Some(name) = member_name(a, index) else { return .Unknown }
+            let sym = if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) ?? NO_SYM } else { NO_SYM }
+            c.named_constant(a, id, sym, site)
+        }
+        _ => .Unknown
+    }
+}
+
+pub fn const_text(value: Const) -> str {
+    match value {
+        .Text(text) => text.clone()
+        .Number(n) => js_number(n)
+        .Unknown => ""
+    }
+}
+
+/// The value of an enum member or of a `const` without a type.
+priv fn Checker.named_constant(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, site: Option<u32>) -> Const {
+    if sym == NO_SYM { return .Unknown }
+    let decl = c.b.syms[sym].decls[0]
+    if c.b.syms[sym].kind is .EnumMember {
+        if site is .Some(from) {
+            if from == decl {
+                c.report(id, 2565, "Property '${c.b.syms[sym].name}' is used before being assigned.")
+                return .Unknown
+            }
+            if !declared_before(a, decl, from) {
+                c.report(id, 2651, "A member initializer in a enum declaration cannot reference members declared after it, including members defined in other enums.")
+                return .Number(0.0)
+            }
+        }
+        return c.enum_value(a, decl)
+    }
+    if !(c.b.syms[sym].kind is .Const) { return .Unknown }
+    let .Decl { ty: .None, init: .Some(init), .. } = a.nodes[decl].data else { return .Unknown }
+    if site is .Some(from) && !declared_before(a, decl, from) { return .Unknown }
+    c.constant(a, init, .Some(decl))
+}
+
+/// Whether what `decl` declares is there when the code at `use_at` runs.
+pub fn declared_before(a: syntax.Ast, decl: u32, use_at: u32) -> bool {
+    if a.file_of(decl) != a.file_of(use_at) || a.nodes[decl].start < a.nodes[use_at].start { return true }
+    let home = a.parent(decl)
+    while !(a.nodes[home].data is .Func { .. } | .File(_)) { home = a.parent(home) }
+    // A function of its own runs later.
+    let at = a.parent(use_at)
+    while at != home {
+        if a.nodes[at].data is .Func { .. } { return true }
+        if a.parent(at) == at { return false }
+        at = a.parent(at)
+    }
+    false
+}
+
+// ---- Types ----
+
+/// The type an enum's name stands for: the union of its members' types.
+pub fn Checker.enum_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.t.enums.lookup(sym) is .Some(ty) { return ty }
+    let owner = c.b.syms[sym].name.clone()
+    let decls = c.b.syms[sym].decls.clone()
+    let types: Vec<u32> = []
+    let named: Vec<(u32, u32)> = []
+    for d in decls { c.enum_values(a, d) }
+    for d in decls {
+        let .Enum { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let .EnumMember { key, .. } = a.nodes[m].data else { continue }
+            let member = c.b.of[key]
+            if member == NO_SYM { continue }
+            let value: EnumValue = match c.constants.lookup(m) ?? Const.Unknown {
+                .Text(value) => .Text(value.clone())
+                .Number(n) => .Number(js_number(n))
+                .Unknown => .Computed(m)
+            }
+            let name = shown_member(owner, c.b.syms[member].name)
+            types.push(c.t.enum_lit(sym, name, value, false))
+            named.push((member, c.t.enum_lit(sym, name, value, true)))
+        }
+    }
+    // `Types.show` reads the enum's own name from this.
+    let _ = c.t.space(sym, owner)
+    let ty = if types.len() == 0 { c.t.enum_lit(sym, owner, .Computed(decls[0]), false) } else { c.t.union(types) }
+    c.t.enums.insert(sym, ty)
+    for pair in named { c.sym_ty.insert(pair.0, pair.1) }
+    ty
+}
+
+/// `E.A`, or `(typeof E)["a b"]` when the name needs its quotes.
+priv fn shown_member(owner: str, name: str) -> str {
+    let plain = name != "" && !syntax.is_digit(name.byte(0))
+    for i in 0..name.len() {
+        if !syntax.is_word_part(name.byte(i)) { plain = false }
+    }
+    if plain { "$owner.$name" } else { "(typeof $owner)[${quoted(name)}]" }
+}
+
+/// The type of a member read as a value.
+pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    let owner = c.b.of[a.children(enum_of(a, c.b.syms[sym].decls[0]))[0]]
+    let _ = c.enum_type(a, owner)
+    c.sym_ty.lookup(sym) ?? ANY
+}
+
+/// The property `name` of what an enum's name gives.
+pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
+    let found: Option<u32> = if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) } else { .None }
+    let .Some(sym) = found else { return .None }
+    .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl: c.b.syms[sym].decls[0] })
+}
+
+pub fn Checker.space_props(mut c: Checker, a: syntax.Ast, owner: u32) -> Vec<Prop> {
+    let names: Vec<str> = []
+    if c.b.members.get_view(owner) is .Some(held) {
+        for name in held.values.keys_view() { names.push(name.clone()) }
+    }
+    let out: Vec<Prop> = []
+    for name in names {
+        if c.space_prop(a, owner, name) is .Some(p) { out.push(p.clone()) }
+    }
+    out
+}
+
+/// What indexing an enum with a number gives: the name of a member, if it has numeric ones.
+pub fn Checker.space_element(mut c: Checker, a: syntax.Ast, owner: u32) -> Option<u32> {
+    if !(c.b.syms[owner].kind is .Enum | .ConstEnum) { return .None }
+    let whole = c.enum_type(a, owner)
+    for part in c.t.parts(whole) {
+        if c.t.is_numeric(part) { return .Some(STR) }
+    }
+    .None
+}
+
+/// Whether `from` fits `to` when either is a member of an enum. Nothing when neither is, or
+/// when their structure decides.
+pub fn Checker.member_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<bool> {
+    let source = c.t.kinds[from].clone()
+    let target = c.t.kinds[to].clone()
+    if source is .EnumLit { owner, value, .. } {
+        return match target {
+            .Str => .Some(value is .Text(_))
+            .Num => .Some(!(value is .Text(_)))
+            .StrLit { value: text, .. } => .Some(value is .Text(mine) && mine == cooked(text))
+            .NumLit { text, .. } => .Some(value is .Number(mine) && mine == literal_text(text))
+            .EnumLit { owner: other, value: wanted, .. } => .Some(owner == other && member_key(0, value, false) == member_key(0, wanted, false))
+            _ => .None
+        }
+    }
+    let .EnumLit { value, .. } = target else { return .None }
+    match source {
+        .Num => .Some(!(value is .Text(_)))
+        .NumLit { text, .. } => .Some(value is .Computed(_) || (value is .Number(wanted) && wanted == literal_text(text)))
+        .Param { bound: .Some(b), .. } => .Some(c.assignable(a, b, to))
+        .Inter(items) => {
+            for i in items {
+                if c.assignable(a, i, to) { return .Some(true) }
+            }
+            .Some(false)
+        }
+        _ => .Some(false)
+    }
+}
+
+/// The text of a number literal type as JavaScript writes the number.
+priv fn literal_text(text: str) -> str { if text.starts_with("-") { "-${literal_text(text[1..])}" } else { js_number(number_of(text)) } }
+
+/// Whether `x !== y` rules out the enum member `part` when `y` has type `ty`.
+pub fn Checker.rules_out(mut c: Checker, a: syntax.Ast, part: u32, ty: u32) -> bool {
+    if !(c.t.kinds[part] is .EnumLit { .. }) && !(c.t.kinds[ty] is .EnumLit { .. }) { return false }
+    c.t.is_unit(part) && c.t.is_unit(ty) && (c.assignable(a, part, ty) || c.assignable(a, ty, part))
+}
+
+// ---- Checks ----
+
+pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Enum { name, members, .. } = a.nodes[id].data else { return }
+    let sym = c.b.of[name]
+    if sym == NO_SYM || !(c.b.syms[sym].kind is .Enum | .ConstEnum) { return }
+    let text = c.b.syms[sym].name.clone()
+    if is_keyword_type(text) { c.report(name, 2431, "Enum name cannot be '$text'.") }
+    let _ = c.enum_type(a, sym)
+    for m in members {
+        if a.nodes[m].data is .EnumMember { init: .Some(init), .. } { let _ = c.expr(a, init, .None) }
+    }
+    // Only one declaration of a merged enum may count from 0.
+    let bare = false
+    for d in c.b.syms[sym].decls.clone() {
+        let .Enum { members, .. } = a.nodes[d].data else { continue }
+        if members.len() == 0 { continue }
+        if a.nodes[members[0]].data is .EnumMember { key, init: .None } {
+            if bare { c.report(key, 2432, "In an enum with multiple declarations, only one declaration can omit an initializer for its first enum element.") }
+            bare = true
+        }
+    }
+}
+
+/// Whether `id` is under `typeof` in a type.
+pub fn in_type_query(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    while a.nodes[up].data is .Member { .. } { up = a.parent(up) }
+    a.nodes[up].data is .TTypeof { .. }
+}
+
+/// Checks how the program uses an enum's name: `id` reads it, and has type `ty`.
+pub fn Checker.enum_use(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
+    let .Space { sym, name } = c.t.kinds[ty].clone() else { return }
+    if c.b.syms[sym].kind is .ConstEnum {
+        let up = a.parent(id)
+        let reads = a.nodes[up].data is .Member { object, .. } && object == id
+        let indexes = a.nodes[up].data is .Index { object, .. } && object == id
+        if !reads && !indexes && !in_type_query(a, id) && !(a.nodes[up].data is .ImportAlias { .. }) {
+            c.report(id, 2475, "'const' enums can only be used in property or index access expressions or the right hand side of an import declaration or export assignment or type query.")
+        }
+        if a.nodes[up].data is .Index { object, index, .. } && object == id && !(a.nodes[index].data is .Str(_) | .TplText(_)) {
+            c.report(index, 2476, "A const enum member can only be accessed using a string literal.")
+        }
+        return
+    }
+    if c.b.syms[sym].kind is .Enum && a.nodes[id].data is .Ident(_) && !in_type_query(a, id) && !c.b.syms[sym].lib {
+        let decl = c.b.syms[sym].decls[0]
+        if !is_ambient(a, decl) && !declared_before(a, decl, id) { c.report(id, 2450, "Enum '$name' used before its declaration.") }
+    }
+}

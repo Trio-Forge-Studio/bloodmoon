@@ -1,0 +1,86 @@
+namespace lower
+
+/// Whether an enum leaves something at run time: one without `const` or `declare`.
+pub fn emits_enum(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .Enum { is_const: false, .. } && !check.is_ambient(a, id)
+}
+
+/// A number the way roblox-ts writes one it worked out itself.
+pub fn number_value(value: f64) -> luau.Expr {
+    if value < 0.0 { luau.unary("-", .Num(check.js_number(0.0 - value))) } else { .Num(check.js_number(value)) }
+}
+
+/// The value of `E.A` when `E` is a `const enum`, which leaves no table to read it from.
+pub fn Lower.inlined(mut l: Lower, a: syntax.Ast, id: u32) -> Option<luau.Expr> {
+    let .Some(decl) = l.c.node_prop.lookup(id) else { return .None }
+    if !(a.nodes[decl].data is .EnumMember { .. }) || !check.is_const_enum(a, check.enum_of(a, decl)) { return .None }
+    match l.c.enum_value(a, decl) {
+        .Text(text) => .Some(luau.string(text))
+        .Number(n) => .Some(number_value(n))
+        .Unknown => .None
+    }
+}
+
+/// Lowers `enum E { ... }`: a table of its members which, when some are numbers, also finds
+/// their names by value.
+pub fn Lower.enum_declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, id: u32) {
+    if !emits_enum(a, id) { return }
+    let .Enum { name, members, .. } = a.nodes[id].data else { return }
+    let sym = l.c.b.of[name]
+    if l.c.b.syms[sym].decls.len() > 1 {
+        l.report(l.c.b.syms[sym].decls[0], "Enum merging is not supported!")
+        return
+    }
+    l.check_name(a, name)
+    let left = l.declared(a, name)
+    // An enum that reads itself is hoisted below, and roblox-ts still declares it here.
+    let hoisted = l.hoisted.contains(sym)
+    let values: Vec<check.Const> = []
+    let all_text = true
+    for m in members {
+        let value = l.c.enum_value(a, m)
+        if !(value is .Text(_)) { all_text = false }
+        values.push(move value)
+    }
+    if all_text {
+        let fields: Vec<luau.Field> = []
+        for i in 0..members.len() {
+            let .EnumMember { key, .. } = a.nodes[members[i]].data else { continue }
+            let by = l.key(a, mut out, key)
+            by = l.keep_if_complex(mut out, by.clone(), name_of(by))
+            fields.push(luau.Field { key: move by, value: luau.string(check.const_text(values[i])) })
+        }
+        let table: luau.Expr = .Table(move fields)
+        done.push(if hoisted { .Assign { target: move left, op: "=", value: move table } } else { .Local { names: [move left], values: [move table] } })
+        return
+    }
+    let body: Vec<luau.Stmt> = []
+    let inverse = l.keep(mut body, .Table([]), "inverse")
+    let meta: luau.Expr = .Table([luau.Field { key: luau.string("__index"), value: inverse.clone() }])
+    body.push(.Assign { target: left.clone(), op: "=", value: luau.call(luau.name("setmetatable"), [.Table([]), move meta]) })
+    for i in 0..members.len() {
+        let .EnumMember { key, init } = a.nodes[members[i]].data else { continue }
+        let by = l.key(a, mut body, key)
+        let from = if a.nodes[key].data is .Computed(expr) { expr } else { key }
+        // The initializer may change what the key was read from.
+        if l.might_change(a, by, .Some(from)) { by = l.keep(mut body, by.clone(), name_of(by)) }
+        let value: luau.Expr = .Nil
+        match values[i] {
+            .Text(text) => { value = luau.string(text) }
+            .Number(n) => {
+                if std.f64.is_nan(n) { l.report(members[i], "Bloodmoon does not support an enum member that is NaN") }
+                value = number_value(n)
+            }
+            .Unknown => {
+                if init is .Some(e) {
+                    let given = l.expr(a, mut body, e)
+                    value = l.keep_if_complex(mut body, move given, "value")
+                }
+            }
+        }
+        body.push(.Assign { target: luau.index(left.clone(), by.clone()), op: "=", value: value.clone() })
+        if !(values[i] is .Text(_)) { body.push(.Assign { target: luau.index(inverse.clone(), move value), op: "=", value: move by }) }
+    }
+    if !hoisted { done.push(.Local { names: [move left], values: [] }) }
+    done.push(.Do(move body))
+}

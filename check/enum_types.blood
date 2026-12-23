@@ -1,0 +1,93 @@
+namespace check
+
+/// What the member of an enum is worth.
+pub enum EnumValue {
+    /// Its text, with the escapes read.
+    Text { value: str }
+    /// As JavaScript writes it.
+    Number { text: str }
+    /// A number the program works out: the member's node.
+    Computed { decl: u32 }
+}
+
+/// What tells the type of one member from another's: members of equal value share a type.
+pub fn member_key(owner: u32, value: EnumValue, fresh: bool) -> str {
+    let what = match value {
+        .Text(text) => "s$text"
+        .Number(text) => "n$text"
+        .Computed(decl) => "c$decl"
+    }
+    "e$fresh:$owner:$what"
+}
+
+pub fn Types.enum_lit(mut t: Types, owner: u32, member: str, value: EnumValue, fresh: bool) -> u32 {
+    t.intern(member_key(owner, value, fresh), .EnumLit { owner, member: member.clone(), value: value.clone(), fresh })
+}
+
+pub fn Types.space(mut t: Types, sym: u32, name: str) -> u32 { t.intern("o$sym", .Space { sym, name: name.clone() }) }
+
+/// What a type is when it does not matter which enum it is from: `E.A` as `0`.
+pub fn Types.plain(t: Types, id: u32) -> Kind {
+    match t.kinds[id] {
+        .EnumLit { value: .Text(text), fresh, .. } => .StrLit { value: text.clone(), fresh }
+        .EnumLit { value: .Number(text), fresh, .. } => .NumLit { text: text.clone(), fresh }
+        .EnumLit { .. } => .Num
+        _ => t.kinds[id].clone()
+    }
+}
+
+/// Whether a union that holds `ids` can leave out the enum member `id`.
+pub fn Types.absorbs_member(t: Types, ids: Vec<u32>, id: u32, has_str: bool, has_num: bool) -> bool {
+    match t.kinds[id] {
+        .EnumLit { value: .Text(_), fresh, .. } => has_str || (fresh && t.repeats(ids, id))
+        .EnumLit { value: .Number(_), fresh, .. } => has_num || (fresh && t.repeats(ids, id))
+        .EnumLit { fresh, .. } => fresh && t.repeats(ids, id)
+        _ => false
+    }
+}
+
+/// How a union shows its part `id`: `E` once when all of the enum `E` is there. Gives ""
+/// for the members after the first, and nothing for what is not part of a whole enum.
+pub fn Types.show_member(t: Types, ids: Vec<u32>, id: u32) -> Option<str> {
+    let .EnumLit { owner, .. } = t.kinds[id] else { return .None }
+    let .Some(all) = t.enums.lookup(owner) else { return .None }
+    let first = true
+    let seen = false
+    for part in t.parts(all) {
+        let held = false
+        for x in ids {
+            if t.kinds[x] is .EnumLit { owner: other, .. } && other == owner && t.same_member(x, part) {
+                held = true
+                if x == id && seen { first = false }
+                seen = true
+            }
+        }
+        if !held { return .None }
+    }
+    if !first { return .Some("") }
+    let .Some(space) = t.interned.lookup("o$owner") else { return .None }
+    let .Space { name, .. } = t.kinds[space] else { return .None }
+    .Some(name.clone())
+}
+
+/// A string as JSON writes it.
+pub fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\"" }
+
+pub fn Types.same_member(t: Types, x: u32, y: u32) -> bool {
+    let .EnumLit { owner, value, .. } = t.kinds[x] else { return false }
+    let .EnumLit { owner: other, value: held, .. } = t.kinds[y] else { return false }
+    member_key(owner, value, false) == member_key(other, held, false)
+}
+
+test "enum members of equal value are one type, and a whole enum shows its name" {
+    let t = Types.new()
+    let a = t.enum_lit(7, "E.A", .Number("0"), false)
+    let b = t.enum_lit(7, "E.B", .Number("1"), false)
+    assert t.enum_lit(7, "E.C", .Number("1"), false) == b
+    let whole = t.union([a, b])
+    t.enums.insert(7, whole)
+    let _ = t.space(7, "E")
+    assert t.show(whole) == "E" && t.show(t.union([whole, UNDEFINED])) == "E | undefined" && t.show(b) == "E.B"
+    assert t.widen(t.enum_lit(7, "E.A", .Number("0"), true)) == whole
+    assert t.union([a, NUM]) == NUM
+}

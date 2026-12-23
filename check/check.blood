@@ -37,6 +37,9 @@ pub struct Checker {
     pub node_prop: Map<u32, u32>
     /// By property of an object literal: the type its context wants there.
     pub node_want: Map<u32, u32>
+    /// By enum member: its value. `valued` holds the enums whose members are all there.
+    pub constants: Map<u32, Const>
+    pub valued: Set<u32>
     priv flow: Flow
     priv sym_ty: Map<u32, u32>
     priv busy: Set<u32>
@@ -80,7 +83,7 @@ pub fn check(a: syntax.Ast) -> Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: [], node_prop: Map.new(), node_want: Map.new(),
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(), this_ty: [],
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, constants: Map.new(), valued: Set.new()
     }
     for _ in 0..a.nodes.len() { c.node_ty.push(ANY) }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
@@ -227,7 +230,7 @@ pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
 }
 
 pub fn Checker.type_name(c: Checker, id: u32) -> TypeName {
-    match c.t.kinds[id] {
+    match c.t.plain(id) {
         .Str | .StrLit { .. } => .Str
         .Num | .NumLit { .. } => .Num
         .BoolLit { .. } => .Bool
@@ -238,7 +241,7 @@ pub fn Checker.type_name(c: Checker, id: u32) -> TypeName {
 }
 
 pub fn Checker.could_be(mut c: Checker, a: syntax.Ast, part: u32, how: Test) -> bool {
-    let kind = c.t.kinds[part].clone()
+    let kind = c.t.plain(part)
     match how {
         .Truthy => match kind {
             .Undefined | .Null | .Void | .BoolLit { value: false, .. } => false
@@ -257,7 +260,7 @@ pub fn Checker.could_be(mut c: Checker, a: syntax.Ast, part: u32, how: Test) -> 
         .Not(ty) => {
             let left = c.t.regular(part)
             let right = c.t.regular(ty)
-            left != right || !c.t.is_unit(right)
+            (left != right && !c.rules_out(a, left, right)) || !c.t.is_unit(right)
         }
         .TypeIs(name) => part == ANY || part == UNKNOWN || c.type_name(part) == name
         .TypeIsNot(name) => part == ANY || part == UNKNOWN || c.type_name(part) != name
@@ -286,7 +289,7 @@ pub fn Checker.apply(mut c: Checker, a: syntax.Ast, ty: u32, how: Test) -> u32 {
         if !c.could_be(a, part, how) { continue }
         match how {
             // Comparing a `string` with a literal leaves the literal.
-            .Is(to) => kept.push(if c.t.is_unit(to) && c.assignable(a, to, part) { c.t.regular(to) } else { part })
+            .Is(to) => kept.push(if c.t.is_unit(to) && !(c.t.kinds[part] is .EnumLit { .. }) && c.assignable(a, to, part) { c.t.regular(to) } else { part })
             .Guard(to) => kept.push(if c.assignable(a, to, part) { to } else { part })
             _ => kept.push(part)
         }
@@ -434,7 +437,7 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         .TTypeof { expr, args } => {
             if args.len() > 0 { return c.unsupported_type(id, "type arguments after `typeof`") }
             let ty = c.expr(a, expr, .None)
-            c.t.widen(ty)
+            c.t.regular(ty)
         }
         .TKeyof(of) => {
             let ty = c.type_node(a, of)
@@ -472,6 +475,10 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
     }
     let decl = c.b.syms[sym].decls[0]
     if c.b.syms[sym].kind is .TypeParam { return c.type_param(a, decl) }
+    if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
+        if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
+        return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
+    }
     let params: Vec<u32> = match a.nodes[decl].data {
         .Interface { type_params, .. } | .Alias { type_params, .. } => type_params.clone()
         _ => []
@@ -544,7 +551,7 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
         .Num(text) => .Some(text.clone())
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
-            match c.t.kinds[ty] {
+            match c.t.plain(ty) {
                 .StrLit { value, .. } => .Some(value.clone())
                 .NumLit { text, .. } => .Some(text.clone())
                 _ => .None
@@ -661,6 +668,8 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let _ = c.busy.insert(decl)
     let is_const = c.b.syms[sym].kind is .Const
     match a.nodes[decl].data {
+        .Enum { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
             let calls: Vec<u32> = []
             for d in c.b.syms[sym].decls.clone() { calls.push(c.signature(a, d)) }
@@ -826,7 +835,7 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
 
 /// The interface whose members a primitive has.
 pub fn Checker.apparent(mut c: Checker, ty: u32) -> u32 {
-    let kind = c.t.kinds[ty].clone()
+    let kind = c.t.plain(ty)
     match kind {
         .Str | .StrLit { .. } => if c.string_sym == NO_SYM { ty } else { c.t.reference(c.string_sym, "String", []) }
         .Num | .NumLit { .. } => if c.number_sym == NO_SYM { ty } else { c.t.reference(c.number_sym, "Number", []) }
@@ -844,6 +853,7 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
     let at = c.apparent(ty)
     let kind = c.t.kinds[at].clone()
     match kind {
+        .Space { sym, .. } => c.space_prop(a, sym, name)
         .Ref { sym, args, .. } => {
             let own = c.own_shape(a, sym)
             for i in 0..c.t.shapes[own].props.len() {
@@ -904,6 +914,7 @@ pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
     let at = c.apparent(ty)
     let kind = c.t.kinds[at].clone()
     match kind {
+        .Space { sym, .. } => c.space_props(a, sym)
         .Ref { sym, args, .. } => {
             let own = c.own_shape(a, sym)
             let formal = c.formal(a, sym)
@@ -967,6 +978,7 @@ pub fn Checker.element_type(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             .Some(c.t.union(out))
         }
         .Tuple(items) => .Some(c.t.union(items))
+        .Space { sym, .. } => c.space_element(a, sym)
         .Object(shape) => c.t.shapes[shape].num_index
         .Param { bound: .Some(b), .. } => c.element_type(a, b)
         .Ref { sym, args, .. } => {
@@ -1020,6 +1032,7 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
         return true
     }
     let target = c.t.kinds[to].clone()
+    if c.member_fits(a, from, to) is .Some(fits) { return fits }
     match target {
         .Union(items) => {
             let plain = c.t.regular(from)
@@ -1047,7 +1060,7 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
         }
         .BoolLit { value, .. } => { return source is .BoolLit { value: mine, .. } && mine == value }
         .Undefined | .Null | .Void | .Param { .. } => { return false }
-        .NonPrimitive => { return source is .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive || c.bound_fits(a, source, to) }
+        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive || c.bound_fits(a, source, to) }
         _ => {}
     }
     match source {
@@ -1088,7 +1101,7 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
         }
         return true
     }
-    let literal = source is .Object(_)
+    let literal = source is .Object(_) | .Space { .. }
     for p in c.all_props(a, to) {
         if c.prop(a, from, p.name) is .Some(mine) {
             if mine.opt && !p.opt { return false }
@@ -1230,10 +1243,10 @@ pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u3
 pub fn Checker.has_literal(c: Checker, ty: u32) -> bool {
     for part in c.t.parts(ty) {
         match c.t.kinds[part] {
-            .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } => { return true }
+            .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => { return true }
             .Param { bound: .Some(b), .. } => {
                 for x in c.t.parts(b) {
-                    if c.t.kinds[x] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } { return true }
+                    if c.t.kinds[x] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } { return true }
                 }
             }
             _ => {}
@@ -1283,7 +1296,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
                     if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 }
                 // `let x: string | undefined = "a"` starts as a string.
-                if given is .Some(g) && ty is .Some(_) && a.nodes[name].data is .Ident(_) {
+                if given is .Some(g) && (kind is .Let || ty is .Some(_)) && a.nodes[name].data is .Ident(_) {
                     let sym = c.b.of[name]
                     c.assigned(a, "$sym", c.symbol_type(a, sym), g)
                 }
@@ -1408,7 +1421,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Interface { members, .. } => { let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
             let _ = members }
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
-        .Class { .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Enum { .. } => c.check_enum(a, id)
+        .Class { .. } | .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
 }
@@ -1452,7 +1466,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
     let exhausted = false
     if c.ref_key(a, expr) is .Some(_) {
         c.flow = rest.clone()
-        exhausted = c.ref_type(a, expr) == NEVER && c.t.is_union(subject)
+        exhausted = c.ref_type(a, expr) == NEVER && (c.t.is_union(subject) || c.t.is_unit(subject))
     }
     c.flow = move entry
     if !has_default && !exhausted { out = c.join(out, rest) }
@@ -1579,7 +1593,9 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let sym = c.b.of[id]
             if sym == NO_SYM { return ANY }
             c.too_early(a, id, sym)
-            c.ref_type(a, id)
+            let ty = c.ref_type(a, id)
+            c.enum_use(a, id, ty)
+            ty
         }
         .This => {
             if c.this_ty.len() == 0 {
@@ -1627,6 +1643,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let from = c.expr(a, object, .None)
             let base = c.receiver(a, object, from, opt)
             let ty = c.member_type(a, id, base, name, .Some(id))
+            c.enum_use(a, id, ty)
             c.chain_result(a, id, c.narrowed(a, id, ty), from)
         }
         .Index { object, index, opt } => {
@@ -1642,6 +1659,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
+            c.writable(a, a.skip_down(expr))
             if ty != ANY && !c.assignable(a, ty, NUM) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
@@ -1760,7 +1778,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
 
 pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
     if base == ANY || by == ANY { return ANY }
-    let kind = c.t.kinds[by].clone()
+    let kind = c.t.plain(by)
     if kind is .StrLit { value, .. } { return c.member_type(a, id, base, value, .Some(id)) }
     if kind is .NumLit { text, .. } {
         let whole = c.t.kinds[base].clone()
@@ -2025,7 +2043,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
 pub fn Checker.falsy_part(mut c: Checker, ty: u32) -> u32 {
     let out: Vec<u32> = []
     for part in c.t.parts(ty) {
-        let kind = c.t.kinds[part].clone()
+        let kind = if c.t.kinds[part] is .EnumLit { value: .Computed(_), .. } { Kind.Any } else { c.t.plain(part) }
         match kind {
             .Str => out.push(c.t.str_lit("", false))
             .Num => out.push(c.t.num_lit("0", false))
@@ -2201,9 +2219,12 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// Reports a write to a property that is read-only.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if a.nodes[decl].data is .MField { readonly: true, .. } || only_reads(a, decl) {
+        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) {
             c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
         }
+    }
+    if a.nodes[target].data is .Index { object, .. } && c.t.kinds[c.node_ty[object]] is .Space { .. } {
+        c.report(target, 2540, "Cannot assign to '${a.text(target)}' because it is a read-only property.")
     }
     if a.nodes[target].data is .Index { object, .. } {
         if c.t.kinds[c.node_ty[object]] is .Ref { name, .. } && (name == "ReadonlyArray" || name == "ArrayLike") {
