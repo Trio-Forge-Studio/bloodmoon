@@ -165,7 +165,7 @@ pub fn Checker.join(mut c: Checker, x: Flow, y: Flow) -> Flow {
 
 /// The key of a variable or a path of properties from one, when flow can follow it.
 pub fn Checker.ref_key(c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
-    let at = a.skip_down(id)
+    let at = referred(a, id)
     match a.nodes[at].data {
         .Ident(_) => {
             let sym = c.b.of[at]
@@ -195,6 +195,7 @@ pub fn Checker.fact(c: Checker, key: str) -> Option<u32> { if c.flow.dead { .Non
 /// `undefined` goes back to the declared type.
 pub fn Checker.known(mut c: Checker, a: syntax.Ast, at: u32, key: str) -> Option<u32> {
     let .Some(ty) = c.fact(key) else { return .None }
+    if c.is_steady(a, at) { return .None }
     if ty == UNDEFINED && a.nodes[a.parent(at)].data is .NonNull(_) { .None } else { .Some(ty) }
 }
 
@@ -224,7 +225,7 @@ pub fn Checker.forget_writes(mut c: Checker, a: syntax.Ast, id: u32) {
 
 /// The type of a reference here: what flow knows, or what was declared.
 pub fn Checker.ref_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
-    let at = a.skip_down(id)
+    let at = referred(a, id)
     if c.ref_key(a, at) is .Some(key) && c.known(a, at, key) is .Some(ty) { return ty }
     match a.nodes[at].data {
         .Ident(_) => if c.b.of[at] == NO_SYM { ANY } else { c.symbol_type(a, c.b.of[at]) }
@@ -239,7 +240,7 @@ pub fn Checker.ref_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 /// Narrows the reference `id`, and what it says about the object holding it.
 pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
-    let at = a.skip_down(id)
+    let at = referred(a, id)
     let .Some(key) = c.ref_key(a, at) else { return }
     let now = c.ref_type(a, at)
     let then = c.apply(a, now, how)
@@ -379,12 +380,14 @@ priv fn typeof_test(a: syntax.Ast, tested: u32, against: u32) -> Option<(u32, Ty
 
 /// Records what `cond` being true, or false, says.
 pub fn Checker.narrow(mut c: Checker, a: syntax.Ast, cond: u32, holds: bool) {
-    let at = a.skip_down(cond)
+    let at = tested(a, cond)
     match a.nodes[at].data {
         .Unary { op: .Not, expr } => c.narrow(a, expr, !holds)
         .Binary { op, left, right } => {
             if op is .And | .Or | .Nullish {
                 c.narrow_logical(a, op, left, right, holds)
+            } else if op == syntax.Op.Comma {
+                c.narrow(a, right, holds)
             } else if op == syntax.Op.InstanceOf {
                 c.narrow_instance(a, left, right, holds)
             } else if op == syntax.Op.Eq || op == syntax.Op.Ne {
@@ -1766,7 +1769,9 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         let ty = c.expr(a, items[i], want)
         if a.nodes[items[i]].data is .Spread(_) {
             if is_tuple { c.report(items[i], 0, "Bloodmoon does not support spreading into a tuple yet") }
-            if c.iterated(a, ty) is .Some(elem) {
+            if ty == NEVER {
+                // It counts as an array of nothing.
+            } else if c.iterated(a, ty) is .Some(elem) {
                 c.check_sent(a, items[i], ty, 2764)
                 ty = elem
             } else {
@@ -1778,10 +1783,6 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         types.push(ty)
     }
     if is_tuple { return c.t.tuple(move types) }
-    if types.len() == 0 {
-        // An empty literal takes the element type its context wants.
-        return c.array_of(elem_wanted ?? NEVER)
-    }
     let elem = c.t.union(types)
     c.array_of(elem)
 }
@@ -1951,7 +1952,7 @@ pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return c.logic_type(a, op, first, second)
     }
     let x = c.expr(a, left, .None)
-    let y = c.expr(a, right, if op == syntax.Op.Eq || op == syntax.Op.Ne { .Some(x) } else { .None })
+    let y = c.expr(a, right, if op == syntax.Op.Comma { wanted } else { .None })
     c.operator(a, id, op, left, x, right, y)
 }
 
@@ -1976,6 +1977,9 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             NUM
         }
         .Eq | .Ne => {
+            if is_new_object(a, left) || is_new_object(a, right) {
+                c.report(id, 2839, "This condition will always return '${op == syntax.Op.Ne}' since JavaScript compares objects by reference, not value.")
+            }
             if !c.comparable(a, x, y) {
                 c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(c.t.regular(x))}' and '${c.t.show(c.t.regular(y))}' have no overlap.")
             }
@@ -2107,6 +2111,11 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
 
 pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool, wanted: Option<u32>) -> u32 {
     if a.nodes[callee].data is .Super { return c.super_call(a, id, callee, args, wanted) }
+    // What is wanted of the call is wanted of a function called where it is written.
+    let inner = a.skip_down(callee)
+    if a.nodes[inner].data is .Func { .. } {
+        if wanted is .Some(w) { c.f.call_wants.insert(inner, w) } else { let _ = c.f.call_wants.remove(inner) }
+    }
     let from = c.expr(a, callee, .None)
     let base = c.receiver(a, callee, from, opt)
     if base == ANY {

@@ -23,17 +23,28 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
     // Comments before the closing brace, or the end of the file.
     if a.nodes[parent].data is .Block(_) | .File(_) {
         // `ids` may be only the first of its statements.
-        let all = a.children(parent)
-        let from: u32 = if all.len() > 0 {
-            a.nodes[all[all.len() - 1]].end
-        } else if a.nodes[parent].data is .Block(_) {
-            a.nodes[parent].start + 1
-        } else {
-            0
-        }
-        for text in syntax.leading_comments(a.files[file].text, from) { out.push(.Comment(comment_text(text))) }
+        last_comments(a, parent, mut out)
     }
     out
+}
+
+/// Adds the comments before the last token of `id`.
+priv fn last_comments(a: syntax.Ast, id: u32, mut out: Vec<luau.Stmt>) {
+    let all = a.children(id)
+    let from: u32 = if all.len() > 0 { a.nodes[all[all.len() - 1]].end } else if a.nodes[id].data is .Block(_) { a.nodes[id].start + 1 } else { 0 }
+    match a.nodes[id].data {
+        .Block(_) | .File(_) => {}
+        .While { .. } | .For { .. } | .ForOf { .. } | .If { .. } | .Try { .. } | .Catch { .. } => {
+            if all.len() > 0 { last_comments(a, all[all.len() - 1], mut out) }
+            return
+        }
+        // `foo() /* here */;`
+        .Eval(_) | .Var { .. } | .Return(_) | .Throw(_) => {
+            if all.len() == 0 || !a.text(id).ends_with(";") { return }
+        }
+        _ => { return }
+    }
+    for text in syntax.leading_comments(a.files[a.file_of(id)].text, from) { out.push(.Comment(comment_text(text))) }
 }
 
 /// Declares the variables used before the statement that declares them.
@@ -47,7 +58,12 @@ pub fn Lower.push_hoists(mut l: Lower, mut out: Vec<luau.Stmt>, id: u32) {
 
 /// The body of an `if` or a loop, which may be a lone statement.
 pub fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
-    if a.nodes[id].data is .Block(stmts) { l.statements(a, id, stmts) } else { l.statements(a, a.parent(id), [id]) }
+    if a.nodes[id].data is .Block(stmts) { return l.statements(a, id, stmts) }
+    let up = a.parent(id)
+    let out = l.statements(a, up, [id])
+    // roblox-ts looks at the last token of the statement around it, which may be an `else`'s.
+    if a.nodes[up].data is .If { no: .Some(no), .. } && no != id && !ends_final(out) { last_comments(a, no, mut out) }
+    out
 }
 
 pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {

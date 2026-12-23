@@ -12,6 +12,44 @@ fn decides(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// The reference an expression stands for: TypeScript's `isMatchingReference`. A cast is a
+/// value of its own.
+pub fn referred(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Paren(expr) | .NonNull(expr) => referred(a, expr)
+        .Assign { left, .. } => referred(a, left)
+        .Binary { op: .Comma, right, .. } => referred(a, right)
+        _ => id
+    }
+}
+
+/// The expression whose test a condition is, for `Checker.narrow`.
+pub fn tested(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => tested(a, expr)
+        _ => id
+    }
+}
+
+/// Whether a reference names what no flow narrows: a function, a class, an enum or a member
+/// of one, or a method.
+pub fn Checker.is_steady(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            sym != NO_SYM && c.b.syms[sym].kind is .Func | .Class | .Enum | .Namespace | .Module
+        }
+        .Member { .. } | .Index { .. } => {
+            let .Some(decl) = c.node_prop.lookup(id) else { return false }
+            a.nodes[decl].data is .EnumMember { .. } | .Func { .. } | .Class { .. } | .Enum { .. } | .MMethod { opt: false, .. } | .CMethod { .. }
+        }
+        _ => false
+    }
+}
+
+/// Whether `id` writes an object out, which equals no other.
+pub fn is_new_object(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Object(_) | .Array(_) | .Func { kind: .Expr, .. } | .Class { .. } }
+
 /// Whether an access finds a property that was declared, rather than an index.
 pub fn Checker.has_symbol(c: Checker, a: syntax.Ast, id: u32) -> bool {
     let .Index { object, index, .. } = a.nodes[id].data else { return true }

@@ -13,6 +13,14 @@ export function random(seed) {
 }
 
 const PRELUDE = `interface O { n: number; s?: string; b?: boolean; z?: number; o?: O; xs: number[]; ss?: string[]; f: (x: number) => number; g?: (x: number) => number; m(x: number): number; k?(x: number, y?: number): number | undefined; [key: number]: string }
+interface K { n: number; s?: string; m(x: number): number }
+declare enum E { A, B = 5, C }
+declare function pn(...xs: unknown[]): Promise<number>;
+declare function ft(...xs: unknown[]): LuaTuple<[number, string]>;
+declare function en(...xs: unknown[]): E;
+declare function fk(...xs: unknown[]): K;
+declare function fmap(...xs: unknown[]): Map<string, number>;
+declare function fset(...xs: unknown[]): Set<number>;
 declare function fn(...xs: unknown[]): number;
 declare function fs(...xs: unknown[]): string;
 declare function fb(...xs: unknown[]): boolean;
@@ -34,13 +42,18 @@ const WRITTEN = {
 	fun: "(x: number) => number", either: "number | string",
 	"num?": "number | undefined", "str?": "string | undefined", "bool?": "boolean | undefined",
 	"obj?": "O | undefined", "arr?": "number[] | undefined",
+	en: "E", inst: "K", map: "Map<string, number>", set: "Set<number>",
 };
-const TYPES = Object.keys(WRITTEN);
-const TESTED = TYPES.filter(t => !["fun", "obj", "arr", "strs"].includes(t));
+/** Types the first version of this did not have, which are asked for less. */
+const RARE = ["en", "inst", "map", "set"];
+const COMMON = Object.keys(WRITTEN).filter(t => !RARE.includes(t));
+const TYPES = [...COMMON, ...COMMON, ...RARE];
+const TESTED = COMMON.filter(t => !["fun", "obj", "arr", "strs"].includes(t));
 /** The function that gives a value of each type. */
 const CALLS = {
 	num: "fn", str: "fs", bool: "fb", obj: "fo", "num?": "mn", "str?": "ms", "bool?": "mb",
 	"obj?": "mo", either: "fu", arr: "fa", strs: "fz", "arr?": "ma",
+	en: "en", inst: "fk", map: "fmap", set: "fset",
 };
 
 const NUMBERS = [
@@ -82,6 +95,9 @@ export function program(seed, options = {}) {
 	let loops = 0;
 	let breakable = 0;
 	let returns; // The type the function around returns.
+	let waits = false; // Inside an async function.
+	let yields = false; // Inside a generator.
+	const skip = new Set(options.skip ?? []);
 	let budget = options.size ?? 60;
 
 	const top = () => scopes[scopes.length - 1].vars;
@@ -110,10 +126,10 @@ export function program(seed, options = {}) {
 	};
 	/** Inside a function: no loop to leave, and a type to return. */
 	const inFunction = (result, make) => {
-		const outer = [loops, breakable, returns];
-		[loops, breakable, returns] = [0, 0, result];
+		const outer = [loops, breakable, returns, waits, yields];
+		[loops, breakable, returns, waits, yields] = [0, 0, result, false, false];
 		const made = within(make);
-		[loops, breakable, returns] = outer;
+		[loops, breakable, returns, waits, yields] = outer;
 		return made;
 	};
 
@@ -121,6 +137,15 @@ export function program(seed, options = {}) {
 
 	const wrap = ([text, mine], least) => (mine < least || chance(0.04) ? `(${text})` : text);
 	const e = (type, d, least = ASSIGN) => wrap(expr(type, d - 1), least);
+	/** TypeScript refuses a test of what by its form can only go one way. */
+	const SURE = /^\(*(["'`\d.[{]|undefined\b|function\b|\w+ =>|\([^()]*\) =>|\$tuple)/;
+	const tested = (type, d, least) => {
+		for (let i = 0; i < 4; i++) {
+			const text = e(type, d, least);
+			if (!SURE.test(text)) return text;
+		}
+		return CALLS[type] ? `${CALLS[type]}()` : `fo().f`;
+	};
 	const args = d => Array.from({ length: int(4) }, () => e(pick(TYPES), d)).join(", ");
 
 	/** An access to member `name` of an object, by `?.` when it may be missing. */
@@ -132,15 +157,16 @@ export function program(seed, options = {}) {
 	};
 
 	const closure = (d, params, result) => inFunction(result, () => {
+		const typed = chance(0.4);
 		const names = params.slice(0, chance(0.6) ? params.length : int(params.length + 1)).map(type => {
 			const name = fresh();
 			declare(name, type, true);
-			return name;
+			return typed ? `${name}: ${WRITTEN[type]}` : name;
 		});
 		if (chance(0.65)) {
 			const [value, mine] = expr(result, d - 1);
 			const plain = value.startsWith("{") || mine < ASSIGN ? `(${value})` : value;
-			return [`${names.length === 1 && chance(0.4) ? names[0] : `(${names.join(", ")})`} => ${plain}`, ASSIGN];
+			return [`${!typed && names.length === 1 && chance(0.4) ? names[0] : `(${names.join(", ")})`} => ${plain}`, ASSIGN];
 		}
 		const inside = `{\n${block(d - 1, 2)}\nreturn ${e(result, d)};\n}`;
 		return chance(0.7) ? [`(${names.join(", ")}) => ${inside}`, ASSIGN] : [`function (${names.join(", ")}) ${inside}`, ATOM];
@@ -168,8 +194,8 @@ export function program(seed, options = {}) {
 		const chain = (mine, op, first) => {
 			// `??` does not mix with `&&` and `||` without parentheses.
 			const least = mine === NULLISH ? BOR : mine + 1;
-			const parts = [e(first, d, least)];
-			for (let i = int(3); i >= 0; i--) parts.push(e(i === 0 ? type : first, d, least));
+			const parts = [tested(first, d, least)];
+			for (let i = int(3); i >= 0; i--) parts.push(i === 0 ? e(type, d, least) : tested(first, d, least));
 			return [parts.join(` ${op} `), mine];
 		};
 		return weigh([
@@ -208,6 +234,10 @@ export function program(seed, options = {}) {
 			case "fun": return [pick(["x => x", "(x: number) => x + 1", "() => 1"]), ASSIGN];
 			case "either": return literal(pick(["num", "str"]));
 			case "obj": return ["fo()", CALL];
+			case "en": return [pick(["E.A", "E.B", "E.C"]), CALL];
+			case "inst": return ["fk()", CALL];
+			case "map": return [pick(["fmap()", "new Map<string, number>()"]), CALL];
+			case "set": return [pick(["fset()", "new Set<number>()"]), CALL];
 			default: return chance(0.5) ? ["undefined", ATOM] : literal(type.slice(0, -1));
 		}
 	};
@@ -253,7 +283,7 @@ export function program(seed, options = {}) {
 		return [`${text}${pick(["", "z", "\\t", "$"])}\``, ATOM];
 	};
 
-	const conditional = (type, d) => [`${e(chance(0.5) ? "bool" : pick(TESTED), d, NULLISH)} ? ${e(type, d)} : ${e(type, d)}`, COND];
+	const conditional = (type, d) => [`${tested(chance(0.5) ? "bool" : pick(TESTED), d, NULLISH)} ? ${e(type, d)} : ${e(type, d)}`, COND];
 
 	/** What an expression of any type can be. */
 	const common = (type, d) => [
@@ -292,6 +322,14 @@ export function program(seed, options = {}) {
 			[0.5, () => [`${e("arr", d, CALL)}.reduce(${callback(d, ["num", "num", "num", "arr"], "num")}${chance(0.6) ? `, ${e("num", d)}` : ""})`, CALL]],
 			[0.4, () => [`${e("arr", d, CALL)}.findIndex(${callback(d, EACH, "bool")})`, CALL]],
 			[0.5, () => [`${e("str", d, CALL)}.size()`, CALL]],
+			[0.5, () => [`${e(pick(["map", "set"]), d, CALL)}.size()`, CALL]],
+			[0.4, () => expr("en", d - 1)],
+			[0.8, () => [`${e("inst", d, CALL)}${pick([".n", ".n", "[\"n\"]"])}`, CALL]],
+			[0.8, () => [`${e("inst", d, CALL)}.m(${e("num", d)})`, CALL]],
+			[0.4, () => [`(${chance(0.5) ? step(d)[0] : `fn(${args(d)})`}, ${e("num", d)})`, ATOM]],
+			[0.3, () => [`ft(${args(d)})[0]`, CALL]],
+			...(waits ? [[3, () => [`await ${chance(0.8) ? `pn(${args(d)})` : e("num", d, UNARY)}`, UNARY]]] : []),
+			...vars("class").map(name => [0.5, () => [`${name}.${pick(["st", `sm(${e("num", d)})`])}`, CALL]]),
 			[0.5, () => [`(${e("num", d)}).idiv(${e("num", d)})`, CALL]],
 			[0.5, () => [`math.${pick(["max", "min"])}(${e("num", d)}, ${e("num", d)}${chance(0.3) ? `, ...${e("arr", d)}` : ""})`, CALL]],
 		],
@@ -313,6 +351,9 @@ export function program(seed, options = {}) {
 			[0.5, () => [`typeOf(${e(pick(TYPES), d)})`, CALL]],
 			[0.5, () => [`${e("strs", d, CALL)}[${e("num", d)}]`, CALL]],
 			[0.3, () => [`${e("obj", d, CALL)}[${e("num", d)}]`, CALL]],
+			[0.5, () => [`${e("str", d, CALL)}[${e("num", d)}]`, CALL]],
+			[0.4, () => [`E[${e("en", d)}]`, CALL]],
+			[0.3, () => [`ft(${args(d)})[1]`, CALL]],
 		],
 		bool: d => [
 			[4, () => binary(pick(["num", "str"]), d, REL, pick(["<", ">", "<=", ">="]))],
@@ -322,16 +363,32 @@ export function program(seed, options = {}) {
 				const op = pick(["===", "!=="]);
 				return [chance(0.5) ? `${e(type, d, EQ)} ${op} undefined` : `undefined ${op} ${e(type, d, REL)}`, EQ];
 			}],
-			[5, () => [`${pick(["!", "!", "!", "!!"])}${e(pick(TYPES), d, UNARY)}`, UNARY]],
+			[5, () => [`${pick(["!", "!", "!", "!!"])}${tested(pick(TYPES), d, UNARY)}`, UNARY]],
+			[0.6, () => [`${e("map", d, CALL)}.${pick(["has", "delete"])}(${e("str", d)})`, CALL]],
+			[0.6, () => [`${e("set", d, CALL)}.${pick(["has", "delete"])}(${e("num", d)})`, CALL]],
+			[0.2, () => [`${e(pick(["map", "set"]), d, CALL)}.isEmpty()`, CALL]],
+			...vars("class").map(name => [0.4, () => [`${e("inst", d, REL)} instanceof ${name}`, REL]]),
 			[0.7, () => [`${e("arr", d, CALL)}.${pick(["every", "some"])}(${callback(d, EACH, pick(["bool", "bool?"]))})`, CALL]],
 			[0.7, () => [`${e("arr", d, CALL)}.includes(${e("num", d)}${chance(0.3) ? `, ${e("num", d)}` : ""})`, CALL]],
 			[0.4, () => [`${e("arr", d, CALL)}.isEmpty()`, CALL]],
 			[0.6, () => [`typeIs(${e("either", d)}, ${pick(["\"string\"", "'number'", "\"boolean\""])})`, CALL]],
 			[0.4, () => [`delete ${e("obj", d, CALL)}${pick([".s", "[\"b\"]", ".o"])}`, UNARY]],
 		],
+		en: d => [[1, () => literal("en")]],
+		inst: d => vars("class").map(name => [2, () => [`new ${name}(${e("num", d)})`, CALL]]),
+		map: d => [
+			[2, () => [`new Map${chance(0.5) ? "<string, number>" : ""}([${Array.from({ length: 1 + int(2) }, () => `[${e("str", d)}, ${e("num", d)}]`).join(", ")}])`, CALL]],
+			[1, () => [`${e("map", d, CALL)}.set(${e("str", d)}, ${e("num", d)})`, CALL]],
+		],
+		set: d => [
+			[2, () => [`new Set${chance(0.5) ? "<number>" : ""}(${e("arr", d)})`, CALL]],
+			[1, () => [`${e("set", d, CALL)}.add(${e("num", d)})`, CALL]],
+		],
 		obj: d => [[3, () => object(d)], [1, () => [`${e("obj", d, CALL)}.o!`, CALL]]],
 		arr: d => [
 			[4, () => list("num", d)],
+			[0.5, () => [`[...${e("set", d)}]`, ATOM]],
+			...vars("gen").map(name => [0.7, () => [`[...${name}(${e("num", d)})${chance(0.4) ? `, ${e("num", d)}` : ""}]`, ATOM]]),
 			[2, () => [`${e("obj", d, CALL)}.xs`, CALL]],
 			[1, () => [`${e("arr", d, CALL)}.map(${callback(d, EACH, "num")})`, CALL]],
 			[0.6, () => [`${e("arr", d, CALL)}.filter(${callback(d, EACH, "bool")})`, CALL]],
@@ -349,6 +406,7 @@ export function program(seed, options = {}) {
 		"num?": d => [
 			[2, () => expr("num", d - 1)],
 			[2, () => [member(pick(["z", "n"]), d), CALL]],
+			[1, () => [`${e("map", d, CALL)}.get(${e("str", d)})`, CALL]],
 			[2, () => [`${member(pick(["f", "m"]), d)}(${e("num", d)})`, CALL]],
 			[2, () => [`${member(pick(["g", "k"]), d)}?.(${e("num", d)})`, CALL]],
 			[1, () => [`${member("xs", d)}[${e("num", d)}]`, CALL]],
@@ -427,6 +485,22 @@ export function program(seed, options = {}) {
 				const maybe = chance(0.5);
 				return [`${e(maybe ? "obj?" : "obj", d, CALL)}${maybe ? "?." : "."}${pick(["m", "f", "k?.", "g?."])}(${e("num", d)})`];
 			}],
+			[0.8, () => [`${e("map", d, CALL)}.${pick([
+				`set(${e("str", d)}, ${e("num", d)})`, `delete(${e("str", d)})`, "clear()",
+				`forEach(${callback(d, ["num", "str", "map"], "num")})`,
+			])}`]],
+			[0.8, () => [`${e("set", d, CALL)}.${pick([
+				`add(${e("num", d)})`, `delete(${e("num", d)})`, "clear()", `forEach(${callback(d, ["num", "num", "set"], "num")})`,
+			])}`]],
+			[1, () => {
+				if (skip.has("destructured")) return step(d);
+				const [a, b, c] = [place("num", d), place("num", d), place("str?", d)];
+				if (a === undefined || b === undefined) return step(d);
+				if (chance(0.5)) return [`[${a}, ${chance(0.3) ? `${b} = ${e("num", d)}` : b}] = ${chance(0.5) ? `[${e("num", d)}, ${e("num", d)}]` : e("arr", d)}`];
+				return [`({ n: ${a}${c ? `, s: ${c}` : ""} } = ${e("obj", d)})`];
+			}],
+			...(yields ? [[5, () => [`yield ${e("num", d)}`]]] : []),
+			...(waits ? [[2, () => [`await pn(${args(d)})`]]] : []),
 			[0.7, () => [`void ${e(pick(TYPES), d, UNARY)}`]],
 			[0.7, () => [`delete ${e("obj", d, CALL)}${pick([".s", "[\"b\"]", ".o", `[${e("num", d)}]`])}`]],
 			[1, () => logical(pick(["num", "str", "bool", "num?"]), d)],
@@ -459,7 +533,16 @@ export function program(seed, options = {}) {
 	};
 
 	const destructured = d => {
+		if (skip.has("destructured")) return variable(d);
 		const parts = [];
+		if (chance(0.15)) {
+			const value = `ft(${args(d)})`;
+			const [x, y] = [fresh(), fresh()];
+			if (x === y) return variable(d);
+			declare(x, "num", true);
+			declare(y, "str", true);
+			return `let [${x}, ${y}] = ${value};`;
+		}
 		if (chance(0.5)) {
 			const value = e("obj", d);
 			for (const [key, type] of [["n", "num"], ["xs", "arr"], ["s", "str?"], ["z", "num?"], ["f", "fun"]]) {
@@ -470,6 +553,7 @@ export function program(seed, options = {}) {
 				declare(name, init ? solid : type, true);
 				parts.push(`${key === name ? key : `${key}: ${name}`}${init}`);
 			}
+			if (chance(0.15)) parts.push(`...${fresh()}`);
 			return `let { ${parts.join(", ")} } = ${value};`;
 		}
 		const value = e("arr", d);
@@ -502,6 +586,61 @@ export function program(seed, options = {}) {
 			if (chance(0.2)) add("arr", undefined, n => `...${n}: number[]`);
 			return `function ${name}(${params.join(", ")}): number {\n${block(d, 4)}\nreturn ${e("num", d)};\n}`;
 		});
+	};
+
+	/** A function that waits, or that yields. */
+	const slow = d => {
+		const name = fresh();
+		const makes = chance(0.5);
+		declare(name, makes ? "gen" : "async", false);
+		return inFunction(makes ? undefined : "num", () => {
+			[waits, yields] = [!makes, makes];
+			const more = fresh();
+			declare(more, "num", true);
+			const inside = block(d, 4);
+			return makes
+				? `function* ${name}(${more}: number): Generator<number> {\n${inside}\nyield ${e("num", d)};\n}`
+				: `async function ${name}(${more}: number): Promise<number> {\n${inside}\nreturn ${e("num", d)};\n}`;
+		});
+	};
+
+	const klass = d => {
+		const parents = vars("class");
+		const parent = parents.length > 0 && chance(0.4) ? pick(parents) : undefined;
+		const name = fresh();
+		declare(name, "class", false);
+		const parts = [];
+		const method = (head, own, result) => parts.push(inFunction(result, () => {
+			const x = fresh();
+			for (const [n, type] of own) declare(n, type, true);
+			declare(x, "num", true);
+			const first = head === "constructor" && parent ? `super(${e("num", 1)});\n` : "";
+			const last = result ? `\nreturn ${e(result, d)};` : "";
+			return `${head}(${x}: number)${result ? `: ${WRITTEN[result]}` : ""} {\n${first}${block(d, 3)}${last}\n}`;
+		}));
+		const own = [["this.n", "num"], ["this.s", "str?"], ["this.p", "num"]];
+		if (!parent || chance(0.3)) parts.push(`n = ${e("num", d)};`, `s?: string${chance(0.3) ? ` = ${e("str", d)}` : ""};`);
+		if (!parent) parts.push(`p: number = ${e("num", d)};`);
+		if (chance(0.6)) method("constructor", own);
+		if (!parent || chance(0.5)) method("m", parent && chance(0.7) ? [...own, ["super.m(1)", "num"]] : own, "num");
+		if (!parent || chance(0.3)) parts.push(`static st = ${e("num", d)};`);
+		if (!parent || chance(0.3)) method("static sm", [], "num");
+		return `class ${name}${parent ? ` extends ${parent}` : ""} {\n${parts.join("\n")}\n}`;
+	};
+
+	const trying = d => {
+		const braces = () => within(() => `{\n${block(d, 3)}\n}`);
+		let text = `try ${braces()}`;
+		const last = chance(0.35);
+		if (!last || chance(0.6)) {
+			text += within(() => {
+				if (chance(0.3)) return ` catch {\n${block(d, 2)}\n}`;
+				const name = fresh();
+				declare(name, "unknown", false);
+				return ` catch (${name}) {\nuse(${name});\n${block(d, 2)}\n}`;
+			});
+		}
+		return last ? `${text} finally ${braces()}` : text;
 	};
 
 	const looped = make => {
@@ -545,6 +684,24 @@ export function program(seed, options = {}) {
 	});
 
 	const forOf = d => {
+		if (chance(0.35)) {
+			const generators = vars("gen");
+			const [names, over] = weigh([
+				[2, () => [[["str"], ["num"]], e("map", d)]],
+				[2, () => [[["num"]], e("set", d)]],
+				[2, () => [[["num"]], `$range(${e("num", d)}, ${e("num", d)}${chance(0.4) ? `, ${pick(["1", "-1", "2", e("num", d)])}` : ""})`]],
+				[generators.length > 0 ? 3 : 0, () => [[["num"]], `${pick(generators)}(${e("num", d)})`]],
+				[1, () => [[["num"]], `[${e("num", d)}, ${e("num", d)}].map(${callback(d, EACH, "num")})`]],
+			]);
+			return within(() => {
+				const made = names.map(([type]) => {
+					const name = fresh();
+					declare(name, type, false);
+					return name;
+				});
+				return `for (const ${made.length > 1 ? `[${made.join(", ")}]` : made[0]} of ${over}) ${looped(() => body(d))}`;
+			});
+		}
 		const chars = chance(0.2);
 		const over = e(chars ? "str" : "arr", d);
 		return within(() => {
@@ -555,7 +712,7 @@ export function program(seed, options = {}) {
 	};
 
 	const switched = d => {
-		const type = pick(["num", "str", "either", "num?", "bool"]);
+		const type = pick(["num", "str", "either", "num?", "bool", "en"]);
 		const over = e(type, d);
 		return within(() => {
 			breakable++;
@@ -586,7 +743,7 @@ export function program(seed, options = {}) {
 		].join("\n");
 	};
 
-	const condition = d => e(chance(0.4) ? "bool" : pick(TYPES.filter(t => t !== "fun")), d);
+	const condition = d => tested(chance(0.4) ? "bool" : pick(TYPES.filter(t => t !== "fun")), d);
 
 	const statement = d => {
 		budget -= 1;
@@ -609,6 +766,9 @@ export function program(seed, options = {}) {
 			[1, () => within(() => `{\n${block(d - 1, 3)}\n}`)],
 			[2, () => func(d - 1)],
 			[1, () => jump()],
+			[skip.has("slow") ? 0 : 0.7, () => slow(d - 1)],
+			[skip.has("class") ? 0 : 0.8, () => klass(d - 1)],
+			[skip.has("try") ? 0 : 0.7, () => trying(d - 1)],
 			[0.3, () => pick([";", "type T1 = number;", "interface I1 { a: number }"])],
 			[0.3, () => `if (${condition(d)}) throw ${e(pick(["str", "obj"]), d)};`],
 			[0.6, () => late(d)],

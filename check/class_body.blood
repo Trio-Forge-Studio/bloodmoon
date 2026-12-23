@@ -32,11 +32,12 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32) {
             if a.nodes[key].data is .Computed(e) { let _ = c.expr(a, e, .None) }
             let .Some(e) = init else { return }
             let outer = c.flow.clone()
-            if !is_static(a, m) { c.flow = c.inside(outer) }
+            // TypeScript follows no flow into it, even into a static one that runs here.
+            c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
             let wanted: Option<u32> = if ty is .Some(t) { .Some(c.type_node(a, t)) } else { .None }
             let given = c.expr(a, e, wanted)
             if wanted is .Some(to) { c.expect_assignable(a, e, given, if opt { c.t.union([to, UNDEFINED]) } else { to }, 2322) }
-            if !is_static(a, m) { c.flow = move outer }
+            c.flow = move outer
         }
         .CMethod { key, func, .. } => {
             c.member_decorators(a, m)
@@ -86,16 +87,6 @@ priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
 /// Whether `at` is a field of an instance and `from` its initializer.
 pub fn is_field_value(a: syntax.Ast, at: u32, from: u32) -> bool {
     a.nodes[at].data is .CField { init, mods, .. } && init == .Some(from) && !mods.is_static
-}
-
-/// What is still known inside a function made here: only what can never change.
-pub fn Checker.inside(c: Checker, outer: Flow) -> Flow {
-    let kept: Map<str, u32> = Map.new()
-    for key in outer.facts.keys_view() {
-        let sym = symbol_of(key)
-        if sym != NO_SYM && !c.b.syms[sym].assigned { kept.insert(key.clone(), outer.facts.lookup(key) ?? ANY) }
-    }
-    Flow { dead: false, facts: move kept, unset: Set.new() }
 }
 
 // ---- Uses ----
