@@ -66,6 +66,10 @@ pub enum Tok {
     Caret
     CaretEq
     Tilde
+    /// Text between JSX tags.
+    JsxText
+    /// JSX text that is only white space with a line break in it.
+    JsxBlank
 }
 
 @derive(Copy)
@@ -91,10 +95,10 @@ pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 pub fn is_word_part(c: u8) -> bool { is_word_start(c) || is_digit(c) }
 
-priv fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+pub fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
 
 /// The first offset at or after `from` that is not white space or a comment.
-priv fn skip_trivia(s: str, from: u64, mut newline: bool) -> u64 fails { Syntax } {
+pub fn skip_trivia(s: str, from: u64, mut newline: bool) -> u64 fails { Syntax } {
     let i = from
     while i < s.len() {
         let c = s.byte(i)
@@ -199,9 +203,16 @@ priv fn mark_matches(s: str, at: u64, mark: str) -> bool {
 /// Splits `s` into tokens, always ending in `Eof`.
 pub fn scan(s: str) -> Vec<Token> fails { Syntax } {
     let out: Vec<Token> = []
+    scan_from(s, 0, [], false, mut out)?
+    out
+}
+
+/// Scans from `from` on, adding to `out`. `open` holds the braces already open there, true
+/// for a template's `${`. With `until_closed`, closing the last of them ends the scan too.
+pub fn scan_from(s: str, from: u64, open: Vec<bool>, until_closed: bool, mut out: Vec<Token>) fails { Syntax } {
     // Open braces, true when the brace is a template's `${`.
-    let braces: Vec<bool> = []
-    let i: u64 = 0
+    let braces = open.clone()
+    let i = from
     loop {
         let newline = false
         i = skip_trivia(s, i, mut newline)?
@@ -250,8 +261,11 @@ pub fn scan(s: str) -> Vec<Token> fails { Syntax } {
             if tok == Tok.LBrace { braces.push(false) }
         }
         out.push(Token { tok, start: start.to_u32(), end: i.to_u32(), newline })
+        if until_closed && braces.len() == 0 {
+            out.push(Token { tok: .Eof, start: i.to_u32(), end: i.to_u32(), newline: false })
+            break
+        }
     }
-    out
 }
 
 /// A comment's text, without its markers.
