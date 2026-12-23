@@ -96,6 +96,11 @@ Files import and export in every form: lists, names that are strings, `export de
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change.
 
+Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, mapped types,
+indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
+types and guards, recursive aliases up to TypeScript's limit (TS2589), and merged interfaces.
+Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer.
+
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
@@ -121,9 +126,8 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-  The real `@rbxts/react` types wait for the type operators they use.
-- `as const`, and conditional, mapped and
-  indexed access types.
+- `as const`.
+- `import("x")` types, `const` type parameters, and a getter and setter of different types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
 - Some refusals carry another message or place than roblox-ts's. Each such case of

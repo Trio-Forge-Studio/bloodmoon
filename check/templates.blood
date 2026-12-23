@@ -1,0 +1,154 @@
+namespace check
+
+// Template literal types and `Uppercase<T>` and its like, on text.
+
+/// JavaScript's `isFinite(+s)` for text that is not empty. `exact` also asks that the
+/// number is written as JavaScript would write it.
+pub fn is_number_text(s: str, exact: bool) -> bool {
+    if s == "" { return false }
+    let text = s.trim()
+    if text == "" { return !exact }
+    if exact {
+        let digits: view str = if text.starts_with("-") { text[1..] } else { text[0..] }
+        if text != s || digits == "" || (digits == "0" && text.starts_with("-")) { return false }
+        let dot = digits.find(".") ?? digits.len()
+        if dot > 1 && digits.byte(0) == '0' || dot == 0 || dot + 1 == digits.len() { return false }
+        for i in 0..digits.len() {
+            if !(digits.byte(i) >= '0' && digits.byte(i) <= '9') && i != dot { return false }
+        }
+        // Larger numbers are written with an exponent.
+        return dot <= 15 && (dot == digits.len() || digits.byte(digits.len() - 1) != '0')
+    }
+    let lower = std.text.lower(text)
+    if lower.starts_with("0x") {
+        if lower.len() == 2 { return false }
+        for i in 2..lower.len() {
+            let c = lower.byte(i)
+            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+        }
+        return true
+    }
+    if lower.contains("inf") || lower.contains("nan") || lower.contains("_") { return false }
+    let n = std.num.parse_f64(text) catch { std.Malformed { .. } => { return false } }
+    n - n == 0.0
+}
+
+/// Text through `Uppercase` and its like.
+pub fn apply_casing(how: Casing, s: str) -> str {
+    if how is .Upper { return std.text.upper(s) }
+    if how is .Lower { return std.text.lower(s) }
+    if s == "" { return "" }
+    let end: u64 = 1
+    while !s.is_char_boundary(end) { end += 1 }
+    let first = if how is .Capital { std.text.upper(s[0..end]) } else { std.text.lower(s[0..end]) }
+    "$first${s[end..]}"
+}
+
+/// Whether a template hole can hold this type and still be compared with text.
+/// What a literal type spells, or nothing.
+pub fn Types.lit_text(t: Types, id: u32) -> str {
+    match t.kinds[id] {
+        .StrLit { value, .. } => value.clone()
+        .NumLit { text, .. } => text.clone()
+        _ => ""
+    }
+}
+
+priv fn Types.is_hole(t: Types, id: u32) -> bool {
+    if t.kinds[id] is .Inter(items) {
+        let seen = false
+        for i in items {
+            if t.is_unit(i) || t.is_hole(i) {
+                seen = true
+            } else if !(t.kinds[i] is .Object(_) | .Ref { .. } | .Mapped { .. } | .Tuple { .. }) {
+                return false
+            }
+        }
+        return seen
+    }
+    id == ANY || id == STR || id == NUM || t.is_pattern(id)
+}
+
+/// Whether `id` is a template or a casing without type parameters.
+pub fn Types.is_pattern(t: Types, id: u32) -> bool {
+    match t.kinds[id] {
+        .Tpl { types, .. } => {
+            for i in types {
+                if !t.is_hole(i) { return false }
+            }
+            true
+        }
+        .Casing { of, .. } => t.is_hole(of)
+        _ => false
+    }
+}
+
+/// Whether the string `value` has the type `id`, for the types a template hole can hold.
+/// Unlike assignability, `"1"` fits `number`.
+pub fn Types.text_fits(t: Types, value: str, id: u32) -> bool {
+    match t.kinds[id] {
+        .Any | .Unknown | .Str => true
+        .Num => is_number_text(value, false)
+        .StrLit { value: other, .. } => value == other
+        .BoolLit { value: other, .. } => value == "$other"
+        .Undefined => value == "undefined"
+        .Null => value == "null"
+        .Union(items) => items.any { i => t.text_fits(value, i) }
+        .Inter(items) => items.all { i => i == DEFINED || t.text_fits(value, i) }
+        .Casing { how, of } => apply_casing(how, value) == value && t.text_fits(value, of)
+        .Tpl { texts, types } => {
+            let .Some(cut) = match_texts(value, texts) else { return false }
+            for i in 0..types.len() {
+                if !t.text_fits(cut[i], types[i]) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// Cuts `value` along the fixed texts of a template: what each hole holds.
+pub fn match_texts(value: str, texts: Vec<str>) -> Option<Vec<str>> {
+    let last = texts.len() - 1
+    if value.len() < texts[0].len() + texts[last].len() { return .None }
+    if !value.starts_with(texts[0]) || !value.ends_with(texts[last]) { return .None }
+    let end = value.len() - texts[last].len()
+    let rest: view str = value[0..end]
+    let out: Vec<str> = []
+    let at = texts[0].len()
+    for i in 1..last {
+        if texts[i] != "" {
+            let hit = rest.find_from(texts[i], at) catch { NotFound => { return .None } }
+            out.push(rest[at..hit].clone())
+            at = hit + texts[i].len()
+        } else if at < rest.len() {
+            let next = at + 1
+            while !rest.is_char_boundary(next) { next += 1 }
+            out.push(rest[at..next].clone())
+            at = next
+        } else {
+            return .None
+        }
+    }
+    out.push(rest[at..].clone())
+    .Some(out)
+}
+
+test "templates cut text where TypeScript does" {
+    assert match_texts("a-b-c", ["", "-", ""]) == Option<Vec<str>>.Some(["a", "b-c"])
+    assert match_texts("abc", ["", "", ""]) == Option<Vec<str>>.Some(["a", "bc"])
+    assert match_texts("ab", ["a", "b", "b"]) == Option<Vec<str>>.None
+    assert match_texts("xay", ["x", "y"]) == Option<Vec<str>>.Some(["a"])
+}
+
+test "number text" {
+    assert is_number_text("1", true) && is_number_text("-1.5", true) && is_number_text("0", true) && is_number_text("0.5", true)
+    assert !is_number_text("01", true) && !is_number_text("1.0", true) && !is_number_text("1e3", true) && !is_number_text("-0", true)
+    assert is_number_text("1e3", false) && is_number_text("0x1F", false) && is_number_text("01", false)
+    assert !is_number_text("", false) && !is_number_text("a", false)
+}
+
+test "casings" {
+    assert apply_casing(.Capital, "abC") == "AbC" && apply_casing(.Uncapital, "ABC") == "aBC"
+    assert apply_casing(.Upper, "aé") == "AÉ" || apply_casing(.Upper, "aé") == "Aé"
+}

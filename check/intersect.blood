@@ -1,0 +1,161 @@
+namespace check
+
+/// The kinds of value that never overlap with one another, for intersections.
+@derive(Copy, Eq)
+priv enum Domain { Text, Number, Boolean, Symbol, Void, Null, NonPrimitive, Object, Empty, Other }
+
+priv fn Types.domain(t: Types, id: u32) -> Domain {
+    if id == DEFINED { return .Empty }
+    match t.kinds[id] {
+        .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } => .Text
+        .EnumLit { value: .Text(_), .. } => .Text
+        .EnumLit { .. } => .Number
+        .Num | .NumLit { .. } => .Number
+        .BoolLit { .. } => .Boolean
+        .Symbol | .UniqueSym { .. } => .Symbol
+        .Void | .Undefined => .Void
+        .Null => .Null
+        .NonPrimitive => .NonPrimitive
+        .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } => .Object
+        _ => .Other
+    }
+}
+
+/// Whether values of the two domains can never be the same.
+priv fn disjoint(x: Domain, y: Domain) -> bool {
+    if x == y || x is .Other || y is .Other { return false }
+    let x_null = x is .Void | .Null
+    let y_null = y is .Void | .Null
+    let x_object = x is .Object | .Empty
+    let y_object = y is .Object | .Empty
+    if x_null || y_null { return true }
+    // A primitive may be branded with an object type; only `object` excludes it.
+    !x_object && !y_object
+}
+
+/// The type every one of `ids` describes at once.
+pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
+    let kept: Vec<u32> = []
+    let has_any = false
+    for id in ids {
+        let items: Vec<u32> = if t.kinds[id] is .Inter(held) { held.clone() } else { [id] }
+        for i in items {
+            if i == NEVER { return NEVER }
+            if i == ANY { has_any = true }
+            if i != UNKNOWN && i != ANY && !kept.contains(i) { kept.push(i) }
+        }
+    }
+    let domains = [t.domain(i) for i in kept]
+    for i in 0..kept.len() {
+        for j in 0..i {
+            if disjoint(domains[i], domains[j]) { return NEVER }
+            if t.is_unit(kept[i]) && t.is_unit(kept[j]) && t.regular_part(kept[i]) != t.regular_part(kept[j]) { return NEVER }
+        }
+    }
+    if has_any { return ANY }
+    if t.settle_texts(mut kept) { return NEVER }
+    t.drop_wider(mut kept)
+    if kept.len() == 0 { return UNKNOWN }
+    if kept.len() == 1 { return kept[0] }
+    let at: u64 = kept.len()
+    for i in 0..kept.len() {
+        if at == kept.len() && t.is_union(kept[i]) { at = i }
+    }
+    if at < kept.len() {
+        if t.common_primitives(kept) is .Some(both) { return both }
+        let out: Vec<u32> = []
+        for part in t.parts(kept[at]) {
+            let whole = kept.clone()
+            whole[at] = part
+            out.push(t.intersection(whole))
+        }
+        return t.union(out)
+    }
+    let key = list_key("i:", kept)
+    t.intern(move key, .Inter(move kept))
+}
+
+/// What two unions of primitives share, without trying every pair.
+priv fn Types.common_primitives(mut t: Types, ids: Vec<u32>) -> Option<u32> {
+    if ids.len() != 2 || !t.is_union(ids[0]) || !t.is_union(ids[1]) { return .None }
+    let left: Set<u32> = Set.new()
+    let right: Set<u32> = Set.new()
+    for p in t.parts(ids[0]) {
+        if t.domain(p) is .Object | .Empty | .Other || t.kinds[p] is .Tpl { .. } | .Casing { .. } { return .None }
+        let _ = left.insert(t.regular_part(p))
+    }
+    for p in t.parts(ids[1]) {
+        if t.domain(p) is .Object | .Empty | .Other || t.kinds[p] is .Tpl { .. } | .Casing { .. } { return .None }
+        let _ = right.insert(t.regular_part(p))
+    }
+    let out: Vec<u32> = []
+    for p in left.items_view() {
+        if right.contains(p) || right.contains(t.primitive_of(p)) { out.push(p) }
+    }
+    for p in right.items_view() {
+        if left.contains(t.primitive_of(p)) { out.push(p) }
+    }
+    .Some(t.union(out))
+}
+
+/// `string` for a string literal, and so on; otherwise the type itself.
+pub fn Types.primitive_of(t: Types, id: u32) -> u32 {
+    match t.kinds[id] {
+        .StrLit { .. } | .Tpl { .. } | .Casing { .. } => STR
+        .NumLit { .. } => NUM
+        .EnumLit { value: .Text(_), .. } => STR
+        .EnumLit { .. } => NUM
+        .UniqueSym { .. } => SYMBOL
+        _ => id
+    }
+}
+
+/// Drops the templates a literal beside them matches; answers whether one does not match.
+priv fn Types.settle_texts(t: Types, mut kept: Vec<u32>) -> bool {
+    let text: Option<str> = .None
+    for i in kept {
+        if t.kinds[i] is .StrLit { value, .. } { text = .Some(value.clone()) }
+    }
+    let .Some(value) = text else { return false }
+    let out: Vec<u32> = []
+    for i in kept {
+        if t.kinds[i] is .Tpl { .. } | .Casing { .. } {
+            if t.text_fits(value, i) { continue }
+            if t.is_pattern(i) { return true }
+        }
+        out.push(i)
+    }
+    kept = move out
+    false
+}
+
+/// Drops `string` beside a string literal, `{}` beside anything defined, and so on.
+priv fn Types.drop_wider(t: Types, mut kept: Vec<u32>) {
+    let out: Vec<u32> = []
+    for i in kept {
+        let wider = for other in kept {
+            if other == i { continue }
+            if i == DEFINED && !(t.domain(other) is .Other | .Empty) { break true }
+            if i is STR | NUM | SYMBOL && t.primitive_of(other) == i { break true }
+            if i == VOID && other == UNDEFINED { break true }
+        } else {
+            false
+        }
+        if !wider { out.push(i) }
+    }
+    kept = move out
+}
+
+test "intersections distribute, absorb and exclude" {
+    let t = Types.new()
+    let x = t.str_lit("x", false)
+    let y = t.str_lit("y", false)
+    let xy = t.union([x, y])
+    assert t.intersection([STR, x]) == x
+    assert t.intersection([x, y]) == NEVER
+    assert t.intersection([xy, x]) == x
+    assert t.intersection([STR, NUM]) == NEVER
+    assert t.intersection([t.union([STR, UNDEFINED]), DEFINED]) == STR
+    assert t.intersection([UNKNOWN, DEFINED]) == DEFINED
+    assert t.intersection([NON_PRIMITIVE, STR]) == NEVER
+}

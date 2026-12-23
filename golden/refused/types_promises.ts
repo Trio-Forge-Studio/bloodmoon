@@ -29,7 +29,7 @@ declare const e: unknown;
 { if (Promise.Error.isKind(e, "Nope")) print(e.kind); } // wording: the message
 { const a: Promise<string> = pn.andThenCall((x: number, y: string) => y, 1, "a"); }
 { const a: Promise<number> = pn.andThenCall((x: number, y: string) => y, 1, "a"); } // differs: the message or its place
-{ pn.andThenCall((x: number, y: string) => y, 1, 2); } // differs: the message or its place
+{ pn.andThenCall((x: number, y: string) => y, 1, 2); }
 { const a: Promise<string> = pn.andThenReturn("a"); }
 { const a: Promise<Promise.Status[]> = Promise.allSettled([pn, pn]); }
 { const a: Promise<number> = Promise.race([pn, pn]); }

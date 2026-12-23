@@ -70,5 +70,5 @@ declare const n: number;
 { if (pn.getStatus() === "Started") print(1); }
 { if (pn.getStatus() === "Startd") print(1); } // wording: the message
 { const a = Promise.Status.Started; const b: "Started" = a; }
-{ const f = Promise.promisify((x: number) => `${x}`); f("a"); } // differs: the message or its place
+{ const f = Promise.promisify((x: number) => `${x}`); f("a"); }
 { if (Promise.is(n)) print(1); }

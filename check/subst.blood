@@ -1,0 +1,449 @@
+namespace check
+
+// Putting types in the place of type parameters, which evaluates what waited for them.
+
+/// What evaluating types remembers.
+pub struct Ops {
+    pub members: Vec<Members> = []
+    /// By symbol: its place in `members`.
+    pub members_of: Map<u32, u64> = Map.new()
+    /// By type node written in place: the symbol standing for it.
+    pub anon: Map<u32, u32> = Map.new()
+    /// By node: the type parameters around it that it uses.
+    pub outer: Map<u32, Vec<u32>> = Map.new()
+    /// By alias: its type, before its arguments are known.
+    pub bodies: Map<u32, u32> = Map.new()
+    /// By type node of an operator: its type, before anything is put in.
+    pub written: Map<u32, u32> = Map.new()
+    pub conds: Map<u32, CondRoot> = Map.new()
+    /// By node and arguments: what a conditional type came to.
+    pub settled: Map<str, u32> = Map.new()
+    pub maps: Map<u32, MapRoot> = Map.new()
+    pub slots: Vec<Slots> = []
+    /// By mapped type: its place in `slots`.
+    pub mapped: Map<u32, u64> = Map.new()
+    pub bounds: Map<u32, Option<u32>> = Map.new()
+    pub bounding: Set<u32> = Set.new()
+    /// Delayed references whose alias is still being worked out.
+    pub waiting: Vec<u32> = []
+    /// By delayed reference: the type it turned out to be, unless it leads back to itself.
+    pub known: Map<u32, u32> = Map.new()
+    pub again: Set<u32> = Set.new()
+    /// How many of them are being worked out inside one another, and how many since the
+    /// outermost began.
+    pub nested: u64 = 0
+    pub filled: u64 = 0
+    /// Aliases being worked out.
+    pub open: u64 = 0
+    pub depth: u64 = 0
+    pub count: u64 = 0
+}
+
+/// TypeScript's limits on evaluation: how deep, and how much for one statement.
+const MAX_DEPTH: u64 = 100
+const MAX_COUNT: u64 = 5000000
+/// How deep arrays and tuples of a recursive alias are worked out ahead of need.
+const MAX_NESTED: u64 = 25
+const MAX_FILLED: u64 = 5000
+
+/// Reports the evaluation that goes on forever.
+pub fn Checker.too_deep(mut c: Checker) -> u32 {
+    c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
+    ANY
+}
+
+/// `id` with each of `params` replaced by the argument beside it.
+pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    if params.len() == 0 || !c.t.mentions(id, params) { return id }
+    for i in 0..params.len() {
+        if params[i] == id { return args[i] }
+    }
+    if c.ops.depth >= MAX_DEPTH || c.ops.count >= MAX_COUNT { return c.too_deep() }
+    c.ops.depth += 1
+    c.ops.count += 1
+    let out = c.subst_kind(a, id, params, args)
+    c.ops.depth -= 1
+    out
+}
+
+priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    if c.t.delayed.lookup(id) is .Some(held) { return c.delay(a, held.0, c.subst_all(a, held.1, params, args)) }
+    let kind = c.t.kinds[id].clone()
+    match kind {
+        .Union(items) => c.t.union(c.subst_all(a, items, params, args))
+        .Inter(items) => c.intersect(a, c.subst_all(a, items, params, args))
+        .Tuple { items, form } => c.tuple_type(a, c.subst_all(a, items, params, args), c.t.forms[form].clone())
+        .Ref { sym, name, args: items } => c.t.reference(sym, name, c.subst_all(a, items, params, args))
+        .ClassOf { sym, name, args: items } => c.t.class_of(sym, name, c.subst_all(a, items, params, args))
+        .Object(at) => {
+            let shape = c.t.shapes[at].clone()
+            for p in mut shape.props { p.ty = c.subst(a, p.ty, params, args) }
+            for s in mut shape.calls { s = c.subst_sig(a, s, params, args) }
+            for s in mut shape.news { s = c.subst_sig(a, s, params, args) }
+            for i in mut shape.more_index { i.ty = c.subst(a, i.ty, params, args) }
+            if shape.num_index is .Some(ty) { shape.num_index = .Some(c.subst(a, ty, params, args)) }
+            if shape.str_index is .Some(ty) { shape.str_index = .Some(c.subst(a, ty, params, args)) }
+            c.t.object(move shape)
+        }
+        .Keyof(of) => c.keyof(a, c.subst(a, of, params, args))
+        .Access { object, index } => {
+            let from = c.subst(a, object, params, args)
+            let by = c.subst(a, index, params, args)
+            c.access(a, from, by) ?? UNKNOWN
+        }
+        .Cond { node, args: items } => c.cond_type(a, node, c.subst_all(a, items, params, args))
+        .Mapped { node, args: items } => c.mapped_type(a, node, c.subst_all(a, items, params, args))
+        .Tpl { texts, types } => c.template_type(texts, c.subst_all(a, types, params, args))
+        .Casing { how, of } => c.casing_type(a, how, c.subst(a, of, params, args))
+        _ => id
+    }
+}
+
+pub fn Checker.subst_all(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, params: Vec<u32>, args: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in ids { out.push(c.subst(a, i, params, args)) }
+    out
+}
+
+pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    if params.len() == 0 || !c.t.sig_mentions(id, params) { return id }
+    let sig = c.t.sigs[id].clone()
+    let from = params.clone()
+    let to = args.clone()
+    // Its own type parameters get the new bounds: `<K extends keyof T>` inside `Box<T>`.
+    for i in 0..sig.type_params.len() {
+        let own = sig.type_params[i]
+        let kind = c.t.kinds[own].clone()
+        if from.contains(own) { continue }
+        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, from) {
+            let limit = c.subst(a, b, from, to)
+            let fresh = c.t.rebound(sym, name, .Some(limit))
+            from.push(own)
+            to.push(fresh)
+            sig.type_params[i] = fresh
+        }
+    }
+    for p in mut sig.params { p.ty = c.subst(a, p.ty, from, to) }
+    if sig.this_ty is .Some(ty) {
+        let this = c.subst(a, ty, from, to)
+        sig.this_ty = .Some(this)
+        sig.is_method = this != VOID
+    }
+    if !sig.pending { sig.ret = c.subst(a, sig.ret, from, to) }
+    if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: c.subst(a, g.ty, from, to) }) }
+    c.t.sig(move sig)
+}
+
+// ---- Type nodes that keep the type parameters around them ----
+
+/// Collects what `id` refers to: type parameters by symbol, and whether it says `this` or
+/// `typeof`, which may use any of them.
+priv fn Checker.uses(c: Checker, a: syntax.Ast, id: u32, mut syms: Set<u32>, mut this: bool, mut all: bool) {
+    match a.nodes[id].data {
+        .TName { .. } | .TQualified { .. } => {
+            let sym = c.b.of[id]
+            let _ = syms.insert(sym)
+            if sym != NO_SYM && !c.b.syms[sym].lib && !(c.b.syms[sym].kind is .TypeParam) && is_inside_generic(a, c.b.syms[sym].decls[0]) { all = true }
+        }
+        .TInfer(param) => { let _ = syms.insert(c.name_sym(a, param)) }
+        .TThis => { this = true }
+        .TTypeof { .. } => { all = true }
+        _ => {}
+    }
+    for child in a.children(id) { c.uses(a, child, mut syms, mut this, mut all) }
+}
+
+/// Whether `decl` is declared inside a function or class with type parameters, which it may use.
+priv fn is_inside_generic(a: syntax.Ast, decl: u32) -> bool {
+    let at = a.parent(decl)
+    while a.parent(at) != at {
+        let count = match a.nodes[at].data {
+            .Func { type_params, .. } | .Class { type_params, .. } => type_params.len()
+            _ => 0
+        }
+        if count > 0 { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// The type parameters declared around `node` that it uses, the outermost last.
+pub fn Checker.outer_params(mut c: Checker, a: syntax.Ast, node: u32) -> Vec<u32> {
+    if c.ops.outer.lookup(node) is .Some(known) { return known }
+    let syms: Set<u32> = Set.new()
+    let this = false
+    let all = false
+    c.uses(a, node, mut syms, mut this, mut all)
+    let found: Vec<u32> = []
+    let at = node
+    loop {
+        let up = a.parent(at)
+        if up == at { break }
+        let decls: Vec<u32> = match a.nodes[up].data {
+            .Func { type_params, .. } | .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => a.list(type_params).to_vec()
+            .TMapped { param, .. } => [param]
+            .TCond { bound, .. } => {
+                let out: Vec<u32> = []
+                inferred_params(a, bound, mut out)
+                out
+            }
+            _ => []
+        }
+        for d in decls {
+            let sym = c.name_sym(a, d)
+            if sym != NO_SYM && (all || syms.contains(sym)) {
+                let ty = c.type_param(a, d)
+                if !found.contains(ty) { found.push(ty) }
+            }
+        }
+        if this {
+            let home: u32 = match a.nodes[up].data {
+                .Interface { name, .. } => c.b.of[name]
+                .Class { .. } => c.b.of[up]
+                _ => NO_SYM
+            }
+            if home != NO_SYM {
+                found.push(c.self_type(a, home))
+                this = false
+            }
+        }
+        at = up
+    }
+    c.ops.outer.insert(node, found.clone())
+    found
+}
+
+/// The type parameters `infer` declares in `id` for the conditional type around it.
+pub fn inferred_params(a: syntax.Ast, id: u32, mut out: Vec<u32>) {
+    match a.nodes[id].data {
+        .TInfer(param) => {
+            out.push(param)
+            if a.nodes[param].data is .TypeParam { bound: .Some(b), .. } { inferred_params(a, b, mut out) }
+        }
+        // What its own bound infers is its own.
+        .TCond { check, yes, no, .. } => {
+            inferred_params(a, check, mut out)
+            inferred_params(a, yes, mut out)
+            inferred_params(a, no, mut out)
+        }
+        _ => {
+            for child in a.children(id) { inferred_params(a, child, mut out) }
+        }
+    }
+}
+
+/// The symbol standing for a type node with members of its own.
+pub fn Checker.anon_sym(mut c: Checker, node: u32) -> u32 {
+    if c.ops.anon.lookup(node) is .Some(sym) { return sym }
+    let sym = c.b.syms.len().to_u32()
+    c.b.syms.push(Symbol { name: "", kind: .Alias, decls: [node], exported: false, home: NO_SYM, assigned: false, lib: c.is_lib(node) })
+    c.ops.anon.insert(node, sym)
+    sym
+}
+
+/// Whether a type is the half of `LuaTuple<T>` that marks it.
+priv fn is_brand(a: syntax.Ast, node: u32) -> bool {
+    let .TObject(members) = a.nodes[node].data else { return false }
+    members.len() == 1 && a.nodes[members[0]].data is .MField { key, .. } && a.text(key) == "_nominal_LuaTuple"
+}
+
+/// An object, function or constructor type written in place. Its members wait until
+/// something reads them, so it may refer to the type that holds it.
+pub fn Checker.anon_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    if a.nodes[node].data is .TObject(members) && members.len() == 0 { return DEFINED }
+    let sym = c.anon_sym(node)
+    let ty = c.t.reference(sym, "", c.outer_params(a, node))
+    if is_brand(a, node) { let _ = c.t.brands.insert(ty) }
+    ty
+}
+
+// ---- Aliases ----
+
+/// Whether `node` may stand for an alias, so that working it out may lead back to one.
+priv fn Checker.may_be_alias(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TName { .. } | .TQualified { .. } => {
+            let sym = c.b.of[id]
+            sym != NO_SYM && c.b.syms[sym].kind is .Alias
+        }
+        .TTypeof { .. } => true
+        .TObject(_) | .TFunc(_) | .TNew { .. } | .TMapped { .. } => false
+        _ => a.children(id).any { x => c.may_be_alias(a, x) }
+    }
+}
+
+/// Whether the arguments of the array, tuple or interface at `id` must wait, because the
+/// alias being worked out may be among them.
+pub fn Checker.must_delay(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    loop {
+        match a.nodes[at].data {
+            .Alias { .. } => { break }
+            .TParen(_) | .TElem { .. } | .TName { .. } | .TQualified { .. } | .TUnion(_) | .TInter(_) | .TIndex { .. } | .TCond { .. } | .TKeyof(_) | .TReadonly(_) | .TArray(_) | .TTuple(_) => {}
+            _ => { return false }
+        }
+        at = a.parent(at)
+    }
+    if spreads_type(a, id) { return false }
+    for child in a.children(id) {
+        if c.may_be_alias(a, child) { return true }
+    }
+    false
+}
+
+/// Whether a tuple type spreads something that is not written as an array: its elements are
+/// needed to know its form.
+priv fn spreads_type(a: syntax.Ast, id: u32) -> bool {
+    let at = bare_list(a, id)
+    let .TTuple(items) = a.nodes[at].data else { return false }
+    for i in items {
+        let .TElem { ty, rest: true, .. } = a.nodes[i].data else { continue }
+        if !(a.nodes[bare_list(a, ty)].data is .TArray(_)) { return true }
+    }
+    false
+}
+
+/// What a type node holds inside parentheses and `readonly`.
+priv fn bare_list(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .TReadonly(inner) | .TParen(inner) => bare_list(a, inner)
+        _ => id
+    }
+}
+
+/// The reference that stands for `node` with these arguments for the type parameters around
+/// it, worked out now or as soon as no alias is open.
+pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -> u32 {
+    let made = c.t.delay(node, args.clone())
+    if made.1 {
+        c.ops.waiting.push(made.0)
+        if c.ops.open == 0 { c.fill_delayed(a) }
+    } else if !c.ops.known.contains(made.0) {
+        // It leads back to itself, so it stays a type of its own.
+        let _ = c.ops.again.insert(made.0)
+    }
+    c.ops.known.lookup(made.0) ?? made.0
+}
+
+/// Works out the delayed references once every alias is known.
+priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
+    while c.ops.waiting.len() > 0 {
+        let id = c.ops.waiting[c.ops.waiting.len() - 1]
+        c.ops.waiting.truncate(c.ops.waiting.len() - 1)
+        let .Some(held) = c.t.delayed.lookup(id) else { continue }
+        if c.ops.nested == 0 { c.ops.filled = 0 }
+        c.ops.filled += 1
+        // TypeScript would only look this deep when asked to.
+        if c.ops.nested >= MAX_NESTED || c.ops.filled > MAX_FILLED {
+            c.t.kinds[id] = .Later("Bloodmoon does not support types nested this deeply")
+            continue
+        }
+        let depth = c.ops.depth
+        c.ops.depth = 0
+        c.ops.nested += 1
+        let raw = c.direct_type(a, held.0)
+        let ty = c.subst(a, raw, c.outer_params(a, held.0), held.1)
+        c.ops.nested -= 1
+        c.ops.depth = depth
+        c.t.kinds[id] = c.t.kinds[ty].clone()
+        if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
+    }
+}
+
+/// What an alias stands for, before its arguments are known.
+pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: u32) -> u32 {
+    if c.ops.bodies.lookup(sym) is .Some(body) { return body }
+    if c.busy.contains(sym) {
+        let name = c.b.syms[sym].name.clone()
+        if c.is_lib(id) { return ANY }
+        c.report(id, 2456, "Type alias '$name' circularly references itself.")
+        return ANY
+    }
+    let _ = c.busy.insert(sym)
+    c.ops.open += 1
+    let body = c.type_node(a, ty)
+    c.ops.open -= 1
+    let _ = c.busy.remove(sym)
+    c.ops.bodies.insert(sym, body)
+    if c.ops.open == 0 { c.fill_delayed(a) }
+    body
+}
+
+/// The type of a node that belongs to an operator, worked out once.
+pub fn Checker.written(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    if c.ops.written.lookup(node) is .Some(ty) { return ty }
+    let ty = c.type_node(a, node)
+    c.ops.written.insert(node, ty)
+    ty
+}
+
+/// Whether the name at `id` stands for a type with members, whose arguments may wait.
+pub fn Checker.names_members(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let sym = c.b.of[id]
+    if sym == NO_SYM || a.children(id).len() == 0 { return false }
+    match a.nodes[c.b.syms[sym].decls[0]].data {
+        .Interface { .. } | .Class { .. } => true
+        .Alias { ty, .. } => a.nodes[ty].data is .TObject(_)
+        _ => false
+    }
+}
+
+/// Delays the type at `id`, for the type parameters around it as they stand.
+pub fn Checker.delay_here(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let params = c.outer_params(a, id)
+    c.delay(a, id, params)
+}
+
+/// The type of an array or tuple node, or of a name with arguments, worked out now.
+pub fn Checker.direct_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .TName { name, args } | .TQualified { name, args, .. } => c.named_now(a, id, name, args)
+        .TArray(elem) => {
+            let item = c.type_node(a, elem)
+            c.array_of(item)
+        }
+        .TTuple(items) => c.written_tuple(a, items, false)
+        .TReadonly(ty) => {
+            let inner = ty
+            while a.nodes[inner].data is .TParen(held) { inner = held }
+            if a.nodes[inner].data is .TArray(elem) {
+                let item = c.type_node(a, elem)
+                return c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [item])
+            }
+            if a.nodes[inner].data is .TTuple(items) { return c.written_tuple(a, items, true) }
+            if !c.is_lib(id) { c.report(id, 1354, "'readonly' type modifier is only permitted on array and tuple literal types.") }
+            c.type_node(a, ty)
+        }
+        _ => ANY
+    }
+}
+
+/// An array or tuple type, which waits when it may hold the alias being worked out.
+pub fn Checker.listed_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if c.must_delay(a, id) { c.delay_here(a, id) } else { c.direct_type(a, id) }
+}
+
+priv fn Checker.written_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>, readonly: bool) -> u32 {
+    let types: Vec<u32> = []
+    let form = Form { readonly }
+    for i in items {
+        let name = ""
+        let inner = i
+        let flag = Elem.Req
+        if a.nodes[i].data is .TElem { name: label, ty, opt, rest } {
+            name = label.clone()
+            inner = ty
+            if opt { flag = .Opt }
+            if rest { flag = .Variadic }
+        }
+        let ty = c.type_node(a, inner)
+        if flag is .Variadic && !c.t.is_union(ty) && c.is_list(ty) && !(c.t.kinds[ty] is .Tuple { .. }) {
+            ty = c.element_type(a, ty) ?? ANY
+            flag = .Rest
+        }
+        types.push(ty)
+        form.flags.push(flag)
+        form.names.push(name)
+    }
+    c.tuple_type(a, types, form)
+}

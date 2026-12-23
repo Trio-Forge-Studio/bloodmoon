@@ -3,7 +3,8 @@
 //
 // The first form prints the type of every variable, property access, element access and
 // call, and every type error, as `bloodmoon --types FILE.ts` does. The second prints where
-// the two differ, for the given files or for every fixture in golden/. It runs
+// the two differ, for the given files or for every fixture in golden/. With --real after
+// --compare, Bloodmoon reads the real declarations of the packages too. It runs
 // ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Both sides write types their own way rather than as `typeToString`, so that the order in
@@ -22,6 +23,8 @@ const golden = path.join(here, "../golden");
 const args = process.argv.slice(2);
 const comparing = args[0] === "--compare";
 if (comparing) args.shift();
+const real = args[0] === "--real";
+if (real) args.shift();
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f)).map(f => path.join(dir, f));
 const files = args.length > 0 ? args.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "refused"))];
 
@@ -47,18 +50,20 @@ function sameType(type, depth = 0) {
 	}
 	if (type.isIntersection()) return type.types.map(t => sameType(t, depth)).sort().join(" & ");
 	if (type.isStringLiteral()) return JSON.stringify(type.value);
+	if (flags & ts.TypeFlags.Conditional) return "a conditional type";
 	if (flags & ts.TypeFlags.EnumLiteral) return checker.typeToString(type);
 	if (flags & ts.TypeFlags.Object) {
 		const list = types => `<${types.map(t => sameType(t, depth + 1)).join(", ")}>`;
+		// The alias of a type written with braces is its name; any other is only short for its type.
 		const alias = type.aliasSymbol;
-		if (alias) return alias.name + (type.aliasTypeArguments ? list(type.aliasTypeArguments) : "");
+		if (alias?.declarations.some(d => ts.isTypeAliasDeclaration(d) && ts.isTypeLiteralNode(d.type) && d.type.members.length > 0)) return alias.name + (type.aliasTypeArguments ? list(type.aliasTypeArguments) : "");
 		if (checker.isTupleType(type)) {
 			const kinds = type.target.elementFlags;
 			const items = checker.getTypeArguments(type).map((t, i) => {
 				const text = sameType(t, depth + 1);
 				if (kinds[i] & ts.ElementFlags.Rest) return `...${text}[]`;
 				if (kinds[i] & ts.ElementFlags.Variadic) return `...${text}`;
-				return kinds[i] & ts.ElementFlags.Optional ? `${text}?` : text;
+				return kinds[i] & ts.ElementFlags.Optional ? `${slot(t, t, true, depth).slice(3)}?` : text;
 			});
 			return `${type.target.readonly ? "readonly " : ""}[${items.join(", ")}]`;
 		}
@@ -79,7 +84,7 @@ function sameType(type, depth = 0) {
 		for (const s of calls) out.push(signature(s, ": ", depth));
 		for (const s of makes) out.push(`new ${signature(s, ": ", depth)}`);
 		for (const i of indexes) out.push(`[${sameType(i.keyType, depth + 1)}]: ${sameType(i.type, depth + 1)}`);
-		for (const p of props) out.push(`${p.name}${slot(p, checker.getTypeOfSymbol(p), !!(p.flags & ts.SymbolFlags.Optional), depth)}`);
+		for (const p of props) out.push(`${p.name.replace(/^__@(.*)@\d+$/, "@@$1")}${slot(p, checker.getTypeOfSymbol(p), !!(p.flags & ts.SymbolFlags.Optional), depth)}`);
 		return out.length > 0 ? `{ ${out.sort().join("; ")} }` : "{}";
 	}
 	return checker.typeToString(type);
@@ -139,8 +144,9 @@ function report(file) {
 		}
 		ts.forEachChild(node, visit);
 	};
-	visit(source);
+	// First: an endless type is an error only where TypeScript meets it first.
 	const found = [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)];
+	visit(source);
 	for (const d of found) add(d.start, d.start + d.length, `error TS${d.code}`);
 	lines.sort((x, y) => x.start - y.start || x.end - y.end);
 	return [...new Set(lines.map(l => l.text))];
@@ -156,7 +162,7 @@ function bloodmoon(file) {
 		for (;;) {
 			const copy = path.join(dir, path.basename(file));
 			fs.writeFileSync(copy, lines.join("\n"));
-			const run = spawnSync(exe, ["--types", copy], { encoding: "utf8", maxBuffer: 1 << 28 });
+			const run = spawnSync(exe, [...(real ? ["--project", here] : []), "--types", copy], { encoding: "utf8", maxBuffer: 1 << 28 });
 			if (run.status === 0) return { text: run.stdout.split("\n").filter(l => l !== ""), skipped };
 			const said = (run.stderr || String(run.error ?? `exit ${run.status}`)).trim();
 			const at = /\.tsx?:(\d+):(\d+: .*)/.exec(said);
