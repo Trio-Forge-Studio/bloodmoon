@@ -19,6 +19,8 @@ pub struct Parser {
     /// How many statements, expressions, types and patterns the parser is inside of.
     pub depth: u64 = 0
     pub words: Words = Words {}
+    /// Where a `(` turned out not to open an arrow function, by offset.
+    pub no_arrow: Set<u32> = Set.new()
 }
 
 /// Parses `text` into `ast`, adding a `SourceFile`.
@@ -540,66 +542,6 @@ pub fn close_brackets(toks: Vec<Token>, from: u64, mut out: Vec<u32>) {
     }
 }
 
-/// Whether the `(` or `<` here opens an arrow function.
-pub fn Parser.at_arrow(p: Parser) -> bool {
-    if p.at(.Lt) { return !p.tsx || p.generic_arrow() }
-    if !p.at(.LParen) || !(p.peek(1) is .Word | .RParen | .Ellipsis | .LBrace | .LBracket | .At) { return false }
-    let close = p.closes[p.pos].to_u64()
-    if close + 1 >= p.toks.len() { return false }
-    let after = p.toks[close + 1].tok
-    if after == Tok.Arrow { return true }
-    if after != Tok.Colon { return false }
-    // `(a): T =>` against `x ? (a) : b`: only a parameter list can be empty or start this way.
-    let first = p.toks[p.pos + 1].tok
-    if first is .RParen | .Ellipsis { return true }
-    if first != Tok.Word { return false }
-    if p.toks[p.pos + 2].tok is .Colon | .Question { return true }
-    // Otherwise the return type must run straight into `=>`.
-    let i = close + 2
-    let depth: u64 = 0
-    while i < p.toks.len() {
-        let t = p.toks[i].tok
-        if depth == 0 && t == Tok.Arrow { return true }
-        if t is .LParen | .LBracket | .LBrace | .Lt {
-            depth += 1
-        } else if t is .RParen | .RBracket | .RBrace | .Gt {
-            if depth == 0 { return false }
-            depth -= 1
-        } else if depth == 0 && !(t is .Word | .Pipe | .Amp | .Dot | .Str | .Num) {
-            return false
-        }
-        i += 1
-    }
-    false
-}
-
-pub fn Parser.arrow(mut p: Parser) -> u32 fails { Syntax } {
-    let from = p.pos
-    let mods = Mods {}
-    if p.at_async_arrow() {
-        mods.is_async = true
-        p.pos += 1
-    }
-    let outer = p.enter_function(mods)
-    let type_params: Vec<u32> = []
-    let params: Vec<u32> = []
-    let ret: Option<u32> = .None
-    if p.at(.Word) {
-        let at = p.pos
-        let name = p.ident()?
-        params.push(p.finish(at, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
-    } else {
-        type_params = p.type_params()?
-        params = p.params()?
-        if p.eat(.Colon) { ret = .Some(p.return_type()?) }
-    }
-    p.expect(.Arrow, "`=>`")?
-    p.words.params = false
-    let body = if p.at(.LBrace) { p.block()? } else { p.assign()? }
-    p.words = outer
-    p.finish(from, .Func { kind: .Arrow, name: .None, type_params: move type_params, params: move params, ret, body: .Some(body), mods })
-}
-
 // ---- Expressions ----
 
 pub fn Parser.expression(mut p: Parser) -> u32 fails { Syntax } {
@@ -643,30 +585,33 @@ pub fn Parser.adjacent(p: Parser, n: u64, t: Tok) -> bool {
     p.peek(n) == t && p.toks[p.pos + n].start == p.toks[p.pos + n - 1].end
 }
 
-pub fn Parser.assign(mut p: Parser) -> u32 fails { Syntax } {
+pub fn Parser.assign(mut p: Parser) -> u32 fails { Syntax } { p.assign_in(true)? }
+
+/// `returns` is false right before the `:` of a conditional expression; see `arrow`.
+pub fn Parser.assign_in(mut p: Parser, returns: bool) -> u32 fails { Syntax } {
     p.enter()?
     defer p.leave()
     if p.at_word("yield") { return p.yield_expression()? }
-    if (p.at(.Word) && p.peek(1) == Tok.Arrow) || p.at_arrow() || p.at_async_arrow() { return p.arrow()? }
-    let left = p.conditional()?
+    if p.arrow(returns)? is .Some(func) { return func }
+    let left = p.conditional(returns)?
     if p.assign_op() is .Some(op) {
         let target = p.ast.skip_down(left)
         if !(p.ast.nodes[target].data is .Ident(_) | .Member { .. } | .Index { .. } | .Array(_) | .Object(_)) {
             fail p.refuse("only a variable or a property can be assigned")
         }
         p.pos += op.1
-        let right = p.assign()?
+        let right = p.assign_in(returns)?
         return p.extend(left, .Assign { op: op.0, left, right })
     }
     left
 }
 
-pub fn Parser.conditional(mut p: Parser) -> u32 fails { Syntax } {
+priv fn Parser.conditional(mut p: Parser, returns: bool) -> u32 fails { Syntax } {
     let cond = p.binary(1)?
     if !p.eat(.Question) { return cond }
-    let yes = p.assign()?
+    let yes = p.assign_in(false)?
     p.expect(.Colon, "`:`")?
-    let no = p.assign()?
+    let no = p.assign_in(returns)?
     p.extend(cond, .Cond { cond, yes, no })
 }
 

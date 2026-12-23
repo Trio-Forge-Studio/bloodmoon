@@ -1,0 +1,116 @@
+namespace syntax
+
+// Arrow functions. `x ? (a) : b => c` can be read in two ways until its end, so what may
+// be an arrow function is read as one first, and as something else when that fails. This
+// follows TypeScript's `isParenthesizedArrowFunctionExpression`.
+
+/// Whether an arrow function starts here.
+@derive(Copy, Eq)
+enum Ahead { No, Yes, Maybe }
+
+/// An arrow function up to its `=>`.
+struct ArrowHead {
+    type_params: Vec<u32> = []
+    params: Vec<u32> = []
+    ret: Option<u32> = .None
+    mods: Mods = Mods {}
+    /// What to go back to after the function.
+    outer: Words
+}
+
+/// An arrow function, if one starts here. `returns` is false where the `:` of a conditional
+/// expression is still to come: there an arrow function with a return type needs one after it.
+pub fn Parser.arrow(mut p: Parser, returns: bool) -> Option<u32> fails { Syntax } {
+    match p.arrow_ahead() {
+        .No => { return .None }
+        .Yes => {
+            // One with a bare name for its parameter has no `:` of its own.
+            let bare = p.peek(1) == Tok.Arrow || (p.at(.Word) && p.peek(2) == Tok.Arrow)
+            let from = p.pos
+            let head = p.arrow_head()?
+            return .Some(p.arrow_rest(from, head, returns || !bare)?)
+        }
+        .Maybe => {}
+    }
+    let from = p.pos
+    let start = p.toks[from].start
+    if p.no_arrow.contains(start) { return .None }
+    let words = p.words
+    let depth = p.depth
+    let no_cond = p.no_cond
+    let made = p.ast.nodes.len()
+    let tried = try p.arrow_head()
+    if tried is .Ok(head) {
+        if returns || head.ret is .None { return .Some(p.arrow_rest(from, head, returns)?) }
+        let whole = try p.arrow_rest(from, head, false)
+        if whole is .Ok(id) && p.at(.Colon) { return .Some(id) }
+    }
+    p.pos = from
+    p.words = words
+    p.depth = depth
+    p.no_cond = no_cond
+    p.ast.nodes.truncate(made)
+    let _ = p.no_arrow.insert(start)
+    .None
+}
+
+priv fn Parser.arrow_ahead(mut p: Parser) -> Ahead {
+    if p.at(.Word) && p.peek(1) == Tok.Arrow { return .Yes }
+    if !p.at_async() { return p.params_ahead() }
+    p.pos += 1
+    let found: Ahead = if p.at(.Word) && p.peek(1) == Tok.Arrow { .Yes } else { p.params_ahead() }
+    p.pos -= 1
+    found
+}
+
+/// Whether the `(` or `<` here opens the parameters of an arrow function.
+priv fn Parser.params_ahead(p: Parser) -> Ahead {
+    if p.at(.Lt) { return if !p.tsx || p.generic_arrow() { .Yes } else { .No } }
+    if !p.at(.LParen) { return .No }
+    let after = p.toks[std.num.min(p.closes[p.pos].to_u64() + 1, p.toks.len() - 1)].tok
+    if after == Tok.Arrow { return .Yes }
+    if after != Tok.Colon { return .No }
+    match p.peek(1) {
+        .RParen | .Ellipsis => .Yes
+        .LBracket | .LBrace => .Maybe
+        .Word => {
+            let word = p.text_at(p.pos + 1)
+            if p.peek(2) == Tok.Word { return if word != "async" && one_of(MODIFIERS, word) && p.text_at(p.pos + 2) != "as" { .Yes } else { .No } }
+            if is_reserved(word) && word != "this" { return .No }
+            match p.peek(2) {
+                .Colon => .Yes
+                .Question => if p.peek(3) is .Colon | .Comma | .Eq | .RParen { .Yes } else { .No }
+                .Comma | .Eq | .RParen => .Maybe
+                _ => .No
+            }
+        }
+        _ => .No
+    }
+}
+
+priv fn Parser.arrow_head(mut p: Parser) -> ArrowHead fails { Syntax } {
+    let mods = Mods {}
+    if p.at_async() && p.peek(1) != Tok.Arrow {
+        mods.is_async = true
+        p.pos += 1
+    }
+    let head = ArrowHead { mods, outer: p.enter_function(mods) }
+    if p.at(.Word) {
+        let at = p.pos
+        let name = p.ident()?
+        head.params.push(p.finish(at, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
+    } else {
+        head.type_params = p.type_params()?
+        head.params = p.params()?
+        if p.eat(.Colon) { head.ret = .Some(p.return_type()?) }
+    }
+    p.expect(.Arrow, "`=>`")?
+    head
+}
+
+priv fn Parser.arrow_rest(mut p: Parser, from: u64, head: ArrowHead, returns: bool) -> u32 fails { Syntax } {
+    p.words.params = false
+    let body = if p.at(.LBrace) { p.block()? } else { p.assign_in(returns)? }
+    p.words = head.outer
+    p.finish(from, .Func { kind: .Arrow, name: .None, type_params: head.type_params.clone(), params: head.params.clone(), ret: head.ret, body: .Some(body), mods: head.mods })
+}
