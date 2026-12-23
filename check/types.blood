@@ -227,10 +227,12 @@ pub struct Types {
     pub interned: Map<str, u32>
     /// By the type of an array literal: the type itself.
     pub written: Map<u32, u32> = Map.new()
+    /// By two types: their union.
+    priv pairs: Map<(u32, u32), u32>
 }
 
 pub fn Types.new() -> Types {
-    let t = Types { kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new() }
+    let t = Types { kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new(), pairs: Map.new() }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
     t.kinds.push(.Never)
@@ -456,6 +458,21 @@ pub fn Types.is_numeric(t: Types, id: u32) -> bool {
 pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .. } }
 
 pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
+    if ids.len() != 2 { return t.union_of(ids) }
+    let pair = (ids[0], ids[1])
+    if t.pairs.lookup(pair) is .Some(known) { return known }
+    let whole = t.union_of(ids)
+    // Whether two members are a whole enum depends on what is known of the enum by then.
+    for id in ids {
+        for p in t.parts(id) {
+            if t.kinds[p] is .EnumLit { .. } { return whole }
+        }
+    }
+    t.pairs.insert(pair, whole)
+    whole
+}
+
+priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     let flat: Vec<u32> = []
     let any: u32 = NEVER
     for id in ids {
