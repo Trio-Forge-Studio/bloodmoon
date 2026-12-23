@@ -1,0 +1,166 @@
+namespace bench
+
+/// Measures each stage of the compiler. `node bench/run.mjs` builds and runs it.
+///
+///     bench gen LINES FILE     writes a program of at least LINES lines
+///     bench stages RUNS FILE   runs every stage, answering for each a line with its
+///                              microseconds, allocations, bytes allocated and peak memory
+///     bench real RUNS FILE     the same, with the real declarations in place of the small ones
+///     bench parse RUNS FILE    the same, but only scans and parses
+///     bench grow 1 CASE|all    runs the programs of `grow.blood`
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 3 {
+        std.sys.Stdio.eprintln("usage: bench gen LINES FILE | bench stages|real|parse RUNS FILE | bench grow 1 CASE")
+        return 2
+    }
+    let n = std.num.parse_u64(args[1]) catch { std.Malformed { .. } => 1, std.Overflow { .. } => 1 }
+    run(args[0], n, args[2]) catch {
+        std.sys.IoError { .. } => fault("cannot read or write a file")
+        std.Malformed { .. } => fault("a file is not UTF-8")
+    }
+}
+
+priv fn run(what: str, n: u64, path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if what == "grow" {
+        grow(path)
+    } else if what == "gen" {
+        std.sys.write_text(path, program(std.sys.Fs.read_text("bench/shapes.ts")?, n))?
+    } else {
+        let text = std.sys.Fs.read_text(path)?
+        for _ in 0..n {
+            let shared = if what == "real" { real() } else { stand_in() }
+            for s in stages(move shared, path, text, what != "parse") { say(s) }
+        }
+    }
+    0
+}
+
+priv fn fault(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("bench: $why")
+    1
+}
+
+/// `text` with each `$` that does not open a template's hole turned into `n`.
+priv fn numbered(text: str, n: u64) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) != '$' || (i + 1 < text.len() && text.byte(i + 1) == '{') { continue }
+        out.push(text[from..i])
+        out.push("$n")
+        from = i + 1
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The shapes over and over, each time under other names, until there are `lines` lines.
+priv fn program(shapes: str, lines: u64) -> str {
+    let each = shapes.lines().len()
+    let out = ""
+    for n in 0..(lines + each - 1) / each { out.push(numbered(shapes, n)) }
+    out
+}
+
+/// What one stage took.
+priv struct Stage {
+    name: str
+    us: u64
+    allocs: u64
+    bytes: u64
+    /// The most memory the process had held by its end.
+    peak: u64
+}
+
+priv fn say(s: Stage) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${s.name} ${s.us} ${s.allocs} ${s.bytes} ${s.peak}") }
+
+/// The declarations the tests are compiled with.
+priv fn stand_in() -> syntax.Ast {
+    syntax.parse_as(syntax.Ast.new(), "lib.d.ts", check.library(), .Roblox) catch { syntax.Syntax { .. } => syntax.Ast.new() }
+}
+
+/// The declarations of the project in `oracle/`, as stages of their own.
+priv fn real() -> syntax.Ast needs { std.sys.Fs, std.sys.Stdio } {
+    let m = mark()
+    let l = library.Loader.new(library.Options.standard("oracle"))
+    try {
+        l.packages()?
+        say(since("find-types", m))
+        m = mark()
+        let a = l.parse()?
+        say(since("parse-types", m))
+        a
+    } catch {
+        library.Missing { text, .. } => {
+            std.sys.Stdio.eprintln("! $text")
+            syntax.Ast.new()
+        }
+        library.Broken { path, text, .. } => {
+            std.sys.Stdio.eprintln("! $path: $text")
+            syntax.Ast.new()
+        }
+    }
+}
+
+/// The clock and the counters when a stage began.
+@derive(Copy)
+priv struct Mark { ns: u64, allocs: u64, bytes: u64 }
+
+priv fn mark() -> Mark { Mark { ns: std.perf.now_ns(), allocs: std.perf.heap_allocs(), bytes: std.perf.heap_bytes() } }
+
+priv fn since(name: str, m: Mark) -> Stage {
+    let now = mark()
+    Stage { name: name.clone(), us: (now.ns - m.ns) / 1000, allocs: now.allocs - m.allocs, bytes: now.bytes - m.bytes, peak: std.perf.peak_rss_bytes() ?? 0 }
+}
+
+/// Runs each stage on `text`. Reports what stops it.
+priv fn stages(move shared: syntax.Ast, path: str, text: str, whole: bool) -> Vec<Stage> needs { std.sys.Stdio } {
+    let out: Vec<Stage> = []
+    let m = mark()
+    let toks = try { syntax.scan(text)?.len() } catch {
+        syntax.Syntax { at, text: why } => {
+            refused(path, text, at, why)
+            return out
+        }
+    }
+    out.push(since("scan", m))
+    let _ = toks.black_box()
+    m = mark()
+    let a = try { syntax.parse_file(move shared, path, text)? } catch {
+        syntax.Syntax { at, text: why } => {
+            refused(path, text, at, why)
+            return out
+        }
+    }
+    out.push(since("scan+parse", m))
+    if !whole { return out }
+    m = mark()
+    let b = check.bind(a)
+    out.push(since("bind", m))
+    let _ = b.syms.len().black_box()
+    m = mark()
+    let c = check.check(a)
+    out.push(since("bind+check", m))
+    if c.diags.len() > 0 {
+        refused(path, text, a.nodes[c.diags[0].node].start, c.diags[0].text)
+        return out
+    }
+    m = mark()
+    let tree = lower.tree(move c, a, a.files.len() - 1)
+    out.push(since("lower", m))
+    if tree.diags.len() > 0 {
+        refused(path, text, a.nodes[tree.diags[0].node].start, tree.diags[0].text)
+        return out
+    }
+    m = mark()
+    let code = luau.print(tree.body)
+    out.push(since("print", m))
+    let _ = code.len().black_box()
+    out
+}
+
+priv fn refused(path: str, text: str, at: u32, why: str) needs { std.sys.Stdio } {
+    let place = syntax.line_col(text, at)
+    std.sys.Stdio.eprintln("! $path:${place.0}:${place.1}: $why")
+}

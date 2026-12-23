@@ -35,8 +35,20 @@ pub struct Done {
     pub checker: check.Checker
 }
 
+/// `Done` before it is printed.
+pub struct Tree {
+    pub body: Vec<luau.Stmt>
+    pub diags: Vec<check.Diag>
+    pub checker: check.Checker
+}
+
 /// The Luau for file `at` of `a`.
 pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
+    let t = tree(move c, a, at)
+    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), checker: move t.checker }
+}
+
+pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64) -> Tree {
     let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), runtime: default_runtime(), uses_runtime: false }
     let root = a.files[at].root
     let body = l.statements(a, root, a.children(root))
@@ -44,14 +56,20 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
     let first: u64 = 0
-    while first < body.len() && body[first] is .Comment(text) && text.starts_with("!") {
-        out.push(body[first].clone())
-        first += 1
+    while first < body.len() && body[first] is .Comment(text) && text.starts_with("!") { first += 1 }
+    let i: u64 = 0
+    for s in move body {
+        if i == first { l.header(mut out) }
+        out.push(move s)
+        i += 1
     }
+    if i == first { l.header(mut out) }
+    Tree { body: move out, diags: std.mem.take(mut l.diags), checker: move l.c }
+}
+
+priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
     if l.uses_runtime { out.push(runtime_import(l.runtime)) }
-    for i in first..body.len() { out.push(body[i].clone()) }
-    Done { code: luau.print(out), diags: std.mem.take(mut l.diags), checker: move l.c }
 }
 
 pub fn Lower.report(mut l: Lower, node: u32, text: str) {

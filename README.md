@@ -22,6 +22,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
 | `golden/` | What stock roblox-ts makes of each fixture |
+| `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 
@@ -31,6 +32,9 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a
 case. `golden/conformance.txt` keeps the numbers and what stops each other file and case.
 A TEXT argument shows the first difference of those whose path has it.
+
+`node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
+finds what costs more than its share as a program grows.
 
 ## What works
 
