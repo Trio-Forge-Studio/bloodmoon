@@ -31,6 +31,9 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 come out as roblox-ts has them. `golden/conformance.txt` keeps the numbers and what stops
 each other file. A TEXT argument shows the first difference of the files whose path has it.
 
+`node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
+difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
+
 ## What works
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
