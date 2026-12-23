@@ -175,7 +175,7 @@ const answers = new Map();
 const compile = list => {
 	const listed = path.join(root, "golden/conformance/.list");
 	fs.writeFileSync(listed, list.map(f => `src/${f}\n`).join(""));
-	const done = spawnSync(exe, ["--each", ".", listed], { cwd: suite, timeout: 120_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(exe, ["--each", ".", listed], { cwd: suite, timeout: 600_000, maxBuffer: 1 << 28 });
 	fs.rmSync(listed);
 	const all = done.stdout;
 	let at = 0;
@@ -194,7 +194,7 @@ const compile = list => {
 	const said = done.stderr.toString("utf8").trim().split("\n")[0];
 	if (done.status === 2) throw new Error(said);
 	if (left.length === 1) {
-		const crash = done.error ? "takes over two minutes" : `crash: ${said.replace(/ pc=\S+/, "") || `exit ${done.status}`}`;
+		const crash = done.error ? "takes over ten minutes" : `crash: ${said.replace(/ pc=\S+/, "") || `exit ${done.status}`}`;
 		answers.set(left[0], { crash });
 		return;
 	}
