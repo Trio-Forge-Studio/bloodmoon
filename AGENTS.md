@@ -1,4 +1,4 @@
-# Working on tsluau
+# Working on Bloodmoon
 
 The goal is a complete replacement for roblox-ts 3.0.0 written in Blood, then Flamework's
 transformer. Correct means what stock roblox-ts does: the same Luau byte for byte, and the
@@ -31,7 +31,7 @@ blood check && blood lint     # before every pull request
 ```
 
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in
-one file: `blood build --dev -o tsluau.exe`, then `node oracle/types.mjs --compare [FILE.ts]`.
+one file: `blood build --dev -o bloodmoon.exe`, then `node oracle/types.mjs --compare [FILE.ts]`.
 Lowering reads those types, so a difference there is often wrong Luau elsewhere.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your

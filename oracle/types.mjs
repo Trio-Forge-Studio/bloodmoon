@@ -2,9 +2,9 @@
 // node oracle/types.mjs --compare [FILE.ts...]
 //
 // The first form prints the type of every variable, property access, element access and
-// call, and every type error, as `tsluau --types FILE.ts` does. The second prints where
+// call, and every type error, as `bloodmoon --types FILE.ts` does. The second prints where
 // the two differ, for the given files or for every fixture in golden/. It runs
-// ../tsluau.exe, or $TSLUAU: build it first with `blood build --dev -o tsluau.exe`.
+// ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Both sides write types their own way rather than as `typeToString`, so that the order in
 // which TypeScript happens to meet types does not count: members of unions are sorted, and
@@ -110,7 +110,7 @@ function signature(s, arrow, depth) {
 	return `(${params.join(", ")})${arrow}${ret}`;
 }
 
-/** Whether tsluau has a type for `node` to compare with. */
+/** Whether Bloodmoon has a type for `node` to compare with. */
 function wanted(node) {
 	if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node)) return true;
 	if (!ts.isIdentifier(node)) return false;
@@ -146,12 +146,12 @@ function report(file) {
 	return [...new Set(lines.map(l => l.text))];
 }
 
-/** What tsluau says of `file`. Lines it cannot parse are left out, one after the other. */
-function tsluau(file) {
-	const exe = process.env.TSLUAU ?? path.join(here, "../tsluau.exe");
+/** What Bloodmoon says of `file`. Lines it cannot parse are left out, one after the other. */
+function bloodmoon(file) {
+	const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
 	const lines = fs.readFileSync(file, "utf8").split("\n");
 	const skipped = [];
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tsluau-types-"));
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-types-"));
 	try {
 		for (;;) {
 			const copy = path.join(dir, path.basename(file));
@@ -178,7 +178,7 @@ for (const file of files) {
 		continue;
 	}
 	const name = path.relative(process.cwd(), file);
-	const { text: ours, skipped, error } = tsluau(file);
+	const { text: ours, skipped, error } = bloodmoon(file);
 	if (error) {
 		console.log(`# ${name}\n  ${error}`);
 		differing += 1;
@@ -195,7 +195,7 @@ for (const file of files) {
 	if (extra.length + missing.length === 0) continue;
 	differing += extra.length + missing.length;
 	console.log(`# ${name}`);
-	const all = [...missing.map(l => ["TypeScript", l]), ...extra.map(l => ["tsluau    ", l])];
+	const all = [...missing.map(l => ["TypeScript", l]), ...extra.map(l => ["Bloodmoon ", l])];
 	const place = l => l.split(" ")[0].split(":").map(Number);
 	all.sort(([, x], [, y]) => place(x)[0] - place(y)[0] || place(x)[1] - place(y)[1]);
 	for (const [who, line] of all) console.log(`  ${who} ${line}`);

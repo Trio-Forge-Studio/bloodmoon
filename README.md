@@ -1,12 +1,12 @@
-# tsluau
+# Bloodmoon
 
 A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It
 follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) 3.0.0: the same Luau, byte for
-byte, and the same programs refused.
+byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
 
 ```sh
-blood build -o tsluau.exe
-./tsluau.exe FILE.ts [-o FILE.luau]
+blood build -o bloodmoon.exe
+./bloodmoon.exe FILE.ts [-o FILE.luau]
 ```
 
 ## How it works
