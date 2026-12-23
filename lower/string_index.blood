@@ -1,0 +1,56 @@
+namespace lower
+
+/// Whether `ty` may be a string or something else, which `[]` cannot tell apart.
+pub fn Lower.is_mixed_string(l: Lower, ty: u32) -> bool {
+    let whole = l.bound(ty)
+    if !(l.c.t.kinds[whole] is .Union { .. }) || l.always(whole, .Str, .None) { return false }
+    for p in l.c.t.parts(whole) {
+        if l.always(p, .Str, .None) { return true }
+    }
+    false
+}
+
+/// `text[index]`: the byte at `index`, or nothing when there is none. `ty` is the type of the
+/// index.
+pub fn Lower.string_index(mut l: Lower, mut out: Vec<luau.Stmt>, move text: luau.Expr, move index: Operand, ty: u32) -> luau.Expr {
+    let spelled = l.c.t.kinds[ty] is .StrLit { .. }
+    let literal = if l.c.t.kinds[ty] is .StrLit { value, .. } { Option.Some(syntax.number_value(value) ?? 0.5) } else { luau.literal_value(index.expr) }
+    let p = l.plan([Operand { expr: move text }, move index])
+    let body: Vec<luau.Stmt> = []
+    let result: luau.Expr = .Nil
+    let of = p.refs[0].clone()
+    let at = p.refs[1].clone()
+    if literal is .Some(n) {
+        if n >= 0.0 && std.f64.floor(n) == n {
+            if spelled { at = luau.float(n) }
+            result = byte_at(of, at, [])
+        }
+    } else {
+        let tests: Vec<luau.Expr> = []
+        // A key such as "0" is a number to TypeScript too.
+        if l.maybe(ty, .Str) {
+            let key = at.clone()
+            at = l.keep(mut body, luau.call(luau.name("tonumber"), [move at]), "index")
+            tests.push(luau.binary(at.clone(), "~=", .Nil))
+            // Without a sign, zeros in front or an exponent.
+            let digits = luau.binary(luau.lib_call("string", "match", [key.clone(), luau.string("^[1-9]%d*$")]), "~=", .Nil)
+            let plain = luau.binary(luau.binary(key.clone(), "==", luau.string("0")), "or", move digits)
+            if !l.always(ty, .Str, .None) {
+                plain = luau.binary(luau.binary(luau.call(luau.name("type"), [move key]), "==", luau.string("number")), "or", move plain)
+            }
+            tests.push(move plain)
+        }
+        tests.push(luau.binary(at.clone(), ">=", luau.number(0)))
+        tests.push(luau.binary(luau.binary(at.clone(), "%", luau.number(1)), "==", luau.number(0)))
+        result = byte_at(of, at, move tests)
+    }
+    l.settle(mut out, move p, move body, move result)
+}
+
+priv fn byte_at(of: luau.Expr, at: luau.Expr, move tests: Vec<luau.Expr>) -> luau.Expr {
+    let all = move tests
+    all.push(luau.binary(at.clone(), "<", luau.unary("#", of.clone())))
+    let place = luau.offset(at, 1)
+    let byte = luau.lib_call("string", "sub", [of.clone(), place.clone(), place])
+    .If { cond: Box.new(luau.chain(move all, "and")), yes: Box.new(move byte), no: Box.new(.Nil) }
+}

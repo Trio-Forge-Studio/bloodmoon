@@ -41,6 +41,7 @@ know that, lowering asks what a piece of Luau does: `l.effects(expr)` and
 | Several expressions that run in order | `l.in_order(a, mut out, ids)`, or `l.ordered` when they are lowered already |
 | The arguments of a call | `l.args_in_order(a, mut out, ids)`, which also says what they do |
 | A macro, or anything that uses its operands in its own order | `l.plan(operands)`, then `l.settle(...)` |
+| A table filled one field after the other | `l.put(mut out, mut table, key, value)`, then `table.done()` |
 | A place that is written after a value is worked out | `l.slot(...)`, then `l.steady_slot(...)` |
 | An expression whose value is dropped | `l.dropped(expr)` |
 
@@ -73,7 +74,7 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 
 Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring, templates, tagged templates, the array, string, `Map`,
+array literals with spreads, `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class

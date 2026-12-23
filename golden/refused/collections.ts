@@ -67,3 +67,7 @@ declare function gen(): Generator<number>;
 { interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f.foo?.(); }
 { interface F { foo(): void; foo(this: void): void } const f = undefined! as F; const g = f.foo; }
 { interface F { a(): void } interface G { a: () => void } const f = undefined! as F | G; f.a(); }
+{ type T = string & { readonly [n: number]: string }; const v = undefined! as T | string[]; print(v[0]); }
+{ type T = string & { readonly [n: number]: string }; const v = undefined! as T | string[] | undefined; print(v?.[0]); }
+{ type T = string & { readonly [n: number]: string }; const v = undefined! as T | undefined; print(v?.[0]); }
+{ function f<T extends string[] | (string & { readonly [n: number]: string })>(v: T) { return v[0]; } }
