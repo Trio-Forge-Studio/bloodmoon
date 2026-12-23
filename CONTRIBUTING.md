@@ -1,0 +1,53 @@
+# Contributing to Bloodmoon
+
+Bloodmoon is right when it does what stock roblox-ts does: `roblox-ts@next`, pinned to
+3.0.0-dev-d850993, with TypeScript 5.9.3. That means the same Luau byte for byte, and the
+same programs refused. When in doubt, roblox-ts decides: read its source in
+`oracle/roblox-ts/src/TSTransformer`, and ask it through the scripts in `oracle/`.
+
+Read [AGENTS.md](AGENTS.md) before you start. Its rules apply to everyone who works on the
+compiler, people and agents alike. [docs/architecture.md](docs/architecture.md) explains how
+the compiler is built.
+
+## Reporting a problem
+
+Open an issue with the smallest TypeScript that shows it, what roblox-ts writes or says, and
+what Bloodmoon writes or says. `node oracle/diagnose.mjs FILE.ts` prints what roblox-ts says
+of a file. Report security problems as [SECURITY.md](SECURITY.md) says instead.
+
+## Setting up
+
+You need [Blood](https://github.com/anomalyco/blood) with `BLOOD_CC` set, and Node.js for the
+scripts that drive roblox-ts. Then, once per checkout:
+
+```sh
+node oracle/setup.mjs
+```
+
+## Making a change
+
+- Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts.
+- Never write Luau that may be wrong. What is not supported yet is an error at its place.
+- Add a fixture of your own, `golden/NAME.ts`, and write its expected output with
+  `node golden/refresh.mjs NAME`. Never edit an expected file by hand. Read the diff of the
+  expected files after a refresh.
+- Update the lists in [docs/support.md](docs/support.md) when a feature lands.
+
+Before you open a pull request, run:
+
+```sh
+blood test
+blood check && blood lint
+node golden/conformance.mjs
+```
+
+## Pull requests
+
+Keep them small: open one as soon as one useful piece works. Rebase on `main` and run the
+checks again before it is merged. Say in the description what is now supported, what is still
+refused, and what you ran.
+
+Bloodmoon is under the [MIT license](LICENSE), and what you contribute is under it too. Code
+you port from another project keeps that project's license. Add its notice to
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and say in the pull request where the code
+comes from.

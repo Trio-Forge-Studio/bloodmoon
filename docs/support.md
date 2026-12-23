@@ -1,0 +1,106 @@
+# What Bloodmoon supports
+
+What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
+
+## What works
+
+Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
+narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
+array literals with spreads, `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
+`Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
+sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
+constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
+components, and `export`ed declarations.
+
+Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
+statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` type,
+decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
+have to extend another, and fields without a value.
+
+Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
+files with their nested ones, games, models and packages, network boundaries, `include`, and the files
+that are copied or removed. Nothing but `include` is written when the code is wrong.
+
+Files import and export in every form: lists, names that are strings, `export default`, `export =`
+and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
+that change. `declare global` in a module, or in one the program imports or refers to, adds to the names and
+interfaces every file sees.
+
+Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
+says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
+indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
+types and guards, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
+Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
+program writes are checked whether it uses them or not: the bounds of their arguments, the keys
+they ask for, and the order of a tuple's elements.
+
+Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
+with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
+crashes. Not yet: `...rest` over an object whose type is a type parameter.
+After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
+What a loop knows about a variable holds after each of its turns, and a function keeps what is
+known about a variable that nothing assigns after it.
+
+Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
+loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
+optional chains, conditions kept in a `const`, type predicates, also those a function is without
+saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
+the types of what is put in them. Uses before assignment and functions that end without a value are
+reported.
+
+`LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
+loops over iterable functions that give one. A generic call or a
+callback that would change how many values a function returns is refused, also
+in `f<T>` without a call. Not yet: `$tuple(1, ...list)` with an array.
+
+Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
+`import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or
+one with a function, class, interface or enum, when at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
+program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
+
+`as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
+computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
+literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
+
+Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
+`Promise.all`, and generator functions with `yield` and `yield*`.
+
+The library is the real one: every global, class, enum and service of `@rbxts/types` and
+`@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
+`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+
+## What does not yet
+
+- In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
+  watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
+- `declare module`, and an exported `let` in a namespace written `module A`.
+- `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
+  `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
+  none of them names is made from a variable `Fragment`.
+- `import("x")` types, `const` type parameters, and a getter and setter of different types.
+- Some refusals carry another message or place than roblox-ts's. Each such case of
+  `golden/refused` ends with a comment that says so.
+
+Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
+TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
+program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
+
+roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
+Luau that does not load; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept,
+since the output is
+defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
+does the bare name of a member in a computed initializer.
+
+Anything unsupported is an error with its place in the source, never wrong Luau.
+
+## Problems
+
+In a terminal, problems show with the source line, underlined; anywhere else, one per line.
+`--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
+only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
+`@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
+
+After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
+A type error says why, in TypeScript's words: which property is missing, where two types part, and
+what each overload of a call has against its arguments.
