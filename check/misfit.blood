@@ -1,0 +1,358 @@
+namespace check
+
+// What is wrong when a type does not fit, and where: TypeScript looks inside literals and
+// functions for the smallest part that is off.
+
+/// Reports `expr`, of type `given`, where `wanted` was asked for. `at` is the node to blame
+/// when no part of `expr` is. `code` is 2322, 2345 for an argument or 1360 for `satisfies`.
+pub fn Checker.expect_assignable(mut c: Checker, a: syntax.Ast, at: u32, expr: u32, given: u32, wanted: u32, code: u32) {
+    if !c.assignable(a, given, wanted) { c.misfit(a, at, .Some(expr), given, wanted, code) }
+}
+
+/// The same for what is known not to fit.
+pub fn Checker.misfit(mut c: Checker, a: syntax.Ast, at: u32, expr: Option<u32>, given: u32, wanted: u32, code: u32) {
+    if expr is .Some(e) && c.elaborate(a, e, given, wanted, code) { return }
+    c.blame(a, at, given, wanted, code)
+}
+
+/// `id` without what does not change its value for TypeScript.
+pub fn checked_node(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Paren(inner) => at = inner,
+            .Satisfies { expr, .. } => at = expr,
+            _ => return at,
+        }
+    }
+}
+
+/// The same for what `func` returns by `expr`. Each side of a `? :` is looked at by itself.
+pub fn Checker.expect_returned(mut c: Checker, a: syntax.Ast, func: u32, at: u32, expr: u32, given: u32, wanted: u32) {
+    let .Cond { yes, no, .. } = a.nodes[bare(a, expr)].data else {
+        c.expect_assignable(a, at, expr, given, wanted, 2322)
+        return
+    }
+    for side in [yes, no] {
+        let mine = c.return_value(a, func, c.node_ty[side])
+        c.expect_returned(a, func, checked_node(a, side), side, mine, wanted)
+    }
+}
+
+/// Reports the parts of `expr` that do not fit. Answers whether there are any.
+pub fn Checker.elaborate(mut c: Checker, a: syntax.Ast, expr: u32, given: u32, wanted: u32, code: u32) -> bool {
+    if c.waits_on_condition(wanted) { return false }
+    let calls = c.news_of(a, given)
+    calls.append_copy(c.calls_of(a, given))
+    for sig in calls {
+        let ret = c.ret_of(a, sig)
+        if ret != ANY && ret != NEVER && c.assignable(a, ret, wanted) {
+            // It was meant to be called.
+            c.blame(a, expr, given, wanted, code)
+            return true
+        }
+    }
+    match a.nodes[expr].data {
+        .Paren(inner) | .JsxExpr { expr: .Some(inner), .. } => c.elaborate(a, inner, given, wanted, code)
+        .As { expr: inner, ty } => a.text(ty) == "const" && c.elaborate(a, inner, given, wanted, code)
+        .Assign { op: .Set, right, .. } | .Binary { op: .Comma, right, .. } => c.elaborate(a, right, given, wanted, code)
+        .Object(props) => !c.t.is_primitive(wanted) && wanted != NEVER && c.elaborate_object(a, props, given, wanted)
+        .Array(items) => !c.t.is_primitive(wanted) && wanted != NEVER && c.elaborate_array(a, items, given, wanted)
+        .Func { kind: .Arrow, params, body: .Some(body), .. } => c.elaborate_arrow(a, params, body, given, wanted)
+        _ => false
+    }
+}
+
+priv fn Checker.waits_on_condition(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Cond { .. } => true
+        .Inter(items) => items.any { i => c.waits_on_condition(i) }
+        _ => false
+    }
+}
+
+priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>, given: u32, wanted: u32) -> bool {
+    let found = false
+    for p in props {
+        let name: u32 = 0
+        let value: Option<u32> = .None
+        match a.nodes[p].data {
+            .Prop { key, value: v } => {
+                name = key
+                value = .Some(v)
+            }
+            .MethodDef { key, .. } => { name = key }
+            .Short(key) => { name = key }
+            _ => { continue }
+        }
+        let .Some(named) = c.key_of(a, name) else { continue }
+        let key = if named.1 == 0 { c.t.str_lit(named.0, false) } else { named.1 }
+        let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
+        let .Some(mine) = c.access(a, given, key) else { continue }
+        if c.elaborate_part(a, name, value, mine, slot) { found = true }
+    }
+    found
+}
+
+priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, given: u32, wanted: u32) -> bool {
+    let found = false
+    for i in 0..items.len() {
+        // What stands behind a spread has no index of its own.
+        if a.nodes[items[i]].data is .Spread(_) { break }
+        if a.nodes[items[i]].data is .Hole { continue }
+        let key = c.t.num_lit("$i", false)
+        let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
+        if c.t.kinds[wanted] is .Tuple { items: slots, form } && i >= c.tuple_fixed(slots, form) && c.tuple_fixed(slots, form) == slots.len() { continue }
+        let mine = c.in_place(a, items[i], c.node_ty[items[i]], .Some(slot))
+        let at = items[i]
+        while a.nodes[at].data is .Paren(inner) { at = inner }
+        if c.elaborate_part(a, at, .Some(at), mine, slot) { found = true }
+    }
+    found
+}
+
+/// Reports one property or element, or the parts of it that are off.
+pub fn Checker.elaborate_part(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32) -> bool {
+    if c.t.kinds[slot] is .Access { .. } || c.assignable(a, mine, slot) { return false }
+    let deeper = if value is .Some(v) { c.elaborate(a, v, mine, slot, 2322) } else { false }
+    if !deeper { c.blame(a, at, mine, slot, 2322) }
+    true
+}
+
+priv fn Checker.elaborate_arrow(mut c: Checker, a: syntax.Ast, params: Vec<u32>, body: u32, given: u32, wanted: u32) -> bool {
+    if a.nodes[body].data is .Block(_) { return false }
+    for p in params {
+        if a.nodes[p].data is .Param { ty: .Some(_), .. } { return false }
+    }
+    let .Some(sig) = c.lone_sig(a, given) else { return false }
+    let calls = c.calls_of(a, wanted)
+    if calls.len() == 0 || c.t.parts(wanted).any({ p => c.t.is_primitive(p) }) { return false }
+    let types: Vec<u32> = []
+    for s in calls { types.push(c.ret_of(a, s)) }
+    let slot = c.t.union(types)
+    let mine = c.ret_of(a, sig)
+    if c.assignable(a, mine, slot) { return false }
+    if !c.elaborate(a, body, mine, slot, 2322) { c.blame(a, body, mine, slot, 2322) }
+    true
+}
+
+/// What `wanted` holds under `key`: for a union, what its member closest to `given` does
+/// when not all of them have it.
+pub fn Checker.best_slot(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, key: u32) -> Option<u32> {
+    let whole = for part in c.t.parts(wanted) {
+        if c.t.is_primitive(part) && c.is_nullish(part) { break false }
+    } else {
+        true
+    }
+    if whole && c.access(a, wanted, key) is .Some(ty) { return .Some(ty) }
+    if !c.t.is_union(wanted) { return .None }
+    let .Some(best) = c.closest(a, given, wanted) else { return .None }
+    if c.t.parts(best).any({ p => c.is_nullish(p) }) { .None } else { c.access(a, best, key) }
+}
+
+/// The member of the union `wanted` that `given` was most likely meant for.
+pub fn Checker.closest(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32) -> Option<u32> {
+    let parts = c.t.parts(wanted)
+    if c.t.is_object(given) || c.t.kinds[given] is .Inter(_) {
+        if c.discriminated(a, .Assign, given, wanted) is .Some(ty) { return .Some(ty) }
+    }
+    for p in parts {
+        if c.t.kinds[given] is .Ref { sym, name, .. } && name != "" && c.t.kinds[p] is .Ref { sym: other, .. } && sym == other { return .Some(p) }
+    }
+    if c.literal_node(given) != 0 && parts.any({ p => c.is_list(p) }) {
+        for p in parts {
+            if !c.is_list(p) { return .Some(p) }
+        }
+    }
+    let news = c.calls_of(a, given).len() == 0
+    if !news || c.news_of(a, given).len() > 0 {
+        for p in parts {
+            if (if news { c.news_of(a, p) } else { c.calls_of(a, p) }).len() > 0 { return .Some(p) }
+        }
+    }
+    if c.t.is_primitive(given) { return .None }
+    let best: Option<u32> = .None
+    let most: u64 = 0
+    let mine = c.keyof(a, given)
+    for p in parts {
+        if c.t.is_primitive(p) { continue }
+        let shared = c.t.intersection([mine, c.keyof(a, p)])
+        if c.t.kinds[shared] is .Keyof(_) { return .Some(p) }
+        let count = [x for x in c.t.parts(shared) if c.t.is_unit(x)].len()
+        if (c.t.is_unit(shared) || c.t.is_union(shared)) && count >= most {
+            best = .Some(p)
+            most = count
+        }
+    }
+    best
+}
+
+/// Reports `at` with the reason why `given` does not fit `wanted`.
+pub fn Checker.blame(mut c: Checker, a: syntax.Ast, at: u32, given: u32, wanted: u32, code: u32) {
+    let target = wanted
+    // `undefined` has no part in what is wrong with something that is there.
+    if c.t.is_union(wanted) && !c.is_nullish(given) && !(c.t.kinds[given] is .Param { .. } | .Union(_)) {
+        let there = c.non_null(wanted)
+        if !c.t.is_union(there) && there != NEVER { target = there }
+    }
+    let from = c.shown(a, given)
+    let to = c.shown(a, target)
+    if c.is_fresh(given) && c.excess_prop(a, .Assign, given, target) is .Some(p) {
+        let known = c.discriminated_or_all(a, given, target)
+        if !c.knows_prop(a, known, p.name) {
+            c.report_unknown(a, p, known)
+            return
+        }
+    } else if c.t.is_union(given) && c.unfit_part(a, given, target) is .Some(first) {
+        // The first member that does not fit may be a literal with too much.
+        if c.is_fresh(first) && c.excess_prop(a, .Assign, first, target) is .Some(p) {
+            let known = c.discriminated_or_all(a, first, target)
+            let before = c.diags.len()
+            if !c.knows_prop(a, known, p.name) { c.report_unknown(a, p, known) }
+            for i in before..c.diags.len() {
+                c.diags[i].code = code
+                c.diags[i].text = "Type '$from' is not assignable to type '$to'.\n  ${c.diags[i].text}"
+            }
+            if c.diags.len() > before { return }
+        }
+    }
+    let why = c.why_not(a, given, target, code)
+    c.report(at, why.0, why.1.clone())
+}
+
+/// The code and the words for `given` where `target` was asked for. It does not fit.
+pub fn Checker.why_not(mut c: Checker, a: syntax.Ast, given: u32, target: u32, code: u32) -> (u32, str) {
+    let from = c.shown(a, given)
+    let to = c.shown(a, target)
+    if !c.is_fresh(given) && !c.t.is_union(given) && !c.t.is_union(target) && c.nothing_shared(a, given, target) {
+        let calls = c.calls_of(a, given)
+        if calls.len() > 0 && c.assignable(a, c.ret_of(a, calls[0]), target) {
+            return (2560, "Value of type '$from' has no properties in common with type '$to'. Did you mean to call it?")
+        }
+        return (2559, "Type '$from' has no properties in common with type '$to'.")
+    }
+    if code == 2322 && c.members_off(a, given, target) is .Some(why) { return why }
+    let shown = c.show_given(a, given, target)
+    if code == 2345 { return (2345, "Argument of type '$shown' is not assignable to parameter of type '$to'.") }
+    if code == 1360 { return (1360, "Type '$shown' does not satisfy the expected type '$to'.") }
+    if c.t.kinds[given] is .StrLit { value, .. } && c.t.is_union(target) {
+        let words: Vec<str> = []
+        for p in c.t.parts(target) {
+            if c.t.kinds[p] is .StrLit { value: word, .. } { words.push(word.clone()) }
+        }
+        if nearest(value, words) is .Some(word) { return (2820, "Type '$shown' is not assignable to type '$to'. Did you mean '\"$word\"'?") }
+    }
+    (2322, "Type '$shown' is not assignable to type '$to'.")
+}
+
+/// The first member of the union `given` that does not fit.
+priv fn Checker.unfit_part(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> Option<u32> {
+    for p in c.t.parts(given) {
+        if !c.assignable(a, p, target) { return .Some(p) }
+    }
+    .None
+}
+
+/// How an error names `given`: a literal by its general type, unless `target` holds literals.
+pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str {
+    let general = target != NEVER && c.t.parts(given).all({ p => c.t.is_unit(p) }) && !c.takes_literals(a, target)
+    c.shown(a, if general { c.t.widen(c.fresh_of(given)) } else { given })
+}
+
+/// The type itself with every literal in it free to widen.
+priv fn Checker.fresh_of(mut c: Checker, ty: u32) -> u32 {
+    let out: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let kind = c.t.kinds[p].clone()
+        out.push(match kind {
+            .StrLit { value, .. } => c.t.str_lit(value, true)
+            .NumLit { text, .. } => c.t.num_lit(text, true)
+            .BoolLit { value, .. } => if value { FRESH_TRUE } else { FRESH_FALSE }
+            .EnumLit { owner, member, value, .. } => c.t.enum_lit(owner, member, value, true)
+            _ => p
+        })
+    }
+    if out.len() == 1 { out[0] } else { c.t.union(out) }
+}
+
+/// Whether a literal could have fit `ty`, so that the message has to name it.
+priv fn Checker.takes_literals(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if ty == BOOL { return false }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if c.takes_literals(a, i) { return true }
+            }
+            false
+        }
+        .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } => c.limit_of(a, ty) is .Some(b) && b != ty && c.takes_literals(a, b)
+        .Tpl { .. } | .Casing { .. } => true
+        _ => c.t.is_unit(ty)
+    }
+}
+
+pub fn Checker.discriminated_or_all(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32) -> u32 {
+    if !c.t.is_union(wanted) { return wanted }
+    c.discriminated(a, .Assign, given, wanted) ?? c.without_primitives(wanted)
+}
+
+/// Reports a property of a literal that `known` has no place for.
+priv fn Checker.report_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u32) {
+    let parts: Vec<u32> = [x for x in c.t.parts(known) if c.wants_known(x)]
+    let to = c.t.union(parts)
+    let key = match a.nodes[p.decl].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => key
+        .Short(name) => name
+        _ => p.decl
+    }
+    // A computed name is shown as it is written.
+    let named = if a.nodes[key].data is .Computed(_) { a.text(key) } else { p.name.clone() }
+    let names: Vec<str> = []
+    if a.nodes[key].data is .Ident(_) {
+        for q in c.prop_names(a, to) { names.push(q.name.clone()) }
+    }
+    if nearest(p.name, names) is .Some(word) {
+        c.report(key, 2561, "Object literal may only specify known properties, but '${p.name}' does not exist in type '${c.shown(a, to)}'. Did you mean to write '$word'?")
+    } else {
+        c.report(key, 2353, "Object literal may only specify known properties, and '$named' does not exist in type '${c.shown(a, to)}'.")
+    }
+}
+
+/// Which properties `given` lacks, or that it is an array that can only be read.
+priv fn Checker.members_off(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32) -> Option<(u32, str)> {
+    if !c.t.is_object(wanted) || !(c.t.is_object(given) || c.t.kinds[given] is .Inter(_)) { return .None }
+    let from = c.shown(a, given)
+    let to = c.shown(a, wanted)
+    if c.is_fixed_array(given) && (c.t.kinds[wanted] is .Tuple { .. } | .Ref { .. }) && c.is_list(wanted) && !c.is_fixed_array(wanted) {
+        return .Some((4104, "The type '$from' is 'readonly' and cannot be assigned to the mutable type '$to'."))
+    }
+    if c.is_list(given) && c.t.kinds[wanted] is .Tuple { .. } { return .None }
+    if c.t.kinds[given] is .Ref { sym, name, .. } && c.t.kinds[wanted] is .Ref { sym: other, .. } && sym == other && name != "" { return .None }
+    // What can be called or constructed lacks that first.
+    let calls = c.calls_of(a, given).len() > 0
+    let news = c.news_of(a, given).len() > 0
+    if (calls || news) && c.prop_names(a, given).len() == 0 && !(calls && c.calls_of(a, wanted).len() > 0) && !(news && c.news_of(a, wanted).len() > 0) { return .None }
+    let missing: Vec<str> = []
+    for p in c.prop_names(a, wanted) {
+        if !p.opt && c.function_prop(a, given, p.name) is .None { missing.push(p.name.clone()) }
+    }
+    if missing.len() == 0 { return .None }
+    if missing.len() == 1 {
+        return .Some((2741, "Property '${missing[0]}' is missing in type '$from' but required in type '$to'."))
+    }
+    if c.t.kinds[given] is .Tuple { .. } && !c.is_list(wanted) { return .None }
+    if c.t.kinds[wanted] is .Tuple { .. } { return .None }
+    let shown = std.text.join([m.clone() for m in missing[..std.num.min(missing.len(), if missing.len() > 5 { 4 } else { 5 })]], ", ")
+    if missing.len() > 5 { return .Some((2740, "Type '$from' is missing the following properties from type '$to': $shown, and ${missing.len() - 4} more.")) }
+    .Some((2739, "Type '$from' is missing the following properties from type '$to': $shown"))
+}
+
+/// Whether `ty` is an array or a tuple that can only be read.
+priv fn Checker.is_fixed_array(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Tuple { form, .. } => c.t.forms[form].readonly
+        .Ref { sym, .. } => sym == c.readonly_sym
+        _ => false
+    }
+}

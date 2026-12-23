@@ -70,18 +70,18 @@ new Half();
 new Base(1); // differs: the message or its place
 new Box();
 new Box<number>("a");
-const b1: Box<string> = new Box(1); // differs: the message or its place
+const b1: Box<string> = new Box(1); // wording: the lines that say why
 const b2: Base = new Derived();
 const b3: Derived = base;
-const b4: Base = new Other(); // differs: the message or its place
-const b5: Other = base; // differs: the message or its place
+const b4: Base = new Other();
+const b5: Other = base; // wording: the lines that say why
 const b6: { open: number } = base;
-const b7: { kept: number } = base; // differs: the message or its place
+const b7: { kept: number } = base; // wording: how a type is shown
 const b8: new () => Base = Base;
-const b9: new () => Abstract = Abstract; // differs: the message or its place
+const b9: new () => Abstract = Abstract; // wording: how a type is shown
 const b10: abstract new () => Abstract = Abstract;
-const b11: new () => Locked = Locked; // differs: the message or its place
-const b12: Base = { open: 1 }; // differs: the message or its place
+const b11: new () => Locked = Locked; // wording: how a type is shown
+const b12: Base = { open: 1 };
 const b13: Box = new Box(1);
 const b14: Base<string> = base;
 class C1 extends base {}
@@ -160,7 +160,7 @@ class C74 { static x: T; }
 class C75<T> { static x: T; }
 class C76<T> { static x(a: T) {} }
 class C77 { constructor(readonly x: number) { this.x = 2; } set() { this.x = 3; } } // differs: the message or its place
-class C78 { readonly x = 1; constructor() { this.x = 2; } } // differs: the message or its place
+class C78 { readonly x = 1; constructor() { this.x = 2; } }
 class C79 { constructor(private x: number) {} } new C79(1).x; // differs: the message or its place
 class C80 extends Base { peek(a: Base, b: C80) { return b.kept; } }
 class C81 extends Base { peek(a: Base, b: C80) { return a.kept; } } // differs: the message or its place
@@ -178,7 +178,7 @@ class C92 { readonly method() {} }
 class C93 { private x = 1; } class D93 extends C93 { x = 1; } // wording: the message
 class C94 {} class C94 {} // differs: the message or its place
 const C95 = class Inner {}; Inner;
-class C96 { get(): this { return new C96(); } } // differs: the message or its place
+class C96 { get(): this { return new C96(); } } // wording: the lines that say why
 class C97 { a() { return this.b(); } b() { return this.a(); } } // differs: the message or its place
 class C98 { a = this.b; b = this.a; } // differs: the message or its place
 class C99 { a() { this.b(); } b() { this.a(); } }

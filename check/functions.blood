@@ -505,15 +505,9 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     // The body is checked for good later.
     let quiet = c.diags.len()
     let site = c.site
-    let nests = std.mem.take(mut c.ops.nests)
     let infers = std.mem.take(mut c.ops.infers)
-    let held = std.mem.take(mut c.ops.held)
-    let guessed = std.mem.replace(mut c.ops.guessed, false)
     let ret = c.body(a, sig, true)
-    c.ops.nests = move nests
     c.ops.infers = move infers
-    c.ops.held = move held
-    c.ops.guessed = guessed
     c.site = site
     c.diags.truncate(quiet)
     let at = c.f.asks.len() - 1
@@ -615,7 +609,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         let falls = !c.flow.dead
         if returns.len() > 0 {
             if falls || bare { returns.push(UNDEFINED) }
-            answer = c.returned(c.t.union(returns), kept_as)
+            answer = c.returned(a, c.narrow_union(a, returns), kept_as)
         } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. } || a.nodes[a.parent(func)].data is .CMethod { .. })) {
             answer = NEVER
         } else if !is_generator(a, func) && wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
@@ -636,8 +630,8 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         if asking { c.f.asks.truncate(c.f.asks.len() - 1) }
         let raw = c.expr(a, body, c.return_context(a, func, body, if declared is .Some(_) { declared } else { wanted }))
         let given = c.return_value(a, func, raw)
-        if declared is .Some(to) { c.expect_assignable(a, body, given, to, 2322) }
-        answer = c.returned(given, kept_as)
+        if declared is .Some(to) { c.expect_returned(a, func, checked_node(a, body), body, given, to) }
+        answer = c.returned(a, given, kept_as)
     }
     c.loops = move loops
     c.throws = move throws
@@ -665,7 +659,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32, params: Vec
         at += 1
         if init is .Some(e) {
             let given = c.expr(a, e, .Some(held))
-            if ty is .Some(_) { c.expect_assignable(a, e, given, held, 2322) }
+            if ty is .Some(_) { c.expect_assignable(a, p, e, given, held, 2322) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         } else if opt {
             held = c.t.union([held, UNDEFINED])
@@ -708,7 +702,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         } else {
             let raw = c.expr(a, e, c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top].wanted }))
             let given = c.return_value(a, func, raw)
-            if declared is .Some(to) { c.expect_assignable(a, e, given, to, 2322) }
+            if declared is .Some(to) { c.expect_returned(a, func, id, e, given, to) }
             if a.nodes[a.parent(func)].data is .Ctor { .. } && c.f.sigs.lookup(func) is .Some(made) && !c.assignable(a, given, c.t.sigs[made].ret) {
                 c.report(e, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")
             }
@@ -745,10 +739,9 @@ priv fn Checker.calls_itself(mut c: Checker, a: syntax.Ast, func: u32, expr: u32
 }
 
 /// An inferred return type: a lone literal widens unless its context wants literals.
-pub fn Checker.returned(mut c: Checker, ty: u32, wanted: Option<u32>) -> u32 {
-    c.t.settle_literal(ty)
-    if wanted is .Some(to) && c.has_literal(to) { return ty }
-    if c.t.is_unit(ty) || ty == BOOL { c.t.any_symbol(c.t.widen(ty)) } else { ty }
+pub fn Checker.returned(mut c: Checker, a: syntax.Ast, ty: u32, wanted: Option<u32>) -> u32 {
+    if !c.t.is_unit(ty) { return c.widened(a, ty) }
+    if wanted is .Some(to) && c.stays_literal(a, ty, to) { c.t.regular(ty) } else { c.t.any_symbol(c.t.regular(c.t.widen(ty))) }
 }
 
 // ---- `this` ----

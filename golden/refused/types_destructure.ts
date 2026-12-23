@@ -25,7 +25,7 @@ declare const ros: readonly number[];
 { ({ id: str } = o); } // differs: the message or its place
 { ({ name: str } = o); } // differs: the message or its place
 { ({ name: str = "" } = o); }
-{ ({ name: str = 1 } = o); } // differs: the message or its place
+{ ({ name: str = 1 } = o); }
 { ({ name: opt } = o); }
 { ({ nope: a } = o); } // differs: the message or its place
 { ({ nope: a = 1 } = o); } // differs: the message or its place
@@ -36,7 +36,7 @@ declare const ros: readonly number[];
 { ({ at: [str] } = o); }
 { ({ at: [, a] } = o); }
 { [fixed] = [1]; }
-{ ({ id: fixed } = o); } // differs: the message or its place
+{ ({ id: fixed } = o); }
 { [ro.x] = [1]; } // differs: the message or its place
 { [ros[0]] = [1]; } // wording: the message
 { [xs[0]] = [1]; }

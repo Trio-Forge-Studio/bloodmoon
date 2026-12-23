@@ -8,7 +8,7 @@ declare const x: boolean;
 { const z = given(); if (z) { class A { m() { return z + 1; } } print(A); } }
 { const z = given(); if (z) { function f() { return z + 1; } print(f); } }
 { const z = given(); if (z) { const f = () => z + 1; print(f); } }
-{ const f = { q: (() => "a")() } satisfies { q: string }; const g: { q: "a" } = f; print(g); } // differs: the message or its place
+{ const f = { q: (() => "a")() } satisfies { q: string }; const g: { q: "a" } = f; print(g); } // wording: how a type is shown
 { delete o["n"]; }
 { const key = "n"; delete o[key]; }
 { delete o[3]; }

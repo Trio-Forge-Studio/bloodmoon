@@ -125,7 +125,7 @@ print(<List items={[1]} />);
 print(<><frame size="a" /></>);
 print((<frame />).key);
 print((<frame />).nope); // differs: the message or its place
-count = <frame />; // differs: the message or its place
+count = <frame />;
 const made: React.JSX.Element = <frame />;
 print(<nope></nope>);
 print(<nope size={1}>text</nope>);

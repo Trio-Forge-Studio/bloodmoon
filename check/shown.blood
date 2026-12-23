@@ -1,0 +1,37 @@
+namespace check
+
+// How an error names types: with all that TypeScript has worked out by then.
+
+/// `ty` as an error names it.
+pub fn Checker.shown(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    c.settle_shown(a, ty, 4)
+    c.t.show(ty)
+}
+
+/// Works out what showing `ty` needs: what functions in it return, and the members of the types
+/// written in place.
+priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, deep: u64) {
+    if deep == 0 { return }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) | .Inter(items) | .Tuple { items, .. } => {
+            for i in items { c.settle_shown(a, i, deep - 1) }
+            return
+        }
+        .Ref { name, args, .. } => {
+            for i in args { c.settle_shown(a, i, deep - 1) }
+            if name != "" { return }
+            let _ = c.draw(a, ty)
+        }
+        .Mapped { .. } => { let _ = c.draw(a, ty) }
+        .Object(_) => {}
+        _ => { return }
+    }
+    for p in c.all_props(a, ty) { c.settle_shown(a, p.ty, deep - 1) }
+    let sigs = c.calls_of(a, ty)
+    sigs.append_copy(c.news_of(a, ty))
+    for sig in sigs {
+        c.settle_shown(a, c.ret_of(a, sig), deep - 1)
+        for p in c.t.sigs[sig].params.clone() { c.settle_shown(a, p.ty, deep - 1) }
+    }
+}

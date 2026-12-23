@@ -3,18 +3,18 @@ declare const count: number | undefined;
 declare const none: undefined;
 declare const empty: void;
 // ---
-if (maybe === 1) print(1); // wording: the message
-if (1 !== maybe) print(1); // wording: the message
+if (maybe === 1) print(1);
+if (1 !== maybe) print(1);
 if (maybe === count) print(1);
 if (maybe === undefined || undefined === count || none === 1) print(1);
-if (empty === 1) print(1); // wording: the message
+if (empty === 1) print(1);
 if (empty === count) print(1);
 switch (maybe) { case 1: print(1); } // wording: the message
 switch (maybe) { case undefined: print(1); case count: print(2); }
 switch (none) { case 1: print(1); }
 { const f = <T>(t: T) => t === 1; }
 { const f = <T extends string>(t: T) => t === "a"; }
-{ const f = <T extends string>(t: T) => t === 1; } // wording: the message
+{ const f = <T extends string>(t: T) => t === 1; }
 { const f = <T extends string | undefined>(t: T) => t === count; }
 { const f = <T, U>(t: T, u: U) => t === u; }
 { const f = <T extends string, U>(t: T, u: U) => t === u; }

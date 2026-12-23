@@ -14,12 +14,12 @@ declare const c: C;
 { const o = { ...s }; } // differs: the message or its place
 { const o = { ...n }; } // differs: the message or its place
 { const o = { ...undefined }; } // differs: the message or its place
-{ const o = { ...f }; const x: number = o.a; } // differs: the message or its place
-{ const o = { ...mp }; const x: number = o.a; } // differs: the message or its place
+{ const o = { ...f }; const x: number = o.a; } // wording: the lines that say why
+{ const o = { ...mp }; const x: number = o.a; } // wording: the lines that say why
 { const o = { ...mp }; const x: number | undefined = o.a; }
 { const o = { a: 1, ...p }; }
 { const o = { a: 1, ...mp }; const x: number = o.a; }
-{ const o = { b: 1, ...p }; const x: number = o.b; } // differs: the message or its place
+{ const o = { b: 1, ...p }; const x: number = o.b; } // wording: the lines that say why
 { const o = { b: 1, ...p }; const x: number | string = o.b; }
 { const o = { ...p, a: "x" }; const x: string = o.a; }
 { const o = { ...pq }; o.a; } // differs: the message or its place

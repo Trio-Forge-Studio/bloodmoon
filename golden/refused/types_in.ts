@@ -25,7 +25,7 @@ declare const list: number[];
 { if ("b" in o) o.foo; } // differs: the message or its place
 { if (!("b" in o)) o.foo; } // differs: the message or its place
 { if (!("a" in o)) o.foo; } // differs: the message or its place
-{ if ("x" in e) { const y: string = e.x; } } // differs: the message or its place
+{ if ("x" in e) { const y: string = e.x; } }
 { if ("x" in e) e.y; } // differs: the message or its place
 { if (s in o) o.foo; } // differs: the message or its place
 { if (0 in list) list.foo; } // differs: the message or its place
@@ -33,13 +33,13 @@ declare const list: number[];
 { const k = "two"; if (k in w) w.one; } // differs: the message or its place
 { if ("a" in o && o.foo) print(1); } // differs: the message or its place
 { const z = "one" in w ? w.two : w.one; } // differs: the message or its place
-{ const z: string = "a" in o; } // differs: the message or its place
+{ const z: string = "a" in o; }
 { "a" in { a: 1 }; ("a" in 1); }
 { while (!("one" in w)) { w.one; } } // differs: the message or its place
 { null in o; }
 { "a" in undefined; }
 declare const two: [number, string]; two.length = 2;
-declare const two: [number, string]; const three: 3 = two.length; // differs: the message or its place
+declare const two: [number, string]; const three: 3 = two.length;
 declare const two: LuaTuple<[number, string]>; two.length = 2;
 declare const some: [number] | [number, string]; if (some.length === 2) some[1].foo; // differs: the message or its place
 class Shaped { x = 1; } Shaped.prototype = undefined!;

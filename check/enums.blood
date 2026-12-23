@@ -384,35 +384,24 @@ pub fn Checker.space_element(mut c: Checker, a: syntax.Ast, owner: u32) -> Optio
     .None
 }
 
-/// Whether `from` fits `to` when either is a member of an enum. Nothing when neither is, or
-/// when their structure decides.
-pub fn Checker.member_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<bool> {
-    let source = c.t.kinds[from].clone()
-    let target = c.t.kinds[to].clone()
-    if source is .EnumLit { owner, value, .. } {
-        return match target {
-            .Str => .Some(value is .Text(_))
-            .Num => .Some(!(value is .Text(_)))
-            .StrLit { value: text, .. } => .Some(value is .Text(mine) && mine == text)
-            .NumLit { text, .. } => .Some(value is .Number(mine) && mine == literal_text(text))
-            .EnumLit { owner: other, value: wanted, .. } => .Some(owner == other && member_key(0, value, false) == member_key(0, wanted, false))
-            _ => .None
+/// Whether `from` fits `to` when one is a member of an enum and the other a member, a number
+/// or a string.
+pub fn Checker.member_fits(c: Checker, from: u32, to: u32) -> bool {
+    if c.t.kinds[from] is .EnumLit { owner, value, .. } {
+        return match c.t.kinds[to] {
+            .Str => value is .Text(_)
+            .Num => !(value is .Text(_))
+            .StrLit { value: text, .. } => value is .Text(mine) && mine == text
+            .NumLit { text, .. } => value is .Number(mine) && mine == literal_text(text)
+            .EnumLit { owner: other, value: wanted, .. } => owner == other && member_key(0, value, false) == member_key(0, wanted, false)
+            _ => false
         }
     }
-    let .EnumLit { value, .. } = target else { return .None }
-    match source {
-        .Num => .Some(!(value is .Text(_)))
-        .NumLit { text, .. } => .Some(value is .Computed(_) || (value is .Number(wanted) && wanted == literal_text(text)))
-        .Param { bound: .Some(b), .. } => .Some(c.assignable(a, b, to))
-        .Inter(items) => {
-            for i in items {
-                if c.assignable(a, i, to) { return .Some(true) }
-            }
-            .Some(false)
-        }
-        // What waits for a type parameter is judged with the other operators.
-        .Access { .. } | .Cond { .. } | .Keyof(_) => .None
-        _ => .Some(false)
+    let .EnumLit { value, .. } = c.t.kinds[to] else { return false }
+    match c.t.kinds[from] {
+        .Num => !(value is .Text(_))
+        .NumLit { text, .. } => value is .Computed(_) || (value is .Number(wanted) && wanted == literal_text(text))
+        _ => false
     }
 }
 
