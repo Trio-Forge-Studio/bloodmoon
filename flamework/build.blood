@@ -12,6 +12,14 @@ pub struct BuildClass {
     pub decorators: Vec<BuildDecorator>
 }
 
+/// What `addPathsGlob` was given.
+pub struct Globs {
+    /// The files each found.
+    pub paths: Map<str, Vec<str>>
+    /// By source file: those it asks for.
+    pub origins: Map<str, Vec<str>>
+}
+
 /// `flamework.build`: what one build of a package or game leaves for the next, and for
 /// whoever depends on it.
 pub struct Build {
@@ -23,8 +31,7 @@ pub struct Build {
     pub classes: Vec<BuildClass> = []
     /// `flamework.json`, exposed at run time.
     pub config: Option<std.json.Value> = .None
-    /// The files each `addPathsGlob` found, and who asked.
-    pub globs: Option<std.json.Value> = .None
+    pub globs: Option<Globs> = .None
     /// The top-level keys, in the order JavaScript would write them.
     priv keys: Vec<str>
 }
@@ -96,7 +103,7 @@ pub fn Build.read(text: str) -> Build fails { Refused } {
     if root.get_view("identifierPrefix") is .Some(prefix) { out.prefix = .Some(prefix.as_str() ?? fail broken()) }
     if root.get_view("salt") is .Some(salt) { out.salt = .Some(salt.as_str() ?? fail broken()) }
     if root.get_view("metadata") is .Some(more) {
-        if more.get_view("globs") is .Some(globs) { out.globs = .Some(globs.to_owned()) }
+        if more.get_view("globs") is .Some(globs) { out.globs = .Some(Globs { paths: lists(globs.get_view("paths"))?, origins: lists(globs.get_view("origins"))? }) }
         if more.get_view("config") is .Some(config) { out.config = .Some(config.to_owned()) }
     }
     if root.get_view("classes") is .Some(classes) {
@@ -135,6 +142,57 @@ priv fn object_of(from: Map<str, str>) -> std.json.Value {
     std.json.ObjectBuilder.finish(move out)
 }
 
+/// The members of a JSON object of lists of strings.
+priv fn lists(from: Option<view std.json.Value>) -> Map<str, Vec<str>> fails { Refused } {
+    let out: Map<str, Vec<str>> = Map.new()
+    let .Some(given) = from else { return out }
+    let .Object { keys, values } = given else { fail broken() }
+    for i in 0..keys.len() {
+        let items: Vec<str> = []
+        for j in 0..values[i].len() {
+            let item = values[i].at_view(j) ?? fail broken()
+            items.push(item.as_str() ?? fail broken())
+        }
+        out.insert(keys[i].clone(), move items)
+    }
+    out
+}
+
+pub fn lists_of(from: Map<str, Vec<str>>) -> std.json.Value {
+    let out = std.json.object()
+    for k in from.keys_view() {
+        let items: Vec<std.json.Value> = [.Str(i.clone()) for i in from.lookup(k) ?? []]
+        out.push(k, .List(items.items.clone()))
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// Notes that the source file `origin` asks for the files of `glob`.
+pub fn Build.add_glob(mut b: Build, glob: str, origin: str) {
+    let all = b.globs.clone() ?? Globs { paths: Map.new(), origins: Map.new() }
+    all.paths.insert(glob.clone(), [])
+    let asked = all.origins.lookup(origin) ?? []
+    asked.push(glob.clone())
+    all.origins.insert(origin.clone(), move asked)
+    b.globs = .Some(move all)
+}
+
+/// Forgets what an earlier build noted of a source file that is read again.
+pub fn Build.forget_globs(mut b: Build, origin: str) {
+    let .Some(all) = b.globs.clone() else { return }
+    let _ = all.origins.shift_remove(origin)
+    let kept: Map<str, Vec<str>> = Map.new()
+    for glob in all.paths.keys_view() {
+        let asked = false
+        for o in all.origins.keys_view() {
+            if (all.origins.lookup(o) ?? []).contains(glob) { asked = true }
+        }
+        if asked { kept.insert(glob.clone(), all.paths.lookup(glob) ?? []) }
+    }
+    all.paths = move kept
+    b.globs = .Some(move all)
+}
+
 /// The file's text, as JavaScript writes it.
 pub fn Build.write(b: Build) -> str {
     let root = std.json.object()
@@ -149,7 +207,12 @@ pub fn Build.write(b: Build) -> str {
             "metadata" => {
                 let more = std.json.object()
                 if b.config is .Some(config) { more.push("config", config) }
-                if b.globs is .Some(globs) { more.push("globs", globs) }
+                if b.globs is .Some(globs) {
+                    let both = std.json.object()
+                    both.push("paths", lists_of(globs.paths))
+                    both.push("origins", lists_of(globs.origins))
+                    more.push("globs", std.json.ObjectBuilder.finish(move both))
+                }
                 root.push(key, std.json.ObjectBuilder.finish(move more))
             }
             "classes" => {

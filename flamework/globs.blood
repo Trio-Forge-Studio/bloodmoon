@@ -1,0 +1,168 @@
+namespace flamework
+
+// The files `Flamework.addPathsGlob` finds, in the order of glob 9, which the original uses.
+
+/// One step of a glob: any folders, or a name that may have `*` and `?` in it.
+priv enum Step {
+    Deep
+    Name { text: str }
+}
+
+/// The steps of a glob.
+priv fn steps_of(glob: str) -> Vec<Step> fails { Refused } {
+    for i in 0..glob.len() {
+        let c = glob.byte(i)
+        if c >= 128 { fail Refused { text: "Bloodmoon only supports ASCII in the glob '$glob' yet" } }
+        if c == '{' || c == '[' || c == '(' || c == '!' || c == '\\' || c == '#' { fail Refused { text: "Bloodmoon only supports `*`, `?` and `**` in the glob '$glob' yet" } }
+    }
+    if rojo.is_absolute(glob) || glob.starts_with("../") || glob.contains("/../") || glob.ends_with("/") { fail Refused { text: "Bloodmoon does not support the glob '$glob' yet" } }
+    let out: Vec<Step> = []
+    for part in rojo.parts_of(glob) {
+        if part != "**" { out.push(.Name(part.clone())) } else if out.len() == 0 || !(out[out.len() - 1] is .Deep) { out.push(.Deep) }
+    }
+    if out.len() == 0 || out[0] is .Deep { fail Refused { text: "Bloodmoon does not support a glob that starts with `**` yet, as it goes through every package: '$glob'" } }
+    out
+}
+
+/// Whether `name` fits `part`, where `*` is any text and `?` one character, in any case.
+priv fn fits(part: str, name: str) -> bool {
+    if part == "" { return name == "" }
+    if part.byte(0) == '*' {
+        for i in 0..=name.len() {
+            if name.is_char_boundary(i) && fits(part[1..].clone(), name[i..].clone()) { return true }
+        }
+        return false
+    }
+    if name == "" { return false }
+    if part.byte(0) != '?' { return part.byte(0) == name.byte(0) && fits(part[1..].clone(), name[1..].clone()) }
+    let next: u64 = 1
+    while !name.is_char_boundary(next) { next += 1 }
+    fits(part[1..].clone(), name[next..].clone())
+}
+
+priv fn takes(part: str, name: str) -> bool fails { Refused } {
+    // Wildcards do not match the dot of a hidden file.
+    if name.starts_with(".") && !part.starts_with(".") { return false }
+    if !fits(std.text.ascii_lower_str(part), std.text.ascii_lower_str(name)) { return false }
+    // Without wildcards the original may keep the glob's own capitals, on what it knows of the
+    // folder by then.
+    if !part.contains("*") && !part.contains("?") && part != name { fail Refused { text: "Bloodmoon does not support other capitals in a Flamework glob than the file system has yet: '$part' is '$name'" } }
+    if part.contains("?") {
+        // JavaScript has two characters for one outside the first plane.
+        for i in 0..name.len() {
+            if name.byte(i) >= 240 { fail Refused { text: "Bloodmoon does not support '$name' with `?` in a Flamework glob yet" } }
+        }
+    }
+    true
+}
+
+/// The entries of a folder in the order Node reads them.
+priv fn entries_of(path: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let out = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => [] }
+    // Windows does not tell capitals apart, and puts `_` after the letters.
+    let same = path.len() > 1 && path.byte(1) == ':'
+    out.sort_by { a, b => if same { std.text.ascii_upper_str(a.name).cmp(std.text.ascii_upper_str(b.name)) } else { a.name.cmp(b.name) } }
+    out
+}
+
+/// A folder still to be read, and what is looked for in it.
+priv struct Walk {
+    path: str
+    left: Vec<Vec<Step>>
+}
+
+/// The entries of the walk's folder in the order glob 9 goes through them: backwards, but for the
+/// names it asked for before it read the folder.
+priv fn Walk.reorder(w: Walk, entries: Vec<std.sys.DirEntry>) -> Vec<std.sys.DirEntry> {
+    let asked: Vec<str> = []
+    for left in w.left {
+        if left[0] is .Name(part) && !part.contains("*") && !part.contains("?") && !asked.contains(part) { asked.push(part.clone()) }
+    }
+    let front: Vec<std.sys.DirEntry> = []
+    let back: Vec<std.sys.DirEntry> = []
+    for e in entries {
+        let known = asked.find_index({ n => std.text.ascii_lower_str(n) == std.text.ascii_lower_str(e.name) })
+        // The first of those is where it belongs already.
+        if known == Option<u64>.Some(0) { back.push(e.clone()) } else { front.push(e.clone()) }
+        if known is .Some(at) { asked = [asked[i].clone() for i in 0..asked.len() if i != at] }
+    }
+    front.reverse()
+    front.append_move(back)
+    front
+}
+
+priv fn add_walk(mut walks: Vec<Walk>, path: str, steps: Vec<Step>) {
+    for i in 0..walks.len() {
+        if walks[i].path != path { continue }
+        // All are ends of one glob, so their lengths tell them apart.
+        for known in walks[i].left {
+            if known.len() == steps.len() { return }
+        }
+        walks[i].left.push(steps.clone())
+        return
+    }
+    walks.push(Walk { path: path.clone(), left: [steps.clone()] })
+}
+
+/// The files and folders under `root` that `glob` matches, from there.
+pub fn find_files(root: str, glob: str) -> Vec<str> needs { std.sys.Fs } fails { Refused } {
+    let out: Vec<str> = []
+    let steps = steps_of(glob)?
+    let first = Walk { path: "", left: [move steps] }
+    search(root, first, mut out)?
+    out
+}
+
+priv fn note(mut out: Vec<str>, path: str) {
+    if !out.contains(path) { out.push(path.clone()) }
+}
+
+priv fn linked(path: str) -> Refused { Refused { text: "Bloodmoon does not support links in a folder that a Flamework glob goes through yet: $path" } }
+
+/// Everything in one folder comes before what is in the folders inside it.
+priv fn search(root: str, walk: Walk, mut out: Vec<str>) needs { std.sys.Fs } fails { Refused } {
+    // `a/**` has `a` itself too.
+    for left in walk.left {
+        if left.len() == 1 && left[0] is .Deep { note(mut out, walk.path) }
+    }
+    let entries = walk.reorder(entries_of(rojo.join(root, walk.path)))
+    let next: Vec<Walk> = []
+    for e in entries {
+        let path = if walk.path == "" { e.name.clone() } else { "${walk.path}/${e.name}" }
+        let is_dir = e.kind == std.sys.FileKind.Dir
+        for left in walk.left {
+            let rest = left.slice(1, left.len())
+            let named = left.clone()
+            if left[0] is .Deep {
+                if !e.name.starts_with(".") {
+                    if rest.len() == 0 { note(mut out, path) }
+                    if e.kind == std.sys.FileKind.Symlink { fail linked(path) }
+                    if is_dir { add_walk(mut next, path, left) }
+                }
+                if rest.len() == 0 { continue }
+                named = rest.clone()
+                rest = rest.slice(1, rest.len())
+            }
+            let .Name(part) = named[0] else { continue }
+            if !takes(part, e.name)? { continue }
+            if rest.len() > 0 && rest[0] is .Deep && e.kind == std.sys.FileKind.Symlink { fail linked(path) }
+            if rest.len() == 0 { note(mut out, path) } else if is_dir || e.kind == std.sys.FileKind.Symlink { add_walk(mut next, path, rest) }
+        }
+    }
+    for w in next { search(root, w, mut out)? }
+}
+
+priv fn found(glob: str) -> str needs { std.sys.Fs } fails { Refused } { std.text.join(find_files("/g", glob)?, " ") }
+
+test "globs find files a folder at a time" {
+    provide { std.sys.MemFs } {
+        for f in ["/g/src/b.ts", "/g/src/a/x.ts", "/g/src/a/deep/y.tsx", "/g/src/.hidden/z.ts", "/g/src/C/w.ts"] {
+            std.sys.Fs.make_dir_all(std.path.parent(f)?)?
+            std.sys.write_text(f, "")?
+        }
+        assert found("src/**")? == "src src/b.ts src/a src/C src/a/x.ts src/a/deep src/a/deep/y.tsx src/C/w.ts"
+        assert found("src/*/X*.ts")? == "src/a/x.ts" && found("src/**/deep/*.ts?")? == "src/a/deep/y.tsx"
+        assert found("src/**/*.ts")? == "src/b.ts src/a/x.ts src/C/w.ts" && found("nowhere/*")? == ""
+        for bad in ["src/{a,b}", "**/*.ts", "SRC/*", "../x", "src/[ab]"] { assert (try found(bad)).is_err() }
+    }
+}

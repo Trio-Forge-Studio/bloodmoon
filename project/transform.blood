@@ -40,12 +40,14 @@ priv fn run_flamework(site: Site, p: Program, move checker: check.Checker, trans
     let known = build_infos(c, site.out)
     let home = flamework.Home { dir: c.dir.clone(), root: rojo.parent(site.modules), entry: c.transformers[0].clone(), goes_on: known.len() > 1 && rojo.is_file(known[1]) }
     if home.goes_on && !rojo.is_file(home.build_path()) { fail stop("error: Flamework cannot be built in a dirty environment, please delete your tsbuildinfo") }
+    let resolver: Option<rojo.Resolver> = if site.rojo is .Some(_) { .Some(read_rojo(site)?) } else { .None }
     let done = try {
         let given = home.open()?
         for f in p.ast.files {
             let made: Option<str> = if is_in(f.path, c.root_dirs()) { .Some(rojo.relative(c.dir, translator.output(f.path))) } else { .None }
             home.add(mut given, f.path, made)?
         }
+        given.layout = .Some(flamework.Layout { dir: c.dir.clone(), root: home.root.clone(), translator: translator.clone(), resolver: move resolver })
         given.guard_library = guard_library(finder, c.root_dirs()[0])
         flamework.rewrite(move checker, p.ast, move given, p.order)
     } catch {
@@ -58,14 +60,17 @@ priv fn run_flamework(site: Site, p: Program, move checker: check.Checker, trans
     for i in p.order {
         if done.texts[i] is .Some(new) { out.changed.insert(p.ast.files[i].path.clone(), new.clone()) }
     }
+    try { done.project.find_globs()? } catch { flamework.Refused { text } => fail stop("error: $text") }
+    // This can still name what is hidden, which the next build must know.
+    let globs = if done.project.name.starts_with("@") { Option<str>.None } else { done.project.runtime_globs() }
     out.artifacts.push((home.build_path(), done.project.build.write()))
     if done.project.name.starts_with("@") { return out }
     // What Flamework reads at run time, for a game. It does not look at `rbxts` in
     // `tsconfig.json`, and would write where nothing reads.
     let at = rojo.join(site.include, "flamework")
     let config = done.project.runtime_config()
-    if config is .Some(_) && site.include != rojo.join(home.root, "include") { fail stop("Bloodmoon does not support flamework.json with another \"includePath\" yet") }
-    out.stale.push(rojo.join(at, "globs.json"))
+    if (config is .Some(_) || globs is .Some(_)) && site.include != rojo.join(home.root, "include") { fail stop("Bloodmoon does not support flamework.json or `addPathsGlob` with another \"includePath\" yet") }
+    if globs is .Some(text) { out.artifacts.push((rojo.join(at, "globs.json"), text.clone())) } else { out.stale.push(rojo.join(at, "globs.json")) }
     if config is .Some(text) { out.artifacts.push((rojo.join(at, "config.json"), text.clone())) } else { out.stale.push(rojo.join(at, "config.json")) }
     out
 }

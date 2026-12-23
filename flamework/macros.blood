@@ -16,9 +16,6 @@ priv enum Wanted {
 pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>) fails { Refused } {
     let .Some(sig) = w.c.node_sig.lookup(id) else { fail Refused { text: "Bloodmoon cannot tell which signature this Flamework macro uses" } }
     let doc = doc_of(a, w.c.t.sigs[sig].node)
-    for l in doc.links {
-        if l.key == "intrinsic-middleware" { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `${l.key}`" } }
-    }
     let from = w.edits.len()
     let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
@@ -45,6 +42,7 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
         let text = "${w.build(a, id, wanted)?} as never"
         if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
     }
+    w.hide_middleware(a, sig, doc.linked("intrinsic-middleware"), args, from)?
     // What was read inside them may have had problems of its own.
     w.blame = id
     let inlined = doc.linked("intrinsic-inline")
@@ -151,7 +149,12 @@ pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> 
         return .Some(.Value(requoted(made)))
     }
     let solid = w.c.non_null(ty)
-    if w.mark(a, solid, "_flamework_macro_tuple_labels") is .Some(_) { fail Refused { text: "Bloodmoon does not support Flamework's `TupleLabels` yet" } }
+    if w.mark(a, solid, "_flamework_macro_tuple_labels") is .Some(of) {
+        let .Tuple { items, form } = w.c.t.kinds[of] else { return .Some(.Nil) }
+        // It is a list of nothing or of empty names, by which tuple TypeScript made first.
+        if w.c.t.forms[form].names.len() == 0 && items.len() > 0 { fail Refused { text: "Bloodmoon does not support Flamework's `TupleLabels` of a tuple without names yet" } }
+        return .Some(.List([.Value(literal(w.c.t.forms[form].names.get_cloned(i) ?? "")) for i in 0..items.len()]))
+    }
     if w.mark(a, solid, "_flamework_intrinsic") is .Some(given) {
         let parts = w.items_of(given)
         if parts.len() == 0 { return .None }
@@ -183,8 +186,7 @@ pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> f
     let listed = lib == "Array" || lib == "ReadonlyArray"
     match kind {
         .Tuple { items, form } => {
-            w.only_plain(ty, form)?
-            return w.wanted_list(a, items)?
+            return w.wanted_list(a, w.tuple_items(a, ty, items, form)?)?
         }
         .Ref { args, .. } if listed => {
             let items = w.members(args[0])
@@ -269,9 +271,11 @@ pub fn Pass.caller(mut w: Pass, a: syntax.Ast, node: u32, what: str) -> str {
 
 pub fn Pass.intrinsic(mut w: Pass, a: syntax.Ast, node: u32, name: str, inputs: Vec<u32>) -> str fails { Refused } {
     if name == "tuple-guards" && inputs.len() == 1 { return w.tuple_guards(a, inputs[0])? }
+    if name == "path" && inputs.len() == 1 { return w.path_list(inputs[0])? }
+    if name == "pathglob" && inputs.len() == 1 { return w.path_glob(a, node, inputs[0])? }
     if name == "declaration-uid" {
         let at = node
-        while name_node(a, at) is .None {
+        while name_text(a, at) is .None {
             let up = a.parent(at)
             if up == at { fail Refused { text: "This function must be under a variable declaration." } }
             at = up
@@ -315,10 +319,14 @@ pub fn Pass.tuple_guards(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Ref
     let listed = (w.lib_name(ty) ?? "") == "Array"
     match kind {
         .Tuple { items, form } => {
-            w.only_plain(ty, form)?
+            let types = w.tuple_items(a, ty, items, form)?
             let out: Vec<str> = []
-            for i in items { out.push(w.guard(a, i)?) }
-            "[[${std.text.join(out, ", ")}], undefined]"
+            let rest = "undefined"
+            for i in 0..types.len() {
+                let made = w.guard(a, types[i])?
+                if w.c.t.elem(form, i) is .Rest { rest = move made } else { out.push(move made) }
+            }
+            "[[${std.text.join(out, ", ")}], $rest]"
         }
         .Ref { args, .. } if listed => "[[], ${w.guard(a, args[0])?}]"
         .Later(why) => fail Refused { text: why.clone() }
