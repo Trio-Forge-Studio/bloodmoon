@@ -47,7 +47,7 @@ declare const methodAny: Method<string | number>;
 { const a: Point = named; print(a); }
 { const a: Point = 5; print(a); }
 { const a: number = point; print(a); }
-{ const a: Point = maybe; print(a); } // wording: the lines that say why
+{ const a: Point = maybe; print(a); }
 { const a: Point | undefined = { x: 1 }; print(a); }
 { const a: Point | undefined = named; print(a); }
 { const a: Weak = { c: 1 }; print(a); }
@@ -57,13 +57,13 @@ declare const methodAny: Method<string | number>;
 { const a: Weak = {}; print(a); }
 { const a: Weak = () => ({ a: 1 }); print(a); }
 { takeWeak(point); }
-{ take({ x: 1 }); } // wording: the lines that say why
+{ take({ x: 1 }); }
 { take({ x: 1, y: 2, z: 3 }); }
 { take({ x: 1, y: "a" }); }
-{ take(named); } // wording: the lines that say why
+{ take(named); }
 { takeText(count); }
 { takeText(1); }
-{ takeText(maybe); } // wording: the lines that say why
+{ takeText(maybe); }
 { const a: string = 1; print(a); }
 { const a: "a" | "b" = "c"; print(a); }
 { const a: "apple" | "pear" = "appel"; print(a); }
@@ -72,24 +72,24 @@ declare const methodAny: Method<string | number>;
 { const a: 1 = 2; print(a); }
 { const a: boolean = 1; print(a); }
 { const a: true = false; print(a); }
-{ const a: string = either; print(a); } // wording: the lines that say why
+{ const a: string = either; print(a); }
 { const a: number[] = ["a"]; print(a); }
 { const a: number[] = [1, "a", 2, "b"]; print(a); }
 { const a: number[][] = [[1], ["a"]]; print(a); }
 { const a: Point[] = [{ x: 1, y: 2 }, { x: 1 }]; print(a); }
 { const a: Point[] = [{ x: 1, y: 2, z: 3 }]; print(a); }
-{ const a: number[] = pair; print(a); } // wording: the lines that say why
+{ const a: number[] = pair; print(a); }
 { const a: (number | string)[] = pair; print(a); }
-{ const a: number[] = locked; print(a); } // wording: how a type is shown
+{ const a: number[] = locked; print(a); }
 { const a: readonly number[] = numbers; print(a); }
-{ const a: [number, number] = [1]; print(a); } // wording: the lines that say why
-{ const a: [number, number] = [1, 2, 3]; print(a); } // wording: the lines that say why
+{ const a: [number, number] = [1]; print(a); }
+{ const a: [number, number] = [1, 2, 3]; print(a); }
 { const a: [number, number] = [1, "a"]; print(a); }
-{ const a: [number, number] = numbers; print(a); } // wording: the lines that say why
+{ const a: [number, number] = numbers; print(a); }
 { const a: [number, string?] = [1]; print(a); }
 { const a: [number, string?] = pair; print(a); }
 { const a: [number, ...string[]] = pair; print(a); }
-{ const a: [number, ...number[]] = pair; print(a); } // wording: the lines that say why
+{ const a: [number, ...number[]] = pair; print(a); }
 { const a: [number] = {}; print(a); }
 { const a: number[] = {}; print(a); }
 { const a: Shape = { kind: "circle", radius: 1 }; print(a); }
@@ -103,42 +103,42 @@ declare const methodAny: Method<string | number>;
 { const a: { kind: "circle" } = shape; print(a); } // wording: how a type is shown
 { const a: { kind: "circle" | "square" } = shape; print(a); }
 { const a: { on: true; v: number } | { on: false; v: number } = { on: flag, v: 1 }; print(a); }
-{ const a: { on: true; v: number } | { on: false; v: string } = { on: flag, v: 1 }; print(a); } // wording: how a type is shown
+{ const a: { on: true; v: number } | { on: false; v: string } = { on: flag, v: 1 }; print(a); }
 { const a: Dict = { a: 1, b: "b" }; print(a); }
 { const a: Dict = { a: 1, b: 2 }; print(a); }
-{ const a: Dict = point; print(a); } // wording: the lines that say why
+{ const a: Dict = point; print(a); }
 { const given = { a: 1 }; const a: Dict = given; print(a); }
-{ const given = { a: "a" }; const a: Dict = given; print(a); } // wording: the lines that say why
+{ const given = { a: "a" }; const a: Dict = given; print(a); }
 { const a: List = ["a"]; print(a); }
 { const a: List = { 0: "a", 1: 1 }; print(a); }
 { const a: List = { a: "a" }; print(a); }
-{ const a: Box<string> = boxAny; print(a); } // wording: the lines that say why
+{ const a: Box<string> = boxAny; print(a); }
 { const a: Box<string | number> = boxText; print(a); }
 { const a: Sink<string> = sinkAny; print(a); }
-{ const a: Sink<string | number> = sinkText; print(a); } // wording: the lines that say why
-{ const a: Both<string> = bothAny; print(a); } // wording: the lines that say why
-{ const a: Both<string | number> = bothText; print(a); } // wording: the lines that say why
+{ const a: Sink<string | number> = sinkText; print(a); }
+{ const a: Both<string> = bothAny; print(a); }
+{ const a: Both<string | number> = bothText; print(a); }
 { const a: Method<string> = methodAny; print(a); }
 { const a: Method<string | number> = methodText; print(a); }
 { const a: Id<number> = { id: "a" }; print(a); }
 { const a: () => void = () => 1; print(a); }
 { const a: () => number = () => "a"; print(a); }
-{ const a: () => number = () => { return "a"; }; print(a); } // wording: how a type is shown
+{ const a: () => number = () => { return "a"; }; print(a); }
 { const a: () => Point = () => ({ x: 1 }); print(a); }
 { const a: () => Point = () => ({ x: 1, y: 2, z: 3 }); print(a); }
-{ const a: (x: number) => void = (x: string) => print(x); print(a); } // wording: how a type is shown
-{ const a: (x: number) => void = (x: number, y: number) => print(x, y); print(a); } // wording: how a type is shown
+{ const a: (x: number) => void = (x: string) => print(x); print(a); }
+{ const a: (x: number) => void = (x: number, y: number) => print(x, y); print(a); }
 { const a: (x: number) => void = (x: number, y?: number) => print(x, y); print(a); }
 { const a: (x: number, y: number) => void = (x: number) => print(x); print(a); }
-{ const a: (x: number | string) => void = (x: number) => print(x); print(a); } // wording: how a type is shown
+{ const a: (x: number | string) => void = (x: number) => print(x); print(a); }
 { const a: (x: number) => void = (x: number | string) => print(x); print(a); }
 { const a: (...x: number[]) => void = (x: number, y: number) => print(x, y); print(a); }
-{ const a: (x: number) => void = (...x: string[]) => print(x.size()); print(a); } // wording: how a type is shown
-{ const a: (f: (x: string) => void) => void = (f: (x: string | number) => void) => f(1); print(a); } // wording: how a type is shown
+{ const a: (x: number) => void = (...x: string[]) => print(x.size()); print(a); }
+{ const a: (f: (x: string) => void) => void = (f: (x: string | number) => void) => f(1); print(a); }
 { const a: (f: (x: string | number) => void) => void = (f: (x: string) => void) => f(""); print(a); }
 { const a: number = () => 1; print(a); }
 { const a: (x: string) => string = over; print(a); }
-{ const a: (x: boolean) => string = over; print(a); } // wording: how a type is shown
+{ const a: (x: boolean) => string = over; print(a); }
 { const a: { (x: string): string; (x: number): number } = over; print(a); }
 { const a: <T>(x: T) => T = (x: number) => x; print(a); } // wording: how a type is shown
 { const f = <T>(x: T) => x; const a: (x: number) => number = f; print(a); }
@@ -152,22 +152,22 @@ declare const methodAny: Method<string | number>;
 { const a: {} = undefined; print(a); }
 { const a: unknown = undefined; print(a); }
 { const a: { a?: number } = { a: undefined }; print(a); }
-{ const a: { a: number } = {} as { a?: number }; print(a); } // wording: how a type is shown
-{ const a: { a: number | undefined } = {} as { a?: number }; print(a); } // wording: how a type is shown
+{ const a: { a: number } = {} as { a?: number }; print(a); }
+{ const a: { a: number | undefined } = {} as { a?: number }; print(a); }
 { const a: { a: number | undefined } = {}; print(a); }
-{ const a: { x: number } & { y: number } = { x: 1 }; print(a); } // wording: how a type is shown
+{ const a: { x: number } & { y: number } = { x: 1 }; print(a); }
 { const a: { x: number } & { y: number } = { x: 1, y: 2 }; print(a); }
 { const a: { x: number } & { y: number } = { x: 1, y: 2, z: 3 }; print(a); }
 { const a: { x: number } & { y: number } = point; print(a); }
 { const a: Point = {} as { x: number } & { y: number }; print(a); }
-{ const a: Point = {} as { x: number } & { y: string }; print(a); } // wording: how a type is shown
+{ const a: Point = {} as { x: number } & { y: string }; print(a); }
 { let a = point; a = { x: 1 }; print(a); }
 { let a = point; a = { x: 1, y: 2, z: 3 }; print(a); }
 { let a = { x: 1 }; a = { x: "a" }; print(a); }
 { let a = { x: 1 }; a = { y: 1 }; print(a); }
 { let a = [{ x: 1 }, { y: 2 }]; a = [{ x: 1, y: 1 }]; print(a); } // wording: the lines that say why
-{ const a = [{ x: 1 }, { y: 2 }]; const b: number = a[0]; print(b); } // wording: the lines that say why
-{ const a = flag ? { x: 1 } : { y: 2 }; const b: number = a.x; print(b); } // wording: the lines that say why
+{ const a = [{ x: 1 }, { y: 2 }]; const b: number = a[0]; print(b); }
+{ const a = flag ? { x: 1 } : { y: 2 }; const b: number = a.x; print(b); }
 { const f = (): Point => ({ x: 1 }); print(f); }
 { const f = (): Point => { return { x: 1 }; }; print(f); }
 { const f = (): Point => { return { x: 1, y: 2, z: 3 }; }; print(f); }
@@ -175,12 +175,12 @@ declare const methodAny: Method<string | number>;
 { const f = (): Point => { return named; }; print(f); }
 { const f = <T>(x: T): string => x; print(f); }
 { const f = <T extends string>(x: T): string => x; print(f); }
-{ const f = <T extends string>(x: string): T => x; print(f); } // wording: the lines that say why
+{ const f = <T extends string>(x: string): T => x; print(f); }
 { const f = <T extends U, U>(x: T): U => x; print(f); }
-{ const f = <T, U>(x: T): U => x; print(f); } // wording: the lines that say why
-{ const f = <T extends Point>(): T => ({ x: 1, y: 2 }); print(f); } // wording: the lines that say why
+{ const f = <T, U>(x: T): U => x; print(f); }
+{ const f = <T extends Point>(): T => ({ x: 1, y: 2 }); print(f); }
 { const f = <T extends Point>(x: T): Point => x; print(f); }
-{ const f = <T extends Point>(x: T): { x: string } => x; print(f); } // wording: how a type is shown
+{ const f = <T extends Point>(x: T): { x: string } => x; print(f); }
 { print(point as Named); } // wording: the lines that say why
 { print(point as { x: number }); }
 { print(point as { x: number; y: number; z: number }); }
@@ -194,7 +194,7 @@ declare const methodAny: Method<string | number>;
 { print(numbers as string[]); } // wording: the lines that say why
 { print(shape as { kind: "circle"; radius: number }); }
 { print(shape as { kind: "oval" }); } // wording: how a type is shown
-{ print({ x: 1 } satisfies Point); } // wording: the lines that say why
+{ print({ x: 1 } satisfies Point); }
 { print({ x: 1, y: 2, z: 1 } satisfies Point); }
 { print(1 satisfies string); }
 { print(text === 1); }

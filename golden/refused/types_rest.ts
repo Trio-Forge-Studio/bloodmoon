@@ -15,16 +15,16 @@ let mix: (string | boolean)[] = [];
 let bag: { b?: string };
 // ---
 { const [, ...r] = triple; const n: [string, boolean] = r; }
-{ const [, ...r] = triple; const n: [string] = r; } // wording: the lines that say why
+{ const [, ...r] = triple; const n: [string] = r; }
 { const [...r] = triple; const n: [number, string, boolean] = r; }
 { const [, , , ...r] = triple; const n: [] = r; }
-{ const [, , , ...r] = triple; const n: [number] = r; } // wording: the lines that say why
+{ const [, , , ...r] = triple; const n: [number] = r; }
 { const [, ...r] = ro; r[0] = "a"; }
 { const [, ...r] = text; const n: string[] = r; }
-{ const [, ...r] = text; const n: number[] = r; } // wording: the lines that say why
+{ const [, ...r] = text; const n: number[] = r; }
 { const [, ...r] = [1, "a", true]; const n: [string, boolean] = r; }
 { const [...r] = [1, 2]; r.push(3); }
-{ const [...r] = [1, 2]; const n: [number, number] = r; } // wording: the lines that say why
+{ const [...r] = [1, 2]; const n: [number, number] = r; }
 { const [a, ...r] = [1]; const n: [] = r; }
 { const [a, ...[b, ...r]] = triple; const n: [boolean] = r; }
 { const [a, b, ...r] = [1]; }
@@ -44,22 +44,22 @@ let bag: { b?: string };
 { const { ...r, a } = o; }
 { const [...r = []] = xs; }
 { [p, ...ns] = xs; }
-{ [p, ...ss] = triple; } // wording: the lines that explain it
+{ [p, ...ss] = triple; }
 { [p, ...mix] = triple; }
-{ [p, ...ns] = [1, 2, "a"]; } // wording: the lines that explain it
+{ [p, ...ns] = [1, 2, "a"]; }
 { [p, ...[q, ...mix]] = triple; }
 { [...ns, p] = xs; }
 { [...ns = []] = xs; }
 { ({ a: p, ...bag } = { a: 1 }); }
-{ ({ a: p, ...ns } = o); } // differs: the message or its place
+{ ({ a: p, ...ns } = o); }
 { ({ ...bag, a: p } = { a: 1 }); }
 { ({ ...{ a: p } } = { a: 1 }); }
-{ ({ ...(p) } = o); } // wording: how the type is written
+{ ({ ...(p) } = o); }
 { ({ ...({ a: p }) } = o); }
-{ ({ ...o.a } = o); } // wording: how the type is written
-{ ({ ...q } = o); } // wording: how the type is written
+{ ({ ...o.a } = o); }
+{ ({ ...q } = o); }
 { const f = ([a, ...r]: [number, ...string[]]) => r; const n: string[] = f([1, "a"]); }
-{ const f = ([a, ...r]: [number, ...string[]]) => r; const n: number[] = f([1, "a"]); } // wording: the lines that say why
+{ const f = ([a, ...r]: [number, ...string[]]) => r; const n: number[] = f([1, "a"]); }
 { const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).b); }
 { const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).a); } // differs: the message or its place
 { [p, ...xs] = [1]; }

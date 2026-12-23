@@ -51,7 +51,7 @@ declare function each<T>(items: Array<T>, run: (item: T) => void): void;
 { let s: Shape; s = { at: { x: 1, z: 1 } }; }
 { function f(): Shape { return { at: { x: 1, z: 1 } }; } }
 { const f = (): Shape => ({ at: { x: 1, z: 1 } }); }
-{ const s: Shape = { make: () => "a" }; } // wording: the lines under the message
-{ const s: Shape = { make: (n: number) => "a" }; } // wording: the lines under the message
-{ const s: Shape = { make: (n: string) => point }; } // wording: the lines under the message
+{ const s: Shape = { make: () => "a" }; }
+{ const s: Shape = { make: (n: number) => "a" }; }
+{ const s: Shape = { make: (n: string) => point }; }
 { const s: { [name: string]: number } = { a: 1, b: "b" }; }

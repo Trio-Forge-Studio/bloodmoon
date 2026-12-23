@@ -72,7 +72,7 @@ print(<frame size="a" />);
 print(<frame nope={1} />);
 print(<frame data-x={1} />);
 print(<frame>{1}</frame>);
-print(<frame>{{}}</frame>); // wording: the lines under the message
+print(<frame>{{}}</frame>);
 print(<frame children="a">b</frame>);
 print(<frame children="a" />);
 print(<nope />);
@@ -84,7 +84,7 @@ print(<Button label="a" key={{}} />);
 print(<Button label="a" ref={1} />);
 print(<Button label="a">text</Button>);
 print(<Button label="a"> </Button>);
-print(<Button label="a" press={(x: string) => {}} />); // wording: the lines under the message
+print(<Button label="a" press={(x: string) => {}} />);
 print(<Maybe on />);
 print(<Panel title="a">text</Panel>);
 print(<Panel title="a">{element}</Panel>);
@@ -131,7 +131,7 @@ print(<nope></nope>);
 print(<nope size={1}>text</nope>);
 print(<Wrong></Wrong>);
 print(<Button label="a" key={[]} />);
-print(<Button {...{ label: 1 }} />); // wording: the lines under the message
+print(<Button {...{ label: 1 }} />);
 print(<Button {...{ press: () => {} }} />);
 print(<Button more={1} />);
 print(<Panel title="a">{1}</Panel>);
@@ -144,7 +144,7 @@ print(<One>a{1}</One>);
 print(<One children="a">b</One>);
 print(<One⏎	children="a"⏎>b</One>);
 print(<Counter from={1}><frame size="a"></frame></Counter>);
-print(<Counter {...{ from: "a" }} />); // wording: the lines under the message
+print(<Counter {...{ from: "a" }} />);
 print(<Mixed id="a" name={1} />);
 print(<frame event={{ click: 1 }} />);
 print(<frame event={{ click: at => at.nope }} />); // differs: the message or its place
@@ -152,5 +152,5 @@ print(<frame event={{ press: 1 }} />);
 print(<frame>{...items}{...rows}</frame>);
 print(<frame>{...count}</frame>);
 print(<Render>{at => at}</Render>);
-print(<Render>{at => { return 1; }}</Render>); // wording: the lines under the message
-print(<Render>{element}</Render>); // wording: the lines under the message
+print(<Render>{at => { return 1; }}</Render>);
+print(<Render>{element}</Render>);

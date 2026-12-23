@@ -33,8 +33,8 @@ const m2: readonly (number | string)[] = t; print(m2);
 const m3: [number, string] = t;
 const m4: readonly [number, string] = t; print(m4);
 const m5: { a: number } = o; print(m5);
-const m6: { b: number[] } = o; // wording: how a type is shown
-const m7: { c: { d: "y" } } = o; // wording: how a type is shown
+const m6: { b: number[] } = o;
+const m7: { c: { d: "y" } } = o;
 let v1 = "x" as const; v1 = "y";
 let v2 = { a: "x" as const }; v2.a = "x"; print(v2);
 let v3 = { a: "x" as const }; v3.a = "y";

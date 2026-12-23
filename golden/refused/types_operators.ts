@@ -45,7 +45,7 @@ declare function lists(...v: [] | [string] | [number, boolean]): void;
 { const x: Maybe<Part> = {}; print(x.size); }
 { const x: Maybe<Part> = { size: "a" }; print(x); }
 { const x: Maybe<Part> = { other: 1 }; print(x); } // wording: a type written in place, or an alias, is shown in short
-{ const x: number = maybe.size; print(x); } // wording: the lines that say why
+{ const x: number = maybe.size; print(x); }
 { const x: number | undefined = maybe.size; print(x); }
 { const x: Sure<Part> = { name: "a", size: 1, id: 1, move: () => {} }; print(x); } // wording: how a type is shown
 { const x: string = (part as Sure<Part>).tag; print(x); }
@@ -92,14 +92,14 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Last<[1, 2, 3]> = 3; print(x); }
 { const x: Last<[1, 2, 3]> = 1; print(x); }
 { const x: Both<{ a: number } | { b: string }> = { a: 1, b: "b" }; print(x); }
-{ const x: Both<{ a: number } | { b: string }> = { a: 1 }; print(x); } // wording: the lines that say why
+{ const x: Both<{ a: number } | { b: string }> = { a: 1 }; print(x); }
 { const x: Same<{ a: 1 }, { a: 1 }> = true; print(x); }
 { const x: Same<{ a: 1 }, { readonly a: 1 }> = true; print(x); }
 { const x: Same<{ a: 1 }, { readonly a: 1 }> = false; print(x); }
 { const x: Same<string | number, number | string> = true; print(x); }
 { const x: Same<string, any> = true; print(x); }
 { const x: Split<"a.b.c"> = ["a", "b", "c"]; print(x); }
-{ const x: Split<"a.b.c"> = ["a", "b"]; print(x); } // wording: the lines that say why
+{ const x: Split<"a.b.c"> = ["a", "b"]; print(x); }
 { const x: Getters<{ size: number }> = { get_size: () => 1 }; print(x); }
 { const x: Getters<{ size: number }> = { size: () => 1 }; print(x); } // wording: the lines under the message
 { const x: Getters<{ size: number }> = { get_size: () => "a" }; print(x); }
@@ -112,7 +112,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Capitalize<"ab"> = "Ab"; print(x); }
 { const x: Uncapitalize<"AB"> = "aB"; print(x); }
 { const x: Repeat<3> = [0, 0, 0]; print(x); }
-{ const x: Repeat<3> = [0, 0]; print(x); } // wording: the lines that say why
+{ const x: Repeat<3> = [0, 0]; print(x); }
 { const x: Repeat<200>["length"] = 200; print(x); }
 { let x: Repeat<-1>; }
 { const x: Flat<number[][][]> = 1; print(x); }
@@ -133,7 +133,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Pair = [1, "a"]; print(x); }
 { const x: Pair = [1, 2]; print(x); }
 { const x: Pair = [1, "a", 2]; print(x); } // wording: how a type is shown
-{ const x: string = pair[1]; print(x); } // wording: the lines that say why
+{ const x: string = pair[1]; print(x); }
 { const x: number = pair[0]; print(x); }
 { const x: Tail = ["a", 1, 2, 3]; print(x); }
 { const x: Tail = [1]; print(x); }
@@ -151,12 +151,12 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Without<Event, { kind: "a" }> = { kind: "a", a: 1 }; print(x); }
 { const f = <T extends Part>(x: T, k: keyof T): T[keyof T] => x[k]; print(f(part, "size")); }
 { const f = <T extends Part>(x: T): number => x.size; print(f(part)); }
-{ const f = <T extends Part>(x: T): T => part; print(f(part)); } // wording: the lines that say why
+{ const f = <T extends Part>(x: T): T => part; print(f(part)); }
 { const f = <T>(x: T): Maybe<T> => x; print(f(part)); }
 { const f = <T>(x: Maybe<T>): T => x; print(f(part)); } // wording: a type written in place, or an alias, is shown in short
 { const f = <T>(x: Fixed<T>, k: keyof T): T[keyof T] => x[k]; print(f(part, "size")); }
 { const f = <T extends string>(x: T): string => x; print(f("a")); }
-{ const f = <T extends string>(x: string): T => x; print(f("a")); } // wording: the lines that say why
+{ const f = <T extends string>(x: string): T => x; print(f("a")); }
 { const f = <K extends "name" | "size">(k: K): Part[K] => part[k]; print(f("size")); }
 { const f = <K extends "name" | "size">(k: K): Part[K] => part.size; print(f("size")); } // wording: the lines that say why
 { const f = <T>(x: T): Item<T> => x; print(f(part)); } // wording: shown without its alias

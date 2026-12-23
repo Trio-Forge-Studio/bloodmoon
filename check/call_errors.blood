@@ -1,0 +1,325 @@
+namespace check
+
+// What is wrong with a call, as TypeScript's `resolveCall` reports it.
+
+/// What trying one signature gave. `chosen` is the signature with its type arguments in place.
+pub struct Tried {
+    pub ret: u32
+    pub chosen: u32
+    pub fits: bool
+    /// What does not fit, when something does not.
+    pub wrong: Vec<Diag> = []
+}
+
+/// Where a call is blamed as a whole: what it calls, or its name behind the last dot.
+pub fn call_place(a: syntax.Ast, id: u32) -> Option<(u32, u32)> {
+    let callee = match a.nodes[id].data {
+        .Call { callee, .. } => callee
+        .Tagged { tag, .. } => tag
+        _ => { return .None }
+    }
+    if a.nodes[callee].data is .Member { name, .. } {
+        let end = a.nodes[callee].end
+        return .Some((end - name.len().to_u32(), end))
+    }
+    .Some(a.error_span(callee))
+}
+
+/// The nodes of a call's type arguments.
+priv fn type_arg_nodes(a: syntax.Ast, id: u32) -> Vec<u32> {
+    match a.nodes[id].data {
+        .Call { type_args, .. } | .New { type_args, .. } => type_args.clone()
+        _ => []
+    }
+}
+
+/// Calls the first of `sigs` that takes `args`.
+pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
+    let passed = c.passed(a, args)
+    let typed: Vec<u32> = []
+    let counted: Vec<u32> = []
+    for sig in sigs {
+        if given.len() > 0 && given.len() != c.t.sigs[sig].type_params.len() { continue }
+        typed.push(sig)
+        if c.takes_count(a, sig, passed) { counted.push(sig) }
+    }
+    if counted.len() == 0 {
+        for x in args { let _ = c.expr(a, x, .None) }
+        if typed.len() == 0 { c.wrong_type_count(a, id, sigs, given.len()) } else { c.wrong_count(a, id, typed, passed) }
+        return if sigs.len() == 1 && typed.len() == 1 { c.ret_of(a, sigs[0]) } else { ANY }
+    }
+    let before = c.diags.len()
+    let start = c.flow.clone()
+    let failed: Vec<Tried> = []
+    for sig in counted {
+        let tried = c.try_call(a, id, sig, given, args, wanted)
+        if tried.fits { return tried.ret }
+        if counted.len() == 1 { return if sigs.len() == 1 { tried.ret } else { ANY } }
+        c.diags.truncate(before)
+        c.flow = start.clone()
+        failed.push(move tried)
+    }
+    c.no_overload(a, id, failed, sigs.len())
+    ANY
+}
+
+/// Reports why each of the signatures in `failed`, out of `count`, does not take the arguments.
+pub fn Checker.no_overload(mut c: Checker, a: syntax.Ast, id: u32, failed: Vec<Tried>, count: u64) {
+    let head = "No overload matches this call."
+    if failed.len() > 3 {
+        for d in failed[failed.len() - 1].wrong {
+            c.report_over(d.node, d.span, 2769, "$head\n  The last overload gave the following error.\n    ${d.text.replace("\n", "\n    ")}")
+        }
+        return
+    }
+    let least = failed[0].wrong.len()
+    let most: u64 = 0
+    let picked: u64 = 0
+    for i in 0..failed.len() {
+        let n = failed[i].wrong.len()
+        if n <= least {
+            least = n
+            picked = i
+        }
+        most = std.num.max(most, n)
+    }
+    let text = head.clone()
+    let place: Option<(u32, u32)> = .None
+    let together = true
+    let at = id
+    for i in 0..failed.len() {
+        if most > 1 && i != picked { continue }
+        for d in failed[i].wrong {
+            let here = d.span ?? a.error_span(d.node)
+            if place is .Some(p) {
+                if p != here { together = false }
+            } else {
+                at = d.node
+                place = .Some(here)
+            }
+            text.push("\n  Overload ${i + 1} of $count, '${c.shown_sig(a, failed[i].chosen, false)}', gave the following error.\n    ${d.text.replace("\n", "\n    ")}")
+        }
+    }
+    if together { c.report_over(at, place, 2769, move text) } else { c.report_over(id, call_place(a, id), 2769, move text) }
+}
+
+/// How many arguments a signature takes, and whether any number more.
+priv fn Checker.room(mut c: Checker, a: syntax.Ast, sig: u32) -> (u64, u64, bool) {
+    let list = c.param_list(a, sig)
+    let n = list.len()
+    (c.required(sig), n, n > 0 && list[n - 1].rest)
+}
+
+/// Whether the signature can take this many arguments.
+priv fn Checker.takes_count(mut c: Checker, a: syntax.Ast, sig: u32, given: Vec<Arg>) -> bool {
+    let (least, n, has_rest) = c.room(a, sig)
+    for i in 0..given.len() {
+        if given[i].open { return i >= least && (has_rest || i < n) }
+    }
+    given.len() >= least && (given.len() <= n || has_rest)
+}
+
+/// Reports a number of arguments that none of `sigs` can take.
+priv fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<Arg>) {
+    for g in given {
+        if g.open { return c.report(g.node, 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.") }
+    }
+    let n = given.len()
+    let least = c.room(a, sigs[0]).0
+    let most: u64 = 0
+    // The nearest counts that would do, below and above.
+    let below: u64 = 0
+    let above = std.u64.MAX
+    let has_rest = false
+    for sig in sigs {
+        let (from, to, open) = c.room(a, sig)
+        least = std.num.min(least, from)
+        most = std.num.max(most, to)
+        if from < n { below = std.num.max(below, from) }
+        if n < to { above = std.num.min(above, to) }
+        if open { has_rest = true }
+    }
+    if least < n && n < most {
+        return c.report_over(id, call_place(a, id), 2575, "No overload expects $n arguments, but overloads do exist that expect either $below or $above arguments.")
+    }
+    let range = if has_rest || least == most { "$least" } else { "$least-$most" }
+    let code: u32 = if has_rest { 2555 } else { 2554 }
+    let text = "Expected ${if has_rest { "at least " } else { "" }}$range arguments, but got $n."
+    if range == "1" && n == 0 && !has_rest && c.settles_promise(a, id) {
+        code = 2794
+        text = "Expected 1 arguments, but got 0. Did you forget to include 'void' in your type argument to 'Promise'?"
+    }
+    if n < least { return c.report_over(id, call_place(a, id), code, move text) }
+    let span = (a.nodes[given[most].node].start, a.nodes[given[n - 1].node].end)
+    c.report_over(given[most].node, .Some(span), code, move text)
+}
+
+/// Whether `id` calls the `resolve` that `new Promise` gives.
+priv fn Checker.settles_promise(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Call { callee, .. } = a.nodes[id].data else { return false }
+    if !(a.nodes[callee].data is .Ident(_)) || c.b.of[callee] == NO_SYM { return false }
+    let sym = c.b.of[callee]
+    if !(c.b.syms[sym].kind is .Param) { return false }
+    let func = a.parent(c.b.syms[sym].decls[0])
+    a.nodes[a.skip_up(func)].data is .Func { .. } && a.nodes[a.parent(a.skip_up(func))].data is .New { callee: made, .. } && a.text(made) == "Promise"
+}
+
+/// Reports a number of type arguments that none of `sigs` can take.
+priv fn Checker.wrong_type_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, n: u64) {
+    let nodes = type_arg_nodes(a, id)
+    let span: Option<(u32, u32)> = if nodes.len() > 0 { .Some((a.nodes[nodes[0]].start, a.nodes[nodes[nodes.len() - 1]].end)) } else { .None }
+    let below: Option<u64> = .None
+    let above: Option<u64> = .None
+    for sig in sigs {
+        let count = c.t.sigs[sig].type_params.len()
+        if count < n { below = .Some(std.num.max(below ?? 0, count)) }
+        if count > n { above = .Some(std.num.min(above ?? count, count)) }
+    }
+    if sigs.len() > 1 && below is .Some(x) && above is .Some(y) {
+        return c.report_over(id, span, 2743, "No overload expects $n type arguments, but overloads do exist that expect either $x or $y type arguments.")
+    }
+    c.report_over(id, span, 2558, "Expected ${below ?? above ?? 0} type arguments, but got $n.")
+}
+
+/// Calls one signature, reporting the first argument that does not fit.
+priv fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> Tried {
+    let passed = c.passed(a, args)
+    let formal = c.t.sigs[sig].type_params.clone()
+    let actual: Vec<u32> = given.clone()
+    let chosen = sig
+    let from = c.diags.len()
+    let fits = true
+    if formal.len() > 0 {
+        if actual.len() == 0 {
+            actual = c.infer_args(a, id, sig, formal, args, wanted)
+        } else {
+            c.check_bounds(a, id, formal, actual)
+            fits = c.diags.len() == from
+        }
+        let _ = c.ret_of(a, sig)
+        chosen = c.subst_sig(a, sig, formal, actual)
+    }
+    if fits {
+        c.check_this(a, id, chosen)
+        fits = c.diags.len() == from
+    }
+    let wrong = c.diags.slice(from, c.diags.len())
+    c.open_among(sig, passed)
+    for i in 0..passed.len() {
+        let slot = c.param_at(a, chosen, i) ?? ANY
+        let ty = passed[i].ty ?? c.expr(a, passed[i].node, .Some(slot))
+        if !fits { continue }
+        let known = c.diags.len()
+        fits = c.assignable(a, ty, slot)
+        if fits { continue }
+        c.misfit(a, passed[i].node, if passed[i].ty is .Some(_) { .None } else { .Some(passed[i].node) }, ty, slot, 2345)
+        wrong = c.diags.slice(known, c.diags.len())
+    }
+    if fits {
+        let known = c.diags.len()
+        c.fits_lists(a, id, chosen, passed)
+        fits = c.diags.len() == known
+        if !fits { wrong = c.diags.slice(known, c.diags.len()) }
+    }
+    c.node_sig.insert(id, chosen)
+    if formal.len() > 0 { c.node_generic.insert(id, Generic { sig, args: actual.clone() }) } else { let _ = c.node_generic.remove(id) }
+    if c.t.sigs[chosen].guard is .Some(g) && guard_target(a, id, args, g) is .Some(target) {
+        c.guards.insert(id, (target, g.ty))
+        if asserts_this(a, c.t.sigs[chosen].node) { c.narrow_ref(a, target, .Guard(g.ty)) }
+    }
+    if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
+        if c.t.sigs[chosen].guard is .Some(g) { c.narrow_ref(a, args[i], .Guard(g.ty)) } else { c.narrow(a, args[i], true) }
+    }
+    Tried { ret: c.ret_of(a, chosen), chosen, fits, wrong: move wrong }
+}
+
+/// Reports the type arguments written in `id` that do not fit their parameters' bounds.
+pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<u32>, actual: Vec<u32>) {
+    let nodes = type_arg_nodes(a, id)
+    for i in 0..formal.len() {
+        let .Param { bound: .Some(b), .. } = c.t.kinds[formal[i]].clone() else { continue }
+        let limit = c.subst(a, b, formal, actual)
+        if c.assignable(a, actual[i], limit) { continue }
+        c.misfit(a, if i < nodes.len() { nodes[i] } else { id }, .None, actual[i], limit, 2344)
+    }
+}
+
+/// Whether every member of a union can be called.
+pub fn Checker.all_callable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if p != ANY && c.calls_of(a, p).len() == 0 { return false }
+    }
+    true
+}
+
+/// Says that `ty` has no property `name`, and which member of a union lacks it.
+pub fn Checker.no_such_prop(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str) -> str {
+    let out = "Property '$name' does not exist on type '${c.shown(a, ty)}'."
+    if !(a.nodes[node].data is .Member { .. }) || !c.t.is_union(ty) || ty == BOOL || c.is_enum_type(ty) { return out }
+    for p in c.t.parts(ty) {
+        if c.prop(a, p, name) is .Some(_) || c.string_index(a, p) is .Some(_) { continue }
+        out.push("\n  Property '$name' does not exist on type '${c.shown(a, p)}'.")
+        break
+    }
+    out
+}
+
+/// Reports a call, or a `new` when `built`, of something of type `ty` that cannot be called.
+pub fn Checker.not_callable(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, ty: u32, built: bool) {
+    let sort = if built { "construct" } else { "call" }
+    let able = if built { "constructable" } else { "callable" }
+    let why = "Type '${c.shown_apparent(a, ty)}' has no $sort signatures."
+    if c.t.is_union(ty) && ty != BOOL {
+        let bad: Option<u32> = .None
+        let some = false
+        for p in c.t.parts(ty) {
+            let sigs = if built { c.news_of(a, p) } else { c.calls_of(a, p) }
+            if sigs.len() > 0 { some = true } else if bad is .None { bad = .Some(p) }
+        }
+        let whole = c.shown(a, ty)
+        why = if !some {
+            "No constituent of type '$whole' is $able."
+        } else if bad is .Some(p) {
+            "Not all constituents of type '$whole' are $able.\n    Type '${c.shown(a, p)}' has no $sort signatures."
+        } else {
+            "Each member of the union type '$whole' has ${if built { "construct " } else { "" }}signatures, but none of those signatures are compatible with each other."
+        }
+    }
+    let code: u32 = if built { 2351 } else { 2349 }
+    c.report_over(callee, if built { .None } else { call_place(a, id) }, code, "This expression is not $able.\n  $why")
+}
+
+/// A type as it is looked at for its members: `Number` for a number.
+priv fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    if c.t.is_stringy(ty) { return "String" }
+    if c.t.is_numeric(ty) { return "Number" }
+    if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }
+    if c.t.kinds[ty] is .Param { bound: .Some(b), .. } { return c.shown_apparent(a, b) }
+    c.shown(a, ty)
+}
+
+/// Reports something that may be `null` or `undefined` where neither will do, or whose type is
+/// `unknown`.
+pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
+    let name = if is_entity(a, id) { a.text(id) } else { "" }
+    if ty == UNKNOWN { return c.report(id, if name != "" { 18046 } else { 2571 }, "${if name != "" { "'$name'" } else { "Object" }} is of type 'unknown'.") }
+    let parts = c.t.parts(ty)
+    let has_undefined = parts.contains(UNDEFINED) || parts.contains(VOID)
+    let has_null = parts.contains(NULL)
+    let step: u32 = if has_null && has_undefined { 2 } else if has_undefined { 1 } else { 0 }
+    let what = if step == 2 { "'null' or 'undefined'" } else if step == 1 { "'undefined'" } else { "'null'" }
+    if a.nodes[a.parent(id)].data is .Call { callee, .. } && callee == id { return c.report(id, 2721 + step, "Cannot invoke an object which is possibly $what.") }
+    if name == "undefined" { return c.report(id, 18050, "The value 'undefined' cannot be used here.") }
+    if a.nodes[id].data is .Null { return c.report(id, 18050, "The value 'null' cannot be used here.") }
+    if name != "" { return c.report(id, 18047 + step, "'$name' is possibly $what.") }
+    c.report(id, 2531 + step, "Object is possibly $what.")
+}
+
+/// Whether an expression is a name, or names behind dots.
+priv fn is_entity(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) => true
+        .Member { object, .. } => is_entity(a, object)
+        _ => false
+    }
+}

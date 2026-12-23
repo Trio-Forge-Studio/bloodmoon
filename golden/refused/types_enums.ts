@@ -105,7 +105,7 @@ print(-num, num + 1, num < 3, num < n, str + 1, str.size());
 print(str - 1);
 let j9: Num<string>;
 const k1: object = Num;
-const k2: { A: string } = Other; // wording: the lines that say why
+const k2: { A: string } = Other;
 const k3 = num || 5, k4 = str && 1;
 function k5<T extends Other>(x: T): T { return x; } const k6: Other.A = k5(Other.A);
 delete Num.A; // differs: the message or its place

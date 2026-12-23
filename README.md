@@ -6,7 +6,7 @@ follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
 
 ```sh
 blood build -o bloodmoon.exe
-./bloodmoon.exe [-p DIR]                 # a project, as `rbxtsc` does
+./bloodmoon.exe [-p DIR] [--json]        # a project, as `rbxtsc` does
 ./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
 ```
 
@@ -181,3 +181,5 @@ only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-erro
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
+A type error says why, in TypeScript's words: which property is missing, where two types part, and
+what each overload of a call has against its arguments.

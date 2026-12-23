@@ -109,7 +109,7 @@ interface Node { value: number; left?: Node }
 { function* f() { const x = f(); yield 1; } }
 { function* f() { const x: number = yield x; } } // differs: the message or its place
 { const it = free(); const r = it.next(); if (r.done) { const s: string = r.value; } else { const n: number = r.value; } }
-{ const it = free(); const r = it.next(); const s: string = r.value; } // wording: the lines that say why
+{ const it = free(); const r = it.next(); const s: string = r.value; }
 { const x: Iterable<number> = free(); } // wording: the lines that say why
 { function* f() { yield 1; } const x: Iterable<number> = f(); }
 { function* f() { yield 1; } const x: Iterable<string> = f(); } // wording: the lines that say why

@@ -8,7 +8,7 @@ type Kind = `plain`;
 { gauge.level = 1; }
 { gauge.top = 1; } // differs: the message or its place
 { gauge.level = "a"; }
-{ list[0] = "a"; } // wording: the message
+{ list[0] = "a"; }
 { const k: Kind = "plain"; }
 { const k: Kind = "other"; }
 { value + 1; }

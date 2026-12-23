@@ -14,6 +14,6 @@ type M<T> = T extends string ? 1 : { [K in keyof T]: Missing };⏎export const x
 // ---
 declare const K: unique symbol;⏎declare class B { [k: symbol]: string }⏎declare function count(s: number): void;⏎class D extends B { run() { count(this[K]); } }
 // ---
-declare const K: symbol;⏎declare const b: { [k: symbol]: string } | { [k: symbol]: string[] };⏎declare function count(s: string): void;⏎count(b[K]); // wording: the lines that say why
+declare const K: symbol;⏎declare const b: { [k: symbol]: string } | { [k: symbol]: string[] };⏎declare function count(s: string): void;⏎count(b[K]);
 // ---
 declare class B { [k: symbol]: string }⏎declare const b: B;⏎export const x = b[0]; // wording: the lines that say why

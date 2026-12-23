@@ -4,19 +4,19 @@ declare function num(): number;
 declare function run(f: () => void): void;
 declare const xs: Array<number>;
 // ---
-{ let s = get(); if (s) { run(() => take(s)); s = undefined; } } // wording: the message
+{ let s = get(); if (s) { run(() => take(s)); s = undefined; } }
 { let s = get(); s = "a"; run(() => take(s)); }
-{ let s = get(); if (s) { run(() => { take(s); s = undefined; }); } } // wording: the message
-{ let s = get(); if (num() > 1) { s = "a"; run(() => take(s)); } } // wording: the message
-{ let s = get(); s = "a"; function f() { take(s); } f(); } // wording: the message
-{ let s = get(); s = "a"; class A { m() { take(s); } } print(A); } // wording: the message
+{ let s = get(); if (s) { run(() => { take(s); s = undefined; }); } }
+{ let s = get(); if (num() > 1) { s = "a"; run(() => take(s)); } }
+{ let s = get(); s = "a"; function f() { take(s); } f(); }
+{ let s = get(); s = "a"; class A { m() { take(s); } } print(A); }
 { let s = get(); s = "a"; const o = { m() { take(s); }, get: () => take(s) }; print(o); }
-{ let s = get(); s = "a"; const A = class { m() { take(s); } f = take(s); }; print(A); } // wording: the message
-{ let s = get(); while (num() > 1) { s = "a"; run(() => take(s)); } } // wording: the message
-{ let s = get(); for (s = "a"; num() > 1; ) { run(() => take(s)); } } // wording: the message
+{ let s = get(); s = "a"; const A = class { m() { take(s); } f = take(s); }; print(A); }
+{ let s = get(); while (num() > 1) { s = "a"; run(() => take(s)); } }
+{ let s = get(); for (s = "a"; num() > 1; ) { run(() => take(s)); } }
 { let s = get(); for (const x of xs) s = "a"; s ??= "b"; run(() => run(() => take(s))); }
-{ let o: { a?: string } = {}; o.a = "a"; run(() => take(o.a)); } // wording: the message
-{ const o: { a?: string } = {}; o.a = "a"; run(() => take(o.a)); } // wording: the message
+{ let o: { a?: string } = {}; o.a = "a"; run(() => take(o.a)); }
+{ const o: { a?: string } = {}; o.a = "a"; run(() => take(o.a)); }
 { let x: number; run(() => print(x)); }
 { let x: number; run(() => print(x)); x = 1; }
 { let x: number; x = 1; run(() => print(x)); }
@@ -33,7 +33,7 @@ declare const xs: Array<number>;
 { let x: number; if (num() > 1) x = 1; x -= 1; }
 { const f = (s?: string) => { s = s ?? "a"; return () => take(s); }; print(f); }
 { const f = (s?: string) => { if (!s) return; return () => { take(s); return () => take(s); }; }; print(f); }
-{ const f = (s?: string) => { if (!s) return; const g = () => take(s); ({ s } = { s: "b" }); return g; }; print(f); } // wording: the message
+{ const f = (s?: string) => { if (!s) return; const g = () => take(s); ({ s } = { s: "b" }); return g; }; print(f); }
 { class A { a: number; constructor() { this.a += 1; } } print(A); } // differs: the message or its place
 { class A { a: number; constructor() { this.a++; } } print(A); } // differs: the message or its place
 { let x: number; const o = { m() { print(x); } }; print(o); }
