@@ -51,31 +51,41 @@ export function dependents(graph, file) {
 const isEntry = file => /\.(server|client)\.tsx?$/.test(file) || /(^|\/)index\.tsx?$/.test(file);
 
 /**
- * The files to edit: `leaf`, a module nothing imports in any of the graphs, with several imports
- * of its own; and `hub`, the module most files import directly in every graph.
+ * The files to edit, among those every variant has: `leaf`, the module the fewest others depend
+ * on, directly or not, with several imports of its own; and `hub`, the module most files import
+ * directly. A pure leaf may not exist in every variant: Flamework finds its services by path, but
+ * the plain variant imports them.
  */
 export function pickEdits(graphs) {
 	const common = graphs[0].files.filter(f => graphs.every(g => g.importers.has(f)));
 	const leaves = common
-		.filter(f => !isEntry(f) && graphs.every(g => g.importers.get(f).size === 0))
-		.map(f => ({ file: f, imports: Math.min(...graphs.map(g => g.imports.get(f).size)) }))
+		.filter(f => !isEntry(f))
+		.map(f => ({
+			file: f,
+			imports: Math.min(...graphs.map(g => g.imports.get(f).size)),
+			dependents: Math.max(...graphs.map(g => dependents(g, f).size)),
+		}))
 		.filter(l => l.imports >= 3)
-		.sort((a, b) => b.imports - a.imports || a.file.localeCompare(b.file));
+		.sort((a, b) => a.dependents - b.dependents || b.imports - a.imports || a.file.localeCompare(b.file));
 	const hubs = common
 		.map(f => ({ file: f, importers: Math.min(...graphs.map(g => g.importers.get(f).size)) }))
 		.sort((a, b) => b.importers - a.importers || a.file.localeCompare(b.file));
 	return {
 		leaf: leaves[0]?.file,
 		leafImports: leaves[0]?.imports,
+		leafDependents: leaves[0]?.dependents,
 		hub: hubs[0]?.file,
 		hubImporters: hubs[0]?.importers,
 		hubDependents: Math.min(...graphs.map(g => dependents(g, hubs[0].file).size)),
 	};
 }
 
-/** Appends to `file` a line that changes its Luau but not its exported types. */
+/**
+ * Appends to `file` a constant of its own, which changes its Luau but none of its types: what a
+ * change inside a function body costs. `n` 0 puts the file back.
+ */
 export function applyEdit(dir, file, n, original) {
 	const at = path.join(dir, "src", file);
-	const text = n === 0 ? original : `${original.replace(/\n*$/, "\n")}\n// benchmark edit\nexport const benchmarkEdit: number = ${n};\n`;
+	const text = n === 0 ? original : `${original.replace(/\n*$/, "\n")}\n// benchmark edit\nconst benchmarkEdit = ${n};\n`;
 	fs.writeFileSync(at, text);
 }

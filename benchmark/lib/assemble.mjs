@@ -181,12 +181,33 @@ export function assemble({ dir, stack, variant, generated }) {
 	delete project.tree.Workspace.$properties;
 	fs.writeFileSync(path.join(dir, "default.project.json"), JSON.stringify(project, null, "\t") + "\n");
 	fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(tsconfig(stack, variant), null, "\t") + "\n");
-	fs.copyFileSync(path.join(STACKS, stack, "package.json"), path.join(dir, "package.json"));
+	// One package name for every stack: Flamework puts it in its identifiers.
+	const pkg = JSON.parse(fs.readFileSync(path.join(STACKS, stack, "package.json"), "utf8"));
+	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ ...pkg, name: "benchmark-game", description: undefined }, null, "\t") + "\n");
+	writeFlameworkBuild(dir, stack, variant);
 	const modules = path.join(dir, "node_modules");
 	if (!fs.existsSync(modules)) execFileSync("cp", ["-al", path.join(STACKS, stack, "node_modules"), modules]);
 	fs.rmSync(path.join(dir, "out"), { recursive: true, force: true });
 	fs.rmSync(path.join(dir, "include"), { recursive: true, force: true });
 	return dir;
+}
+
+/** The salt Flamework derives its remote ids from: fixed, so that every compiler gets the same. */
+const FLAMEWORK_SALT = "b1oodm00n".repeat(15).slice(0, 128);
+
+/**
+ * Flamework keeps a random salt in `flamework.build` and makes one when the file is missing. Every
+ * project starts from the same file instead, so that ids compare across compilers and builds.
+ */
+export function writeFlameworkBuild(dir, stack, variant) {
+	const at = path.join(dir, "flamework.build");
+	const transformer = { "flamework-v1": "rbxts-transformer-flamework", "flamework-v2": "@flamework-experimental/transformer" }[variant];
+	if (!transformer) return fs.rmSync(at, { force: true });
+	const manifest = path.join(STACKS, stack, "node_modules", transformer, "package.json");
+	// flamework-rs has the transformer compiled in, of the same version as the runtime it pairs with.
+	const runtime = path.join(STACKS, stack, "node_modules/@flamework-experimental/core/package.json");
+	const version = JSON.parse(fs.readFileSync(fs.existsSync(manifest) ? manifest : runtime, "utf8")).version;
+	fs.writeFileSync(at, JSON.stringify({ version: 1, flameworkVersion: version, identifiers: {}, salt: FLAMEWORK_SALT }, null, "\t"));
 }
 
 /** The `.ts` and `.tsx` files of a project's source, relative to `src`. */

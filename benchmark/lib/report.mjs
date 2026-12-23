@@ -15,8 +15,10 @@ function verdict(entry, scenario) {
 	if (!entry.reference) return "reference";
 	if (!r.check) return "not compared";
 	const k = r.check;
-	const counts = `${k.identical} identical, ${k.different} different, ${k.missing} missing${k.extra ? `, ${k.extra} extra` : ""}`;
-	return r.right ? counts : `**differs**: ${counts}`;
+	const documented = Object.entries(k.documented ?? {}).map(([kind, n]) => `${n} ${kind}`).join(", ");
+	const different = documented ? `${k.different} different (${documented}${k.unexplained ? `, ${k.unexplained} otherwise` : ""})` : `${k.different} different`;
+	const counts = `${k.identical} identical, ${different}, ${k.missing} missing${k.extra ? `, ${k.extra} extra` : ""}`;
+	return r.right ? counts : `**wrong**: ${counts}`;
 }
 
 export function writeReport(results) {
@@ -47,7 +49,8 @@ export function writeReport(results) {
 				if (id === "watch") continue;
 				for (const scenario of Object.keys(entry.scenarios)) {
 					const r = entry.scenarios[scenario];
-					const counted = r.complete;
+					// A time counts only when the build finished and its output is right.
+					const counted = r.complete && r.right;
 					lines.push(
 						`| ${results.versions[id].label} | ${SCENARIOS[scenario] ?? scenario} | ${counted ? range(r.wall) : "not a time"} | ${counted ? range(r.cpu) : "—"} | ${counted ? range(r.rss, mib) : "—"} | ${verdict(entry, scenario)} |`,
 					);
@@ -67,7 +70,15 @@ export function writeReport(results) {
 					lines.push(`${results.versions[id].label} did not complete. Files with problems: ${last.problemFiles.length}. First problems:`, "", "```", ...last.problems.slice(0, 10), "```", "");
 				}
 				const differing = Object.values(entry.scenarios).find(r => r.check && r.check.different > 0);
-				if (differing) lines.push(`${results.versions[id].label}: files that differ from its reference: ${differing.check.differentFiles.slice(0, 15).map(f => `\`${f}\``).join(", ")}${differing.check.differentFiles.length > 15 ? ", …" : ""}`, "");
+				if (differing) {
+					const k = differing.check;
+					const list = files => `${files.slice(0, 15).map(f => `\`${f}\``).join(", ")}${files.length > 15 ? ", …" : ""}`;
+					const label = results.versions[id].label;
+					const ref = results.versions[entry.reference].label;
+					if (k.unexplained > 0) lines.push(`${label}: files that differ from ${ref} in ways it does not document: ${list(k.unexplainedFiles)}`, "");
+					const documented = k.differentFiles.filter(f => !k.unexplainedFiles.includes(f));
+					if (documented.length > 0) lines.push(`${label}: files that differ from ${ref} only in ways it documents (lib/divergences.mjs): ${list(documented)}`, "");
+				}
 				if (entry.lune) lines.push(`${results.versions[id].label} in Lune: server ${entry.lune.server.ok ? "started" : `failed (${entry.lune.server.error})`}, client ${entry.lune.client.ok ? "started" : `failed (${entry.lune.client.error})`}.`, "");
 			}
 		}

@@ -91,8 +91,9 @@ For each size, variant and compiler, in its own copy of the project:
 
 - **Full build**: `out/` and `include/` deleted, then a build.
 - **No change**: a build right after another.
-- **Leaf edited**: a file nothing imports gets a line that changes its Luau but not its types
-  (`export const benchmarkEdit: number = N`), then a build.
+- **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
+  constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
+  then a build. That is what a change inside a function body costs.
 - **Hub edited**: the same for the file most others import directly.
 
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its

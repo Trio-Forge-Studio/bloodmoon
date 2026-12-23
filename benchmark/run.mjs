@@ -5,7 +5,7 @@
 // benchmark/results as JSON and Markdown.
 //
 //   --sizes small,medium,large   which sizes of the game (default: small)
-//   --compilers a,b              ids from lib/compilers.mjs (default: all); their references are added
+//   --compilers a,b              ids from lib/compilers.mjs (default: all but the optional); their references are added
 //   --variants plain,...         plain, flamework-v1, flamework-v2 (default: every one a compiler builds)
 //   --scenarios full,noop,leaf,hub   (default: all four)
 //   --runs N                     timed runs of each scenario, interleaved across compilers (default: 5)
@@ -17,10 +17,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { BENCH, STACKS, VARIANTS, assemble, sourceFiles } from "./lib/assemble.mjs";
+import { BENCH, STACKS, VARIANTS, assemble, sourceFiles, writeFlameworkBuild } from "./lib/assemble.mjs";
 import { COMPILERS, byId } from "./lib/compilers.mjs";
 import { measure } from "./lib/measure.mjs";
-import { snapshot, compare, luauOnly } from "./lib/compare.mjs";
+import { snapshot, outputs, compare, luauOnly } from "./lib/compare.mjs";
 import { importGraph, pickEdits, applyEdit } from "./lib/graph.mjs";
 import { machine, load, busiest } from "./lib/machine.mjs";
 import { generate, SIZES } from "./generator/generate.mjs";
@@ -42,7 +42,7 @@ const scenarios = list("scenarios", "full,noop,leaf,hub");
 const seed = Number(option("seed", "1"));
 const WORK = path.join(BENCH, "work");
 
-let chosen = option("compilers") ? list("compilers").map(id => byId(id) ?? fail(`No compiler ${id}`)) : [...COMPILERS];
+let chosen = option("compilers") ? list("compilers").map(id => byId(id) ?? fail(`No compiler ${id}`)) : COMPILERS.filter(c => !c.optional);
 for (const c of [...chosen]) if (c.reference && !chosen.includes(byId(c.reference))) chosen.push(byId(c.reference));
 // References first, so that each run of a scenario has the reference's output before the others'.
 chosen.sort((a, b) => Number(Boolean(a.reference)) - Number(Boolean(b.reference)) || COMPILERS.indexOf(a) - COMPILERS.indexOf(b));
@@ -99,8 +99,9 @@ function problems(text) {
 		.slice(0, 20);
 }
 
-function clean(dir) {
-	for (const p of ["out", "include", "flamework.build"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+function clean(dir, stack, variant) {
+	for (const p of ["out", "include"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+	writeFlameworkBuild(dir, stack, variant);
 }
 
 for (const size of sizes) {
@@ -123,7 +124,7 @@ for (const size of sizes) {
 	const edits = pickEdits(graphs);
 	sizeResult.edits = edits;
 	sizeResult.files = Object.fromEntries(variants.map(v => [v, sourceFiles(sample(v)).length]));
-	log(`  files: ${JSON.stringify(sizeResult.files)}; leaf ${edits.leaf}, hub ${edits.hub} (${edits.hubImporters} importers)`);
+	log(`  files: ${JSON.stringify(sizeResult.files)}; leaf ${edits.leaf} (${edits.leafDependents} dependents), hub ${edits.hub} (${edits.hubImporters} importers)`);
 
 	for (const variant of variants) {
 		const compilers = chosen.filter(c => c.variants.includes(variant));
@@ -144,18 +145,19 @@ for (const size of sizes) {
 
 		const buildOnce = async (c, scenario) => {
 			const dir = projects[`${variant}/${c.id}`];
-			if (scenario === "full") clean(dir);
+			if (scenario === "full") clean(dir, c.stack, variant);
 			const { file, args: a } = c.build(dir);
 			const before = load().one;
 			const m = await measure(file, a, { cwd: dir });
-			const out = luauOnly(snapshot(dir));
+			const texts = outputs(dir);
 			const all = snapshot(dir);
+			const out = luauOnly(all);
 			let check;
 			if (c.reference) {
 				const want = refSnapshots.get(`${c.reference}|${key()}`);
-				check = want ? compare(all, want) : undefined;
+				check = want ? compare(all, want.files, { gotTexts: texts, wantTexts: want.texts, divergences: c.divergences }) : undefined;
 			} else {
-				refSnapshots.set(`${c.id}|${key()}`, all);
+				refSnapshots.set(`${c.id}|${key()}`, { files: all, texts });
 			}
 			const text = m.stdout + "\n" + m.stderr;
 			return {
@@ -210,7 +212,7 @@ for (const size of sizes) {
 			for (const [scenario, list] of Object.entries(timed[c.id])) {
 				const ok = list.every(r => r.code === 0);
 				const checks = list.map(r => r.check).filter(Boolean);
-				const right = c.reference ? checks.length === list.length && checks.every(k => k.different === 0 && k.missing === 0) : ok;
+				const right = c.reference ? checks.length === list.length && checks.every(k => k.unexplained === 0 && k.missing === 0) : ok;
 				entry.scenarios[scenario] = {
 					complete: ok,
 					right,
@@ -235,7 +237,7 @@ results.finished = new Date().toISOString();
 const name = option("out", `${results.started.slice(0, 10)}-${sizes.join("-")}`);
 const dir = path.join(BENCH, "results");
 fs.mkdirSync(dir, { recursive: true });
-const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, missing: check.missing, extra: check.extra } })) : v)));
+const slim = JSON.parse(JSON.stringify(results, (k, v) => (k === "runs" && Array.isArray(v) ? v.map(({ check, ...rest }) => ({ ...rest, check: check && { identical: check.identical, different: check.different, documented: check.documented, unexplained: check.unexplained, missing: check.missing, extra: check.extra } })) : v)));
 fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(slim, null, "\t") + "\n");
 fs.writeFileSync(path.join(dir, `${name}.md`), writeReport(results));
 log(`wrote results/${name}.json and results/${name}.md`);

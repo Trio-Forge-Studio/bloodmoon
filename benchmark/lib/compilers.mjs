@@ -9,7 +9,7 @@ import { BENCH, STACKS } from "./assemble.mjs";
 export const TOOLS = path.join(BENCH, "tools");
 const REPO = path.resolve(BENCH, "..");
 
-const run = (file, args, options = {}) => execFileSync(file, args, { encoding: "utf8", ...options }).trim();
+const run = (file, args, options = {}) => (execFileSync(file, args, { encoding: "utf8", ...options }) ?? "").trim();
 
 function stockRobloxTs({ id, stack, variants, label }) {
 	const cli = path.join(STACKS, stack, "node_modules/roblox-ts/out/CLI/cli.js");
@@ -24,7 +24,9 @@ function stockRobloxTs({ id, stack, variants, label }) {
 		},
 		version() {
 			const pkg = p => JSON.parse(fs.readFileSync(path.join(STACKS, stack, "node_modules", p, "package.json"), "utf8")).version;
-			const versions = { "roblox-ts": pkg("roblox-ts"), typescript: pkg("roblox-ts/node_modules/typescript") ?? pkg("typescript"), node: process.version };
+			// roblox-ts may bring its own copy of TypeScript; that is the one it compiles with.
+			const nested = fs.existsSync(path.join(STACKS, stack, "node_modules/roblox-ts/node_modules/typescript"));
+			const versions = { "roblox-ts": pkg("roblox-ts"), typescript: pkg(nested ? "roblox-ts/node_modules/typescript" : "typescript"), node: process.version };
 			for (const name of ["rbxts-transformer-flamework", "@flamework-experimental/transformer"]) {
 				if (fs.existsSync(path.join(STACKS, stack, "node_modules", name))) versions[name] = pkg(name);
 			}
@@ -35,23 +37,10 @@ function stockRobloxTs({ id, stack, variants, label }) {
 	};
 }
 
-/** Several runs of `node_modules/typescript` hold, when roblox-ts brings its own copy. */
-function patchTypescriptVersion(compiler) {
-	const original = compiler.version;
-	compiler.version = () => {
-		const versions = original();
-		const nested = path.join(STACKS, compiler.stack, "node_modules/roblox-ts/node_modules/typescript/package.json");
-		const top = path.join(STACKS, compiler.stack, "node_modules/typescript/package.json");
-		versions.typescript = JSON.parse(fs.readFileSync(fs.existsSync(nested) ? nested : top, "utf8")).version;
-		return versions;
-	};
-	return compiler;
-}
-
 const RBXTS_RS = { version: "0.1.7", repo: "https://github.com/rbxts-rs/rbxts-rs", toolchain: "1.100.0" };
 const FLAMEWORK_RS = { version: "0.1.5", repo: "https://github.com/rbxts-rs/flamework-rs", toolchain: "1.100.0" };
 
-function cargoTool({ id, label, pin, crate, binary, variants, reference }) {
+function cargoTool({ id, label, pin, crate, binary, variants, reference, divergences }) {
 	const root = path.join(TOOLS, `${binary}-${pin.version}`);
 	const exe = path.join(root, "bin", binary);
 	return {
@@ -60,6 +49,8 @@ function cargoTool({ id, label, pin, crate, binary, variants, reference }) {
 		stack: "ts7",
 		variants,
 		reference,
+		// Differences from stock its README documents as deliberate: lib/divergences.mjs.
+		divergences,
 		install() {
 			if (fs.existsSync(exe)) return;
 			const cargo = path.join(process.env.HOME, ".cargo/bin/cargo");
@@ -79,39 +70,47 @@ function cargoTool({ id, label, pin, crate, binary, variants, reference }) {
 }
 
 const BLOODMOON_EXE = path.join(TOOLS, "bloodmoon");
+const BLOODMOON_STAMP = path.join(TOOLS, "bloodmoon.json");
 
 export const COMPILERS = [
-	patchTypescriptVersion(
-		stockRobloxTs({ id: "roblox-ts-dev", label: "roblox-ts 3.0.0-dev-d850993", stack: "ts5-dev", variants: ["plain", "flamework-v1"] }),
-	),
-	patchTypescriptVersion(
-		stockRobloxTs({
-			id: "roblox-ts-3.0.0",
-			label: "roblox-ts 3.0.0",
-			stack: "ts5-300",
-			variants: ["plain", "flamework-v1", "flamework-v2"],
-		}),
-	),
+	stockRobloxTs({ id: "roblox-ts-dev", label: "roblox-ts 3.0.0-dev-d850993", stack: "ts5-dev", variants: ["plain", "flamework-v1"] }),
+	// rbxts-rs and flamework-rs follow roblox-ts master at 68648b0 (their README), 128 commits past
+	// the 3.0.0 release and 43 before Bloodmoon's pin. npm has that commit as 3.0.0-dev-68648b0.
+	stockRobloxTs({
+		id: "roblox-ts-68648b0",
+		label: "roblox-ts 3.0.0-dev-68648b0",
+		stack: "ts5-68648b0",
+		variants: ["plain", "flamework-v1", "flamework-v2"],
+	}),
+	// The 3.0.0 release, on TypeScript 5.5.3: what most projects use today. Only with --compilers.
+	{
+		...stockRobloxTs({ id: "roblox-ts-3.0.0", label: "roblox-ts 3.0.0", stack: "ts5-300", variants: ["plain", "flamework-v1", "flamework-v2"] }),
+		optional: true,
+	},
 	{
 		id: "bloodmoon",
 		label: "Bloodmoon",
 		stack: "ts5-dev",
 		variants: ["plain", "flamework-v1"],
 		reference: "roblox-ts-dev",
+		// Builds this checkout, and writes down what it was built from next to the binary.
 		install() {
-			if (fs.existsSync(BLOODMOON_EXE) && !process.env.BENCH_REBUILD_BLOODMOON) return;
+			if (fs.existsSync(BLOODMOON_STAMP) && !process.env.BENCH_REBUILD_BLOODMOON) return;
 			const blood = process.env.BLOOD ?? "blood";
+			const stamp = {
+				// The last commit of the compiler itself: this branch only adds benchmark/.
+				commit: run("git", ["log", "-1", "--format=%H", "--", ".", ":!benchmark"], { cwd: REPO }),
+				dirty: run("git", ["status", "--porcelain", "--", ".", ":!benchmark"], { cwd: REPO }) !== "",
+				blood: run(blood, ["--version"]),
+				profile: "blood build --release",
+			};
 			run(blood, ["build", "--release", "-o", BLOODMOON_EXE], { cwd: REPO, stdio: "inherit" });
+			stamp.built = new Date().toISOString();
+			fs.writeFileSync(BLOODMOON_STAMP, JSON.stringify(stamp, null, "\t"));
 		},
 		version() {
-			const commit = run("git", ["rev-parse", "HEAD"], { cwd: REPO });
-			const dirty = run("git", ["status", "--porcelain", "--", ".", ":!benchmark"], { cwd: REPO }) !== "";
-			const blood = process.env.BLOOD ?? "blood";
-			let bloodVersion = "unknown";
-			try {
-				bloodVersion = run(blood, ["--version"]);
-			} catch {}
-			return { commit, dirty, blood: bloodVersion, profile: "blood build --release", built: fs.statSync(BLOODMOON_EXE).mtime.toISOString() };
+			if (!fs.existsSync(BLOODMOON_STAMP)) return { commit: "unknown: built outside the runner" };
+			return JSON.parse(fs.readFileSync(BLOODMOON_STAMP, "utf8"));
 		},
 		build: dir => ({ file: BLOODMOON_EXE, args: ["-p", dir] }),
 		watch: undefined,
@@ -123,7 +122,8 @@ export const COMPILERS = [
 		crate: "rbxts_cli",
 		binary: "rbxtsc",
 		variants: ["plain"],
-		reference: "roblox-ts-3.0.0",
+		reference: "roblox-ts-68648b0",
+		divergences: ["jsx-order"],
 	}),
 	cargoTool({
 		id: "flamework-rs",
@@ -132,7 +132,8 @@ export const COMPILERS = [
 		crate: "rbxtsc_fw",
 		binary: "rbxtsc-fw",
 		variants: ["flamework-v2"],
-		reference: "roblox-ts-3.0.0",
+		reference: "roblox-ts-68648b0",
+		divergences: ["jsx-order", "ts7-order"],
 	}),
 ];
 
