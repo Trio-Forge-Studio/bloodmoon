@@ -1,0 +1,123 @@
+# Flamework in tsluau
+
+What `rbxts-transformer-flamework` 1.3.2 does to a program, read from its source and checked
+against `golden/flamework`, and how tsluau does the same. The transformer is MIT, © 2021
+Flamework; Hashids, which it uses for short identifiers, is MIT too. `flamework/LICENSE`
+keeps both notices.
+
+## Where it goes
+
+roblox-ts runs a transformer on checked files, prints each back to TypeScript, checks that
+text again and compiles it. tsluau keeps that shape, since the second check is what gives
+the new code its types:
+
+1. Parse and check the program. Type errors stop here, as the transformer stops on them.
+2. `flamework/` reads the tree and the types, and answers with edits to the source text.
+3. Parse, check and lower the edited text. Files without edits do not change.
+
+`NAME.transformed.ts` in `golden/flamework` is step 2's answer from the real transformer, so
+that step can be compared alone, token by token, before the compiler can take the result.
+
+It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins`.
+
+## What it does
+
+**Macros.** A function or method whose JSDoc says `@metadata macro` gets its missing
+arguments filled in, each cast with `as never`. A parameter asks for a value through marker
+properties of its type, once the call's type arguments are known:
+
+| Property of the parameter's type | Value |
+|---|---|
+| `_flamework_macro_generic: [T, "id" \| "guard" \| "text"]` | `T`'s identifier, its `t` guard, or its name as TypeScript prints it |
+| `_flamework_macro_caller: "line" \| "character" \| "width" \| "text" \| "uuid"` | Where the call is, its source, or a random UUID |
+| `_flamework_macro_many: T` | An object, array or literal shaped like `T`, macros inside it filled in |
+| `_flamework_macro_hash: [text, context, obfuscate]` | A UUID kept for that text; the text itself if `obfuscate` and obfuscation is off |
+| `_flamework_macro_tuple_labels: T` | The names of `T`'s elements |
+| `_flamework_intrinsic: [name, ...inputs]` | See below |
+
+In a union, the first member that asks wins. `undefined` counts as missing. The other
+arguments of a macro call are left alone: a macro inside one is *not* filled in.
+
+The intrinsics are `path` and `pathglob` (Rojo paths, and globs kept for run time),
+`symbol-id`, `declaration-uid`, `tuple-guards`, `obfuscate-obj` and `shuffle-array`. A
+macro's own JSDoc can also ask for `intrinsic-inline` (the call becomes the argument),
+`intrinsic-flamework-rewrite` (another function is called), `intrinsic-arg-shift` (the first
+argument goes), `intrinsic-const` (the argument must be a literal) and
+`intrinsic-middleware` (its keys are obfuscated). `{@link NAME KEY}` says which parameter or
+function.
+
+**Guards.** `t` is imported from `@rbxts/t`, or used as the file already imports it, under
+another name if `t` is taken.
+
+| Type | Guard |
+|---|---|
+| `string`, `number`, `boolean`, `any`, functions | `t.string`, …, `t.callback` |
+| `undefined`, `void`; `unknown` | `t.none`; `t.union(t.any, t.none)` |
+| Literals, enums of the program | `t.literal(…)` |
+| Unions | `boolean` first, then types, whole Roblox enums, and one `t.literal`; `t.optional` around it |
+| `T[]`, tuples, `Map`, `Set`, `Promise` | `t.array`, `t.strictArray`, `t.map`, `t.set`, `Promise.is` |
+| Roblox data types; instances | `t.Vector3`; `t.instanceIsA("Part")`, with `t.children` for what an intersection adds |
+| Object types | `t.interface({…})`, without `unknown` and `never` properties; index signatures `t.map` |
+| Intersections | `t.intersection`, or the primitive in one like `string & { _brand: never }` |
+| Type parameters | Their constraint's |
+
+`union`, `literal` and `intersection` of more than two become `unionList([…])` and so on.
+Classes, `object`, `null`, `never`, template literals and several index signatures are
+refused. `optimizations.guardGenerationDedupLimit` moves repeated guards to variables.
+
+A union's members come in the order TypeScript created their types, not the order written.
+
+**Identifiers.** The internal one is `PACKAGE:PATH@NAME`, with the path of the output file
+and `NAME` qualified by what encloses it. What the program uses depends on
+`idGenerationMode`:
+
+| Mode | Identifier |
+|---|---|
+| `full` (default) | `PATH@NAME` without the path's first folder |
+| `short`, `tiny` | `FILE@NAME{HASH}`, `NAME{HASH}` |
+| `obfuscated` | `HASH` |
+
+`hashPrefix`, by default the name of a package that starts with `@`, goes before with a `:`.
+`HASH` is Hashids of how many identifiers came before, plus one, so it depends on the order
+in which the whole program asks: every class first, then the rest file by file. Primitives
+and literals are `$p:string`, `$pn:12` and `$ps:text`. A package's identifiers come from its
+own `flamework.build`.
+
+**Classes.** One that has a Flamework decorator (its type has `_flamework_Decorator`), or
+`@metadata reflect`, on itself or through an interface it implements, gets a static block of
+`Reflect.defineMetadata` calls: `identifier`, `flamework:implements`, `flamework:parameters`
+for dependency injection, and for members and constructors the types, names and guards that
+the decorators' own `@metadata` requests. Its Flamework decorators are removed, and become
+`Reflect.decorate` calls after it, last first. `@metadata {@link T constraint}` is an
+assignability check.
+
+**Components.** `@Component` gets `attributes` guards for what the class adds to its parent's
+attributes, and an `instanceGuard` when it narrows the instance. Writes to `this.attributes`
+become calls of `this[SYMBOL_ATTRIBUTE_SETTER]`.
+
+**Networking.** `createServer` and `createClient` are macros over `Modding.Many`: names,
+argument guards and return guards of every event, by mapped and conditional types. Reading
+an event from a type with `_flamework_key_obfuscation` becomes `events["name"]`, with the
+name obfuscated.
+
+**Files.** `flamework.json` (`logLevel`, `profiling`, `disableDependencyWarnings`) is
+validated and written for run time to `include/flamework/config.json`, next to `globs.json`.
+`flamework.build` keeps the salt, the identifiers, the hashes and, for packages, the classes,
+between builds and for dependents. It is refused when another version wrote it.
+
+## What it asks of tsluau
+
+| Part | Needs |
+|---|---|
+| Guards | Properties in declaration order, resolved; which symbol a type came from; type creation order |
+| Macros | The resolved signature of a call with its type arguments applied; JSDoc of declarations |
+| `Modding` types | Intersections with their properties, tuples as objects, conditional and mapped types |
+| Identifiers | A declaration's file, package and enclosing names |
+| Classes | Decorators and their types, constructors, `implements`, static blocks |
+| Networking | `infer`, `keyof` over mapped types, distribution over unions |
+| Paths, imports | Module resolution and Rojo |
+
+## Known limits of the comparison
+
+UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
+salt and avoid the rest.

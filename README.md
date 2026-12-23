@@ -22,6 +22,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `luau/` | The Luau tree, temporary names and the printer |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
+| `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 
 ## How far it is
 
