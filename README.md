@@ -59,6 +59,9 @@ except a value of type `any` with `[...]`, on which roblox-ts crashes.
 loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, which needs
 rest elements in tuple types.
 
+Namespaces hold types and `const enum`s, or are declared; both may nest and merge, also with a
+function, and `import A = N.B` is typed.
+
 ## What does not yet
 
 - `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
@@ -67,7 +70,7 @@ rest elements in tuple types.
   `check/lib.blood` stands in for a small part of them.
 - In classes: decorators, a class inside a generic function, and the errors TypeScript has for
   visibility, `abstract`, `override`, `implements` and fields left without a value.
-- Namespaces, `async` and generators.
+- Namespaces with values, `import A = N.B`, `declare module`, `async` and generators.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `instanceof`, `as const`, and conditional, mapped and

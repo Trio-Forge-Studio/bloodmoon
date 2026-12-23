@@ -626,11 +626,16 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let decl = c.b.syms[sym].decls[0]
     let is_const = c.b.syms[sym].kind is .Const
     match a.nodes[decl].data {
-        .Enum { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .ImportAlias { .. } => {
+            let to = c.b.value_of(sym)
+            c.sym_ty.insert(sym, if to == NO_SYM { ANY } else { c.symbol_type(a, to) })
+        }
         .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
             let ty = c.t.callable(c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
+            c.merge_space(a, sym)
         }
         .Decl { name, ty, init } => {
             // Read before its statement was reached: its initializer sees no narrowing.
@@ -1193,7 +1198,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             for d in decls {
                 let .Decl { name, ty, init } = a.nodes[d].data else { continue }
                 let given = c.declare(a, name, ty, init, kind is .Const)
-                if init is .None && !mods.declared && a.nodes[name].data is .Ident(_) {
+                if init is .None && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
                     let declared = c.symbol_type(a, c.b.of[name])
                     if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 }
@@ -1296,9 +1301,20 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
         .Class { .. } => { let _ = c.class(a, id) }
-        .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Namespace { .. } => c.check_namespace(a, id)
+        .ImportAlias { .. } => c.check_alias(a, id)
+        .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
+}
+
+/// Checks statements that see nothing of the flow around them, and leave it alone.
+pub fn Checker.apart(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
+    let outer = std.mem.replace(mut c.flow, Flow { dead: false, facts: Map.new(), unset: Set.new() })
+    let loops = std.mem.take(mut c.loops)
+    c.statements(a, ids)
+    c.loops = move loops
+    c.flow = move outer
 }
 
 /// The first clause of a `for`: a declaration or an expression.
@@ -1989,7 +2005,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// Reports a write to a property that is read-only.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || c.is_locked(a, target, decl) {
+        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl) {
             c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
         }
     }
