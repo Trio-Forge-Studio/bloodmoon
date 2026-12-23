@@ -5,7 +5,13 @@ local function note(tag)
 	table.insert(seen, made)
 	return function(target, key, at)
 		local name = tostring(key)
-		local place = tostring(at)
+		local place = "-"
+		if at == 0 then
+			place = "first"
+		end
+		if at == 1 then
+			place = "second"
+		end
 		local line = `run {tag} {name} {place}`
 		table.insert(seen, line)
 	end

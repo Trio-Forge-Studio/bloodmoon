@@ -324,10 +324,10 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     l.report(id, NO_ANY)
 }
 
-/// Reports a method read as a value, which would lose its `self`.
-pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
+/// Whether a method may be named at `id` without being called: it is only tested there.
+pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let up = a.parent(a.skip_up(id))
-    let tested = match a.nodes[up].data {
+    match a.nodes[up].data {
         .Binary { .. } | .Assign { .. } | .Step { prefix: true, .. } => true
         .Unary { op, .. } => op is .Not | .Minus | .Plus | .BitNot
         .Call { callee, .. } => {
@@ -336,16 +336,11 @@ pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
         }
         _ => false
     }
-    if l.macro_of(a, id) is .Some(_) || (!tested && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
 }
 
-/// Reports a method given where a plain function is wanted, or the other way around.
-pub fn Lower.same_calls(mut l: Lower, a: syntax.Ast, prop: u32, have: u32, want: u32) {
-    if !l.has_calls(a, have) || !l.has_calls(a, want) { return }
-    let has_self = l.takes_self(a, prop, have)
-    let wants_self = l.takes_self(a, prop, want)
-    if wants_self == has_self { return }
-    l.report(prop, if wants_self { "Attempted to assign non-method where method was expected." } else { "Attempted to assign method where non-method was expected." })
+/// Reports a method read as a value, which would lose its `self`.
+pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
+    if l.macro_of(a, id) is .Some(_) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
 }
 
 pub fn Lower.has_calls(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
@@ -486,6 +481,7 @@ pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids:
 }
 
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    l.check_value(a, id)
     match a.nodes[id].data {
         .Ident(_) => l.variable(a, id)
         .This => l.this_value(a, id)

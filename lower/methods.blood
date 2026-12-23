@@ -1,13 +1,18 @@
 namespace lower
 
-/// Whether a call of `ty` passes `self`. A type with both kinds of signature is reported at
-/// `node`, once however often it is used.
+// Whether functions take `self`: roblox-ts's `isMethod` and `validateMethodAssignment`.
+
+/// Whether a call of `ty` passes `self`. A type with both kinds of signature, or one whose
+/// `this` could turn out to be `void`, is reported at `node`, once however often it is used.
 pub fn Lower.takes_self(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) -> bool {
     for part in l.c.t.parts(ty) {
         let method = false
         let plain = false
         let sigs = l.c.calls_of(a, part)
         for sig in sigs {
+            if l.c.t.sigs[sig].this_ty is .Some(this) && l.may_be_void(a, this) && l.mixed_seen.insert(UNSTABLE + part) {
+                l.report(node, "The generic this type can become void, changing whether a receiver is passed.")
+            }
             if l.c.t.sigs[sig].is_method { method = true } else { plain = true }
         }
         if method && plain && l.mixed_seen.insert(l.c.t.sigs[sigs[0]].node) {
@@ -16,4 +21,113 @@ pub fn Lower.takes_self(mut l: Lower, a: syntax.Ast, node: u32, ty: u32) -> bool
         if method { return true }
     }
     false
+}
+
+/// Added to a type in `Lower.mixed_seen`, which holds nodes otherwise.
+const UNSTABLE: u32 = 2147483648
+
+/// Whether type arguments decide if `ty` is `void`.
+priv fn Lower.may_be_void(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if !l.has_param(ty) { return false }
+    if l.c.t.is_union(ty) {
+        // Another member keeps the union from ever being `void`.
+        for part in l.c.t.parts(ty) {
+            if part != check.VOID && part != check.NEVER && !l.has_param(part) { return false }
+        }
+    }
+    let limit = l.widest(ty)
+    l.c.assignable(a, check.VOID, limit)
+}
+
+priv fn Lower.has_param(l: Lower, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Param { .. } => true
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if l.has_param(i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// `ty` with its type parameters replaced by what they extend.
+priv fn Lower.widest(mut l: Lower, ty: u32) -> u32 {
+    let kind = l.c.t.kinds[ty].clone()
+    match kind {
+        .Param { bound, .. } => if bound is .Some(b) { l.widest(b) } else { check.UNKNOWN }
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(l.widest(i)) }
+            l.c.t.union(out)
+        }
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                let part = l.widest(i)
+                if part != check.UNKNOWN { out.push(part) }
+            }
+            if out.len() == 0 { check.UNKNOWN } else { l.c.t.intersection(out) }
+        }
+        _ => ty
+    }
+}
+
+// ---- Giving a function where another is wanted ----
+
+/// Reports a method given where a plain function is wanted, or the other way around.
+pub fn Lower.same_calls(mut l: Lower, a: syntax.Ast, node: u32, have: u32, want: u32) {
+    if !l.has_calls(a, have) || !l.has_calls(a, want) { return }
+    let has_self = l.takes_self(a, node, have)
+    let wants_self = l.takes_self(a, node, want)
+    if wants_self == has_self || (wants_self && l.takes_nothing(a, node)) { return }
+    l.report(node, if wants_self { "Attempted to assign non-method where method was expected." } else { "Attempted to assign method where non-method was expected." })
+}
+
+/// Whether `node` is, or names, a function without parameters: it does not mind a `self`.
+priv fn Lower.takes_nothing(mut l: Lower, a: syntax.Ast, node: u32) -> bool {
+    let at = if a.nodes[node].data is .Prop { value, .. } { a.skip_down(value) } else { node }
+    let name: Option<u32> = match a.nodes[at].data {
+        .Ident(_) => .Some(at)
+        .Short(inner) => .Some(inner)
+        _ => .None
+    }
+    if name is .Some(id) {
+        let sym = l.c.b.of[id]
+        if sym == check.NO_SYM { return false }
+        let found: Option<u32> = .None
+        for d in l.c.b.syms[sym].decls {
+            match a.nodes[d].data {
+                .Decl { init, .. } => {
+                    let .Some(value) = init else { return false }
+                    if !(a.nodes[a.parent(d)].data is .Var { kind: .Const, .. }) { return false }
+                    found = .Some(a.skip_down(value))
+                }
+                // Overloads can hide what the implementation takes.
+                .Func { kind: .Decl, body: .Some(_), .. } => found = .Some(d)
+                _ => {}
+            }
+        }
+        let .Some(func) = found else { return false }
+        at = func
+    }
+    let .Func { kind: .Arrow | .Expr | .Decl, params, .. } = a.nodes[at].data else { return false }
+    for p in params {
+        if !(a.nodes[p].data is .Param { name: held, .. }) || !(a.nodes[held].data is .This) { return false }
+    }
+    !l.takes_self(a, at, l.c.node_ty[at])
+}
+
+/// Checks a function against what the code around it wants of it.
+pub fn Lower.check_value(mut l: Lower, a: syntax.Ast, id: u32) {
+    let .Some(want) = l.c.node_want.lookup(id) else { return }
+    // An object literal checks its entries itself.
+    if a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } | .Short(_) { return }
+    let have = l.type_of(a, id)
+    if have == want { return }
+    let at = a.skip_down(id)
+    // A method taken off its object is reported as that.
+    if a.nodes[at].data is .Member { .. } | .Index { .. } && !l.may_name_method(a, at) && l.takes_self(a, at, have) { return }
+    l.same_calls(a, at, have, want)
 }
