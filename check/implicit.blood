@@ -73,6 +73,32 @@ pub fn Bound.untyped_field(mut b: Bound, a: syntax.Ast, id: u32) {
     if a.nodes[id].data is .MField { key, ty: .None, .. } { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
 }
 
+/// Reports a property named `1n`. A method with such a name is for roblox-ts to refuse, and
+/// so is a pattern.
+pub fn Bound.no_bigint_key(mut b: Bound, a: syntax.Ast, key: u32) {
+    if !a.is_bigint(key) { return }
+    let held = match a.nodes[a.parent(key)].data {
+        .Prop { .. } => !takes_values(a, a.parent(a.parent(key)))
+        .CField { .. } | .MField { .. } => true
+        _ => false
+    }
+    if held {
+        b.report(key, 1539, "A 'bigint' literal cannot be used as a property name.")
+    }
+}
+
+/// Whether the literal `id` is the whole pattern that an assignment or a loop fills. One
+/// inside another TypeScript reads as a value first, and complains.
+priv fn takes_values(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .Assign { left, .. } => left == at
+        .ForOf { init, .. } => init == at
+        _ => false
+    }
+}
+
 /// Reports the variable `id` when only its declaration could say what it holds.
 pub fn Bound.untyped_variable(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Decl { name, ty: .None, init: .None } = a.nodes[id].data else { return }
