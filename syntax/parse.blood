@@ -18,14 +18,6 @@ pub struct Parser {
     pub broken: Option<Syntax> = .None
 }
 
-/// Words TypeScript never accepts as a name.
-pub const RESERVED: [str; 36] = [
-    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
-    "do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if",
-    "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw",
-    "true", "try", "typeof", "var", "void", "while", "with"
-]
-
 /// Parses `text` into `ast`, adding a `SourceFile`.
 pub fn parse_file(move ast: Ast, path: str, text: str) -> Ast fails { Syntax } { parse_as(move ast, path, text, .Module)? }
 
@@ -35,6 +27,8 @@ pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fail
     let p = Parser { src: text.clone(), toks: move toks, pos: 0, ast: move ast, closes: [], no_cond: false, tsx }
     if tsx { p.rescan(0) } else { close_brackets(p.toks, 0, mut p.closes) }
     let first = p.ast.nodes.len().to_u32()
+    // Programs have fewer nodes than tokens. Growing step by step would copy every node again.
+    p.ast.nodes.reserve(p.toks.len() * 3 / 4)
     let stmts: Vec<u32> = []
     while !p.at(.Eof) {
         let next = try { p.statement()? } catch { Syntax { at, text: why } => fail p.blame(at, why) }
@@ -44,7 +38,7 @@ pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fail
     let root = p.finish_at(0, 0, .File(move stmts))
     p.ast.nodes[root].end = text.len().to_u32()
     p.ast.link(first, root)
-    p.ast.files.push(SourceFile { path: path.clone(), text: text.clone(), root, first, origin })
+    p.ast.files.push(SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, origin })
     p.ast
 }
 
@@ -58,12 +52,25 @@ pub fn Parser.peek(p: Parser, n: u64) -> Tok {
 
 pub fn Parser.text_at(p: Parser, i: u64) -> str { p.src[p.toks[i].start..p.toks[i].end].clone() }
 
+/// Token `i` without its first character and its last `end` ones: a string without its quotes.
+pub fn Parser.inside(p: Parser, i: u64, end: u64) -> str {
+    p.src[p.toks[i].start.to_u64() + 1..p.toks[i].end.to_u64() - end].clone()
+}
+
+/// Whether token `i` is the word `w`. The length alone tells most words apart.
+@inline
+priv fn Parser.word_is(p: Parser, i: u64, w: str) -> bool {
+    let t = p.toks[i]
+    t.tok == Tok.Word && (t.end - t.start).to_u64() == w.len() && p.src[t.start..t.end] == w
+}
+
+@inline
 pub fn Parser.at_word(p: Parser, w: str) -> bool {
-    p.at(.Word) && p.src[p.toks[p.pos].start..p.toks[p.pos].end] == w
+    p.word_is(p.pos, w)
 }
 
 pub fn Parser.peek_word(p: Parser, n: u64, w: str) -> bool {
-    p.peek(n) == Tok.Word && p.text_at(p.pos + n) == w
+    p.pos + n < p.toks.len() && p.word_is(p.pos + n, w)
 }
 
 pub fn Parser.newline(p: Parser) -> bool { p.toks[p.pos].newline }
@@ -91,6 +98,21 @@ pub fn one_of(words: [str], w: str) -> bool {
         if x == w { return true }
     }
     false
+}
+
+/// Whether TypeScript never accepts `w` as a name.
+pub fn is_reserved(w: str) -> bool {
+    match w.len() {
+        2 => one_of(["do", "if", "in"], w)
+        3 => one_of(["for", "new", "try", "var"], w)
+        4 => one_of(["case", "else", "enum", "null", "this", "true", "void", "with"], w)
+        5 => one_of(["break", "catch", "class", "const", "false", "super", "throw", "while"], w)
+        6 => one_of(["delete", "export", "import", "return", "switch", "typeof"], w)
+        7 => one_of(["default", "extends", "finally"], w)
+        8 => one_of(["continue", "debugger", "function"], w)
+        10 => w == "instanceof"
+        _ => false
+    }
 }
 
 pub fn Parser.refuse(p: Parser, text: str) -> Syntax {
@@ -141,7 +163,7 @@ pub fn Parser.end_statement(mut p: Parser) fails { Syntax } {
 pub fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
     if !p.at(.Word) { fail p.wanted("a name") }
     let name = p.text_at(p.pos)
-    if one_of(RESERVED, name) { fail p.wanted("a name") }
+    if is_reserved(name) { fail p.wanted("a name") }
     let from = p.pos
     p.pos += 1
     p.finish(from, .Ident(move name))
@@ -232,18 +254,15 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
     }
     let word = p.text_at(p.pos)
     if word == "export" || (word == "declare" && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline) {
+        if word == "export" && p.export_form()? is .Some(form) { return form }
         let mods = Mods {}
         while p.at_word("export") || p.at_word("declare") {
             if p.at_word("export") { mods.exported = true } else { mods.declared = true }
             p.pos += 1
         }
-        if p.at_word("default") { fail unsupported(p, "`export default`") }
-        if p.at(.LBrace) && p.peek(1) == Tok.RBrace {
-            p.pos += 2
-            if p.at(.Semi) { p.pos += 1 }
-            return p.finish(from, .Empty)
-        }
-        if !p.at(.Word) || (p.at_word("import") && !p.at_import_alias()) { fail unsupported(p, "this form of `export`") }
+        if mods.exported && p.eat_word("default") { return p.export_default(from)? }
+        if mods.exported && p.export_statement(from)? is .Some(done) { return done }
+        if !p.at(.Word) { fail p.wanted("a declaration") }
         return p.declaration(from, mods)?
     }
     if word == "if" {
@@ -293,7 +312,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         p.end_statement()?
         return p.finish(from, .Throw(expr))
     }
-    if word == "try" { fail unsupported(p, "`try`") }
+    if word == "try" { return p.try_statement()? }
     if word == "debugger" { fail p.refuse("roblox-ts does not support `debugger`") }
     if p.starts_declaration() { return p.declaration(from, Mods {})? }
     p.expression_statement()?
@@ -308,7 +327,7 @@ pub fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
-    if one_of(["const", "let", "var", "function", "class", "enum", "import"], word) { return true }
+    if one_of(["const", "let", "var", "function", "class", "enum"], word) || p.at_import() || p.at_global() { return true }
     if word == "module" && p.peek(1) == Tok.Str && !p.toks[p.pos + 1].newline { return true }
     one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
 }
@@ -352,9 +371,11 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
         p.end_statement()?
         return p.finish(from, .Alias { name, type_params: move type_params, ty, mods })
     }
+    if p.at_global() { return p.global_declaration(from)? }
     if word == "enum" { return p.enum_declaration(from, mods)? }
     if word == "namespace" || word == "module" { return p.namespace_declaration(from, mods)? }
     if p.at_import_alias() { return p.import_alias(from, mods)? }
+    if p.at_import() { return p.import_statement(from, mods)? }
     fail unsupported(p, "`$word` declarations")
 }
 
@@ -814,26 +835,23 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
 
 pub fn Parser.literal(mut p: Parser) -> u32 {
     let from = p.pos
-    let text = p.text_at(p.pos)
-    let is_num = p.at(.Num)
     p.pos += 1
-    if is_num { p.finish(from, .Num(move text)) } else { p.finish(from, .Str(text[1..text.len() - 1].clone())) }
+    if p.toks[from].tok is .Num { p.finish(from, .Num(p.text_at(from))) } else { p.finish(from, .Str(p.inside(from, 1))) }
 }
 
 pub fn Parser.template(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
-    let head = p.text_at(p.pos)
     p.pos += 1
-    let texts: Vec<str> = [head[1..head.len() - 2].clone()]
+    let texts: Vec<str> = [p.inside(from, 2)]
     let exprs: Vec<u32> = []
     loop {
         exprs.push(p.expression()?)
-        let text = p.text_at(p.pos)
+        let at = p.pos
         if p.eat(.TplMid) {
-            texts.push(text[1..text.len() - 2].clone())
+            texts.push(p.inside(at, 2))
         } else {
             p.expect(.TplTail, "`}`")?
-            texts.push(text[1..text.len() - 1].clone())
+            texts.push(p.inside(at, 1))
             break
         }
     }
@@ -861,6 +879,10 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
             } else if p.eat(.Colon) {
                 let value = p.assign()?
                 props.push(p.finish(at, .Prop { key, value }))
+            } else if p.at(.Eq) && p.ast.nodes[key].data is .Ident(_) {
+                p.pos += 1
+                let init = p.assign()?
+                props.push(p.finish(at, .ShortInit { name: key, init }))
             } else if p.ast.nodes[key].data is .Ident(_) {
                 props.push(p.finish(at, .Short(key)))
             } else {
@@ -878,9 +900,8 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     match p.tok() {
         .Num | .Str => { return p.literal() }
         .TplWhole => {
-            let text = p.text_at(p.pos)
             p.pos += 1
-            return p.finish(from, .TplText(text[1..text.len() - 1].clone()))
+            return p.finish(from, .TplText(p.inside(from, 1)))
         }
         .TplHead => { return p.template()? }
         .LParen => {
@@ -913,6 +934,10 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         _ => fail p.wanted("an expression")
     }
     let word = p.text_at(p.pos)
+    if !is_reserved(word) && word != "await" {
+        p.pos += 1
+        return p.finish(from, .Ident(move word))
+    }
     if word == "true" || word == "false" || word == "null" || word == "this" {
         p.pos += 1
         return if word == "true" {
@@ -940,7 +965,8 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     }
     if word == "class" { return p.class_like(from, [], Mods {}, true)? }
     if word == "super" { return p.super_word()? }
-    if one_of(["import", "await"], word) { fail unsupported(p, "`$word` expressions") }
+    if word == "import" { return p.import_call()? }
+    if word == "await" { fail unsupported(p, "`await` expressions") }
     p.ident()?
 }
 

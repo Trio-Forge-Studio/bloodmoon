@@ -68,6 +68,8 @@ pub enum Change { Keep, Add, Remove }
 pub struct Mods {
     pub exported: bool = false
     pub declared: bool = false
+    /// `export default`.
+    pub is_default: bool = false
     pub is_abstract: bool = false
 }
 
@@ -106,6 +108,8 @@ pub enum Data {
     Object { props: Vec<u32> }
     Prop { key: u32, value: u32 }
     Short { name: u32 }
+    /// `{ a = 1 }`, only in a destructuring assignment.
+    ShortInit { name: u32, init: u32 }
     MethodDef { key: u32, func: u32 }
     Spread { expr: u32 }
     Computed { expr: u32 }
@@ -161,6 +165,10 @@ pub enum Data {
     Switch { expr: u32, cases: Vec<u32> }
     /// No `test` for `default`.
     Case { cond: Option<u32>, stmts: Vec<u32> }
+    /// `handler` is a `Catch`, `last` the block of `finally`.
+    Try { body: u32, handler: Option<u32>, last: Option<u32> }
+    /// `decl` is a `Decl` without an initializer.
+    Catch { decl: Option<u32>, body: u32 }
     Interface { name: u32, type_params: Vec<u32>, bases: Vec<u32>, members: Vec<u32>, mods: Mods }
     /// A class declaration, or with `is_expr` an expression. `base` is an `Extends`.
     Class { name: Option<u32>, type_params: Vec<u32>, base: Option<u32>, implements: Vec<u32>, members: Vec<u32>, decorators: Vec<u32>, is_expr: bool, mods: Mods }
@@ -168,15 +176,36 @@ pub enum Data {
     Enum { name: u32, members: Vec<u32>, is_const: bool, mods: Mods }
     EnumMember { key: u32, init: Option<u32> }
     /// `body` is a `Block`, or another `Namespace` for `namespace A.B`. `name` is a `Str`
-    /// for `declare module "x"`.
+    /// for `declare module "x"`, whose `body` is a `Block` of no width when it has none.
     Namespace { name: u32, body: u32, mods: Mods }
     /// `import A = N.B`, where `target` is an `Ident` or a `Member`.
     ImportAlias { name: u32, target: u32, mods: Mods }
+    /// `declare global { ... }`; `body` is a `Block`.
+    Global { body: u32 }
+    /// `export = expr`.
+    ExportEquals { expr: u32 }
+    /// `export as namespace name`.
+    ExportAs { name: u32 }
+    /// `import name, * as space from "spec"`, or `items`, which are `Specifier`s. `bare` is
+    /// `import "spec"`, without anything to name.
+    Import { spec: u32, name: Option<u32>, space: Option<u32>, items: Vec<u32>, type_only: bool, bare: bool }
+    /// `import name = require("spec")`.
+    ImportRequire { name: u32, spec: u32, type_only: bool, mods: Mods }
+    /// `from as name` in an import or export list.
+    Specifier { name: u32, from: Option<u32>, type_only: bool }
+    ExportList { items: Vec<u32>, spec: Option<u32>, type_only: bool }
+    /// `export * from "spec"`, or `export * as name`.
+    ExportAll { spec: u32, name: Option<u32>, type_only: bool }
+    /// `export default expr`.
+    ExportDefault { expr: u32 }
+    /// `import("spec")`.
+    ImportCall { args: Vec<u32> }
     Empty
     File { stmts: Vec<u32> }
 
     // Types
-    TypeParam { name: u32, bound: Option<u32>, fallback: Option<u32> }
+    /// `is_const` for `<const T>`.
+    TypeParam { name: u32, bound: Option<u32>, fallback: Option<u32>, is_const: bool }
     TName { name: str, args: Vec<u32> }
     /// `N.T<...>`, where `space` is an `Ident` or a `Member`.
     TQualified { space: u32, name: str, args: Vec<u32> }
@@ -339,6 +368,12 @@ priv fn add(mut out: Vec<u32>, id: Option<u32>) {
 /// A node's children, in source order.
 pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
+    a.add_children(id, mut out)
+    out
+}
+
+/// Adds a node's children to `out`, which a walk over many nodes can use again.
+pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
     match a.nodes[id].data {
         .Ident(_) | .This | .Super | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis | .JsxName(_) | .JsxText { .. } => {}
         .Tpl { exprs, .. } => out.append_copy(exprs)
@@ -347,6 +382,8 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         .Prop { key, value } => { out.push(key)
             out.push(value) }
         .Short(name) => out.push(name)
+        .ShortInit { name, init } => { out.push(name)
+            out.push(init) }
         .MethodDef { key, func } => { out.push(key)
             out.push(func) }
         .Spread(expr) => out.push(expr)
@@ -444,6 +481,15 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
             add(mut out, cond)
             out.append_copy(stmts)
         }
+        .Try { body, handler, last } => {
+            out.push(body)
+            add(mut out, handler)
+            add(mut out, last)
+        }
+        .Catch { decl, body } => {
+            add(mut out, decl)
+            out.push(body)
+        }
         .Interface { name, type_params, bases, members, .. } => {
             out.push(name)
             out.append_copy(type_params)
@@ -494,10 +540,35 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         }
         .Namespace { name, body, .. } => { out.push(name)
             out.push(body) }
+        .Import { spec, name, space, items, .. } => {
+            add(mut out, name)
+            add(mut out, space)
+            out.append_copy(items)
+            out.push(spec)
+        }
+        .ImportRequire { name, spec, .. } => { out.push(name)
+            out.push(spec) }
+        .Specifier { name, from, .. } => {
+            add(mut out, from)
+            out.push(name)
+        }
+        .ExportList { items, spec, .. } => {
+            out.append_copy(items)
+            add(mut out, spec)
+        }
+        .ExportAll { spec, name, .. } => {
+            add(mut out, name)
+            out.push(spec)
+        }
+        .ExportDefault(expr) => out.push(expr)
+        .ImportCall(args) => out.append_copy(args)
         .ImportAlias { name, target, .. } => { out.push(name)
             out.push(target) }
+        .Global(body) => out.push(body)
+        .ExportEquals(expr) => out.push(expr)
+        .ExportAs(name) => out.push(name)
         .File(stmts) => out.append_copy(stmts)
-        .TypeParam { name, bound, fallback } => {
+        .TypeParam { name, bound, fallback, .. } => {
             out.push(name)
             add(mut out, bound)
             add(mut out, fallback)
@@ -558,13 +629,15 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         .MIndex { key, value } => { out.push(key)
             out.push(value) }
     }
-    out
 }
 
 /// Points every node of a freshly parsed file at its parent. A root is its own parent.
 pub fn Ast.link(mut a: Ast, first: u32, root: u32) {
+    let kids: Vec<u32> = []
     for id in first..root + 1 {
-        for c in a.children(id) { a.nodes[c].parent = id }
+        kids.clear()
+        a.add_children(id, mut kids)
+        for c in kids { a.nodes[c].parent = id }
     }
     a.nodes[root].parent = root
 }

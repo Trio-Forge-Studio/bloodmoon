@@ -26,11 +26,16 @@ pub fn Parser.type_params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     if !p.eat(.Lt) { return out }
     while !p.at(.Gt) {
         let from = p.pos
-        if (p.at_word("const") || p.at_word("in") || p.at_word("out")) && p.peek(1) == Tok.Word { fail unsupported(p, "modifiers on type parameters") }
+        let is_const = false
+        // `in` and `out` only state what TypeScript finds out by itself.
+        while (p.at_word("const") || p.at_word("in") || p.at_word("out")) && p.peek(1) == Tok.Word && !p.peek_word(1, "extends") {
+            is_const = is_const || p.at_word("const")
+            p.pos += 1
+        }
         let name = p.ident()?
         let bound: Option<u32> = if p.eat_word("extends") { .Some(p.type_expr()?) } else { .None }
         let fallback: Option<u32> = if p.eat(.Eq) { .Some(p.type_expr()?) } else { .None }
-        out.push(p.finish(from, .TypeParam { name, bound, fallback }))
+        out.push(p.finish(from, .TypeParam { name, bound, fallback, is_const }))
         if !p.eat(.Comma) { break }
     }
     p.expect(.Gt, "`>`")?
@@ -155,7 +160,7 @@ priv fn Parser.type_operator(mut p: Parser) -> u32 fails { Syntax } {
         let at = p.pos
         let name = p.ident()?
         let bound = p.infer_bound()
-        let param = p.finish(at, .TypeParam { name, bound, fallback: .None })
+        let param = p.finish(at, .TypeParam { name, bound, fallback: .None, is_const: false })
         return p.finish(from, .TInfer(param))
     }
     // Brackets of any kind lift the ban on conditional types.
@@ -278,7 +283,7 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         p.pos += 1
         return if word == "this" { p.finish(from, .TThis) } else { p.finish(from, .TName { name: move word, args: [] }) }
     }
-    if one_of(RESERVED, word) { fail p.wanted("a type") }
+    if is_reserved(word) { fail p.wanted("a type") }
     if p.peek(1) == Tok.Dot { return p.qualified_type()? }
     p.pos += 1
     let args = p.name_args()?
@@ -314,18 +319,17 @@ priv fn Parser.import_type(mut p: Parser, from: u64, is_typeof: bool) -> u32 fai
 
 priv fn Parser.template_type(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
-    let head = p.text_at(p.pos)
     p.pos += 1
-    let texts: Vec<str> = [head[1..head.len() - 2].clone()]
+    let texts: Vec<str> = [p.inside(from, 2)]
     let items: Vec<u32> = []
     loop {
         items.push(p.type_expr()?)
-        let text = p.text_at(p.pos)
+        let at = p.pos
         if p.eat(.TplMid) {
-            texts.push(text[1..text.len() - 2].clone())
+            texts.push(p.inside(at, 2))
         } else {
             p.expect(.TplTail, "`}`")?
-            texts.push(text[1..text.len() - 1].clone())
+            texts.push(p.inside(at, 1))
             break
         }
     }
@@ -367,7 +371,7 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     let name = p.ident()?
     p.expect_word("in")?
     let bound = p.type_expr()?
-    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None })
+    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None, is_const: false })
     let renamed: Option<u32> = if p.eat_word("as") { .Some(p.type_expr()?) } else { .None }
     p.expect(.RBracket, "`]`")?
     let opt = p.change(.Question, "?")?

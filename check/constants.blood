@@ -1,0 +1,198 @@
+namespace check
+
+/// What a constant expression gives.
+pub enum Const {
+    Text { value: str }
+    Number { value: f64 }
+    /// Only known once the program runs.
+    Unknown
+}
+
+/// A number the way JavaScript writes it.
+pub fn js_number(value: f64) -> str {
+    if std.f64.is_nan(value) { return "NaN" }
+    if value < 0.0 { return "-${js_number(0.0 - value)}" }
+    if std.f64.is_infinite(value) { return "Infinity" }
+    if value == 0.0 { return "0" }
+    // Blood finds the same shortest digits; only their layout differs.
+    let shown = "$value"
+    let mark = shown.find("e") ?? shown.len()
+    let exponent = if mark < shown.len() { std.num.parse_i64(shown[mark + 1..]) ?? 0 } else { 0 }
+    let dot = shown[0..mark].find(".") ?? mark
+    let digits = shown[0..dot].clone()
+    if dot < mark { digits.push(shown[dot + 1..mark]) }
+    // The value is `0.digits` times ten to the `point`.
+    let point = exponent + dot.to_i64()
+    let first: u64 = 0
+    while first < digits.len() && digits.byte(first) == '0' { first += 1 }
+    let last = digits.len()
+    while last > first && digits.byte(last - 1) == '0' { last -= 1 }
+    point -= first.to_i64()
+    digits = digits[first..last].clone()
+    let count = digits.len().to_i64()
+    if point > 21 || point < -5 {
+        let rest = if count > 1 { ".${digits[1..]}" } else { "" }
+        let sign = if point > 0 { "+" } else { "" }
+        return "${digits[0..1]}${rest}e$sign${point - 1}"
+    }
+    if point <= 0 { return "0.${zeros(0 - point)}$digits" }
+    if count <= point { return "$digits${zeros(point - count)}" }
+    "${digits[0..point.to_u64()]}.${digits[point.to_u64()..]}"
+}
+
+priv fn zeros(count: i64) -> str {
+    let out = ""
+    for _ in 0..count { out.push("0") }
+    out
+}
+
+/// The value of a numeric literal.
+pub fn number_of(text: str) -> f64 {
+    let plain = text.replace("_", "")
+    if plain.len() > 2 && plain.byte(0) == '0' {
+        let base: u64 = match plain.byte(1) {
+            'x' | 'X' => 16
+            'o' | 'O' => 8
+            'b' | 'B' => 2
+            _ => 0
+        }
+        if base > 0 {
+            let out = 0.0
+            for i in 2..plain.len() { out = out * base.to_f64() + hex_digit(plain.byte(i)).to_f64() }
+            return out
+        }
+    }
+    if plain.starts_with(".") { plain = "0$plain" }
+    std.num.parse_f64(plain) ?? 0.0
+}
+
+priv fn hex_digit(c: u8) -> u64 {
+    if c >= 'a' { c.to_u64() - 87 } else if c >= 'A' { c.to_u64() - 55 } else { c.to_u64() - 48 }
+}
+
+/// The text a string literal stands for, from what is between its quotes.
+pub fn cooked(raw: str) -> str {
+    if !raw.contains("\\") { return raw.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if c != '\\' || i >= raw.len() {
+            out.push_byte(c)
+            continue
+        }
+        let e = raw.byte(i)
+        i += 1
+        match e {
+            'n' => out.push_byte('\n')
+            't' => out.push_byte('\t')
+            'r' => out.push_byte('\r')
+            'b' => out.push_byte(8)
+            'v' => out.push_byte(11)
+            'f' => out.push_byte(12)
+            '0' => out.push_byte(0)
+            '\n' => {}
+            '\r' => {
+                if i < raw.len() && raw.byte(i) == '\n' { i += 1 }
+            }
+            'x' | 'u' => {
+                let end = i + (if e == 'x' { 2 } else { 4 })
+                let braced = e == 'u' && i < raw.len() && raw.byte(i) == '{'
+                if braced {
+                    i += 1
+                    end = i
+                    while end < raw.len() && raw.byte(end) != '}' { end += 1 }
+                }
+                let code: u64 = 0
+                while i < end && i < raw.len() {
+                    code = code * 16 + hex_digit(raw.byte(i))
+                    i += 1
+                }
+                if braced { i += 1 }
+                push_code(mut out, code)
+            }
+            _ => out.push_byte(e)
+        }
+    }
+    out.to_str() ?? raw.clone()
+}
+
+/// Writes a character as UTF-8.
+priv fn push_code(mut out: std.bytes.Bytes, code: u64) {
+    if code < 128 {
+        out.push_byte(code.to_u8())
+    } else if code < 2048 {
+        out.push_byte((192 + code / 64).to_u8())
+        out.push_byte((128 + code % 64).to_u8())
+    } else if code < 65536 {
+        out.push_byte((224 + code / 4096).to_u8())
+        out.push_byte((128 + code / 64 % 64).to_u8())
+        out.push_byte((128 + code % 64).to_u8())
+    } else {
+        out.push_byte((240 + code / 262144).to_u8())
+        out.push_byte((128 + code / 4096 % 64).to_u8())
+        out.push_byte((128 + code / 64 % 64).to_u8())
+        out.push_byte((128 + code % 64).to_u8())
+    }
+}
+
+/// `value` as JavaScript's bit operators see it: its low 32 bits.
+priv fn bits(value: f64) -> u32 {
+    if std.f64.is_nan(value) || std.f64.is_infinite(value) { return 0 }
+    let whole = std.f64.trunc(value)
+    let low = whole - std.f64.floor(whole / 4294967296.0) * 4294967296.0
+    low.to_u64().to_u32()
+}
+
+/// Those bits as a signed number, which is what most of these operators give.
+priv fn signed(value: u32) -> f64 {
+    let wide = value.to_i64()
+    (if wide >= 2147483648 { wide - 4294967296 } else { wide }).to_f64()
+}
+
+/// `left op right` on two numbers, or nothing for an operator that is never constant.
+pub fn fold(op: syntax.Op, left: f64, right: f64) -> Option<f64> {
+    let by = bits(right) % 32
+    .Some(match op {
+        .Add => left + right
+        .Sub => left - right
+        .Mul => left * right
+        .Div => left / right
+        .Mod => remainder(left, right)
+        .Pow => std.f64.pow(left, right)
+        .BitAnd => signed(bits(left) & bits(right))
+        .BitOr => signed(bits(left) | bits(right))
+        .BitXor => signed(bits(left) ^ bits(right))
+        .Shl => signed(bits(signed(bits(left)) * std.f64.pow(2.0, by.to_f64())))
+        .Shr => std.f64.floor(signed(bits(left)) / std.f64.pow(2.0, by.to_f64()))
+        .UShr => std.f64.floor(bits(left).to_f64() / std.f64.pow(2.0, by.to_f64()))
+        _ => { return .None }
+    })
+}
+
+priv fn remainder(left: f64, right: f64) -> f64 {
+    if std.f64.is_infinite(right) && !std.f64.is_infinite(left) { return left }
+    left % right
+}
+
+pub fn flipped(value: f64) -> f64 { -1.0 - signed(bits(value)) }
+
+test "numbers are written as JavaScript writes them" {
+    assert js_number(1e21) == "1e+21" && js_number(123456789012345680000.0) == "123456789012345680000"
+    assert js_number(0.1 + 0.2) == "0.30000000000000004" && js_number(1.0 / 3.0) == "0.3333333333333333"
+    assert js_number(1e-7) == "1e-7" && js_number(0.000001) == "0.000001" && js_number(1.5e-10) == "1.5e-10"
+    assert js_number(-5.0) == "-5" && js_number(1024.0) == "1024" && js_number(1.5) == "1.5" && js_number(100.25) == "100.25"
+    assert js_number(1.5e30) == "1.5e+30" && js_number(-0.0) == "0" && js_number(1e300 * 1e10) == "Infinity"
+}
+
+test "bit operators work on 32 bits" {
+    assert fold(.Shl, 1.0, 31.0) == .Some(-2147483648.0) && fold(.UShr, -1.0, 0.0) == .Some(4294967295.0)
+    assert fold(.Shr, -8.0, 1.0) == .Some(-4.0) && flipped(1.0) == -2.0 && fold(.BitOr, 4294967296.0, 5.0) == .Some(5.0)
+    assert fold(.Mod, -7.0, 4.0) == .Some(-3.0)
+}
+
+test "literals are read as JavaScript reads them" {
+    assert number_of("0xff") == 255.0 && number_of("1_000") == 1000.0 && number_of(".5") == 0.5 && number_of("0b101") == 5.0
+    assert cooked("a\\n\\x41\\u00e9\\u{1F600}\\'\\u0041}") == "a\nA\u{e9}\u{1F600}'A}"
+}

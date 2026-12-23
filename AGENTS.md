@@ -26,6 +26,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 node oracle/setup.mjs         # once per checkout: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files
 node golden/conformance.mjs   # roblox-ts's own tests; fails when a file got worse
+node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```
@@ -33,6 +34,8 @@ blood check && blood lint     # before every pull request
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in
 one file: `blood build --dev -o bloodmoon.exe`, then `node oracle/types.mjs --compare [FILE.ts]`.
 Lowering reads those types, so a difference there is often wrong Luau elsewhere.
+`node oracle/tree.mjs --compare [FILE.ts]` does the same for the parser's tree. When you add a
+node, name it in `syntax/dump.blood` and there.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
   area, rather than growing someone else's.
@@ -41,6 +44,8 @@ Lowering reads those types, so a difference there is often wrong Luau elsewhere.
   error stops roblox-ts before its own checks.
 - After a refresh, read the diff of the expected files. A change you did not mean is a bug.
 
+- `golden/run/NAME.json` gives a fixture the names it declares and calls what it exports, so
+  that `golden/run.mjs` can run it. The top of that script says how.
 - `golden/conformance.txt` is written with `--save`. On a conflict there, take either side
   and run it again. `golden/conformance/` is what roblox-ts makes of its tests.
 

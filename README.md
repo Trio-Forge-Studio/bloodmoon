@@ -22,43 +22,58 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
 | `golden/` | What stock roblox-ts makes of each fixture |
+| `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
-come out as roblox-ts has them. `golden/conformance.txt` keeps the numbers and what stops
-each other file. A TEXT argument shows the first difference of the files whose path has it.
+come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a
+case. `golden/conformance.txt` keeps the numbers and what stops each other file and case.
+A TEXT argument shows the first difference of those whose path has it.
+
+`node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
+finds what costs more than its share as a program grows.
+
+`node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript.
+Both must print the same.
 
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
 
 ## What works
 
-One file at a time: functions, closures, interfaces, type aliases, generics, unions and
-narrowing, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring declarations, templates, the array, string, `Map`,
+One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
+narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
+array literals with spreads, destructuring, templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
-constructors, `throw`, and `export`ed declarations.
+constructors, `throw`, `try`, and `export`ed declarations.
+
+Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
+except a value of type `any` with `[...]`, on which roblox-ts crashes.
 
 ## What does not yet
 
-- Imports, projects, `tsconfig.json` and Rojo.
+- `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
+- Projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- Classes, enums, namespaces, `try`, `async`, generators and JSX.
-- Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
+- Classes, namespaces, `async`, generators and JSX.
+- `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library
   lacks, and TS2774, a function tested without being called.
 
-Every type TypeScript can write is read. One the checker cannot work out is an error where the
+Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
+TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
 roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken
-Luau; Bloodmoon refuses both.
+Luau; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept, since the output is
+defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
+does the bare name of a member in a computed initializer.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.

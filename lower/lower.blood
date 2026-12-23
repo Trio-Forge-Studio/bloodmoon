@@ -20,6 +20,8 @@ pub struct Lower {
     /// Where the runtime library is, and whether anything so far needs it.
     pub runtime: Runtime
     pub uses_runtime: bool
+    /// The `try` statements around the code being lowered, in this function or not.
+    pub tries: Vec<TryUses> = []
 }
 
 /// What a type is tested for. A test of a union asks about all of it, or any of it.
@@ -35,8 +37,20 @@ pub struct Done {
     pub checker: check.Checker
 }
 
+/// `Done` before it is printed.
+pub struct Tree {
+    pub body: Vec<luau.Stmt>
+    pub diags: Vec<check.Diag>
+    pub checker: check.Checker
+}
+
 /// The Luau for file `at` of `a`.
 pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
+    let t = tree(move c, a, at)
+    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), checker: move t.checker }
+}
+
+pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64) -> Tree {
     let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), runtime: default_runtime(), uses_runtime: false }
     let root = a.files[at].root
     let body = l.statements(a, root, a.children(root))
@@ -44,14 +58,20 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
     let first: u64 = 0
-    while first < body.len() && body[first] is .Comment(text) && text.starts_with("!") {
-        out.push(body[first].clone())
-        first += 1
+    while first < body.len() && body[first] is .Comment(text) && text.starts_with("!") { first += 1 }
+    let i: u64 = 0
+    for s in move body {
+        if i == first { l.header(mut out) }
+        out.push(move s)
+        i += 1
     }
+    if i == first { l.header(mut out) }
+    Tree { body: move out, diags: std.mem.take(mut l.diags), checker: move l.c }
+}
+
+priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
     if l.uses_runtime { out.push(runtime_import(l.runtime)) }
-    for i in first..body.len() { out.push(body[i].clone()) }
-    Done { code: luau.print(out), diags: std.mem.take(mut l.diags), checker: move l.c }
 }
 
 pub fn Lower.report(mut l: Lower, node: u32, text: str) {
@@ -128,9 +148,9 @@ pub fn Lower.bound(l: Lower, ty: u32) -> u32 {
 
 pub fn Lower.part_is(l: Lower, part: u32, what: Is) -> bool {
     match what {
-        .Zero => l.c.t.kinds[part] is .Num || (l.c.t.kinds[part] is .NumLit { text, .. } && is_zero(text))
-        .NaN => l.c.t.kinds[part] is .Num
-        .EmptyStr => l.c.t.kinds[part] is .Str || (l.c.t.kinds[part] is .StrLit { value, .. } && value == "")
+        .Zero => l.c.t.plain(part) is .Num || (l.c.t.plain(part) is .NumLit { text, .. } && is_zero(text))
+        .NaN => l.c.t.plain(part) is .Num
+        .EmptyStr => l.c.t.kinds[part] is .Str || (l.c.t.plain(part) is .StrLit { value, .. } && value == "")
         .Str => l.c.t.is_stringy(part)
         .Num => l.c.t.is_numeric(part)
         .Array => l.c.is_array(part)
@@ -256,7 +276,7 @@ const TAKEN: [str; 27] = [
     "tostring", "type", "typeof", "unpack", "game"
 ]
 
-const BARE_METHOD: str = "Cannot index a method without calling it!"
+pub const BARE_METHOD: str = "Cannot index a method without calling it!"
 const NO_ANY: str = "Using values of type `any` is not supported! Use `unknown` instead."
 
 /// Reports a value of type `any`, once for each variable.
@@ -348,6 +368,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     if sym == check.NO_SYM { return luau.name(name) }
     if l.c.b.syms[sym].lib {
         if name == "undefined" { return .Nil }
+        if sym == l.c.b.global_this { l.report(id, "`globalThis` is not supported!") }
         if is_call_macro(name) {
             let up = a.parent(a.skip_up(id))
             let called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
@@ -362,9 +383,9 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 
 /// Declares a variable early when `id` reads it before its declaration.
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
-    if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param { return }
+    if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
     let statement = l.c.b.syms[sym].decls[0]
-    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .File(_)) { statement = a.parent(statement) }
+    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Enum { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
     let siblings: Vec<u32> = match a.nodes[block].data {
         .File(stmts) | .Block(stmts) => stmts.clone()
@@ -389,7 +410,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         // Outside any function, a variable cannot refer to itself anyway.
         let up = a.parent(id)
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
-        if up == statement { return }
+        if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
     let _ = l.hoisted.insert(sym)
     let names = l.hoists.lookup(at) ?? []
@@ -452,7 +473,10 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
         .NonNull(expr) => l.expr(a, mut out, expr)
         .Array(items) => l.array(a, mut out, items)
         .Object(props) => l.object(a, mut out, props)
-        .Member { .. } | .Index { .. } | .Call { .. } => l.chain(a, mut out, id)
+        .Member { .. } | .Index { .. } | .Call { .. } => {
+            if l.inlined(a, id) is .Some(value) { return value }
+            l.chain(a, mut out, id)
+        }
         .Func { .. } => l.function(a, id)
         .New { .. } => l.new_object(a, mut out, id)
         .Unary { op, expr } => l.unary(a, mut out, id, op, expr)
@@ -474,7 +498,11 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             let sides = l.in_order(a, mut out, [left, right])
             l.operator(mut out, sides[0], l.type_of(a, left), op, sides[1], l.type_of(a, right))
         }
-        .Assign { op, left, right } => l.assign(a, mut out, op, left, right)
+        .Assign { op, left, right } => {
+            l.not_any(a, left)
+            l.not_any(a, right)
+            if is_pattern(a, left) { l.assign_pattern(a, mut out, id, left, right) } else { l.assign(a, mut out, op, left, right) }
+        }
         .Cond { cond, yes, no } => l.conditional(a, mut out, id, cond, yes, no)
         .Hole => .Nil
         // The last argument of a call; an array literal handles its own.
@@ -743,7 +771,7 @@ pub fn Lower.logical_assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
 pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
     let done: Vec<luau.Stmt> = []
     match a.nodes[id].data {
-        .Assign { op, left, right } => {
+        .Assign { op, left, right } if !is_pattern(a, left) => {
             if op is .And | .Or | .Nullish {
                 let _ = l.logical_assign(a, mut done, op, left, right)
             } else {
@@ -893,11 +921,16 @@ pub fn Lower.property(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut 
 pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.Stmt>) -> (Vec<luau.Expr>, bool) {
     let out: Vec<luau.Expr> = []
     let varargs = false
-    let .Func { kind, params, .. } = a.nodes[func].data else { return (out, varargs) }
-    if kind is .Method | .Expr && l.c.takes_self(a, l.c.node_ty[func]) { out.push(luau.name("self")) }
+    let .Func { params, .. } = a.nodes[func].data else { return (out, varargs) }
+    if l.c.takes_self(a, l.c.node_ty[func]) { out.push(luau.name("self")) }
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
+        if rest && a.nodes[name].data is .ArrPat(items) {
+            // `...[a, b]` are parameters like any other.
+            out.append_move(l.unpack_names(a, mut body, items, "param"))
+            continue
+        }
         let plain = a.nodes[name].data is .Ident(_)
         let id = if plain { l.declared(a, name) } else { l.temp("param") }
         if plain { l.check_name(a, name) }

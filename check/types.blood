@@ -26,6 +26,10 @@ pub enum Kind {
     Ref { sym: u32, name: str, args: Vec<u32> }
     Tuple { items: Vec<u32> }
     Object { shape: u32 }
+    /// A member of the enum `owner`, shown as `member`.
+    EnumLit { owner: u32, member: str, value: EnumValue, fresh: bool }
+    /// What the name of an enum gives: an object with its members.
+    Space { sym: u32, name: str }
     /// A type the library writes and Bloodmoon cannot work out yet. `why` is the error for the
     /// program that uses it.
     Later { why: str }
@@ -66,10 +70,14 @@ pub struct Guard {
 
 pub struct Sig {
     pub type_params: Vec<u32>
+    /// What `this` must be, when it says so.
+    pub this_ty: Option<u32> = .None
     pub params: Vec<SigParam>
     pub ret: u32
     /// Its return type is still to be read from its body.
     pub pending: bool
+    /// Its return type comes from its body, even once it is known.
+    pub inferred: bool = false
     pub guard: Option<Guard>
     pub node: u32
     /// Called with `:`, so it takes `self`.
@@ -97,11 +105,13 @@ pub struct Types {
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
-    priv interned: Map<str, u32>
+    /// By symbol: the type of an enum, once its members are known.
+    pub enums: Map<u32, u32>
+    pub interned: Map<str, u32>
 }
 
 pub fn Types.new() -> Types {
-    let t = Types { kinds: [], shapes: [], sigs: [], interned: Map.new() }
+    let t = Types { kinds: [], shapes: [], sigs: [], enums: Map.new(), interned: Map.new() }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
     t.kinds.push(.Never)
@@ -125,7 +135,7 @@ priv fn Types.add(mut t: Types, move kind: Kind) -> u32 {
     (t.kinds.len() - 1).to_u32()
 }
 
-priv fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
+pub fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
     if t.interned.lookup(key) is .Some(id) { return id }
     let id = t.add(move kind)
     t.interned.insert(move key, id)
@@ -188,12 +198,14 @@ pub fn Types.is_union(t: Types, id: u32) -> bool { t.kinds[id] is .Union(_) }
 
 /// Whether only one value has this type.
 pub fn Types.is_unit(t: Types, id: u32) -> bool {
-    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null
+    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null | .EnumLit { .. }
 }
 
-pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } }
+pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } | .EnumLit { value: .Text(_), .. } }
 
-pub fn Types.is_numeric(t: Types, id: u32) -> bool { t.kinds[id] is .Num | .NumLit { .. } }
+pub fn Types.is_numeric(t: Types, id: u32) -> bool {
+    t.kinds[id] is .Num | .NumLit { .. } | .EnumLit { value: .Number(_) | .Computed(_), .. }
+}
 
 pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .. } }
 
@@ -214,6 +226,7 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
             .StrLit { fresh, .. } => has_str || (fresh && t.repeats(flat, p))
             .NumLit { fresh, .. } => has_num || (fresh && t.repeats(flat, p))
             .BoolLit { fresh, .. } => fresh && t.repeats(flat, p)
+            .EnumLit { .. } => t.absorbs_member(flat, p, has_str, has_num)
             _ => false
         }
         if !drop { kept.push(p) }
@@ -239,7 +252,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
 }
 
 /// Whether `ids` also holds the regular form of the fresh literal `id`.
-priv fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
+pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
     let plain = t.regular_part(id)
     plain != id && ids.contains(plain)
 }
@@ -250,6 +263,7 @@ priv fn Types.regular_part(t: Types, id: u32) -> u32 {
         .StrLit { value, fresh: true } => t.interned.lookup("sfalse:$value") ?? id
         .NumLit { text, fresh: true } => t.interned.lookup("nfalse:$text") ?? id
         .BoolLit { value, fresh: true } => if value { TRUE } else { FALSE }
+        .EnumLit { owner, value, fresh: true, .. } => t.interned.lookup(member_key(owner, value, false)) ?? id
         _ => id
     }
 }
@@ -263,6 +277,7 @@ pub fn Types.regular(mut t: Types, id: u32) -> u32 {
             .StrLit { value, fresh: true } => t.str_lit(value, false)
             .NumLit { text, fresh: true } => t.num_lit(text, false)
             .BoolLit { value, fresh: true } => if value { TRUE } else { FALSE }
+            .EnumLit { owner, member, value, .. } => t.enum_lit(owner, member, value, false)
             _ => p
         })
     }
@@ -278,6 +293,7 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
             .StrLit { fresh: true, .. } => STR
             .NumLit { fresh: true, .. } => NUM
             .BoolLit { fresh: true, .. } => BOOL
+            .EnumLit { owner, fresh: true, .. } => t.enums.lookup(owner) ?? p
             _ => p
         })
     }
@@ -286,38 +302,54 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
 
 /// Whether any of `params` occurs in `id`.
 priv fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Vec<u32> = []
+    t.finds(id, params, mut seen)
+}
+
+priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Vec<u32> = []
+    t.sig_finds(id, params, mut seen)
+}
+
+/// `seen` holds the functions already gone through: one may return itself.
+priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
     if params.contains(id) { return true }
     match t.kinds[id] {
         .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } => {
             for i in items {
-                if t.mentions(i, params) { return true }
+                if t.finds(i, params, mut seen) { return true }
             }
             false
         }
         .Object(shape) => {
             for p in t.shapes[shape].props {
-                if t.mentions(p.ty, params) { return true }
+                if t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
                 if t.sig_mentions(c, params) { return true }
             }
             for c in t.shapes[shape].calls {
-                if t.sig_mentions(c, params) { return true }
+                if t.sig_finds(c, params, mut seen) { return true }
             }
-            if t.shapes[shape].num_index is .Some(ty) && t.mentions(ty, params) { return true }
-            if t.shapes[shape].str_index is .Some(ty) && t.mentions(ty, params) { return true }
+            if t.shapes[shape].num_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
+            if t.shapes[shape].str_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
             false
         }
         _ => false
     }
 }
 
-priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    for p in t.sigs[id].params {
-        if t.mentions(p.ty, params) { return true }
+priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
+    if t.sigs[id].inferred {
+        if seen.contains(id) { return false }
+        seen.push(id)
     }
-    if t.sigs[id].guard is .Some(g) && t.mentions(g.ty, params) { return true }
-    !t.sigs[id].pending && t.mentions(t.sigs[id].ret, params)
+    for p in t.sigs[id].params {
+        if t.finds(p.ty, params, mut seen) { return true }
+    }
+    if t.sigs[id].this_ty is .Some(ty) && t.finds(ty, params, mut seen) { return true }
+    if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
+    !t.sigs[id].pending && t.finds(t.sigs[id].ret, params, mut seen)
 }
 
 /// `id` with each of `params` replaced by the argument beside it.
@@ -356,6 +388,7 @@ pub fn Types.subst_sig(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) 
     let sig = t.sigs[id].clone()
     for i in 0..sig.params.len() { sig.params[i].ty = t.subst(sig.params[i].ty, params, args) }
     if !sig.pending { sig.ret = t.subst(sig.ret, params, args) }
+    if sig.this_ty is .Some(ty) { sig.this_ty = .Some(t.subst(ty, params, args)) }
     if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: t.subst(g.ty, params, args) }) }
     t.sig(move sig)
 }
@@ -380,6 +413,10 @@ pub fn Types.show(t: Types, id: u32) -> str {
             let out: Vec<str> = []
             let whole_bool = items.contains(TRUE) && items.contains(FALSE)
             for i in items {
+                if t.show_member(items, i) is .Some(text) {
+                    if text != "" { out.push(text.clone()) }
+                    continue
+                }
                 if whole_bool && i == FALSE { continue }
                 if whole_bool && i == TRUE {
                     out.push("boolean")
@@ -403,6 +440,8 @@ pub fn Types.show(t: Types, id: u32) -> str {
             "$name<${std.text.join([t.show(i) for i in args], ", ")}>"
         }
         .Object(shape) => t.show_shape(shape)
+        .EnumLit { member, .. } => t.show_member([id], id) ?? member.clone()
+        .Space { name, .. } => "typeof $name"
         .Later(_) => "unknown"
     }
 }
@@ -427,10 +466,22 @@ priv fn Types.show_shape(t: Types, at: u32) -> str {
     if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, " ")} }" }
 }
 
-priv fn Types.show_ret(t: Types, sig: u32) -> str { if t.sigs[sig].pending { "..." } else { t.show(t.sigs[sig].ret) } }
+priv fn Types.show_ret(t: Types, sig: u32) -> str {
+    if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
+    t.show(t.sigs[sig].ret)
+}
+
+/// Whether what a function returns leads back to the function.
+priv fn Types.returns_itself(t: Types, sig: u32) -> bool {
+    if !t.sigs[sig].inferred { return false }
+    let seen: Vec<u32> = []
+    let _ = t.finds(t.sigs[sig].ret, [], mut seen)
+    seen.contains(sig)
+}
 
 priv fn Types.show_params(t: Types, sig: u32) -> str {
     let out: Vec<str> = []
+    if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show(ty)}") }
     for p in t.sigs[sig].params {
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }

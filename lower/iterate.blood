@@ -4,7 +4,7 @@ namespace lower
 @derive(Copy, Eq)
 pub enum Source { Array, Set, Map, Str, Func, Generator, Iterable, Unknown }
 
-const NO_ITERABLE: str = "Iterating on Iterable<T> is not supported! You must use a more specific type."
+pub const NO_ITERABLE: str = "Iterating on Iterable<T> is not supported! You must use a more specific type."
 const NO_UNION: str = "Macro cannot be applied to a union type!"
 const NO_RANGE: str = "$$range() macro is only valid as an expression of a for-of loop!"
 
@@ -21,25 +21,29 @@ priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
     }
 }
 
+/// Whether every member of `ty` is a `source`.
+pub fn Lower.all_come_from(l: Lower, ty: u32, source: Source) -> bool {
+    let parts = l.c.t.parts(ty)
+    for p in parts {
+        let some = false
+        if l.c.t.kinds[p] is .Inter(items) {
+            for i in items {
+                if l.part_comes_from(i, source) { some = true }
+            }
+        } else {
+            some = l.part_comes_from(p, source)
+        }
+        if !some { return false }
+    }
+    parts.len() > 0
+}
+
 /// Reports a value that roblox-ts cannot iterate, and answers `Unknown` for it.
 pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
     let ty = l.bound(l.type_of(a, node))
-    let parts = l.c.t.parts(ty)
     let order: [Source; 7] = [.Array, .Set, .Map, .Str, .Func, .Generator, .Iterable]
     for source in order {
-        let all = parts.len() > 0
-        for p in parts {
-            let some = false
-            if l.c.t.kinds[p] is .Inter(items) {
-                for i in items {
-                    if l.part_comes_from(i, source) { some = true }
-                }
-            } else {
-                some = l.part_comes_from(p, source)
-            }
-            if !some { all = false }
-        }
-        if !all { continue }
+        if !l.all_come_from(ty, source) { continue }
         if source == Source.Iterable {
             l.report(node, NO_ITERABLE)
             return .Unknown
@@ -47,7 +51,7 @@ pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
         return source
     }
     if ty == check.ANY { return .Unknown }
-    l.report(node, if parts.len() > 1 { NO_UNION } else { "Bloodmoon cannot iterate over this yet" })
+    l.report(node, if l.c.t.is_union(ty) { NO_UNION } else { "Bloodmoon cannot iterate over this yet" })
     .Unknown
 }
 
@@ -58,6 +62,11 @@ priv fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mu
     if a.nodes[init].data is .Var { decls, .. } {
         let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
         return l.bound_name(a, mut first, name)
+    }
+    if is_pattern(a, init) {
+        let whole = l.temp("binding")
+        l.scatter(a, mut first, init, whole)
+        return whole
     }
     let id = l.temp("v")
     let slot = l.slot(a, mut out, init, false)
@@ -80,6 +89,11 @@ priv fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, m
         let id = l.loop_head(a, mut out, mut after, init)
         first.push(.Local { names: [move id], values: [move value] })
         first.append_move(move after)
+        return
+    }
+    if is_pattern(a, init) {
+        let whole = l.keep(mut first, move value, "binding")
+        l.scatter(a, mut first, init, whole)
         return
     }
     let slot = l.slot(a, mut out, init, false)
@@ -130,6 +144,8 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
         .Map => {
             if head_pattern(a, init) is .Some(items) {
                 names = l.inline_head(a, mut first, items)
+            } else if a.nodes[init].data is .Array(items) {
+                names = l.inline_writes(a, mut first, items)
             } else {
                 names = [l.temp("k"), l.temp("v")]
                 l.loop_value(a, mut out, mut first, init, .Array(names.clone()))

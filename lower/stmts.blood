@@ -96,19 +96,21 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         .Return(expr) => {
             if expr is .Some(e) {
                 let value = l.expr(a, mut out, a.skip_down(e))
-                done.push(.Return([move value]))
+                done.push(l.return_values(a, id, [move value]))
             } else {
-                done.push(.Return([.Nil]))
+                done.push(l.return_nothing(a, id))
             }
         }
         .Throw(expr) => {
             let value = l.expr(a, mut out, expr)
             done.push(.Call(luau.call(luau.name("error"), [move value])))
         }
-        .Break => done.push(.Break)
-        .Continue => done.push(.Continue)
+        .Enum { .. } => l.enum_declaration(a, mut out, mut done, id)
+        .Break => done.push(l.break_statement(a, id))
+        .Continue => done.push(l.continue_statement(a, id))
         .Block(stmts) => done.push(.Do(l.statements(a, id, stmts)))
         .Switch { expr, cases } => l.switch_statement(a, mut out, mut done, expr, cases)
+        .Try { .. } => l.try_statement(a, mut done, id)
         _ => {}
     }
     done
@@ -161,79 +163,22 @@ pub fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         return
     }
     let .Some(whole) = value else { return }
-    if whole is .Array(items) && items.len() > 0 && a.nodes[name].data is .ArrPat(targets) && targets.len() > 0 {
-        l.unpack_literal(a, mut out, targets, items)
+    if a.children(name).len() == 0 {
+        if !(whole is .Array(items) && items.len() == 0) { l.drop_value(mut out, whole.clone()) }
         return
     }
-    if a.children(name).len() == 0 {
-        if !(whole is .Array(_)) { l.drop_value(mut out, whole.clone()) }
-        return
+    if a.nodes[name].data is .ArrPat(targets) {
+        if whole.is_call() && init is .Some(e) && l.c.is_lua_tuple(l.type_of(a, e)) && !l.holds_hoists(a, targets) {
+            l.unpack_across(a, mut out, targets, [whole.clone()])
+            return
+        }
+        if whole is .Array(items) && items.len() > 0 && !l.holds_hoists(a, targets) {
+            l.unpack_across(a, mut out, targets, items.clone())
+            return
+        }
     }
     let from = l.keep(mut out, whole.clone(), "binding")
     l.unpack(a, mut out, name, from)
-}
-
-/// `const [a, b] = [x, y]` as `local a, b = x, y`.
-pub fn Lower.unpack_literal(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, targets: Vec<u32>, values: Vec<luau.Expr>) {
-    let names: Vec<luau.Expr> = []
-    let after: Vec<luau.Stmt> = []
-    for t in targets {
-        let .PatItem { name, init, .. } = a.nodes[t].data else {
-            names.push(l.temp(""))
-            continue
-        }
-        let plain = a.nodes[name].data is .Ident(_)
-        if plain { l.check_name(a, name) }
-        let id = if plain { l.declared(a, name) } else { l.temp("binding") }
-        names.push(id.clone())
-        if init is .Some(e) { l.default(a, mut after, id, e) }
-        if !plain { l.unpack(a, mut after, name, id) }
-    }
-    out.push(.Local { names: move names, values: values.clone() })
-    out.append_move(move after)
-}
-
-/// Declares the names of a pattern from the value in `from`.
-pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, pattern: u32, from: luau.Expr) {
-    let whole = l.c.node_ty[pattern]
-    match a.nodes[pattern].data {
-        .ObjPat(items) => {
-            for i in items {
-                let .PatItem { key, name, init, .. } = a.nodes[i].data else { continue }
-                let at = key ?? name
-                let value = match a.nodes[at].data {
-                    .Ident(text) => luau.prop(from.clone(), text)
-                    .Computed(expr) => {
-                        let by = l.expr(a, mut out, expr)
-                        luau.index(from.clone(), l.array_index(whole, move by))
-                    }
-                    _ => luau.index(from.clone(), l.expr(a, mut out, at))
-                }
-                if l.c.takes_self(a, l.c.node_ty[name]) { l.report(at, BARE_METHOD) }
-                l.unpack_item(a, mut out, name, init, value)
-            }
-        }
-        .ArrPat(items) => {
-            if !l.always(whole, .Array, .None) {
-                l.report(pattern, "Bloodmoon can only destructure arrays with `[...]` yet")
-                return
-            }
-            let n: i64 = 0
-            for i in items {
-                n += 1
-                let .PatItem { name, init, .. } = a.nodes[i].data else { continue }
-                l.unpack_item(a, mut out, name, init, luau.index(from.clone(), luau.number(n)))
-            }
-        }
-        _ => {}
-    }
-}
-
-pub fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: u32, init: Option<u32>, value: luau.Expr) {
-    let plain = a.nodes[name].data is .Ident(_)
-    let id = if plain { l.define(a, mut out, name, .Some(value.clone())) } else { l.keep(mut out, value.clone(), "binding") }
-    if init is .Some(e) { l.default(a, mut out, id, e) }
-    if !plain { l.unpack(a, mut out, name, id) }
 }
 
 // ---- Branches ----
@@ -346,7 +291,7 @@ pub fn Lower.is_whole(l: Lower, a: syntax.Ast, id: u32) -> bool {
         .Call { callee, .. } => l.macro_of(a, a.skip_down(callee)) is .Some(m) && m.name == "size"
         _ => {
             for part in l.c.t.parts(l.type_of(a, id)) {
-                if !(l.c.t.kinds[part] is .NumLit { text, .. } && is_whole_text(text)) { return false }
+                if !(l.c.t.plain(part) is .NumLit { text, .. } && is_whole_text(text)) { return false }
             }
             true
         }
@@ -416,33 +361,37 @@ pub fn Lower.for_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stm
             // closure keeps it, or when the body writes it.
             let copied: Vec<u32> = []
             for d in decls {
-                let .Decl { name, .. } = a.nodes[d].data else { continue }
-                let .Ident(text) = a.nodes[name].data else {
-                    l.report(name, "Bloodmoon does not support destructuring in a `for` initializer yet")
-                    continue
-                }
-                let sym = l.c.b.of[name]
-                let needs_copy = false
-                for r in l.uses(a, sym, id) {
-                    let in_update = update is .Some(u) && a.within(r, u)
-                    if is_write(a, r) && !in_update { needs_copy = true }
-                    let at = r
-                    while at != id {
-                        if a.nodes[at].data is .Func { .. } { needs_copy = true }
-                        at = a.parent(at)
+                let .Decl { name: whole, .. } = a.nodes[d].data else { continue }
+                for name in declared_names(a, whole) {
+                    let sym = l.c.b.of[name]
+                    let needs_copy = false
+                    for r in l.uses(a, sym, id) {
+                        let in_update = update is .Some(u) && a.within(r, u)
+                        if is_written(a, r) && !in_update { needs_copy = true }
+                        let at = r
+                        while at != id {
+                            if a.nodes[at].data is .Func { .. } { needs_copy = true }
+                            at = a.parent(at)
+                        }
                     }
+                    if needs_copy { copied.push(name) }
                 }
-                if needs_copy {
-                    if l.uses(a, sym, i).len() > 0 { l.report(name, "Bloodmoon does not support a loop variable that its own initializer refers to") }
-                    copied.push(name)
-                    l.renamed.insert(sym, l.temp(text))
-                }
+            }
+            for name in copied {
+                let sym = l.c.b.of[name]
+                let text = l.c.b.syms[sym].name.clone()
+                // Closures in the initializer keep the very first variable.
+                if l.uses(a, sym, i).len() > 0 { text.push("Copy") }
+                l.renamed.insert(sym, l.temp(text))
             }
             for d in decls { l.declaration(a, mut out, d) }
             for name in copied {
                 let temp = l.declared(a, name)
                 let _ = l.renamed.remove(l.c.b.of[name])
                 let real = l.declared(a, name)
+                if l.uses(a, l.c.b.of[name], i).len() > 0 {
+                    temp = l.keep(mut out, move temp, l.c.b.syms[l.c.b.of[name]].name)
+                }
                 code.push(.Local { names: [real.clone()], values: [temp.clone()] })
                 finish.push(.Assign { target: move temp, op: "=", value: move real })
             }
@@ -499,7 +448,7 @@ priv fn is_declared(a: syntax.Ast, decl: u32) -> bool {
     let at = decl
     loop {
         match a.nodes[at].data {
-            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } => { return mods.declared }
+            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } | .Enum { mods, .. } => { return mods.declared }
             .File(_) => { return false }
             _ => { at = a.parent(at) }
         }
@@ -511,7 +460,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
     let names: Vec<str> = []
     let changes = false
     for s in l.c.b.syms {
-        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func) || is_declared(a, s.decls[0]) { continue }
+        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func | .Enum) || is_declared(a, s.decls[0]) { continue }
         if s.kind is .Let { changes = true } else { names.push(s.name.clone()) }
     }
     let exports = luau.name("exports")

@@ -1,0 +1,195 @@
+// What `../run.mjs` runs before a fixture, in the fixture's own realm: Roblox's globals and
+// methods as JavaScript, and `print` writing values the way `lune.luau` does.
+(() => {
+	const show = (v, open = []) => {
+		if (v === undefined || v === null) return "nil";
+		if (typeof v === "number") {
+			if (Number.isNaN(v)) return "nan";
+			if (!Number.isFinite(v)) return v > 0 ? "inf" : "-inf";
+			if (Number.isInteger(v) && Math.abs(v) < 2 ** 53) return String(v);
+			return v.toExponential(10).replace(/e([+-])(\d)$/, "e$10$2");
+		}
+		if (typeof v === "string") return JSON.stringify(v).replace(/\bundefined\b/g, "nil");
+		if (typeof v === "function") return "function";
+		if (typeof v !== "object") return String(v);
+		if (open.includes(v)) return "(again)";
+		const inside = [...open, v];
+		let entries;
+		if (Array.isArray(v)) entries = v.map((x, i) => [i + 1, x]);
+		else if (v instanceof Map) entries = [...v];
+		else if (v instanceof Set) entries = [...v].map(x => [x, true]);
+		else entries = Object.entries(v).map(([k, x]) => [/^\d+$/.test(k) ? Number(k) : k, x]);
+		const fields = entries.filter(([, x]) => x !== undefined).map(([k, x]) => `${show(k, inside)}: ${show(x, inside)}`);
+		return `{${fields.sort().join(", ")}}`;
+	};
+	const print = (...args) => __print(args.map(v => (typeof v === "string" ? v.replace(/\bundefined\b/g, "nil") : show(v))).join(" "));
+
+	const make = (v, name) => {
+		if (v === null || typeof v !== "object") return v ?? undefined;
+		if (v.$nil) return undefined;
+		if (v.$iter || v.$gen) {
+			const values = make(v.$iter ?? v.$gen, name);
+			return { [Symbol.iterator]: () => values[Symbol.iterator]() };
+		}
+		if (v.$throws) return () => fail(v.$throws);
+		if (v.$method) return make({ $fn: v.$method }, name);
+		if (v.$fn) {
+			let calls = 0;
+			return (...args) => {
+				print(`${name}(${args.map(x => show(x)).join(", ")})`);
+				return v.$fn.length > 0 ? make(v.$fn[calls++ % v.$fn.length], name) : undefined;
+			};
+		}
+		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
+		if (v.$set) return new Set(v.$set.map(x => make(x, name)));
+		if (Array.isArray(v)) return v.map(x => make(x, name));
+		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, make(x, `${name}.${k}`)]));
+	};
+
+	const typeOf = v => {
+		if (v === undefined || v === null) return "nil";
+		return typeof v === "object" ? "table" : typeof v;
+	};
+	const fail = message => {
+		throw message;
+	};
+	const math = {};
+	for (const f of ["abs", "ceil", "cos", "exp", "floor", "max", "min", "pow", "sign", "sin", "sqrt", "tan"]) math[f] = Math[f];
+	Object.assign(math, {
+		pi: Math.PI,
+		huge: Infinity,
+		clamp: (n, lo, hi) => Math.min(Math.max(n, lo), hi),
+		log: (x, base) => (base === undefined ? Math.log(x) : Math.log(x) / Math.log(base)),
+		random: (a, b) => (a === undefined ? Math.random() : Math.floor(Math.random() * ((b ?? a) - (b === undefined ? 1 : a) + 1)) + (b === undefined ? 1 : a)),
+		round: x => Math.sign(x) * Math.round(Math.abs(x)),
+	});
+	Object.assign(globalThis, {
+		print,
+		warn: print,
+		error: fail,
+		assert: (v, message) => (v === undefined || v === null || v === false || v === 0 || v === "" || Number.isNaN(v) ? fail(message ?? "assertion failed!") : v),
+		typeOf,
+		typeIs: (v, type) => typeOf(v) === type,
+		tostring: v => (typeof v === "string" ? v : typeOf(v) === "nil" ? "nil" : String(v)),
+		tonumber: (v, base) => {
+			const n = base === undefined ? (String(v).trim() === "" ? NaN : Number(v)) : parseInt(v, base);
+			return Number.isNaN(n) ? undefined : n;
+		},
+		identity: v => v,
+		$range: function* (from, to, step = 1) {
+			for (let i = from; step > 0 ? i <= to : i >= to; i += step) yield i;
+		},
+		math,
+		os: { clock: () => 0, time: () => 0 },
+	});
+
+	const methods = (on, all) => {
+		for (const [name, value] of Object.entries(all)) Object.defineProperty(on, name, { value, writable: true, configurable: true });
+	};
+	const joinArray = Array.prototype.join;
+	const sortArray = Array.prototype.sort;
+	const splitString = String.prototype.split;
+	methods(Array.prototype, {
+		size() {
+			return this.length;
+		},
+		isEmpty() {
+			return this.length === 0;
+		},
+		join(by = ", ") {
+			return joinArray.call(this, by);
+		},
+		insert(i, v) {
+			this.splice(i, 0, v);
+		},
+		remove(i) {
+			return this.splice(i, 1)[0];
+		},
+		unorderedRemove(i) {
+			const old = this[i];
+			if (old === undefined) return undefined;
+			const last = this.pop();
+			if (i < this.length) this[i] = last;
+			return old;
+		},
+		mapFiltered(f) {
+			return this.map(f).filter(v => v !== undefined);
+		},
+		filterUndefined() {
+			return this.filter(v => v !== undefined);
+		},
+		sort(before = (a, b) => a < b) {
+			return sortArray.call(this, (a, b) => (before(a, b) ? -1 : before(b, a) ? 1 : 0));
+		},
+		clear() {
+			this.length = 0;
+		},
+	});
+	methods(String.prototype, {
+		size() {
+			return this.length;
+		},
+		lower() {
+			return this.toLowerCase();
+		},
+		upper() {
+			return this.toUpperCase();
+		},
+		rep(n, by = "") {
+			return Array.from({ length: Math.max(n, 0) }, () => String(this)).join(by);
+		},
+		reverse() {
+			return [...this].reverse().join("");
+		},
+		split(by = ",") {
+			return splitString.call(this, by);
+		},
+		sub(i, j = -1) {
+			const from = i < 0 ? Math.max(this.length + i, 0) : Math.max(i, 1) - 1;
+			return this.slice(from, j < 0 ? this.length + j + 1 : j);
+		},
+		format(...args) {
+			return this.replace(/%(\d*)(?:\.(\d+))?([dsf%])/g, (_, width, digits, kind) => {
+				if (kind === "%") return "%";
+				const v = args.shift();
+				return (kind === "f" ? v.toFixed(digits ?? 6) : String(v)).padStart(Number(width || 0));
+			});
+		},
+	});
+	methods(Number.prototype, {
+		idiv(by) {
+			return Math.floor(this / by);
+		},
+	});
+	for (const on of [Map.prototype, Set.prototype]) {
+		const count = Object.getOwnPropertyDescriptor(on, "size").get;
+		methods(on, {
+			size() {
+				return count.call(this);
+			},
+			isEmpty() {
+				return count.call(this) === 0;
+			},
+		});
+	}
+
+	return code => {
+		const { given = {}, calls = [] } = JSON.parse(__run);
+		for (const [name, v] of Object.entries(given)) globalThis[name] = make(v, name);
+		const exports = {};
+		try {
+			code(exports);
+			for (const [name, ...args] of calls) {
+				try {
+					__print(`${name}: ${show(exports[name](...args.map(v => make(v, "given"))))}`);
+				} catch (e) {
+					__print(`${name} threw ${show(e?.message ?? e)}`);
+				}
+			}
+			for (const name of Object.keys(exports).sort()) __print(`export ${name}: ${show(exports[name])}`);
+		} catch (e) {
+			const own = e instanceof TypeError;
+			__print(own ? "error: a value of the wrong kind" : `error: ${e?.message ?? show(e)}`);
+		}
+	};
+})();

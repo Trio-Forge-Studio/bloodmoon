@@ -1,0 +1,163 @@
+namespace syntax
+
+/// Whether `import` here opens a statement rather than `import(...)`.
+pub fn Parser.at_import(p: Parser) -> bool { p.at_word("import") && !(p.peek(1) is .LParen | .Dot) }
+
+/// Any statement that starts with `import`, but `import A = N.B`.
+pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    p.pos += 1
+    if p.at(.Str) {
+        let spec = p.literal()
+        p.end_statement()?
+        return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true })
+    }
+    // `import type from "x"` and `import type, { a } from "x"` import something called `type`.
+    let type_only = p.at_word("type") && (p.peek(1) is .LBrace | .Star || (p.peek(1) is .Word && (!p.peek_word(1, "from") || p.peek_word(2, "from"))))
+    if type_only { p.pos += 1 }
+    let name: Option<u32> = if p.at(.Word) { .Some(p.ident()?) } else { .None }
+    if name is .Some(n) && p.at(.Eq) {
+        p.pos += 1
+        p.expect_word("require")?
+        p.expect(.LParen, "`(`")?
+        if !p.at(.Str) { fail p.wanted("a string") }
+        let spec = p.literal()
+        p.expect(.RParen, "`)`")?
+        p.end_statement()?
+        return p.finish(from, .ImportRequire { name: n, spec, type_only, mods })
+    }
+    let space: Option<u32> = .None
+    let items: Vec<u32> = []
+    if name is .None || p.eat(.Comma) {
+        if p.eat(.Star) {
+            p.expect_word("as")?
+            space = .Some(p.ident()?)
+        } else {
+            items = p.specifiers(true)?
+        }
+    }
+    let spec = p.from_clause()?
+    p.finish(from, .Import { spec, name, space, items: move items, type_only, bare: false })
+}
+
+/// `from "x"` and the end of the statement.
+priv fn Parser.from_clause(mut p: Parser) -> u32 fails { Syntax } {
+    p.expect_word("from")?
+    if !p.at(.Str) { fail p.wanted("a string") }
+    let spec = p.literal()
+    if (p.at_word("with") || p.at_word("assert")) && !p.newline() { fail p.refuse("roblox-ts does not support import attributes") }
+    p.end_statement()?
+    spec
+}
+
+/// `{ a, b as c, type D }`. An imported name must be one a variable can have.
+priv fn Parser.specifiers(mut p: Parser, imports: bool) -> Vec<u32> fails { Syntax } {
+    p.expect(.LBrace, "`{`")?
+    let out: Vec<u32> = []
+    while !p.at(.RBrace) {
+        let from = p.pos
+        // `type` is a modifier when a name that is not `as` follows, or `as as`, or `as x` with more.
+        let type_only = p.at_word("type") && p.peek(1) is .Word && (!p.peek_word(1, "as") || (p.peek_word(2, "as") && p.peek(3) is .Word) || !(p.peek(2) is .Word))
+        if type_only { p.pos += 1 }
+        let first_at = p.pos
+        let first = p.module_name()?
+        if p.at_word("as") {
+            p.pos += 1
+            let name = if imports { p.ident()? } else { p.module_name()? }
+            out.push(p.finish(from, .Specifier { name, from: .Some(first), type_only }))
+        } else {
+            if imports && is_reserved(p.text_at(first_at)) {
+                p.pos = first_at
+                fail p.wanted("a name")
+            }
+            out.push(p.finish(from, .Specifier { name: first, from: .None, type_only }))
+        }
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.RBrace, "`}`")?
+    out
+}
+
+/// A name on a module's side, which may be a reserved word such as `default`.
+priv fn Parser.module_name(mut p: Parser) -> u32 fails { Syntax } {
+    if p.at(.Str) { fail p.refuse("roblox-ts does not support string names in `import` and `export`") }
+    if !p.at(.Word) { fail p.wanted("a name") }
+    let from = p.pos
+    let name = p.text_at(p.pos)
+    p.pos += 1
+    p.finish(from, .Ident(move name))
+}
+
+/// The forms of `export` that declare nothing, from the token after `export`; `from` is where
+/// the statement began.
+pub fn Parser.export_statement(mut p: Parser, from: u64) -> Option<u32> fails { Syntax } {
+    let type_only = p.at_word("type") && p.peek(1) is .LBrace | .Star
+    if type_only { p.pos += 1 }
+    if p.eat(.Star) {
+        let name: Option<u32> = if p.eat_word("as") { .Some(p.module_name()?) } else { .None }
+        let spec = p.from_clause()?
+        return .Some(p.finish(from, .ExportAll { spec, name, type_only }))
+    }
+    if p.at(.LBrace) {
+        let items = p.specifiers(false)?
+        if p.at_word("from") {
+            let spec = p.from_clause()?
+            return .Some(p.finish(from, .ExportList { items: move items, spec: .Some(spec), type_only }))
+        }
+        p.end_statement()?
+        return .Some(p.finish(from, .ExportList { items: move items, spec: .None, type_only }))
+    }
+    .None
+}
+
+/// `export default`, from the token after `default`.
+pub fn Parser.export_default(mut p: Parser, from: u64) -> u32 fails { Syntax } {
+    let mods = Mods { exported: true, is_default: true }
+    if p.at_word("function") && !(p.peek(1) is .Word | .Star) {
+        p.pos += 1
+        return p.function_rest(from, .Decl, .None, mods)?
+    }
+    let declares = p.at_word("function") || (p.at_word("interface") && p.peek(1) is .Word && !p.toks[p.pos + 1].newline)
+    if declares { return p.declaration(from, mods)? }
+    if p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) { return p.class_like(from, [], mods, false)? }
+    if p.at_word("async") && p.peek_word(1, "function") { fail unsupported(p, "`async` declarations") }
+    let expr = p.assign()?
+    p.end_statement()?
+    p.finish(from, .ExportDefault(expr))
+}
+
+/// `import("x")`.
+pub fn Parser.import_call(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 1
+    if p.at(.Dot) { fail p.refuse("roblox-ts does not support `import.meta`") }
+    let args = p.args()?
+    p.finish(from, .ImportCall(move args))
+}
+
+priv fn forms(text: str) -> str fails { Syntax } {
+    let a = parse_file(Ast.new(), "t.ts", text)?
+    let out: Vec<str> = []
+    for s in a.children(a.files[0].root) {
+        out.push(match a.nodes[s].data {
+            .Import { name, space, items, type_only, bare, .. } => "import ${name.is_some()} ${space.is_some()} ${items.len()} $type_only $bare"
+            .ImportRequire { type_only, .. } => "require $type_only"
+            .ExportList { items, spec, type_only } => "list ${items.len()} ${spec.is_some()} $type_only"
+            .ExportAll { name, type_only, .. } => "all ${name.is_some()} $type_only"
+            .ExportDefault(_) => "default"
+            .Func { mods, name, .. } => "func ${name.is_some()} ${mods.is_default}"
+            _ => "other"
+        })
+    }
+    std.text.join(out, "; ")
+}
+
+test "every import parses" {
+    assert forms("import 'a'; import a from 'a'; import * as b from 'b'; import {} from 'b'")? == "import false false 0 false true; import true false 0 false false; import false true 0 false false; import false false 0 false false"
+    assert forms("import a, { b, default as c, type D, type as e } from 'a'; import f, * as g from 'a'")? == "import true false 4 false false; import true true 0 false false"
+    assert forms("import type A from 'a'; import type { B } from 'a'; import type from 'a'; import type from from 'a'; import x = require('a')")? == "import true false 0 true false; import false false 1 true false; import true false 0 false false; import true false 0 true false; require false"
+}
+
+test "every export parses" {
+    assert forms("export {}; export { a, b as default, type C }; export * from 'a'; export * as n from 'a'; export type { X } from 'b'")? == "list 0 false false; list 3 false false; all false false; all true false; list 1 true true"
+    assert forms("export default a + b; export default function f() {}\nexport default function () {}")? == "default; func true true; func false true"
+}
