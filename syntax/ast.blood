@@ -217,6 +217,9 @@ pub enum Data {
     /// `import("spec")`.
     ImportCall { args: Vec<u32> }
     Empty
+    /// What roblox-ts refuses with the text `why` wherever it stands. The checker still reads
+    /// `kids`, whose last one gives an expression its type.
+    Refused { why: str, kids: Vec<u32> }
     File { stmts: Vec<u32> }
 
     // Types
@@ -262,6 +265,8 @@ pub enum Data {
     /// `asserts x`, the call only returns when the argument is truthy, or `asserts x is ty`.
     TAsserts { name: str, ty: Option<u32> }
     TParen { ty: u32 }
+    /// `?ty`, `ty?`, `!ty`, `ty!` or `*`: types of documentation comments, which are errors.
+    TJsdoc { ty: Option<u32>, mark: str, behind: bool }
 
     // Members of interfaces and object types
     MField { key: u32, opt: bool, readonly: bool, ty: Option<u32> }
@@ -327,6 +332,10 @@ pub struct SourceFile {
     /// Whether its project lets it import JSON.
     pub json_modules: bool = false
     pub directives: Vec<Directive> = []
+    /// Reading stopped before its end, after a syntax error.
+    pub partial: bool = false
+    /// It has syntax errors, so TypeScript leaves its lesser errors of grammar out.
+    pub broken: bool = false
 }
 
 pub struct Ast {
@@ -334,6 +343,8 @@ pub struct Ast {
     pub files: Vec<SourceFile>
     /// What the `Ids` of the nodes hold.
     priv lists: Vec<u32>
+    /// The syntax errors of its files.
+    pub problems: Vec<Problem> = []
 }
 
 pub fn Ast.new() -> Ast { Ast { nodes: [], files: [], lists: [] } }
@@ -613,6 +624,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         }
         .ExportDefault(expr) => out.push(expr)
         .ImportCall(args) => out.append_copy(args)
+        .Refused { kids, .. } => out.append_copy(kids)
         .ImportAlias { name, target, .. } => { out.push(name)
             out.push(target) }
         .Global(body) => out.push(body)
@@ -667,6 +679,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         .TPred { ty, .. } => out.push(ty)
         .TAsserts { ty, .. } => add(mut out, ty)
         .TParen(ty) => out.push(ty)
+        .TJsdoc { ty, .. } => add(mut out, ty)
         .MField { key, ty, .. } => {
             out.push(key)
             add(mut out, ty)

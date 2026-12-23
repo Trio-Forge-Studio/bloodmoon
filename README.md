@@ -155,3 +155,5 @@ In a terminal, problems show with the source line, underlined; anywhere else, on
 `--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
 only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
+
+After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.

@@ -300,7 +300,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     let at: u64 = 0
     for p in params {
         let .Param { name, ty, init, rest, .. } = a.nodes[p].data else { continue }
-        if a.nodes[name].data is .This { continue }
+        if a.nodes[name].data is .This {
+            if ty is .None {
+                for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+            }
+            continue
+        }
         if ty is .None {
             let given: Option<u32> = .None
             if called is .Some(args) {
@@ -310,7 +315,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             if given is .Some(g) {
                 next.params[at].ty = g
             } else if init is .None {
-                c.report(p, 7006, "Parameter '${a.text(name)}' implicitly has an 'any' type.")
+                for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
             }
         }
         at += 1
@@ -607,7 +612,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         } else if !is_generator(a, func) && wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
             answer = UNDEFINED
         }
-        if declared is .Some(to) && falls && !c.t.parts(to).contains(VOID) && to != ANY && to != UNDEFINED {
+        if declared is .Some(to) && falls && !a.is_absent(body) && !c.t.parts(to).contains(VOID) && to != ANY && to != UNDEFINED {
             let none = returns.len() == 0 && !bare
             if ret is .Some(r) && (none || !c.assignable(a, UNDEFINED, to)) {
                 if none {
@@ -662,9 +667,21 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32, params: Vec
     }
 }
 
+/// Whether a statement belongs to a `static { ... }`.
+priv fn in_static_block(a: syntax.Ast, id: u32) -> bool {
+    let up = id
+    while !(a.nodes[up].data is .File(_) | .Func { .. } | .StaticBlock(_)) { up = a.parent(up) }
+    a.nodes[up].data is .StaticBlock(_)
+}
+
 /// `return`, with or without a value.
 pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>) {
     let top = c.funcs.len()
+    if in_static_block(a, id) {
+        c.report(id, 18041, "A 'return' statement cannot be used inside a class static block.")
+        c.stop()
+        return
+    }
     if top == 0 {
         c.report(id, 1108, "A 'return' statement can only be used within a function body.")
         c.stop()

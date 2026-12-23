@@ -25,7 +25,7 @@ pub fn Parser.arrow(mut p: Parser, returns: bool) -> Option<u32> fails { Syntax 
         .No => { return .None }
         .Yes => {
             // One with a bare name for its parameter has no `:` of its own.
-            let bare = p.peek(1) == Tok.Arrow || (p.at(.Word) && p.peek(2) == Tok.Arrow)
+            let bare = p.at(.Arrow) || p.peek(1) == Tok.Arrow || (p.at(.Word) && p.peek(2) == Tok.Arrow)
             let from = p.pos
             let head = p.arrow_head()?
             return .Some(p.arrow_rest(from, head, returns || !bare)?)
@@ -35,59 +35,51 @@ pub fn Parser.arrow(mut p: Parser, returns: bool) -> Option<u32> fails { Syntax 
     let from = p.pos
     let start = p.toks[from].start
     if p.no_arrow.contains(start) { return .None }
-    let words = p.words
-    let depth = p.depth
-    let no_cond = p.no_cond
-    let made = p.ast.nodes.len()
-    let tried = try p.arrow_head()
-    if tried is .Ok(head) {
+    let mark = p.mark()
+    let head = p.arrow_head()?
+    if p.problems.len() == mark.problems && p.tok() is .Arrow | .LBrace {
         if returns || head.ret is .None { return .Some(p.arrow_rest(from, head, returns)?) }
-        let whole = try p.arrow_rest(from, head, false)
-        if whole is .Ok(id) && p.at(.Colon) { return .Some(id) }
+        let whole = p.arrow_rest(from, head, false)?
+        if p.at(.Colon) { return .Some(whole) }
     }
-    p.pos = from
-    p.words = words
-    p.depth = depth
-    p.no_cond = no_cond
-    p.ast.nodes.truncate(made)
+    p.go_back(mark)
     let _ = p.no_arrow.insert(start)
     .None
 }
 
 priv fn Parser.arrow_ahead(mut p: Parser) -> Ahead {
-    if p.at(.Word) && p.peek(1) == Tok.Arrow { return .Yes }
+    if p.at(.Arrow) || (p.is_name(0) && p.peek(1) == Tok.Arrow) { return .Yes }
     if !p.at_async() { return p.params_ahead() }
     p.pos += 1
-    let found: Ahead = if p.at(.Word) && p.peek(1) == Tok.Arrow { .Yes } else { p.params_ahead() }
+    let found: Ahead = if p.is_name(0) && p.peek(1) == Tok.Arrow { .Yes } else { p.params_ahead() }
     p.pos -= 1
     found
 }
 
-/// Whether the `(` or `<` here opens the parameters of an arrow function.
-priv fn Parser.params_ahead(p: Parser) -> Ahead {
-    if p.at(.Lt) { return if !p.tsx || p.generic_arrow() { .Yes } else { .No } }
-    if !p.at(.LParen) { return .No }
-    let after = p.toks[std.num.min(p.closes[p.pos].to_u64() + 1, p.toks.len() - 1)].tok
-    if after == Tok.Arrow { return .Yes }
-    if after != Tok.Colon { return .No }
-    match p.peek(1) {
-        .RParen | .Ellipsis => .Yes
-        .LBracket | .LBrace => .Maybe
-        .Word => {
-            let word = p.text_at(p.pos + 1)
-            if p.peek(2) == Tok.Word { return if word != "async" && one_of(MODIFIERS, word) && p.text_at(p.pos + 2) != "as" { .Yes } else { .No } }
-            if is_reserved(word) && word != "this" { return .No }
-            match p.peek(2) {
-                .Colon => .Yes
-                .Question => if p.peek(3) is .Colon | .Comma | .Eq | .RParen { .Yes } else { .No }
-                .Comma | .Eq | .RParen => .Maybe
-                _ => .No
-            }
-        }
-        _ => .No
-    }
+/// Whether what follows the `(` here can only be a parameter, even when no `=>` comes.
+priv fn Parser.opens_params(p: Parser) -> bool {
+    if !p.at(.LParen) { return false }
+    if p.peek(1) == Tok.RParen { return p.peek(2) is .Arrow | .Colon | .LBrace }
+    if p.peek(1) == Tok.Ellipsis { return true }
+    if p.word_in(1, ALL_MODIFIERS) && !p.peek_word(1, "async") && p.is_name(2) { return !p.peek_word(2, "as") }
+    if !p.is_name(1) && !p.peek_word(1, "this") { return false }
+    p.peek(2) == Tok.Colon || (p.peek(2) == Tok.Question && p.peek(3) is .Colon | .Comma | .Eq | .RParen)
 }
 
+/// Whether the `(` or `<` here opens the parameters of an arrow function.
+priv fn Parser.params_ahead(p: Parser) -> Ahead {
+    if p.at(.Lt) { return if (if p.tsx { p.generic_arrow() } else { p.opens_generic() }) { .Yes } else { .No } }
+    if p.opens_params() { return .Yes }
+    if !p.at(.LParen) { return .No }
+    // Only a comma, a default or the end can come after the first name of a parameter list.
+    let named = (p.is_name(1) || p.peek_word(1, "this")) && p.peek(2) is .Comma | .Eq | .RParen
+    if !named && !(p.peek(1) is .LBrace | .LBracket | .At) { return .No }
+    let after = p.toks[std.num.min(p.closes[p.pos].to_u64() + 1, p.toks.len() - 1)].tok
+    if after == Tok.Arrow { return .Yes }
+    if after is .Colon | .LBrace { .Maybe } else { .No }
+}
+
+/// Reads up to the `=>`.
 priv fn Parser.arrow_head(mut p: Parser) -> ArrowHead fails { Syntax } {
     let mods = Mods {}
     if p.at_async() && p.peek(1) != Tok.Arrow {
@@ -95,22 +87,24 @@ priv fn Parser.arrow_head(mut p: Parser) -> ArrowHead fails { Syntax } {
         p.pos += 1
     }
     let head = ArrowHead { mods, outer: p.enter_function(mods) }
-    if p.at(.Word) {
+    if p.at(.Word) || p.at(.Arrow) {
         let at = p.pos
-        let name = p.ident()?
+        let name = p.ident()
         head.params.push(p.finish(at, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
     } else {
         head.type_params = p.type_params()?
         head.params = p.params()?
         if p.eat(.Colon) { head.ret = .Some(p.return_type()?) }
     }
-    p.expect(.Arrow, "`=>`")?
     head
 }
 
 priv fn Parser.arrow_rest(mut p: Parser, from: u64, head: ArrowHead, returns: bool) -> u32 fails { Syntax } {
+    let has_body = p.at(.Arrow) || p.at(.LBrace)
+    if p.at(.Arrow) && p.newline() { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1200, "Line terminator not permitted before arrow.") }
+    p.expect(.Arrow, "=>")
     p.words.params = false
-    let body = if p.at(.LBrace) { p.block()? } else { p.assign_in(returns)? }
+    let body = if !has_body { p.ident() } else if p.at(.LBrace) { p.block()? } else if p.lacks_brace() { p.open_block()? } else { p.assign_in(returns)? }
     p.words = head.outer
     p.finish(from, .Func { kind: .Arrow, name: .None, type_params: head.type_params, params: head.params.clone(), ret: head.ret, body: .Some(body), mods: head.mods })
 }

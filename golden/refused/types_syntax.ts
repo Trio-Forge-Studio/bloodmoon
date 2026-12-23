@@ -14,4 +14,4 @@ type Kind = `plain`;
 { value + 1; }
 { isNumber(value); value + 1; }
 { isNumber(value); value.size(); } // differs: the message or its place
-{ let a: readonly number; } // differs: the message or its place
+{ let a: readonly number; }

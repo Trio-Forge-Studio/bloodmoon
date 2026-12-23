@@ -3,11 +3,11 @@ declare const pu: Promise<number> | undefined;
 declare const o: { p: Promise<number>; m(): Promise<number> };
 declare function take(x: unknown): void;
 // ---
-{ async function* f() {} } // differs: the message or its place
-{ async function* f() { yield 1; } } // differs: the message or its place
-{ const f = async function* () {}; } // differs: the message or its place
-{ const x = { async *f() {} }; } // differs: the message or its place
-{ async function f() { for await (const x of [pn]) {} }  } // differs: the message or its place
+{ async function* f() {} }
+{ async function* f() { yield 1; } }
+{ const f = async function* () {}; }
+{ const x = { async *f() {} }; }
+{ async function f() { for await (const x of [pn]) {} }  }
 { const a = pn.then; }
 { const a = pn.andThen; }
 { const a = pn.catch; }
@@ -21,7 +21,7 @@ declare function take(x: unknown): void;
 { const x: { m(): Promise<number> } = { m: async () => 1 }; }
 { const x: { m: () => Promise<number> } = { async m() { return 1; } }; }
 { const x: { m(): Promise<number> } = { async m() { return 1; } }; }
-{ const f = async function g() {}; } // differs: the message or its place
+{ const f = async function g() {}; }
 { const f = async (end: number) => 1; }
 { async function repeat() {} }
 { const P = Promise; P.resolve(1); }

@@ -1,0 +1,135 @@
+namespace syntax
+
+/// Keeps what began at token `from`, which roblox-ts refuses with the text `why` once the
+/// types of `kids` are right.
+pub fn Parser.unported(mut p: Parser, from: u64, why: str, move kids: Vec<u32>) -> u32 {
+    p.finish(from, .Refused { why: why.clone(), kids: move kids })
+}
+
+/// `name: statement`, from its colon. `label` is the name.
+pub fn Parser.labeled(mut p: Parser, from: u64) -> u32 fails { Syntax } {
+    p.pos += 1
+    let body = p.statement()?
+    p.unported(from, rbxts.NO_LABELED_STATEMENT, [body])
+}
+
+/// `break` or `continue`, whose label is what roblox-ts refuses.
+pub fn Parser.leaving(mut p: Parser) -> u32 {
+    let from = p.pos
+    let is_break = p.at_word("break")
+    p.pos += 1
+    let label: Option<u32> = .None
+    if p.at(.Word) && !p.newline() {
+        let at = p.pos
+        let _ = p.ident()
+        label = .Some(p.unported(at, rbxts.NO_LABELED_STATEMENT, []))
+    }
+    p.end_statement()
+    label ?? if is_break { p.finish(from, .Break) } else { p.finish(from, .Continue) }
+}
+
+/// `for (init in expr) body`, from the word `in`.
+pub fn Parser.for_in(mut p: Parser, from: u64, init: u32) -> u32 fails { Syntax } {
+    let at = p.pos
+    p.pos += 1
+    let expr = p.expression()?
+    // Its variable is a string, as if it went over one.
+    let key = p.finish(at, .Str(""))
+    p.expect(.RParen, ")")
+    let body = p.statement()?
+    let loop_ = p.finish(from, .ForOf { init, expr: key, body })
+    p.unported(from, rbxts.NO_FOR_IN_STATEMENT, [expr, loop_])
+}
+
+/// A regular expression, from its first `/`.
+pub fn Parser.regex(mut p: Parser) -> u32 {
+    let s: [u8] = p.src
+    let open = p.toks[p.pos].start.to_u64()
+    let i = open + 1
+    let in_class = false
+    let closed = false
+    while i < s.len() && s[i] != '\n' && s[i] != '\r' {
+        let c = s[i]
+        i += 1
+        if c == '\\' {
+            if i < s.len() && s[i] != '\n' { i += 1 }
+        } else if c == '[' {
+            in_class = true
+        } else if c == ']' {
+            in_class = false
+        } else if c == '/' && !in_class {
+            closed = true
+            break
+        }
+    }
+    while closed && is_word_part(byte_at(s, i)) { i += 1 }
+    let from = p.pos
+    if !closed { i = regex_guess(s, open, i) }
+    let end = i.to_u32()
+    p.forget(open.to_u32())
+    p.toks[from].tok = .Str
+    p.toks[from].end = end
+    p.pos += 1
+    p.rescan(end)
+    if !closed { p.error_at(open.to_u32(), end, 1161, "Unterminated regular expression literal.") }
+    p.unported(from, rbxts.NO_REGEX, [])
+}
+
+/// Where TypeScript thinks a regular expression that is never closed was meant to end: at a
+/// bracket that is not its own.
+priv fn regex_guess(s: [u8], open: u64, end: u64) -> u64 {
+    let i = open + 1
+    let classes: u64 = 0
+    let groups: u64 = 0
+    let counting = false
+    while i < end {
+        let c = s[i]
+        if c == '\\' {
+            i += 1
+        } else if c == '[' {
+            classes += 1
+        } else if c == ']' && classes > 0 {
+            classes -= 1
+        } else if classes == 0 {
+            if c == '{' {
+                counting = true
+            } else if c == '}' && counting {
+                counting = false
+            } else if !counting {
+                if c == '(' {
+                    groups += 1
+                } else if c == ')' && groups > 0 {
+                    groups -= 1
+                } else if c is ')' | ']' | '}' {
+                    break
+                }
+            }
+        }
+        i += 1
+    }
+    i = std.num.min(i, end)
+    while s[i - 1] is ' ' | '\t' | ';' { i -= 1 }
+    i
+}
+
+/// `get key() { ... }` or `set key(value) { ... }` in an object literal.
+pub fn Parser.object_accessor(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 1
+    let key = p.prop_key()?
+    let func = p.function_rest(from, .Method, .None, Mods {})?
+    let value = p.unported(from, rbxts.NO_GETTER_SETTER, [func])
+    p.finish(from, .Prop { key, value })
+}
+
+/// Whether a node is a statement rather than an expression.
+pub fn Ast.is_statement(a: Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Var { .. } | .Eval(_) | .Block(_) | .If { .. } | .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Return(_) | .Throw(_) | .Try { .. } |
+            .Break | .Continue | .Switch { .. } | .Empty | .Interface { .. } | .Alias { .. } | .Enum { .. } | .Namespace { .. } => true
+        .Func { kind: .Decl, .. } => true
+        .Class { is_expr, .. } => !is_expr
+        .Refused { .. } => !(a.nodes[a.parent(id)].data is .Prop { .. }) && a.is_statement(a.parent(id))
+        _ => false
+    }
+}

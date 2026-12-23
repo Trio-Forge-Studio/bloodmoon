@@ -228,6 +228,8 @@ pub fn Bound.report(mut b: Bound, node: u32, code: u32, move text: str) {
 /// Declares `name`, an identifier node, in the innermost scope.
 pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
     let .Ident(text) = a.nodes[name].data else { return }
+    // A name the parser missed was reported there.
+    if text == "" { return }
     let what: Meaning = if kind is .Interface | .Alias | .TypeParam { .Type } else { .Value }
     if b.held(text, what) is .Some(sym) {
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
@@ -395,7 +397,13 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
     if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
-            if b.find(name, .Value) is .Some(sym) { b.of[id] = b.follow(a, id, sym, .Value) } else { b.unknown(id, name, false) }
+            if b.find(name, .Value) is .Some(sym) {
+                b.of[id] = b.follow(a, id, sym, .Value)
+            } else if name != "" && b.find(name, .Type) is .None && a.nodes[a.parent(id)].data is .Short(_) {
+                b.report(id, 18004, "No value exists in scope for the shorthand property '$name'. Either declare one or provide an initializer.")
+            } else {
+                b.unknown(id, name, false)
+            }
         }
         .TName { name, args } => {
             b.visit_all(a, args)
@@ -415,6 +423,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, func)
         }
         .MField { key, ty, .. } => {
+            b.untyped_field(a, id)
             b.visit_key(a, key)
             b.visit_opt(a, ty)
         }
@@ -422,7 +431,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit_key(a, key)
             b.visit(a, func)
         }
-        .Func { kind, type_params, params, ret, body, .. } => {
+        .Func { kind, name: own, type_params, params, ret, body, .. } => {
             for p in params {
                 if a.nodes[p].data is .Param { name, decorators, is_prop, .. } {
                     b.visit_all(a, decorators)
@@ -434,6 +443,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             }
             b.push()
             b.type_params(a, a.list(type_params))
+            b.untyped_function(a, id)
+            if kind is .Expr && own is .Some(named) { b.declare(a, named, id, .Func, false) }
             for p in params {
                 if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
             }
@@ -451,6 +462,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Var { decls, .. } => {
             for d in decls {
                 if a.nodes[d].data is .Decl { name, ty, init, .. } {
+                    b.untyped_variable(a, d)
                     b.visit_opt(a, ty)
                     b.visit_binding(a, name)
                     b.visit_opt(a, init)
@@ -523,7 +535,10 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.write(a, expr)
         }
         .TCond { check, bound, yes, no } => b.visit_conditional(a, check, bound, yes, no)
-        .TMapped { param, renamed, ty, .. } => b.visit_mapped(a, param, renamed, ty)
+        .TMapped { param, renamed, ty, .. } => {
+            if ty is .None { b.report(id, 7039, "Mapped object type implicitly has an 'any' template type.") }
+            b.visit_mapped(a, param, renamed, ty)
+        }
         .TInfer(param) => b.visit_infer(a, param)
         // Its namespace is not resolved yet.
         .Class { .. } | .CField { .. } | .CMethod { .. } | .Accessor { .. } => b.visit_class(a, id)

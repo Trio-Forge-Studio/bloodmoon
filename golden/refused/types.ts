@@ -101,8 +101,8 @@ declare function h<T extends { id: number }>(x: T): T;
 { const a: unknown = 1; if (typeIs(a, "number")) a + 1; }
 { const a: never = 1; } // differs: the message or its place
 { const a: () => number = () => { throw "x"; }; }
-{ 1 = 2; } // differs: the message or its place
-{ f(1) = 2; } // differs: the message or its place
+{ 1 = 2; }
+{ f(1) = 2; }
 { xs.size = 1; } // differs: the message or its place
 { let z2 = z3; let z3 = 1; } // differs: the message or its place
 { const w = { a: 1, a: 2 }; } // differs: the message or its place
