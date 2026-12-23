@@ -43,10 +43,13 @@ Both must print the same.
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring declarations, templates, the array, string, `Map`,
+array literals with spreads, destructuring, templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
 constructors, `throw`, `try`, and `export`ed declarations.
+
+Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
+except a value of type `any` with `[...]`, on which roblox-ts crashes.
 
 ## What does not yet
 
@@ -55,7 +58,7 @@ constructors, `throw`, `try`, and `export`ed declarations.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - Classes, namespaces, `async`, generators and JSX.
-- Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
+- `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library

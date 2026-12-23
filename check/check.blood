@@ -173,9 +173,8 @@ pub fn Checker.forget(mut c: Checker, key: str) {
 /// Forgets everything the code under `id` assigns, before a loop runs it again.
 pub fn Checker.forget_writes(mut c: Checker, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
-        .Assign { left, .. } => {
-            if c.ref_key(a, left) is .Some(key) { c.forget(key) }
-        }
+        .Assign { left, .. } => c.forget_target(a, left)
+        .ForOf { init, .. } => c.forget_target(a, init)
         .Step { expr, .. } => {
             if c.ref_key(a, expr) is .Some(key) { c.forget(key) }
         }
@@ -711,6 +710,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         let .Some(e) = init else { return .None }
         let given = c.expr(a, e, .Some(declared))
         c.expect_assignable(a, e, given, declared, 2322)
+        c.enough_items(a, name, given, declared, e)
         return .Some(given)
     }
     let .Some(e) = init else {
@@ -725,57 +725,10 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         let sig = c.signature(a, a.skip_down(e))
         c.bind_types(a, name, c.t.callable([sig]))
     }
-    let given = c.expr(a, e, .None)
+    let given = c.expr(a, e, c.literal_want(a, e, c.binding_want(a, name)))
     let widened = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
-    c.bind_types(a, name, widened)
+    c.bind_from(a, name, widened, .Some(e))
     .Some(given)
-}
-
-/// Gives `ty` to a name, or spreads it over a pattern.
-pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) {
-    c.node_ty[name] = ty
-    match a.nodes[name].data {
-        .Ident(_) => {
-            let sym = c.b.of[name]
-            if sym != NO_SYM { c.sym_ty.insert(sym, ty) }
-        }
-        .ObjPat(items) => {
-            for i in items {
-                let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
-                if rest {
-                    c.report(i, 0, "roblox-ts does not support `...` in destructuring")
-                    continue
-                }
-                let held: u32 = ANY
-                if c.key_name(a, key ?? inner) is .Some(text) {
-                    held = c.member_type(a, i, ty, text, .None)
-                } else {
-                    c.report(i, 0, "Bloodmoon needs a constant key here")
-                }
-                c.bind_types(a, inner, c.with_default(a, held, init))
-            }
-        }
-        .ArrPat(items) => {
-            for n in 0..items.len() {
-                let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
-                if rest {
-                    c.report(items[n], 0, "roblox-ts does not support `...` in destructuring")
-                    continue
-                }
-                let held: u32 = ANY
-                let kind = c.t.kinds[ty].clone()
-                if kind is .Tuple(parts) && n < parts.len() {
-                    held = parts[n]
-                } else if c.element_type(a, ty) is .Some(elem) {
-                    held = elem
-                } else {
-                    c.report(name, 2488, "Type '${c.t.show(ty)}' is not an array type.")
-                }
-                c.bind_types(a, inner, c.with_default(a, held, init))
-            }
-        }
-        _ => {}
-    }
 }
 
 /// The type of a binding whose default is `init`.
@@ -1366,16 +1319,13 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
                 c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
             c.forget_writes(a, body)
-            if c.ref_key(a, init) is .Some(key) { c.forget(key) }
+            c.forget_target(a, init)
             // Without a single turn, a variable from outside is as it was.
             let exit = c.flow.clone()
             if a.nodes[init].data is .Var { decls, .. } {
                 if a.nodes[decls[0]].data is .Decl { name, .. } { c.bind_types(a, name, elem) }
             } else {
-                if a.nodes[a.skip_down(init)].data is .Ident(_) { let _ = c.flow.unset.remove(c.b.of[a.skip_down(init)]) }
-                let held = c.expr(a, init, .None)
-                c.expect_assignable(a, init, elem, held, 2322)
-                if c.ref_key(a, init) is .Some(key) { c.assigned(a, key, held, elem) }
+                c.assign_part(a, init, init, .None, elem, .None)
             }
             c.loop_body(a, body, .None, exit)
         }
@@ -1706,6 +1656,8 @@ pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let decl = c.b.syms[sym].decls[0]
     let whole = decl
     while !(a.nodes[whole].data is .Decl { .. } | .File(_)) { whole = a.parent(whole) }
+    // A default in a pattern may read the names before it.
+    if a.nodes[whole].data is .Decl { name: pattern, .. } && whole != decl && a.within(id, pattern) { whole = decl }
     if a.nodes[id].start < a.nodes[whole].end && a.file_of(id) == a.file_of(decl) && func_of(a, id) == func_of(a, decl) && !(a.nodes[a.parent(id)].data is .TTypeof { .. }) {
         c.report(id, 2448, "Block-scoped variable '$name' used before its declaration.")
         return
@@ -1871,7 +1823,7 @@ pub fn Checker.pick_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wante
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
     let shape = Shape {}
     let target: Option<u32> = .None
-    if wanted is .Some(w) {
+    if wanted is .Some(w) && w != ANY {
         let picked = c.pick_target(a, props, w)
         if picked != NEVER { target = .Some(picked) }
     }
@@ -1895,6 +1847,10 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                     }
                     continue
                 }
+            }
+            .ShortInit { .. } => {
+                c.report(p, 1312, "Did you mean to use a ':'? An '=' can only follow a property name when the containing object literal is part of a destructuring pattern.")
+                continue
             }
             .Short(name) => {
                 let .Ident(text) = a.nodes[name].data else { continue }
@@ -2174,18 +2130,15 @@ pub fn Checker.comparable(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool
 pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 {
     let target = a.skip_down(left)
     if a.nodes[target].data is .Array(_) | .Object(_) {
-        c.report(left, 0, "Bloodmoon does not support destructuring assignments yet")
-        return ANY
+        if op != syntax.Op.Set || target != left {
+            c.report(left, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+            return ANY
+        }
+        return c.assign_pattern(a, left, right)
     }
-    // What the slot takes, whatever flow knows of it now.
     let key = c.ref_key(a, target)
-    let known: Option<u32> = if key is .Some(k) { c.flow.facts.remove(k) } else { .None }
-    // Giving a variable its first value does not read it.
-    let first = op == syntax.Op.Set && a.nodes[target].data is .Ident(_) && c.flow.unset.remove(c.b.of[target])
-    let slot = c.expr(a, target, .None)
-    if first { let _ = c.flow.unset.insert(c.b.of[target]) }
-    if key is .Some(k) && known is .Some(ty) { c.flow.facts.insert(k.clone(), ty) }
-    c.writable(a, target)
+    let known: Option<u32> = if key is .Some(k) { c.flow.facts.lookup(k) } else { .None }
+    let slot = c.slot_type(a, target)
     if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const {
         // The binder has reported it.
         return c.expr(a, right, .None)
