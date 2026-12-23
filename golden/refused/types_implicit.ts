@@ -15,7 +15,7 @@ type T = new (string) => void;
 type T = { (undefined): void };
 type T = { (a) };
 type T = { new (a) };
-interface I { m(a: number); } // differs: the message or its place
+interface I { m(a: number); }
 interface I { m?(string): void; }
 interface I { f; readonly g?; "h i"; }
 declare let v;

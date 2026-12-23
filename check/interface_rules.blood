@@ -1,0 +1,391 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What TypeScript asks of an interface as a whole, and of the index signatures of any object
+// type: that it fits what it extends, that its bases agree, that its declarations agree, and
+// that its properties fit its index signatures.
+
+/// The key a member of an interface, an object type or a class is declared by.
+priv fn declared_key(a: syntax.Ast, m: u32) -> Option<u32> {
+    match a.nodes[m].data {
+        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => .Some(key)
+        .Param { name, .. } => .Some(name)
+        _ => key_of(a, m)
+    }
+}
+
+/// The name of a property as its declaration writes it.
+priv fn written_name(a: syntax.Ast, p: Prop) -> str { if declared_key(a, p.decl) is .Some(key) { a.text(key) } else { p.name } }
+
+/// Checks one declaration of an interface, whose members are `members`.
+pub fn Checker.interface_rules(mut c: Checker, a: syntax.Ast, id: u32, name: u32, members: Vec<u32>) {
+    let sym = c.b.of[name]
+    if sym == NO_SYM { return }
+    let first = c.b.syms[sym].decls[0] == id
+    if first && c.extends_right(a, sym, name) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
+    c.check_bases(a, sym)
+    c.twice_written(a, members)
+    c.same_everywhere(a, sym, members)
+    if first { c.twice_indexed(a, c.ops.members[c.list_members(a, sym)].indexes.clone()) }
+}
+
+/// Checks an object type written in place.
+pub fn Checker.object_type_rules(mut c: Checker, a: syntax.Ast, id: u32, members: Vec<u32>) {
+    let ty = c.type_node(a, id)
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return }
+    c.check_indexes(a, id, sym, ty)
+    c.twice_written(a, members)
+    c.same_everywhere(a, sym, members)
+    c.twice_indexed(a, [m for m in members if a.nodes[m].data is .MIndex { .. }])
+}
+
+/// Checks the index signatures of a class.
+pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, members: Vec<u32>) {
+    if sym == NO_SYM { return }
+    let own = [m for m in members if a.nodes[m].data is .MIndex { .. } && !is_static(a, m)]
+    c.check_indexes(a, id, sym, c.instance_of(a, sym))
+    c.check_static_indexes(a, id, sym)
+    c.twice_indexed(a, own)
+}
+
+// ---- Bases ----
+
+/// Whether the interface `sym` is among what `at` extends.
+priv fn Checker.leads_to(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    for base in c.listed_bases(a, at) {
+        let .Ref { sym: up, .. } = c.t.kinds[base] else { continue }
+        if up == sym { return true }
+        if !(c.b.syms[up].kind is .Interface) || !seen.insert(up) { continue }
+        if c.leads_to(a, up, sym, mut seen) { return true }
+    }
+    false
+}
+
+/// What the interfaces declared as `sym` extend, without what leads back to `sym`.
+pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let all = c.listed_bases(a, sym)
+    let decl = c.b.syms[sym].decls[0]
+    if c.b.syms[sym].lib || a.origin(decl) != syntax.Origin.Module { return all }
+    let out: Vec<u32> = []
+    for base in all {
+        if c.t.kinds[base] is .Ref { sym: up, .. } {
+            let seen: Set<u32> = Set.new()
+            if up == sym || c.leads_to(a, up, sym, mut seen) { continue }
+        }
+        out.push(base)
+    }
+    out
+}
+
+/// Whether an interface can extend `ty`.
+priv fn Checker.can_be_base(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Any | .NonPrimitive => true
+        .Param { bound, .. } => if bound is .Some(b) { c.can_be_base(a, b) } else { false }
+        .Mapped { .. } => !c.is_generic_mapped(a, ty)
+        .Inter(items) => {
+            for i in items {
+                if !c.can_be_base(a, i) { return false }
+            }
+            true
+        }
+        _ => c.t.is_object(ty)
+    }
+}
+
+/// Reports what the interface `sym` cannot extend.
+priv fn Checker.check_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
+    for n in c.ops.members[c.list_members(a, sym)].bases.clone() {
+        // What is no name is an error of its own.
+        if !(a.nodes[n].data is .TName { .. } | .TQualified { .. }) { continue }
+        let word = a.text(n)
+        if word is "any" | "number" | "boolean" | "never" | "unknown" {
+            c.report(n, 2840, "An interface cannot extend a primitive type like '$word'. It can only extend other named object types.")
+            continue
+        }
+        // The declarations of Roblox have a namespace of this name.
+        if word == "string" {
+            c.report(n, 2709, "Cannot use namespace 'string' as a type.")
+            continue
+        }
+        if word is "symbol" | "object" {
+            c.report(n, 2552, "Cannot find name '$word'. Did you mean '${if word == "symbol" { "Symbol" } else { "Object" }}'?")
+            continue
+        }
+        if word == "undefined" {
+            c.report(n, 2749, "'undefined' refers to a value, but is being used as a type here. Did you mean 'typeof undefined'?")
+            continue
+        }
+        let ty = c.type_node(a, n)
+        if !c.can_be_base(a, ty) { c.report(n, 2312, "An interface can only extend an object type or intersection of object types with statically known members.") }
+    }
+}
+
+/// Reports an interface that does not fit what it extends. Answers whether its bases agree.
+priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    if c.leads_to(a, sym, sym, mut seen) {
+        c.report(name, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.")
+        return false
+    }
+    let own = c.instance_of(a, sym)
+    let this = c.self_type(a, sym)
+    let .Ref { args, .. } = c.t.kinds[own].clone() else { return false }
+    let bases = [b for b in c.bases_of(a, sym, args) if b != ANY && c.can_be_base(a, b)]
+    if !c.bases_agree(a, sym, name, bases) { return false }
+    for base in bases {
+        if c.assignable(a, own, base) || c.fits_as_this(a, this, base) { continue }
+        let why = c.explain(a, own, base, 2430)
+        c.report(name, why.0, why.1.clone())
+    }
+    true
+}
+
+/// Whether `this` has every property of `base` where `this` in `base` is `this` too.
+priv fn Checker.fits_as_this(mut c: Checker, a: syntax.Ast, this: u32, base: u32) -> bool {
+    if c.calls_of(a, base).len() > 0 || c.news_of(a, base).len() > 0 || c.indexes_of(a, base).len() > 0 { return false }
+    for want in c.gather(a, base, this, true) {
+        let .Some(have) = c.prop(a, this, want.name) else {
+            if want.opt { continue }
+            return false
+        }
+        if have.opt && !want.opt || !c.access_fits(a, have.decl, want.decl) || !c.assignable(a, c.read_type(have), c.read_type(want)) { return false }
+    }
+    true
+}
+
+/// Reports two bases that have different properties of one name, which `sym` does not write.
+priv fn Checker.bases_agree(mut c: Checker, a: syntax.Ast, sym: u32, name: u32, bases: Vec<u32>) -> bool {
+    if bases.len() < 2 { return true }
+    let this = c.self_type(a, sym)
+    let m = c.list_members(a, sym)
+    let found: Map<str, (Prop, u32)> = Map.new()
+    let agree = true
+    for base in bases {
+        for p in c.gather(a, base, this, true) {
+            if c.ops.members[m].at.contains(p.name) { continue }
+            let .Some(old) = found.lookup(p.name) else {
+                found.insert(p.name.clone(), (p.clone(), base))
+                continue
+            }
+            if c.agree_on(a, old.0, p) { continue }
+            agree = false
+            let one = c.shown(a, old.1)
+            let other = c.shown(a, base)
+            let mine = c.shown(a, c.instance_of(a, sym))
+            c.report(name, 2320, "Interface '$mine' cannot simultaneously extend types '$one' and '$other'.\n  Named property '${written_name(a, p)}' of types '$one' and '$other' are not identical.")
+        }
+    }
+    agree
+}
+
+priv fn Checker.agree_on(mut c: Checker, a: syntax.Ast, x: Prop, y: Prop) -> bool {
+    if x.decl == y.decl && x.ty == y.ty { return true }
+    let access = access_of(a, x.decl)
+    if access != access_of(a, y.decl) || (!(access is .Public) && x.decl != y.decl) { return false }
+    x.opt == y.opt && x.readonly == y.readonly && c.identical(a, x.ty, y.ty)
+}
+
+// ---- Several declarations ----
+
+/// Reports the properties one declaration writes twice.
+priv fn Checker.twice_written(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let seen: Map<str, u32> = Map.new()
+    for m in members {
+        let .MField { key, .. } = a.nodes[m].data else { continue }
+        if a.nodes[key].data is .Computed(_) { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        if seen.lookup(name) is .Some(old) {
+            for at in [old, key] { c.report(at, 2300, "Duplicate identifier '$name'.") }
+        } else {
+            seen.insert(name, key)
+        }
+    }
+}
+
+/// Whether the member `m` may add to what `old` declares.
+priv fn may_join(a: syntax.Ast, old: u32, m: u32) -> bool {
+    match a.nodes[m].data {
+        .MMethod { .. } => a.nodes[old].data is .MMethod { .. } | .CMethod { .. }
+        .MAccessor { is_get, .. } => a.nodes[old].data is .MAccessor { is_get: other, .. } && other != is_get
+        _ => true
+    }
+}
+
+/// Compares each of `members` with what the same name is elsewhere in `sym`.
+priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members: Vec<u32>) {
+    let at = c.list_members(a, sym)
+    let of_class = c.b.syms[sym].kind is .Class
+    for m in members {
+        let .Some(key) = declared_key(a, m) else { continue }
+        let .Some(named) = c.key_of(a, key) else { continue }
+        let .Some(i) = c.ops.members[at].at.lookup(named.0) else { continue }
+        let decls = c.ops.members[at].slots[i].decls.clone()
+        let model = decls[0]
+        if of_class && c.prop(a, c.instance_of(a, sym), named.0) is .Some(p) && c.home_of(a, p.decl) == sym { model = p.decl }
+        let clash = false
+        for d in decls {
+            if d == m { break }
+            if !may_join(a, d, m) { clash = true }
+        }
+        if clash {
+            for d in decls {
+                c.report(declared_key(a, d) ?? d, 2300, "Duplicate identifier '${a.text(key)}'.")
+                if d == m { break }
+            }
+            continue
+        }
+        let .MField { ty: written, opt, readonly, .. } = a.nodes[m].data else { continue }
+        if model == m {
+            for d in decls {
+                if d != m && a.nodes[d].data is .MField { opt: other, readonly: fixed, .. } && (other != opt || fixed != readonly) {
+                    c.unlike(a, key)
+                    break
+                }
+            }
+            continue
+        }
+        let whole = c.self_type(a, sym)
+        let .Some(p) = c.prop(a, whole, named.0) else { continue }
+        let ty = c.read_type(p)
+        let mine = if written is .Some(t) { c.type_node(a, t) } else { ANY }
+        if opt { mine = c.t.union([mine, UNDEFINED]) }
+        if !c.identical(a, ty, mine) {
+            c.report(key, 2717, "Subsequent property declarations must have the same type.  Property '${a.text(key)}' must be of type '${c.shown(a, ty)}', but here has type '${c.shown(a, mine)}'.")
+        }
+        // Only what `readonly` says counts: a getter alone is none.
+        let fixed = p.readonly && !(a.nodes[model].data is .MAccessor { .. } | .Accessor { .. })
+        if p.opt != opt || fixed != readonly || !(access_of(a, model) is .Public) {
+            c.unlike(a, key)
+            // Nothing else looks at the side of the class.
+            if a.nodes[model].data is .CField { key: other, .. } { c.unlike(a, other) }
+        }
+    }
+}
+
+priv fn Checker.unlike(mut c: Checker, a: syntax.Ast, key: u32) { c.report(key, 2687, "All declarations of '${a.text(key)}' must have identical modifiers.") }
+
+// ---- Index signatures ----
+
+/// Reports a write to `x.name` or `x[key]` that goes through an index signature which only reads.
+pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) {
+    let (object, by) = match a.nodes[target].data {
+        .Member { object, name, .. } => (object, c.t.str_lit(name, false))
+        .Index { object, index, .. } => (object, c.node_ty[index])
+        _ => { return }
+    }
+    let base = c.non_null(c.node_ty[object])
+    if base == ANY || c.t.is_waiting(base) || c.t.kinds[base] is .Space { .. } { return }
+    for key in c.t.parts(by) {
+        if c.key_from(key) is .Some(named) && c.prop(a, base, named.0) is .Some(_) { continue }
+        if c.index_for(a, base, key) is .Some(i) && i.readonly {
+            c.report(target, 2542, "Index signature in type '${c.shown(a, base)}' only permits reading.")
+            return
+        }
+    }
+}
+
+/// Reports the index signatures among `nodes` that share a kind of key.
+priv fn Checker.twice_indexed(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>) {
+    let found: Map<u32, Vec<u32>> = Map.new()
+    for n in nodes {
+        let .MIndex { key, .. } = a.nodes[n].data else { continue }
+        for k in c.t.parts(c.type_node(a, key)) {
+            let all = found.lookup(k) ?? []
+            all.push(n)
+            found.insert(k, all)
+        }
+    }
+    for k in found.keys_view().to_vec() {
+        let all = found.lookup(k) ?? []
+        if all.len() < 2 { continue }
+        for n in all { c.report(n, 2374, "Duplicate index signature for type '${c.shown(a, k)}'.") }
+    }
+}
+
+/// Whether the member `m` is written in `sym` itself, or in the object type `id`.
+priv fn Checker.is_own(c: Checker, a: syntax.Ast, id: u32, sym: u32, m: u32) -> bool {
+    if a.nodes[id].data is .Class { .. } && c.home_of(a, m) == sym { return true }
+    a.parent(m) == id || c.b.syms[sym].decls.contains(a.parent(m))
+}
+
+/// The index signature by `by` that is written in `sym` itself, or in the object type `id`.
+priv fn Checker.own_index(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, by: u32) -> Option<u32> {
+    let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
+    if a.nodes[id].data is .Class { members, .. } { nodes.append_copy(members) }
+    for n in nodes {
+        let .MIndex { key, .. } = a.nodes[n].data else { continue }
+        if is_static(a, n) { continue }
+        if c.t.parts(c.type_node(a, key)).contains(by) { return .Some(n) }
+    }
+    .None
+}
+
+/// Reports the static members of the class at `id` that do not fit its static index signatures.
+priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let all = c.class_indexes(a, sym, true)
+    if all.len() == 0 { return }
+    let .Class { members, .. } = a.nodes[id].data else { return }
+    for m in members {
+        let .Some(key) = key_of(a, m) else { continue }
+        if !is_static(a, m) { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        let .Some(p) = c.static_prop(a, sym, name) else { continue }
+        if p.decl != m { continue }
+        let by = c.key_type(p)
+        let held = c.read_type(p)
+        for i in all {
+            if c.key_applies(a, by, i.key) && !c.assignable(a, held, i.ty) { c.no_index_fit(a, m, p, held, i) }
+        }
+    }
+}
+
+priv fn Checker.no_index_fit(mut c: Checker, a: syntax.Ast, node: u32, p: Prop, held: u32, i: Index) {
+    c.report(node, 2411, "Property '${written_name(a, p)}' of type '${c.shown(a, held)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.")
+}
+
+/// Reports what does not fit the index signatures of `ty`, which `sym` declares. What it only
+/// inherits is not its fault, unless nothing it extends has both.
+priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: u32) {
+    let all = c.indexes_of(a, ty)
+    if all.len() == 0 { return }
+    let bases: Vec<u32> = []
+    let whole: Option<u32> = .None
+    if a.nodes[id].data is .Interface { name, .. } {
+        whole = .Some(name)
+        if c.t.kinds[ty].clone() is .Ref { args, .. } { bases = c.bases_of(a, sym, args) }
+    }
+    for p in c.all_props(a, ty) {
+        let key = c.key_type(p)
+        let held = c.read_type(p)
+        for i in all {
+            if !c.key_applies(a, key, i.key) || c.assignable(a, held, i.ty) { continue }
+            let at: Option<u32> = if c.is_own(a, id, sym, p.decl) { .Some(p.decl) } else { c.own_index(a, id, sym, i.key) }
+            if at is .None {
+                let known = false
+                for b in bases {
+                    if c.prop(a, b, p.name) is .Some(_) && c.indexes_of(a, b).any({ x => x.key == i.key }) { known = true }
+                }
+                if !known { at = whole }
+            }
+            if at is .Some(node) { c.no_index_fit(a, node, p, held, i) }
+        }
+    }
+    for x in all {
+        for i in all {
+            if x.key == i.key || !c.key_applies(a, x.key, i.key) || c.assignable(a, x.ty, i.ty) { continue }
+            let at = c.own_index(a, id, sym, x.key)
+            if at is .None { at = c.own_index(a, id, sym, i.key) }
+            if at is .None {
+                let known = false
+                for b in bases {
+                    let has = c.indexes_of(a, b)
+                    if has.any({ h => h.key == x.key }) && has.any({ h => h.key == i.key }) { known = true }
+                }
+                if !known { at = whole }
+            }
+            if at is .Some(node) { c.report(node, 2413, "'${c.shown(a, x.key)}' index type '${c.shown(a, x.ty)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.") }
+        }
+    }
+}

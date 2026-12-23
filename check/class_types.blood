@@ -47,6 +47,7 @@ pub fn is_static(a: syntax.Ast, member: u32) -> bool {
     match a.nodes[member].data {
         .CField { mods, .. } | .CMethod { mods, .. } | .Accessor { mods, .. } => mods.is_static
         .StaticBlock(_) => true
+        .MIndex { is_static: fixed, .. } => fixed
         _ => false
     }
 }
@@ -287,6 +288,18 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
     shape
 }
 
+/// Adds the index signatures the class `sym` writes to its shape, or to that of its static side.
+priv fn Checker.written_indexes(mut c: Checker, a: syntax.Ast, sym: u32, shape: u32, statics: bool) {
+    let .Class { members, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return }
+    for m in members {
+        let .MIndex { key, value, readonly, is_static: fixed } = a.nodes[m].data else { continue }
+        if fixed != statics { continue }
+        let by = c.type_node(a, key)
+        let ty = c.type_node(a, value)
+        for part in c.t.parts(by) { add_index(mut c.t.shapes[shape], Index { key: part, ty, readonly }) }
+    }
+}
+
 /// The members a class gives its instances, without those it inherits.
 pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let decls = c.b.syms[sym].decls.clone()
@@ -295,17 +308,7 @@ pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     c.shapes.insert(sym, at)
     let types: Vec<u32> = []
     if c.class_base(a, sym) is .Some(base) { types.push(base.instance) }
-    if a.nodes[decls[0]].data is .Class { members, .. } {
-        for m in members {
-            if a.nodes[m].data is .MIndex { key, value } {
-                let by = c.type_node(a, key)
-                let ty = c.type_node(a, value)
-                for part in c.t.parts(by) {
-                    add_index(mut c.t.shapes[at], Index { key: part, ty, readonly: a.text(m).starts_with("readonly") })
-                }
-            }
-        }
-    }
+    c.written_indexes(a, sym, at, false)
     if decls.len() > 1 {
         // What the interfaces of the same name add.
         let more = c.listed_shape(a, sym)
@@ -326,6 +329,7 @@ pub fn Checker.static_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     c.t.shapes.push(move shape)
     let at = (c.t.shapes.len() - 1).to_u32()
     c.statics.insert(sym, at)
+    c.written_indexes(a, sym, at, true)
     at
 }
 

@@ -212,7 +212,7 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     if c.bases.lookup(sym) is .None {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
-        let types = c.listed_bases(a, sym)
+        let types = c.straight_bases(a, sym)
         c.bases.insert(sym, types.clone())
         // `is_lib_type` follows them all the way up.
         for t in types {
@@ -226,9 +226,11 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
 
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
     let nodes = c.ops.members[c.list_members(a, sym)].bases.clone()
     let types: Vec<u32> = []
     for n in nodes { types.push(c.type_node(a, n)) }
+    c.ops.listed.insert(sym, types.clone())
     types
 }
 
@@ -302,10 +304,10 @@ priv fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Inde
     let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
     let out: Vec<Index> = []
     for n in nodes {
-        let .MIndex { key, value } = a.nodes[n].data else { continue }
+        let .MIndex { key, value, readonly, .. } = a.nodes[n].data else { continue }
         let by = c.type_node(a, key)
         let ty = c.type_node(a, value)
-        for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly: a.text(n).starts_with("readonly") }) }
+        for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly }) }
     }
     let computed = c.ops.members[c.list_members(a, sym)].computed.clone()
     if computed.len() > 0 { c.listed_named(a, sym, computed, mut out) }
