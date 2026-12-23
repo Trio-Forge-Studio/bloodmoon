@@ -241,6 +241,16 @@ priv fn Drawing.visit(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
         .Func { .. } | .StaticBlock(_) => d.apart(a, b, id)
         .CField { .. } | .Block(_) if starts_anew(a, id) => d.apart(a, b, id)
         .Ident(_) => d.note_write(a, b, id)
+        .CMethod { func, .. } | .MethodDef { func, .. } | .Accessor { func, .. } => {
+            // Its name and its decorators are part of it.
+            let cur = d.cur
+            d.cur = d.add(.Start, if sees_out(a, func) { func } else { NO_NODE }, NO_FLOW)
+            for part in a.children(id) {
+                if part != func { d.visit(a, b, part) }
+            }
+            d.cur = cur
+            d.visit(a, b, func)
+        }
         .ExportList { items, spec: .None, type_only: false } => {
             // Any other file may read it at any time.
             for i in items {
@@ -320,7 +330,11 @@ priv fn Drawing.inside(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
             d.cur = top
             if cond is .Some(e) { d.condition(a, b, e, entered, after) } else { d.join(entered, d.cur) }
             d.cur = d.finish(entered)
-            d.body(a, b, body, after, top)
+            // `continue` goes to the step, not past it.
+            let stepping = d.label()
+            d.body(a, b, body, after, stepping)
+            d.join(stepping, d.cur)
+            d.cur = d.finish(stepping)
             d.visit_opt(a, b, update)
             d.join(top, d.cur)
             d.cur = d.finish(after)
@@ -734,8 +748,14 @@ pub fn sees_out(a: syntax.Ast, id: u32) -> bool {
 
 /// Whether `id` is a function written where it is called, so that it runs with what is around it.
 pub fn called_at_once(a: syntax.Ast, id: u32) -> bool {
-    let .Func { kind, mods, .. } = a.nodes[id].data else { return false }
-    if !(kind is .Expr | .Arrow) || mods.is_async || mods.is_gen { return false }
+    let .Func { mods, .. } = a.nodes[id].data else { return false }
+    !mods.is_async && !mods.is_gen && is_called_there(a, id)
+}
+
+/// Whether `id` is a function written where it is called, of any kind.
+pub fn is_called_there(a: syntax.Ast, id: u32) -> bool {
+    let .Func { kind, .. } = a.nodes[id].data else { return false }
+    if !(kind is .Expr | .Arrow) { return false }
     let at = id
     while (a.nodes[a.parent(at)].data is .Paren(_)) { at = a.parent(at) }
     a.nodes[a.parent(at)].data is .Call { callee, .. } && callee == at
@@ -934,13 +954,15 @@ priv fn narrows(a: syntax.Ast, id: u32) -> bool {
             let plain = op is .Set | .And | .Or | .Nullish
             plain && holds_reference(a, left)
         }
-        .Binary { op, left, right } => match op {
+        .Binary { op, left: x, right: y } => match op {
             .Eq | .Ne | .LooseEq | .LooseNe => {
+                let left = skip_parens(a, x)
+                let right = skip_parens(a, y)
                 let flips = (is_bool(a, right) && narrows(a, left)) || (is_bool(a, left) && narrows(a, right))
                 flips || is_operand(a, left) || is_operand(a, right) || is_typeof(a, right, left) || is_typeof(a, left, right)
             }
-            .InstanceOf => is_operand(a, left)
-            .In | .Comma => narrows(a, right)
+            .InstanceOf => is_operand(a, x)
+            .In | .Comma => narrows(a, y)
             _ => false
         }
         _ => false

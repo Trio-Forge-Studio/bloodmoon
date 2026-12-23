@@ -3,8 +3,19 @@ namespace check
 /// Checks a class and answers its type as a value.
 pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let sym = c.b.of[id]
-    let .Class { name, implements, members, mods, .. } = a.nodes[id].data else { return ANY }
+    let .Class { name, is_expr, .. } = a.nodes[id].data else { return ANY }
     if sym == NO_SYM || c.b.syms[sym].decls[0] != id { return ANY }
+    let ty = c.class_value(a, sym)
+    if name is .Some(n) { c.node_ty[n] = ty }
+    // What is in a class expression may ask for the variable that holds it.
+    if !is_expr { c.class_inside(a, id) } else if c.fl.aside == 0 { c.wait(id) }
+    ty
+}
+
+/// Checks what a class is made of.
+pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
+    let sym = c.b.of[id]
+    let .Class { implements, members, .. } = a.nodes[id].data else { return }
     let _ = c.formal(a, sym)
     let _ = c.class_base(a, sym)
     for i in a.list(implements) { let _ = c.type_node(a, i) }
@@ -20,9 +31,6 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         c.untyped_setter(a, members, m)
         if ambient { c.untyped_member(a, m) } else { c.class_member(a, m) }
     }
-    let ty = c.class_value(a, sym)
-    if name is .Some(n) { c.node_ty[n] = ty }
-    ty
 }
 
 /// Reports a property whose setter is all there is, and does not say what it takes.
@@ -102,19 +110,15 @@ pub fn is_field_value(a: syntax.Ast, at: u32, from: u32) -> bool {
 /// Reports a class used before the statement that makes it.
 pub fn Checker.class_too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let decl = c.b.syms[sym].decls[0]
-    if c.b.syms[sym].lib || a.nodes[id].start >= a.nodes[decl].start || a.file_of(id) != a.file_of(decl) || func_of(a, id) != func_of(a, decl) { return }
-    if a.nodes[a.parent(id)].data is .TTypeof { .. } || is_ambient(a, decl) { return }
+    if c.b.syms[sym].lib || is_ambient(a, decl) || declared_before(a, decl, id) { return }
     c.report(id, 2449, "Class '${c.b.syms[sym].name}' used before its declaration.")
 }
 
 /// Whether `target`, a write to the property `decl` declares, may not happen where it stands:
 /// only the constructor writes a `readonly` field, through `this`.
 pub fn Checker.is_locked(c: Checker, a: syntax.Ast, target: u32, decl: u32) -> bool {
-    let statics = false
     let fixed = match a.nodes[decl].data {
-        .CField { mods, .. } => { statics = mods.is_static
-            mods.readonly }
-        .Param { mods, .. } => mods.readonly
+        .CField { mods, .. } | .Param { mods, .. } => mods.readonly
         .Accessor { .. } => !has_setter(a, decl)
         .CMethod { .. } => false
         _ => { return false }
@@ -125,9 +129,10 @@ pub fn Checker.is_locked(c: Checker, a: syntax.Ast, target: u32, decl: u32) -> b
     if !(a.nodes[object].data is .This) { return true }
     let home = this_home(a, target)
     if a.parent(home) != a.parent(if a.nodes[decl].data is .Param { .. } { a.parent(a.parent(decl)) } else { decl }) { return true }
-    // An arrow function inside the constructor may run later.
-    if func_of(a, target) != home && a.parent(func_of(a, target)) != home { return true }
-    if statics { !(a.nodes[home].data is .StaticBlock(_)) } else { !(a.nodes[home].data is .Ctor { .. }) }
+    // A function inside the constructor may run later.
+    let runs = home_of(a, target)
+    if runs != home && a.parent(runs) != home { return true }
+    !(a.nodes[home].data is .Ctor { .. })
 }
 
 pub fn has_setter(a: syntax.Ast, decl: u32) -> bool {

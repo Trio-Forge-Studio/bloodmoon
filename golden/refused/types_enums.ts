@@ -30,7 +30,7 @@ const b9: DE = 77;
 const c1: DE.B = 77;
 Num.A = 1;
 Num.A++;
-Num["A"] = 1; // differs: the message or its place
+Num["A"] = 1;
 Num = Num;
 print(CE);
 const c2 = CE; print(c2);
