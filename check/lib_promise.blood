@@ -2,6 +2,46 @@ namespace check
 
 /// `Promise`, after `@rbxts/compiler-types/types/Promise.d.ts`.
 const LIB_PROMISE: str = r#"
+declare namespace Promise {
+	export type Status = "Started" | "Resolved" | "Rejected" | "Cancelled";
+	namespace Error {
+		type Kind = "ExecutionError" | "AlreadyCancelled" | "NotResolvedInTime" | "TimedOut";
+	}
+	interface ErrorOptions {
+		trace: string;
+		context: string;
+		kind: Promise.Error.Kind;
+	}
+	/// `Partial<ErrorOptions>`, until mapped types work.
+	interface SomeErrorOptions {
+		trace?: string;
+		context?: string;
+		kind?: Promise.Error.Kind;
+	}
+	interface Error {
+		readonly error: string;
+		readonly trace?: string;
+		readonly context?: string;
+		readonly kind?: Promise.Error.Kind;
+		readonly parent?: Promise.Error;
+		readonly createdTick: number;
+		readonly createdTrace: string;
+		extend(options?: SomeErrorOptions): Promise.Error;
+		getErrorChain(): Array<Promise.Error>;
+	}
+	interface ErrorConstructor {
+		readonly Kind: {
+			readonly ExecutionError: "ExecutionError";
+			readonly AlreadyCancelled: "AlreadyCancelled";
+			readonly NotResolvedInTime: "NotResolvedInTime";
+			readonly TimedOut: "TimedOut";
+		};
+		is: (value: unknown) => value is Promise.Error;
+		isKind: (value: unknown, kind: Promise.Error.Kind) => value is Promise.Error;
+		new (options?: SomeErrorOptions, parent?: Promise.Error): Promise.Error;
+	}
+}
+
 interface PromiseLike<T> {
 	then<TResult1 = T, TResult2 = never>(
 		this: Promise<T>,
@@ -37,8 +77,10 @@ interface Promise<T> {
 	timeout(this: Promise<T>, seconds: number, rejectionValue?: any): Promise<T>;
 	cancel(this: Promise<T>): void;
 	now(this: Promise<T>, rejectionValue?: any): Promise<T>;
+	await(this: Promise<T>): LuaTuple<[true, T] | [false, unknown]>;
+	awaitStatus(this: Promise<T>): LuaTuple<[Promise.Status, unknown]>;
 	expect(this: Promise<T>): T;
-	getStatus(this: Promise<T>): "Started" | "Resolved" | "Rejected" | "Cancelled";
+	getStatus(this: Promise<T>): Promise.Status;
 }
 
 interface PromiseConstructor {
@@ -48,6 +90,7 @@ interface PromiseConstructor {
 		readonly Rejected: "Rejected";
 		readonly Cancelled: "Cancelled";
 	};
+	readonly Error: Promise.ErrorConstructor;
 	new <T>(
 		executor: (
 			resolve: (value: T | Promise<T>) => void,
@@ -67,7 +110,7 @@ interface PromiseConstructor {
 	resolve(this: void): Promise<void>;
 	resolve<T>(this: void, value: T): Promise<T>;
 	reject: (value: unknown) => Promise<unknown>;
-	allSettled: <T>(promises: Array<Promise<T>>) => Promise<Array<"Started" | "Resolved" | "Rejected" | "Cancelled">>;
+	allSettled: <T>(promises: Array<Promise<T>>) => Promise<Array<Promise.Status>>;
 	race: <T>(promises: Array<Promise<T>>) => Promise<T>;
 	some: <T>(promises: Array<Promise<T>>, count: number) => Promise<Array<T>>;
 	any: <T>(promises: Array<Promise<T>>) => Promise<T>;

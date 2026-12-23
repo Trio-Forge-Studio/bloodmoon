@@ -37,6 +37,7 @@ const PLAIN = {
 	PropertyAccessExpression: "Member", QualifiedName: "Member", ElementAccessExpression: "Index",
 	CallExpression: "Call", NewExpression: "New", FunctionDeclaration: "Function", FunctionExpression: "Function",
 	ArrowFunction: "Function", Parameter: "Parameter", TypeOfExpression: "Unary", VoidExpression: "Unary",
+	AwaitExpression: "Unary", YieldExpression: "Yield",
 	DeleteExpression: "Unary", PostfixUnaryExpression: "Step", BinaryExpression: "Binary",
 	ConditionalExpression: "Conditional", ParenthesizedExpression: "Parentheses", AsExpression: "As",
 	SatisfiesExpression: "Satisfies", NonNullExpression: "NonNull", ObjectBindingPattern: "ObjectPattern",

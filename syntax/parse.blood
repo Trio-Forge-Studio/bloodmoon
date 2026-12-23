@@ -409,9 +409,11 @@ pub fn Parser.var_list(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Synt
     loop {
         let at = p.pos
         let name = p.binding()?
+        let definite = p.at(.Bang) && p.ast.nodes[name].data is .Ident(_) && !p.toks[p.pos].newline
+        if definite { p.pos += 1 }
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
         let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
-        decls.push(p.finish(at, .Decl { name, ty, init }))
+        decls.push(p.finish(at, .Decl { name, ty, init, definite }))
         if !p.eat(.Comma) { break }
     }
     p.finish(from, .Var { kind, decls: move decls, mods })
@@ -437,7 +439,9 @@ pub fn Parser.for_statement(mut p: Parser) -> u32 fails { Syntax } {
     let init: Option<u32> = .None
     if p.at_word("const") || p.at_word("let") || p.at_word("var") {
         let at = p.pos
-        init = .Some(p.var_list(at, Mods {})?)
+        let list = p.var_list(at, Mods {})?
+        if p.ast.nodes[p.ast.children(list)[0]].data is .Decl { definite: true, .. } { fail p.refuse("a loop's variable takes no `!`") }
+        init = .Some(list)
     } else if !p.at(.Semi) {
         init = .Some(p.expression()?)
     }
