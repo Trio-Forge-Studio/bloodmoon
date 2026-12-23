@@ -53,6 +53,8 @@ pub struct Meant {
     pub type_only: TypeOnly = .No
     /// There is no such thing, which is an error of its own where it is imported.
     pub lost: bool = false
+    /// Following it leads back to where it started.
+    pub circular: bool = false
 }
 
 pub fn Exports.at(x: Exports, name: str) -> Option<u64> { x.places.lookup(name) }
@@ -84,6 +86,16 @@ pub fn Bound.declare_imports(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
     }
 }
 
+/// The node of the name `text` among those the import `decl` declares.
+priv fn import_name(a: syntax.Ast, decl: u32, text: str) -> u32 {
+    if a.nodes[decl].data is .Import { name, space, .. } {
+        for n in [name, space] {
+            if n is .Some(id) && a.text(id) == text { return id }
+        }
+    }
+    decl
+}
+
 priv fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, move from: Remote) {
     let .Ident(text) = a.nodes[name].data else { return }
     let sym = b.syms.len().to_u32()
@@ -97,6 +109,12 @@ priv fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, 
         if old is .Some(o) && b.syms[o].kind is .Import { twice = true }
     }
     if twice {
+        for old in olds {
+            if old is .Some(o) && b.syms[o].kind is .Import {
+                b.report(import_name(a, b.syms[o].decls[0], text), 2300, "Duplicate identifier '$text'.")
+                break
+            }
+        }
         b.report(name, 2300, "Duplicate identifier '$text'.")
         return
     }
@@ -262,7 +280,12 @@ priv fn Bound.add_export(mut b: Bound, mut out: Exports, move e: Export) {
     }
     if e.name == "default" || e.name == EQUALS {
         b.report(e.node, 2528, "A module cannot have multiple default exports.")
+    } else if e.from is .None && b.is_listed(e) && !b.is_listed(out.list[at]) {
+        // One that is exported where it is declared.
+        for node in [out.list[at].node, e.node] { b.report(node, 2323, "Cannot redeclare exported variable '${e.name}'.") }
+        b.report(e.node, 2484, "Export declaration conflicts with exported declaration of '${e.name}'.")
     } else {
+        b.report(out.list[at].node, 2300, "Duplicate identifier '${e.name}'.")
         b.report(e.node, 2300, "Duplicate identifier '${e.name}'.")
     }
 }
@@ -366,7 +389,7 @@ priv fn Bound.add_names(b: Bound, file: u32, mut seen: Vec<u32>, mut out: Vec<st
 pub fn Bound.exported(b: Bound, file: u32, name: str, mut seen: Vec<(u32, str)>) -> Meant {
     if file == NO_SYM { return Meant { lost: true } }
     for s in seen {
-        if s.0 == file && s.1 == name { return Meant { lost: true } }
+        if s.0 == file && s.1 == name { return Meant { lost: true, circular: true } }
     }
     seen.push((file, name.clone()))
     if b.exports[file].at(name) is .Some(i) {
@@ -611,7 +634,9 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
         return
     }
     if !t.lost { return }
-    if name == "default" {
+    if t.circular {
+        b.report(id, 2303, "Circular definition of import alias '$name'.")
+    } else if name == "default" {
         b.report(id, 1192, "$shown has no default export.")
     } else if b.exports[file].at("default") is .Some(_) {
         b.report(id, 2614, "$shown has no exported member '$name'. Did you mean to use 'import $name from \"${a.spec_text(spec)}\"' instead?")

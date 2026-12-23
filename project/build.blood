@@ -1,0 +1,227 @@
+namespace project
+
+/// A project's folder and what roblox-ts works out before it reads the code.
+priv struct Site {
+    config: Config
+    options: Options
+    is_package: bool
+    modules: str
+    include: str
+    rojo: Option<str>
+    out: str
+}
+
+/// Compiles the project `cmd` names into its `outDir`. Answers warnings, a line each.
+/// `shared` stands for the declarations of its packages when it is given.
+pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs } fails { Refused } {
+    let notes = ""
+    try { run(cmd, shared, mut notes)? } catch {
+        Refused { text } => fail Refused { text }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
+        std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
+        std.json.Bad { .. } => fail Refused { text: "error: a Rojo project file is not JSON" }
+    }
+    notes
+}
+
+priv fn stop(text: str) -> Refused { Refused { text: text.clone() } }
+
+/// The nearest file called `name` in `dir` or the folders around it.
+priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        let path = rojo.join(at, name)
+        if rojo.is_file(path) { return .Some(path) }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
+}
+
+/// Whether a `package.json` gives its package a scope.
+priv fn is_scoped(name: str) -> bool {
+    if !name.starts_with("@") { return false }
+    for i in 1..name.len() {
+        let c = name.byte(i)
+        if c == '/' { return true }
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    false
+}
+
+priv fn open_site(cmd: Command, mut notes: str) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let here = real_path(cmd.here)
+    let given = rojo.join(here, cmd.dir)
+    let path = given.clone()
+    if !rojo.is_file(given) {
+        let .Some(found) = find_up(given, "tsconfig.json") else { fail stop("Unable to find tsconfig.json!") }
+        path = found
+    }
+    path = real_path(path)
+    let dir = rojo.parent(path)
+    let options = options_of(read_json(path)?.get_view("rbxts") ?? std.json.Value.Null, cmd.given)?
+    let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
+    let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
+    let is_package = named.get_view("name") is .Some(v) && v.as_str() is .Some(name) && is_scoped(name)
+    let include = if options.include_path == "" { rojo.join(dir, "include") } else { rojo.join(here, options.include_path) }
+    let config: Option<str> = .None
+    if options.rojo != "" {
+        config = .Some(rojo.join(here, options.rojo))
+    } else {
+        let found = rojo.find_config(dir)?
+        config = found.0.clone()
+        if found.1 is .Some(why) { notes.push("$why\n") }
+    }
+    let c = load(path)?
+    check_options(c, dir)?
+    let out = c.text("outDir")
+    Site { config: move c, options: move options, is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: move out }
+}
+
+/// The folder that holds all of `dirs`.
+priv fn ancestor(dirs: Vec<str>) -> str {
+    let at = dirs[0].clone()
+    for d in dirs {
+        while !rojo.is_under(d, at) { at = rojo.parent(at) }
+    }
+    at
+}
+
+priv fn read_library(c: Config, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } fails { Refused } {
+    try {
+        loader.packages()?
+        loader.parse()?
+    } catch {
+        library.Missing { code, text } => fail Refused { text: "error TS$code: $text" }
+        library.Broken { path, at, text } => fail Refused { text: "$path:${at.0}:${at.1}: error: $text" }
+    }
+}
+
+priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let site = open_site(cmd, mut notes)?
+    let c = site.config.clone()
+    let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
+    let loader = library.Loader.new(library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types })
+    let lib = match shared {
+        .Some(given) => given.clone()
+        .None => read_library(c, mut loader)?
+    }
+    let finder = Finder.new(c)
+    let p = read_program(c, mut finder, move lib, move loader)?
+    let wrong = p.problems.clone()
+
+    // What roblox-ts writes even when the code turns out wrong.
+    let roots = c.root_dirs()
+    let holders = roots.clone()
+    if c.text("rootDir") == "" {
+        for i in p.order { holders.push(rojo.parent(p.ast.files[i].path)) }
+    }
+    let ext = if site.options.luau { ".luau" } else { ".lua" }
+    let translator = rojo.Translator { root: ancestor(holders), out: site.out.clone(), ext: ext.clone(), declaration: false, build_info: build_info(c, site.out) }
+    clean_output(translator, site.out)?
+    let kind = site.options.kind
+    if !site.options.no_include && kind != .Some(Kind.Package) && !(kind is .None && site.is_package) { put_include(site.include)? }
+    for r in roots { copy_files(translator, r, site.options.only_changed)? }
+
+    let router = routes_of(site, translator, finder, mut notes)?
+    wrong.push(misplaced(router, roots, site, p.ast))
+    if wrong != "" { fail Refused { text: wrong.trim() } }
+
+    for i in p.order {
+        let f = p.ast.files[i].clone()
+        if !site.options.comment_directives { wrong.push(silencers(f.path, f.text)) }
+        if site.options.comment_directives && silencers(f.path, f.text) != "" {
+            wrong.push(problem(f.path, f.text, 0, 0, "Bloodmoon does not support comments that silence TypeScript"))
+        }
+        if c.text("rootDir") != "" && !rojo.is_under(f.path, c.text("rootDir")) {
+            wrong.push(problem(f.path, f.text, 0, 6059, "File '${f.path}' is not under 'rootDir' '${c.text("rootDir")}'. 'rootDir' is expected to contain all source files."))
+        }
+        if c.text("jsx") != "react" { wrong.push(needs_jsx(p.ast, i, c.text("jsx"))) }
+    }
+    let checker = check.check(p.ast)
+    wrong.push(problems(p.ast, checker.diags))
+    if wrong != "" { fail Refused { text: wrong.trim() } }
+    let made: Vec<(str, str)> = []
+    for i in p.order {
+        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
+        wrong.push(problems(p.ast, done.diags))
+        made.push((translator.output(p.ast.files[i].path), done.code.clone()))
+        checker = move done.checker
+    }
+    if wrong != "" { fail Refused { text: wrong.trim() } }
+    for m in made { put_file(m.0, std.bytes.of_str(m.1), site.options.only_changed)? }
+}
+
+/// Where TypeScript keeps what it knows of the last build, which stays in the output.
+priv fn build_info(c: Config, out: str) -> str {
+    if c.text("tsBuildInfoFile") != "" { return c.text("tsBuildInfoFile") }
+    if !c.is_on("incremental") { return "" }
+    let name = rojo.base_name(c.path)
+    let stem = name[0..name.len() - rojo.ext(name).len()].clone()
+    let inside = if c.text("rootDir") != "" { rojo.relative(c.text("rootDir"), c.dir) } else { "" }
+    rojo.join(rojo.join(out, inside), "$stem.tsbuildinfo")
+}
+
+/// JSX needs to be asked for, and only one way of making it is supported.
+priv fn needs_jsx(a: syntax.Ast, at: u64, given: str) -> str {
+    let f = a.files[at].clone()
+    let out = ""
+    if !f.path.ends_with(".tsx") { return out }
+    for id in f.first..f.root {
+        if !(a.nodes[id].data is .Jsx { .. } | .JsxFragment(_)) { continue }
+        if given == "" {
+            out.push(problem(f.path, f.text, a.nodes[id].start, 17004, "Cannot use JSX unless the '--jsx' flag is provided."))
+        } else {
+            return problem(f.path, f.text, a.nodes[id].start, 0, "Bloodmoon does not support \"jsx\": \"$given\", only \"react\"")
+        }
+    }
+    out
+}
+
+/// Works out where everything goes in Roblox.
+priv fn routes_of(site: Site, translator: rojo.Translator, finder: Finder, mut notes: str) -> Router needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let resolver = match site.rojo {
+        .Some(path) => rojo.from_config(path)?
+        .None => rojo.synthetic(site.out)?
+    }
+    for w in resolver.warnings { notes.push("$w\n") }
+    let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
+    let r = Router {
+        kind, translator: translator.clone(), resolver: move resolver, finder: finder.clone(), dir: site.config.dir.clone(),
+        modules: site.modules.clone(), type_roots: site.config.list("typeRoots")
+    }
+    r.read_packages()?
+    if kind == Kind.Package { return r }
+    if site.rojo is .None { fail stop("Non-package projects must have a Rojo project file!") }
+    let .Some(at) = r.resolver.place(rojo.join(site.include, "RuntimeLib.lua")) else { fail stop("Rojo project contained no data for include folder!") }
+    if r.resolver.network(at) != rojo.Network.Unknown { fail stop("Runtime library cannot be in a server-only or client-only container!") }
+    if r.resolver.is_isolated(at) { fail stop("Runtime library cannot be in an isolated container!") }
+    r.runtime = at
+    r
+}
+
+/// Problems of the project file and of file names, which come before any of the code's.
+priv fn misplaced(r: Router, roots: Vec<str>, site: Site, a: syntax.Ast) -> str {
+    let out = ""
+    if site.rojo is .Some(path) {
+        let base = rojo.parent(path)
+        for p in r.resolver.partitions {
+            for root in roots {
+                if !rojo.is_under(p.fs, root) { continue }
+                let from = rojo.relative(base, p.fs)
+                let to = rojo.relative(base, r.translator.output(p.fs))
+                out.push("error: Invalid Rojo configuration. $$path fields should be relative to out directory. Change the value of $$path from \"$from\" to \"$to\".\n")
+            }
+        }
+    }
+    for f in a.files {
+        if f.path.contains("/node_modules/") { continue }
+        let name = rojo.base_name(f.path)
+        for middle in [".server", ".client", ""] {
+            for ext in [".ts", ".tsx", ".d.ts"] {
+                if name == "init$middle$ext" { out.push("${f.path}: error: Incorrect file name: `$name`! Change `$name` to `index$middle$ext`.\n") }
+            }
+        }
+    }
+    out
+}

@@ -1,0 +1,262 @@
+namespace rojo
+
+/// A directory Rojo syncs, and where to.
+pub struct Partition {
+    pub fs: str
+    pub rbx: Vec<str>
+}
+
+/// Where each file of a project is in Roblox, as roblox-ts's `RojoResolver` works it out.
+pub struct Resolver {
+    pub partitions: Vec<Partition> = []
+    pub files: Map<str, Vec<str>>
+    pub is_game: bool = false
+    pub warnings: Vec<str> = []
+    priv at: Vec<str> = []
+}
+
+@derive(Copy, Eq)
+pub enum Script { Module, Server, Client, Unknown }
+
+@derive(Copy, Eq)
+pub enum Network { Unknown, Client, Server }
+
+/// How a file and the module it imports stand to the containers Roblox copies per player.
+@derive(Copy, Eq)
+pub enum Relation { OutToOut, OutToIn, InToOut, InToIn }
+
+/// The step to a script's parent in a relative path. No instance name can hold a zero byte.
+pub const PARENT: str = "\0"
+
+const DEFAULT: str = "default.project.json"
+
+const ISOLATED: [str; 6] = [
+    "StarterPack", "StarterGui", "StarterPlayer/StarterPlayerScripts", "StarterPlayer/StarterCharacterScripts",
+    "StarterPlayer/StarterCharacter", "PluginDebugService"
+]
+
+pub fn Resolver.new() -> Resolver { Resolver { files: Map.new() } }
+
+/// The project file at `path`.
+pub fn from_config(path: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let r = Resolver.new()
+    r.config(path, .None)?
+    r
+}
+
+/// A made-up project that syncs only the directory `dir`.
+pub fn synthetic(dir: str) -> Resolver needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let r = Resolver.new()
+    r.path(dir)?
+    r
+}
+
+/// The project file of `dir`, with a warning when it had to choose.
+pub fn find_config(dir: str) -> (Option<str>, Option<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$dir/$DEFAULT")? { return (Option<str>.Some("$dir/$DEFAULT"), Option<str>.None) }
+    let found: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if e.name == "roblox-project.json" || is_config(e.name) { found.push("$dir/${e.name}") }
+    }
+    if found.len() == 0 { return (Option<str>.None, Option<str>.None) }
+    let warning: Option<str> = if found.len() > 1 { .Some("Multiple *.project.json files found, using ${found[0]}") } else { .None }
+    (Option<str>.Some(found[0].clone()), warning)
+}
+
+priv fn is_config(name: str) -> bool { name.ends_with(".project.json") && name.len() > ".project.json".len() }
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == std.sys.FileKind.File } catch { std.sys.IoError { .. } => false }
+}
+
+/// Reads a project file into the place `r` is at, or into `name` there.
+priv fn Resolver.config(mut r: Resolver, path: str, under: Option<bool>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let whole = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
+    if invalid(whole) is .Some(why) {
+        r.warnings.push("RojoResolver: Invalid configuration! $why")
+        return
+    }
+    let .Some(tree) = whole.get_view("tree") else { return }
+    let name: Option<str> = .None
+    if under is .Some(_) && whole.get_view("name") is .Some(given) { name = given.as_str() }
+    r.tree(parent(path), name, tree)?
+}
+
+priv fn Resolver.tree(mut r: Resolver, base: str, name: Option<str>, node: std.json.Value) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if name is .Some(n) { r.at.push(n.clone()) }
+    if node.get_view("$$path") is .Some(given) {
+        if given.as_str() is .Some(at) {
+            r.path(join(base, at))?
+        } else if given.get_view("optional") is .Some(maybe) && maybe.as_str() is .Some(at) {
+            r.path(join(base, at))?
+        }
+    }
+    if node.get_view("$$className") is .Some(class) && class.as_str() is .Some(n) && n == "DataModel" { r.is_game = true }
+    if node is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !keys[i].starts_with("$$") { r.tree(base, .Some(keys[i].clone()), values[i])? }
+        }
+    }
+    if name is .Some(_) { r.at.truncate(r.at.len() - 1) }
+}
+
+/// Rojo treats `.lua` as `.luau`.
+priv fn to_luau(path: str) -> str { if ext(path) == ".lua" { "${path}u" } else { path.clone() } }
+
+priv fn is_module_ext(e: str) -> bool { e == ".luau" || e == ".json" || e == ".toml" }
+
+priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let item = to_luau(given)
+    if is_module_ext(ext(item)) {
+        r.files.insert(item, r.at.clone())
+        return
+    }
+    let dir = is_dir(item)
+    if dir && std.sys.Fs.exists("$item/$DEFAULT")? { return r.config("$item/$DEFAULT", .None)? }
+    // The last one found is the first one asked.
+    let all: Vec<Partition> = [Partition { fs: item.clone(), rbx: r.at.clone() }]
+    all.append_move(std.mem.take(mut r.partitions))
+    r.partitions = move all
+    if dir { r.search(item, .None)? }
+}
+
+/// Looks under a synced directory for project files of its own.
+priv fn Resolver.search(mut r: Resolver, dir: str, item: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let children = std.sys.Fs.list(dir)?
+    for c in children {
+        if c.name == DEFAULT { return r.config("$dir/$DEFAULT", .Some(true))? }
+    }
+    if item is .Some(name) { r.at.push(name.clone()) }
+    for c in children {
+        if is_config(c.name) && is_file("$dir/${c.name}") { r.config("$dir/${c.name}", .Some(true))? }
+    }
+    for c in children {
+        let below = "$dir/${c.name}"
+        if c.kind == std.sys.FileKind.Dir || (c.kind == std.sys.FileKind.Symlink && is_dir(below)) { r.search(below, .Some(c.name.clone()))? }
+    }
+    if item is .Some(_) { r.at.truncate(r.at.len() - 1) }
+}
+
+/// Where the file at `given` is in Roblox, if a partition covers it.
+pub fn Resolver.place(r: Resolver, given: str) -> Option<Vec<str>> {
+    let path = to_luau(given)
+    if r.files.lookup(path) is .Some(at) { return .Some(at) }
+    let last = ext(path)
+    for p in r.partitions {
+        if !is_under(path, p.fs) { continue }
+        let bare = path.clone()
+        if is_module_ext(last) {
+            bare = path[0..path.len() - last.len()].clone()
+            let sub = ext(bare)
+            if last == ".luau" && (sub == ".server" || sub == ".client") { bare = bare[0..bare.len() - sub.len()].clone() }
+        }
+        let out = p.rbx.clone()
+        let below = parts_of(relative(p.fs, bare))
+        if last == ".luau" && below.len() > 0 && below[below.len() - 1] == "init" { below.truncate(below.len() - 1) }
+        out.append_move(move below)
+        return .Some(out)
+    }
+    .None
+}
+
+/// What Rojo makes of a file.
+pub fn script_kind(given: str) -> Script {
+    let path = to_luau(given)
+    if ext(path) != ".luau" { return .Module }
+    let sub = ext(path[0..path.len() - 5].clone())
+    match sub {
+        "" => .Module
+        ".server" => .Server
+        ".client" => .Client
+        _ => .Unknown
+    }
+}
+
+/// Whether one path of names begins with the other, as far as the shorter goes.
+priv fn begins(at: Vec<str>, container: str) -> bool {
+    let want = container.split("/")
+    for i in 0..std.num.min(at.len(), want.len()) {
+        if at[i] != want[i] { return false }
+    }
+    true
+}
+
+priv fn Resolver.container(r: Resolver, all: [str], at: Vec<str>) -> Option<str> {
+    if !r.is_game { return .None }
+    for c in all {
+        if begins(at, c) { return .Some(c.clone()) }
+    }
+    .None
+}
+
+pub fn Resolver.is_isolated(r: Resolver, at: Vec<str>) -> bool { r.container(ISOLATED, at) is .Some(_) }
+
+pub fn Resolver.network(r: Resolver, at: Vec<str>) -> Network {
+    if r.container(["ServerStorage", "ServerScriptService"], at) is .Some(_) { return .Server }
+    if r.container(["StarterPack", "StarterGui", "StarterPlayer"], at) is .Some(_) { return .Client }
+    .Unknown
+}
+
+pub fn Resolver.relation(r: Resolver, file: Vec<str>, module: Vec<str>) -> Relation {
+    let x = r.container(ISOLATED, file)
+    let y = r.container(ISOLATED, module)
+    if y is .Some(there) {
+        if x is .Some(here) && here == there { .InToIn } else { .OutToIn }
+    } else if x is .Some(_) {
+        .InToOut
+    } else {
+        .OutToOut
+    }
+}
+
+/// The steps from one instance to another: some `PARENT`s, then names.
+pub fn steps(from: Vec<str>, to: Vec<str>) -> Vec<str> {
+    let same: u64 = 0
+    while same < from.len() && same < to.len() && from[same] == to[same] { same += 1 }
+    let out: Vec<str> = []
+    for _ in same..from.len() { out.push(PARENT.clone()) }
+    for i in same..to.len() { out.push(to[i].clone()) }
+    out
+}
+
+// ---- The schema of a project file ----
+
+/// What ajv says first against a project file.
+priv fn invalid(v: std.json.Value) -> Option<str> {
+    if !v.is_object() { return .Some("data must be object") }
+    for key in ["name", "tree"] {
+        if v.get_view(key) is .None { return .Some("data must have required property '$key'") }
+    }
+    if v.get_view("name") is .Some(name) && !name.is_str() { return .Some("data/name must be string") }
+    if v.get_view("servePort") is .Some(port) && port.as_i64() is .None { return .Some("data/servePort must be integer") }
+    if v.get_view("tree") is .Some(tree) { invalid_tree(tree, "data/tree") } else { .None }
+}
+
+priv fn invalid_tree(v: std.json.Value, at: str) -> Option<str> {
+    if !v.is_object() { return .Some("$at must be object") }
+    if v.get_view("$$className") is .Some(x) && !x.is_str() { return .Some("$at/$$className must be string") }
+    if v.get_view("$$ignoreUnknownInstances") is .Some(x) && !x.is_bool() { return .Some("$at/$$ignoreUnknownInstances must be boolean") }
+    if v.get_view("$$path") is .Some(x) && !x.is_str() {
+        let here = "$at/$$path"
+        let why = if !x.is_object() {
+            "$here must be object"
+        } else if x.get_view("optional") is .Some(maybe) && maybe.is_str() {
+            ""
+        } else {
+            "$here/optional must be string"
+        }
+        if why != "" { return .Some("$here must be string, $why, $here must match a schema in anyOf") }
+    }
+    if v.get_view("$$properties") is .Some(x) && !x.is_object() { return .Some("$at/$$properties must be object") }
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i].starts_with("$$") { continue }
+            if invalid_tree(values[i], "$at/${keys[i]}") is .Some(why) { return .Some(why) }
+        }
+    }
+    .None
+}

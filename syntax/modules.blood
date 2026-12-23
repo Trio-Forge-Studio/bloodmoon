@@ -139,6 +139,29 @@ pub fn Parser.import_call(mut p: Parser) -> u32 fails { Syntax } {
     p.finish(from, .ImportCall(move args))
 }
 
+/// The files `a.files[at]` asks for, in TypeScript's order: what its statements name, then
+/// what `import()` does. Each is the node of its string.
+pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for s in a.children(a.files[at].root) {
+        match a.nodes[s].data {
+            .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } => out.push(spec)
+            .ExportList { spec: .Some(spec), .. } => out.push(spec)
+            _ => {}
+        }
+    }
+    for id in a.files[at].first..a.files[at].root {
+        match a.nodes[id].data {
+            .ImportCall(args) => {
+                if args.len() > 0 && a.nodes[args[0]].data is .Str(_) { out.push(args[0]) }
+            }
+            .TImport { path, .. } => out.push(path)
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The text of a string node.
 pub fn Ast.spec_text(a: Ast, id: u32) -> str { if a.nodes[id].data is .Str(raw) { raw.clone() } else { "" } }
 
@@ -170,4 +193,9 @@ test "every export parses" {
     assert forms("export default a + b; export default function f() {}\nexport default function () {}")? == "default; func true true; func false true"
     assert forms("export default async function f() {}\nexport default async function () {}\nexport default function* () {}\nexport default function* g() {}\nexport default async () => 1")? == "func true true; func false true; func false true; func true true; default"
     assert forms("export async function f() {}\nexport function* g() {}")? == "func true false; func true false"
+}
+
+test "the files a file asks for are listed" {
+    let a = parse_file(Ast.new(), "t.ts", "import('z'); import 'a'; export * from 'b'; export { x } from 'c'; import y = require('d');")?
+    assert std.text.join([a.spec_text(s) for s in a.specs(0)], " ") == "a b c d z"
 }

@@ -1,0 +1,24 @@
+import name, { bump, count, step as by, type Step } from "./counter";
+import * as all from "./names";
+import whole from "./whole";
+import required = require("./whole");
+import * as star from "./whole";
+import type { Named } from "./counter";
+import { Color, Size, Box, Shapes } from "./kinds";
+import unused from "./counter";
+import { twice } from "~/util";
+import { leaf } from "shared/util/leaf";
+import "./side";
+import {} from "./side";
+import {} from "./counter";
+import { both } from "./second.one";
+
+const named: Named = { name };
+const step: Step = by;
+print(named.name, step, bump(), count, all.count, all.size, all.counter.count, all.default, all.again);
+print(whole.a, required.b, star.b, twice(1), leaf(2), both().size());
+print(Color.Red, Size.Large, new Box(Size.Small).size, all.left);
+const kind: Shapes.Kind = "round";
+print(kind);
+export { count, by as renamed };
+export const typed: typeof unused = "counter";
