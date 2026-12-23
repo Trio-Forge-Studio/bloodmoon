@@ -24,17 +24,16 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
 lists of those, checks what it wrote as if it had been there, and describes classes that have
-Flamework's decorators or `@metadata reflect`. It runs when a project is built whose
+Flamework's decorators or `@metadata reflect`, components and their attributes included. It runs when a project is built whose
 `tsconfig.json` lists it (`project/transform.blood`); any other transformer is refused. Every
 `idGenerationMode` works, and `flamework.build` and `include/flamework/config.json` are written.
 
 `--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
 it means the same, but keeps the layout of the source where roblox-ts prints it anew.
 
-Not yet: components, the metadata `constraint` and `intrinsic-middleware`, networking, paths, a
-package that found paths with `addPathsGlob`, the labels of tuples, a guard for an enum beside
-literals or another enum, `guardGenerationDedupLimit` and `preloadIds`. The packages of Flamework
-use types Bloodmoon cannot read yet, which stops most programs before the transformer.
+Not yet: the metadata `constraint` and `intrinsic-middleware`, networking, paths, a package that
+found paths with `addPathsGlob`, the labels of tuples, a guard for an enum beside literals or
+another enum, `guardGenerationDedupLimit` and `preloadIds`.
 
 ## What it does
 
@@ -115,8 +114,10 @@ A comment beside a decorator that leaves goes with it. One on a line of its own 
 unless `class` comes next. Those before the `}` of the class are lost.
 
 **Components.** `@Component` gets `attributes` guards for what the class adds to its parent's
-attributes, and an `instanceGuard` when it narrows the instance. Writes to `this.attributes`
-become calls of `this[SYMBOL_ATTRIBUTE_SETTER]`.
+attributes, after what its configuration already has, and an `instanceGuard` when it narrows the
+instance and gives none. A write to `x.attributes.name`, compound ones and `++` included, becomes
+a call of `x[SYMBOL_ATTRIBUTE_SETTER]`. As in the original, macros in the new value are not filled
+in then, `(x.attributes.name) = …` stays, and so does everything under a `delete`.
 
 **Networking.** `createServer` and `createClient` are macros over `Modding.Many`: names,
 argument guards and return guards of every event, by mapped and conditional types. Reading
