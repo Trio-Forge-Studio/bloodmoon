@@ -4,7 +4,7 @@ declare function made<T extends readonly unknown[] = void[]>(): { held: T };⏎d
 // ---
 declare function made<A, B = A[]>(a: A): { held: B };⏎declare function text(s: string): void;⏎text(made(1).held);
 // ---
-declare function made<T extends string = "a">(): { held: T };⏎declare function count(s: number): void;⏎count(made().held); // wording: the message
+declare function made<T extends string = "a">(): { held: T };⏎declare function count(s: number): void;⏎count(made().held);
 // ---
 type H<T> = { mark: number } & { [K in keyof T]: T[K] extends string ? { get(f: (x: T[K]) => void): void } : H<T[K]> };⏎declare const h: H<{ a: { b: "deep" } }>;⏎declare function text(s: string): void;⏎h.a.b.get((x) => print(x));⏎text(h.a.mark);
 // ---
