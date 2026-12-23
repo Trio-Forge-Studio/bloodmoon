@@ -63,8 +63,10 @@ except a value of type `any` with `[...]`, on which roblox-ts crashes.
 loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, which needs
 rest elements in tuple types.
 
-Namespaces hold types and `const enum`s, or are declared; both may nest and merge, also with a
-function, and `import A = N.B` is typed.
+Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
+`import A = N.B` in and out of them. Two may merge, or one with a function, interface or enum, when
+at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
+program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 
 Also `async` functions, `await`, and `Promise`.
 
@@ -76,7 +78,7 @@ Also `async` functions, `await`, and `Promise`.
   `check/lib.blood` stands in for a small part of them.
 - In classes: decorators, a class inside a generic function, and the errors TypeScript has for
   visibility, `abstract`, `override`, `implements` and fields left without a value.
-- Namespaces with values, `import A = N.B`, `declare module`, and generator functions.
+- `declare module`, an exported `let` in a namespace written `module A`, and generator functions.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `instanceof`, `as const`, and conditional, mapped and
