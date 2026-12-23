@@ -50,12 +50,12 @@ class C8 { x = later3; } const later3 = 1;
 class C9 { [later4] = 1; } const later4 = "a";
 un.p; 
 un.q;
-class D1 { static [k: string]: number; } D1.foo; // missed: ?
-class D2 { static [k: string]: number; static z = 1; } D2.bar + D2["baz"]; // missed: ?
-class D3 { static [k: string]: number; static z = "a"; } // differs: the message or its place
+class D1 { static [k: string]: number; } D1.foo;
+class D2 { static [k: string]: number; static z = 1; } D2.bar + D2["baz"];
+class D3 { static [k: string]: number; static z = "a"; }
 class D4 { [k: string]: number; } new D4().foo + 1;
 class D5 extends A10 {} class A10 {}
-class D6 { static readonly [k: string]: number; } D6.foo = 1; // differs: the message or its place
+class D6 { static readonly [k: string]: number; } D6.foo = 1;
 new D7(); class D7 {}
 function d8() { return new D8(); } class D8 {}
 class D9 extends D9 {}
