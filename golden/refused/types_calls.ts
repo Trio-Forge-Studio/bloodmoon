@@ -77,7 +77,7 @@ deep.inner?.run(1);
 unsure();
 unsure.x;
 nothing.x;
-maybe.x; // differs: the message or its place
+maybe.x;
 (nothing).x;
 one(nothing.x);
 one(...list);
@@ -101,6 +101,6 @@ one(two);
 one(two(1));
 one(() => 1);
 [1].forEach((x: string) => {});
-[1].map((x) => x.y); // differs: the message or its place
+[1].map((x) => x.y);
 undefined.x;
 null.x;

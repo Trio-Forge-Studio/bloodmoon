@@ -85,7 +85,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = config({ act: s => `${s}`, done: a => a.size(), state: 1 }); }
 { const x: undefined = setup({ produce: n => [n], consume: p => p.size() }); }
 { const x: undefined = setup({ consume: p => p.size(), produce: n => [n] }); }
-{ const x: undefined = setup({ produce: () => 1, consume: p => p.nope }); } // differs: Bloodmoon points at the whole access
+{ const x: undefined = setup({ produce: () => 1, consume: p => p.nope }); }
 { const x: undefined = keyed({ a: 1, b: "b" }, "b"); }
 { const x: undefined = keyed({ a: 1, b: "b" }, "c"); }
 { const x: undefined = fallback(); }
@@ -100,7 +100,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = constantList([1, { a: "a" }]); }
 { const x: undefined = unbox({ a: { boxed: 1 }, b: { boxed: "s" } }); }
 { each([1, 2], (x, i, extra) => {}); }
-{ each(["a"], x => x.nope); } // differs: Bloodmoon points at the whole access
+{ each(["a"], x => x.nope); }
 { const x: undefined = curry((a: number, b?: string) => a); } // wording: how a type is shown
 { const x: undefined = curry(id); }
 { const x: undefined = curry((...all: [number, string]) => all); }
@@ -109,8 +109,8 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = compare({ a: 1 }, (p, q) => p.a > q.a); }
 { const x: undefined = merge({ a: 1 }, { b: "s" }); }
 { const x: undefined = merge(some, { extra: some.n }); }
-{ on("a", x => x.size()); } // differs: Bloodmoon points at the whole access
-{ on("b", x => x.nope); } // differs: Bloodmoon points at the whole access
+{ on("a", x => x.size()); }
+{ on("b", x => x.nope); }
 { on("c", x => x); }
 { const x: undefined = on("a", x => {}); }
 { many(); }
@@ -144,7 +144,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: { v: "a" | "b" } = wrap("a"); }
 { const x: { v: "a" | "b" } = wrap("c"); }
 { const x: (n: number) => string = id(n => n); }
-{ const f: (n: number) => void = n => n.nope; } // differs: Bloodmoon points at the whole access
+{ const f: (n: number) => void = n => n.nope; }
 { const f: { (n: number): void; (s: string): void } = n => n; }
 { const f: ((n: number) => void) | ((n: number, m: string) => void) = n => n.nope; }
 { const f: ((n: number) => void) | ((n: string) => void) = n => n; }
@@ -153,14 +153,14 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const f: (n: number) => { a: string } = n => ({ a: n }); }
 { const f: (n: number) => { a: string } = n => ({ a: "a", b: 1 }); }
 { const f: () => [number, string] = () => [1, 2]; }
-{ const f: (...xs: [number, string]) => void = (...ys) => ys.nope; } // differs: Bloodmoon points at the whole access
-{ const f: (...xs: Array<number>) => void = (x, ...ys) => ys.nope; } // differs: Bloodmoon points at the whole access
+{ const f: (...xs: [number, string]) => void = (...ys) => ys.nope; }
+{ const f: (...xs: Array<number>) => void = (x, ...ys) => ys.nope; }
 { const f = (x: number, y) => x; }
 { const f = (...xs) => xs; }
-{ const f: (this: { n: number }) => void = function () { this.nope; }; } // differs: Bloodmoon points at the whole access
-{ const o: { f(this: { n: number }): void } = { f() { this.nope; } }; } // differs: Bloodmoon points at the whole access
-{ const o = { n: 1, f() { return this.nope; } }; } // differs: Bloodmoon points at the whole access
-{ const o: { n: number; f(): void } & ThisType<{ extra: string }> = { n: 1, f() { this.extra.nope; } }; } // differs: Bloodmoon points at the whole access
+{ const f: (this: { n: number }) => void = function () { this.nope; }; }
+{ const o: { f(this: { n: number }): void } = { f() { this.nope; } }; }
+{ const o = { n: 1, f() { return this.nope; } }; }
+{ const o: { n: number; f(): void } & ThisType<{ extra: string }> = { n: 1, f() { this.extra.nope; } }; }
 { function deep<T>(x: T): T { return deep(x); } const x: undefined = deep(1); }
 { function swap<A, B>(a: A, b: B): [B, A] { return swap<B, A>(b, a); } function wrong<A, B>(a: A, b: B): [B, A] { return [a, b]; } }
 { function use<T>(x: T, f: (x: T) => void) { apply(x, f); apply(x, y => { const z: undefined = y; }); } }

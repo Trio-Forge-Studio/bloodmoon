@@ -29,15 +29,15 @@ let bag: { b?: string };
 { const [a, ...[b, ...r]] = triple; const n: [boolean] = r; }
 { const [a, b, ...r] = [1]; }
 { const { a, ...r } = o; r.b = "x"; r.m(); }
-{ const { a, ...r } = o; print(r.a); } // differs: the message or its place
-{ const { a, b, ...r } = o; print(r.b); } // differs: the message or its place
-{ const { k, ...r } = u; print(r.k); } // differs: the message or its place
+{ const { a, ...r } = o; print(r.a); }
+{ const { a, b, ...r } = o; print(r.b); }
+{ const { k, ...r } = u; print(r.k); }
 { const { k, ...r } = u; const n: { x: number } | { y: string } = r; }
 { const { a, ...r } = index; const n: { [k: string]: number } = r; }
 { const { [which]: a, ...r } = o; print(r.b); }
-{ const { [which]: a, ...r } = o; print(r.c); } // differs: the message or its place
+{ const { [which]: a, ...r } = o; print(r.c); }
 { const { p, ...r } = new C(); print(r.r); }
-{ const { p, ...r } = new C(); r.m(); } // differs: the message or its place
+{ const { p, ...r } = new C(); r.m(); }
 { const { ...r } = 5; }
 { const { ...r } = text; }
 { const [...r, a] = xs; }
@@ -61,6 +61,6 @@ let bag: { b?: string };
 { const f = ([a, ...r]: [number, ...string[]]) => r; const n: string[] = f([1, "a"]); }
 { const f = ([a, ...r]: [number, ...string[]]) => r; const n: number[] = f([1, "a"]); }
 { const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).b); }
-{ const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).a); } // differs: the message or its place
+{ const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).a); }
 { [p, ...xs] = [1]; }
 { const h = { a: 1 }; ({ ...h } = o); }

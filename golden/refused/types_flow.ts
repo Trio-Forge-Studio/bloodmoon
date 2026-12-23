@@ -14,7 +14,7 @@ declare const x: boolean;
 { delete o[3]; }
 { const v = (x ? { n: 1 } : undefined) || {}; print(v.n); }
 { print(((x ? { n: 1 } : undefined) || {}).n); }
-{ const e = {}; print(((x ? { n: 1 } : undefined) || e).n); } // differs: the message or its place
+{ const e = {}; print(((x ? { n: 1 } : undefined) || e).n); }
 { print([1] === [1]); }
 { const p: { n?: number } = {}; print(p !== {}); }
 { print(given === (() => 1)); }

@@ -34,8 +34,8 @@ declare const xs: Array<number>;
 { const f = (s?: string) => { s = s ?? "a"; return () => take(s); }; print(f); }
 { const f = (s?: string) => { if (!s) return; return () => { take(s); return () => take(s); }; }; print(f); }
 { const f = (s?: string) => { if (!s) return; const g = () => take(s); ({ s } = { s: "b" }); return g; }; print(f); }
-{ class A { a: number; constructor() { this.a += 1; } } print(A); } // differs: the message or its place
-{ class A { a: number; constructor() { this.a++; } } print(A); } // differs: the message or its place
+{ class A { a: number; constructor() { this.a += 1; } } print(A); }
+{ class A { a: number; constructor() { this.a++; } } print(A); }
 { let x: number; const o = { m() { print(x); } }; print(o); }
 { let x: number; function f() { x++; } f(); }
 { let x: number; function f() { print(x); } x += 1; f(); }

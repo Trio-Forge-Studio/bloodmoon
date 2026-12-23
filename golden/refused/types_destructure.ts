@@ -37,7 +37,7 @@ declare const ros: readonly number[];
 { ({ at: [, a] } = o); }
 { [fixed] = [1]; }
 { ({ id: fixed } = o); }
-{ [ro.x] = [1]; } // differs: the message or its place
+{ [ro.x] = [1]; }
 { [ros[0]] = [1]; }
 { [xs[0]] = [1]; }
 { [a + 1] = [1]; }
@@ -75,7 +75,7 @@ declare const ros: readonly number[];
 { let x: number; ({ id: x } = o); print(x); }
 { let x: number; ({ x } = { x: 1 }); print(x); }
 { let x: string | number = 1; [x] = ["a"]; print(x.size()); }
-{ let x: string | number = "a"; [x] = [1]; print(x.size()); } // differs: the message or its place
+{ let x: string | number = "a"; [x] = [1]; print(x.size()); }
 { let x: "a" | "b" = "a"; [x] = ["b"]; }
 { let x: "a" | "b" = "a"; [x] = ["c"]; }
 { const [p] = [1]; [p] = [2]; }

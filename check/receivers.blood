@@ -1,0 +1,31 @@
+namespace check
+
+// What is asked of the value a member is read from or a function is called on, and what is
+// said when it may not be there.
+
+/// The type that `callee`, of type `ty`, is called as. Reports one that may be `undefined`.
+pub fn Checker.called(mut c: Checker, a: syntax.Ast, callee: u32, ty: u32) -> u32 {
+    if ty == UNKNOWN || !c.is_nullish(ty) { return c.receiver(a, callee, ty) }
+    c.report(callee, 2722, "Cannot invoke an object which is possibly 'undefined'.")
+    let solid = c.non_null(ty)
+    if solid == NEVER { ANY } else { solid }
+}
+
+/// What a call passes as `this`: the object the function is read from.
+pub fn Checker.this_argument(mut c: Checker, a: syntax.Ast, call: u32) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[call].data else { return .None }
+    let at = a.skip_down(callee)
+    let .Member { object, opt, .. } | .Index { object, opt, .. } = a.nodes[at].data else { return .Some(VOID) }
+    // That the chain before it may have stopped does not matter: it is then not called.
+    let ty = c.chained.lookup(object) ?? c.node_ty[object]
+    .Some(if opt { c.non_null(ty) } else { ty })
+}
+
+/// Why `from` does not fit `to`, as the lines under a message about something else. With
+/// `whole`, the first of them says that it does not; without it, the message has said so.
+pub fn Checker.beneath(mut c: Checker, a: syntax.Ast, from: u32, to: u32, whole: bool) -> str {
+    let text = c.explain(a, from, to, 2322).1.clone()
+    let said = "Type '${c.shown(a, from)}' is not assignable to type '${c.shown(a, to)}'."
+    if whole || !text.starts_with(said) { return "\n  ${text.replace("\n", "\n  ")}" }
+    text[said.len()..text.len()].clone()
+}

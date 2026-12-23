@@ -19,16 +19,16 @@ declare const flag: boolean;
 { const o = { f() { return this.g(); }, g() { return 1; } }; const s: string = o.f(); }
 { const x = x1(); function x1() { return x; } }
 { const o = { v: 1, f() { return this.v; }, g: function () { return this.v; } }; const s: string = o.g(); }
-{ const o = { v: 1, f() { return this.w; } }; } // differs: the message or its place
+{ const o = { v: 1, f() { return this.w; } }; }
 { const o = { v: 1, f() { return () => this.v; } }; const s: string = o.f()(); }
 { const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; }
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.q; } }; }
-{ const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.z; } }; } // differs: the message or its place
+{ const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.z; } }; }
 { const o: { i: { f(): string } } & ThisType<{ q: number }> = { i: { f() { return this.q; } } }; }
 { function f() { return this; } f(); }
 { const f = function () { return this; }; f(); }
 { const f: (this: Box) => number = function () { return this.v; }; }
-{ const f: (this: Box) => number = function () { return this.w; }; } // differs: the message or its place
+{ const f: (this: Box) => number = function () { return this.w; }; }
 { function f(this: Box) { return this.v; } f(); }
 { function f(this: Box) { return this.v; } const o = { v: 1, f }; o.f(); }
 { function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // wording: how a type is shown

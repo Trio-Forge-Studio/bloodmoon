@@ -56,6 +56,8 @@ pub struct Checker {
     /// By class or interface: its `this` type, once something has used it.
     pub this_types: Map<u32, u32>
     pub funcs: Vec<FuncFrame>
+    /// The shapes of classes that have the index signatures of members named at run time.
+    pub indexed: Set<u32> = Set.new()
     pub f: Functions = Functions {}
     /// By call: the signature chosen, with its type arguments applied.
     pub node_sig: Map<u32, u32> = Map.new()
@@ -107,7 +109,9 @@ pub fn check(a: syntax.Ast) -> Checker {
         if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } { let _ = c.base_bound(a, ty) }
     }
     for d in c.b.diags.clone() {
-        if !c.is_lib(d.node) { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+        if c.is_lib(d.node) { continue }
+        let meant: Option<(u32, str)> = if d.code is 2304 | 18004 { c.member_meant(a, d.node) } else { .None }
+        if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
     for d in c.fl.kept.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     for d in c.f.circles.clone() { c.report(d.node, d.code, d.text.clone()) }
@@ -129,6 +133,13 @@ pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, 
     c.diags.push(Diag { node, code, text: move text, span })
 }
 
+
+/// Reports a problem with the property that the access `node` names, at its name.
+pub fn Checker.report_name(mut c: Checker, a: syntax.Ast, node: u32, code: u32, move text: str) {
+    let span: Option<(u32, u32)> = .None
+    if a.nodes[node].data is .Member { name, .. } { span = .Some((a.nodes[node].end - name.len().to_u32(), a.nodes[node].end)) }
+    c.report_over(node, span, code, move text)
+}
 
 /// `ty` without `undefined` and `null`.
 pub fn Checker.non_null(mut c: Checker, ty: u32) -> u32 {
@@ -550,9 +561,11 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
-            let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
+            let sym = c.b.of[a.children(id)[0]]
+            let _ = c.own_shape(a, sym)
             c.check_merged(a, a.children(id)[0])
-            let _ = members }
+            let _ = members
+            if c.b.syms[sym].kind is .Interface { c.held_to_index(a, c.self_type(a, sym), id) } }
         .Refused { kids, .. } => { let _ = c.refused(a, kids) }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             let _ = c.type_node(a, ty) }
@@ -679,6 +692,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
             if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
+            if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let link = c.link(a, object, from, opt)
             let base = c.receiver(a, object, link.ty)
             let ty = c.member_type(a, id, base, name, .Some(id))
@@ -692,6 +706,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let link = c.link(a, object, from, opt)
             let base = c.receiver(a, object, link.ty)
             let by = c.expr(a, index, .None)
+            if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let ty = c.index_type(a, id, base, index, by)
             c.linked(a, id, c.property(a, id, ty, wanted), link.stops)
         }
@@ -753,11 +768,11 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     }
     if c.string_index(a, base) is .Some(ty) { return ty }
     if c.no_global(node, base, name) { return ANY }
-    if c.static_owner(a, base, name) is .Some(owner) {
-        c.report(node, 2576, "Property '$name' does not exist on type '${c.t.show(base)}'. Did you mean to access the static member '$owner.$name' instead?")
+    if a.nodes[node].data is .Member { .. } && c.static_owner(a, base, name) is .Some(owner) {
+        c.report_name(a, node, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
         return ANY
     }
-    if name != "" { c.report(node, 2339, c.no_such_prop(a, node, base, name)) }
+    if name != "" { c.report_name(a, node, 2339, c.no_such_prop(a, node, base, name)) }
     ANY
 }
 
@@ -1020,7 +1035,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return c.expr(a, right, .None)
     }
     if op is .Set | .And | .Or | .Nullish {
-        let given = c.expr(a, right, .Some(slot))
+        let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
         c.expect_assignable(a, left, right, given, slot, 2322)
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
@@ -1043,7 +1058,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
         .Ident(_) => { return c.b.of[target] == NO_SYM || !(c.b.syms[c.b.of[target]].kind is .Const | .Enum | .ConstEnum) }
         .Member { name, .. } => {
             if c.node_prop.lookup(target) is .Some(decl) && (c.is_readonly(a, target, decl) || c.writes_module(a, target)) {
-                c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                 return false
             }
         }

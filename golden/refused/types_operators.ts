@@ -49,11 +49,11 @@ declare function lists(...v: [] | [string] | [number, boolean]): void;
 { const x: number | undefined = maybe.size; print(x); }
 { const x: Sure<Part> = { name: "a", size: 1, id: 1, move: () => {} }; print(x); } // wording: how a type is shown
 { const x: string = (part as Sure<Part>).tag; print(x); }
-fixed.size = 1; // differs: TypeScript points at the property
+fixed.size = 1;
 loose.id = 1;
-part.id = 1; // differs: TypeScript points at the property
+part.id = 1;
 { const x: Only<Part, "size"> = { size: 1 }; print(x.size); }
-{ const x: Only<Part, "size"> = { size: 1 }; print(x.name); } // differs: TypeScript points at the part that is wrong
+{ const x: Only<Part, "size"> = { size: 1 }; print(x.name); } // wording: the message
 { const x: Drop<Part, "move" | "id"> = { name: "a", size: 1 }; print(x.tag); }
 { const x: Drop<Part, "move" | "id"> = { name: "a" }; print(x); } // wording: how a type is shown
 { const x: Dict<"a" | "b", number> = { a: 1, b: 2 }; print(x.a); }

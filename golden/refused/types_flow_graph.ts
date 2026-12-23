@@ -38,20 +38,20 @@ declare function check(value: unknown): asserts value;
 { const xs = []; use(xs); }
 { const xs = []; xs.push(1); xs.push("a"); const n: number = xs[0]; use(n); }
 { const xs = []; const f = () => xs; xs.push(1); use(f); }
-{ if (shape.kind === "circle") use(shape.side); } // differs: the message or its place
-{ if (shape.kind !== "circle") use(shape.r); } // differs: the message or its place
+{ if (shape.kind === "circle") use(shape.side); }
+{ if (shape.kind !== "circle") use(shape.r); }
 { if (shape.kind === "circle") { if (shape.kind === "square") use(1); } }
-{ switch (shape.kind) { case "circle": use(shape.r); break; case "square": use(shape.r); } } // differs: the message or its place
+{ switch (shape.kind) { case "circle": use(shape.r); break; case "square": use(shape.r); } }
 { switch (shape.kind) { case "line": break; } }
-{ switch (true) { case shape.kind === "circle": use(shape.r); break; default: use(shape.r); } } // differs: the message or its place
-{ const { kind } = shape; if (kind === "circle") use(shape.side); } // differs: the message or its place
-{ const isCircle = shape.kind === "circle"; if (isCircle) use(shape.side); } // differs: the message or its place
-{ text.size(); } // differs: the message or its place
-{ if (text) text.size(); text.size(); } // differs: the message or its place
-{ if (text !== undefined || flag) text.size(); } // differs: the message or its place
+{ switch (true) { case shape.kind === "circle": use(shape.r); break; default: use(shape.r); } }
+{ const { kind } = shape; if (kind === "circle") use(shape.side); }
+{ const isCircle = shape.kind === "circle"; if (isCircle) use(shape.side); }
+{ text.size(); }
+{ if (text) text.size(); text.size(); }
+{ if (text !== undefined || flag) text.size(); }
 { const n: number = text ?? "a"; use(n); }
-{ box.value.size(); } // differs: the message or its place
-{ if (box.value) box.value.size(); box.value.size(); } // differs: the message or its place
+{ box.value.size(); }
+{ if (box.value) box.value.size(); box.value.size(); }
 { if (box.inner?.n === 1) use(box.inner.n); use(box.inner.n); }
 { if (box.inner?.n !== undefined) use(box.inner.n); else use(box.inner.n); }
 { let x: string | undefined = "a"; x.size(); x = undefined; x.size(); }
@@ -60,8 +60,8 @@ declare function check(value: unknown): asserts value;
 { let x: string | number = 1; const f = () => takes(x); f(); }
 { anything.a; }
 { if (isText(anything)) anything.size(); else anything.size(); }
-{ const f = () => { check(shape.kind === "circle"); use(shape.side); }; use(f); } // differs: the message or its place
-{ const f = (v?: string) => { if (!v) return; v.size(); return v.b; }; use(f); } // differs: the message or its place
+{ const f = () => { check(shape.kind === "circle"); use(shape.side); }; use(f); }
+{ const f = (v?: string) => { if (!v) return; v.size(); return v.b; }; use(f); }
 { const isNumber = (v: string | number) => v === 1; const v = [1, "a"].filter(isNumber); use(v); }
 { const strs = [1, "a"].filter(v => isText(v)); const n: number[] = strs; use(n); }
 { const f = (): number => { if (flag) return 1; }; use(f); }
@@ -79,14 +79,14 @@ declare function check(value: unknown): asserts value;
 { switch (1 as number) { case 1: continue; } }
 { let x; while (flag) { const y = x; x = y + 1; } }
 { let x: string | number = "a"; for (;;) { if (flag) { x = 1; } else { takes(x); } } }
-{ const f = () => { fail("no"); use(shape.nope); }; use(f); } // differs: the message or its place
+{ const f = () => { fail("no"); use(shape.nope); }; use(f); } // wording: the message
 { const f = () => { fail("no"); let x: number; use(x); }; use(f); }
 { const f = () => { check(false); let x: number; use(x); }; use(f); }
 { const f = () => { check(isText(text) && flag); return text.size(); }; use(f); }
-{ const f = (x: string | undefined = undefined) => x.size(); use(f); } // differs: the message or its place
+{ const f = (x: string | undefined = undefined) => x.size(); use(f); }
 { const f = (x: string | undefined = "a") => x.size(); use(f); }
 { const f = <T extends string | undefined>(x: T) => { if (x !== undefined) return x.size(); return x.size(); }; use(f); }
-{ delete box.value.a; } // differs: the message or its place
+{ delete box.value.a; }
 { const n: number = flag && "a"; use(n); }
 { const x = text! + text; use(x); }
 { return; }

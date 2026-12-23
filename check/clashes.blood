@@ -1,0 +1,81 @@
+namespace check
+
+// A name that is declared twice, by things that do not merge.
+
+/// Reports what is declared as `name` by `decl`, which `old` has already. TypeScript points
+/// at each of the declarations.
+pub fn Bound.clash(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    let kind = b.syms[old].kind
+    if kind is .Import | .Module {
+        b.report_once(declared_as(a, b.syms[old].decls[0], text), 2440, "Import declaration conflicts with local declaration of '$text'.")
+        return
+    }
+    let made = [d for d in b.syms[old].decls]
+    if !made.contains(decl) { made.push(decl) }
+    let classes = [d for d in made if a.nodes[d].data is .Class { .. }]
+    if classes.len() == 1 && [d for d in made if a.nodes[d].data is .Class { .. } | .Func { .. }].len() == made.len() {
+        if is_ambient(a, classes[0]) {
+            b.report_once(name, 0, "Bloodmoon does not support a function merged with a class yet")
+            return
+        }
+        for d in made {
+            if a.nodes[d].data is .Class { .. } {
+                b.report_once(declared_as(a, d, text), 2813, "Class declaration cannot implement overload list for '$text'.")
+            } else {
+                b.report_once(declared_as(a, d, text), 2814, "Function with bodies can only merge with classes that are ambient.")
+            }
+        }
+        return
+    }
+    for d in made {
+        let at = if d == decl { name } else { declared_as(a, d, text) }
+        if kind is .Enum | .ConstEnum {
+            b.report_once(at, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+        } else if kind is .Const | .Let {
+            b.report_once(at, 2451, "Cannot redeclare block-scoped variable '$text'.")
+        } else {
+            b.report_once(at, 2300, "Duplicate identifier '$text'.")
+        }
+    }
+}
+
+/// Reports what the body of a function declares under the name of a parameter. The innermost
+/// scope is the body's.
+pub fn Bound.clash_params(mut b: Bound, a: syntax.Ast) {
+    let top = b.scopes.len() - 2
+    for name in b.scopes[top].values.keys_view().clone() {
+        let .Some(own) = b.scopes[top + 1].values.lookup(name) else { continue }
+        let .Some(old) = b.scopes[top].values.lookup(name) else { continue }
+        if !(b.syms[old].kind is .Param) { continue }
+        for sym in [old, own] {
+            for d in b.syms[sym].decls.clone() { b.report_once(declared_as(a, d, name), 2300, "Duplicate identifier '$name'.") }
+        }
+    }
+}
+
+/// The same for an enum, which clashes with anything as an enum.
+pub fn Bound.clash_enum(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) {
+    let text = b.syms[old].name.clone()
+    for d in b.syms[old].decls.clone() {
+        if d != decl { b.report_once(declared_as(a, d, text), 2567, "Enum declarations can only merge with namespace or other enum declarations.") }
+    }
+    b.report_once(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+}
+
+priv fn Bound.report_once(mut b: Bound, node: u32, code: u32, move text: str) {
+    for d in b.diags {
+        if d.node == node && d.code == code { return }
+    }
+    b.report(node, code, move text)
+}
+
+/// The node that names what `decl` declares.
+priv fn declared_as(a: syntax.Ast, decl: u32, text: str) -> u32 {
+    match a.nodes[decl].data {
+        .Class { name: .Some(name), .. } | .Func { name: .Some(name), .. } => name
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .TypeParam { name, .. } => name
+        .Import { .. } => import_name(a, decl, text)
+        _ => name_of_space(a, decl)
+    }
+}

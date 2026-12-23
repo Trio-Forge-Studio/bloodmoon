@@ -51,8 +51,8 @@ declare const arr: Array<number | undefined>;
 { const f = () => { const x: number = (u ??= 1); }; }
 { const f = () => { const x: string = (u &&= 1); }; }
 { const f = () => { o.r ??= 1; }; }
-{ const f = () => { o.q = 1; }; } // differs: the message or its place
-{ const f = () => { o.q ??= 1; }; } // differs: the message or its place
+{ const f = () => { o.q = 1; }; }
+{ const f = () => { o.q ??= 1; }; }
 { const f = () => { delete o.a; }; }
 { const f = () => { delete o.r; }; }
 { const f = () => { delete o.q; }; }

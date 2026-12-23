@@ -13,4 +13,4 @@ export {};
 { function f(a: number): number; function g(a: number): number { return a; } }
 { function f(a: number): number { return a; } function f(a: number): number { return a; } }
 { function f(a: number): number { return a; } function f(a: number): number; }
-{ const f = 1; function f() {} } // differs: the message or its place
+{ const f = 1; function f() {} }

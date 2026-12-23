@@ -36,7 +36,7 @@ while true { f(); }
 do { f(); } while true;
 do { f(); }
 for (let i = 0; i < 3; i++ { f(); }
-for (let i = 0, i < 3; i++) { f(); } // differs: the message or its place
+for (let i = 0, i < 3; i++) { f(); }
 for let i = 0; i < 3; i++) { f(); }
 for (const i of) { f(); }
 for (const i of [1] { f(); }

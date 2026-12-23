@@ -16,16 +16,16 @@ print(undefined as const);
 print(!true as const);
 print(f1() as const); function f1() { return 1; }
 print((() => 1) as const);
-o.a = 1; // differs: the message or its place
+o.a = 1;
 o["a"] = 1; // differs: the message or its place
 o.b[0] = 1;
-o.b.push(1); // differs: the message or its place
-o.c.d = "x"; // differs: the message or its place
-o.c = { d: "x" }; // differs: the message or its place
-o.f = () => {}; // differs: the message or its place
+o.b.push(1);
+o.c.d = "x";
+o.c = { d: "x" };
+o.f = () => {};
 t[0] = 1;
 t[1] = "a";
-t.push(1); // differs: the message or its place
+t.push(1);
 print(t[2]);
 print(t["2"]);
 const m1: number[] = t;
@@ -54,8 +54,8 @@ const s1 = ((x) => x.size()) satisfies (x: string) => string;
 const s2 = "a" satisfies Dir; // wording: the message
 const s3 = { a: { b: 1 } } satisfies { a: { b: string } };
 const s4 = [{ d: "l" }, { d: "x" }] satisfies { d: Dir }[]; // wording: the lines under the message
-const s5 = {} satisfies { [k: string]: number }; print(s5.z); // differs: the message or its place
-const s6 = { a: 1 } satisfies { [k: string]: number }; print(s6.a, s6.b); // differs: the message or its place
+const s5 = {} satisfies { [k: string]: number }; print(s5.z);
+const s6 = { a: 1 } satisfies { [k: string]: number }; print(s6.a, s6.b);
 const s7 = (n satisfies number) satisfies string;
 let s8 = "l" satisfies Dir; s8 = "r"; print(s8);
 const s9 = { a: 1 } as const satisfies { a: 2 };

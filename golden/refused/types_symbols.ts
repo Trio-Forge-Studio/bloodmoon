@@ -6,7 +6,7 @@ declare const t: Tagged;
 // ---
 const a1 = Symbol(); print(a1);
 const a2 = Symbol("a"); print(a2);
-const a3 = Symbol.for("a"); print(a3); // differs: the message or its place
+const a3 = Symbol.for("a"); print(a3);
 print(`${s}`);
 print(`${tag}`);
 print(s + "a");
@@ -17,13 +17,13 @@ print(s === tag);
 print(tag === other); // wording: the message
 let a4: unique symbol; // differs: the message or its place
 declare let a5: unique symbol; // differs: the message or its place
-print(s.toString()); // differs: the message or its place
+print(s.toString());
 print(s.description); // differs: the message or its place
 const b1: typeof tag = other;
 const b2: typeof tag = s;
 const b3: symbol = tag; print(b3);
 let b4 = tag; b4 = other; print(b4);
-print(t[tag].size()); // differs: the message or its place
+print(t[tag].size());
 print(t[tag] + 1);
 t[tag] = 1;
 t[tag] = "a";

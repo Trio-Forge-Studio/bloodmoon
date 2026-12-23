@@ -1,0 +1,171 @@
+namespace check
+
+// Members whose names are only known when the program runs. TypeScript takes those named by a
+// variable or a property for an index signature over all that such a name may lead to.
+
+/// What such members and their siblings come to.
+priv struct Named {
+    by_str: bool = false
+    by_num: bool = false
+    readonly_str: bool = true
+    readonly_num: bool = true
+    /// The type of each member, and whether its name is a number.
+    held: Vec<(u32, bool)> = []
+    symbols: Vec<u32> = []
+}
+
+/// Notes a member named by a value of type `by`.
+priv fn Checker.name_member(mut c: Checker, a: syntax.Ast, mut n: Named, by: u32, ty: u32, readonly: bool) {
+    if c.t.is_symbol(by) {
+        n.symbols.push(ty)
+        return
+    }
+    let numeric = by != ANY && c.assignable(a, by, NUM)
+    if numeric {
+        n.by_num = true
+        n.readonly_num = n.readonly_num && readonly
+    } else {
+        n.by_str = true
+        n.readonly_str = n.readonly_str && readonly
+    }
+    n.held.push((ty, numeric))
+}
+
+/// Adds to `out` the index signatures `n` comes to. One that is written for the same keys goes first.
+priv fn Checker.add_named(mut c: Checker, a: syntax.Ast, n: Named, any: bool, mut out: Vec<Index>) {
+    if n.by_str && !out.any({ i => i.key == STR }) {
+        let ty = if any { ANY } else { c.narrow_union(a, [h.0 for h in n.held]) }
+        out.push(Index { key: STR, ty, readonly: n.readonly_str })
+    }
+    if n.by_num && !out.any({ i => i.key == NUM }) {
+        out.push(Index { key: NUM, ty: c.narrow_union(a, [h.0 for h in n.held if h.1]), readonly: n.readonly_num })
+    }
+}
+
+/// Whether `key` is a name in brackets that a variable or a property gives.
+pub fn is_named_by(a: syntax.Ast, key: u32) -> bool {
+    a.nodes[key].data is .Computed(expr) && is_entity(a, expr)
+}
+
+/// The index signatures of a class or of its static side, without those it inherits.
+pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: bool) -> Vec<Index> {
+    let at = if statics { c.static_shape(a, sym) } else { c.own_shape(a, sym) }
+    let out = shape_indexes(c.t.shapes[at])
+    if c.indexed.contains(at) { return out }
+    c.indexed.insert(at)
+    let .Class { members, type_params, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return out }
+    let found: Vec<u32> = []
+    // The constructor and the type parameters count as members, of type `any`.
+    let any = !statics && a.list(type_params).len() > 0
+    for m in members {
+        if a.nodes[m].data is .Ctor { .. } && !statics { any = true }
+        let .Some(key) = key_of(a, m) else { continue }
+        if is_static(a, m) == statics && is_named_by(a, key) && c.key_name(a, key) is .None { found.push(m) }
+    }
+    if found.len() == 0 { return out }
+    let named = Named {}
+    for m in found {
+        let key = key_of(a, m) ?? m
+        let by = c.node_ty[a.children(key)[0]]
+        let ty = c.computed_type(a, m)
+        let readonly = a.nodes[m].data is .CField { mods, .. } && mods.readonly
+        c.name_member(a, mut named, by, ty, readonly)
+    }
+    let others: Vec<Prop> = []
+    if statics {
+        others = c.static_props(a, sym)
+        if c.prototype_of(a, sym, "prototype") is .Some(p) { others.push(p) }
+    } else {
+        for i in 0..c.t.shapes[at].props.len() { others.push(c.settled(a, at, i)) }
+    }
+    for p in others {
+        if !p.name.starts_with("@@") { named.held.push((c.read_type(p), is_numeric(p.name))) }
+    }
+    c.add_named(a, named, any, mut out)
+    // What still waits for a function is worked out again later.
+    if c.t.shapes[at].props.any({ p => p.lazy }) {
+        let _ = c.indexed.remove(at)
+    } else {
+        for i in out { add_index(mut c.t.shapes[at], i) }
+    }
+    out
+}
+
+/// The type of a member of a class whose name is only known at run time.
+priv fn Checker.computed_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+    match a.nodes[m].data {
+        .CMethod { func, .. } => {
+            let sig = c.signature(a, func)
+            c.t.callable([sig])
+        }
+        .CField { opt, .. } => {
+            let ty = c.member_decl_type(a, m, "")
+            if opt { c.t.union([ty, UNDEFINED]) } else { ty }
+        }
+        _ => c.member_decl_type(a, m, "")
+    }
+}
+
+/// Adds the index signatures that the members `nodes` of an interface or object type give it.
+pub fn Checker.listed_named(mut c: Checker, a: syntax.Ast, sym: u32, nodes: Vec<u32>, mut out: Vec<Index>) {
+    let named = Named {}
+    for n in nodes {
+        let by = c.node_ty[a.children(a.children(n)[0])[0]]
+        match a.nodes[n].data {
+            .MField { ty, opt, readonly, .. } => {
+                let held = if ty is .Some(t) { c.type_node(a, t) } else { ANY }
+                c.name_member(a, mut named, by, if opt { c.t.union([held, UNDEFINED]) } else { held }, readonly)
+            }
+            .MMethod { func, .. } => {
+                let sig = c.signature(a, func)
+                c.name_member(a, mut named, by, c.t.callable([sig]), false)
+            }
+            .MAccessor { func, is_get, .. } => {
+                let ty: u32 = ANY
+                if is_get {
+                    let sig = c.signature(a, func)
+                    ty = c.ret_of(a, sig)
+                } else if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { ty: .Some(t), .. } {
+                    ty = c.type_node(a, t)
+                }
+                c.name_member(a, mut named, by, ty, false)
+            }
+            _ => {}
+        }
+    }
+    let m = c.list_members(a, sym)
+    for i in 0..c.ops.members[m].slots.len() {
+        let ty = c.member_slot(a, sym, i)
+        let s: view Slot = c.ops.members[m].slots[i]
+        let name = s.name.clone()
+        let opt = s.opt
+        if !name.starts_with("@@") { named.held.push((if opt { c.t.union([ty, UNDEFINED]) } else { ty }, is_numeric(name))) }
+    }
+    let any = for d in c.b.syms[sym].decls {
+        if a.nodes[d].data is .Interface { type_params, .. } && type_params.len() > 0 { break true }
+    } else {
+        false
+    }
+    c.add_named(a, named, any, mut out)
+}
+
+/// Reports a name in brackets that TypeScript does not take where `key` stands.
+pub fn Checker.closed_name(mut c: Checker, a: syntax.Ast, key: u32, code: u32) {
+    if is_named_by(a, key) { return }
+    let what = match code {
+        1165 => "in an ambient context"
+        1166 => "in a class property declaration"
+        1168 => "in a method overload"
+        1169 => "in an interface"
+        _ => "in a type literal"
+    }
+    let kind = if code == 1166 { "have a simple literal type" } else { "refer to an expression whose type is a literal type" }
+    c.report(key, code, "A computed property name $what must $kind or a 'unique symbol' type.")
+}
+
+/// Reports a name in brackets that is no key.
+pub fn Checker.key_kind(mut c: Checker, a: syntax.Ast, key: u32) {
+    let by = c.node_ty[a.children(key)[0]]
+    if by == ANY || c.t.is_symbol(by) || c.assignable(a, by, c.t.union([STR, NUM])) { return }
+    c.report(key, 2464, "A computed property name must be of type 'string', 'number', 'symbol', or 'any'.")
+}

@@ -61,14 +61,17 @@ pub fn Checker.member_this(mut c: Checker, a: syntax.Ast, member: u32) -> u32 {
 /// What `this` is at `id`, when a member of a class decides that.
 pub fn Checker.class_this(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let home = this_home(a, id)
-    c.check_super_ran(a, id)
+    if a.nodes[id].data is .This { c.check_super_ran(a, id) }
     let func = match a.nodes[home].data {
         .CMethod { func, .. } | .Ctor { func, .. } | .Accessor { func, .. } => func
         .CField { .. } | .StaticBlock(_) => { return .Some(c.member_this(a, home)) }
         _ => { return .None }
     }
-    let sig = c.signature(a, func)
-    if c.t.sigs[sig].this_ty is .Some(ty) { return .Some(ty) }
+    // `typeof this.x` may stand in the very signature: it is read only for a `this` it declares.
+    if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { name, .. } && a.nodes[name].data is .This {
+        let sig = c.signature(a, func)
+        if c.t.sigs[sig].this_ty is .Some(ty) { return .Some(ty) }
+    }
     .Some(c.member_this(a, home))
 }
 
@@ -269,16 +272,17 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             _ => { continue }
         }
         let .Some(name) = c.key_name(a, key) else {
-            // A method whose name is only known at run time is no property.
-            let by = c.node_ty[a.children(key)[0]]
-            if !(a.nodes[m].data is .CMethod { .. }) {
-                c.report(key, 1166, "A computed property name in a class property declaration must have a simple literal type or a 'unique symbol' type.")
-            } else if !c.assignable(a, by, STR) && !c.assignable(a, by, NUM) {
-                c.report(key, 0, "Bloodmoon needs a string or a number for the name of a method")
+            // One whose name is only known at run time is no property.
+            match a.nodes[m].data {
+                .CField { .. } => c.closed_name(a, key, 1166)
+                .CMethod { func, .. } if a.nodes[func].data is .Func { body: .None, .. } => c.closed_name(a, key, if is_ambient(a, decl) { 1165 } else { 1168 })
+                _ => {}
             }
+            c.key_kind(a, key)
             continue
         }
-        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly }) }
+        let symbol = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { 0 }
+        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: symbol }) }
     }
     shape
 }
@@ -342,19 +346,17 @@ pub fn Checker.settled(mut c: Checker, a: syntax.Ast, shape: u32, i: u64) -> Pro
     p
 }
 
-priv fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> u32 {
+pub fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> u32 {
     match a.nodes[decl].data {
         .CField { ty: .Some(ty), .. } => c.type_node(a, ty)
         .CField { init: .Some(e), mods, .. } => {
             let given = c.expr(a, e, .None)
             if mods.readonly { given } else { c.t.widen(given) }
         }
-        .CField { key, .. } => {
-            if sets_field(a, a.parent(decl), name) {
-                c.report(decl, 0, "Bloodmoon needs a type for a field that only the constructor sets")
-            } else {
-                c.report(decl, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
-            }
+        .CField { key, mods, .. } => {
+            if mods.declared && !mods.is_static && c.class_base(a, c.b.of[a.parent(decl)]) is .Some(base) && c.prop(a, base.instance, name) is .Some(p) { return p.ty }
+            if c.auto_field(a, decl) is .Some(ty) { return ty }
+            c.report(decl, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.")
             ANY
         }
         .Param { ty: .Some(ty), .. } => c.type_node(a, ty)
@@ -366,15 +368,6 @@ priv fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name:
         .Accessor { func, is_get, .. } => c.accessor_type(a, decl, func, is_get)
         _ => ANY
     }
-}
-
-/// Whether the code under `id` assigns `this.name`.
-priv fn sets_field(a: syntax.Ast, id: u32, name: str) -> bool {
-    if a.nodes[id].data is .Assign { left, .. } && a.nodes[left].data is .Member { object, name: field, .. } && field == name && a.nodes[object].data is .This { return true }
-    for child in a.children(id) {
-        if sets_field(a, child, name) { return true }
-    }
-    false
 }
 
 /// The type of a method: its overloads, or its one signature.

@@ -23,6 +23,8 @@ pub struct Members {
     pub calls: Vec<u32> = []
     pub news: Vec<u32> = []
     pub indexes: Vec<u32> = []
+    /// Members whose names are only known at run time.
+    pub computed: Vec<u32> = []
     pub bases: Vec<u32> = []
     /// Their signatures, once something asked for them.
     pub call_sigs: Option<Vec<u32>> = .None
@@ -117,7 +119,14 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
                 }
                 _ => { continue }
             }
-            let .Some(named) = c.key_of(a, key) else { continue }
+            let .Some(named) = c.key_of(a, key) else {
+                if a.nodes[key].data is .Computed(_) {
+                    c.closed_name(a, key, if a.nodes[d].data is .Interface { .. } { 1169 } else { 1170 })
+                    c.key_kind(a, key)
+                    if is_named_by(a, key) { out.computed.push(m) }
+                }
+                continue
+            }
             if out.at.lookup(named.0) is .Some(i) {
                 out.slots[i].decls.push(m)
             } else {
@@ -298,6 +307,8 @@ priv fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Inde
         let ty = c.type_node(a, value)
         for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly: a.text(n).starts_with("readonly") }) }
     }
+    let computed = c.ops.members[c.list_members(a, sym)].computed.clone()
+    if computed.len() > 0 { c.listed_named(a, sym, computed, mut out) }
     out
 }
 
@@ -598,12 +609,20 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
         .Object(shape) => shape_indexes(c.t.shapes[shape])
         .Ref { sym, args, .. } => {
             let out: Vec<Index> = []
-            let own = if c.b.syms[sym].kind is .Class { shape_indexes(c.t.shapes[c.own_shape(a, sym)]) } else { c.own_indexes(a, sym) }
+            let own = if c.b.syms[sym].kind is .Class { c.class_indexes(a, sym, false) } else { c.own_indexes(a, sym) }
             for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly }) }
             for base in c.bases_of(a, sym, args) {
                 for i in c.indexes_of(a, base) {
                     if !out.any({ o => o.key == i.key }) { out.push(i) }
                 }
+            }
+            out
+        }
+        .ClassOf { sym, args, .. } => {
+            let out = c.class_indexes(a, sym, true)
+            let outer = c.outer(a, sym)
+            if outer != args {
+                for i in 0..out.len() { out[i].ty = c.subst(a, out[i].ty, outer, args) }
             }
             out
         }
