@@ -52,12 +52,16 @@ pub enum Stmt {
     Repeat { body: Vec<Stmt>, cond: Expr }
     /// `chained` prints a lone `if` in `no` as `elseif`.
     If { cond: Expr, yes: Vec<Stmt>, no: Vec<Stmt>, chained: bool }
-    NumFor { name: Expr, from: Expr, to: Expr, step: Option<Expr>, body: Vec<Stmt> }
+    /// Boxed, since every statement takes as much room as the largest.
+    NumFor { range: Box<Range>, body: Vec<Stmt> }
     For { names: Vec<Expr>, expr: Expr, body: Vec<Stmt> }
     /// `method` is what follows a `:` after `name`.
     Func { name: Expr, method: Option<str>, is_local: bool, params: Vec<Expr>, varargs: bool, body: Vec<Stmt> }
     Comment { text: str }
 }
+
+/// `name = from, to, step`.
+pub struct Range { pub name: Expr, pub from: Expr, pub to: Expr, pub step: Option<Expr> }
 
 const KEYWORDS: [str; 21] = [
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local",
@@ -85,6 +89,9 @@ pub fn number(value: i64) -> Expr {
     if value < 0 { unary("-", .Num("${0 - value}")) } else { .Num("$value") }
 }
 
+/// The expression at `place`, which is left as nothing.
+pub fn take(mut place: Expr) -> Expr { std.mem.replace(mut place, .None) }
+
 pub fn boolean(value: bool) -> Expr { if value { .True } else { .False } }
 
 pub fn unary(op: str, move expr: Expr) -> Expr { .Un { op: op.clone(), expr: Box.new(move expr) } }
@@ -94,9 +101,9 @@ pub fn binary(move left: Expr, op: str, move right: Expr) -> Expr {
 }
 
 /// `a op b op c`, grouping to the left.
-pub fn chain(items: Vec<Expr>, op: str) -> Expr {
-    let out = items[0].clone()
-    for i in 1..items.len() { out = binary(move out, op, items[i].clone()) }
+pub fn chain(move items: Vec<Expr>, op: str) -> Expr {
+    let out = take(mut items[0])
+    for i in 1..items.len() { out = binary(move out, op, take(mut items[i])) }
     out
 }
 

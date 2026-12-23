@@ -35,17 +35,17 @@ pub fn is_macro(owner: str, name: str) -> bool {
 }
 
 /// The macros of maps, sets, promises and value types.
-pub fn Lower.collection_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, found: Macro, base: luau.Expr, args: Vec<luau.Expr>) -> luau.Expr {
+pub fn Lower.collection_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, found: Macro, move base: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
     let op = math_op(found.owner, found.name)
     if op != "" {
-        let by = args[0].clone()
+        let by = luau.take(mut args[0])
         if !by.is_simple() { by = .Paren(Box.new(move by)) }
-        return luau.binary(base.clone(), op, move by)
+        return luau.binary(move base, op, move by)
     }
-    if found.owner == "Promise" { return .Method { base: Box.new(luau.indexable(base.clone())), name: "andThen", args: args.clone() } }
+    if found.owner == "Promise" { return .Method { base: Box.new(luau.indexable(move base)), name: "andThen", args: std.mem.take(mut args) } }
     let used = !is_statement(a, id)
     let nothing: luau.Expr = if used { .Nil } else { .None }
-    let of = base.clone()
+    let of = move base
     match found.name {
         "isEmpty" => luau.binary(luau.call(luau.name("next"), [move of]), "==", .Nil)
         "size" => {
@@ -53,11 +53,11 @@ pub fn Lower.collection_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
             out.push(.For { names: [l.temp("")], expr: move of, body: [set(size, "+=", luau.number(1))] })
             size
         }
-        "has" => luau.binary(luau.index(move of, args[0].clone()), "~=", .Nil)
-        "get" => luau.index(move of, args[0].clone())
+        "has" => luau.binary(luau.index(move of, luau.take(mut args[0])), "~=", .Nil)
+        "get" => luau.index(move of, luau.take(mut args[0]))
         "forEach" => {
             of = l.keep_if_complex(mut out, move of, "exp")
-            let callback = l.keep_unless_id(mut out, args[0].clone(), "callback")
+            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
             let v = l.temp("v")
             let names: Vec<luau.Expr> = [v.clone()]
             if found.owner == "ReadonlyMap" { names = [l.temp("k"), v.clone()] }
@@ -67,12 +67,12 @@ pub fn Lower.collection_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
         }
         "add" | "set" => {
             if used { of = l.keep_if_complex(mut out, move of, "exp") }
-            let value: luau.Expr = if found.name == "add" { .True } else { args[1].clone() }
-            out.push(set(luau.index(of.clone(), args[0].clone()), "=", move value))
+            let value: luau.Expr = if found.name == "add" { .True } else { luau.take(mut args[1]) }
+            out.push(set(luau.index(of.clone(), luau.take(mut args[0])), "=", move value))
             if used { of } else { .None }
         }
         "delete" => {
-            let key = l.keep_if_complex(mut out, args[0].clone(), "value")
+            let key = l.keep_if_complex(mut out, luau.take(mut args[0]), "value")
             let result: luau.Expr = .None
             if used {
                 of = l.keep_unless_id(mut out, move of, "exp")

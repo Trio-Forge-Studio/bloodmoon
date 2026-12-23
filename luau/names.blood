@@ -2,7 +2,7 @@ namespace luau
 
 /// Names for the temporaries of one file, by id.
 pub struct Names {
-    pub of: Map<u32, str>
+    pub of: Vec<str>
 }
 
 priv struct Scope {
@@ -15,7 +15,13 @@ priv struct Solver {
     at: u32
     /// Every temporary in the order it first appears, with the scope it appears in.
     found: Vec<Found>
-    seen: Set<u32>
+    /// By id: whether it is in `found`.
+    seen: Vec<bool>
+    /// A number for each name that was ever taken.
+    bases: Map<str, u32>
+    /// By scope and such a number: the first `n` not tried yet. Names are never given back,
+    /// so what is below it stays taken, in that scope and those inside it.
+    next: Map<u64, u64>
 }
 
 priv struct Found { id: u32, name: str, scope: u32 }
@@ -24,20 +30,26 @@ priv struct Found { id: u32, name: str, scope: u32 }
 /// is taken if a `local` or a parameter of an enclosing scope has it. Every such name is
 /// known before the first temporary is named.
 pub fn solve(body: Vec<Stmt>) -> Names {
-    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: Set.new() }
+    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: [], bases: Map.new(), next: Map.new() }
     // The file's own statements stay in the outermost scope.
     for stmt in body { s.stmt(stmt) }
-    let names = Names { of: Map.new() }
+    let names = Names { of: Vec.filled(s.seen.len(), "_") }
     for f in s.found {
         let base = "_${f.name}"
         let text = base.clone()
-        let n: u64 = 1
-        while s.taken(f.scope, text) {
-            text = if f.name == "" { "_$n" } else { "${base}_$n" }
-            n += 1
+        if s.taken(f.scope, text) {
+            let base_id = s.bases.lookup(f.name) ?? s.bases.len().to_u32()
+            s.bases.insert(f.name.clone(), base_id)
+            let n = s.first_untried(f.scope, base_id)
+            loop {
+                text = if f.name == "" { "_$n" } else { "${base}_$n" }
+                n += 1
+                if !s.taken(f.scope, text) { break }
+            }
+            s.next.insert(next_key(f.scope, base_id), n)
         }
         let _ = s.scopes[f.scope].names.insert(text.clone())
-        names.of.insert(f.id, move text)
+        names.of[f.id] = move text
     }
     names
 }
@@ -47,6 +59,18 @@ priv fn Solver.taken(s: Solver, scope: u32, name: str) -> bool {
     loop {
         if s.scopes[at].names.contains(name) { return true }
         let .Some(up) = s.scopes[at].parent else { return false }
+        at = up
+    }
+}
+
+priv fn next_key(scope: u32, base: u32) -> u64 { scope.to_u64() * 0x1_0000_0000 + base.to_u64() }
+
+priv fn Solver.first_untried(s: Solver, scope: u32, base: u32) -> u64 {
+    let n: u64 = 1
+    let at = scope
+    loop {
+        n = std.num.max(n, s.next.lookup(next_key(at, base)) ?? 1)
+        let .Some(up) = s.scopes[at].parent else { return n }
         at = up
     }
 }
@@ -119,12 +143,13 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
                 s.block(no)
             }
         }
-        .NumFor { name, from, to, step, body } => {
+        .NumFor { range, body } => {
+            let r = range.view()
             let old = s.push()
-            s.expr(name)
-            s.expr(from)
-            s.expr(to)
-            if step is .Some(e) { s.expr(e) }
+            s.expr(r.name)
+            s.expr(r.from)
+            s.expr(r.to)
+            if r.step is .Some(e) { s.expr(e) }
             s.block(body)
             s.at = old
         }
@@ -145,7 +170,10 @@ priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
 priv fn Solver.expr(mut s: Solver, e: Expr) {
     match e {
         .Temp { id, name } => {
-            if s.seen.insert(id) { s.found.push(Found { id, name: name.clone(), scope: s.at }) }
+            while s.seen.len() <= id.to_u64() { s.seen.push(false) }
+            if s.seen[id] { return }
+            s.seen[id] = true
+            s.found.push(Found { id, name: name.clone(), scope: s.at })
         }
         .Prop { base, .. } => s.expr(base.view())
         .Index { base, index } => {
