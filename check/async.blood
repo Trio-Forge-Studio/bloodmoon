@@ -68,12 +68,13 @@ priv fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data
 /// What `return` must give in `func`, when its callers are to get `ty`.
 pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
     let .Some(outer) = ty else { return .None }
+    if is_generator(a, func) { return if c.generated(a, outer) is .Some(of) { .Some(of.returns) } else { .None } }
     if mods_of(a, func).is_async { .Some(c.unpromised(a, outer)) } else { ty }
 }
 
 /// What callers of `func` get when its body gives `ty`.
 pub fn Checker.outer_return(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 {
-    if mods_of(a, func).is_gen { c.report(func, 0, "Bloodmoon does not support generators yet") }
+    if is_generator(a, func) { return c.generator_type(a, func, ty) }
     if !mods_of(a, func).is_async { return ty }
     let plain = c.unpromised(a, ty)
     c.promise_of(plain)
@@ -97,8 +98,9 @@ pub fn returned_expr(a: syntax.Ast, func: u32, expr: u32) -> u32 {
     at
 }
 
-/// Reports a return type an async function cannot have.
+/// Reports a return type an async function or a generator cannot have.
 pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node: u32, ty: u32) {
+    if is_generator(a, func) { c.check_generator_type(a, node, ty) }
     if !mods_of(a, func).is_async || (c.t.kinds[ty] is .Ref { sym, .. } && sym == c.promise_sym) { return }
     let plain = c.unpromised(a, ty)
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.t.show(plain)}>'?")

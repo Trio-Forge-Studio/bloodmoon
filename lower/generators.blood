@@ -1,0 +1,44 @@
+namespace lower
+
+/// `return TS.generator(function() ... end)`.
+pub fn Lower.generator(mut l: Lower, a: syntax.Ast, id: u32, move body: Vec<luau.Stmt>) -> Vec<luau.Stmt> {
+    if a.nodes[id].data is .Func { params, .. } {
+        for p in params {
+            // roblox-ts reads `...` in the inner function, which has none, and Luau refuses the file.
+            if a.nodes[p].data is .Param { name, rest: true, .. } && !(a.nodes[name].data is .ArrPat(_)) {
+                l.report(p, "Bloodmoon does not support rest parameters in a generator: roblox-ts makes Luau of them that does not load")
+            }
+        }
+    }
+    [.Return([luau.call(l.ts("generator"), [.Func { params: [], varargs: false, body: move body }])])]
+}
+
+/// `yield x` as `coroutine.yield(x)`, and `yield* x` as a loop that yields what `x` does and
+/// passes on what it is sent.
+pub fn Lower.yield_expression(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    let .Yield { expr, all } = a.nodes[id].data else { return .None }
+    let .Some(e) = expr else { return give([]) }
+    let value = l.expr(a, mut out, e)
+    if !all { return give([move value]) }
+    let next = l.keep(mut out, luau.prop(move value, "next"), "next")
+    let sent = l.temp("currentInput")
+    out.push(.Local { names: [sent.clone()], values: [] })
+    let turn = l.temp("result")
+    let last: Vec<luau.Stmt> = []
+    let result: luau.Expr = .None
+    if !is_statement(a, id) {
+        result = l.temp("returnValue")
+        out.push(.Local { names: [result.clone()], values: [] })
+        last.push(.Assign { target: result.clone(), op: "=", value: luau.prop(turn.clone(), "value") })
+    }
+    last.push(.Break)
+    out.push(.While { cond: .True, body: [
+        .Local { names: [turn.clone()], values: [luau.call(move next, [sent.clone()])] }
+        .If { cond: luau.prop(turn.clone(), "done"), yes: move last, no: [], chained: false }
+        .Assign { target: sent.clone(), op: "=", value: give([luau.prop(turn.clone(), "value")]) }
+    ] })
+    result
+}
+
+/// `coroutine.yield(...)`.
+priv fn give(move args: Vec<luau.Expr>) -> luau.Expr { luau.call(luau.prop(luau.name("coroutine"), "yield"), move args) }

@@ -7,8 +7,8 @@ local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
 local jobsPath, linesPath, include = process.args[1], process.args[2], process.args[3]
-local runtimeSource = fs.readFile(include .. "/RuntimeLib.lua")
-local promiseSource = fs.readFile(include .. "/Promise.lua")
+local runtimeSource = fs.readFile(include .. "/RuntimeLib.luau")
+local promiseSource = fs.readFile(include .. "/Promise.luau")
 
 local ESCAPES = { ["\n"] = "\\n", ["\r"] = "\\r", ["\t"] = "\\t", ['"'] = '\\"', ["\\"] = "\\\\" }
 
