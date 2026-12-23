@@ -10,6 +10,11 @@ pub struct Nest {
     pub to: u32
     pub from_grows: bool = false
     pub to_grows: bool = false
+    /// One of them waits for a type parameter, and what it may be is compared next. A side
+    /// that stays as it was is then not met again: `again` says which.
+    pub waits: bool = false
+    pub from_again: bool = false
+    pub to_again: bool = false
     /// Where its pair is in `Ops.held`, and whether what is around it had guessed before.
     pub mark: u64 = 0
     pub guessed: bool = false
@@ -40,6 +45,9 @@ pub fn Checker.begin(mut c: Checker, from: u32, to: u32, pair: str) -> bool {
     c.ops.held.push(pair.clone())
     true
 }
+
+/// Says that the pair just begun waits for a type parameter.
+pub fn Checker.nest_waits(mut c: Checker) { c.ops.nests[c.ops.nests.len() - 1].waits = true }
 
 /// Ends what `begin` began. What only fits because the pairs around it might is forgotten
 /// when they do not.
@@ -75,10 +83,14 @@ priv fn Checker.nest(mut c: Checker, from: u32, to: u32, most: u64) -> bool {
     if depth > 0 {
         next.from_grows = c.ops.nests[depth - 1].from_grows
         next.to_grows = c.ops.nests[depth - 1].to_grows
+        if c.ops.nests[depth - 1].waits {
+            next.from_again = from == c.ops.nests[depth - 1].from
+            next.to_again = to == c.ops.nests[depth - 1].to
+        }
     }
     c.ops.nests.push(next)
-    if !next.from_grows { next.from_grows = c.grows(from, true, most) }
-    if !next.to_grows { next.to_grows = c.grows(to, false, most) }
+    if !next.from_grows && !next.from_again { next.from_grows = c.grows(from, true, most) }
+    if !next.to_grows && !next.to_again { next.to_grows = c.grows(to, false, most) }
     if next.from_grows && next.to_grows {
         c.ops.nests.truncate(depth)
         return false
@@ -97,6 +109,7 @@ priv fn Checker.grows(c: Checker, id: u32, source: bool, most: u64) -> bool {
     let met: u64 = 0
     let last: u32 = 0
     for n in c.ops.nests {
+        if if source { n.from_again } else { n.to_again } { continue }
         let other = if source { n.from } else { n.to }
         let alike = if c.t.kinds[other] is .Inter(items) { items.any { i => c.declared_as(i) == mine } } else { c.declared_as(other) == mine }
         if !alike { continue }
