@@ -49,6 +49,9 @@ sets, iterable functions, generators and `$range`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
 components, and `export`ed declarations.
 
+Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
+statics and static blocks, `extends`, `super`, `abstract`, generics, and the `this` type.
+
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
 
@@ -58,7 +61,9 @@ except a value of type `any` with `[...]`, on which roblox-ts crashes.
 - Projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- Classes, namespaces, `async` and generators.
+- In classes: decorators, a class inside a generic function, and the errors TypeScript has for
+  visibility, `abstract`, `override`, `implements` and fields left without a value.
+- Namespaces, `async` and generators.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `instanceof`, `as const`, and conditional, mapped and

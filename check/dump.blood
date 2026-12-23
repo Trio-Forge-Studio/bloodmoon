@@ -69,6 +69,8 @@ priv fn is_read(a: syntax.Ast, id: u32) -> bool {
         .Func { name, .. } => name != .Some(id)
         .Enum { name, .. } => name != id
         .EnumMember { key, .. } => key != id
+        .Class { name, is_expr, .. } => is_expr || name != .Some(id)
+        .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key != id
         .Short(_) => false
         _ => true
     }
@@ -116,11 +118,12 @@ priv fn same_type(mut c: Checker, a: syntax.Ast, ty: u32, depth: u64) -> str {
         }
         .Object(at) => {
             let shape = c.t.shapes[at].clone()
-            if shape.calls.len() == 1 && shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None {
+            if shape.calls.len() == 1 && shape.news.len() == 0 && shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None {
                 return same_sig(mut c, a, shape.calls[0], " => ", depth)
             }
             let parts: Vec<str> = []
             for s in shape.calls { parts.push(same_sig(mut c, a, s, ": ", depth)) }
+            for s in shape.news { parts.push("new ${same_sig(mut c, a, s, ": ", depth)}") }
             if shape.num_index is .Some(i) { parts.push("[number]: ${same_type(mut c, a, i, depth + 1)}") }
             if shape.str_index is .Some(i) { parts.push("[string]: ${same_type(mut c, a, i, depth + 1)}") }
             for p in shape.props { parts.push("${p.name}${same_slot(mut c, a, p.ty, p.opt, depth)}") }
@@ -129,6 +132,7 @@ priv fn same_type(mut c: Checker, a: syntax.Ast, ty: u32, depth: u64) -> str {
             "{ ${std.text.join(parts, "; ")} }"
         }
         .EnumLit { value: .Text(text), .. } => quoted(text)
+        .ClassOf { sym, name } => if c.b.syms[sym].name.starts_with("(") { "typeof __class" } else { "typeof $name" }
         _ => c.t.show(ty).replace("\n", "\\n")
     }
 }

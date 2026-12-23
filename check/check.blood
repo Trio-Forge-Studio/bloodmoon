@@ -10,22 +10,22 @@ pub struct Flow {
     pub unset: Set<u32>
 }
 
-priv struct LoopFrame {
-    breaks: Vec<Flow>
+pub struct LoopFrame {
+    pub breaks: Vec<Flow>
 }
 
-priv struct FuncFrame {
-    func: u32
-    declared: Option<u32>
+pub struct FuncFrame {
+    pub func: u32
+    pub declared: Option<u32>
     /// The return type its context asks for.
-    wanted: Option<u32>
-    returns: Vec<u32>
+    pub wanted: Option<u32>
+    pub returns: Vec<u32>
     /// Some `return` has no value.
-    bare: bool
+    pub bare: bool
     /// Some `return` never gives one.
-    never: bool
+    pub never: bool
     /// Only the return type is asked for.
-    asking: bool
+    pub asking: bool
 }
 
 /// Everything the checker learns, and what lowering reads.
@@ -47,19 +47,25 @@ pub struct Checker {
     /// By enum member: its value. `valued` holds the enums whose members are all there.
     pub constants: Map<u32, Const>
     pub valued: Set<u32>
-    priv flow: Flow
-    priv sym_ty: Map<u32, u32>
-    priv busy: Set<u32>
-    priv shapes: Map<u32, u32>
+    pub flow: Flow
+    pub sym_ty: Map<u32, u32>
+    pub busy: Set<u32>
+    pub shapes: Map<u32, u32>
     pub bases: Map<u32, Vec<u32>>
+    /// By class: the shape of its static side, what it extends and how it is constructed.
+    pub statics: Map<u32, u32>
+    pub class_bases: Map<u32, Base>
+    pub class_made: Map<u32, Vec<u32>>
+    /// By class or interface: its `this` type, once something has used it.
+    pub this_types: Map<u32, u32>
     /// In a `try`: what holds if something throws, and where its `return`s leave from.
-    priv throws: Option<Flow> = .None
-    priv leaves: Option<Flow> = .None
-    priv loops: Vec<LoopFrame>
-    priv funcs: Vec<FuncFrame>
-    priv assumed: Set<str>
+    pub throws: Option<Flow> = .None
+    pub leaves: Option<Flow> = .None
+    pub loops: Vec<LoopFrame>
+    pub funcs: Vec<FuncFrame>
+    pub assumed: Set<str>
     /// Call nodes whose callee is a type guard: the argument it narrows, and to what.
-    priv guards: Map<u32, (u32, u32)>
+    pub guards: Map<u32, (u32, u32)>
     pub f: Functions = Functions {}
     priv array_sym: u32
     priv string_sym: u32
@@ -68,7 +74,7 @@ pub struct Checker {
 
 /// How a test narrows a reference.
 @derive(Copy)
-priv enum Test {
+pub enum Test {
     Truthy
     Falsy
     Is { ty: u32 }
@@ -81,14 +87,14 @@ priv enum Test {
 }
 
 @derive(Copy, Eq)
-priv enum TypeName { Str, Num, Bool, Undefined, Func, Object }
+pub enum TypeName { Str, Num, Bool, Undefined, Func, Object }
 
 /// Checks every module of `a`.
 pub fn check(a: syntax.Ast) -> Checker {
     let c = Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(),
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
-        bases: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
+        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, constants: Map.new(), valued: Set.new()
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
@@ -484,7 +490,7 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
     let params: Vec<u32> = match a.nodes[decl].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } => type_params.clone()
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
         _ => []
     }
     let least: u64 = 0
@@ -609,6 +615,7 @@ pub fn Checker.shape_of(mut c: Checker, a: syntax.Ast, members: Vec<u32>) -> Sha
 
 /// The declared type of a symbol of the value namespace.
 pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.b.syms[sym].kind is .Class { return c.class_value(sym) }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let decl = c.b.syms[sym].decls[0]
     let is_const = c.b.syms[sym].kind is .Const
@@ -683,6 +690,7 @@ pub fn Checker.with_default(mut c: Checker, a: syntax.Ast, ty: u32, init: Option
 /// The members written in an interface's own declarations, before its arguments are known.
 pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     if c.shapes.lookup(sym) is .Some(at) { return at }
+    if c.b.syms[sym].kind is .Class { return c.class_shape(a, sym) }
     let members: Vec<u32> = []
     let parents: Vec<u32> = []
     for d in c.b.syms[sym].decls.clone() {
@@ -710,7 +718,7 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     let params: Vec<u32> = match a.nodes[c.b.syms[sym].decls[0]].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } => type_params.clone()
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
         _ => []
     }
     c.type_param_types(a, params)
@@ -745,21 +753,8 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_prop(a, sym, name)
-        .Ref { sym, args, .. } => {
-            let own = c.own_shape(a, sym)
-            for i in 0..c.t.shapes[own].props.len() {
-                if c.t.shapes[own].props[i].name == name {
-                    let p = c.t.shapes[own].props[i].clone()
-                    let formal = c.formal(a, sym)
-                    p.ty = c.t.subst(p.ty, formal, args)
-                    return .Some(p)
-                }
-            }
-            for base in c.bases_of(a, sym, args) {
-                if c.prop(a, base, name) is .Some(p) { return .Some(p) }
-            }
-            .None
-        }
+        .Ref { sym, args, .. } => c.member_of(a, sym, args, name, ty)
+        .ClassOf { sym, .. } => c.static_prop(a, sym, name)
         .Object(shape) => {
             for p in c.t.shapes[shape].props {
                 if p.name == name { return .Some(p.clone()) }
@@ -806,22 +801,8 @@ pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_props(a, sym)
-        .Ref { sym, args, .. } => {
-            let own = c.own_shape(a, sym)
-            let formal = c.formal(a, sym)
-            let out = c.t.shapes[own].props.clone()
-            for i in 0..out.len() { out[i].ty = c.t.subst(out[i].ty, formal, args) }
-            for base in c.bases_of(a, sym, args) {
-                for p in c.all_props(a, base) {
-                    let hidden = false
-                    for mine in out {
-                        if mine.name == p.name { hidden = true }
-                    }
-                    if !hidden { out.push(p.clone()) }
-                }
-            }
-            out
-        }
+        .Ref { sym, args, .. } => c.members_of(a, sym, args, ty)
+        .ClassOf { sym, .. } => c.static_props(a, sym)
         .Object(shape) => c.t.shapes[shape].props.clone()
         .Inter(items) => {
             let out: Vec<Prop> = []
@@ -958,7 +939,7 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
         }
         .BoolLit { value, .. } => { return source is .BoolLit { value: mine, .. } && mine == value }
         .Undefined | .Null | .Void | .Param { .. } => { return false }
-        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive || c.bound_fits(a, source, to) }
+        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive | .ClassOf { .. } || c.bound_fits(a, source, to) }
         _ => {}
     }
     match source {
@@ -1005,10 +986,12 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
         }
         return true
     }
+    if c.derives(a, source, to, target) { return true }
     let literal = source is .Object(_) | .Space { .. }
     for p in c.all_props(a, to) {
         if c.prop(a, from, p.name) is .Some(mine) {
             if mine.opt && !p.opt { return false }
+            if !c.access_fits(a, mine.decl, p.decl) { return false }
             let wanted = c.read_type(p)
             let given = c.read_type(mine)
             if !c.assignable(a, given, wanted) { return false }
@@ -1300,7 +1283,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let _ = members }
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
-        .Class { .. } | .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Class { .. } => { let _ = c.class(a, id) }
+        .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
 }
@@ -1354,7 +1338,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
 }
 
 /// The symbol a flow key is, or `NO_SYM` for `this` and for a property.
-priv fn symbol_of(key: str) -> u32 {
+pub fn symbol_of(key: str) -> u32 {
     let sym = std.num.parse_u64(key) catch { std.Malformed { .. } => NO_SYM.to_u64(), std.Overflow { .. } => NO_SYM.to_u64() }
     sym.to_u32()
 }
@@ -1444,6 +1428,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
+            if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
             let base = c.receiver(a, object, from, opt)
             let ty = c.member_type(a, id, base, name, .Some(id))
             c.enum_use(a, id, ty)
@@ -1491,10 +1476,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.report(id, 0, "Bloodmoon does not support `import()` yet")
             ANY
         }
-        .Class { .. } | .Super => {
-            c.report(id, 0, "Bloodmoon does not support classes yet")
-            ANY
-        }
+        .Class { .. } => c.class(a, id)
+        .Super => c.super_value(a, id)
         .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
         _ => ANY
     }
@@ -1502,6 +1485,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
 
 /// Reports a variable read before its declaration, or before it has a value.
 pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    if c.b.syms[sym].kind is .Class { c.class_too_early(a, id, sym) }
     if c.b.syms[sym].lib || !(c.b.syms[sym].kind is .Const | .Let) { return }
     let name = c.b.syms[sym].name.clone()
     let decl = c.b.syms[sym].decls[0]
@@ -1549,7 +1533,7 @@ pub fn Checker.chain_stops(c: Checker, a: syntax.Ast, id: u32, inner: u32, opt: 
     if !opt && !c.in_chain(a, inner) { return false }
     // The property itself must not be the undefined part.
     if c.node_prop.lookup(id) is .Some(decl) {
-        return !(a.nodes[decl].data is .MField { opt: true, .. } | .MMethod { opt: true, .. })
+        return !(a.nodes[decl].data is .MField { opt: true, .. } | .MMethod { opt: true, .. } | .CField { opt: true, .. })
     }
     true
 }
@@ -1582,6 +1566,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
 
 pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
     if base == ANY || by == ANY { return ANY }
+    if by == NEVER { return NEVER }
     let kind = c.t.plain(by)
     if kind is .StrLit { value, .. } { return c.member_type(a, id, base, value, .Some(id)) }
     if kind is .NumLit { text, .. } {
@@ -1724,7 +1709,9 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 if c.is_nullish(ty) || c.t.is_union(ty) || !(c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Inter(_) | .Any) {
                     c.report(p, 0, "Bloodmoon can only spread an object whose type is known, and that is always there")
                 }
-                for held in c.all_props(a, ty) { put_prop(mut shape, held) }
+                for held in c.all_props(a, ty) {
+                    if spreads(a, held.decl) { put_prop(mut shape, held) }
+                }
                 continue
             }
             _ => { continue }
@@ -1985,7 +1972,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// Reports a write to a property that is read-only.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) {
+        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || c.is_locked(a, target, decl) {
             c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
         }
     }
@@ -2002,6 +1989,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
 // ---- Calls ----
 
 pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool, wanted: Option<u32>) -> u32 {
+    if a.nodes[callee].data is .Super { return c.super_call(a, id, callee, args, wanted) }
     let from = c.expr(a, callee, .None)
     let base = c.receiver(a, callee, from, opt)
     if base == ANY {
@@ -2228,6 +2216,7 @@ pub fn Checker.infer(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, forma
                 let y = c.ret_of(a, haves[0])
                 c.infer(a, x, y, formal, mut found)
             }
+            c.infer_news(a, slot, given, formal, mut found)
             c.infer_props(a, slot, given, formal, mut found)
         }
         _ => {}

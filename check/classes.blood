@@ -6,6 +6,7 @@ pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
     let kind = c.t.kinds[at].clone()
     match kind {
         .Object(shape) => c.t.shapes[shape].news.clone()
+        .ClassOf { sym, .. } => c.class_news(a, sym)
         .Ref { sym, args, .. } => {
             let own = c.own_shape(a, sym)
             let formal = c.formal(a, sym)
@@ -36,6 +37,28 @@ pub fn Checker.news_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bo
     true
 }
 
+/// Matches what `given` constructs against what `slot` does.
+pub fn Checker.infer_news(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, formal: Vec<u32>, mut found: Map<u32, u32>) {
+    let wants = c.news_of(a, slot)
+    let haves = c.news_of(a, given)
+    if wants.len() == 0 || haves.len() == 0 { return }
+    let have = haves[haves.len() - 1]
+    // A generic class gives what its parameters are known to be.
+    let own = c.t.sigs[have].type_params.clone()
+    let bounds: Vec<u32> = []
+    for p in own { bounds.push(if c.t.kinds[p] is .Param { bound: .Some(b), .. } { b } else { UNKNOWN }) }
+    have = c.t.subst_sig(have, own, bounds)
+    let n = std.num.min(c.t.sigs[wants[0]].params.len(), c.t.sigs[have].params.len())
+    for i in 0..n {
+        let .Some(x) = c.param_at(a, wants[0], i) else { break }
+        let .Some(y) = c.param_at(a, have, i) else { break }
+        c.infer(a, x, y, formal, mut found)
+    }
+    let x = c.ret_of(a, wants[0])
+    let y = c.ret_of(a, have)
+    c.infer(a, x, y, formal, mut found)
+}
+
 /// `new callee(args)`.
 pub fn Checker.construct(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
     let from = c.expr(a, callee, .None)
@@ -45,6 +68,11 @@ pub fn Checker.construct(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, ty
         if base != ANY { c.report(callee, 2351, "This expression is not constructable. Type '${c.t.show(base)}' has no construct signatures.") }
         for x in args { let _ = c.expr(a, x, .None) }
         return ANY
+    }
+    if c.t.sigs[sigs[0]].is_abstract {
+        c.report(id, 2511, "Cannot create an instance of an abstract class.")
+        for x in args { let _ = c.expr(a, x, .None) }
+        return c.t.sigs[sigs[0]].ret
     }
     let given: Vec<u32> = []
     for x in type_args { given.push(c.type_node(a, x)) }

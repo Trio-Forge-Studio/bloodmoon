@@ -1,0 +1,90 @@
+namespace check
+
+/// Declares a class, whose name is a value and a type at once. An interface of the same name
+/// adds to the type of its instances.
+pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, exported: bool) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    let top = b.scopes.len() - 1
+    if b.scopes[top].values.lookup(text) is .Some(old) {
+        if b.syms[old].kind is .Class {
+            b.report(name, 2300, "Duplicate identifier '$text'.")
+        } else {
+            b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
+        }
+        b.of[name] = old
+        b.of[decl] = old
+        return
+    }
+    let sym = NO_SYM
+    if b.scopes[top].types.lookup(text) is .Some(old) {
+        if !(b.syms[old].kind is .Interface) {
+            b.report(name, 2300, "Duplicate identifier '$text'.")
+            return
+        }
+        // The class comes first among the declarations.
+        let decls: Vec<u32> = [decl]
+        decls.append_copy(b.syms[old].decls)
+        b.syms[old].decls = move decls
+        b.syms[old].kind = .Class
+        b.syms[old].exported = b.syms[old].exported || exported
+        sym = old
+    } else {
+        sym = b.new_class(text, decl, exported)
+        b.scopes[top].types.insert(text.clone(), sym)
+    }
+    b.scopes[top].values.insert(text.clone(), sym)
+    b.of[name] = sym
+    b.of[decl] = sym
+}
+
+priv fn Bound.new_class(mut b: Bound, name: str, decl: u32, exported: bool) -> u32 {
+    b.syms.push(Symbol { name: name.clone(), kind: .Class, decls: [decl], exported, assigned: false, lib: b.lib })
+    (b.syms.len() - 1).to_u32()
+}
+
+/// Resolves a class, or one of its members.
+pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Class { name, type_params, base, implements, members, decorators, is_expr, .. } => {
+            b.visit_all(a, decorators)
+            b.push()
+            if is_expr {
+                if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.new_class("(Anonymous class)", id, false) }
+            }
+            b.type_params(a, type_params)
+            b.visit_opt(a, base)
+            b.visit_all(a, implements)
+            b.visit_all(a, members)
+            b.pop()
+        }
+        .CField { key, ty, init, decorators, .. } => {
+            b.visit_all(a, decorators)
+            b.visit_key(a, key)
+            b.visit_opt(a, ty)
+            b.visit_opt(a, init)
+        }
+        .CMethod { key, func, decorators, .. } => {
+            b.visit_all(a, decorators)
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        .Accessor { key, func, .. } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        _ => {}
+    }
+}
+
+test "a class is a value and a type, and an expression keeps its name to itself" {
+    let src = "interface A { x: number } class A<T> { y = A; z: T; } const b: A = class C { c = C; }; C;"
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?
+    let b = bind(ast)
+    assert b.diags.len() == 1 && b.diags[0].text == "Cannot find name 'C'."
+    let found = for s in b.syms {
+        if s.name == "A" { break s.decls.clone() }
+    } else {
+        []
+    }
+    assert found.len() == 2 && ast.nodes[found[0]].data is .Class { .. }
+}

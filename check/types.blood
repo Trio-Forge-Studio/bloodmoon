@@ -30,6 +30,8 @@ pub enum Kind {
     EnumLit { owner: u32, member: str, value: EnumValue, fresh: bool }
     /// What the name of an enum gives: an object with its members.
     Space { sym: u32, name: str }
+    /// A class itself: its constructor and static members.
+    ClassOf { sym: u32, name: str }
     /// A type the library writes and Bloodmoon cannot work out yet. `why` is the error for the
     /// program that uses it.
     Later { why: str }
@@ -41,6 +43,8 @@ pub struct Prop {
     pub opt: bool
     /// The node declaring it.
     pub decl: u32
+    /// Its type is still to be worked out by `Checker.settle`.
+    pub lazy: bool = false
 }
 
 /// The members of an object type.
@@ -82,6 +86,8 @@ pub struct Sig {
     pub node: u32
     /// Called with `:`, so it takes `self`.
     pub is_method: bool
+    /// Constructs an abstract class, which only `super` may do.
+    pub is_abstract: bool = false
 }
 
 pub const ANY: u32 = 0
@@ -169,6 +175,12 @@ pub fn Types.sig(mut t: Types, move sig: Sig) -> u32 {
 pub fn Types.param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
     t.intern("p$sym", .Param { sym, name: name.clone(), bound })
 }
+
+/// The class `sym` itself, `typeof C`.
+pub fn Types.class_of(mut t: Types, sym: u32, name: str) -> u32 { t.intern("c$sym", .ClassOf { sym, name: name.clone() }) }
+
+/// The type `this` in the class or interface `sym`, whose instances are `bound`.
+pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this$sym", .Param { sym, name: "this", bound: .Some(bound) }) }
 
 priv fn list_key(tag: str, ids: Vec<u32>) -> str {
     let key = tag.clone()
@@ -443,6 +455,7 @@ pub fn Types.show(t: Types, id: u32) -> str {
         .Object(shape) => t.show_shape(shape)
         .EnumLit { member, .. } => t.show_member([id], id) ?? member.clone()
         .Space { name, .. } => "typeof $name"
+        .ClassOf { name, .. } => "typeof $name"
         .Later(_) => "unknown"
     }
 }

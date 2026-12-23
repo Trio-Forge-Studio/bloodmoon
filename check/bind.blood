@@ -14,6 +14,8 @@ pub enum SymKind {
     Enum
     ConstEnum
     EnumMember
+    /// In both namespaces: the constructor and the type of its instances.
+    Class
 }
 
 /// One name, in either the value or the type namespace.
@@ -148,6 +150,7 @@ pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: Sy
     let old = if is_type { b.scopes[top].types.lookup(text) } else { b.scopes[top].values.lookup(text) }
     if old is .Some(sym) {
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
+        if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
         if !merges { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
         b.syms[sym].decls.push(decl)
         b.of[name] = sym
@@ -193,6 +196,7 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Interface { name, mods, .. } => b.declare(a, name, s, .Interface, mods.exported)
             .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
             .Enum { .. } => b.declare_enum(a, s)
+            .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
             _ => {}
         }
     }
@@ -229,6 +233,9 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
             } else if b.syms[sym].kind is .Enum | .ConstEnum {
                 let name = b.syms[sym].name.clone()
                 b.report(id, 2628, "Cannot assign to '$name' because it is an enum.")
+            } else if b.syms[sym].kind is .Class {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2629, "Cannot assign to '$name' because it is a class.")
             }
         }
         .Array(items) => {
@@ -324,6 +331,9 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, func)
         }
         .Func { type_params, params, ret, body, .. } => {
+            for p in params {
+                if a.nodes[p].data is .Param { decorators, .. } { b.visit_all(a, decorators) }
+            }
             b.push()
             b.type_params(a, type_params)
             for p in params {
@@ -416,6 +426,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .TMapped { param, renamed, ty, .. } => b.visit_mapped(a, param, renamed, ty)
         .TInfer(param) => b.visit_infer(a, param)
         // Its namespace is not resolved yet.
+        .Class { .. } | .CField { .. } | .CMethod { .. } | .Accessor { .. } => b.visit_class(a, id)
         .MAccessor { key, func, .. } => {
             b.visit_key(a, key)
             b.visit(a, func)
