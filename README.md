@@ -30,8 +30,9 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
-come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a
-case. `golden/conformance.txt` keeps the numbers and what stops each other file and case.
+come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a case,
+and each program inside its tests of the compiler, a snippet. `golden/conformance.txt` keeps the
+numbers and what stops each other file, case and snippet.
 A TEXT argument shows the first difference of those whose path has it.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`

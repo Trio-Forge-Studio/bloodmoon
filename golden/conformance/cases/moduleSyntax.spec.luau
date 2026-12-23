@@ -23,6 +23,8 @@ end
 return {
 	test = test,
 }
+-- REFUSED 43
+47:42: Could not find file for import. Did you forget to `npm install`?
 -- CASE 53
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))

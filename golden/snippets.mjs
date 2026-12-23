@@ -17,7 +17,8 @@ export const snippetsOf = (folder, compiler) => {
 	const note = text => {
 		if (!seen.has(text)) {
 			seen.add(text);
-			current.push(text);
+			// Global declarations would change what every other file means.
+			if (!/\bdeclare global\b/.test(text)) current.push(text);
 		}
 		return "";
 	};
