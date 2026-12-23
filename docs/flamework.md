@@ -32,9 +32,8 @@ It fills in the events and functions of `@flamework/networking`, and hides their
 `--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
 it means the same, but keeps the layout of the source where roblox-ts prints it anew.
 
-Not yet: the metadata `constraint`, the labels of a tuple that names none of its elements, a guard
-for an enum beside literals or another enum, `guardGenerationDedupLimit` and `preloadIds`. Of
-globs, those with braces, brackets or other letters than ASCII, that start with `**`, that leave
+Not yet: the labels of a tuple that names none of its elements, `guardGenerationDedupLimit`, and
+constraints that name something generic or not at the top of their file. Of globs, those with braces, brackets or other letters than ASCII, that start with `**`, that leave
 the project, or that go through links.
 
 ## What it does
@@ -162,6 +161,10 @@ refused.
 `node oracle-flamework/compare.mjs` builds every fixture as a project with the real packages.
 `node oracle-flamework/games.mjs` does so with the whole games of `golden/flamework/games`, where
 identifiers, the order of types and globs depend on many files.
+
+Guards list the members of a union in the order TypeScript made their types. Bloodmoon checks the
+bodies of functions after the rest of their file, so a literal or an enum that a body is the first
+to mention can come later in a list than it does there. The guard takes the same values.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
 salt and avoid the rest.

@@ -142,8 +142,7 @@ Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `
 - `declare module`, `import("x")` types, `const` type parameters, and a getter and setter of
   different types.
 - `jsx` other than `react`, and `jsxImportSource`.
-- From Flamework: the `constraint` metadata, some globs, `guardGenerationDedupLimit` and
-  `preloadIds`.
+- From Flamework: some globs and constraints, and `guardGenerationDedupLimit`.
 - Some refusals give another message or place than roblox-ts's.
 
 [`docs/support.md`](docs/support.md) has the full list, and what works.
