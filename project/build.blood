@@ -1,7 +1,7 @@
 namespace project
 
 /// A project's folder and what roblox-ts works out before it reads the code.
-priv struct Site {
+pub struct Site {
     config: Config
     options: Options
     is_package: bool
@@ -51,6 +51,7 @@ priv fn open_site(cmd: Command, mut notes: str) -> Site needs { std.sys.Fs } fai
     path = real_path(path)
     let dir = rojo.parent(path)
     let c = load(path)?
+    if cmd.is_survey { c.has_references = false }
     notes.push(c.notes)
     let options = options_of(c.rbxts, cmd.given)?
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
@@ -127,13 +128,7 @@ priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { st
         runtime = runtime_files(site.include, ext)
     }
     let roots = c.root_dirs()
-    let holders = roots.clone()
-    if c.text("rootDir") == "" {
-        for f in c.files {
-            if source_ext(f) != ".d.ts" { holders.push(rojo.parent(f)) }
-        }
-    }
-    let translator = rojo.Translator { root: ancestor(holders), out: site.out.clone(), ext: ext.clone() }
+    let translator = site.translator()
     let skips = Skips { made: [site.out.clone(), site.include.clone()], files: c.sources.clone(), dir: c.dir.clone() }
     if site.rojo is .Some(_) { skips.files.append_cloned(resolver.configs) }
     skips.files.append_move(build_infos(c, site.out))
@@ -151,6 +146,28 @@ priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { st
     o.sync(site.options.only_changed)?
 }
 
+/// Where each source goes.
+pub fn Site.translator(s: Site) -> rojo.Translator {
+    let holders = s.config.root_dirs()
+    if s.config.text("rootDir") == "" {
+        for f in s.config.files {
+            if source_ext(f) != ".d.ts" { holders.push(rojo.parent(f)) }
+        }
+    }
+    rojo.Translator { root: ancestor(holders), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
+}
+
+/// The declarations of the project's packages, unless `shared` has them, and what reads more.
+priv fn library_of(c: Config, shared: Option<syntax.Ast>) -> (syntax.Ast, library.Loader) needs { std.sys.Fs } fails { Refused } {
+    let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
+    let loader = library.Loader.new(library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types })
+    let lib = match shared {
+        .Some(given) => given.clone()
+        .None => read_library(c, mut loader)?
+    }
+    (move lib, move loader)
+}
+
 /// The text of every file a build makes, and what it removes besides old output.
 priv struct Made {
     files: Vec<(str, str)> = []
@@ -160,16 +177,11 @@ priv struct Made {
 /// Makes the Luau of every file.
 priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError } {
     let c = site.config.clone()
-    let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
-    let loader = library.Loader.new(library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types })
-    let lib = match shared {
-        .Some(given) => given.clone()
-        .None => read_library(c, mut loader)?
-    }
+    let known = library_of(c, shared)?
     // A transformer has the program read again.
-    let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((lib.clone(), loader.clone())) } else { .None }
+    let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((known.0.clone(), known.1.clone())) } else { .None }
     let finder = Finder.new(c)
-    let p = read_program(c, finder, move lib, move loader, Map.new())?
+    let p = read_program(c, finder, move known.0, move known.1, Map.new(), false)?
     let wrong = p.problems.clone()
     for i in p.order { o.add_source(translator, p.ast.files[i].path)? }
     if c.missing.len() > 0 {
@@ -202,7 +214,7 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         let done = run_flamework(site, p, move checker, translator, finder)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
-        p = read_program(c, finder, start.0.clone(), start.1.clone(), done.changed.clone())?
+        p = read_program(c, finder, start.0.clone(), start.1.clone(), done.changed.clone(), false)?
         if site.options.write_transformed {
             for i in p.order {
                 let to = translator.transformed(p.ast.files[i].path)

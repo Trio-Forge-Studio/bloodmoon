@@ -154,6 +154,7 @@ priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.valued.insert(id) { return }
     let .Enum { members, is_const, .. } = a.nodes[id].data else { return }
     let next: Option<f64> = .Some(0.0)
+    let before = c.diags.len()
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
         if member_name(a, key) is .Some(name) {
@@ -174,6 +175,9 @@ priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
         next = if value is .Number(n) { .Some(n + 1.0) } else { .None }
         c.constants.insert(m, move value)
     }
+    // This happens once, perhaps on a pass over a function whose problems are dropped.
+    for i in before..c.diags.len() { c.later.push(c.diags[i].clone()) }
+    c.diags.truncate(before)
 }
 
 priv fn is_numeric_name(name: str) -> bool {
@@ -196,15 +200,8 @@ priv fn Checker.member_value(mut c: Checker, a: syntax.Ast, member: u32, init: u
             .Unknown => c.report(init, 2474, "const enum member initializers must be constant expressions.")
             _ => {}
         }
-    } else if value is .Unknown {
-        if is_ambient(a, member) {
-            c.report(init, 1066, "In ambient enum declarations member initializer must be constant expression.")
-        } else {
-            let given = c.expr(a, init, .None)
-            if !c.assignable(a, given, NUM) {
-                c.report(init, 18033, "Type '${c.t.show(given)}' is not assignable to type 'number' as required for computed enum member values.")
-            }
-        }
+    } else if value is .Unknown && is_ambient(a, member) {
+        c.report(init, 1066, "In ambient enum declarations member initializer must be constant expression.")
     }
     value
 }
@@ -440,7 +437,12 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
         if a.nodes[key].data is .Computed(by) { let _ = c.expr(a, by, .None) }
-        if init is .Some(value) { let _ = c.expr(a, value, .None) }
+        let .Some(value) = init else { continue }
+        let given = c.expr(a, value, .None)
+        if is_const_enum(a, id) || is_ambient(a, m) || !(c.enum_value(a, m) is .Unknown) { continue }
+        if !c.assignable(a, given, NUM) {
+            c.report(value, 18033, "Type '${c.t.show(given)}' is not assignable to type 'number' as required for computed enum member values.")
+        }
     }
     // Only one declaration of a merged enum may count from 0.
     let bare = false
