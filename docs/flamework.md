@@ -23,14 +23,18 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 ## How far it is
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
-lists of those, checks what it wrote as if it had been there, describes classes that have Flamework's decorators or `@metadata reflect`, and
-keeps `flamework.build`. It runs when the project's `tsconfig.json` lists the transformer, over the
-whole project with `-p DIR` (`project/transform.blood`) or one file with `--project DIR FILE.ts`; any
-other transformer is refused. A project gets `include/flamework/config.json` too.
+lists of those, checks what it wrote as if it had been there, and describes classes that have
+Flamework's decorators or `@metadata reflect`. It runs when a project is built whose
+`tsconfig.json` lists it (`project/transform.blood`); any other transformer is refused. Every
+`idGenerationMode` works, and `flamework.build` and `include/flamework/config.json` are written.
 
-Not yet: components, the metadata `constraint` and `intrinsic-middleware`, networking, paths,
-the labels of tuples, a guard for an enum beside literals or another enum, `guardGenerationDedupLimit` and
-`preloadIds`. One file alone has only the `idGenerationMode` `full`.
+`--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
+it means the same, but keeps the layout of the source where roblox-ts prints it anew.
+
+Not yet: components, the metadata `constraint` and `intrinsic-middleware`, networking, paths, a
+package that found paths with `addPathsGlob`, the labels of tuples, a guard for an enum beside
+literals or another enum, `guardGenerationDedupLimit` and `preloadIds`. The packages of Flamework
+use types Bloodmoon cannot read yet, which stops most programs before the transformer.
 
 ## What it does
 
@@ -122,7 +126,9 @@ name obfuscated.
 **Files.** `flamework.json` (`logLevel`, `profiling`, `disableDependencyWarnings`) is
 validated and written for run time to `include/flamework/config.json`, next to `globs.json`.
 `flamework.build` keeps the salt, the identifiers, the hashes and, for packages, the classes,
-between builds and for dependents. It is refused when another version wrote it.
+for dependents and the next build. As in the original, a build goes on from it only next to the
+`.rbxtsc.tsbuildinfo` that roblox-ts leaves for `incremental`; then one of another version is
+refused.
 
 ## What it asks of Bloodmoon
 
@@ -138,8 +144,8 @@ between builds and for dependents. It is refused when another version wrote it.
 
 ## Known limits of the comparison
 
-`blood test` uses the small library. `node oracle-flamework/compare.mjs` compares every fixture
-over the real declarations.
+`blood test` uses the small library, and `golden/projects/flamework` small packages of its own.
+`node oracle-flamework/compare.mjs` builds every fixture as a project with the real packages.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
 salt and avoid the rest.

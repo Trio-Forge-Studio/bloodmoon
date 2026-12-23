@@ -1,13 +1,14 @@
 // node oracle-flamework/compare.mjs [NAME...]
-// Compares the TypeScript Bloodmoon's Flamework leaves with the transformer's for every fixture
-// of golden/flamework, or the ones named, over the real declarations. `blood test` does it with
-// the small library, which lacks what some fixtures use.
+// Builds every fixture of golden/flamework, or the ones named, as a project with the real
+// packages, and compares what comes out: the TypeScript Flamework leaves, its `flamework.build`
+// and the Luau. `blood test` does it with the small library, which lacks what some fixtures use.
 // Needs `node oracle-flamework/setup.mjs` once, and a built `bloodmoon.exe`. Exits with 1 when
 // something Bloodmoon made is different; what it refuses is only listed.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { compilerOptions } from "./options.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../golden/flamework");
@@ -25,31 +26,42 @@ const names = fs
 	.map(f => f.slice(0, -".transformed.ts".length))
 	.filter(name => asked.length === 0 || asked.includes(name));
 
-fs.rmSync(`${here}/src`, { recursive: true, force: true });
-fs.rmSync(`${here}/flamework.build`, { force: true });
-fs.mkdirSync(`${here}/src`);
+const clean = () => {
+	for (const f of ["src", "out", "flamework.build"]) fs.rmSync(`${here}/${f}`, { recursive: true, force: true });
+	fs.mkdirSync(`${here}/src`);
+};
+const differs = (have, want) => {
+	const at = want.findIndex((line, i) => line !== have[i]);
+	if (at < 0 && have.length === want.length) return undefined;
+	return `\n  have:  ${have[at < 0 ? want.length : at]}\n  want:  ${want[at]}`;
+};
 let same = 0;
 let different = 0;
 for (const name of names) {
 	const extra = `${golden}/${name}.json`;
 	const options = { transform: "rbxts-transformer-flamework", salt: "bloodmoon", ...(fs.existsSync(extra) ? JSON.parse(fs.readFileSync(extra, "utf8")) : {}) };
-	fs.writeFileSync(`${here}/tsconfig.json`, JSON.stringify({ compilerOptions: { rootDir: "src", outDir: "out", plugins: [options] } }));
-	const file = `${here}/src/${name}.ts`;
-	fs.copyFileSync(`${golden}/${name}.ts`, file);
-	const done = spawnSync(exe, ["--project", here, "--transformed", file], { encoding: "utf8" });
+	clean();
+	fs.writeFileSync(`${here}/tsconfig.json`, JSON.stringify({ compilerOptions: { ...compilerOptions, plugins: [options] }, include: ["src"] }));
+	fs.copyFileSync(`${golden}/${name}.ts`, `${here}/src/${name}.ts`);
+	const done = spawnSync(exe, ["-p", here, "--writeTransformedFiles"], { encoding: "utf8" });
+	const want = ext => fs.readFileSync(`${golden}/${name}${ext}`, "utf8");
+	const have = ext => fs.readFileSync(`${here}/out/${name}${ext}`, "utf8");
 	if (done.status !== 0) {
-		console.log(`${name}: refused: ${done.stderr.trim().split("\n")[0].replace(here, "").slice(0, 200)}`);
+		console.log(`${name}: refused: ${done.stderr.trim().split("\n")[0].slice(0, 300)}`);
 		continue;
 	}
-	const have = lines(done.stdout);
-	const want = lines(fs.readFileSync(`${golden}/${name}.transformed.ts`, "utf8"));
-	const at = want.findIndex((line, i) => line !== have[i]);
-	if (at < 0 && have.length === want.length) {
+	const wrong = [
+		["TypeScript", differs(lines(have(".transformed.ts")), lines(want(".transformed.ts")))],
+		["flamework.build", differs(fs.readFileSync(`${here}/flamework.build`, "utf8").split("\n"), want(".build").trimEnd().split("\n"))],
+		["Luau", differs(have(".luau").split("\n"), want(".luau").split("\n"))],
+	].filter(w => w[1] !== undefined);
+	if (wrong.length === 0) {
 		same++;
 		continue;
 	}
 	different++;
-	console.log(`${name}: different\n  have:  ${have[at]}\n  want:  ${want[at]}`);
+	for (const [what, how] of wrong) console.log(`${name}: other ${what}${how}`);
 }
+clean();
 console.log(`${same} of ${names.length} the same, ${different} different`);
 process.exit(different ? 1 : 0);

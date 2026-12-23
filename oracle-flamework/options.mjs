@@ -1,0 +1,17 @@
+// The compiler options of the project that both scripts build.
+export const compilerOptions = {
+	allowSyntheticDefaultImports: true,
+	downlevelIteration: true,
+	module: "commonjs",
+	moduleResolution: "Node",
+	noLib: true,
+	resolveJsonModule: true,
+	experimentalDecorators: true,
+	forceConsistentCasingInFileNames: true,
+	moduleDetection: "force",
+	strict: true,
+	target: "ESNext",
+	typeRoots: ["node_modules/@rbxts", "node_modules/@flamework"],
+	rootDir: "src",
+	outDir: "out",
+};
