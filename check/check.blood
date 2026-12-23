@@ -959,7 +959,7 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
             return c.bound_fits(a, source, to)
         }
         .BoolLit { value, .. } => { return source is .BoolLit { value: mine, .. } && mine == value }
-        .Undefined | .Null | .Void | .Param { .. } => { return false }
+        .Undefined | .Null | .Void | .Param { .. } => { return c.bound_fits(a, source, to) }
         .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive | .ClassOf { .. } || c.bound_fits(a, source, to) }
         _ => {}
     }
@@ -981,9 +981,14 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
     fits
 }
 
-/// A type parameter fits wherever its bound does.
+/// A type parameter fits wherever its bound does, and an intersection where one of its members does.
 pub fn Checker.bound_fits(mut c: Checker, a: syntax.Ast, source: Kind, to: u32) -> bool {
-    if source is .Param { bound: .Some(b), .. } { c.assignable(a, b, to) } else { false }
+    if source is .Param { bound: .Some(b), .. } { return c.assignable(a, b, to) }
+    let .Inter(items) = source else { return false }
+    for i in items {
+        if c.assignable(a, i, to) { return true }
+    }
+    false
 }
 
 pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
@@ -1703,7 +1708,11 @@ pub fn Checker.pick_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wante
 }
 
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let shape = Shape {}
+    // One shape for each way the unions spread into it can turn out.
+    let forms: Vec<Shape> = [Shape {}]
+    let whole: Vec<u32> = []
+    let named: Map<str, u32> = Map.new()
+    let any = false
     let target: Option<u32> = .None
     if wanted is .Some(w) && w != ANY {
         let picked = c.pick_target(a, props, w)
@@ -1724,10 +1733,13 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                     prop = Prop { name: n, ty, opt: false, decl: p }
                 } else {
                     let by = c.node_ty[a.children(key)[0]]
-                    if c.t.is_stringy(by) {
-                        shape.str_index = .Some(if shape.str_index is .Some(old) { c.t.union([old, ty]) } else { ty })
-                    } else {
-                        shape.num_index = .Some(if shape.num_index is .Some(old) { c.t.union([old, ty]) } else { ty })
+                    let stringy = c.t.is_stringy(by)
+                    for shape in mut forms {
+                        if stringy {
+                            shape.str_index = .Some(if shape.str_index is .Some(old) { c.t.union([old, ty]) } else { ty })
+                        } else {
+                            shape.num_index = .Some(if shape.num_index is .Some(old) { c.t.union([old, ty]) } else { ty })
+                        }
                     }
                     continue
                 }
@@ -1758,24 +1770,16 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 let ty = c.expr(a, expr, target)
                 c.node_ty[p] = ty
                 if target is .Some(w) { c.node_want.insert(p, w) }
-                if c.is_nullish(ty) || c.t.is_union(ty) || !(c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Inter(_) | .Any) {
-                    c.report(p, 0, "Bloodmoon can only spread an object whose type is known, and that is always there")
-                }
-                for held in c.all_props(a, ty) {
-                    if spreads(a, held.decl) { put_prop(mut shape, held) }
-                }
+                if ty == ANY { any = true } else { c.spread_into(a, expr, ty, named, mut forms, mut whole) }
                 continue
             }
             _ => { continue }
         }
-        for held in shape.props {
-            if held.name == prop.name && a.parent(held.decl) == id {
-                c.report(p, 1117, "An object literal cannot have multiple properties with the same name.")
-            }
-        }
-        put_prop(mut shape, prop)
+        if named.contains(prop.name) { c.report(p, 1117, "An object literal cannot have multiple properties with the same name.") }
+        named.insert(prop.name.clone(), p)
+        for shape in mut forms { put_prop(mut shape, prop) }
     }
-    let ty = c.t.object(move shape)
+    let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     ty
 }

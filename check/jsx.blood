@@ -236,23 +236,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
                     any = true
                     continue
                 }
-                let from = c.spread_forms(a, expr, ty, mut whole)
-                for s in from {
-                    for p in s.props {
-                        if !p.opt && named.lookup(p.name) is .Some(old) {
-                            c.report(old, 2783, "'${p.name}' is specified more than once, so this usage will be overwritten.")
-                        }
-                    }
-                }
-                let next: Vec<Shape> = []
-                for f in forms {
-                    for s in from {
-                        let both = f.clone()
-                        for p in s.props { c.spread_prop(mut both, p) }
-                        next.push(move both)
-                    }
-                }
-                forms = move next
+                c.spread_into(a, expr, ty, named, mut forms, mut whole)
             }
             _ => {}
         }
@@ -280,10 +264,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
         for f in mut forms { put_prop(mut f, Prop { name: holder.clone(), ty, opt: false, decl: id }) }
     }
     if any { return Given { ty: ANY, fresh: false, children: "" } }
-    let made: Vec<u32> = []
-    for f in forms { made.push(c.t.object(f.clone())) }
-    whole.push(c.t.union(made))
-    Given { ty: c.t.intersection(whole), fresh: named.len() > 0, children: slot }
+    Given { ty: c.joined_forms(forms, whole), fresh: named.len() > 0, children: slot }
 }
 
 /// The type of an attribute's value or of a child, widened as its context allows.
@@ -326,54 +307,6 @@ priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: V
         out.push(c.jsx_value(a, real[i], slot))
     }
     out
-}
-
-/// What spreading `ty` can add. Type parameters go to `whole` instead.
-priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, mut whole: Vec<u32>) -> Vec<Shape> {
-    let out: Vec<Shape> = []
-    let maybe = false
-    for part in c.t.parts(ty) {
-        let kind = c.t.kinds[part].clone()
-        match kind {
-            .Undefined | .Null | .Void | .BoolLit { value: false, .. } => { maybe = true }
-            .NonPrimitive => { maybe = true }
-            .Param { .. } => {
-                whole.push(part)
-                out.push(Shape {})
-            }
-            .Ref { .. } | .Object(_) | .Tuple(_) | .Inter(_) => {
-                let shape = Shape { props: c.all_props(a, part), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
-                if kind is .Inter(items) {
-                    for i in items {
-                        if c.t.kinds[i] is .Param { .. } { whole.push(i) }
-                    }
-                }
-                out.push(move shape)
-            }
-            _ => {
-                c.report(expr, 2698, "Spread types may only be created from object types.")
-                return [Shape {}]
-            }
-        }
-    }
-    if maybe && out.len() == 1 {
-        for i in 0..out[0].props.len() { out[0].props[i].opt = true }
-    } else if maybe {
-        out.push(Shape {})
-    }
-    out
-}
-
-/// Adds a property that was spread: an optional one may leave what was there.
-priv fn Checker.spread_prop(mut c: Checker, mut shape: Shape, p: Prop) {
-    for i in 0..shape.props.len() {
-        if shape.props[i].name == p.name && p.opt {
-            let solid = c.non_null(p.ty)
-            shape.props[i].ty = c.t.union([shape.props[i].ty, solid])
-            return
-        }
-    }
-    put_prop(mut shape, p)
 }
 
 /// Whether every property of `ty` may be missing, and it has some.

@@ -56,3 +56,14 @@ declare function gen(): Generator<number>;
 { const V = Vector3; print(new V(1)); }
 { const x = Vector3.zero; }
 { const x = WeakMap; }
+// ---
+{ const o = { ...new Map<string, number>() }; }
+{ const o = { a: 1, ...[1, 2] }; }
+{ const o = { ...new Set([1]), b: 2 }; }
+{ interface P extends Map<string, number> {} const p = undefined! as P; const o = { ...p }; }
+{ const m = new Map<string, number>() as Map<string, number> | undefined; const o = { ...m }; }
+{ interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f.foo(); f.foo(); }
+{ interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f["foo"](); }
+{ interface F { foo(): void; foo(this: void): void } const f = undefined! as F; f.foo?.(); }
+{ interface F { foo(): void; foo(this: void): void } const f = undefined! as F; const g = f.foo; }
+{ interface F { a(): void } interface G { a: () => void } const f = undefined! as F | G; f.a(); }
