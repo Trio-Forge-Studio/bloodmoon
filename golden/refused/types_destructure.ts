@@ -19,8 +19,8 @@ declare const ros: readonly number[];
 { [a = 1] = []; }
 { [a] = s; }
 { [str] = s; }
-{ [a] = 5; } // differs: the message or its place
-{ [a] = o; } // differs: the message or its place
+{ [a] = 5; }
+{ [a] = o; }
 { ({ id: a } = o); }
 { ({ id: str } = o); }
 { ({ name: str } = o); }
@@ -67,7 +67,7 @@ declare const ros: readonly number[];
 { const { nope = 1 } = {}; }
 { const { nope } = {}; }
 { const { id } = maybe; }
-{ const [p] = o; } // differs: the message or its place
+{ const [p] = o; }
 { const [p]; }
 { const { p }; }
 { let x: number; [x] = [1]; print(x); }

@@ -103,7 +103,7 @@ pub fn check(a: syntax.Ast) -> Checker {
     // Lowering asks what the types of expressions are at the least.
     for i in 0..c.node_ty.len() {
         let ty = c.node_ty[i]
-        if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Union(_) | .Inter(_) { let _ = c.base_bound(a, ty) }
+        if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } { let _ = c.base_bound(a, ty) }
     }
     for d in c.b.diags.clone() {
         if !c.is_lib(d.node) { c.report_over(d.node, d.span, d.code, d.text.clone()) }
@@ -260,9 +260,14 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         let body = c.alias_body(a, id, sym, ty)
         return c.subst(a, body, formal, given)
     }
+    // Lowering asks whether it is empty, and cannot list its members then.
+    let plain = given.len() == 0
+    if plain { let _ = c.list_members(a, sym) }
     let all = c.outer(a, sym)
     all.append_move(move given)
-    c.t.reference(sym, name, move all)
+    let made = c.t.reference(sym, name, move all)
+    if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) { let _ = c.t.hollow.insert(made) }
+    made
 }
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.
@@ -306,6 +311,7 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
         .Num(text) => .Some(syntax.plain_number(text))
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
+            c.fits_name(a, key, ty)
             if c.key_from(ty) is .Some(named) { .Some(named.0.clone()) } else { .None }
         }
         _ => .None
@@ -741,6 +747,8 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
 /// The type of the property `name` of `base`. `site` is the access to remember it for.
 pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, name: str, site: Option<u32>) -> u32 {
     if base == ANY || base == SILENT { return base }
+    // `T & string` of a `T extends number`.
+    if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
     if c.prop(a, base, name) is .Some(p) {
         if site is .Some(s) { c.node_prop.insert(s, p.decl) }
         return c.read_type(p)
@@ -759,6 +767,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if base == ANY || c.is_never(base) { return base }
     if by == ANY || by == SILENT { return by }
     if c.is_generic_index(a, by) {
+        if c.only_by_string(a, base, by) is .Some(held) { return held }
         if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) { return ty }
         c.report(id, 2536, "Type '${c.t.show(by)}' cannot be used to index type '${c.t.show(base)}'.")
         return ANY

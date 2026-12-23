@@ -126,7 +126,21 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if index == ANY { .Some(ANY) } else { .None }
 }
 
-/// Whether `object` has a member for every key `by` could be, as far as is known.
+/// What `object[by]` gives whatever `by` is, where `object` has an index signature by string
+/// and nothing else.
+pub fn Checker.only_by_string(mut c: Checker, a: syntax.Ast, object: u32, by: u32) -> Option<u32> {
+    if by == UNDEFINED || by == NULL || !(c.assignable(a, by, STR) || c.assignable(a, by, NUM)) { return .None }
+    let out: Vec<u32> = []
+    for part in c.t.parts(object) {
+        if !(c.t.kinds[part] is .Ref { .. } | .Object(_) | .Mapped { .. } | .Inter(_)) || c.is_generic_object(a, part) { return .None }
+        let all = c.indexes_of(a, part)
+        if all.len() != 1 || all[0].key != STR || c.prop_names(a, part).len() > 0 { return .None }
+        out.push(all[0].ty)
+    }
+    .Some(c.t.union(out))
+}
+
+/// Whether `object` has a member for every key `by` could be.
 pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) -> bool {
     let keys = c.keyof(a, object)
     if c.assignable(a, by, keys) { return true }
@@ -134,8 +148,7 @@ pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) ->
     for i in c.indexes_of(a, from) {
         if i.key == NUM && c.assignable(a, by, NUM) { return true }
     }
-    let limit = c.base_bound(a, by) ?? by
-    !c.is_generic_index(a, limit) && !c.is_generic_object(a, from) && limit != ANY_KEY && c.access(a, from, limit) is .Some(_)
+    false
 }
 
 /// The index signature of `object` that a key of type `key` goes through.
@@ -222,6 +235,7 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
             let .Some(b) = c.cond_bound(a, ty) else { return .None }
             c.base_bound(a, b)
         }
+        .Mapped { .. } => .Some(c.mapped_least(a, ty))
         _ => .Some(ty)
     }
 }

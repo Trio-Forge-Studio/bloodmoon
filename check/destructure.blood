@@ -88,15 +88,34 @@ pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, 
 /// What the item called `name` of a pattern gets from `ty`. A literal in `source` may leave
 /// out a property the pattern has a default for.
 pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str, source: Option<u32>, has_default: bool) -> u32 {
+    if c.is_never(ty) { return NEVER }
     let literal = source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)
     if has_default && literal && c.prop(a, ty, name) is .None && c.string_index(a, ty) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
     c.member_type(a, node, ty, name, .None)
 }
 
-/// What the item at `n` of an array pattern gets from `ty`.
+/// The type whose items an array pattern over `ty` takes: `ty`, or where it has none, what
+/// TypeScript goes on with after saying so of the whole pattern.
+pub fn Checker.taken_apart(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32, source: Option<u32>) -> u32 {
+    if !c.is_never(ty) {
+        let ty = c.mapped_least(a, ty)
+        let some = for part in c.t.parts(ty) {
+            if c.iterated(a, c.list_of(part)) is .None { break false }
+        } else {
+            true
+        }
+        if some { return ty }
+    }
+    let shown = if source is .Some(s) && c.t.widen(c.node_ty[s]) == ty { c.node_ty[s] } else { ty }
+    c.report(pattern, 2488, "Type '${c.t.show(shown)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+    if c.is_never(ty) { NEVER } else { ANY }
+}
+
+/// What the item at `n` of an array pattern gets from `ty`, which can be taken apart.
 pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u64, has_default: bool) -> u32 {
-    if ty == ANY || c.is_never(ty) { return ANY }
+    if ty == ANY { return ANY }
+    if c.is_never(ty) { return NEVER }
     let out: Vec<u32> = []
     // A member of a union may be too short for the item, though not all of them.
     let reached = for part in c.t.parts(ty) {
@@ -124,7 +143,6 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u6
             c.check_sent(a, node, part, 2765)
             out.push(item)
         } else {
-            c.report(node, 2488, "Type '${c.t.show(part)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             return ANY
         }
     }
@@ -175,6 +193,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
     c.node_ty[pattern] = given
     match a.nodes[pattern].data {
         .Array(items) => {
+            let given = c.taken_apart(a, pattern, given, source)
             for n in 0..items.len() {
                 let item = items[n]
                 if a.nodes[item].data is .Hole { continue }
@@ -235,10 +254,11 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
 
 /// What the item under `key` of an object pattern gets from `ty`.
 pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key: u32, source: Option<u32>, has_default: bool) -> u32 {
-    if c.is_never(ty) { return ANY }
+    if c.is_never(ty) { return NEVER }
     match a.nodes[key].data {
         .Computed(expr) => {
             let by = c.expr(a, expr, .None)
+            c.fits_name(a, key, by)
             c.index_type(a, node, ty, expr, by)
         }
         .Num(text) => c.index_type(a, node, ty, key, c.t.num_lit(text, false))
@@ -385,6 +405,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             }
         }
         .ArrPat(items) => {
+            let ty = c.taken_apart(a, name, ty, source)
             for n in 0..items.len() {
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
                 if rest {
