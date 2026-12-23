@@ -1,0 +1,72 @@
+namespace syntax
+
+/// `namespace A.B { ... }`, from its first word; `from` is where its modifiers began.
+/// The name of `declare module "x"` is a string.
+pub fn Parser.namespace_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    p.pos += 1
+    if p.at(.Str) {
+        let name = p.literal()
+        let body = p.block()?
+        return p.finish(from, .Namespace { name, body, mods })
+    }
+    p.namespace_rest(from, mods)?
+}
+
+priv fn Parser.namespace_rest(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    let name = p.ident()?
+    // Each further name is a namespace that the one before it exports.
+    let at = p.pos + 1
+    let body = if p.eat(.Dot) { p.namespace_rest(at, Mods { exported: true, declared: mods.declared })? } else { p.block()? }
+    p.finish(from, .Namespace { name, body, mods })
+}
+
+/// Whether `import` here opens `import A = N.B`.
+pub fn Parser.at_import_alias(p: Parser) -> bool {
+    p.at_word("import") && p.peek(1) == Tok.Word && p.peek(2) == Tok.Eq && !(p.peek_word(3, "require") && p.peek(4) == Tok.LParen)
+}
+
+/// `import A = N.B;`
+pub fn Parser.import_alias(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    p.pos += 1
+    let name = p.ident()?
+    p.expect(.Eq, "`=`")?
+    let target = p.entity_name()?
+    p.end_statement()?
+    p.finish(from, .ImportAlias { name, target, mods })
+}
+
+/// `A` or `A.B.C`, as an expression.
+pub fn Parser.entity_name(mut p: Parser) -> u32 fails { Syntax } {
+    let left = p.ident()?
+    while p.eat(.Dot) {
+        if !p.at(.Word) { fail p.wanted("a name") }
+        let name = p.text_at(p.pos)
+        p.pos += 1
+        left = p.extend(left, .Member { object: left, name: move name, opt: false })
+    }
+    left
+}
+
+/// The type `N.T<...>`, whose first name begins at token `from` and has not been read.
+pub fn Parser.qualified_type(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let whole = p.entity_name()?
+    let .Member { object, name, .. } = p.ast.nodes[whole].data else { fail p.wanted("`.`") }
+    let space = object
+    let last = name.clone()
+    let args = if p.at(.Lt) && !p.newline() { p.type_args()? } else { [] }
+    p.finish(from, .TQualified { space, name: move last, args: move args })
+}
+
+test "dotted namespaces nest" {
+    let a = parse_file(Ast.new(), "t.ts", "namespace A.B { export const x = 1; }")?
+    let .File(stmts) = a.nodes[a.files[0].root].data else { return }
+    let .Namespace { body, .. } = a.nodes[stmts[0]].data else { return }
+    assert a.nodes[body].data is .Namespace { body: inner, mods, .. } && mods.exported && a.nodes[inner].data is .Block(_)
+}
+
+test "qualified types and import aliases parse" {
+    let a = parse_file(Ast.new(), "t.ts", "import C = A.B; let x: A.B.T<string>[];")?
+    let .File(stmts) = a.nodes[a.files[0].root].data else { return }
+    assert stmts.len() == 2 && a.nodes[stmts[0]].data is .ImportAlias { .. }
+}
