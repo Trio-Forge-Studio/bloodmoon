@@ -24,8 +24,10 @@ pub struct Ops {
     pub slots: Vec<Slots> = []
     /// By mapped type: its place in `slots`.
     pub mapped: Map<u32, u64> = Map.new()
-    /// Whether the members of a mapped type wait for a type parameter.
+    /// By mapped type: whether its members wait for a type parameter.
     pub waits: Map<u32, bool> = Map.new()
+    /// By type: its `keyof`.
+    pub keys: Map<u32, u32> = Map.new()
     pub bounds: Map<u32, Option<u32>> = Map.new()
     /// Types whose bounds are being worked out, and whether that led back to them.
     pub bounding: Vec<(u32, bool)> = []
@@ -92,7 +94,7 @@ pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, a
     c.ops.depth += 1
     c.ops.count += 1
     let out = c.subst_kind(a, id, params, args)
-    c.name_like(a, id, out, params, args)
+    out = c.keep_alias(a, id, out, params, args)
     c.ops.depth -= 1
     out
 }
@@ -117,11 +119,7 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
             if shape.str_index is .Some(ty) { shape.str_index = .Some(c.subst(a, ty, params, args)) }
             c.t.object(move shape)
         }
-        .Keyof(of) => {
-            let from = c.subst(a, of, params, args)
-            let keys = c.keyof(a, from)
-            c.name_keys(a, keys, from, c.site)
-        }
+        .Keyof(of) => c.keyof(a, c.subst(a, of, params, args))
         .Access { object, index } => {
             let from = c.subst(a, object, params, args)
             let by = c.subst(a, index, params, args)
@@ -166,6 +164,8 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
             sig.type_params[i] = fresh
         }
     }
+    // One that got an argument is no parameter any more.
+    sig.type_params = [p for p in sig.type_params if !(params.find_index { x => x == p } is .Some(i) && args[i] != p)]
     for p in mut sig.params { p.ty = c.subst(a, p.ty, from, to) }
     if sig.this_ty is .Some(ty) {
         let this = c.subst(a, ty, from, to)
@@ -423,6 +423,9 @@ pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: 
         if !c.is_lib(decl) { c.circle(decl, 2456, "Type alias '${c.b.syms[sym].name}' circularly references itself.") }
         body = ANY
     }
+    let name = c.b.syms[sym].name.clone()
+    let formal = c.formal(a, sym)
+    body = c.name_body(a, ty, body, name, formal)
     c.ops.bodies.insert(sym, body)
     if c.ops.open == 0 { c.fill_delayed(a) }
     body

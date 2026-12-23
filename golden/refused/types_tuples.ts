@@ -47,7 +47,7 @@ declare const m: Map<string, number>;
 { function f(): [number, string] { return $tuple(1, "a"); } }
 { function f(): LuaTuple<["a" | "b", 1 | 2]> { return $tuple("a", 1); } }
 { function f(): LuaTuple<["a" | "b"]> { return $tuple("c"); } }
-{ function f(): LuaTuple<[true, string] | [false, number]> { return $tuple(true, "x"); } } // wording: how a type is shown
+{ function f(): LuaTuple<[true, string] | [false, number]> { return $tuple(true, "x"); } } // wording: the lines under the message
 { function f(): LuaTuple<[Array<"a">, { k: "z" }]> { return $tuple(["a"], { k: "z" }); } }
 { function f(): LuaTuple<number> { return $tuple(1); } }
 { function f(): LuaTuple<[(v: number) => number]> { return $tuple((v) => v + 1); } }
@@ -55,7 +55,7 @@ declare const m: Map<string, number>;
 { function f() { return $tuple(1, "a"); } const x: string = f()[0]; }
 { function f(q: boolean) { return q ? pair() : nums(); } const x: string = f(true)[0]; }
 { const [ok, v] = pcall(() => 1); const n: number = v; }
-{ const [ok, v] = pcall((n: number) => n, "a"); } // wording: the message
+{ const [ok, v] = pcall((n: number) => n, "a"); }
 { const n: number = "a".gsub("a", "b")[1]; }
 { const n: number = "a".gsub("a", "b")[0]; }
 { const n: number = select("#", 1, 2); }

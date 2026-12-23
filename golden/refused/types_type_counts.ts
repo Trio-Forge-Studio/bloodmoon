@@ -3,7 +3,7 @@ class Def<A, B = A, C = B> { a?: A; b?: B; c?: C; } type Al<X, Y = X> = [X, Y]; 
 let a1: Al; let a2: Al<1, 2, 3>; let a3: If; let a4: If<1, 2, 3>;
 class A5 extends Def {} class A6 extends Def<1> {} class A7 extends Def<1, 2, 3, 4> {} class A8 extends One {}
 new Def(); new Def<1>(); new Def<1, 2, 3, 4>(); new One<1, 2>(); new One();
-const a9: string = (undefined! as Al<1>); const b1: string = (undefined! as Def<1>); const b2: string = (undefined! as If); // wording: the message
+const a9: string = (undefined! as Al<1>); const b1: string = (undefined! as Def<1>); const b2: string = (undefined! as If);
 class A6 extends Def<number> { m() { const x: string = this.b; const y: string = this.c; } }
 class B3 implements Def {} class B4 implements If<number> { x = 1; y = "a"; }
 class B5<T extends B5<T>> {} class B6 extends B5<B6> {} class B7 extends B5<number> {}

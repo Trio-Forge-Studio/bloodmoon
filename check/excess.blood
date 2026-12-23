@@ -103,6 +103,11 @@ pub fn Checker.is_empty_object(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 /// The first property of the literal `x` that `y` has no place for, or that no member of
 /// the union `y` takes.
 pub fn Checker.excess_prop(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<Prop> {
+    if c.excess_in(a, rel, x, y) is .Some(found) { .Some(found.0.clone()) } else { .None }
+}
+
+/// The same, with what the members of the union take when they know the property.
+pub fn Checker.excess_in(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<(Prop, Option<u32>)> {
     if !c.wants_known(y) { return .None }
     if (rel == Rel.Assign || rel == Rel.Compare) && !c.is_jsx(x) && c.is_empty_object(a, y) { return .None }
     let node = c.literal_node(x)
@@ -116,13 +121,13 @@ pub fn Checker.excess_prop(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     for p in c.all_props(a, x) {
         // What a spread brought in was not written here.
         if (p.decl != node && a.parent(p.decl) != node) || (jsx && p.name.contains("-")) { continue }
-        if !c.knows_prop(a, known, p.name) { return .Some(p.clone()) }
+        if !c.knows_prop(a, known, p.name) { return .Some((p.clone(), .None)) }
         if members.len() > 0 {
             let types: Vec<u32> = []
             for m in members { types.push(c.prop_or_index(a, m, p.name) ?? UNDEFINED) }
             let wanted = c.t.union(types)
             let given = c.read_type(p)
-            if c.relate(a, rel, given, wanted, BOTH_SIDES, 0) == NO { return .Some(p.clone()) }
+            if c.relate(a, rel, given, wanted, BOTH_SIDES, 0) == NO { return .Some((p.clone(), .Some(wanted))) }
         }
     }
     .None

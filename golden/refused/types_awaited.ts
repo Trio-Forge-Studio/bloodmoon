@@ -47,7 +47,7 @@ declare const box: Box<string>;
 { async function f<T>(x: T | Promise<T>) { const y: T = await x; } }
 { async function f<T>(x: T | Promise<T>): Promise<T> { return await x; } }
 { async function f<T>(x: T | Promise<T>): Promise<T> { return x; } }
-{ async function f<T>(cb: () => Promise<T>, times: number): Promise<T> { for (let i = 0; i < times; i++) { const r = await cb(); if (r !== undefined) return r; } return cb(); } } // wording: how a type is shown
+{ async function f<T>(cb: () => Promise<T>, times: number): Promise<T> { for (let i = 0; i < times; i++) { const r = await cb(); if (r !== undefined) return r; } return cb(); } }
 { async function f<T extends unknown[]>(...xs: T) { return Promise.all(xs); } }
 { async function f<K extends "a" | "b">(o: { a: Promise<number>; b: Promise<string> }, k: K) { const v = await o[k]; const w: number | string = v; } }
 { async function f<T extends unknown[]>(...xs: T) { return Promise.all(xs); } const r: Promise<[number, string]> = f(pn, ps); }
@@ -104,14 +104,14 @@ declare const box: Box<string>;
 { type A = Awaited<ReturnType<() => Promise<string>>>; const a: A = "a"; }
 { type A = Awaited<ReturnType<() => Promise<string>>>; const a: A = 1; }
 { type P<T> = Promise<Awaited<T>>; const a: P<Promise<number>> = pn; }
-{ type P<T> = Promise<Awaited<T>>; const a: P<Promise<number>> = ps; } // wording: how a type is shown
+{ type P<T> = Promise<Awaited<T>>; const a: P<Promise<number>> = ps; }
 { async function f<T>(x: T) { if (await x) { } const y = (await x) ?? 1; } }
 { async function f<T>(x: Promise<T>) { return `${await x}`; } }
 { async function f<T>(x: Promise<T>) { const { a } = await x; } } // wording: the message
 { async function f<T extends { a: number }>(x: Promise<T>) { const { a } = await x; const n: number = a; } }
 { async function f<T extends { a: Promise<number> }>(x: T) { const n: number = await x.a; } }
 { async function f<T extends { a: unknown }>(x: T) { const n: number = await x.a; } }
-{ async function f<T, K extends keyof T>(x: T, k: K) { const n: T[K] = await x[k]; } } // wording: how a type is shown
+{ async function f<T, K extends keyof T>(x: T, k: K) { const n: T[K] = await x[k]; } } // wording: the lines under the message
 { async function f<T, K extends keyof T>(x: T, k: K) { const n: Awaited<T[K]> = await x[k]; } }
 { interface E {} async function f<T extends E>(x: T) { const y: T = await x; } }
 { interface E { a?: number } async function f<T extends E>(x: T) { const y: T = await x; } }

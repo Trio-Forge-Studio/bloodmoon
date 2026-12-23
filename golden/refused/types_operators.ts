@@ -118,7 +118,7 @@ part.id = 1;
 { const x: Flat<number[][][]> = 1; print(x); }
 { const x: Flat<number[][][]> = [1]; print(x); }
 { const x: Json = { a: [1, "b", { c: true }] }; print(x); }
-{ const x: Json = { a: [1, () => 1] }; print(x); } // wording: how a type is shown
+{ const x: Json = { a: [1, () => 1] }; print(x); }
 { const x: Tree<number> = { value: 1, kids: [{ value: 2 }] }; print(x); }
 { const x: Tree<number> = { value: 1, kids: [{ value: "2" }] }; print(x); }
 { const x: number = tree.kids![0].kids![0].value; print(x); }

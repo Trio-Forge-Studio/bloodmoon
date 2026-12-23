@@ -18,14 +18,27 @@ pub fn Checker.regular_object(mut c: Checker, ty: u32) -> u32 {
 
 /// Whether `ty` holds an object literal's own type. An alias that leads back to itself does not.
 priv fn Checker.holds_literal(c: Checker, ty: u32) -> bool {
-    if c.t.delayed.contains(ty) { return false }
+    let seen: Vec<u32> = []
+    c.literal_within(ty, mut seen)
+}
+
+/// The same, without looking twice at what is in `seen`: a list may hold itself, as in
+/// `type Tree = string | Tree[]`.
+priv fn Checker.literal_within(c: Checker, ty: u32, mut seen: Vec<u32>) -> bool {
     match c.t.kinds[ty] {
         _ if c.t.written.contains(ty) => true
         // It may lead back to itself, and nobody writes one in place.
         _ if c.t.delayed.contains(ty) => false
         .Object(shape) => c.t.shapes[shape].literal != 0
-        .Union(items) | .Inter(items) | .Tuple { items, .. } => items.any { i => c.holds_literal(i) }
-        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && c.holds_literal(args[0])
+        .Union(items) | .Inter(items) | .Tuple { items, .. } => {
+            if seen.contains(ty) { return false }
+            seen.push(ty)
+            for i in items {
+                if c.literal_within(i, mut seen) { return true }
+            }
+            false
+        }
+        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && c.literal_within(args[0], mut seen)
         _ => false
     }
 }
@@ -155,7 +168,7 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
         }
         if covered { parts = [p for p in parts if p != source] }
     }
-    c.t.union(parts)
+    c.t.with_names(c.t.union(parts), ids)
 }
 
 // ---- Literals in place ----

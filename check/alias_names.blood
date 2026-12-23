@@ -1,0 +1,228 @@
+namespace check
+
+// The names of aliases, for errors: TypeScript shows a union, a function or a mapped type by
+// the alias that made it. A union with a name is a type of its own, with the members of the
+// one without, so `string | number` never takes the name of an alias for it.
+
+pub struct AliasName {
+    pub name: str
+    pub args: Vec<u32> = []
+}
+
+/// The name of the keys of a type, which stands in `args`.
+pub const KEYOF: str = "keyof"
+
+/// Whether TypeScript keeps an alias with a type like this one. The others have names of their
+/// own, or none.
+priv fn Types.can_be_named(t: Types, id: u32) -> bool {
+    if id == BOOL || id == DEFINED || id == ANY_KEY { return false }
+    match t.kinds[id] {
+        .Union(_) | .Inter(_) | .Object(_) | .Mapped { .. } | .Cond { .. } | .Access { .. } => true
+        .Ref { name, args, .. } => name == "" || args.len() > 0
+        .Tuple { .. } => true
+        _ => false
+    }
+}
+
+/// Whether every use of a type like this one is the same type, which an alias must leave alone.
+priv fn Types.is_common(t: Types, id: u32) -> bool {
+    match t.kinds[id] {
+        .Union(_) | .Inter(_) | .Tuple { .. } => true
+        .Ref { name, .. } => name != ""
+        _ => false
+    }
+}
+
+/// Whether one word or an alias names `id`, so that it never needs parentheses.
+pub fn Types.is_called(t: Types, id: u32) -> bool { t.alias_of(id) is .Some(own) && own.name != KEYOF }
+
+/// Whether `id` has a name in the source: that of an interface, a class or an alias.
+pub fn Types.has_name(t: Types, id: u32) -> bool { t.is_called(id) || (t.kinds[id] is .Ref { name, .. } && name != "") }
+
+/// Remembers a name for the keys of an index signature.
+pub fn Types.label(mut t: Types, name: str) -> u32 {
+    for i in 0..t.labels.len() {
+        if t.labels[i] == name { return i.to_u32() }
+    }
+    t.labels.push(name.clone())
+    (t.labels.len() - 1).to_u32()
+}
+
+/// What the index signature `node` calls its key.
+pub fn index_label(a: syntax.Ast, node: u32) -> str {
+    let text = a.text(node)
+    let from = (text.find("[") ?? 0) + 1
+    let to = text.find_from(":", from) ?? from
+    if to == from { return "x" }
+    text[from..to].trim().clone()
+}
+
+/// The name to show for `id`. A type that is also written out somewhere is shown that way.
+pub fn Types.alias_of(t: Types, id: u32) -> Option<view AliasName> {
+    if t.names.len() == 0 { return .None }
+    t.names.get_view(id)
+}
+
+/// What a union shows: the unions with names that it was made of, and the rest.
+pub fn Types.shown_items(t: Types, id: u32, items: Vec<u32>) -> Vec<u32> {
+    t.origins.lookup(id) ?? items.clone()
+}
+
+/// The union that `from` gives, when some of those have names: `base` is the one with the same
+/// members and no names.
+pub fn Types.with_names(mut t: Types, base: u32, from: Vec<u32>) -> u32 {
+    if t.names.len() == 0 || !(t.kinds[base] is .Union(_)) { return base }
+    let named: Vec<u32> = []
+    let rest: Vec<u32> = []
+    for i in from {
+        let held: Vec<u32> = if t.kinds[i] is .Union(_) && t.alias_of(i) is .None { t.origins.lookup(i) ?? t.parts(i) } else { [i] }
+        for x in held {
+            if t.kinds[x] is .Union(_) && x != BOOL {
+                if !named.contains(x) { named.push(x) }
+            } else {
+                for p in t.parts(x) {
+                    if !rest.contains(p) { rest.push(p) }
+                }
+            }
+        }
+    }
+    if named.len() == 0 { return base }
+    let count: u64 = 0
+    let covered: Vec<u32> = []
+    for n in named {
+        count += t.parts(n).len()
+        covered.append_copy(t.parts(n))
+    }
+    let out = [p for p in rest if !covered.contains(p)]
+    // Where they overlap, none of the names says it right.
+    if count + out.len() != t.parts(base).len() { return base }
+    if named.len() == 1 && out.len() == 0 { return named[0] }
+    out.append_copy(named)
+    out.sort()
+    let id = t.intern(list_key("o:", out), t.kinds[base].clone())
+    t.origins.insert(id, move out)
+    id
+}
+
+/// `ty` under the name of an alias.
+pub fn Types.named_as(mut t: Types, ty: u32, name: str, args: Vec<u32>) -> u32 {
+    let id = ty
+    if t.is_common(ty) { id = t.intern(list_key("A$ty:$name:", args), t.kinds[ty].clone()) }
+    t.names.insert(id, AliasName { name: name.clone(), args: args.clone() })
+    id
+}
+
+/// Remembers that the union `id` is the intersection of `from`, which is shorter to show.
+pub fn Types.note_crossed(mut t: Types, id: u32, from: Vec<u32>) {
+    if !(t.kinds[id] is .Union(_)) || t.origins.contains(id) || t.names.contains(id) { return }
+    let count: u64 = 0
+    let crossed = false
+    for p in t.parts(id) {
+        if t.kinds[p] is .Inter(items) {
+            crossed = true
+            count += items.len()
+        } else {
+            count += 1
+        }
+    }
+    let least: u64 = 0
+    for i in from {
+        for p in t.parts(i) { least += if t.kinds[p] is .Inter(items) { items.len() } else { 1 } }
+    }
+    if !crossed || count <= least { return }
+    let whole = t.intern(list_key("x:", from), .Inter(from.clone()))
+    t.origins.insert(id, [whole])
+}
+
+/// `body`, what the alias `name` is declared as, with that name.
+pub fn Checker.name_body(mut c: Checker, a: syntax.Ast, node: u32, body: u32, name: str, formal: Vec<u32>) -> u32 {
+    if !c.t.can_be_named(body) { return body }
+    let at = node
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    match a.nodes[at].data {
+        .TUnion(_) | .TInter(_) | .TMapped { .. } | .TFunc(_) | .TNew { .. } => {
+            if c.t.names.contains(body) && !c.t.is_common(body) { return body }
+        }
+        // What is picked stays what it is.
+        .TCond { .. } => {
+            if !(c.t.kinds[body] is .Cond { .. }) || c.t.names.contains(body) { return body }
+        }
+        .TIndex { index, .. } => {
+            let several = c.t.is_union(body) && c.t.is_union(c.type_node(a, index))
+            if !(several || c.t.kinds[body] is .Access { .. }) || (c.t.names.contains(body) && !c.t.is_common(body)) { return body }
+        }
+        // `type Props = Box<X>` renames what the generic alias `Box` gives.
+        .TName { args, .. } | .TQualified { args, .. } => {
+            if args.len() == 0 && (c.t.names.contains(body) || !(c.t.kinds[body] is .Ref { .. })) { return body }
+            if args.len() > 0 && !(c.t.kinds[body] is .Cond { .. } | .Access { .. }) && c.is_chosen(a, at, body) { return body }
+            // One that maps the members of its argument keeps its own name.
+            let kind = c.t.kinds[body].clone()
+            if kind is .Mapped { node: made, .. } && c.map_root(a, made).over is .Some(_) { return body }
+        }
+        .TArray(_) | .TTuple(_) => {}
+        .TReadonly(_) => {}
+        _ => { return body }
+    }
+    c.t.named_as(body, name, formal)
+}
+
+/// Whether `node` names an alias that picks one of the types it is given, which keeps the name
+/// that one has. Only with a union does it make a type of its own.
+priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -> bool {
+    let at = node
+    for _ in 0..20 {
+        let args = match a.nodes[at].data {
+            .TName { args, .. } | .TQualified { args, .. } => args.clone()
+            .TParen(inner) => {
+                at = inner
+                continue
+            }
+            .TCond { .. } | .TIndex { .. } => { return at != node }
+            _ => { return false }
+        }
+        if at == node && c.t.is_union(body) {
+            for i in args {
+                if c.t.is_union(c.type_node(a, i)) { return false }
+            }
+        }
+        let sym = c.b.of[at]
+        if sym == NO_SYM || args.len() == 0 { return false }
+        let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return false }
+        at = ty
+    }
+    false
+}
+
+/// `out`, which is `from` with `args` in the place of `params`, under the alias of `from`.
+pub fn Checker.keep_alias(mut c: Checker, a: syntax.Ast, from: u32, out: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    if from == out || c.t.names.len() == 0 { return out }
+    let .Some(old) = c.t.names.lookup(from) else { return out }
+    if !c.t.can_be_named(out) || c.t.names.contains(out) { return out }
+    let given = c.subst_all(a, old.args, params, args)
+    match c.t.kinds[from] {
+        // What a conditional type comes to is the type of its branch.
+        .Cond { .. } => {
+            if !(c.t.kinds[out] is .Cond { .. }) { return out }
+        }
+        .Access { .. } => {
+            if !(c.t.kinds[out] is .Access { .. }) { return out }
+        }
+        .Union(_) => {
+            if !(c.t.kinds[out] is .Union(_)) { return out }
+        }
+        // What is left of an intersection may be a type that was there before.
+        .Inter(_) => {
+            if !(c.t.kinds[out] is .Inter(_) | .Union(_)) { return out }
+        }
+        .Ref { .. } => {
+            if !(c.t.kinds[out] is .Ref { .. }) { return out }
+        }
+        .Tuple { .. } => {
+            if !(c.t.kinds[out] is .Tuple { .. }) { return out }
+        }
+        _ => {
+            if c.t.is_common(out) && !(c.t.kinds[out] is .Union(_) | .Inter(_)) { return out }
+        }
+    }
+    c.t.named_as(out, old.name, given)
+}

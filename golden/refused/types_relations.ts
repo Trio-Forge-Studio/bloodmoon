@@ -165,7 +165,7 @@ declare const methodAny: Method<string | number>;
 { let a = point; a = { x: 1, y: 2, z: 3 }; print(a); }
 { let a = { x: 1 }; a = { x: "a" }; print(a); }
 { let a = { x: 1 }; a = { y: 1 }; print(a); }
-{ let a = [{ x: 1 }, { y: 2 }]; a = [{ x: 1, y: 1 }]; print(a); } // wording: the lines that say why
+{ let a = [{ x: 1 }, { y: 2 }]; a = [{ x: 1, y: 1 }]; print(a); }
 { const a = [{ x: 1 }, { y: 2 }]; const b: number = a[0]; print(b); }
 { const a = flag ? { x: 1 } : { y: 2 }; const b: number = a.x; print(b); }
 { const f = (): Point => ({ x: 1 }); print(f); }
@@ -184,7 +184,7 @@ declare const methodAny: Method<string | number>;
 { print(point as Named); } // wording: the lines that say why
 { print(point as { x: number }); }
 { print(point as { x: number; y: number; z: number }); }
-{ print(point as { x: string }); } // wording: how a type is shown
+{ print(point as { x: string }); } // wording: the lines under the message
 { print({ x: 1 } as Point); }
 { print({ x: "a" } as Point); } // wording: the lines that say why
 { print(text as "a"); }
@@ -193,7 +193,7 @@ declare const methodAny: Method<string | number>;
 { print(either as string); }
 { print(numbers as string[]); } // wording: the lines that say why
 { print(shape as { kind: "circle"; radius: number }); }
-{ print(shape as { kind: "oval" }); } // wording: how a type is shown
+{ print(shape as { kind: "oval" }); } // wording: the lines under the message
 { print({ x: 1 } satisfies Point); }
 { print({ x: 1, y: 2, z: 1 } satisfies Point); }
 { print(1 satisfies string); }

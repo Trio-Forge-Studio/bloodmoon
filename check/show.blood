@@ -1,0 +1,428 @@
+namespace check
+
+// Types as TypeScript writes them in an error. What is long is cut short: TypeScript keeps an
+// estimate of how much it wrote, and past a limit it leaves things out, with dots for them.
+
+/// How far the writing of a type got.
+pub struct Room {
+    /// TypeScript's estimate, which is not the length of the text.
+    used: u64 = 0
+    full: bool = false
+    depth: u64 = 0
+    /// Writes all of it, and no aliases.
+    whole: bool = false
+}
+
+const ROOM: u64 = 160
+
+priv fn Room.is_full(mut r: Room) -> bool {
+    if r.used > ROOM && !r.whole { r.full = true }
+    r.full
+}
+
+/// Takes what TypeScript counts for a name.
+priv fn Room.take_name(mut r: Room, name: str) { r.used += 2 * (name.len() + 1) }
+
+/// Something in a list: a type, or the name of several members of a union.
+priv struct Piece {
+    ty: u32
+    text: str = ""
+    used: u64 = 0
+}
+
+@derive(Copy)
+priv enum Inside { List, Union, Inter }
+
+/// A type as TypeScript writes it.
+pub fn Types.show(t: Types, id: u32) -> str {
+    if t.plain { return t.show_whole(id) }
+    let room = Room {}
+    let text = t.show_at(id, mut room)
+    if text.len() < 2 * ROOM { return text }
+    "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
+}
+
+/// All of a type, by what it is rather than by the aliases that made it.
+pub fn Types.show_whole(t: Types, id: u32) -> str {
+    let room = Room { whole: true }
+    t.show_at(id, mut room)
+}
+
+/// A signature on its own: `(x: number): string`.
+pub fn Types.show_sig(t: Types, sig: u32, built: bool) -> str {
+    let room = Room {}
+    let front = if built { "new " } else { "" }
+    "$front${t.sig_text(sig, ": ", mut room)}"
+}
+
+priv fn Types.show_at(t: Types, id: u32, mut room: Room) -> str {
+    // This stops a type that leads back to itself.
+    if room.depth > (if room.whole { 6 } else { 30 }) { return "..." }
+    room.depth += 1
+    let text = t.text_of(id, mut room)
+    room.depth -= 1
+    text
+}
+
+priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
+    if !room.whole && t.alias_of(id) is .Some(own) {
+        if own.name == KEYOF {
+            room.used += 6
+            return "keyof ${t.show_operand(own.args[0], mut room)}"
+        }
+        return t.applied(own.name, own.args, mut room)
+    }
+    match t.kinds[id] {
+        .Any => plain("any", mut room)
+        // The estimate leaves this one out.
+        .Unknown => "unknown"
+        .Never => plain("never", mut room)
+        .Undefined => plain("undefined", mut room)
+        .Null => plain("null", mut room)
+        .Void => plain("void", mut room)
+        .Str => plain("string", mut room)
+        .Num => plain("number", mut room)
+        .NonPrimitive => plain("object", mut room)
+        .Symbol => plain("symbol", mut room)
+        .UniqueSym { name, .. } => plain(if name == "" || !t.tags { "unique symbol" } else { "typeof $name" }, mut room)
+        .StrLit { value, .. } => plain("\"$value\"", mut room)
+        .NumLit { text, .. } => plain(text, mut room)
+        .BoolLit { value, .. } => plain("$value", mut room)
+        .Param { name, .. } => t.applied(name, [], mut room)
+        .Union(all) => {
+            let pieces = t.union_pieces(id, all, room.whole)
+            if pieces.len() == 0 { return plain("never", mut room) }
+            std.text.join(t.listed(pieces, .Union, mut room), " | ")
+        }
+        .Inter(items) => {
+            if !room.whole && t.is_clash(id) { return plain("never", mut room) }
+            if t.branded(id) is .Some(list) { return t.applied("LuaTuple", [list], mut room) }
+            std.text.join(t.listed([Piece { ty: i } for i in items], .Inter, mut room), " & ")
+        }
+        .Tuple { items, form } => t.tuple_text(items, form, mut room)
+        .Ref { name, args, .. } => {
+            if (name == "Array" || name == "ReadonlyArray") && args.len() > 0 {
+                let elem = t.show_operand(args[0], mut room)
+                return if name == "Array" { "$elem[]" } else { "readonly $elem[]" }
+            }
+            if name != "" { return t.applied(name, args, mut room) }
+            if t.drawn.lookup(id) is .Some(shape) { t.shape_text(shape, mut room) } else { "{ ... }" }
+        }
+        .EnumLit { member, .. } => {
+            let text = t.show_member([id], id) ?? member.clone()
+            room.take_name(text[0..text.find(".") ?? text.len()])
+            text
+        }
+        .Space { name, .. } | .ClassOf { name, .. } => {
+            room.take_name(name)
+            "typeof $name"
+        }
+        .Object(shape) => t.shape_text(shape, mut room)
+        .Mapped { .. } => if t.drawn.lookup(id) is .Some(shape) { t.shape_text(shape, mut room) } else { "{ [x in ...]: ... }" }
+        .Later(_) => "unknown"
+        .Keyof(of) => {
+            room.used += 6
+            "keyof ${t.show_operand(of, mut room)}"
+        }
+        .Access { object, index } => {
+            let from = t.show_operand(object, mut room)
+            let by = t.show_at(index, mut room)
+            room.used += 2
+            "$from[$by]"
+        }
+        .Cond { .. } => {
+            let .Some(p) = t.split.lookup(id) else { return "a conditional type" }
+            let check = t.show_at(p.check, mut room)
+            let bound = t.show_at(p.bound, mut room)
+            let yes = t.show_at(p.yes, mut room)
+            let no = t.show_at(p.no, mut room)
+            room.used += 15
+            "$check extends $bound ? $yes : $no"
+        }
+        .Evolving(_) => plain("any[]", mut room)
+        .Tpl { texts, types } => {
+            let out = "`${texts[0]}"
+            for i in 0..types.len() { out.push("$${${t.show_at(types[i], mut room)}}${texts[i + 1]}") }
+            out.push("`")
+            room.used += 2
+            out
+        }
+        .Casing { how, of } => {
+            let name = match how {
+                .Upper => "Uppercase"
+                .Lower => "Lowercase"
+                .Capital => "Capitalize"
+                .Uncapital => "Uncapitalize"
+            }
+            t.applied(name, [of], mut room)
+        }
+    }
+}
+
+priv fn plain(text: str, mut room: Room) -> str {
+    room.used += text.len()
+    text.clone()
+}
+
+/// `name<args>`.
+priv fn Types.applied(t: Types, name: str, args: Vec<u32>, mut room: Room) -> str {
+    let list = t.listed([Piece { ty: i } for i in args], .List, mut room)
+    room.take_name(name)
+    if list.len() == 0 { name.clone() } else { "$name<${std.text.join(list, ", ")}>" }
+}
+
+/// The texts of a list, without those in its middle when there is no more room.
+priv fn Types.listed(t: Types, items: Vec<Piece>, inside: Inside, mut room: Room) -> Vec<str> {
+    let n = items.len()
+    if n == 0 { return [] }
+    // One type is no list.
+    if n == 1 && !(inside is .List) { return [t.piece_text(items[0], .List, mut room)] }
+    if room.is_full() {
+        if inside is .List { return ["..."] }
+        if n > 2 { return [t.piece_text(items[0], inside, mut room), "... ${n - 2} more ...", t.piece_text(items[n - 1], inside, mut room)] }
+    }
+    let out: Vec<str> = []
+    for i in 0..n {
+        if room.is_full() && i + 4 < n {
+            out.push("... ${n - i - 1} more ...")
+            out.push(t.piece_text(items[n - 1], inside, mut room))
+            break
+        }
+        room.used += 2
+        out.push(t.piece_text(items[i], inside, mut room))
+    }
+    out
+}
+
+/// One of a list, in parentheses when it needs them there.
+priv fn Types.piece_text(t: Types, p: Piece, inside: Inside, mut room: Room) -> str {
+    if p.text != "" {
+        room.used += p.used
+        return p.text.clone()
+    }
+    let text = t.show_at(p.ty, mut room)
+    let wrap = match inside {
+        .List => false
+        .Union => t.is_joined(p.ty, text, " & ", room.whole) || t.is_function_text(p.ty, text, room.whole)
+        .Inter => t.is_joined(p.ty, text, " | ", room.whole) || t.is_function_text(p.ty, text, room.whole)
+    }
+    if wrap { "($text)" } else { text }
+}
+
+/// Whether `text` shows `ty` as several types with `mark` between them.
+priv fn Types.is_joined(t: Types, ty: u32, text: str, mark: str, whole: bool) -> bool {
+    if !whole && t.is_called(ty) { return false }
+    match t.kinds[ty] {
+        .Union(all) => {
+            let items = t.shown_items(ty, all)
+            if items.len() == 1 && items[0] != ty && !whole { return t.is_joined(items[0], text, mark, whole) }
+            mark == " | " && text.contains(mark)
+        }
+        .Inter(_) => mark == " & " && text.contains(mark) && t.branded(ty) is .None
+        _ => false
+    }
+}
+
+/// Whether `text` shows `ty` with an arrow.
+priv fn Types.is_function_text(t: Types, ty: u32, text: str, whole: bool) -> bool { (whole || !t.is_called(ty)) && t.drawn_shape(ty) is .Some(_) && !text.starts_with("{") }
+
+/// A type behind `keyof` or before `[]`, in parentheses when it needs them.
+priv fn Types.show_operand(t: Types, ty: u32, mut room: Room) -> str {
+    let text = t.show_at(ty, mut room)
+    let chosen = t.kinds[ty] is .Cond { .. } && (room.whole || !t.is_called(ty)) && text.contains(" ? ")
+    let several = chosen || t.is_joined(ty, text, " | ", room.whole) || t.is_joined(ty, text, " & ", room.whole) || t.is_function_text(ty, text, room.whole)
+    let behind = (room.whole || !t.is_called(ty)) && (text.starts_with("keyof ") || text.starts_with("readonly "))
+    if several || behind { "($text)" } else { text }
+}
+
+/// What a union shows: its members, with `boolean` and whole enums as one, and what stands for
+/// nothing at its end.
+priv fn Types.union_pieces(t: Types, id: u32, all: Vec<u32>, whole: bool) -> Vec<Piece> {
+    let items = if whole { all.clone() } else { t.shown_items(id, all) }
+    let out: Vec<Piece> = []
+    let whole_bool = items.contains(TRUE) && items.contains(FALSE)
+    // TypeScript made `void` after the other primitive types.
+    let owed = items.contains(VOID)
+    for i in items {
+        if i == VOID || i == UNDEFINED || i == NULL || (whole_bool && i == FALSE) || (!whole && t.is_clash(i)) { continue }
+        if owed && !(t.kinds[i] is .Str | .Num | .BoolLit { .. }) {
+            out.push(Piece { ty: VOID })
+            owed = false
+        }
+        if t.show_member(items, i) is .Some(text) {
+            if text != "" { out.push(Piece { ty: i, used: 2 * (text.len() + 1), text }) }
+        } else {
+            out.push(Piece { ty: if whole_bool && i == TRUE { BOOL } else { i }, text: if whole_bool && i == TRUE { "boolean" } else { "" }, used: 7 })
+        }
+    }
+    if owed { out.push(Piece { ty: VOID }) }
+    if items.contains(NULL) { out.push(Piece { ty: NULL }) }
+    if items.contains(UNDEFINED) { out.push(Piece { ty: UNDEFINED }) }
+    out
+}
+
+/// A type that may also be `undefined`.
+priv fn Types.show_optional(t: Types, ty: u32, mut room: Room) -> str {
+    if ty == ANY || ty == UNKNOWN || t.parts(ty).contains(UNDEFINED) { return t.show_at(ty, mut room) }
+    let pieces: Vec<Piece> = if t.kinds[ty] is .Union(all) && (room.whole || t.alias_of(ty) is .None) { t.union_pieces(ty, all, room.whole) } else { [Piece { ty }] }
+    pieces.push(Piece { ty: UNDEFINED })
+    std.text.join(t.listed(pieces, .Union, mut room), " | ")
+}
+
+priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -> str {
+    let front = if t.forms[form].readonly { "readonly " } else { "" }
+    let pieces: Vec<Piece> = []
+    for i in 0..items.len() {
+        if t.elem(form, i) is .Opt && !room.full && !room.whole {
+            // Its size is only known once it is written.
+            let apart = Room { used: room.used, whole: room.whole, depth: room.depth }
+            let text = t.show_optional(items[i], mut apart)
+            pieces.push(Piece { ty: items[i], text: move text, used: apart.used - room.used })
+        } else {
+            pieces.push(Piece { ty: items[i] })
+        }
+    }
+    let list = t.listed(pieces, .List, mut room)
+    let out: Vec<str> = []
+    for i in 0..list.len() {
+        let how = t.elem(form, i)
+        let dots = if how is .Rest | .Variadic { "..." } else { "" }
+        let mark = if how is .Opt { "?" } else { "" }
+        let label = t.forms[form].names.get_cloned(i) ?? ""
+        let shown = list[i].clone()
+        let several = !t.is_called(items[i]) && (shown.contains(" | ") || t.is_function_text(items[i], shown, room.whole))
+        if (how is .Rest || (how is .Opt && label == "")) && (several || (how is .Opt && shown.contains(" | "))) { shown = "($shown)" }
+        if how is .Rest { shown.push("[]") }
+        if label == "" { out.push("$dots$shown$mark") } else { out.push("$dots$label$mark: $shown") }
+    }
+    "$front[${std.text.join(out, ", ")}]"
+}
+
+priv fn Types.shape_text(t: Types, at: u32, mut room: Room) -> str {
+    let shape: view Shape = t.shapes[at]
+    let indexes = shape_indexes(shape)
+    if room.whole {
+        let rest = [i for i in indexes if i.key != NUM]
+        indexes = [i for i in indexes if i.key == NUM]
+        indexes.append_move(move rest)
+    }
+    let n = shape.props.len()
+    if n + indexes.len() == 0 {
+        if shape.calls.len() + shape.news.len() == 0 {
+            room.used += 2
+            return "{}"
+        }
+        if shape.calls.len() == 1 && shape.news.len() == 0 { return t.sig_text(shape.calls[0], " => ", mut room) }
+        if shape.news.len() == 1 && shape.calls.len() == 0 { return "new ${t.sig_text(shape.news[0], " => ", mut room)}" }
+    }
+    if room.is_full() {
+        room.used += 2
+        return "{ ...; }"
+    }
+    let out: Vec<str> = []
+    for c in shape.calls { out.push(t.sig_text(c, ": ", mut room)) }
+    for c in shape.news { out.push("new ${t.sig_text(c, ": ", mut room)}") }
+    for i in indexes {
+        let front = if i.readonly && !room.whole { "readonly " } else { "" }
+        let key = t.show_at(i.key, mut room)
+        let ty = t.show_at(i.ty, mut room)
+        let name = if room.whole { "x" } else { t.labels[i.label].clone() }
+        room.used += name.len() + 4
+        out.push("$front[$name: $key]: $ty")
+    }
+    for i in 0..n {
+        if room.is_full() && i + 4 < n {
+            out.push("... ${n - i - 1} more ...")
+            t.prop_text(shape.props[n - 1], mut out, mut room)
+            break
+        }
+        t.prop_text(shape.props[i], mut out, mut room)
+    }
+    room.used += 2
+    "{ ${std.text.join(out, "; ")}; }"
+}
+
+priv fn Types.prop_text(t: Types, p: Prop, mut out: Vec<str>, mut room: Room) {
+    let front = if p.readonly { "readonly " } else { "" }
+    let name = "${t.prop_name(p)}${if p.opt { "?" } else { "" }}"
+    room.used += p.name.len() + 1
+    if !p.readonly && t.method_sigs(p.ty) is .Some(calls) {
+        for c in calls { out.push("$name${t.sig_text(c, ": ", mut room)}") }
+        return
+    }
+    let ty = if p.opt { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+    room.used += front.len()
+    out.push("$front$name: $ty")
+}
+
+/// The signatures of a method, when `ty` is what declaring one gives.
+priv fn Types.method_sigs(t: Types, ty: u32) -> Option<Vec<u32>> {
+    let .Object(at) = t.kinds[ty] else { return .None }
+    let shape: view Shape = t.shapes[at]
+    if shape.calls.len() == 0 || shape.props.len() + shape.news.len() > 0 { return .None }
+    for c in shape.calls {
+        if !t.sigs[c].is_method { return .None }
+    }
+    .Some(shape.calls.clone())
+}
+
+/// A signature, with `arrow` before what it returns.
+priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
+    room.used += 3
+    let own: Vec<str> = []
+    for p in t.sigs[sig].type_params {
+        let .Param { name, bound, .. } = t.kinds[p] else { continue }
+        let text = if bound is .Some(b) { "$name extends ${t.show_at(b, mut room)}" } else { name.clone() }
+        if t.defaults.lookup(p) is .Some(d) { text.push(" = ${t.show_at(d, mut room)}") }
+        own.push(text)
+    }
+    let front = if own.len() == 0 { "" } else { "<${std.text.join(own, ", ")}>" }
+    let out: Vec<str> = []
+    if t.sigs[sig].this_ty is .Some(ty) {
+        out.push("this: ${t.show_at(ty, mut room)}")
+        room.used += 7
+    }
+    for p in t.sigs[sig].params {
+        if p.rest && t.kinds[p.ty] is .Tuple { items, form } {
+            for i in 0..items.len() {
+                let how = t.elem(form, i)
+                let label = t.forms[form].names.get_cloned(i) ?? ""
+                if label == "" { label = "${p.name}_$i" }
+                let dots = if how is .Rest | .Variadic { "..." } else { "" }
+                let ty = if how is .Rest { "${t.show_operand(items[i], mut room)}[]" } else if how is .Opt && !room.whole { t.show_optional(items[i], mut room) } else { t.show_at(items[i], mut room) }
+                out.push("$dots$label${if how is .Opt { "?" } else { "" }}: $ty")
+                room.used += label.len() + 3
+            }
+            continue
+        }
+        let dots = if p.rest { "..." } else { "" }
+        let mark = if p.opt { "?" } else { "" }
+        let ty = if p.opt && !p.filled && !room.whole { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+        out.push("$dots${p.name}$mark: $ty")
+        room.used += p.name.len() + 3
+    }
+    "$front(${std.text.join(out, ", ")})$arrow${t.return_text(sig, mut room)}"
+}
+
+priv fn Types.return_text(t: Types, sig: u32, mut room: Room) -> str {
+    if t.sigs[sig].guard is .Some(g) && (g.param == THIS_PARAM || g.param < t.sigs[sig].params.len()) {
+        let asserts = if t.sigs[sig].ret == VOID { "asserts " } else { "" }
+        let name = if g.param == THIS_PARAM { "this" } else { t.sigs[sig].params[g.param].name.clone() }
+        return "$asserts$name is ${t.show_at(g.ty, mut room)}"
+    }
+    if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
+    t.show_at(t.sigs[sig].ret, mut room)
+}
+
+test "a long type is cut short where TypeScript cuts it" {
+    let t = Types.new()
+    let props: Vec<Prop> = []
+    for i in 0..40 { props.push(Prop { name: "name$i", ty: NUM, opt: false, decl: 0, readonly: false }) }
+    let long = t.object(Shape { props: move props })
+    let text = t.show(long)
+    assert text.ends_with("name39: number; }") && text.contains(" more ...; ")
+    assert t.show_whole(long).contains("name20: number;")
+}
+
+/// Whether an error writes `never` for the intersection `id`.
+pub fn Types.is_clash(t: Types, id: u32) -> bool { !t.plain && !t.whole && t.clashed.contains(id) }

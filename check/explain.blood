@@ -127,7 +127,7 @@ priv fn Checker.only_part(c: Checker, from: u32, to: u32) -> u32 {
 /// Says what is wrong with a pair, after what is wrong inside it.
 priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, given_to: u32, code: u32) {
     let to = c.only_part(from, given_to)
-    let told = if c.has_name(a, given_to) { given_to } else { to }
+    let told = if c.t.is_called(given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
     if c.why_never(a, to) is .Some(why) {
         c.add_line(a, mut say, why.0, why.1.clone())
@@ -142,7 +142,17 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, giv
         return c.add_line(a, mut say, 2559, "Type '$given' has no properties in common with type '$wanted'.")
     }
     say.depth += 1
-    if say.depth < 12 { c.tell_inside(a, mut say, from, to) }
+    if say.depth < 12 {
+        // A literal says something that no member of the union takes.
+        if !part && c.is_fresh(from) && c.excess_in(a, .Assign, from, to) is .Some((p, .Some(wanted))) {
+            c.tell(a, mut say, c.read_type(p), wanted, 2322)
+            say.step(.Field(c.t.prop_name(p)))
+            // The pair has its own message all the same.
+            say.hide -= 1
+        } else {
+            c.tell_inside(a, mut say, from, to)
+        }
+    }
     say.depth -= 1
     let quiet = say.hide > 0
     if quiet { say.hide -= 1 }
@@ -445,7 +455,9 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
 
 priv fn Checker.param_name(c: Checker, sig: u32, i: u64) -> str {
     let n = c.t.sigs[sig].params.len()
-    if i < n { c.t.sigs[sig].params[i].name.clone() } else { c.t.sigs[sig].params[n - 1].name.clone() }
+    let at = std.num.min(i, n - 1)
+    let name = c.t.sigs[sig].params[at].name
+    if name.starts_with("{") || name.starts_with("[") { "__$at" } else { name.clone() }
 }
 
 priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) {

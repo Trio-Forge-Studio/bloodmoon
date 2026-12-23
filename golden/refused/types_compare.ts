@@ -68,7 +68,7 @@ export {};
 { const f = undefined! as () => LuaTuple<[number | undefined, undefined]>; print(f as IterableFunction<LuaTuple<[number, number?]>>); }
 { const v = undefined! as [number | string]; print(v as [number | boolean, string?]); }
 { const v = undefined! as [number, string?]; print(v as [number, string | boolean]); }
-{ const v = undefined! as [number, string?]; print(v as [boolean, string]); } // wording: how optional elements show
+{ const v = undefined! as [number, string?]; print(v as [boolean, string]); } // wording: the lines under the message
 { const v = undefined! as [number, ...string[]]; print(v as [1 | "x", ...(string | boolean)[]]); }
 { const v = undefined! as [number, ...string[]]; print(v as [number, ...boolean[]]); } // wording: what in the types differs
 { const v = undefined! as [number | string, boolean]; print(v as Array<number | boolean>); }
