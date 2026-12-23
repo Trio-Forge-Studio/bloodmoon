@@ -64,3 +64,27 @@ export {};
 { print({ x: 1 } as { x: string | number; y: number }); }
 { print({ x: 1, y: 2 } as { x: "a" | 1 }); }
 { print({ x: "b" } as { x: "a" | 1 }); } // wording: what in the types differs
+{ print([true] as LuaTuple<[value: boolean]>, tuple as LuaTuple<[a: 1, b: string | boolean]>); }
+{ const f = undefined! as () => LuaTuple<[number | undefined, undefined]>; print(f as IterableFunction<LuaTuple<[number, number?]>>); }
+{ const v = undefined! as [number | string]; print(v as [number | boolean, string?]); }
+{ const v = undefined! as [number, string?]; print(v as [number, string | boolean]); }
+{ const v = undefined! as [number, string?]; print(v as [boolean, string]); } // wording: how optional elements show
+{ const v = undefined! as [number, ...string[]]; print(v as [1 | "x", ...(string | boolean)[]]); }
+{ const v = undefined! as [number, ...string[]]; print(v as [number, ...boolean[]]); } // wording: what in the types differs
+{ const v = undefined! as [number | string, boolean]; print(v as Array<number | boolean>); }
+{ const v = undefined! as Array<number | string>; print(v as [number | boolean, string]); }
+{ const v = undefined! as { o: [number, string?]; p: 1 }; print(v as { o: [number, string] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, string?]; p: 1 }; print(v as { o: [number, string | undefined] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, string]; p: 1 }; print(v as { o: [number, string?] }); }
+{ const v = undefined! as { o: [number, string]; p: 1 }; print(v as { o: [number] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, string]; p: 1 }; print(v as { o: [number, string, number?] }); }
+{ const v = undefined! as { o?: number; p: 1 }; print(v as { o: number }); }
+{ const v = undefined! as { (): 1; p: 1 }; print(v as IterableFunction<number>); } // wording: what in the types differs
+{ const v = undefined! as { (): LuaTuple<[number | undefined, undefined]> }; print(v as IterableFunction<LuaTuple<[number, number?]>>); }
+{ const v = undefined! as { (): LuaTuple<[number | undefined, undefined]> }; print(v as IterableFunction<LuaTuple<[number, number | undefined]>>); }
+{ const v = undefined! as { o: LuaTuple<[number, string?]>; p: 1 }; print(v as { o: LuaTuple<[number, string]> }); }
+{ const v = undefined! as { o: Array<number | string>; p: 1 }; print(v as { o: [number | boolean, string] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, string?]; p: 1 }; print(v as { o: [number, ...string[]] }); }
+{ const v = undefined! as { o: [number, ...string[]]; p: 1 }; print(v as { o: [number, string] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, ...string[]]; p: 1 }; print(v as { o: [number, string?] }); } // wording: what in the types differs
+{ const v = undefined! as { o: [number, ...string[]]; p: 1 }; print(v as { o: [number, string, ...string[]] }); } // wording: what in the types differs
