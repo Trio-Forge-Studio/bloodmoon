@@ -1,51 +1,93 @@
 namespace lower
 
-
-/// The value of the call `id`, in a table when it gives several values. Whoever can use them
-/// without the table finds the call in it with `tuple_call`.
+/// The value of the call `id`: `{ f() }` when it gives several. Whoever can use them as they
+/// are takes the call out again.
 pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
-    // Not the type of `id`, which a cast or a chain that may stop has changed.
-    if l.c.is_lua_tuple(l.bound(l.given_by(a, id))) { .Array([move value]) } else { value }
+    if value is .None { return value }
+    let given = l.bound(l.given_by(a, id))
+    if l.c.is_lua_tuple(given) {
+        if !value.is_call() { l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT) }
+        return .Array([move value])
+    }
+    if l.c.has_lua_tuple(given) { l.refuse(id, rbxts.NO_MIXED_LUA_TUPLE_RETURN) }
+    value
 }
 
 /// `gathered` for the value of a macro. One that may be missing is held in a table already.
 pub fn Lower.gathered_macro(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
-    let ty = l.bound(l.given_by(a, id))
-    if l.c.is_lua_tuple(ty) { return .Array([move value]) }
-    for part in l.c.t.parts(ty) {
-        if value.is_call() && !is_statement(a, id) && l.c.is_lua_tuple(l.bound(part)) { return luau.paren(move value) }
+    // `identity` and `assert` give back the one value they take.
+    let one_value = a.nodes[id].data is .Call { callee: named, .. } && a.nodes[a.skip_down(named)].data is .Ident(name) && (name == "identity" || name == "assert") && l.is_global(a, a.skip_down(named))
+    if value is .None || one_value { return value }
+    let given = l.bound(l.given_by(a, id))
+    if l.c.is_lua_tuple(given) {
+        if !value.is_call() { l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT) }
+        return .Array([move value])
     }
-    value
+    // What `table.remove` leaves out must still be one `nil`.
+    if l.c.has_lua_tuple(given) && value.is_call() && !is_statement(a, id) { luau.paren(move value) } else { value }
 }
 
 /// The type the function that `id` calls gives.
 priv fn Lower.given_by(mut l: Lower, a: syntax.Ast, id: u32) -> u32 {
-    if l.c.node_sig.lookup(id) is .Some(sig) { return l.c.t.sigs[sig].ret }
+    if l.c.node_sig.lookup(id) is .Some(sig) { return l.c.ret_of(a, sig) }
     let ty = l.type_of(a, id)
     if is_chained(a, id) { l.c.non_null(ty) } else { ty }
 }
 
-/// `f()[n]` of a `LuaTuple`, as `(select(n + 1, f()))`.
+/// `f()[n]` of a `LuaTuple`, as `(select(n + 1, f()))`. Only a literal will do for `n`:
+/// `select` counts negative ones from the end.
 pub fn Lower.pick(l: Lower, move from: luau.Expr, move by: luau.Expr) -> luau.Expr {
-    if luau.literal_value(by) != .Some(0.0) { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
+    let n = luau.literal_value(by) ?? -1.0
+    if n < 0.0 || n >= 2147483647.0 || n.floor() != n { return luau.index(.Array([move from]), luau.offset(by, 1)) }
+    if n != 0.0 { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
     luau.paren(move from)
 }
 
-/// The values a `return` of `expr` gives. Those before it go to `out`.
+/// The values a `return` of `expr` gives. Those before it go to `out`. Whether they are one
+/// value or several is for the function to say, not for `expr`.
 pub fn Lower.returned(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, expr: u32) -> Vec<luau.Expr> {
-    if a.nodes[expr].data is .Call { callee, args, .. } && l.is_tuple_macro(a, callee) { return l.args(a, mut out, args) }
     let inner = a.skip_down(expr)
+    let several = l.answers_tuple(a, expr)
+    if a.nodes[inner].data is .Call { callee, args, .. } && l.is_tuple_macro(a, callee) {
+        let values = l.args(a, mut out, args)
+        let n = args.len()
+        // The last one must still be a `nil` when a call returned nothing.
+        if n > 0 && !(a.nodes[args[n - 1]].data is .Spread(_)) && values[n - 1].is_call() && l.maybe(l.type_of(a, args[n - 1]), .Undefined) {
+            values[n - 1] = luau.paren(luau.take(mut values[n - 1]))
+        }
+        return if several { values } else { [.Array(move values)] }
+    }
     let value = l.expr(a, mut out, inner)
-    if !l.c.is_lua_tuple(l.bound(l.type_of(a, expr))) { return [move value] }
-    if value.is_call() && l.c.is_lua_tuple(l.bound(l.c.node_ty[inner])) { return [move value] }
+    if !several { return [move value] }
     if value is .Array(items) { return items.clone() }
     [luau.call(luau.name("unpack"), [move value])]
 }
 
+/// Whether the function around `id` returns several values.
+priv fn Lower.answers_tuple(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Func { .. }) {
+        if a.nodes[at].data is .File(_) { return false }
+        at = a.parent(at)
+    }
+    let ty = l.returned_type(a, at)
+    l.c.is_lua_tuple(l.bound(ty))
+}
+
+/// What calling the function `func` gives.
+pub fn Lower.returned_type(mut l: Lower, a: syntax.Ast, func: u32) -> u32 {
+    // Asking for the signature again would type the body of an arrow without its context.
+    let sig = l.c.f.sigs.lookup(func) ?? l.c.signature(a, func)
+    l.c.ret_of(a, sig)
+}
+
 priv fn Lower.is_tuple_macro(l: Lower, a: syntax.Ast, callee: u32) -> bool {
     let at = a.skip_down(callee)
-    a.nodes[at].data is .Ident(name) && name == "$$tuple" && l.c.b.of[at] != check.NO_SYM && l.c.b.syms[l.c.b.of[at]].lib
+    a.nodes[at].data is .Ident(name) && name == "$$tuple" && l.is_global(a, at)
 }
+
+/// Whether the name `id` is one of the library's.
+priv fn Lower.is_global(l: Lower, a: syntax.Ast, id: u32) -> bool { l.c.b.of[id] != check.NO_SYM && l.c.b.syms[l.c.b.of[id]].lib }
 
 // ---- Iterable functions that give several values ----
 

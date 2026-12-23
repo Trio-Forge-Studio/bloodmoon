@@ -102,12 +102,13 @@ types and guards, recursive aliases up to TypeScript's limit (TS2589), and merge
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
-except a value of type `any` with `[...]`, on which roblox-ts crashes.
+with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
+crashes. Not yet: `...rest` over an object whose type is a type parameter.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 
 `LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
-loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, which needs
-rest elements in tuple types.
+loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, and the
+refusal of a generic call or a callback that mixes a `LuaTuple` with a single value.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
 `import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or

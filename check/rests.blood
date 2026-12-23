@@ -1,0 +1,141 @@
+namespace check
+
+// What `...rest` holds in a pattern: the end of a list, or the properties nothing else took.
+
+/// Reports a `...` that others follow, or that has a default.
+pub fn Checker.rest_stands_last(mut c: Checker, a: syntax.Ast, node: u32, last: bool, init: Option<u32>) {
+    if !last { c.report(node, 2462, "A rest element must be last in a destructuring pattern.") }
+    let .Some(e) = init else { return }
+    for d in c.diags {
+        if d.node == e && d.code == 1186 { return }
+    }
+    // TypeScript points at the `=`.
+    let text = a.files[a.file_of(e)].text
+    let at = a.nodes[e].start
+    while at > 0 && text.byte(at.to_u64()) != '=' { at -= 1 }
+    c.diags.push(Diag { node: e, code: 1186, text: "A rest element cannot have an initializer.", span: .Some((at, at + 1)) })
+}
+
+/// The type of `...rest` at the position `n` of an array pattern over a value of type `ty`.
+pub fn Checker.rest_items(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u64) -> u32 {
+    if ty == ANY || ty == NEVER { return c.array_of(ANY) }
+    let whole = if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } { c.base_bound(a, ty) ?? ty } else { ty }
+    let parts = c.t.parts(whole)
+    let slices: Vec<u32> = []
+    for part in parts {
+        let kind = c.t.kinds[part].clone()
+        let .Tuple { items, form } = kind else { break }
+        if n <= c.tuple_fixed(items, form) {
+            slices.push(c.tuple_slice(a, items, form, n, items.len()))
+        } else if c.tuple_fixed(items, form) < items.len() {
+            let past = c.tuple_past(a, part)
+            slices.push(c.array_of(past))
+        } else {
+            slices.push(c.t.tuple([]))
+        }
+    }
+    if slices.len() == parts.len() { return c.t.union(slices) }
+    let out: Vec<u32> = []
+    for part in parts {
+        if c.iterated(a, part) is .Some(item) {
+            out.push(item)
+        } else {
+            c.report(node, 2488, "Type '${c.t.show(part)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+            return ANY
+        }
+    }
+    let item = c.t.union(out)
+    c.array_of(item)
+}
+
+/// The type of the properties of `ty` that none of `keys` names. `strict` is for a declared
+/// pattern, which only takes objects apart.
+pub fn Checker.rest_props(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, keys: Vec<u32>, strict: bool) -> u32 {
+    if ty == ANY { return ANY }
+    if !c.is_spreadable(a, ty) {
+        if strict {
+            c.report(node, 2700, "Rest types may only be created from object types.")
+        } else {
+            c.report(node, 0, "Bloodmoon only takes the rest of an object")
+        }
+        return ANY
+    }
+    let types: Vec<u32> = []
+    for key in keys { types.push(c.taken_key(a, key)) }
+    let taken = c.t.union(types)
+    let out: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        if !c.is_nullish(part) { out.push(c.without(a, node, part, taken)) }
+    }
+    if out.len() == 0 { c.t.object(Shape {}) } else { c.t.union(out) }
+}
+
+/// The type of a key an object pattern names.
+priv fn Checker.taken_key(mut c: Checker, a: syntax.Ast, key: u32) -> u32 {
+    match a.nodes[key].data {
+        .Num(text) => c.t.num_lit(text, false)
+        .Computed(expr) => c.t.regular(c.node_ty[expr])
+        _ => if c.key_name(a, key) is .Some(name) { c.t.str_lit(name, false) } else { NEVER }
+    }
+}
+
+/// Whether TypeScript makes a rest out of `ty`.
+priv fn Checker.is_spreadable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.parts(ty) {
+        let kind = c.t.kinds[part].clone()
+        let fits = match kind {
+            .Any | .Never | .Undefined | .Null | .Void | .NonPrimitive | .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .ClassOf { .. } | .Space { .. } => true
+            .BoolLit { value: false, .. } | .StrLit { value: "", .. } | .NumLit { text: "0", .. } => true
+            .Param { .. } | .Access { .. } | .Cond { .. } => if c.base_bound(a, part) is .Some(b) && b != part { c.is_spreadable(a, b) } else { true }
+            .Inter(items) => {
+                for i in items {
+                    if !c.is_spreadable(a, i) { return false }
+                }
+                true
+            }
+            _ => false
+        }
+        if !fits { return false }
+    }
+    true
+}
+
+/// `ty` without the properties named by `taken`. A class keeps its methods to itself.
+priv fn Checker.without(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, taken: u32) -> u32 {
+    if c.is_generic_object(a, ty) || c.is_generic_index(a, taken) {
+        if taken == NEVER { return ty }
+        return c.omit(a, node, ty, taken)
+    }
+    let shape = Shape {}
+    for p in c.all_props(a, ty) {
+        if a.nodes[p.decl].data is .CMethod { .. } | .Accessor { .. } || !(access_of(a, p.decl) is .Public) { continue }
+        let key = c.key_type(p)
+        if taken != NEVER && c.assignable(a, key, taken) { continue }
+        let kept = p.clone()
+        kept.readonly = false
+        shape.props.push(move kept)
+    }
+    for i in c.indexes_of(a, ty) { add_index(mut shape, i) }
+    c.t.object(move shape)
+}
+
+/// `Omit<ty, taken>`.
+priv fn Checker.omit(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, taken: u32) -> u32 {
+    let sym = c.b.lib_type("Omit")
+    if sym != NO_SYM {
+        let decl = c.b.syms[sym].decls[0]
+        if a.nodes[decl].data is .Alias { ty: body, .. } {
+            let formal = c.type_param_types(a, c.params_of(a, sym))
+            let whole = c.alias_body(a, decl, sym, body)
+            return c.subst(a, whole, formal, [ty, taken])
+        }
+    }
+    c.report(node, 0, "Bloodmoon does not support `...` over a type parameter here yet")
+    ANY
+}
+
+/// How many places an array pattern has before its `...`.
+pub fn before_rest(a: syntax.Ast, items: Vec<u32>) -> u64 {
+    let n = items.len()
+    if n > 0 && a.nodes[items[n - 1]].data is .PatItem { rest: true, .. } | .Spread(_) { n - 1 } else { n }
+}

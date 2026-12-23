@@ -1,0 +1,203 @@
+namespace lower
+
+// `[a, b] = [x, y]` as a statement: `a, b = x, y` when that keeps the order, and otherwise
+// one place after the other.
+
+@derive(Copy, Eq)
+priv enum Skip { No, Omitted, Default }
+
+/// One place of the pattern, with what it needs.
+priv struct Destination {
+    /// What reaching it takes.
+    before: Vec<luau.Stmt>
+    target: luau.Expr
+    /// `target` is a temporary that `after` reads.
+    held: bool
+    after: Vec<luau.Stmt>
+    skip: Skip
+    /// What finding the place does.
+    address: Effects
+    /// The value it gets, when the pattern changes it.
+    value: Option<luau.Expr>
+}
+
+/// What to do with one value on the right.
+priv struct Given {
+    expr: luau.Expr
+    /// How many places it fills.
+    count: u64
+    discard: bool
+    effects: Effects
+    keep: bool
+    late: bool
+}
+
+priv fn Lower.place_of(mut l: Lower, a: syntax.Ast, item: u32, given: Option<luau.Expr>) -> Destination {
+    let p = Destination { before: [], target: .None, held: false, after: [], skip: if a.nodes[item].data is .Hole { .Omitted } else { .No }, address: Effects {}, value: .None }
+    let pair = check.split_default(a, item)
+    let place = pair.0
+    let first: Vec<luau.Stmt> = []
+    if pair.1 is .Some(e) {
+        place = a.skip_down(place)
+        let body: Vec<luau.Stmt> = []
+        let other = l.expr(a, mut body, a.skip_down(e))
+        let value = given.clone() ?? luau.Expr.None
+        if value.is_primitive() {
+            // A `nil` runs the default at the place, after what was written before it.
+            if value is .Nil {
+                l.write_part(a, mut p.after, place, .None, move body, other)
+                p.skip = .Default
+            }
+        } else if value.is_id() && other.is_primitive() && body.len() == 0 {
+            p.value = .Some(.If { cond: Box.new(luau.binary(value.clone(), "==", .Nil)), yes: Box.new(move other), no: Box.new(value.clone()) })
+        } else {
+            p.held = true
+            p.target = l.temp("binding")
+            body.push(set(p.target, "=", move other))
+            first.push(when(luau.binary(p.target.clone(), "==", .Nil), move body))
+        }
+    }
+    if p.skip != Skip.No {
+        p.held = true
+        p.target = l.temp("")
+    } else if p.held || is_pattern(a, place) {
+        if !p.held { p.target = l.temp("binding") }
+        p.held = true
+        l.write_target(a, mut p.after, place, move first, p.target)
+    } else {
+        p.target = l.slot(a, mut p.before, place, false)
+    }
+    p.address = l.effects_of(p.before)
+    match p.target {
+        .Prop { base, .. } => l.count(mut p.address, base.view())
+        .Index { base, index, .. } => {
+            l.count(mut p.address, base.view())
+            l.count(mut p.address, index.view())
+        }
+        _ => {}
+    }
+    p
+}
+
+/// What finding every place does, when they can be written by one assignment, which finds
+/// them all before it writes any.
+priv fn Lower.parallel_setup(l: Lower, places: Vec<Destination>) -> Option<Effects> {
+    let setup = Effects {}
+    let stores = Effects {}
+    for p in places {
+        if p.skip == Skip.Omitted { continue }
+        if p.held || !l.commute(p.address, stores) { return .None }
+        // Luau can set a variable before the `__newindex` of an earlier place sees it.
+        if stores.writes_heap && p.target.is_id() && l.is_captured(p.target) { return .None }
+        setup.add(p.address)
+        stores.add(l.write_effects(p.target))
+    }
+    .Some(setup)
+}
+
+priv fn Lower.plan_values(l: Lower, places: Vec<Destination>, values: Vec<luau.Expr>, setup: Option<Effects>) -> Vec<Given> {
+    let earlier = Effects {}
+    let after_member = false
+    let out: Vec<Given> = []
+    for i in 0..values.len() {
+        if i >= places.len() {
+            let effects = l.effects(values[i])
+            out.push(Given { expr: values[i].clone(), count: 1, discard: true, effects: move effects, keep: false, late: false })
+            continue
+        }
+        let p = places[i].clone()
+        let expr = p.value ?? values[i].clone()
+        let g = Given { expr: expr.clone(), count: 1, discard: false, effects: l.effects(expr), keep: false, late: false }
+        // A call at the end can give a value to several places.
+        if i == values.len() - 1 && expr.is_call() { g.count = places.len() - i }
+        g.discard = p.skip != Skip.No && g.count == 1
+        if setup is .Some(found) {
+            // Luau reads plain variables before a swap, but a later call can see one written early.
+            g.keep = !l.commute(g.effects, found) || (!expr.is_late_read() && !l.commute(g.effects, earlier))
+            if p.target.is_id() {
+                if l.is_captured(p.target) { earlier.add(l.write_effects(p.target)) }
+            } else {
+                // Writing a member can read a variable after the `__newindex` of an earlier one.
+                g.late = expr.is_late_read()
+                if g.late && after_member && !l.commute(g.effects, unknown()) { g.keep = true }
+                after_member = true
+            }
+        } else {
+            earlier.add(p.address)
+            g.keep = g.count > 1 || !l.commute(g.effects, earlier)
+            earlier.add(l.write_effects(p.target))
+            earlier.add(l.effects_of(p.after))
+        }
+        out.push(move g)
+    }
+    // What is kept runs ahead of every value before it, and a late read after those behind it.
+    let hoisted = Effects {}
+    let later = Effects {}
+    let i = out.len()
+    while i > 0 {
+        i -= 1
+        let effects = out[i].effects.clone()
+        let keep = if out[i].discard { !effects.can_discard() } else { out[i].keep || !l.commute(effects, if out[i].late { later } else { hoisted }) }
+        out[i].keep = keep
+        if keep { hoisted.add(effects) }
+        later.add(effects)
+    }
+    out
+}
+
+/// Assigns `values` to the places in `items`, which has no `...`.
+pub fn Lower.write_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<u32>, move values: Vec<luau.Expr>) {
+    let places: Vec<Destination> = []
+    for i in 0..items.len() {
+        let given: Option<luau.Expr> = if i < values.len() { .Some(values[i].clone()) } else { .None }
+        places.push(l.place_of(a, items[i], given))
+    }
+    let setup = l.parallel_setup(places)
+    let plan = l.plan_values(places, values, setup)
+    let right: Vec<luau.Expr> = []
+    // The value that fills several places without being kept, or none.
+    let several = plan.len()
+    for i in 0..plan.len() {
+        let g = plan[i].clone()
+        if g.count > 1 && !g.keep { several = i }
+        if g.discard {
+            if g.keep { out.append_move(l.dropped(g.expr.clone())) }
+            right.push(.Nil)
+        } else if !g.keep {
+            right.push(g.expr.clone())
+        } else {
+            let ids: Vec<luau.Expr> = [if places[n].held { places[n].target.clone() } else { l.temp("binding") } for n in i..i + g.count]
+            out.push(.Local { names: ids.clone(), values: [g.expr.clone()] })
+            right.append_move(move ids)
+        }
+    }
+    let spreads = several < plan.len()
+    if setup is .Some(_) {
+        let targets: Vec<luau.Expr> = []
+        let given: Vec<luau.Expr> = []
+        for i in 0..places.len() {
+            // Only a call that gives several values needs a name for what is left out.
+            if places[i].skip != Skip.No && (!spreads || i < several) { continue }
+            out.append_move(places[i].before.clone())
+            targets.push(places[i].target.clone())
+            if !spreads || i <= several { given.push(if i < right.len() { right[i].clone() } else { .Nil }) }
+        }
+        if targets.len() > 0 { out.push(.AssignAll { targets: move targets, values: move given }) }
+        return
+    }
+    for i in 0..places.len() {
+        let p = places[i].clone()
+        out.append_move(p.before.clone())
+        let value = if i < right.len() { right[i].clone() } else { luau.Expr.Nil }
+        if !p.held {
+            out.push(set(p.target, "=", move value))
+        } else if p.skip == Skip.No && !same_temp(p.target, value) {
+            out.push(.Local { names: [p.target.clone()], values: [move value] })
+        }
+        out.append_move(p.after.clone())
+    }
+}
+
+priv fn same_temp(x: luau.Expr, y: luau.Expr) -> bool {
+    if x is .Temp { id, .. } && y is .Temp { id: other, .. } { id == other } else { false }
+}

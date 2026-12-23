@@ -11,7 +11,7 @@ declare function use(x: unknown): void;
 { try { use(1); } catch ({}: any) {} }
 { try { use(1); } catch ({ a: { b } }: any) {} }
 { try { use(1); } catch ({ message = "a" }: any) { use(1); } }
-{ try { use(1); } catch ({ ...rest }: any) { use(1); } } // differs: the message or its place
+{ try { use(1); } catch ({ ...rest }: any) { use(1); } }
 { try { use(1); } catch (end) {} } // differs: roblox-ts crashes on it
 { try { use(1); } catch (error) {} }
 { try { use(1); } catch (TS) {} }

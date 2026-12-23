@@ -89,6 +89,6 @@ declare function id<T>(x: T): T;
 { const x = -s; }
 { const x = s >= b; }
 { const x = n >= b; }
-{ const [x, ...y] = xs; print(y); } // missed: rest elements still have to be ported
-{ const { n: q, ...rest } = o; print(rest); } // missed: rest elements still have to be ported
+{ const [x, ...y] = xs; print(y); }
+{ const { n: q, ...rest } = o; print(rest); }
 { const x = [null]; }
