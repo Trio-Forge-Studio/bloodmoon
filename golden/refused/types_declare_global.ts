@@ -7,7 +7,7 @@ declare global {
 	}
 }
 // ---
-declare global { const refusedOne: GlobalRefused; } const text: string = refusedOne.make(1).own; // differs: TypeScript points at the variable
+declare global { const refusedOne: GlobalRefused; } const text: string = refusedOne.make(1).own;
 declare global { const refusedTwo: GlobalRefused; } const missing = refusedTwo.other; // differs: TypeScript points at the property
 declare global { function refuseThree(value: number): GlobalRefused; } refuseThree("three");
 zzUnknown(1);
