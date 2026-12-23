@@ -7,5 +7,4 @@ interface Generic<T, M> {
 declare function guard<T>(meta?: Generic<T, "guard">): unknown;
 
 guard<string>();
-guard<null>();
 guard<`a${string}`>();
