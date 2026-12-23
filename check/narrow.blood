@@ -1,0 +1,654 @@
+namespace check
+
+// What a condition says of a reference: the `narrowTypeBy...` functions of TypeScript's checker.
+
+/// `ty` once `id` is known to be true, or false.
+pub fn Checker.narrow(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, id: u32, holds: bool) -> u32 {
+    let up = a.parent(id)
+    let tests_there = stops_chain(a, id) || is_left_of_nullish(a, up, id)
+    if tests_there { return c.by_presence(q, a, ty, id, holds) }
+    match a.nodes[id].data {
+        .Ident(_) => {
+            // `const ok = x !== undefined; if (ok) ...`: the test kept in a constant.
+            if c.b.of[id] != NO_SYM && c.fl.inlined < 5 && !c.matches(a, q.reference, id) {
+                let sym = c.b.of[id]
+                if c.is_const(sym) && a.nodes[c.b.syms[sym].decls[0]].data is .Decl { name, ty: .None, init: .Some(test_), .. } && a.nodes[name].data is .Ident(_) && c.is_constant_reference(a, q.reference) {
+                    c.fl.inlined += 1
+                    let out = c.narrow(q, a, ty, test_, holds)
+                    c.fl.inlined -= 1
+                    return out
+                }
+            }
+            c.by_truth(q, a, ty, id, holds)
+        }
+        .This | .Member { .. } | .Index { .. } => c.by_truth(q, a, ty, id, holds)
+        .Call { .. } => c.by_call(q, a, ty, id, holds)
+        .Paren(e) | .NonNull(e) => c.narrow(q, a, ty, e, holds)
+        .Unary { op: .Not, expr } => c.narrow(q, a, ty, expr, !holds)
+        .Assign { op, left, right } => {
+            if !(op is .Set | .And | .Or | .Nullish) { return ty }
+            let given = c.narrow(q, a, ty, right, holds)
+            c.by_truth(q, a, given, left, holds)
+        }
+        .Binary { op, left, right } => c.by_binary(q, a, ty, op, left, right, holds)
+        _ => ty
+    }
+}
+
+priv fn is_left_of_nullish(a: syntax.Ast, up: u32, id: u32) -> bool {
+    match a.nodes[up].data {
+        .Binary { op: .Nullish, left, .. } => left == id
+        .Assign { op: .Nullish, left, .. } => left == id
+        _ => false
+    }
+}
+
+priv fn Checker.by_binary(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, op: syntax.Op, left: u32, right: u32, holds: bool) -> u32 {
+    match op {
+        .Comma => c.narrow(q, a, ty, right, holds)
+        .And | .Or => {
+            if (op == syntax.Op.And) == holds {
+                let first = c.narrow(q, a, ty, left, holds)
+                return c.narrow(q, a, first, right, holds)
+            }
+            let first = c.narrow(q, a, ty, left, holds)
+            let second = c.narrow(q, a, ty, right, holds)
+            c.t.union([first, second])
+        }
+        .Eq | .Ne | .LooseEq | .LooseNe => c.by_comparison(q, a, ty, op, left, right, holds)
+        .In => {
+            let target = candidate(a, right)
+            if !c.matches(a, q.reference, target) { return ty }
+            let name = c.value_type(a, left, .None)
+            c.by_key(a, ty, name, holds)
+        }
+        .InstanceOf => {
+            let tested = candidate(a, left)
+            if c.matches(a, q.reference, tested) {
+                let maker = c.value_type(a, right, .None)
+                let .Some(made) = c.made_by(a, maker) else { return ty }
+                return c.narrowed(a, ty, made, holds, true)
+            }
+            if holds && c.chain_holds(a, tested, q.reference) { return c.narrowed_to(a, ty, NOT_NULLISH) }
+            ty
+        }
+        _ => ty
+    }
+}
+
+/// The type of what `new` makes of a value of type `maker`, when it is a class.
+priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32> {
+    if maker == ANY || c.is_never(maker) { return .None }
+    let out: Vec<u32> = []
+    for part in c.t.parts(maker) {
+        let kind = c.t.kinds[part].clone()
+        if kind is .Param { bound: .Some(bound), .. } {
+            let .Some(made) = c.made_by(a, bound) else { return .None }
+            out.push(made)
+            continue
+        }
+        if kind is .ClassOf { sym, name, .. } {
+            // What its type arguments were cannot be told.
+            let any: Vec<u32> = [ANY for _ in c.formal(a, sym)]
+            out.push(c.t.reference(sym, name, any))
+            continue
+        }
+        if c.prop(a, part, "prototype") is .Some(p) && p.ty != ANY {
+            out.push(p.ty)
+            continue
+        }
+        let sigs = c.news_of(a, part)
+        if sigs.len() == 0 { return .None }
+        for s in sigs {
+            let formal = c.t.sigs[s].type_params.clone()
+            let any: Vec<u32> = [ANY for _ in formal]
+            out.push(c.subst(a, c.ret_of(a, s), formal, any))
+        }
+    }
+    .Some(c.t.union(out))
+}
+
+priv fn string_of(a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Str(raw) | .TplText(raw) => .Some(raw.clone())
+        _ => .None
+    }
+}
+
+priv fn is_access(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Member { .. } | .Index { .. } }
+
+priv fn Checker.by_comparison(mut c: Checker, q: Query, a: syntax.Ast, start: u32, op: syntax.Op, x: u32, y: u32, holds: bool) -> u32 {
+    let ty = start
+    let left = candidate(a, x)
+    let right = candidate(a, y)
+    let loose = op is .LooseEq | .LooseNe
+    let equal = (op is .Eq | .LooseEq) == holds
+    if a.nodes[left].data is .Unary { op: .Typeof, expr } && string_of(a, right) is .Some(name) { return c.by_typeof(q, a, ty, expr, name, equal) }
+    if a.nodes[right].data is .Unary { op: .Typeof, expr } && string_of(a, left) is .Some(name) { return c.by_typeof(q, a, ty, expr, name, equal) }
+    if c.matches(a, q.reference, left) { return c.by_equality(a, ty, c.value_type(a, right, .None), equal, loose) }
+    if c.matches(a, q.reference, right) { return c.by_equality(a, ty, c.value_type(a, left, .None), equal, loose) }
+    if c.chain_holds(a, left, q.reference) {
+        ty = c.by_chain_comparison(a, ty, right, equal, loose)
+    } else if c.chain_holds(a, right, q.reference) {
+        ty = c.by_chain_comparison(a, ty, left, equal, loose)
+    }
+    for pair in [(left, right), (right, left)] {
+        if c.discriminant(q, a, pair.0, ty) is .Some(access) {
+            let value = c.value_type(a, pair.1, .None)
+            let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
+            let kept = c.by_equality(a, held, value, equal, loose)
+            return c.keep_holding(a, ty, access, kept)
+        }
+    }
+    // `f(x) === true`: the test itself, or its opposite.
+    if a.nodes[right].data is .True | .False && !is_access(a, left) { return c.narrow(q, a, ty, left, equal == (a.nodes[right].data is .True)) }
+    if a.nodes[left].data is .True | .False && !is_access(a, right) { return c.narrow(q, a, ty, right, equal == (a.nodes[left].data is .True)) }
+    ty
+}
+
+/// `x?.a === v` says that `x` is there, when `v` is not undefined.
+priv fn Checker.by_chain_comparison(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, equal: bool, loose: bool) -> u32 {
+    let given = c.value_type(a, value, .None)
+    let all_gone = true
+    let none_gone = true
+    for p in c.t.parts(given) {
+        let gone = p == UNDEFINED || (loose && p == NULL)
+        all_gone = all_gone && gone
+        none_gone = none_gone && !gone && p != ANY && p != UNKNOWN
+    }
+    if (!equal && all_gone) || (equal && none_gone) { c.narrowed_to(a, ty, NOT_NULLISH) } else { ty }
+}
+
+/// `ty` when it equals something of type `value`, or does not.
+priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, equal: bool, loose: bool) -> u32 {
+    if ty == ANY { return ty }
+    if value == UNDEFINED || value == NULL {
+        let fact = if loose {
+            if equal { IS_NULLISH } else { NOT_NULLISH }
+        } else if value == NULL {
+            if equal { IS_NULL } else { NOT_NULL }
+        } else {
+            if equal { IS_UNDEFINED } else { NOT_UNDEFINED }
+        }
+        return c.narrowed_to(a, ty, fact)
+    }
+    let kept: Vec<u32> = []
+    if equal {
+        if !loose && (ty == UNKNOWN || c.t.parts(ty).contains(DEFINED)) {
+            if value == DEFINED || c.is_all_plain(a, value) { return value }
+            if c.t.kinds[value] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } { return NON_PRIMITIVE }
+        }
+        for p in c.t.parts(ty) {
+            if c.overlaps(a, p, value) { kept.push(p) }
+        }
+        return c.with_literals_of(c.t.union(kept), value)
+    }
+    if !c.t.is_unit(value) { return ty }
+    for p in c.t.parts(ty) {
+        if !(c.is_unit_like(a, p) && c.overlaps(a, p, value)) { kept.push(p) }
+    }
+    c.t.union(kept)
+}
+
+/// Whether `ty` is only primitives and `object`.
+priv fn Checker.is_all_plain(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if c.is_open(ty) { return false }
+    for p in c.t.parts(ty) {
+        if !(p == NON_PRIMITIVE || (c.is_basic(a, p) && !c.is_open(p))) { return false }
+    }
+    !c.is_never(ty) && (!c.t.is_union(ty) || ty == BOOL)
+}
+
+/// Whether `ty` is one value, or a parameter or intersection that is.
+priv fn Checker.is_unit_like(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let at = c.constraint(a, ty)
+    if c.t.kinds[at] is .Inter(items) {
+        for i in items {
+            if c.t.is_unit(i) { return true }
+        }
+        return false
+    }
+    c.is_all_units(at) && !c.t.is_union(at)
+}
+
+/// Puts the literals of `value` in place of the `string` and `number` of `ty`.
+priv fn Checker.with_literals_of(mut c: Checker, ty: u32, value: u32) -> u32 {
+    let out: Vec<u32> = []
+    let changed = false
+    let given = c.t.parts(value)
+    for p in c.t.parts(ty) {
+        let found = false
+        let has_literal = false
+        for g in given {
+            if c.t.plain(g) is .StrLit { .. } | .NumLit { .. } { has_literal = true }
+        }
+        if has_literal && (p == STR || p == NUM) {
+            for g in given {
+                if (p == STR && c.t.is_stringy(g)) || (p == NUM && c.t.is_numeric(g)) { out.push(g) }
+            }
+            found = true
+            changed = true
+        }
+        if !found { out.push(p) }
+    }
+    if changed { c.t.union(out) } else { ty }
+}
+
+priv fn Checker.by_truth(mut c: Checker, q: Query, a: syntax.Ast, start: u32, id: u32, holds: bool) -> u32 {
+    let fact = if holds { TRUTHY } else { FALSY }
+    if c.matches(a, q.reference, id) { return c.narrowed_to(a, start, fact) }
+    let ty = if holds && c.chain_holds(a, id, q.reference) { c.narrowed_to(a, start, NOT_NULLISH) } else { start }
+    if c.discriminant(q, a, id, ty) is .Some(access) { return c.by_held_fact(a, ty, access, fact) }
+    ty
+}
+
+/// What `?.` and `??` test: whether `id` is there.
+priv fn Checker.by_presence(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, id: u32, holds: bool) -> u32 {
+    let fact = if holds { NOT_NULLISH } else { IS_NULLISH }
+    if c.matches(a, q.reference, id) { return c.narrowed_to(a, ty, fact) }
+    if c.discriminant(q, a, id, ty) is .Some(access) { return c.by_held_fact(a, ty, access, fact) }
+    ty
+}
+
+priv fn Checker.by_held_fact(mut c: Checker, a: syntax.Ast, ty: u32, access: u32, fact: u32) -> u32 {
+    let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
+    let kept = c.with_fact(a, held, fact)
+    c.keep_holding(a, ty, access, kept)
+}
+
+// ---- `in` ----
+
+/// `ty` when it has the property `name`, or does not.
+priv fn Checker.by_key(mut c: Checker, a: syntax.Ast, ty: u32, name: u32, holds: bool) -> u32 {
+    let text = match c.t.plain(name) {
+        .StrLit { value, .. } => value.clone()
+        .NumLit { text, .. } => text.clone()
+        _ => { return ty }
+    }
+    let known = false
+    for p in c.t.parts(ty) { known = known || c.may_have(a, p, text, true) }
+    if known {
+        let kept: Vec<u32> = []
+        for p in c.t.parts(ty) {
+            if c.may_have(a, p, text, holds) { kept.push(p) }
+        }
+        return c.t.union(kept)
+    }
+    if !holds { return ty }
+    // Nothing says it has one, so now it does: `T & Record<name, unknown>`.
+    let shape = Shape { props: [Prop { name: text, ty: UNKNOWN, opt: false, decl: 0 }] }
+    let extra = c.t.object(move shape)
+    c.common(a, ty, extra)
+}
+
+priv fn Checker.may_have(mut c: Checker, a: syntax.Ast, ty: u32, name: str, holds: bool) -> bool {
+    if ty != ANY && c.prop(a, ty, name) is .Some(p) { return p.opt || holds }
+    c.string_index(a, ty) is .Some(_) || (is_numeric(name) && c.element_type(a, ty) is .Some(_)) || !holds
+}
+
+// ---- `typeof` ----
+
+priv fn Checker.by_typeof(mut c: Checker, q: Query, a: syntax.Ast, start: u32, expr: u32, name: str, equal: bool) -> u32 {
+    let ty = start
+    let target = candidate(a, expr)
+    if c.matches(a, q.reference, target) { return c.by_type_name(a, ty, name, equal) }
+    if c.chain_holds(a, target, q.reference) && equal == (name != "undefined") { ty = c.narrowed_to(a, ty, NOT_NULLISH) }
+    if c.discriminant(q, a, target, ty) is .Some(access) {
+        let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
+        let kept = c.by_type_name(a, held, name, equal)
+        return c.keep_holding(a, ty, access, kept)
+    }
+    ty
+}
+
+priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, equal: bool) -> u32 {
+    if !equal { return c.narrowed_to(a, ty, typeof_other_fact(name)) }
+    match name {
+        "string" => c.by_implied(a, ty, STR, TYPEOF_STRING)
+        "number" => c.by_implied(a, ty, NUM, TYPEOF_NUMBER)
+        "boolean" => c.by_implied(a, ty, BOOL, TYPEOF_BOOLEAN)
+        "undefined" => c.by_implied(a, ty, UNDEFINED, IS_UNDEFINED)
+        "object" => {
+            if ty == ANY { return ty }
+            let objects = c.by_implied(a, ty, NON_PRIMITIVE, TYPEOF_OBJECT)
+            let nulls = c.by_implied(a, ty, NULL, IS_NULL)
+            c.t.union([objects, nulls])
+        }
+        "function" => {
+            if ty == ANY { return ty }
+            c.with_fact(a, ty, TYPEOF_FUNCTION)
+        }
+        _ => c.with_fact(a, ty, typeof_fact(name))
+    }
+}
+
+priv fn Checker.by_implied(mut c: Checker, a: syntax.Ast, ty: u32, implied: u32, fact: u32) -> u32 {
+    if ty == ANY || ty == UNKNOWN { return implied }
+    let out: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        if c.related(a, .StrictSub, p, implied) {
+            if c.has_fact(a, p, fact) { out.push(p) }
+        } else if c.related(a, .Sub, implied, p) {
+            out.push(implied)
+        } else if c.has_fact(a, p, fact) {
+            out.push(c.common(a, p, implied))
+        }
+    }
+    c.t.union(out)
+}
+
+// ---- Discriminants ----
+
+/// Whether `id` reads a property that tells the members of the reference's union apart.
+priv fn Checker.discriminant(mut c: Checker, q: Query, a: syntax.Ast, id: u32, ty: u32) -> Option<u32> {
+    if !c.t.is_union(q.declared) && !c.t.is_union(ty) { return .None }
+    let .Some(access) = c.discriminant_access(q, a, id) else { return .None }
+    let .Some(name) = c.accessed_name(a, access) else { return .None }
+    let whole = if c.t.is_union(q.declared) && c.is_subset(ty, q.declared) { q.declared } else { ty }
+    if c.tells_apart(a, whole, name) { .Some(access) } else { .None }
+}
+
+priv fn Checker.discriminant_access(mut c: Checker, q: Query, a: syntax.Ast, id: u32) -> Option<u32> {
+    if a.nodes[q.reference].data is .ObjPat(_) | .ArrPat(_) {
+        // `const { kind, value } = x`: testing `kind` narrows what `value` was taken from.
+        if !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == NO_SYM { return .None }
+        let decl = c.b.syms[c.b.of[id]].decls[0]
+        if a.nodes[decl].data is .PatItem { init: .None, rest: false, .. } && a.parent(decl) == q.reference { return .Some(decl) }
+        return .None
+    }
+    if is_access(a, id) { return if c.matches(a, q.reference, chain_object(a, id)) { .Some(id) } else { .None } }
+    if !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == NO_SYM || !c.is_const(c.b.of[id]) { return .None }
+    let decl = c.b.syms[c.b.of[id]].decls[0]
+    match a.nodes[decl].data {
+        // `const kind = x.kind`.
+        .Decl { ty: .None, init: .Some(e), .. } => if is_access(a, e) && c.matches(a, q.reference, chain_object(a, e)) { .Some(e) } else { .None }
+        // `const { kind } = x`.
+        .PatItem { init: .None, .. } => {
+            let holder = a.parent(a.parent(decl))
+            let .Decl { ty: .None, init: .Some(e), .. } = a.nodes[holder].data else { return .None }
+            if (a.nodes[e].data is .Ident(_) || is_access(a, e)) && c.matches(a, q.reference, e) { .Some(decl) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Whether the property `name` has different types among the members of `ty`, some of them literal.
+priv fn Checker.tells_apart(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    if !c.t.is_union(ty) { return false }
+    let first: Option<u32> = .None
+    let differs = false
+    let literal = false
+    for p in c.t.parts(ty) {
+        if p == UNDEFINED || p == NULL { continue }
+        let .Some(one) = c.holds(a, p, name) else { continue }
+        if c.is_open(one) { return false }
+        if first is .Some(other) { differs = differs || other != one } else { first = .Some(one) }
+        literal = literal || c.is_all_units(one)
+    }
+    differs && literal
+}
+
+/// The type of the property `access` reads from any member of `ty`.
+priv fn Checker.discriminant_type(mut c: Checker, a: syntax.Ast, ty: u32, access: u32) -> Option<u32> {
+    let .Some(name) = c.accessed_name(a, access) else { return .None }
+    let chained = is_chain(a, access)
+    let there = is_access(a, access) && a.nodes[chain_object(a, access)].data is .NonNull(_)
+    let nullish = c.t.parts(ty).contains(UNDEFINED) || c.t.parts(ty).contains(NULL)
+    let whole = if (chained || there) && nullish { c.with_fact(a, ty, NOT_NULLISH) } else { ty }
+    let .Some(held) = c.holds(a, whole, name) else { return .None }
+    .Some(if chained && nullish { c.t.union([held, UNDEFINED]) } else { held })
+}
+
+/// The members of `ty` whose property may be of type `held`.
+priv fn Checker.keep_holding(mut c: Checker, a: syntax.Ast, ty: u32, access: u32, held: u32) -> u32 {
+    let .Some(name) = c.accessed_name(a, access) else { return ty }
+    if c.is_never(held) { return NEVER }
+    let kept: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let mine: u32 = UNKNOWN
+        if p != ANY && c.holds(a, p, name) is .Some(found) {
+            mine = found
+        } else if c.string_index(a, p) is .Some(found) {
+            mine = c.t.union([found, UNDEFINED])
+        }
+        if !c.is_never(mine) && (mine == UNKNOWN || c.overlaps(a, held, mine)) { kept.push(p) }
+    }
+    c.t.union(kept)
+}
+
+// ---- Type guards ----
+
+/// What a call of a function returning `x is T` or `asserts x` says.
+@derive(Copy)
+pub struct Predicate {
+    pub param: u64
+    pub ty: Option<u32>
+    pub asserts: bool
+}
+
+priv fn Checker.by_call(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, id: u32, holds: bool) -> u32 {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return ty }
+    let concerned = false
+    for x in args { concerned = concerned || c.touches(a, q.reference, x) || c.chain_holds(a, x, q.reference) }
+    match a.nodes[callee].data {
+        .Member { object, .. } | .Index { object, .. } => { concerned = concerned || c.touches(a, q.reference, object) }
+        _ => {}
+    }
+    if !concerned || (!holds && is_chain(a, id)) { return ty }
+    let .Some(sig) = c.effect_of(a, id) else { return ty }
+    let .Some(p) = c.predicate_of(a, sig) else { return ty }
+    if p.asserts { ty } else { c.by_predicate(q, a, ty, p, id, holds) }
+}
+
+priv fn Checker.touches(mut c: Checker, a: syntax.Ast, reference: u32, id: u32) -> bool { c.matches(a, reference, id) || c.is_under(a, reference, id) }
+
+pub fn Checker.by_predicate(mut c: Checker, q: Query, a: syntax.Ast, start: u32, p: Predicate, id: u32, holds: bool) -> u32 {
+    let ty = start
+    let .Some(to) = p.ty else { return ty }
+    let .Call { args, .. } = a.nodes[id].data else { return ty }
+    let .Some(given) = guard_target(a, id, args, Guard { param: p.param, ty: to }) else { return ty }
+    if c.matches(a, q.reference, given) { return c.narrowed(a, ty, to, holds, false) }
+    if c.chain_holds(a, given, q.reference) {
+        let only_nullish = true
+        for part in c.t.parts(to) { only_nullish = only_nullish && (part == UNDEFINED || part == NULL) }
+        if (holds && !c.has_fact(a, to, IS_UNDEFINED)) || (!holds && only_nullish) { ty = c.narrowed_to(a, ty, NOT_NULLISH) }
+    }
+    if c.discriminant(q, a, given, ty) is .Some(access) {
+        let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
+        let kept = c.narrowed(a, held, to, holds, false)
+        return c.keep_holding(a, ty, access, kept)
+    }
+    ty
+}
+
+/// `ty` when it is a `to`, or is not. `derived` asks for classes that extend `to` by name.
+pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: bool, derived: bool) -> u32 {
+    let out: Vec<u32> = []
+    if !holds {
+        if ty == to { return NEVER }
+        if derived {
+            for p in c.t.parts(ty) {
+                if !c.extends_type(a, p, to) { out.push(p) }
+            }
+            return c.t.union(out)
+        }
+        let matched = c.narrowed(a, ty, to, true, false)
+        for p in c.t.parts(ty) {
+            if !c.is_subset(p, matched) { out.push(p) }
+        }
+        return c.t.union(out)
+    }
+    if ty == ANY || ty == UNKNOWN || ty == to { return to }
+    for want in c.t.parts(to) {
+        let direct: Vec<u32> = []
+        for p in c.t.parts(ty) {
+            if derived {
+                if c.extends_type(a, p, want) { direct.push(p) } else if c.extends_type(a, want, p) { direct.push(want) }
+            } else if c.related(a, .StrictSub, p, want) {
+                direct.push(p)
+            } else if c.related(a, .StrictSub, want, p) {
+                direct.push(want)
+            } else if c.related(a, .Sub, p, want) {
+                direct.push(p)
+            } else if c.related(a, .Sub, want, p) {
+                direct.push(want)
+            }
+        }
+        if direct.len() == 0 {
+            for p in c.t.parts(ty) {
+                if !c.is_open(p) { continue }
+                let limit = c.constraint(a, p)
+                if if derived { c.extends_type(a, want, limit) } else { c.related(a, .Sub, want, limit) } { direct.push(c.common(a, p, want)) }
+            }
+        }
+        out.append_copy(direct)
+    }
+    let found = c.t.union(out)
+    if !c.is_never(found) { return found }
+    if c.related(a, .Sub, to, ty) { return to }
+    if c.assignable(a, ty, to) { return ty }
+    if c.assignable(a, to, ty) { return to }
+    c.common(a, ty, to)
+}
+
+// ---- `switch` ----
+
+/// The types of a switch's clauses, `NEVER` for `default`.
+pub fn Checker.clause_types(mut c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
+    if c.fl.clause_types.lookup(id) is .Some(known) { return known }
+    let .Switch { cases, .. } = a.nodes[id].data else { return [] }
+    let out: Vec<u32> = []
+    for one in cases {
+        if a.nodes[one].data is .Case { cond: .Some(e), .. } {
+            let ty = c.value_type(a, e, .None)
+            out.push(c.t.regular(ty))
+        } else {
+            out.push(NEVER)
+        }
+    }
+    if !c.unsure() { c.fl.clause_types.insert(id, out.clone()) }
+    out
+}
+
+pub fn Checker.by_clause(mut c: Checker, q: Query, a: syntax.Ast, start: u32, id: u32, from: u64, to: u64) -> u32 {
+    let ty = start
+    let .Switch { expr: subject, .. } = a.nodes[id].data else { return ty }
+    let expr = skip_parens(a, subject)
+    if c.matches(a, q.reference, expr) { return c.by_clause_value(a, ty, id, from, to) }
+    if a.nodes[expr].data is .True { return c.by_clause_test(q, a, ty, id, from, to) }
+    if a.nodes[expr].data is .Unary { op: .Typeof, expr: tested } {
+        if c.matches(a, q.reference, tested) { return c.by_clause_typeof(a, ty, id, from, to) }
+    } else if c.chain_holds(a, expr, q.reference) && from != to {
+        let types = c.clause_types(a, id)
+        let there = true
+        for i in from..to { there = there && !c.is_never(types[i]) && types[i] != UNDEFINED }
+        if there { ty = c.with_fact(a, ty, NOT_NULLISH) }
+    }
+    if c.discriminant(q, a, expr, ty) is .Some(access) {
+        let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
+        let kept = c.by_clause_value(a, held, id, from, to)
+        return c.keep_holding(a, ty, access, kept)
+    }
+    ty
+}
+
+/// `ty` when one of the clauses `from..to` is entered because it is equal to it.
+priv fn Checker.by_clause_value(mut c: Checker, a: syntax.Ast, ty: u32, id: u32, from: u64, to: u64) -> u32 {
+    let types = c.clause_types(a, id)
+    if types.len() == 0 { return ty }
+    let mine = [types[i] for i in from..to]
+    let otherwise = from == to || mine.contains(NEVER)
+    if ty == UNKNOWN && !otherwise {
+        let ground: Vec<u32> = []
+        for t in mine {
+            if t == NON_PRIMITIVE || c.is_basic(a, t) || t == BOOL {
+                ground.push(t)
+            } else if c.t.kinds[t] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } {
+                ground.push(NON_PRIMITIVE)
+            } else {
+                return ty
+            }
+        }
+        return c.t.union(ground)
+    }
+    let wanted = c.t.union(mine)
+    let entered: u32 = NEVER
+    if !c.is_never(wanted) {
+        let kept: Vec<u32> = []
+        for p in c.t.parts(ty) {
+            if c.overlaps(a, wanted, p) { kept.push(p) }
+        }
+        entered = c.with_literals_of(c.t.union(kept), wanted)
+    }
+    if !otherwise { return entered }
+    let left: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let one = c.t.regular(p)
+        if !(c.is_unit_like(a, p) && types.contains(one)) { left.push(p) }
+    }
+    if c.is_never(entered) { return c.t.union(left) }
+    left.push(entered)
+    c.t.union(left)
+}
+
+/// `switch (true)`: the clauses before were false, and one of these is true.
+priv fn Checker.by_clause_test(mut c: Checker, q: Query, a: syntax.Ast, start: u32, id: u32, from: u64, to: u64) -> u32 {
+    let ty = start
+    let .Switch { cases, .. } = a.nodes[id].data else { return ty }
+    let otherwise = from == to
+    for i in from..to { otherwise = otherwise || a.nodes[cases[i]].data is .Case { cond: .None, .. } }
+    for i in 0..cases.len() {
+        if i >= from && !(otherwise && i >= to) { continue }
+        if a.nodes[cases[i]].data is .Case { cond: .Some(e), .. } { ty = c.narrow(q, a, ty, e, false) }
+    }
+    if otherwise { return ty }
+    let out: Vec<u32> = []
+    for i in from..to {
+        if a.nodes[cases[i]].data is .Case { cond: .Some(e), .. } { out.push(c.narrow(q, a, ty, e, true)) }
+    }
+    c.t.union(out)
+}
+
+/// The names `switch (typeof x)` tests for, or nothing when a clause is not a string.
+pub fn clause_names(a: syntax.Ast, id: u32) -> Option<Vec<str>> {
+    let .Switch { cases, .. } = a.nodes[id].data else { return .None }
+    let out: Vec<str> = []
+    for one in cases {
+        let .Case { cond, .. } = a.nodes[one].data else { continue }
+        let .Some(e) = cond else {
+            out.push("")
+            continue
+        }
+        let .Some(name) = string_of(a, e) else { return .None }
+        out.push(if out.contains(name) { "" } else { name })
+    }
+    .Some(out)
+}
+
+/// The facts that hold when no clause outside `from..to` matches.
+pub fn other_facts(names: Vec<str>, from: u64, to: u64) -> u32 {
+    let out: u32 = 0
+    for i in 0..names.len() {
+        if (i < from || i >= to) && names[i] != "" { out = out | typeof_other_fact(names[i]) }
+    }
+    out
+}
+
+priv fn Checker.by_clause_typeof(mut c: Checker, a: syntax.Ast, ty: u32, id: u32, from: u64, to: u64) -> u32 {
+    let .Some(names) = clause_names(a, id) else { return ty }
+    let .Switch { cases, .. } = a.nodes[id].data else { return ty }
+    let otherwise = from == to
+    for i in from..to { otherwise = otherwise || a.nodes[cases[i]].data is .Case { cond: .None, .. } }
+    let out: Vec<u32> = []
+    if otherwise {
+        let facts = other_facts(names, from, to)
+        for p in c.t.parts(ty) {
+            if c.facts(a, p) & facts == facts { out.push(p) }
+        }
+        return c.t.union(out)
+    }
+    for i in from..to {
+        if names[i] != "" { out.push(c.by_type_name(a, ty, names[i], true)) }
+    }
+    c.t.union(out)
+}

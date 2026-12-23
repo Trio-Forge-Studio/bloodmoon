@@ -1,0 +1,373 @@
+namespace check
+
+// Which points of the program can be reached, and what the calls on the way say about it.
+
+/// Whether anything can reach `at`.
+pub fn Checker.reaches(mut c: Checker, a: syntax.Ast, start: u32) -> bool {
+    let at = start
+    let checked = false
+    loop {
+        if c.fl.g.nodes[at].shared && !checked {
+            if c.fl.reached.lookup(at) is .Some(known) { return known }
+            let found = c.reaches_past(a, at)
+            c.fl.reached.insert(at, found)
+            return found
+        }
+        checked = false
+        let next = c.step_back(a, at)
+        if next is .Ok(found) { return found }
+        let .Err(prev) = next else { return true }
+        at = prev
+    }
+}
+
+/// Asks whether a statement runs before it is checked, as TypeScript does to mark unreachable
+/// code. Nothing is reported; what it finds is kept, and `step_back` tells where that shows.
+pub fn Checker.visit_point(mut c: Checker, a: syntax.Ast, id: u32) {
+    if c.fl.aside > 0 || c.is_lib(id) || c.fl.g.at[id] == NO_FLOW { return }
+    let runs = match a.nodes[id].data {
+        .Var { .. } => !(a.nodes[a.parent(id)].data is .ForOf { .. })
+        .Eval(_) | .If { .. } | .Do { .. } | .While { .. } | .For { .. } | .ForOf { .. } | .Continue | .Break | .Return(_) | .Switch { .. } | .Throw(_) | .Try { .. } => true
+        _ => false
+    }
+    if runs { let _ = c.reaches(a, c.fl.g.at[id]) }
+}
+
+/// `reaches` for a point whose answer is about to be kept.
+priv fn Checker.reaches_past(mut c: Checker, a: syntax.Ast, at: u32) -> bool {
+    match c.step_back(a, at) {
+        .Ok(found) => found
+        .Err(prev) => c.reaches(a, prev)
+    }
+}
+
+/// The answer at one point, or the point before it that has the same.
+priv fn Checker.step_back(mut c: Checker, a: syntax.Ast, at: u32) -> Result<bool, u32> {
+    let node = c.fl.g.nodes[at].node
+    let prev = c.fl.g.nodes[at].prev
+    match c.fl.g.nodes[at].kind {
+        .Unreachable => .Ok(false)
+        .Start => .Ok(true)
+        .Assign | .Mutation | .Yes | .No => .Err(prev)
+        .Call => {
+            let .Some(sig) = c.effect_of(a, node) else { return .Err(prev) }
+            if c.predicate_of(a, sig) is .Some(p) && p.asserts && p.ty is .None {
+                let .Call { args, .. } = a.nodes[node].data else { return .Err(prev) }
+                if p.param < args.len() && is_false(a, args[p.param]) { return .Ok(false) }
+            }
+            if c.is_never(c.ret_of(a, sig)) { .Ok(false) } else { .Err(prev) }
+        }
+        .Branch => {
+            for from in c.fl.g.nodes[at].before.clone() {
+                if c.reaches(a, from) { return .Ok(true) }
+            }
+            .Ok(false)
+        }
+        .Loop => if c.fl.g.nodes[at].before.len() == 0 { .Ok(false) } else { .Err(c.fl.g.nodes[at].before[0]) }
+        .Switch => if c.fl.g.nodes[at].from == c.fl.g.nodes[at].to && c.is_covered(a, node) { .Ok(false) } else { .Err(prev) }
+        .Reduce => {
+            let target = c.fl.g.nodes[at].from
+            let ways = c.fl.g.nodes[at].before.clone()
+            let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
+            // What is kept may have gone through the label with all its paths. TypeScript uses it
+            // all the same: the end of a `finally` with branches in it is then reachable.
+            let found = c.reaches(a, prev)
+            c.fl.g.nodes[target].before = move old
+            .Ok(found)
+        }
+    }
+}
+
+/// Whether every way to `at` has called `super(...)`: TypeScript's `isPostSuperFlowNode`.
+pub fn Checker.is_past_super(mut c: Checker, a: syntax.Ast, start: u32) -> bool {
+    let at = start
+    let shared: u32 = NO_FLOW
+    let found = loop {
+        if c.fl.g.nodes[at].shared && shared == NO_FLOW {
+            if c.fl.past_super.lookup(at) is .Some(known) { return known }
+            shared = at
+        }
+        let node = c.fl.g.nodes[at].node
+        match c.fl.g.nodes[at].kind {
+            .Unreachable => { break true }
+            .Start => { break false }
+            .Call if a.nodes[node].data is .Call { callee, .. } && a.nodes[callee].data is .Super => { break true }
+            .Branch => {
+                let all = true
+                for from in c.fl.g.nodes[at].before.clone() { all = all && c.is_past_super(a, from) }
+                break all
+            }
+            .Loop => { at = c.fl.g.nodes[at].before[0] }
+            _ => { at = c.fl.g.nodes[at].prev }
+        }
+    }
+    if shared != NO_FLOW { c.fl.past_super.insert(shared, found) }
+    found
+}
+
+/// Whether `id` is `false`, or `&&` and `||` of it.
+priv fn is_false(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[skip_parens(a, id)].data {
+        .False => true
+        .Binary { op: .And, left, right } => is_false(a, left) || is_false(a, right)
+        .Binary { op: .Or, left, right } => is_false(a, left) && is_false(a, right)
+        _ => false
+    }
+}
+
+/// Whether the clauses of a `switch` without `default` take every value there is.
+pub fn Checker.is_covered(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    if c.fl.covered.lookup(id) is .Some(known) { return known }
+    if !c.fl.covering.insert(id) {
+        // Its own subject depends on the answer.
+        c.fl.covered.insert(id, false)
+        return false
+    }
+    let found = c.covers(a, id)
+    let _ = c.fl.covering.remove(id)
+    if c.fl.covered.lookup(id) is .Some(known) { return known }
+    if !c.unsure() { c.fl.covered.insert(id, found) }
+    found
+}
+
+priv fn Checker.covers(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Switch { expr, .. } = a.nodes[id].data else { return false }
+    if a.nodes[expr].data is .Unary { op: .Typeof, expr: tested } {
+        let .Some(names) = clause_names(a, id) else { return false }
+        let facts = other_facts(names, 0, 0)
+        let ty = c.constraint(a, c.value_type(a, tested, .None))
+        if ty == ANY || ty == UNKNOWN { return facts & 556800 == 556800 }
+        for p in c.t.parts(ty) {
+            if c.facts(a, p) & facts == facts { return false }
+        }
+        return true
+    }
+    let ty = c.value_type(a, expr, .None)
+    if !c.is_all_units(ty) { return false }
+    let types = c.clause_types(a, id)
+    if types.len() == 0 { return false }
+    for t in types {
+        if !c.t.is_unit(t) && !c.is_never(t) { return false }
+    }
+    for p in c.t.parts(ty) {
+        if !types.contains(c.t.regular(p)) { return false }
+    }
+    true
+}
+
+/// Whether the end of `func`'s body can be reached, so that it can return without a `return`.
+pub fn Checker.falls_through(mut c: Checker, a: syntax.Ast, func: u32) -> bool {
+    let .Some(end) = c.fl.g.ends.lookup(func) else { return false }
+    c.reaches(a, end)
+}
+
+/// Reports a function that can end without giving what it declares.
+pub fn Checker.lacks_return(mut c: Checker, a: syntax.Ast, func: u32, ret: u32, to: u32) {
+    if to == ANY || to == UNDEFINED || c.t.parts(to).contains(VOID) { return }
+    if c.is_never(to) {
+        c.report(ret, 2534, "A function returning 'never' cannot have a reachable end point.")
+    } else if !c.fl.g.returns.contains(func) {
+        c.report(ret, 2355, "A function whose declared type is neither 'undefined', 'void', nor 'any' must return a value.")
+    } else if !c.assignable(a, UNDEFINED, to) {
+        c.report(ret, 2366, "Function lacks ending return statement and return type does not include 'undefined'.")
+    }
+}
+
+/// Checks that a `break` or `continue` has a loop to act on.
+pub fn Checker.jump(mut c: Checker, a: syntax.Ast, id: u32) {
+    let leaves = a.nodes[id].data is .Break
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .File(_)) {
+        match a.nodes[at].data {
+            .Func { .. } => {
+                c.report(id, 1107, "Jump target cannot cross function boundary.")
+                return
+            }
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } => { break }
+            .Switch { .. } => {
+                if leaves { break }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    if !(a.nodes[at].data is .File(_)) { return }
+    if leaves {
+        c.report(id, 1105, "A 'break' statement can only be used within an enclosing iteration or switch statement.")
+    } else {
+        c.report(id, 1104, "A 'continue' statement can only be used within an enclosing iteration statement.")
+    }
+}
+
+// ---- Calls that say something ----
+
+/// What the return type of `sig` says about an argument, if it is `x is T` or `asserts x`.
+pub fn Checker.predicate_of(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<Predicate> {
+    let ty: Option<u32> = .None
+    let param: Option<u64> = .None
+    if c.guard_of(a, sig) is .Some(g) {
+        ty = .Some(g.ty)
+        param = .Some(g.param)
+    }
+    let asserts = asserted(a, c.t.sigs[sig].node)
+    if param is .None { param = asserts }
+    let .Some(at) = param else { return .None }
+    .Some(Predicate { param: at, ty, asserts: asserts is .Some(_) || asserts_this(a, c.t.sigs[sig].node) })
+}
+
+const NO_SIG: u32 = 4294967295
+
+/// The signature a call uses, when calling it can narrow something or never return.
+pub fn Checker.effect_of(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    if c.fl.effects.lookup(id) is .Some(known) { return if known == NO_SIG { .None } else { .Some(known) } }
+    let found = c.find_effect(a, id)
+    if !c.unsure() { c.fl.effects.insert(id, found ?? NO_SIG) }
+    found
+}
+
+priv fn Checker.find_effect(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[id].data else { return .None }
+    if a.nodes[callee].data is .Super { return .None }
+    let ty: u32 = UNKNOWN
+    if a.nodes[a.parent(id)].data is .Eval(_) {
+        // Only what is written down counts, or whether code runs would depend on itself.
+        ty = c.written_type(a, callee) ?? UNKNOWN
+    } else {
+        ty = c.non_null(c.value_type(a, callee, .None))
+    }
+    if ty == UNKNOWN || ty == ANY || c.is_never(ty) { return .None }
+    let sigs = c.calls_of(a, ty)
+    if sigs.len() == 1 && c.t.sigs[sigs[0]].type_params.len() == 0 { return if c.has_effect(a, sigs[0]) { .Some(sigs[0]) } else { .None } }
+    let some = false
+    for s in sigs { some = some || c.has_effect(a, s) }
+    if !some { return .None }
+    let .Some(used) = c.resolved_call(a, id) else { return .None }
+    if c.has_effect(a, used) { .Some(used) } else { .None }
+}
+
+priv fn Checker.has_effect(mut c: Checker, a: syntax.Ast, sig: u32) -> bool {
+    if c.predicate_of(a, sig) is .Some(_) { return true }
+    // Only a `never` that is written down.
+    a.nodes[c.t.sigs[sig].node].data is .Func { ret: .Some(_), .. } && c.is_never(c.ret_of(a, sig))
+}
+
+/// The signature the call `id` settled on, with its type arguments.
+priv fn Checker.resolved_call(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    if !c.unsure() && c.node_sig.lookup(id) is .Some(sig) { return .Some(sig) }
+    let _ = c.value_type(a, id, .None)
+    if c.node_sig.lookup(id) is .Some(sig) { return .Some(sig) }
+    // A type told without reading the call leaves its signature to find.
+    let _ = c.expr(a, id, .None)
+    c.node_sig.lookup(id)
+}
+
+/// The type of `a.b.c` when every step of it is written down.
+priv fn Checker.written_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Paren(e) => c.written_type(a, e)
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            if sym == NO_SYM { return .None }
+            sym = c.b.value_of(sym)
+            if sym == NO_SYM { return .None }
+            let decl = c.b.syms[sym].decls[0]
+            match a.nodes[decl].data {
+                .Func { .. } | .Class { .. } | .Namespace { .. } => .Some(c.symbol_type(a, sym))
+                .Decl { ty: .Some(_), .. } | .Param { ty: .Some(_), .. } => .Some(c.symbol_type(a, sym))
+                .Decl { .. } => {
+                    let .ForOf { expr, .. } = a.nodes[a.parent(a.parent(decl))].data else { return .None }
+                    let .Some(list) = c.written_type(a, expr) else { return .None }
+                    c.element_type(a, list)
+                }
+                _ => .None
+            }
+        }
+        .This => {
+            if c.class_this(a, id) is .Some(ty) { return .Some(ty) }
+            let home = this_home(a, id)
+            if !(a.nodes[home].data is .Func { .. }) { return .None }
+            let sig = c.signature(a, home)
+            c.t.sigs[sig].this_ty
+        }
+        .Member { object, name, .. } => {
+            let .Some(base) = c.written_type(a, object) else { return .None }
+            let .Some(p) = c.prop(a, base, name) else { return .None }
+            match a.nodes[p.decl].data {
+                .MField { ty: .Some(_), .. } | .CField { ty: .Some(_), .. } | .Decl { ty: .Some(_), .. } | .Param { ty: .Some(_), .. } => .Some(p.ty)
+                .MMethod { .. } | .MethodDef { .. } | .CMethod { .. } | .Func { .. } | .Class { .. } | .Namespace { .. } => .Some(p.ty)
+                _ => .None
+            }
+        }
+        _ => .None
+    }
+}
+
+/// The parameter an `asserts x` function vouches for.
+pub fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
+    let .Func { params, ret: .Some(ret), .. } = a.nodes[func].data else { return .None }
+    let .TAsserts { name: wanted, .. } = a.nodes[ret].data else { return .None }
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if a.text(name) == wanted { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+// ---- Guards nobody wrote ----
+
+/// What `sig` says of an argument when it is true, written down or not.
+pub fn Checker.guard_of(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<Guard> {
+    if c.t.sigs[sig].guard is .Some(g) { return .Some(g) }
+    if !c.t.sigs[sig].inferred || (!c.t.sigs[sig].pending && c.t.sigs[sig].ret != BOOL) || !c.fl.implied.insert(sig) { return .None }
+    let func = c.t.sigs[sig].node
+    let before = c.step_aside(a, sig)
+    let found = c.implied_guard(a, func)
+    c.step_in(a, func, move before)
+    c.t.sigs[sig].guard = found
+    found
+}
+
+/// The guard a function is without saying so: `x => x !== undefined`.
+priv fn Checker.implied_guard(mut c: Checker, a: syntax.Ast, func: u32) -> Option<Guard> {
+    let .Func { params, ret: .None, body: .Some(body), .. } = a.nodes[func].data else { return .None }
+    if params.len() == 0 { return .None }
+    let answer = body
+    if a.nodes[body].data is .Block(_) {
+        let found: Vec<Option<u32>> = []
+        returned_by(a, body, mut found)
+        if found.len() != 1 || c.falls_through(a, func) { return .None }
+        answer = found[0] ?? { return .None }
+    }
+    let expr = skip_parens(a, answer)
+    if c.value_type(a, expr, .None) != BOOL { return .None }
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, rest, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if a.nodes[name].data is .Ident(_) && !rest && c.b.of[name] != NO_SYM && !c.is_assigned(c.b.of[name]) {
+            let ty = c.symbol_type(a, c.b.of[name])
+            if ty != BOOL && c.refined(a, func, expr, name, ty) is .Some(to) { return .Some(Guard { param: at, ty: to }) }
+        }
+        at += 1
+    }
+    .None
+}
+
+/// What `name` is exactly when `expr` is true.
+priv fn Checker.refined(mut c: Checker, a: syntax.Ast, func: u32, expr: u32, name: u32, ty: u32) -> Option<u32> {
+    let before = c.fl.g.at[expr]
+    let yes = c.fl.g.condition(.Yes, expr, before)
+    let when_true = c.flow_type(a, name, ty, ty, func, yes)
+    if when_true == ty { return .None }
+    let no = c.fl.g.condition(.No, expr, before)
+    if c.is_never(c.flow_type(a, name, ty, when_true, func, no)) { .Some(when_true) } else { .None }
+}
+
+/// Adds a point after `prev` where `node` is known to hold, or not to.
+pub fn Graph.condition(mut g: Graph, kind: FlowKind, node: u32, prev: u32) -> u32 {
+    g.nodes.push(FlowNode { kind, node, prev, before: [], from: 0, to: 0, shared: false, used: false })
+    (g.nodes.len() - 1).to_u32()
+}

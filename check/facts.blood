@@ -1,0 +1,251 @@
+namespace check
+
+// TypeScript's `TypeFacts`: what can be true of a value of a type. The names and the sets
+// below are its own, for strict null checks.
+pub const TYPEOF_STRING: u32 = 1
+pub const TYPEOF_NUMBER: u32 = 2
+pub const TYPEOF_BIGINT: u32 = 4
+pub const TYPEOF_BOOLEAN: u32 = 8
+pub const TYPEOF_SYMBOL: u32 = 16
+pub const TYPEOF_OBJECT: u32 = 32
+pub const TYPEOF_FUNCTION: u32 = 64
+pub const TYPEOF_HOST: u32 = 128
+pub const NOT_HOST: u32 = 32768
+pub const IS_UNDEFINED: u32 = 65536
+pub const IS_NULL: u32 = 131072
+pub const IS_NULLISH: u32 = 262144
+pub const NOT_UNDEFINED: u32 = 524288
+pub const NOT_NULL: u32 = 1048576
+pub const NOT_NULLISH: u32 = 2097152
+pub const TRUTHY: u32 = 4194304
+pub const FALSY: u32 = 8388608
+/// It is `undefined` for certain, rather than something that may be.
+pub const ONLY_UNDEFINED: u32 = 16777216
+pub const ONLY_NULL: u32 = 33554432
+
+const STR_FACTS: u32 = 16317953
+const EMPTY_STR_FACTS: u32 = 12123649
+const FULL_STR_FACTS: u32 = 7929345
+const NUM_FACTS: u32 = 16317698
+const ZERO_FACTS: u32 = 12123394
+const NOT_ZERO_FACTS: u32 = 7929090
+const FALSE_FACTS: u32 = 12121864
+const TRUE_FACTS: u32 = 7927560
+const SYMBOL_FACTS: u32 = 7925520
+const EMPTY_FACTS: u32 = 83427327
+const FUNC_FACTS: u32 = 7880640
+const OBJECT_FACTS: u32 = 7888800
+const VOID_FACTS: u32 = 9830144
+const UNDEFINED_FACTS: u32 = 26607360
+const NULL_FACTS: u32 = 42917664
+const ALL_FACTS: u32 = 83886079
+
+/// The fact that `typeof x === name` states.
+pub fn typeof_fact(name: str) -> u32 {
+    match name {
+        "string" => TYPEOF_STRING
+        "number" => TYPEOF_NUMBER
+        "bigint" => TYPEOF_BIGINT
+        "boolean" => TYPEOF_BOOLEAN
+        "symbol" => TYPEOF_SYMBOL
+        "object" => TYPEOF_OBJECT
+        "function" => TYPEOF_FUNCTION
+        "undefined" => IS_UNDEFINED
+        _ => TYPEOF_HOST
+    }
+}
+
+/// The fact that `typeof x !== name` states.
+pub fn typeof_other_fact(name: str) -> u32 {
+    match name {
+        "string" => 256
+        "number" => 512
+        "bigint" => 1024
+        "boolean" => 2048
+        "symbol" => 4096
+        "object" => 8192
+        "function" => 16384
+        "undefined" => NOT_UNDEFINED
+        _ => NOT_HOST
+    }
+}
+
+/// Whether `ty` waits for a type parameter: TypeScript's `Instantiable`.
+pub fn Checker.is_open(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) }
+
+/// What a type that waits for a type parameter is known to be, or the type itself.
+pub fn Checker.constraint(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 { if c.is_open(ty) { c.base_bound(a, ty) ?? UNKNOWN } else { ty } }
+
+/// Every fact that can hold of a value of `ty`.
+pub fn Checker.facts(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let at = c.constraint(a, ty)
+    let kind = c.t.plain(at)
+    match kind {
+        .Never => 0
+        .Symbol | .UniqueSym { .. } => SYMBOL_FACTS
+        .Tpl { .. } => FULL_STR_FACTS
+        .Casing { .. } => STR_FACTS
+        .Str => STR_FACTS
+        .StrLit { value, .. } => if value == "" { EMPTY_STR_FACTS } else { FULL_STR_FACTS }
+        .Num => NUM_FACTS
+        .NumLit { text, .. } => if text == "0" { ZERO_FACTS } else { NOT_ZERO_FACTS }
+        .BoolLit { value, .. } => if value { TRUE_FACTS } else { FALSE_FACTS }
+        .Undefined => UNDEFINED_FACTS
+        .Null => NULL_FACTS
+        .Void => VOID_FACTS
+        .NonPrimitive | .Tuple { .. } | .Mapped { .. } | .Space { .. } => OBJECT_FACTS
+        .ClassOf { .. } => FUNC_FACTS
+        .Ref { .. } | .Object(_) => {
+            if at == DEFINED { return EMPTY_FACTS }
+            if c.calls_of(a, at).len() > 0 || c.news_of(a, at).len() > 0 { FUNC_FACTS } else { OBJECT_FACTS }
+        }
+        .Union(items) => {
+            let out: u32 = 0
+            for i in items { out = out | c.facts(a, i) }
+            out
+        }
+        .Inter(items) => {
+            // `string & { brand }` is a string, whatever its object part says.
+            let primitive = false
+            for i in items { primitive = primitive || c.is_basic(a, i) }
+            let any: u32 = 0
+            let all: u32 = 134217727
+            for i in items {
+                if primitive && c.t.kinds[i] is .Object(_) | .Ref { .. } | .Tuple { .. } | .Mapped { .. } { continue }
+                let f = c.facts(a, i)
+                any = any | f
+                all = all & f
+            }
+            (any & 8256) | (all & 134209471)
+        }
+        _ => ALL_FACTS
+    }
+}
+
+pub fn Checker.has_fact(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> bool { c.facts(a, ty) & fact != 0 }
+
+/// Whether `ty` is a string, a number, a boolean or nullish, or a parameter bound by one.
+pub fn Checker.is_basic(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.t.plain(c.constraint(a, ty)) is .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } | .Symbol | .UniqueSym { .. } | .Num | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null | .Void
+}
+
+/// The members of `ty` that `fact` can hold of.
+pub fn Checker.with_fact(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> u32 {
+    let kept: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        if c.has_fact(a, p, fact) { kept.push(p) }
+    }
+    c.t.union(kept)
+}
+
+/// `ty` once `fact` holds of it: `unknown` splits into `{}`, `null` and `undefined`, and a
+/// type parameter that may be nullish meets `{}`.
+pub fn Checker.narrowed_to(mut c: Checker, a: syntax.Ast, ty: u32, fact: u32) -> u32 {
+    let whole = if ty == UNKNOWN { c.t.union([DEFINED, UNDEFINED, NULL]) } else { ty }
+    let left = c.rejoin_unknown(c.with_fact(a, whole, fact))
+    let out: Vec<u32> = []
+    match fact {
+        NOT_UNDEFINED | NOT_NULL => {
+            let gone = if fact == NOT_UNDEFINED { IS_UNDEFINED } else { IS_NULL }
+            let other = if fact == NOT_UNDEFINED { IS_NULL } else { IS_UNDEFINED }
+            let other_ty = if fact == NOT_UNDEFINED { NULL } else { UNDEFINED }
+            if !c.has_fact(a, left, gone) { return left }
+            let has_other = c.has_fact(a, left, if fact == NOT_UNDEFINED { ONLY_NULL } else { ONLY_UNDEFINED })
+            for p in c.t.parts(left) {
+                if !c.has_fact(a, p, gone) {
+                    out.push(p)
+                    continue
+                }
+                let limit = if !has_other && c.has_fact(a, p, other) { c.t.union([DEFINED, other_ty]) } else { DEFINED }
+                out.push(c.common(a, p, limit))
+            }
+        }
+        NOT_NULLISH | TRUTHY => {
+            for p in c.t.parts(left) { out.push(if c.has_fact(a, p, IS_NULLISH) { c.common(a, p, DEFINED) } else { p }) }
+        }
+        _ => { return left }
+    }
+    c.t.union(out)
+}
+
+/// `{} | null | undefined` is `unknown` again.
+pub fn Checker.rejoin_unknown(mut c: Checker, ty: u32) -> u32 { if ty == c.t.union([DEFINED, UNDEFINED, NULL]) { UNKNOWN } else { ty } }
+
+/// `string` for `"a"`, `boolean` for `true`: what a literal is one of.
+pub fn Checker.base_literal(mut c: Checker, ty: u32) -> u32 {
+    if c.is_never(ty) { return ty }
+    let out: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        out.push(match c.t.kinds[p] {
+            .StrLit { .. } => STR
+            .NumLit { .. } => NUM
+            .BoolLit { .. } => BOOL
+            .EnumLit { owner, .. } => c.t.enums.lookup(owner) ?? p
+            _ => p
+        })
+    }
+    if out.len() == 1 { out[0] } else { c.t.union(out) }
+}
+
+/// Whether one value, or each of a union's members, is all `ty` allows.
+pub fn Checker.is_all_units(c: Checker, ty: u32) -> bool {
+    if ty == NEVER { return false }
+    for p in c.t.parts(ty) {
+        if !c.t.is_unit(p) { return false }
+    }
+    c.t.parts(ty).len() > 0
+}
+
+/// Whether every member of `ty` is one of `of`.
+pub fn Checker.is_subset(c: Checker, ty: u32, of: u32) -> bool {
+    if ty == of { return true }
+    let known = c.t.parts(of)
+    for p in c.t.parts(ty) {
+        if !known.contains(p) { return false }
+    }
+    true
+}
+
+/// `x & y`.
+pub fn Checker.common(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> u32 { if c.is_never(x) || c.is_never(y) { NEVER } else { c.intersect(a, [x, y]) } }
+
+// ---- Relations narrowing needs ----
+
+/// TypeScript's `areTypesComparable`: whether some value could be of both types.
+pub fn Checker.overlaps(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool { c.related(a, .Compare, x, y) || c.related(a, .Compare, y, x) }
+
+/// Whether `from` is `to` or extends it by name.
+pub fn Checker.extends_type(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if c.t.is_union(from) {
+        for p in c.t.parts(from) {
+            if !c.extends_type(a, p, to) { return false }
+        }
+        return true
+    }
+    if c.t.is_union(to) {
+        for p in c.t.parts(to) {
+            if c.extends_type(a, from, p) { return true }
+        }
+        return false
+    }
+    let kind = c.t.kinds[from].clone()
+    match kind {
+        .Inter(items) => {
+            for i in items {
+                if c.extends_type(a, i, to) { return true }
+            }
+            false
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) => c.extends_type(a, c.constraint(a, from), to)
+        .Ref { sym, args, .. } => {
+            if to == DEFINED { return true }
+            if c.t.kinds[to] is .Ref { sym: other, .. } && other == sym { return true }
+            for base in c.bases_of(a, sym, args) {
+                if c.extends_type(a, base, to) { return true }
+            }
+            false
+        }
+        .Object(_) | .Tuple { .. } | .Mapped { .. } | .NonPrimitive | .ClassOf { .. } | .Space { .. } => to == DEFINED || from == to
+        _ => false
+    }
+}

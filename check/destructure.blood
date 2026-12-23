@@ -8,15 +8,9 @@ pub fn split_default(a: syntax.Ast, item: u32) -> (u32, Option<u32>) {
     if a.nodes[item].data is .Assign { op: .Set, left, right } { (left, .Some(right)) } else { (item, .None) }
 }
 
-/// The type a place takes, whatever flow knows of what it holds now.
+/// The type a place takes. `target_of` tells the checker that it is not read.
 pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, target: u32) -> u32 {
-    let key = c.ref_key(a, target)
-    let known: Option<u32> = if key is .Some(k) { c.flow.facts.remove(k) } else { .None }
-    // Giving a variable its first value does not read it.
-    let first = a.nodes[target].data is .Ident(_) && c.flow.unset.remove(c.b.of[target])
     let slot = c.expr(a, target, .None)
-    if first { let _ = c.flow.unset.insert(c.b.of[target]) }
-    if key is .Some(k) && known is .Some(ty) { c.flow.facts.insert(k.clone(), ty) }
     if c.writable(a, target) { return slot }
     c.node_ty[target] = ANY
     ANY
@@ -66,6 +60,7 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
 pub fn Checker.assign_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, right: u32) -> u32 {
     let want = c.pattern_want(a, pattern)
     let given = c.expr(a, right, c.literal_want(a, right, want))
+    if !c.unsure() { c.fl.settled.insert(right, given) }
     c.assign_parts(a, pattern, given, .Some(right))
     given
 }
@@ -101,7 +96,7 @@ pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, nam
 
 /// What the item at `n` of an array pattern gets from `ty`.
 pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u64, has_default: bool) -> u32 {
-    if ty == ANY || ty == NEVER { return ANY }
+    if ty == ANY || c.is_never(ty) { return ANY }
     let out: Vec<u32> = []
     // A member of a union may be too short for the item, though not all of them.
     let reached = for part in c.t.parts(ty) {
@@ -240,7 +235,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
 
 /// What the item under `key` of an object pattern gets from `ty`.
 pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key: u32, source: Option<u32>, has_default: bool) -> u32 {
-    if ty == NEVER { return ANY }
+    if c.is_never(ty) { return ANY }
     match a.nodes[key].data {
         .Computed(expr) => {
             let by = c.expr(a, expr, .None)
@@ -283,35 +278,11 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
     }
     let slot = c.slot_type(a, place)
     c.node_ty[target] = slot
-    let whole = value
     if init is .Some(e) {
         let given = c.expr(a, e, .Some(slot))
         c.expect_assignable(a, target, e, given, slot, 2322)
-        whole = c.t.union([value, given])
     }
     if !c.assignable(a, value, slot) { c.misfit(a, target, .None, value, slot, 2322) }
-    if c.ref_key(a, place) is .Some(k) { c.assigned(a, k, slot, whole) }
-}
-
-/// Forgets what an assignment to `target`, plain or a pattern, writes.
-pub fn Checker.forget_target(mut c: Checker, a: syntax.Ast, target: u32) {
-    match a.nodes[target].data {
-        .Array(items) => {
-            for i in items { c.forget_target(a, if a.nodes[i].data is .Spread(inner) { inner } else { split_default(a, i).0 }) }
-        }
-        .Object(props) => {
-            for p in props {
-                match a.nodes[p].data {
-                    .Prop { value, .. } => c.forget_target(a, split_default(a, value).0)
-                    .Short(name) | .ShortInit { name, .. } | .Spread(name) => c.forget_target(a, name)
-                    _ => {}
-                }
-            }
-        }
-        _ => {
-            if c.ref_key(a, target) is .Some(key) { c.forget(key) }
-        }
-    }
 }
 
 /// The keys the items of an object pattern name.
@@ -430,19 +401,4 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
         }
         _ => {}
     }
-}
-
-/// Types the names of the parameter `id` for a later one's default, which its function's
-/// signature reads before its body binds them.
-pub fn Checker.early_param(mut c: Checker, a: syntax.Ast, id: u32) {
-    let .Param { name, ty, init, opt, .. } = a.nodes[id].data else { return }
-    let held: u32 = ANY
-    if ty is .Some(t) {
-        held = c.type_node(a, t)
-        if opt { held = c.t.union([held, UNDEFINED]) }
-    } else if init is .Some(e) {
-        held = c.expr(a, e, .None)
-        held = c.t.widen(held)
-    }
-    c.bind_types(a, name, held)
 }

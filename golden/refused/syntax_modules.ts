@@ -70,7 +70,7 @@ export async;
 declare export const a: number;
 declare declare const a: number;
 async function* f( { }
-async let a; // differs: the message or its place
+async let a;
 async function f() { for await (const a of) { } }
 namespace { }
 namespace A

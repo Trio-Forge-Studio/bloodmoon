@@ -87,7 +87,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { const [a, b] = xs; a + b; }
 { for (const v of 5) print(v); }
 { for (const v of xs) v.size(); } // differs: the message or its place
-{ function z() { break; } } // differs: the message or its place
+{ function z() { break; } }
 { xs.sort((a, b) => a - b); }
 { xs.filter(v => v); }
 { xs.reduce((a, b) => a + b, "s"); }
@@ -104,7 +104,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { 1 = 2; }
 { f(1) = 2; }
 { xs.size = 1; }
-{ let z2 = z3; let z3 = 1; } // differs: the message or its place
+{ let z2 = z3; let z3 = 1; }
 { const w = { a: 1, a: 2 }; }
 { const n1: number = f; } // wording: the message
 { const n1: number = ln as number | undefined; }
@@ -127,7 +127,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { ms + "a"; }
 { mn + "a"; }
 { -mn; }
-{ let i = mn; i++; } // differs: the message or its place
+{ let i = mn; i++; }
 { throw "a"; }
 { function z(): number { throw "a"; } }
 { f(...xs); }

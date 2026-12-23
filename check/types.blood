@@ -52,6 +52,8 @@ pub enum Kind {
     Tpl { texts: Vec<str>, types: Vec<u32> }
     /// `Uppercase<T>` and the like.
     Casing { how: Casing, of: u32 }
+    /// An array written `[]` whose type follows from what is put in it. Only flow sees it.
+    Evolving { elem: u32 }
 }
 
 @derive(Copy, Eq)
@@ -188,6 +190,12 @@ pub const MARK_WIDE: u32 = 18
 pub const MARK_NARROW: u32 = 19
 pub const MARK_OTHER: u32 = 20
 const MARKS: u32 = 4294960000
+/// `never` for something a loop being worked out does not tell yet: it is not an error.
+pub const SILENT: u32 = 21
+/// `never` for a place nothing reaches.
+pub const UNREACHED: u32 = 22
+/// The type of `let x;`, which follows its assignments.
+pub const AUTO: u32 = 23
 
 pub struct Types {
     pub kinds: Vec<Kind>
@@ -229,6 +237,9 @@ pub fn Types.new() -> Types {
     let _ = t.param(MARKS, "T", .None)
     let _ = t.param(MARKS + 1, "T", .Some(MARK_WIDE))
     let _ = t.param(MARKS + 2, "T", .None)
+    t.kinds.push(.Never)
+    t.kinds.push(.Never)
+    t.kinds.push(.Any)
     t
 }
 
@@ -254,6 +265,8 @@ pub fn Types.num_lit(mut t: Types, text: str, fresh: bool) -> u32 {
 }
 
 pub fn Types.later(mut t: Types, why: str) -> u32 { t.intern("l:$why", .Later { why: why.clone() }) }
+
+pub fn Types.evolving(mut t: Types, elem: u32) -> u32 { t.intern("e$elem", .Evolving(elem)) }
 
 pub fn Types.object(mut t: Types, move shape: Shape) -> u32 {
     t.shapes.push(move shape)
@@ -407,12 +420,14 @@ pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .
 
 pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
     let flat: Vec<u32> = []
+    let any: u32 = NEVER
     for id in ids {
         for p in t.parts(id) {
-            if p == ANY { return ANY }
+            if t.kinds[p] is .Any { any = if any == NEVER || any == p { p } else { ANY } }
             if !flat.contains(p) { flat.push(p) }
         }
     }
+    if any != NEVER { return if flat.len() == 1 { any } else { ANY } }
     if flat.contains(UNKNOWN) { return UNKNOWN }
     let has_str = flat.contains(STR)
     let has_num = flat.contains(NUM)
@@ -433,6 +448,13 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
     }
     if kept.len() == 0 { return NEVER }
     if kept.len() == 1 { return kept[0] }
+    // Fresh or not, both booleans together are `boolean`.
+    if (kept.contains(TRUE) || kept.contains(FRESH_TRUE)) && (kept.contains(FALSE) || kept.contains(FRESH_FALSE)) {
+        let rest = [p for p in kept if !(t.kinds[p] is .BoolLit { .. })]
+        rest.push(TRUE)
+        rest.push(FALSE)
+        kept = move rest
+    }
     kept.sort()
     let key = list_key("u:", kept)
     t.intern(move key, .Union(move kept))
@@ -458,6 +480,7 @@ pub fn Types.regular_part(t: Types, id: u32) -> u32 {
 
 /// `id` with its fresh literals made ordinary ones.
 pub fn Types.regular(mut t: Types, id: u32) -> u32 {
+    if t.kinds[id] is .Never { return id }
     let out: Vec<u32> = []
     for p in t.parts(id) {
         let kind = t.kinds[p].clone()
@@ -475,6 +498,7 @@ pub fn Types.regular(mut t: Types, id: u32) -> u32 {
 /// `id` with its fresh literals replaced by `string`, `number` and `boolean`: the type of
 /// a `let` initialized with it.
 pub fn Types.widen(mut t: Types, id: u32) -> u32 {
+    if t.kinds[id] is .Never { return id }
     let out: Vec<u32> = []
     for p in t.parts(id) {
         out.push(match t.kinds[p] {
@@ -675,6 +699,7 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             }
             "$name<${t.show_at(of, next)}>"
         }
+        .Evolving(_) => "any[]"
     }
 }
 

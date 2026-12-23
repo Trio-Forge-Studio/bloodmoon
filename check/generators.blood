@@ -146,7 +146,7 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
             let whole = if a.nodes[a.skip_down(e)].data is .Array(_) { c.array_of(of.yields) } else { c.generator_of(Iteration { yields: of.yields, returns: wanted ?? NEVER, next: of.next }) }
             want = .Some(whole)
         }
-        given = c.yielded_operand(a, func, e, want)
+        given = c.expr(a, e, want)
     }
     let at = expr ?? id
     let inner: Option<Iteration> = if all { c.iteration(a, given) } else { .None }
@@ -161,8 +161,8 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         }
     }
     let next: Option<u32> = if inner is .Some(of) { .Some(of.next) } else if all { .None } else { wanted }
-    if written is .None && c.runs(func) {
-        let so_far = c.f.yielded.remove(func) ?? Yielded {}
+    if written is .None && c.f.yielded.remove(func) is .Some(had) {
+        let so_far = had.clone()
         so_far.yields.push(yielded)
         if next is .Some(n) { so_far.nexts.push(n) }
         c.f.yielded.insert(func, move so_far)
@@ -182,25 +182,39 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     ANY
 }
 
-/// Whether the body of `func` is being read now.
-priv fn Checker.runs(c: Checker, func: u32) -> bool {
-    for frame in c.funcs {
-        if frame.func == func { return true }
+/// Reads every `yield` under `id` for what it gives, as TypeScript does before it knows what
+/// the generator returns. `yield_expression` notes them.
+pub fn Checker.read_yields(mut c: Checker, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Func { .. } => { return }
+        // The `return`s have been read.
+        .Return(_) => { return }
+        .Eval(expr) => {
+            if has_yield(a, expr) { let _ = c.expr(a, expr, .None) }
+            return
+        }
+        .Var { .. } => {
+            if has_yield(a, id) { c.statement(a, id) }
+            return
+        }
+        _ => {}
     }
-    false
+    for child in a.children(id) {
+        if is_statement(a, child) { c.read_yields(a, child) } else if has_yield(a, child) { let _ = c.expr(a, child, .None) }
+    }
 }
 
-/// The type of what a `yield` gives away. Like that of a `return`, the function's type depends on it.
-priv fn Checker.yielded_operand(mut c: Checker, a: syntax.Ast, func: u32, expr: u32, wanted: Option<u32>) -> u32 {
-    let wall = NOWHERE
-    for frame in c.funcs {
-        if frame.func == func && frame.asking { wall = frame.wall }
+priv fn is_statement(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .Block(_) | .If { .. } | .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Case { .. } | .Try { .. } | .Catch { .. } | .Eval(_) | .Var { .. } | .Return(_) | .Throw(_)
+}
+
+priv fn has_yield(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .Func { .. } { return false }
+    if a.nodes[id].data is .Yield { .. } { return true }
+    for child in a.children(id) {
+        if has_yield(a, child) { return true }
     }
-    if wall >= c.f.asks.len() || c.f.asks[wall].node != WALL { return c.expr(a, expr, wanted) }
-    c.f.asks[wall].node = OPEN
-    let ty = c.expr(a, expr, wanted)
-    c.f.asks[wall].node = WALL
-    ty
+    false
 }
 
 /// Whether nothing takes the value of `id`: TypeScript's `expressionResultIsUnused`.

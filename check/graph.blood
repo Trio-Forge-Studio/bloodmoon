@@ -1,0 +1,947 @@
+namespace check
+
+/// The paths a program can take, as TypeScript's binder draws them: each node points back at
+/// what ran before it. The checker reads types off it backwards, from where a name stands.
+pub struct Graph {
+    pub nodes: Vec<FlowNode>
+    /// By syntax node: the point of the program where it starts.
+    pub at: Vec<u32>
+    /// By function whose body can run to its end: the point it ends at.
+    pub ends: Map<u32, u32>
+    /// By constructor: the point where all the ways out of it meet.
+    pub exits: Map<u32, u32>
+    /// Functions with a `return` that is not after another one.
+    pub returns: Set<u32>
+    /// By variable: where its last assignment is, or `NEVER_SETTLED` when another function
+    /// than its own assigns it.
+    pub last_write: Map<u32, u32>
+    /// Variables something gives a value, beyond changing the one they have.
+    pub given: Set<u32>
+    /// By function: the nodes `from..to` drawn for it.
+    pub spans: Map<u32, (u32, u32)>
+}
+
+@derive(Copy, Eq)
+pub enum FlowKind {
+    Unreachable
+    Start
+    /// Where several paths meet.
+    Branch
+    /// The top of a loop: its first path is the way in, the others come back.
+    Loop
+    Assign
+    /// The condition `node` holds, or does not.
+    Yes
+    No
+    /// The clauses `from..to` of the `switch` at `node` are entered; none when they are equal.
+    Switch
+    /// `push` or `x[i] = v`, which can add to the type of an array.
+    Mutation
+    Call
+    /// Leaving a `finally` the way it was entered: the label `from` has only `before`.
+    Reduce
+}
+
+pub struct FlowNode {
+    pub kind: FlowKind
+    /// The syntax node it is about, or `NO_NODE`.
+    pub node: u32
+    pub prev: u32
+    pub before: Vec<u32>
+    pub from: u32
+    pub to: u32
+    /// Several nodes come after it, so its answer is worth keeping.
+    pub shared: bool
+    priv used: bool
+}
+
+pub const NO_NODE: u32 = 4294967295
+pub const NO_FLOW: u32 = 4294967295
+pub const NEVER_SETTLED: u32 = 4294967295
+const DEAD: u32 = 0
+
+/// The state of the walk that builds a `Graph`, kept as TypeScript keeps it.
+priv struct Drawing {
+    g: Graph
+    cur: u32
+    breaks: u32
+    continues: u32
+    returns: u32
+    throws: u32
+    yes: u32
+    no: u32
+    before_switch: u32
+    has_return: bool
+    has_effects: bool
+    in_pattern: bool
+}
+
+/// Draws the graph of every module of `a`.
+pub fn draw(a: syntax.Ast, b: Bound) -> Graph {
+    let g = Graph { nodes: [], at: [], ends: Map.new(), exits: Map.new(), returns: Set.new(), last_write: Map.new(), given: Set.new(), spans: Map.new() }
+    for _ in 0..a.nodes.len() { g.at.push(NO_FLOW) }
+    let d = Drawing {
+        g: move g, cur: DEAD, breaks: NO_FLOW, continues: NO_FLOW, returns: NO_FLOW, throws: NO_FLOW, yes: NO_FLOW, no: NO_FLOW,
+        before_switch: DEAD, has_return: false, has_effects: false, in_pattern: false
+    }
+    let _ = d.add(.Unreachable, NO_NODE, NO_FLOW)
+    for f in a.files {
+        if f.origin != syntax.Origin.Module { continue }
+        d.cur = d.add(.Start, NO_NODE, NO_FLOW)
+        d.visit(a, b, f.root)
+    }
+    move d.g
+}
+
+priv fn Drawing.add(mut d: Drawing, kind: FlowKind, node: u32, prev: u32) -> u32 {
+    d.g.nodes.push(FlowNode { kind, node, prev, before: [], from: 0, to: 0, shared: false, used: false })
+    (d.g.nodes.len() - 1).to_u32()
+}
+
+priv fn Drawing.label(mut d: Drawing) -> u32 { d.add(.Branch, NO_NODE, NO_FLOW) }
+
+priv fn Drawing.refer(mut d: Drawing, at: u32) {
+    if d.g.nodes[at].used { d.g.nodes[at].shared = true } else { d.g.nodes[at].used = true }
+}
+
+/// Adds a path into `label`.
+priv fn Drawing.join(mut d: Drawing, label: u32, from: u32) {
+    if from == DEAD || d.g.nodes[label].before.contains(from) { return }
+    d.g.nodes[label].before.push(from)
+    d.refer(from)
+}
+
+/// The point after `label`, once every path into it is known.
+priv fn Drawing.finish(d: Drawing, label: u32) -> u32 {
+    let n = d.g.nodes[label].before.len()
+    if n == 0 { DEAD } else if n == 1 { d.g.nodes[label].before[0] } else { label }
+}
+
+/// The point where `cond` is known to hold, or not to.
+priv fn Drawing.test_node(mut d: Drawing, a: syntax.Ast, holds: bool, from: u32, cond: u32) -> u32 {
+    if from == DEAD { return DEAD }
+    let never = if holds { a.nodes[cond].data is .False } else { a.nodes[cond].data is .True }
+    if never && !stops_chain(a, cond) && !(a.nodes[a.parent(cond)].data is .Binary { op: .Nullish, .. }) { return DEAD }
+    if !narrows(a, cond) { return from }
+    d.refer(from)
+    d.add(if holds { FlowKind.Yes } else { FlowKind.No }, cond, from)
+}
+
+/// Adds both outcomes of the condition just visited.
+priv fn Drawing.outcomes(mut d: Drawing, a: syntax.Ast, cond: u32, yes: u32, no: u32) {
+    let here = d.cur
+    d.join(yes, d.test_node(a, true, here, cond))
+    d.join(no, d.test_node(a, false, here, cond))
+}
+
+priv fn Drawing.mutate(mut d: Drawing, kind: FlowKind, node: u32) {
+    let from = d.cur
+    d.refer(from)
+    d.has_effects = true
+    d.cur = d.add(kind, node, from)
+    if d.throws != NO_FLOW && kind != FlowKind.Call { d.join(d.throws, d.cur) }
+}
+
+priv fn Drawing.visit_all(mut d: Drawing, a: syntax.Ast, b: Bound, ids: Vec<u32>) {
+    for id in ids { d.visit(a, b, id) }
+}
+
+priv fn Drawing.visit_opt(mut d: Drawing, a: syntax.Ast, b: Bound, id: Option<u32>) {
+    if id is .Some(v) { d.visit(a, b, v) }
+}
+
+/// Visits statements, functions first: they can be called before they are written.
+priv fn Drawing.statements(mut d: Drawing, a: syntax.Ast, b: Bound, ids: Vec<u32>) {
+    for id in ids {
+        if a.nodes[id].data is .Func { .. } { d.visit(a, b, id) }
+    }
+    for id in ids {
+        if !(a.nodes[id].data is .Func { .. }) { d.visit(a, b, id) }
+    }
+}
+
+/// Visits a condition whose outcomes lead to `yes` and `no`.
+priv fn Drawing.toward(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, yes: u32, no: u32) {
+    let old_yes = d.yes
+    let old_no = d.no
+    d.yes = yes
+    d.no = no
+    d.visit(a, b, id)
+    d.yes = old_yes
+    d.no = old_no
+}
+
+priv fn Drawing.condition(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, yes: u32, no: u32) {
+    d.toward(a, b, id, yes, no)
+    let inner = skip_parens(a, id)
+    let assigns = a.nodes[inner].data is .Assign { op: .And, .. } | .Assign { op: .Or, .. } | .Assign { op: .Nullish, .. }
+    if !assigns && !joins_paths(a, id) && !(is_chain(a, id) && ends_chain(a, id)) { d.outcomes(a, id, yes, no) }
+}
+
+priv fn Drawing.body(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, breaks: u32, continues: u32) {
+    let old_breaks = d.breaks
+    let old_continues = d.continues
+    d.breaks = breaks
+    d.continues = continues
+    d.visit(a, b, id)
+    d.breaks = old_breaks
+    d.continues = old_continues
+}
+
+/// Whether the node `id` has paths of its own, that nothing around it leads to.
+pub fn starts_anew(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => !called_at_once(a, id)
+        .CField { init: .Some(_), .. } => true
+        .Block(_) => a.nodes[a.parent(id)].data is .Namespace { .. } | .Global(_)
+        _ => false
+    }
+}
+
+/// Draws a function, a class's field or static block, or what a namespace holds.
+priv fn Drawing.apart(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    let has_body = a.nodes[id].data is .Func { body: .Some(_), .. }
+    let cur = d.cur
+    let breaks = d.breaks
+    let continues = d.continues
+    let returns = d.returns
+    let throws = d.throws
+    let has_return = d.has_return
+    let now = !starts_anew(a, id)
+    let first = d.g.nodes.len().to_u32()
+    if !now { d.cur = d.add(.Start, if sees_out(a, id) { id } else { NO_NODE }, NO_FLOW)
+    }
+    let is_ctor = a.nodes[a.parent(id)].data is .Ctor { .. }
+    d.returns = if now || is_ctor { d.label() } else { NO_FLOW }
+    d.throws = NO_FLOW
+    d.breaks = NO_FLOW
+    d.continues = NO_FLOW
+    d.has_return = false
+    d.inside(a, b, id)
+    if d.cur != DEAD && has_body { d.g.ends.insert(id, d.cur) }
+    if d.has_return { let _ = d.g.returns.insert(id) }
+    d.g.spans.insert(id, (first, d.g.nodes.len().to_u32()))
+    if now || is_ctor {
+        d.join(d.returns, d.cur)
+        let after = d.finish(d.returns)
+        if now { cur = after } else { d.g.exits.insert(id, after) }
+    }
+    d.cur = cur
+    d.breaks = breaks
+    d.continues = continues
+    d.returns = returns
+    d.throws = throws
+    d.has_return = has_return
+}
+
+priv fn Drawing.visit(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    d.g.at[id] = d.cur
+    match a.nodes[id].data {
+        .Func { .. } | .StaticBlock(_) => d.apart(a, b, id)
+        .CField { .. } | .Block(_) if starts_anew(a, id) => d.apart(a, b, id)
+        .Ident(_) => d.note_write(a, b, id)
+        .ExportList { items, spec: .None, type_only: false } => {
+            // Any other file may read it at any time.
+            for i in items {
+                let .Specifier { name, from, type_only: false } = a.nodes[i].data else { continue }
+                let sym = b.of[from ?? name]
+                if sym != NO_SYM { d.g.last_write.insert(sym, NEVER_SETTLED) }
+            }
+        }
+        _ => d.inside(a, b, id)
+    }
+}
+
+/// Remembers where a variable is last assigned.
+priv fn Drawing.note_write(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    let sym = b.of[id]
+    if sym == NO_SYM || assignment_of(a, id) is .None { return }
+    if target_of(a, id) == Assigned.Definite { let _ = d.g.given.insert(sym) }
+    let decl = b.syms[sym].decls[0]
+    if d.g.last_write.lookup(sym) == .Some(NEVER_SETTLED) { return }
+    if whole_func(a, id) != whole_func(a, decl) {
+        d.g.last_write.insert(sym, NEVER_SETTLED)
+        return
+    }
+    // The assignment counts until the end of the outermost statement around it.
+    let at = id
+    let end = a.nodes[id].full
+    while a.nodes[at].full > a.nodes[decl].full {
+        if a.nodes[at].data is .Var { .. } | .Eval(_) | .Try { .. } | .If { .. } | .Do { .. } | .While { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Class { .. } {
+            end = a.nodes[at].end
+        }
+        at = a.parent(at)
+    }
+    let known = d.g.last_write.lookup(sym) ?? 0
+    d.g.last_write.insert(sym, if end > known { end } else { known })
+}
+
+priv fn Drawing.inside(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    let was_pattern = d.in_pattern
+    d.in_pattern = false
+    if d.cur == DEAD {
+        d.visit_all(a, b, a.children(id))
+        d.in_pattern = was_pattern
+        return
+    }
+    match a.nodes[id].data {
+        .File(stmts) | .Block(stmts) => d.statements(a, b, stmts)
+        .While { cond, body } => {
+            let top = d.add(.Loop, NO_NODE, NO_FLOW)
+            let entered = d.label()
+            let after = d.label()
+            d.join(top, d.cur)
+            d.cur = top
+            d.condition(a, b, cond, entered, after)
+            d.cur = d.finish(entered)
+            d.body(a, b, body, after, top)
+            d.join(top, d.cur)
+            d.cur = d.finish(after)
+        }
+        .Do { body, cond } => {
+            let top = d.add(.Loop, NO_NODE, NO_FLOW)
+            let tested = d.label()
+            let after = d.label()
+            d.join(top, d.cur)
+            d.cur = top
+            d.body(a, b, body, after, tested)
+            d.join(tested, d.cur)
+            d.cur = d.finish(tested)
+            d.condition(a, b, cond, top, after)
+            d.cur = d.finish(after)
+        }
+        .For { init, cond, update, body } => {
+            let top = d.add(.Loop, NO_NODE, NO_FLOW)
+            let entered = d.label()
+            let after = d.label()
+            d.visit_opt(a, b, init)
+            d.join(top, d.cur)
+            d.cur = top
+            if cond is .Some(e) { d.condition(a, b, e, entered, after) } else { d.join(entered, d.cur) }
+            d.cur = d.finish(entered)
+            d.body(a, b, body, after, top)
+            d.visit_opt(a, b, update)
+            d.join(top, d.cur)
+            d.cur = d.finish(after)
+        }
+        .ForOf { init, expr, body } => {
+            let top = d.add(.Loop, NO_NODE, NO_FLOW)
+            let after = d.label()
+            d.visit(a, b, expr)
+            d.join(top, d.cur)
+            d.cur = top
+            d.join(after, d.cur)
+            d.visit(a, b, init)
+            if !(a.nodes[init].data is .Var { .. }) { d.assign_target(a, init) }
+            d.body(a, b, body, after, top)
+            d.join(top, d.cur)
+            d.cur = d.finish(after)
+        }
+        .If { cond, yes, no } => {
+            let then = d.label()
+            let other = d.label()
+            let after = d.label()
+            d.condition(a, b, cond, then, other)
+            d.cur = d.finish(then)
+            d.visit(a, b, yes)
+            d.join(after, d.cur)
+            d.cur = d.finish(other)
+            d.visit_opt(a, b, no)
+            d.join(after, d.cur)
+            d.cur = d.finish(after)
+        }
+        .Return(expr) => {
+            d.visit_opt(a, b, expr)
+            d.has_return = true
+            if d.returns != NO_FLOW { d.join(d.returns, d.cur) }
+            d.cur = DEAD
+            d.has_effects = true
+        }
+        .Throw(expr) => {
+            d.visit(a, b, expr)
+            d.cur = DEAD
+            d.has_effects = true
+        }
+        .Break => d.leave(d.breaks)
+        .Continue => d.leave(d.continues)
+        .Switch { expr, cases } => d.clauses(a, b, id, expr, cases)
+        .Try { body, handler, last } => d.try_statement(a, b, body, handler, last)
+        .Eval(expr) => {
+            d.visit(a, b, expr)
+            d.call_statement(a, expr)
+        }
+        .Unary { op, expr } => {
+            if op == syntax.UnaryOp.Not {
+                let yes = d.yes
+                let no = d.no
+                d.toward(a, b, expr, no, yes)
+            } else {
+                d.visit(a, b, expr)
+                if op == syntax.UnaryOp.Delete && a.nodes[expr].data is .Member { .. } { d.assign_target(a, expr) }
+            }
+        }
+        .Step { expr, .. } => {
+            d.visit(a, b, expr)
+            d.assign_target(a, expr)
+        }
+        .Binary { op, left, right } => {
+            if op is .And | .Or | .Nullish {
+                d.logical(a, b, id, op, left, right, false)
+            } else {
+                d.visit(a, b, left)
+                if op == syntax.Op.Comma { d.call_statement(a, left) }
+                d.visit(a, b, right)
+                if op == syntax.Op.Comma { d.call_statement(a, right) }
+            }
+        }
+        .Assign { op, left, right } => {
+            if op is .And | .Or | .Nullish {
+                d.logical(a, b, id, op, left, right, true)
+            } else if op == syntax.Op.Set && a.nodes[left].data is .Array(_) | .Object(_) {
+                // A pattern inside a pattern reads its default first.
+                if was_pattern { d.visit(a, b, right) }
+                d.in_pattern = true
+                d.visit(a, b, left)
+                d.in_pattern = false
+                if !was_pattern { d.visit(a, b, right) }
+                d.assign_target(a, left)
+            } else {
+                d.visit(a, b, left)
+                d.visit(a, b, right)
+                if assignment_of(a, id) is .None {
+                    d.assign_target(a, left)
+                    if op == syntax.Op.Set && a.nodes[left].data is .Index { object, .. } && is_operand(a, object) { d.mutate(.Mutation, id) }
+                }
+            }
+        }
+        .Cond { cond, yes, no } => {
+            let then = d.label()
+            let other = d.label()
+            let after = d.label()
+            let start = d.cur
+            let effects = d.has_effects
+            d.has_effects = false
+            d.condition(a, b, cond, then, other)
+            d.cur = d.finish(then)
+            d.visit(a, b, yes)
+            d.join(after, d.cur)
+            d.cur = d.finish(other)
+            d.visit(a, b, no)
+            d.join(after, d.cur)
+            d.cur = if d.has_effects { d.finish(after) } else { start }
+            d.has_effects = d.has_effects || effects
+        }
+        .Decl { name, init, .. } => {
+            d.visit_all(a, b, a.children(id))
+            if init is .Some(_) || a.nodes[a.parent(a.parent(id))].data is .ForOf { .. } { d.initialized(a, id, name) }
+        }
+        .PatItem { key, name, init, .. } => {
+            d.visit_opt(a, b, key)
+            d.default_value(a, b, init)
+            d.visit(a, b, name)
+        }
+        .Param { name, ty, init, .. } => {
+            d.visit_opt(a, b, ty)
+            d.default_value(a, b, init)
+            d.visit(a, b, name)
+        }
+        .Member { .. } | .Index { .. } | .NonNull(_) => {
+            if is_chain(a, id) { d.chain_top(a, b, id) } else { d.visit_all(a, b, a.children(id)) }
+        }
+        .Call { callee, type_args, args, .. } => {
+            if is_chain(a, id) {
+                d.chain_top(a, b, id)
+            } else if a.nodes[skip_parens(a, callee)].data is .Func { .. } {
+                d.visit_all(a, b, type_args)
+                d.visit_all(a, b, args)
+                d.visit(a, b, callee)
+            } else {
+                d.visit_all(a, b, a.children(id))
+            }
+            if a.nodes[callee].data is .Super { d.mutate(.Call, id) }
+            if a.nodes[callee].data is .Member { object, name, .. } && (name == "push" || name == "unshift") && is_operand(a, object) { d.mutate(.Mutation, id) }
+        }
+        .Object(_) | .Array(_) | .Prop { .. } | .Spread(_) => {
+            d.in_pattern = was_pattern
+            d.visit_all(a, b, a.children(id))
+        }
+        _ => d.visit_all(a, b, a.children(id))
+    }
+    d.in_pattern = was_pattern
+}
+
+priv fn Drawing.leave(mut d: Drawing, target: u32) {
+    if target == NO_FLOW { return }
+    d.join(target, d.cur)
+    d.cur = DEAD
+    d.has_effects = true
+}
+
+/// A block that may throw anywhere, but where only a write changes what is known.
+priv fn Drawing.try_statement(mut d: Drawing, a: syntax.Ast, b: Bound, body: u32, handler: Option<u32>, last: Option<u32>) {
+    let returns = d.returns
+    let throws = d.throws
+    let normal = d.label()
+    let left = d.label()
+    let thrown = d.label()
+    if last is .Some(_) { d.returns = left }
+    d.join(thrown, d.cur)
+    d.throws = thrown
+    d.visit(a, b, body)
+    d.join(normal, d.cur)
+    if handler is .Some(h) {
+        d.cur = d.finish(thrown)
+        thrown = d.label()
+        d.join(thrown, d.cur)
+        d.throws = thrown
+        d.visit(a, b, h)
+        d.join(normal, d.cur)
+    }
+    d.returns = returns
+    d.throws = throws
+    let .Some(f) = last else {
+        d.cur = d.finish(normal)
+        return
+    }
+    let entry = d.label()
+    for way in [normal, thrown, left] { d.g.nodes[entry].before.append_copy(d.g.nodes[way].before.clone()) }
+    d.cur = entry
+    d.visit(a, b, f)
+    if d.cur == DEAD { return }
+    // Each way in goes on separately, knowing only what it knew.
+    let end = d.cur
+    if d.returns != NO_FLOW && d.g.nodes[left].before.len() > 0 { d.join(d.returns, d.reduced(entry, left, end)) }
+    if d.throws != NO_FLOW && d.g.nodes[thrown].before.len() > 0 { d.join(d.throws, d.reduced(entry, thrown, end)) }
+    d.cur = if d.g.nodes[normal].before.len() > 0 { d.reduced(entry, normal, end) } else { DEAD }
+}
+
+/// The point `end` after a `finally` entered at `entry`, for who came by `way`.
+priv fn Drawing.reduced(mut d: Drawing, entry: u32, way: u32, end: u32) -> u32 {
+    let at = d.add(.Reduce, NO_NODE, end)
+    d.g.nodes[at].from = entry
+    d.g.nodes[at].before = d.g.nodes[way].before.clone()
+    at
+}
+
+/// A call that stands as a statement may never return, or may assert something.
+priv fn Drawing.call_statement(mut d: Drawing, a: syntax.Ast, id: u32) {
+    if d.cur != DEAD && a.nodes[id].data is .Call { callee, .. } && is_dotted(a, callee) { d.mutate(.Call, id) }
+}
+
+/// The default of a parameter or of a name in a pattern may not run.
+priv fn Drawing.default_value(mut d: Drawing, a: syntax.Ast, b: Bound, init: Option<u32>) {
+    let .Some(e) = init else { return }
+    let entry = d.cur
+    d.visit(a, b, e)
+    if entry == DEAD || entry == d.cur { return }
+    let after = d.label()
+    d.join(after, entry)
+    d.join(after, d.cur)
+    d.cur = d.finish(after)
+}
+
+/// Every name a declaration gives a value to.
+priv fn Drawing.initialized(mut d: Drawing, a: syntax.Ast, id: u32, name: u32) {
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+        for i in a.children(name) {
+            if a.nodes[i].data is .PatItem { name: inner, .. } { d.initialized(a, i, inner) }
+        }
+        return
+    }
+    if d.cur != DEAD { d.mutate(.Assign, id) }
+}
+
+priv fn Drawing.assign_target(mut d: Drawing, a: syntax.Ast, id: u32) {
+    if d.cur == DEAD { return }
+    if is_reference(a, id) {
+        d.mutate(.Assign, id)
+        return
+    }
+    match a.nodes[id].data {
+        .Array(items) => {
+            for i in items {
+                if a.nodes[i].data is .Spread(e) { d.assign_target(a, e) } else { d.pattern_target(a, i) }
+            }
+        }
+        .Object(props) => {
+            for p in props {
+                match a.nodes[p].data {
+                    .Prop { value, .. } => d.pattern_target(a, value)
+                    .Short(name) | .ShortInit { name, .. } => d.assign_target(a, name)
+                    .Spread(e) => d.assign_target(a, e)
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Drawing.pattern_target(mut d: Drawing, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .Assign { op: .Set, left, .. } { d.assign_target(a, left) } else { d.assign_target(a, id) }
+}
+
+/// `&&`, `||`, `??` and their assigning forms.
+priv fn Drawing.logical(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, op: syntax.Op, left: u32, right: u32, assigns: bool) {
+    if !is_whole(a, id) {
+        d.logical_sides(a, b, id, op, left, right, assigns, d.yes, d.no)
+        return
+    }
+    let after = d.label()
+    let start = d.cur
+    let effects = d.has_effects
+    d.has_effects = false
+    d.logical_sides(a, b, id, op, left, right, assigns, after, after)
+    d.cur = if d.has_effects { d.finish(after) } else { start }
+    d.has_effects = d.has_effects || effects
+}
+
+priv fn Drawing.logical_sides(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, op: syntax.Op, left: u32, right: u32, assigns: bool, yes: u32, no: u32) {
+    let then = d.label()
+    if op == syntax.Op.And { d.condition(a, b, left, then, no) } else { d.condition(a, b, left, yes, then) }
+    d.cur = d.finish(then)
+    if assigns {
+        d.toward(a, b, right, yes, no)
+        d.assign_target(a, left)
+        d.outcomes(a, id, yes, no)
+    } else {
+        d.condition(a, b, right, yes, no)
+    }
+}
+
+/// An optional chain, whose parts after `?.` may not run.
+priv fn Drawing.chain_top(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    if !is_whole(a, id) {
+        d.chain(a, b, id, d.yes, d.no)
+        return
+    }
+    let after = d.label()
+    let start = d.cur
+    d.chain(a, b, id, after, after)
+    d.cur = if d.has_effects { d.finish(after) } else { start }
+}
+
+priv fn Drawing.chain(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, yes: u32, no: u32) {
+    let inner = chain_object(a, id)
+    let rooted = is_chain_root(a, id)
+    let present = if rooted { d.label() } else { yes }
+    d.toward(a, b, inner, present, no)
+    if !is_chain(a, inner) || ends_chain(a, inner) { d.outcomes(a, inner, present, no) }
+    if rooted { d.cur = d.finish(present) }
+    let old_yes = d.yes
+    let old_no = d.no
+    d.yes = yes
+    d.no = no
+    match a.nodes[id].data {
+        .Index { index, .. } => d.visit(a, b, index)
+        .Call { type_args, args, .. } => {
+            d.visit_all(a, b, type_args)
+            d.visit_all(a, b, args)
+        }
+        _ => {}
+    }
+    d.yes = old_yes
+    d.no = old_no
+    if ends_chain(a, id) { d.outcomes(a, id, yes, no) }
+}
+
+priv fn Drawing.clauses(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, expr: u32, cases: Vec<u32>) {
+    let after = d.label()
+    d.visit(a, b, expr)
+    let breaks = d.breaks
+    let before = d.before_switch
+    d.breaks = after
+    d.before_switch = d.cur
+    let tells = a.nodes[expr].data is .True || narrows(a, expr)
+    let falling: u32 = DEAD
+    let has_default = false
+    let i: u64 = 0
+    while i < cases.len() {
+        let start = i
+        while i + 1 < cases.len() && is_empty_case(a, cases[i]) {
+            if falling == DEAD { d.cur = d.before_switch }
+            has_default = has_default || a.nodes[cases[i]].data is .Case { cond: .None, .. }
+            d.case_clause(a, b, cases[i])
+            i += 1
+        }
+        let entered = d.label()
+        if tells && d.before_switch != DEAD {
+            d.join(entered, d.clause(id, start, i + 1))
+        } else {
+            d.join(entered, d.before_switch)
+        }
+        d.join(entered, falling)
+        d.cur = d.finish(entered)
+        has_default = has_default || a.nodes[cases[i]].data is .Case { cond: .None, .. }
+        d.case_clause(a, b, cases[i])
+        falling = d.cur
+        i += 1
+    }
+    d.join(after, d.cur)
+    // Not entering any clause is one more way out, which the checker may find impossible.
+    if !has_default && d.before_switch != DEAD { d.join(after, d.clause(id, 0, 0)) }
+    d.breaks = breaks
+    d.before_switch = before
+    d.cur = d.finish(after)
+}
+
+priv fn is_empty_case(a: syntax.Ast, id: u32) -> bool { if a.nodes[id].data is .Case { stmts, .. } { stmts.len() == 0 } else { false } }
+
+priv fn Drawing.clause(mut d: Drawing, id: u32, from: u64, to: u64) -> u32 {
+    let before = d.before_switch
+    d.refer(before)
+    let at = d.add(.Switch, id, before)
+    d.g.nodes[at].from = from.to_u32()
+    d.g.nodes[at].to = to.to_u32()
+    at
+}
+
+priv fn Drawing.case_clause(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32) {
+    let .Case { cond, stmts } = a.nodes[id].data else { return }
+    d.g.at[id] = d.cur
+    let cur = d.cur
+    d.cur = d.before_switch
+    d.visit_opt(a, b, cond)
+    d.cur = cur
+    d.visit_all(a, b, stmts)
+}
+
+// ---- What the shape of the syntax says ----
+
+/// `id` without the parentheses around it. Unlike `skip_down`, casts stay.
+pub fn skip_parens(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while (a.nodes[at].data is .Paren(e)) { at = e }
+    at
+}
+
+/// Whether the function `id` is written as an expression, and so sees what was known of
+/// constants around it.
+pub fn sees_out(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { kind, .. } => {
+            let up = a.parent(id)
+            match a.nodes[up].data {
+                .MethodDef { .. } => true
+                .CMethod { .. } | .Accessor { .. } => a.nodes[a.parent(up)].data is .Class { is_expr: true, .. }
+                _ => kind is .Expr | .Arrow
+            }
+        }
+        _ => false
+    }
+}
+
+/// Whether `id` is a function written where it is called, so that it runs with what is around it.
+pub fn called_at_once(a: syntax.Ast, id: u32) -> bool {
+    let .Func { kind, mods, .. } = a.nodes[id].data else { return false }
+    if !(kind is .Expr | .Arrow) || mods.is_async || mods.is_gen { return false }
+    let at = id
+    while (a.nodes[a.parent(at)].data is .Paren(_)) { at = a.parent(at) }
+    a.nodes[a.parent(at)].data is .Call { callee, .. } && callee == at
+}
+
+/// The assignment, step or loop that writes `id`, if one does.
+pub fn assignment_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return .None }
+        match a.nodes[up].data {
+            .Assign { left, .. } => { return if left == at { .Some(up) } else { .None } }
+            .Step { .. } => { return .Some(up) }
+            .ForOf { init, .. } => { return if init == at { .Some(up) } else { .None } }
+            .Paren(_) | .Array(_) | .NonNull(_) => { at = up }
+            .Spread(_) => {
+                at = up
+                if a.nodes[a.parent(up)].data is .Object(_) { at = a.parent(up) }
+            }
+            .Short(_) => { at = a.parent(up) }
+            .ShortInit { name, .. } => {
+                if name != at { return .None }
+                at = a.parent(up)
+            }
+            .Prop { key, .. } => {
+                if key == at { return .None }
+                at = a.parent(up)
+            }
+            _ => { return .None }
+        }
+    }
+}
+
+/// Whether what writes `id` reads it first: `+=` or `++`, but not `??=`.
+pub fn is_updated(a: syntax.Ast, id: u32) -> bool {
+    let .Some(by) = assignment_of(a, id) else { return false }
+    match a.nodes[by].data {
+        .Assign { op, .. } => !(op is .Set | .And | .Or | .Nullish)
+        .Step { .. } => true
+        _ => false
+    }
+}
+
+/// Whether `id` is the target of something like `x = x + 1`, which TypeScript takes for `x += 1`.
+pub fn is_like_update(a: syntax.Ast, id: u32) -> bool {
+    let .Some(by) = assignment_of(a, id) else { return false }
+    let .Assign { op: .Set, right, .. } = a.nodes[by].data else { return false }
+    let .Binary { op, .. } = a.nodes[skip_parens(a, right)].data else { return false }
+    op is .Shl | .Shr | .UShr | .Add | .Sub | .Mul | .Div | .Mod | .Pow
+}
+
+/// Whether `id` is part of an optional chain: `b` and `c` of `a?.b.c`.
+pub fn is_chain(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Member { object, opt, .. } => opt || chain_below(a, object)
+        .Index { object, opt, .. } => opt || chain_below(a, object)
+        .Call { callee, opt, .. } => opt || chain_below(a, callee)
+        // `a?.b!` is one only when the chain goes on after it.
+        .NonNull(inner) => {
+            let up = a.parent(id)
+            let goes_on = match a.nodes[up].data {
+                .Member { object, .. } => object == id
+                .Index { object, .. } => object == id
+                .Call { callee, .. } => callee == id
+                .NonNull(_) => is_chain(a, up)
+                _ => false
+            }
+            goes_on && chain_below(a, inner)
+        }
+        _ => false
+    }
+}
+
+priv fn chain_below(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Member { .. } | .Index { .. } | .Call { .. } => is_chain(a, id)
+        .NonNull(inner) => chain_below(a, inner)
+        _ => false
+    }
+}
+
+/// What the last link of a chain is read from.
+pub fn chain_object(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Member { object, .. } => object
+        .Index { object, .. } => object
+        .Call { callee, .. } => callee
+        .NonNull(e) => e
+        _ => id
+    }
+}
+
+/// Whether `id` has the `?.` itself.
+pub fn is_chain_root(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .Member { opt: true, .. } | .Index { opt: true, .. } | .Call { opt: true, .. }
+}
+
+/// Whether `id` is what a `?.` tests.
+pub fn stops_chain(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    is_chain_root(a, up) && chain_object(a, up) == id
+}
+
+/// Whether the chain stops at `id` rather than going on around it.
+pub fn ends_chain(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    !is_chain(a, up) || is_chain_root(a, up) || chain_object(a, up) != id
+}
+
+priv fn joins_paths(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Paren(e) => { at = e }
+            .Unary { op: .Not, expr } => { at = expr }
+            .Binary { op, .. } => { return op is .And | .Or | .Nullish }
+            _ => { return false }
+        }
+    }
+}
+
+/// Whether nothing around `id` branches on it.
+priv fn is_whole(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while (a.nodes[a.parent(at)].data is .Paren(_) | .Unary { op: .Not, .. }) { at = a.parent(at) }
+    let up = a.parent(at)
+    match a.nodes[up].data {
+        .If { cond, .. } => cond != at
+        .While { cond, .. } => cond != at
+        .Do { cond, .. } => cond != at
+        .Cond { cond, .. } => cond != at
+        .For { cond, .. } => cond != .Some(at)
+        .Binary { op, .. } => !(op is .And | .Or | .Nullish)
+        _ => !(is_chain(a, up) && chain_object(a, up) == at)
+    }
+}
+
+/// `a` or `a.b.c`, whose callee can be known to never return.
+priv fn is_dotted(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) | .This => true
+        .Paren(e) => is_dotted(a, e)
+        .Member { object, .. } => is_dotted(a, object)
+        _ => false
+    }
+}
+
+/// Whether `id` names something flow can follow.
+pub fn is_reference(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) | .This => true
+        .Member { object, .. } => is_reference(a, object)
+        .Paren(e) | .NonNull(e) => is_reference(a, e)
+        .Index { object, index, .. } => (a.nodes[index].data is .Str(_) | .TplText(_) | .Num(_) || is_entity(a, index)) && is_reference(a, object)
+        .Binary { op: .Comma, right, .. } => is_reference(a, right)
+        .Assign { left, .. } => !(a.nodes[left].data is .Object(_) | .Array(_))
+        _ => false
+    }
+}
+
+priv fn holds_reference(a: syntax.Ast, id: u32) -> bool {
+    is_reference(a, id) || (is_chain(a, id) && holds_reference(a, chain_object(a, id)))
+}
+
+priv fn is_operand(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(e) => is_operand(a, e)
+        .Assign { op: .Set, left, .. } => is_operand(a, left)
+        .Binary { op: .Comma, right, .. } => is_operand(a, right)
+        _ => holds_reference(a, id)
+    }
+}
+
+priv fn is_typeof(a: syntax.Ast, tested: u32, against: u32) -> bool {
+    let .Unary { op: .Typeof, expr } = a.nodes[tested].data else { return false }
+    is_operand(a, expr) && a.nodes[against].data is .Str(_) | .TplText(_)
+}
+
+priv fn is_bool(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .True | .False }
+
+/// Whether `id` being true or false can say something about a reference.
+priv fn narrows(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) | .This => true
+        .Member { .. } | .Index { .. } => holds_reference(a, id)
+        .Call { callee, args, .. } => {
+            for x in args {
+                if holds_reference(a, x) { return true }
+            }
+            a.nodes[callee].data is .Member { object, .. } && holds_reference(a, object)
+        }
+        .Paren(e) | .NonNull(e) => narrows(a, e)
+        .Unary { op, expr } => (op == syntax.UnaryOp.Not || op == syntax.UnaryOp.Typeof) && narrows(a, expr)
+        .Assign { op, left, .. } => {
+            let plain = op is .Set | .And | .Or | .Nullish
+            plain && holds_reference(a, left)
+        }
+        .Binary { op, left, right } => match op {
+            .Eq | .Ne | .LooseEq | .LooseNe => {
+                let flips = (is_bool(a, right) && narrows(a, left)) || (is_bool(a, left) && narrows(a, right))
+                flips || is_operand(a, left) || is_operand(a, right) || is_typeof(a, right, left) || is_typeof(a, left, right)
+            }
+            .InstanceOf => is_operand(a, left)
+            .In | .Comma => narrows(a, right)
+            _ => false
+        }
+        _ => false
+    }
+}
