@@ -16,7 +16,8 @@ pub struct MapRoot {
     /// Its keys are written as `keyof ...`.
     pub lists: bool
     pub renamed: Option<u32>
-    pub ty: u32
+    /// The node of its members' type, which may lead back to the alias being worked out.
+    pub ty: Option<u32>
     pub readonly: syntax.Change
     pub opt: syntax.Change
 }
@@ -44,8 +45,9 @@ pub struct Slots {
 
 pub fn Checker.map_root(mut c: Checker, a: syntax.Ast, node: u32) -> MapRoot {
     if c.ops.maps.lookup(node) is .Some(known) { return known }
-    let root = MapRoot { key: ANY, keys: NEVER, outer: c.outer_params(a, node), over: .None, from: .None, lists: false, renamed: .None, ty: ANY, readonly: .Keep, opt: .Keep }
+    let root = MapRoot { key: ANY, keys: NEVER, outer: c.outer_params(a, node), over: .None, from: .None, lists: false, renamed: .None, ty: .None, readonly: .Keep, opt: .Keep }
     let .TMapped { param, renamed, ty, readonly, opt } = a.nodes[node].data else { return root }
+    root.ty = ty
     root.readonly = readonly
     root.opt = opt
     root.key = c.type_param(a, param)
@@ -61,11 +63,17 @@ pub fn Checker.map_root(mut c: Checker, a: syntax.Ast, node: u32) -> MapRoot {
     if root.from is .None && kind is .Param { bound: .Some(b), .. } && c.t.kinds[b] is .Keyof(of) { root.from = .Some(of) }
     if root.from is .None && kind is .Keyof(of) { root.from = .Some(of) }
     if renamed is .Some(r) { root.renamed = .Some(c.written(a, r)) }
-    // The type of its members may lead back here, which must find the rest already known.
     c.ops.maps.insert(node, root.clone())
-    if ty is .Some(t) { root.ty = c.written(a, t) }
-    c.ops.maps.insert(node, root.clone())
+    // Nothing may ever ask for its members, but what is wrong there is still said.
+    if ty is .Some(t) {
+        if c.ops.open == 0 { let _ = c.written(a, t) } else { c.ops.unread.push(t) }
+    }
     root
+}
+
+/// The type of the members of a mapped type, before its parameters are known.
+pub fn Checker.map_body(mut c: Checker, a: syntax.Ast, root: MapRoot) -> u32 {
+    if root.ty is .Some(node) { c.written(a, node) } else { ANY }
 }
 
 /// The mapped type at `node` with `args` for the type parameters around it.
@@ -125,7 +133,7 @@ priv fn Checker.mapped_value(mut c: Checker, a: syntax.Ast, root: MapRoot, args:
     let actual = args.clone()
     params.push(root.key)
     actual.push(key)
-    let ty = c.subst(a, root.ty, params, actual)
+    let ty = c.subst(a, c.map_body(a, root), params, actual)
     if root.opt is .Remove && was_opt { c.defined_part(ty) } else { ty }
 }
 
