@@ -3,7 +3,7 @@
 The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
 transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
 5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
-same programs refused. Read `README.md` for the layout and the `blood` skill before writing
+same programs refused. Read `docs/architecture.md` for the layout and the `blood` skill before writing
 Blood.
 
 ## Rules
@@ -15,7 +15,7 @@ Blood.
 - Put a feature in files of its own (`check/classes.blood`, `lower/classes.blood`), with one
   line in the shared `match` that calls it. Others are editing the shared files too.
 - Do not reformat, rename or move code outside your area.
-- Update the README's lists when a feature lands.
+- Update the lists in `docs/support.md` when a feature lands.
 
 ## Setup and checks
 

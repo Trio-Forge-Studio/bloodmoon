@@ -1,0 +1,97 @@
+# How Bloodmoon works
+
+Notes for those who work on the compiler. [AGENTS.md](../AGENTS.md) has the rules, and
+[support.md](support.md) says what works.
+
+## Building and running
+
+A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It
+follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
+3.0.0-dev-d850993: the same Luau, byte for byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
+
+```sh
+blood build -o bloodmoon.exe
+./bloodmoon.exe [-p DIR] [--json]        # a project, as `rbxtsc` does
+./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
+```
+
+One file's project is the nearest folder around it whose `node_modules` has
+`@rbxts/compiler-types`. `--project DIR` names another: the fixtures here have no packages of
+their own, so they need `--project oracle`.
+
+## How it works
+
+`syntax` scans and parses, `check` binds names and checks types, `lower` turns the checked
+tree into a Luau tree, and `luau` names temporaries and prints it.
+
+| Where | What |
+|---|---|
+| `syntax/` | Tokens, comments, the tree and the parser |
+| `library/` | Finds a project's declaration files, the way TypeScript does |
+| `check/` | Symbols, types, flow narrowing and inference |
+| `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
+| `luau/` | The Luau tree, temporary names and the printer |
+| `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
+| `rojo/` | Rojo project files, and where each file ends up in Roblox |
+| `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
+| `rbxts/` | What roblox-ts says when it refuses a program |
+| `report/` | Problems for a terminal, one per line, or as JSON |
+| `golden/` | What stock roblox-ts makes of each fixture |
+| `bench/` | How long each stage takes, and how that grows |
+| `oracle/` | A project with stock roblox-ts, for writing `golden/` |
+| `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
+
+### The order of evaluation
+
+roblox-ts keeps a value in a variable only when what runs before its use could change it. To
+know that, lowering asks what a piece of Luau does: `l.effects(expr)` and
+`l.effects_of(statements)` in `lower/effects.blood`, then `l.commute(x, y)`.
+
+| To lower | Call |
+|---|---|
+| Several expressions that run in order | `l.in_order(a, mut out, ids)`, or `l.ordered` when they are lowered already |
+| The arguments of a call | `l.args_in_order(a, mut out, ids)`, which also says what they do |
+| A macro, or anything that uses its operands in its own order | `l.plan(operands)`, then `l.settle(...)` |
+| A table filled one field after the other | `l.put(mut out, mut table, key, value)`, then `table.done()` |
+| A place that is written after a value is worked out | `l.slot(...)`, then `l.steady_slot(...)` |
+| An expression whose value is dropped | `l.dropped(expr)` |
+
+What the effects depend on is marked on the Luau tree: which variable a name stands for, and
+the facts at the top of `luau/tree.blood`. `l.expr` and `l.declared` mark what they make. A
+variable of the program must come from one of them: `luau.name` is for names of the compiler.
+
+### How types compare
+
+Whether one type fits another follows TypeScript's `isTypeRelatedTo`: one function,
+`Checker.relate` in `check/relate.blood`, for assignability, comparability, subtypes and
+identity. What a class or interface does with each type parameter, unknown properties of
+literals and types whose every property is optional are part of it.
+
+| To | Call |
+|---|---|
+| Ask whether a value of one type can go where another is wanted | `c.assignable(a, from, to)` |
+| Ask whether two types overlap, as `===` and `as` do | `c.comparable(a, x, y)` |
+| Ask it in another relation | `c.related(a, .Sub, from, to)` |
+| Report an expression that does not fit, at the part of it that is wrong | `c.expect_assignable(a, at, expr, given, wanted, code)` |
+| Name a type in an error | `c.shown(a, ty)` |
+
+## How far it is
+
+`node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
+come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a case,
+and each program inside its tests of the compiler, a snippet. `golden/conformance.txt` keeps the
+numbers and what stops each other file, case and snippet.
+A TEXT argument shows the first difference of those whose path has it.
+
+`node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
+finds what costs more than its share as a program grows.
+
+`node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript.
+Both must print the same.
+
+`node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
+difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
+
+`node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
+`golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
+`project/include.blood`, the runtime library that goes into every project.
