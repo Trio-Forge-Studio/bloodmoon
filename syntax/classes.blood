@@ -51,11 +51,13 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
     }
     p.expect(.LBrace, "`{`")?
     let members: Vec<u32> = []
+    let outer = p.enter_class()
     while !p.eat(.RBrace) {
         if p.at(.Eof) { fail p.wanted("`}`") }
         if p.eat(.Semi) { continue }
         members.push(p.class_member()?)
     }
+    p.words = outer
     p.finish(from, .Class {
         name, type_params: move type_params, base, implements: move implements, members: move members, decorators: move decorators, is_expr, mods
     })
@@ -105,11 +107,11 @@ pub fn Parser.class_member(mut p: Parser) -> u32 fails { Syntax } {
     let mods = MemberMods {}
     while p.at_modifier() {
         let word = p.text_at(p.pos)
-        if word == "async" { fail unsupported(p, "async methods") }
+        if word == "async" { break }
         note(mut mods, word)
         p.pos += 1
     }
-    if p.at(.Star) { fail unsupported(p, "generators") }
+    let made = p.method_mods()?
     if p.at(.LBracket) && p.peek(1) == Tok.Word && p.peek(2) == Tok.Colon {
         let index = p.member()?
         p.end_statement()?
@@ -129,8 +131,8 @@ pub fn Parser.class_member(mut p: Parser) -> u32 fails { Syntax } {
     }
     let key = p.prop_key()?
     let opt = p.eat(.Question)
-    if p.at(.LParen) || p.at(.Lt) {
-        let func = p.function_rest(from, .Method, .None, Mods {})?
+    if made.is_async || made.is_gen || p.at(.LParen) || p.at(.Lt) {
+        let func = p.function_rest(from, .Method, .None, made)?
         return p.finish(from, .CMethod { key, opt, func, decorators: move decorators, mods })
     }
     let definite = p.eat(.Bang)

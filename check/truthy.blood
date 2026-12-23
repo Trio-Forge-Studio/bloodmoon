@@ -1,0 +1,97 @@
+namespace check
+
+/// Reports a function or a promise tested for being there when it always is, unless `body`
+/// goes on to use it. This is how a missing `()` or `await` shows.
+pub fn Checker.check_tested(mut c: Checker, a: syntax.Ast, cond: u32, body: Option<u32>) {
+    let at = bare(a, cond)
+    c.check_operand(a, at, body)
+    while a.nodes[at].data is .Binary { op, left, .. } {
+        if !(op is .Or | .Nullish) { return }
+        at = bare(a, left)
+        c.check_operand(a, at, body)
+    }
+}
+
+/// The same for the left of an `&&`, or of any such operator that decides an `if`.
+pub fn Checker.check_left(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32) {
+    let up = a.parent(id)
+    while a.nodes[up].data is .Paren(_) || is_logical(a, up) { up = a.parent(up) }
+    if a.nodes[up].data is .If { yes, .. } {
+        c.check_tested(a, left, .Some(yes))
+    } else if op == syntax.Op.And {
+        c.check_tested(a, left, .None)
+    }
+}
+
+/// `id` without its parentheses.
+priv fn bare(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[at].data is .Paren(expr) { at = expr }
+    at
+}
+
+priv fn is_logical(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Binary { op, .. } && op is .And | .Or | .Nullish }
+
+priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, body: Option<u32>) {
+    let at = cond
+    if is_logical(a, cond) && a.nodes[cond].data is .Binary { right, .. } { at = bare(a, right) }
+    if is_logical(a, at) {
+        c.check_tested(a, at, body)
+        return
+    }
+    let ty = c.node_ty[at]
+    let parts = c.t.parts(ty)
+    if parts.len() == 0 { return }
+    let calls = true
+    let promise = true
+    for part in parts {
+        if c.calls_of(a, part).len() == 0 { calls = false }
+        if c.promised(a, part) is .None { promise = false }
+    }
+    if !calls && !promise { return }
+    let named = a.nodes[at].data is .Ident(_) | .Member { .. }
+    if !named && !promise { return }
+    if named && (c.used_after(a, cond, at) || (body is .Some(b) && c.uses_tested(a, b, at, true))) { return }
+    if promise {
+        c.report(at, 2801, "This condition will always return true since this '${c.t.show(ty)}' is always defined.")
+    } else {
+        c.report(at, 2774, "This condition will always return true since this function is always defined. Did you mean to call it instead?")
+    }
+}
+
+/// Whether what follows `cond` in its run of `&&` names `tested`.
+priv fn Checker.used_after(c: Checker, a: syntax.Ast, cond: u32, tested: u32) -> bool {
+    let at = a.parent(cond)
+    while a.nodes[at].data is .Binary { op: .And, right, .. } {
+        if c.uses_tested(a, right, tested, false) { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether `tested` is named under `id`: by `whole` path, or by its last name alone.
+priv fn Checker.uses_tested(c: Checker, a: syntax.Ast, id: u32, tested: u32, whole: bool) -> bool {
+    if c.same_path(a, id, tested, whole) { return true }
+    // The name in `{ f }` is the property, for TypeScript.
+    if a.nodes[id].data is .Short(_) { return false }
+    for child in a.children(id) {
+        if c.uses_tested(a, child, tested, whole) { return true }
+    }
+    false
+}
+
+/// Whether two accesses read one declaration, as far as they have been checked.
+priv fn Checker.same_prop(c: Checker, x: u32, y: u32) -> bool {
+    let .Some(mine) = c.node_prop.lookup(x) else { return true }
+    mine == (c.node_prop.lookup(y) ?? mine)
+}
+
+priv fn Checker.same_path(c: Checker, a: syntax.Ast, x: u32, y: u32, whole: bool) -> bool {
+    match a.nodes[x].data {
+        .Ident(_) => a.nodes[y].data is .Ident(_) && c.b.of[x] == c.b.of[y] && c.b.of[x] != NO_SYM
+        .This => a.nodes[y].data is .This
+        .Member { object, name, .. } => a.nodes[y].data is .Member { object: other, name: same, .. } && name == same && (if whole { c.same_path(a, object, other, whole) } else { c.same_prop(x, y) })
+        .Call { callee, .. } => a.nodes[y].data is .Call { callee: other, .. } && whole && c.same_path(a, callee, other, whole)
+        _ => false
+    }
+}

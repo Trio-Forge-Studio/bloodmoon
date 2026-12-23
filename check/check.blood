@@ -74,6 +74,7 @@ pub struct Checker {
     priv array_sym: u32
     priv string_sym: u32
     priv number_sym: u32
+    pub promise_sym: u32
 }
 
 /// How a test narrows a reference.
@@ -99,13 +100,14 @@ pub fn check(a: syntax.Ast) -> Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(),
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, constants: Map.new(), valued: Set.new()
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new()
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
     c.array_sym = c.b.lib_type("Array")
     c.string_sym = c.b.lib_type("String")
     c.number_sym = c.b.lib_type("Number")
+    c.promise_sym = c.b.lib_type("Promise")
     for i in 0..a.files.len() {
         if a.files[i].origin != syntax.Origin.Module { continue }
         c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
@@ -1063,6 +1065,8 @@ pub fn Checker.required(c: Checker, sig: u32) -> u64 {
     for i in 0..c.t.sigs[sig].params.len() {
         if !c.t.sigs[sig].params[i].opt && !c.t.sigs[sig].params[i].rest { least = i + 1 }
     }
+    // A last parameter that takes `void` may be left out.
+    while least > 0 && c.t.parts(c.t.sigs[sig].params[least - 1].ty).contains(VOID) { least -= 1 }
     least
 }
 
@@ -1227,6 +1231,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Eval(expr) => { let _ = c.expr(a, expr, .None) }
         .If { cond, yes, no } => {
             let ways = c.condition(a, cond)
+            c.check_tested(a, cond, .Some(yes))
             c.flow = ways.0.clone()
             c.statement(a, yes)
             let first = c.flow.clone()
@@ -1484,6 +1489,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Call { callee, type_args, args, opt } => c.call(a, id, callee, type_args, args, opt, wanted)
         .New { callee, type_args, args } => c.construct(a, id, callee, type_args, args, wanted)
         .Func { .. } => c.function(a, id, wanted)
+        .Unary { op: .Await, expr } => c.await_expression(a, id, expr, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
@@ -1501,6 +1507,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Assign { op, left, right } => c.assign(a, id, op, left, right)
         .Cond { cond, yes, no } => {
             let ways = c.condition(a, cond)
+            c.check_tested(a, cond, .Some(yes))
             c.flow = ways.0.clone()
             let first = c.expr(a, yes, wanted)
             let then = c.flow.clone()
@@ -1880,6 +1887,7 @@ pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         }
         let skipped = c.flow.clone()
         c.flow = c.join(skipped, after)
+        c.check_left(a, id, op, left)
         let kept = if op == syntax.Op.And {
             c.falsy_part(first)
         } else if op == syntax.Op.Or {

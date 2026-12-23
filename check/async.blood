@@ -1,0 +1,105 @@
+namespace check
+
+/// The `T` of a `Promise<T>`, or of a type built on one.
+pub fn Checker.promised(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym, name, args } => {
+            if c.b.syms[sym].lib && (name == "Promise" || name == "PromiseLike") { return .Some(args[0]) }
+            for base in c.bases_of(a, sym, args) {
+                if c.promised(a, base) is .Some(inner) { return .Some(inner) }
+            }
+            .None
+        }
+        .Param { bound: .Some(b), .. } => c.promised(a, b)
+        .Inter(items) => {
+            for i in items {
+                if c.promised(a, i) is .Some(inner) { return .Some(inner) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// `ty` with every promise in it settled, and type parameters left as they are.
+pub fn Checker.unpromised(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let out: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        out.push(if c.promised(a, part) is .Some(inner) { c.unpromised(a, inner) } else { part })
+    }
+    c.t.union(out)
+}
+
+/// What `await` gives for a value of type `ty`.
+priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+    let out = c.unpromised(a, ty)
+    for part in c.t.parts(out) {
+        let kind = c.t.kinds[part].clone()
+        // TypeScript makes these an `Awaited<T>`.
+        let open = kind is .Param { bound, .. } && (bound is .None || (bound is .Some(b) && (b == UNKNOWN || b == ANY || b == DEFINED)))
+        if open { c.report(node, 0, "Bloodmoon cannot await a type parameter yet") }
+        if c.prop(a, part, "then") is .Some(p) && c.calls_of(a, p.ty).len() > 0 {
+            c.report(node, 0, "Bloodmoon can only await a `Promise`, not another type with a method `then`")
+        }
+    }
+    out
+}
+
+/// Types `await expr`.
+pub fn Checker.await_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, wanted: Option<u32>) -> u32 {
+    let ty = c.expr(a, expr, c.or_promise(a, expr, wanted))
+    c.awaited(a, id, ty)
+}
+
+pub fn Checker.promise_of(mut c: Checker, ty: u32) -> u32 { c.t.reference(c.promise_sym, "Promise", [ty]) }
+
+/// The type asked of `expr` where both a `T` and a promise of one will do.
+priv fn Checker.or_promise(mut c: Checker, a: syntax.Ast, expr: u32, wanted: Option<u32>) -> Option<u32> {
+    let .Some(to) = wanted else { return .None }
+    let plain = c.unpromised(a, to)
+    // Neither is ever a promise, and a literal needs to know its properties.
+    if c.promise_sym == NO_SYM || a.nodes[a.skip_down(expr)].data is .Object(_) | .Array(_) | .Func { .. } { return .Some(plain) }
+    .Some(c.t.union([plain, c.promise_of(plain)]))
+}
+
+priv fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data is .Func { mods, .. } { mods } else { syntax.Mods {} } }
+
+/// What `return` must give in `func`, when its callers are to get `ty`.
+pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
+    let .Some(outer) = ty else { return .None }
+    if mods_of(a, func).is_async { .Some(c.unpromised(a, outer)) } else { ty }
+}
+
+/// What callers of `func` get when its body gives `ty`.
+pub fn Checker.outer_return(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 {
+    if mods_of(a, func).is_gen { c.report(func, 0, "Bloodmoon does not support generators yet") }
+    if !mods_of(a, func).is_async { return ty }
+    let plain = c.unpromised(a, ty)
+    c.promise_of(plain)
+}
+
+/// The type asked of what `func` returns, and then what that value counts as.
+pub fn Checker.return_context(mut c: Checker, a: syntax.Ast, func: u32, expr: u32, wanted: Option<u32>) -> Option<u32> {
+    if mods_of(a, func).is_async { c.or_promise(a, expr, wanted) } else { wanted }
+}
+
+pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.unpromised(a, ty) } else { ty } }
+
+/// What a `return` gives, without the parentheses and the `await` that change nothing.
+pub fn returned_expr(a: syntax.Ast, func: u32, expr: u32) -> u32 {
+    let at = expr
+    while a.nodes[at].data is .Paren(inner) { at = inner }
+    if mods_of(a, func).is_async && a.nodes[at].data is .Unary { op: .Await, expr: inner, .. } {
+        at = inner
+        while a.nodes[at].data is .Paren(next) { at = next }
+    }
+    at
+}
+
+/// Reports a return type an async function cannot have.
+pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node: u32, ty: u32) {
+    if !mods_of(a, func).is_async || (c.t.kinds[ty] is .Ref { sym, .. } && sym == c.promise_sym) { return }
+    let plain = c.unpromised(a, ty)
+    c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.t.show(plain)}>'?")
+}
