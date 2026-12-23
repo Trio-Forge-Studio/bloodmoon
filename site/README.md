@@ -28,6 +28,13 @@ It needs Node 22.23 or later.
 | `src/components/docs/` | DocKit's layout for Starlight, and the components the pages use |
 | `wrangler.jsonc`, `public/_headers` | Cloudflare: static assets, the 404 page, cache headers |
 
+## The moon
+
+The landing page shows one file, `src/assets/brand/moon`, as `.svg`, `.webp`, `.avif` or `.png`.
+To change it, put the new file there and delete the old one; `src/lib/moon.ts` takes its shape
+from the file, and the build stops if there is not exactly one. A picture should be about 1040
+pixels wide, twice the width it is shown at, with its glow inside it and a transparent ground.
+
 ## Examples come from the tests
 
 The code on the site is never typed in by hand. `src/lib/golden.ts` reads the fixtures of
