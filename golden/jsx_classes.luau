@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local Base
 do
 	Base = setmetatable({}, {
@@ -42,6 +42,7 @@ do
 		}, self:row())
 	end
 	function Counter:row()
+		local _fn = React.createElement
 		local _attributes = {
 			key = "next",
 		}
@@ -51,7 +52,7 @@ do
 		local _original = self.count
 		self.count += 1
 		_attributes.size = _original
-		return React.createElement(Counter, _attributes)
+		return _fn(Counter, _attributes)
 	end
 end
 local Generic
@@ -109,9 +110,7 @@ local function App(_param)
 	})
 end
 local Arrow = function(props)
-	local _attributes = table.clone(props)
-	setmetatable(_attributes, nil)
-	return React.createElement(App, _attributes)
+	return React.createElement(App, setmetatable(table.clone(props), nil))
 end
 return {
 	App = App,

@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local frame = React.createElement("frame", {
 	size = 1,
 	text = "a",
@@ -18,19 +18,20 @@ local nested = (React.createElement("frame", {
 }), "text ", count, flag and React.createElement("frame"), if flag then React.createElement("frame", {
 	size = 2,
 }) else nil))
--- ▼ ReadonlyArray.map ▼
-local _newValue = table.create(#items)
-local _callback = function(item, i)
+local _fn = React.createElement
+local _arg0 = function(item, i)
 	return React.createElement("textlabel", {
 		key = i,
 		text = item,
 	})
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#items)
 for _k, _v in items do
-	_newValue[_k] = _callback(_v, _k - 1, items)
+	_newValue[_k] = _arg0(_v, _k - 1, items)
 end
 -- ▲ ReadonlyArray.map ▲
-local listed = React.createElement("frame", nil, _newValue)
+local listed = _fn("frame", nil, _newValue)
 local spread = React.createElement(Rows, nil, count, unpack(rows))
 local button = React.createElement(Button, {
 	key = 1,
@@ -64,10 +65,12 @@ local counter = React.createElement(Counter, {
 local either = React.createElement(Either, {
 	id = 1,
 })
-local _exp = React.createElement("frame")
+local _fn_1 = React.createElement
+local _exp = React.Fragment
+local _exp_1 = React.createElement("frame")
 local _original = count
 count += 1
-local fragment = (React.createElement(React.Fragment, nil, _exp, _original, count))
+local fragment = (_fn_1(_exp, nil, _exp_1, _original, count))
 local key = (React.createElement("frame")).key
 local Tag = "frame"
 local named = React.createElement(Tag, {
