@@ -71,8 +71,9 @@ Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong.
 
-Files import and export in every form: lists, names that are strings, `export default`, `export =`,
-`import x = require()`, `import()`, and variables that change.
+Files import and export in every form: lists, names that are strings, `export default`, `export =`
+and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
+that change.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
@@ -92,8 +93,7 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 ## What does not yet
 
 - In projects: declaration files (`declaration`, `composite`), project references, transformers,
-  watch mode, JSON modules, `verbatimModuleSyntax` and the other options `project/options.blood` lists,
-  and importing a property of an `export =` value by its name.
+  watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.

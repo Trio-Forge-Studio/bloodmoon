@@ -6,6 +6,8 @@ pub struct Finder {
     /// `paths`: each pattern, and where it leads, as whole paths.
     pub paths: Vec<Mapped> = []
     pub root_dirs: Vec<str> = []
+    /// Whether JSON files are modules.
+    pub json: bool = false
 }
 
 /// The file a module name means.
@@ -22,7 +24,7 @@ pub struct Mapped {
 }
 
 pub fn Finder.new(c: Config) -> Finder {
-    let f = Finder { base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs") }
+    let f = Finder { base_url: c.text("baseUrl"), root_dirs: c.list("rootDirs"), json: c.is_on("resolveJsonModule") }
     let base = if f.base_url != "" { f.base_url.clone() } else { c.text("pathsBasePath") }
     if c.options.get_view("paths") is .Some(v) && v is .Json(given) && given is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -37,10 +39,31 @@ priv fn is_relative(name: str) -> bool { name == "." || name == ".." || name.sta
 /// The file `name` means in a file of the folder `dir`.
 pub fn Finder.find(f: Finder, dir: str, name: str) -> Option<Found> needs { std.sys.Fs } {
     if name == "" { return .None }
+    if name.ends_with(".json") { return if f.json { f.json_file(dir, name) } else { .None } }
     if f.own_file(dir, name) is .Some(path) { return .Some(Found { real: path.clone(), shown: path.clone() }) }
     if is_relative(name) || rojo.is_absolute(name) { return .None }
     // Only packages are followed to where they really are.
     if package(dir, name) is .Some(path) { .Some(Found { real: real_path(path), shown: path.clone() }) } else { .None }
+}
+
+/// The JSON file a name means, beside the file that asks or in a package.
+priv fn Finder.json_file(f: Finder, dir: str, name: str) -> Option<Found> needs { std.sys.Fs } {
+    if is_relative(name) || rojo.is_absolute(name) {
+        let path = rojo.join(dir, name)
+        return if rojo.is_file(path) { .Some(Found { real: path.clone(), shown: path.clone() }) } else { .None }
+    }
+    let near: Vec<str> = if f.mapping(name) is .Some(m) { m.to.clone() } else if f.base_url != "" { [rojo.join(f.base_url, name)] } else { [] }
+    for path in near {
+        if rojo.is_file(path) { return .Some(Found { real: path.clone(), shown: path.clone() }) }
+    }
+    let at = dir.clone()
+    loop {
+        let path = rojo.join(at, "node_modules/$name")
+        if rojo.is_file(path) { return .Some(Found { real: real_path(path), shown: path.clone() }) }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
 }
 
 /// The file a name means without looking for a package.

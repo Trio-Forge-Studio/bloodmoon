@@ -10,6 +10,11 @@ pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let ty = c.expr(a, expr, .None)
             if c.b.of[id] != NO_SYM { c.sym_ty.insert(c.b.of[id], ty) }
         }
+        .Import { spec, items, .. } | .ExportList { spec: .Some(spec), items, .. } => {
+            for i in items {
+                if a.nodes[i].data is .Specifier { name, from, .. } { c.check_part(a, spec, from ?? name) }
+            }
+        }
         .Func { name: .None, kind: .Decl, body, .. } => {
             let _ = c.symbol_type(a, c.b.of[id])
             if body is .Some(_) { c.declare_function(a, id, c.b.of[id]) }
@@ -18,8 +23,39 @@ pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
     }
 }
 
+/// Checks that what the `export =` of a file gives has the property that `name` takes.
+priv fn Checker.check_part(mut c: Checker, a: syntax.Ast, spec: u32, name: u32) {
+    let file = linked(a, spec)
+    let text = a.outer_name(name)
+    let .Some(sym) = c.b.props.lookup("$file\n$text") else { return }
+    let whole = c.b.part_of.lookup(sym) ?? NO_SYM
+    let ty = c.symbol_type(a, whole)
+    if ty == ANY || c.prop(a, ty, text) is .Some(_) { return }
+    // From here on it is no more than a type of that name, if there is one.
+    c.b.syms[sym].kind = .Interface
+    let seen: Vec<(u32, str)> = []
+    let t = c.b.remote(Remote { file, name: text.clone(), type_only: false }, mut seen)
+    if t.ty == NO_SYM && t.space == NO_SYM {
+        if c.b.syms[whole].name == text {
+            c.report(name, 2617, "'$text' can only be imported by using 'import $text = require(\"${a.spec_text(spec)}\")' or by turning on the 'esModuleInterop' flag and using a default import.")
+        } else {
+            c.report(name, 2305, "Module '\"${a.spec_text(spec)}\"' has no exported member '$text'.")
+        }
+        return
+    }
+    for u in c.b.uses.keys_view() {
+        if c.b.of[u] == sym && !in_type_query(a, u) { c.later.push(Diag { node: u, code: 2693, text: "'${a.text(u)}' only refers to a type, but is being used as a value here." }) }
+    }
+}
+
 /// The type of what a file exports as a whole, or of what `export default` works out.
 pub fn Checker.module_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -> bool {
+    if c.b.part_of.lookup(sym) is .Some(whole) {
+        let from = c.symbol_type(a, whole)
+        let ty = if from != ANY && c.prop(a, from, c.b.syms[sym].name) is .Some(p) { c.read_type(p) } else { ANY }
+        c.sym_ty.insert(sym, ty)
+        return true
+    }
     match a.nodes[decl].data {
         .File(_) => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
         .ExportDefault(expr) | .ExportEquals(expr) => {

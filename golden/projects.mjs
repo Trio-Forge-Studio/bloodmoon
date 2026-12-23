@@ -1,5 +1,6 @@
-// node golden/projects.mjs [NAME]
-// Rewrites what stock roblox-ts makes of the projects in golden/projects.
+// node golden/projects.mjs [NAME [TEXT]]
+// Rewrites what stock roblox-ts makes of the projects in golden/projects. With TEXT, only what
+// it makes of the cases of NAME whose titles have it, and of new ones.
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
@@ -16,7 +17,7 @@ import { createRequire } from "node:module";
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
-const only = process.argv[2];
+const [, , only, some] = process.argv;
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -117,8 +118,17 @@ for (const name of fs.readdirSync(here)) {
 	const list = path.join(here, name, "cases.txt");
 	if (!fs.existsSync(list)) continue;
 	let out = "";
+	const written = path.join(here, name, "cases.out.txt");
+	const kept = new Map();
+	if (some !== undefined && fs.existsSync(written)) {
+		for (const one of fs.readFileSync(written, "utf8").split(/^=== /m).slice(1)) kept.set(one.slice(0, one.indexOf("\n") + 1), one);
+	}
 	for (const one of fs.readFileSync(list, "utf8").split(/^=== /m).slice(1)) {
 		const [title, ...rest] = one.split(/^--- /m);
+		if (kept.has(title) && !title.includes(some)) {
+			out += `=== ${kept.get(title)}`;
+			continue;
+		}
 		const extra = rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]);
 		const { wrong, made, removed } = await build(name, extra);
 		out += `=== ${title}`;
@@ -132,7 +142,7 @@ for (const name of fs.readdirSync(here)) {
 		for (const [f, text] of made) if (base.made.get(f) !== text) out += `--- ${f}\n${is_library(f) ? "" : text}`;
 		out += removed.join("");
 	}
-	fs.writeFileSync(path.join(here, name, "cases.out.txt"), out);
+	fs.writeFileSync(written, out);
 }
 process.chdir(os.tmpdir());
 fs.rmSync(temp, { recursive: true, force: true });
