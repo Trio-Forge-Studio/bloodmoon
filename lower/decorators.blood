@@ -1,28 +1,113 @@
 namespace lower
 
-/// Reports the decorators of a class and what is in it, which have no Luau yet.
-pub fn Lower.no_decorators(mut l: Lower, a: syntax.Ast, id: u32) {
-    let .Class { members, decorators, .. } = a.nodes[id].data else { return }
-    let found: Vec<u32> = decorators.clone()
-    for m in members {
-        match a.nodes[m].data {
-            .CField { decorators: held, .. } => found.append_copy(held)
-            .CMethod { decorators: held, func, .. } => {
-                found.append_copy(held)
-                found.append_move(param_decorators(a, func))
-            }
-            .Ctor { func, .. } | .Accessor { func, .. } => found.append_move(param_decorators(a, func))
-            _ => {}
-        }
-    }
-    for d in found { l.report(d, "Bloodmoon does not support decorators yet") }
+/// What a decorator stands on, for the call that runs it.
+enum Decorated {
+    Class
+    Field { key: u32 }
+    Method { key: luau.Expr }
+    Param { key: luau.Expr, at: u64 }
 }
 
-priv fn param_decorators(a: syntax.Ast, func: u32) -> Vec<u32> {
-    let out: Vec<u32> = []
+/// Runs the decorators of a class: those of its instances' members, then of its static ones,
+/// then its own. `keys` holds the names of decorated methods.
+pub fn Lower.decorators(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr, keys: Map<u32, luau.Expr>) {
+    let .Class { members, decorators, .. } = a.nodes[id].data else { return }
+    for fixed in [false, true] {
+        for m in members {
+            if check.is_static(a, m) != fixed { continue }
+            match a.nodes[m].data {
+                .CMethod { func, decorators: held, .. } => {
+                    let .Some(key) = keys.lookup(m) else { continue }
+                    let calls = l.prepared(a, mut out, held, has_param_decorators(a, func), own, .Method { key: key.clone() })
+                    l.param_decorators(a, mut out, func, own, key)
+                    out.append_move(move calls)
+                }
+                .CField { key, decorators: held, .. } => {
+                    let calls = l.prepared(a, mut out, held, false, own, .Field { key })
+                    out.append_move(move calls)
+                }
+                _ => {}
+            }
+        }
+    }
+    let ctor: Option<u32> = .None
+    for m in members {
+        if ctor is .None && a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { ctor = .Some(func) }
+    }
+    let on_params = if ctor is .Some(func) { has_param_decorators(a, func) } else { false }
+    let calls = l.prepared(a, mut out, a.list(decorators), on_params, own, .Class)
+    if ctor is .Some(func) { l.param_decorators(a, mut out, func, own, .Nil) }
+    out.append_move(move calls)
+}
+
+/// Whether a method needs its name again, for decorators.
+pub fn is_decorated(a: syntax.Ast, m: u32) -> bool {
+    let .CMethod { func, decorators, .. } = a.nodes[m].data else { return false }
+    decorators.len() > 0 || has_param_decorators(a, func)
+}
+
+priv fn has_param_decorators(a: syntax.Ast, func: u32) -> bool { decorated_params(a, func).len() > 0 }
+
+/// The parameters with decorators, with their places.
+priv fn decorated_params(a: syntax.Ast, func: u32) -> Vec<(u64, u32)> {
+    let out: Vec<(u64, u32)> = []
     let .Func { params, .. } = a.nodes[func].data else { return out }
-    for p in params {
-        if a.nodes[p].data is .Param { decorators, .. } { out.append_copy(decorators) }
+    for i in 0..params.len() {
+        if a.nodes[params[i]].data is .Param { decorators, .. } && decorators.len() > 0 { out.push((i, params[i])) }
     }
     out
+}
+
+/// Runs the decorators of a function's parameters, the last parameter's first.
+priv fn Lower.param_decorators(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, func: u32, own: luau.Expr, key: luau.Expr) {
+    let params = decorated_params(a, func)
+    let groups: Vec<Vec<luau.Stmt>> = []
+    for i in 0..params.len() {
+        let .Param { decorators, .. } = a.nodes[params[i].1].data else { continue }
+        groups.push(l.prepared(a, mut out, decorators, i + 1 < params.len(), own, .Param { key: key.clone(), at: params[i].0 }))
+    }
+    backwards(mut out, move groups)
+}
+
+/// Works out the decorators in `out` and answers their calls, the last one's first. `waits`
+/// when others are worked out before any of these is called.
+priv fn Lower.prepared(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, decorators: [u32], waits: bool, own: luau.Expr, on: Decorated) -> Vec<luau.Stmt> {
+    let groups: Vec<Vec<luau.Stmt>> = []
+    for i in 0..decorators.len() {
+        let d = decorators[i]
+        let value = l.expr(a, mut out, d)
+        if (waits || i + 1 < decorators.len()) && l.might_change(a, value, .Some(d)) { value = l.keep(mut out, move value, "decorator") }
+        groups.push(l.decorator_call(a, luau.indexable(move value), own, on))
+    }
+    let calls: Vec<luau.Stmt> = []
+    backwards(mut calls, move groups)
+    calls
+}
+
+priv fn backwards(mut out: Vec<luau.Stmt>, move groups: Vec<Vec<luau.Stmt>>) {
+    for i in 0..groups.len() { out.append_move(std.mem.take(mut groups[groups.len() - 1 - i])) }
+}
+
+/// The statements that call one decorator.
+priv fn Lower.decorator_call(mut l: Lower, a: syntax.Ast, move func: luau.Expr, own: luau.Expr, on: Decorated) -> Vec<luau.Stmt> {
+    match on {
+        .Class => [.Assign { target: own.clone(), op: "=", value: luau.binary(luau.call(move func, [own.clone()]), "or", own.clone()) }]
+        .Field { key } => {
+            // TypeScript lets no name here need statements of its own.
+            let before: Vec<luau.Stmt> = []
+            let name = l.key(a, mut before, key)
+            if before.len() > 0 { l.report(key, "Bloodmoon does not support decorators on such a name yet") }
+            [.Call { expr: luau.call(move func, [own.clone(), move name]) }]
+        }
+        .Param { key, at } => [.Call { expr: luau.call(move func, [own.clone(), key.clone(), luau.number(at.to_i64())]) }]
+        .Method { key } => {
+            let held = l.temp("descriptor")
+            let place = luau.index(own.clone(), key.clone())
+            let given: luau.Expr = .Table([luau.Field { key: luau.string("value"), value: place.clone() }])
+            [
+                .Local { names: [held.clone()], values: [luau.call(move func, [own.clone(), key.clone(), move given])] }
+                .If { cond: held.clone(), yes: [.Assign { target: move place, op: "=", value: luau.prop(held.clone(), "value") }], no: [], chained: false }
+            ]
+        }
+    }
 }

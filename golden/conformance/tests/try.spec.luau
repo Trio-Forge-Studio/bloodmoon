@@ -1,6 +1,23 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 return function()
+	it("should preserve a bare return through finally", function()
+		local events = {}
+		local function run()
+			local _exitType, _returns = TS.try(function()
+				table.insert(events, "try")
+				return TS.TRY_RETURN, table.pack(nil)
+			end, nil, function()
+				table.insert(events, "finally")
+			end)
+			if _exitType then
+				return unpack(_returns, 1, _returns.n)
+			end
+			table.insert(events, "after")
+		end
+		expect(run()).to.equal(nil)
+		expect(table.concat(events, ",")).to.equal("try,finally")
+	end)
 	it("should support try/catch", function()
 		local x = 123
 		TS.try(function()
@@ -36,10 +53,10 @@ return function()
 	it("should support try/catch with return in try block", function()
 		local function foo()
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { "foo" }
+				return TS.TRY_RETURN, table.pack("foo")
 			end, function(e) end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal("foo")
@@ -49,10 +66,10 @@ return function()
 			local _exitType, _returns = TS.try(function()
 				error(nil)
 			end, function()
-				return TS.TRY_RETURN, { "foo" }
+				return TS.TRY_RETURN, table.pack("foo")
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal("foo")
@@ -60,12 +77,12 @@ return function()
 	it("should support try/catch with return in finally block", function()
 		local function foo()
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { 1 }
+				return TS.TRY_RETURN, table.pack(1)
 			end, nil, function()
-				return TS.TRY_RETURN, { 2 }
+				return TS.TRY_RETURN, table.pack(2)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal(2)
@@ -138,14 +155,14 @@ return function()
 		local function foo()
 			local _exitType, _returns = TS.try(function()
 				local _exitType_1, _returns_1 = TS.try(function()
-					return TS.TRY_RETURN, { "foo" }
+					return TS.TRY_RETURN, table.pack("foo")
 				end, function(e) end)
 				if _exitType_1 then
 					return _exitType_1, _returns_1
 				end
 			end, function(e) end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.be.a("string")
@@ -194,14 +211,14 @@ return function()
 			for i = 0, 9 do
 				local _exitType, _returns = TS.try(function()
 					if i == 5 then
-						return TS.TRY_RETURN, { x }
+						return TS.TRY_RETURN, table.pack(x)
 					elseif i % 2 == 0 then
 						return TS.TRY_CONTINUE
 					end
 					x += 1
 				end, function() end)
 				if _exitType == TS.TRY_RETURN then
-					return unpack(_returns)
+					return unpack(_returns, 1, _returns.n)
 				elseif _exitType then
 					continue
 				end
@@ -216,7 +233,7 @@ return function()
 				for i = 0, 9 do
 					local _exitType_1, _returns_1 = TS.try(function()
 						if i == 5 then
-							return TS.TRY_RETURN, { x }
+							return TS.TRY_RETURN, table.pack(x)
 						elseif i % 2 == 0 then
 							return TS.TRY_CONTINUE
 						end
@@ -230,7 +247,7 @@ return function()
 				end
 			end, function() end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal(2)
@@ -310,10 +327,10 @@ return function()
 			local _exitType, _returns = TS.try(function()
 				error("try error")
 			end, nil, function()
-				return TS.TRY_RETURN, { true }
+				return TS.TRY_RETURN, table.pack(true)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 			return false
 		end
@@ -324,10 +341,10 @@ return function()
 			end, function()
 				error("catch error")
 			end, function()
-				return TS.TRY_RETURN, { true }
+				return TS.TRY_RETURN, table.pack(true)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 			return false
 		end

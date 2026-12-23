@@ -10,7 +10,8 @@
 			return v.toExponential(10).replace(/e([+-])(\d)$/, "e$10$2");
 		}
 		if (typeof v === "string") return JSON.stringify(v).replace(/\bundefined\b/g, "nil");
-		if (typeof v === "function") return "function";
+		// A class is a function here and a table in Luau.
+		if (typeof v === "function") return /^class\b/.test(Function.prototype.toString.call(v)) ? "class" : "function";
 		if (typeof v !== "object") return String(v);
 		if (open.includes(v)) return "(again)";
 		const inside = [...open, v];

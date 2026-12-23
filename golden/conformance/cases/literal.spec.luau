@@ -1,5 +1,5 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1).to.equal(1)
@@ -19,41 +19,28 @@ end
 return {
 	test = test,
 }
--- CASE 18
--- Compiled with roblox-ts v3.0.0
-local function test()
-	do
-		expect(1 + 1).to.equal(2)
-		local a = 1
-		local b = 1
-		expect(a + b).to.equal(2)
-	end
-end
-return {
-	test = test,
-}
--- CASE 26
--- Compiled with roblox-ts v3.0.0
+-- CASE 19
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect("foo").to.equal("foo")
-		expect("foo").to.equal("foo")
+		expect('foo').to.equal("foo")
 		expect(`foo`).to.equal("foo")
 		expect(#"foo").to.equal(3)
-		expect(#"foo").to.equal(3)
+		expect(#'foo').to.equal(3)
 		expect(#`foo`).to.equal(3)
-		expect('\"').to.equal('\"')
-		expect(`\"`).to.equal('\"')
-		expect('\"').to.equal('\"')
-		expect(`"`).to.equal('\"')
-		expect('"').to.equal('\"')
+		expect("\"").to.equal("\"")
+		expect(`\"`).to.equal("\"")
+		expect('\"').to.equal("\"")
+		expect(`"`).to.equal("\"")
+		expect('"').to.equal("\"")
 	end
 end
 return {
 	test = test,
 }
--- CASE 40
--- Compiled with roblox-ts v3.0.0
+-- CASE 33
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect("a" .. "b").to.equal("ab")
@@ -65,8 +52,8 @@ end
 return {
 	test = test,
 }
--- CASE 47
--- Compiled with roblox-ts v3.0.0
+-- CASE 40
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = "2"
@@ -78,8 +65,8 @@ end
 return {
 	test = test,
 }
--- CASE 54
--- Compiled with roblox-ts v3.0.0
+-- CASE 47
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = (function()
@@ -97,8 +84,8 @@ end
 return {
 	test = test,
 }
--- CASE 63
--- Compiled with roblox-ts v3.0.0
+-- CASE 56
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = (function()
@@ -116,8 +103,8 @@ end
 return {
 	test = test,
 }
--- CASE 72
--- Compiled with roblox-ts v3.0.0
+-- CASE 65
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = false
@@ -131,8 +118,8 @@ end
 return {
 	test = test,
 }
--- CASE 81
--- Compiled with roblox-ts v3.0.0
+-- CASE 74
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = false
@@ -146,8 +133,8 @@ end
 return {
 	test = test,
 }
--- CASE 90
--- Compiled with roblox-ts v3.0.0
+-- CASE 83
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local foo = {
@@ -160,8 +147,8 @@ end
 return {
 	test = test,
 }
--- CASE 98
--- Compiled with roblox-ts v3.0.0
+-- CASE 91
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1 < 2).to.equal(true)
@@ -172,8 +159,8 @@ end
 return {
 	test = test,
 }
--- CASE 104
--- Compiled with roblox-ts v3.0.0
+-- CASE 97
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1 > 2).to.equal(false)
@@ -184,8 +171,8 @@ end
 return {
 	test = test,
 }
--- CASE 110
--- Compiled with roblox-ts v3.0.0
+-- CASE 103
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1 <= 2).to.equal(true)
@@ -196,8 +183,8 @@ end
 return {
 	test = test,
 }
--- CASE 116
--- Compiled with roblox-ts v3.0.0
+-- CASE 109
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1 >= 2).to.equal(false)
@@ -208,8 +195,8 @@ end
 return {
 	test = test,
 }
--- CASE 122
--- Compiled with roblox-ts v3.0.0
+-- CASE 115
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(not false).to.equal(true)
@@ -219,8 +206,8 @@ end
 return {
 	test = test,
 }
--- CASE 127
--- Compiled with roblox-ts v3.0.0
+-- CASE 120
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local obj = {

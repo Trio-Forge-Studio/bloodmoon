@@ -94,3 +94,4 @@ new Base()["method"];
 class A63 { x = this.y; y() {} }
 class A64 { prototype = 1; }
 class A66 { static name = 1; static length = 2; }
+function mix<T extends new (...args: any[]) => object>(B: T) { return class extends B { constructor(...args: any[]) { super(...args); } }; }

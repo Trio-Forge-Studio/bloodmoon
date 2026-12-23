@@ -1,0 +1,136 @@
+namespace check
+
+// Decorators, under `experimentalDecorators` as roblox-ts requires.
+
+/// Checks the decorators of a class.
+pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Class { decorators: held, is_expr, .. } = a.nodes[id].data else { return }
+    let decorators = a.list(held)
+    if decorators.len() == 0 { return }
+    if is_expr {
+        c.no_decorator(decorators[0])
+        return
+    }
+    let own = c.class_value(a, c.b.of[id])
+    let want = c.t.union([own, VOID])
+    for d in decorators { c.decorator(a, d, 1238, "class", [own], want) }
+}
+
+priv fn Checker.no_decorator(mut c: Checker, node: u32) { c.report(node, 1206, "Decorators are not valid here.") }
+
+/// Checks the decorators of a field or a method.
+pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
+    let (key, decorators, func) = match a.nodes[m].data {
+        .CField { key, decorators, .. } => (key, decorators.clone(), Option<u32>.None)
+        .CMethod { key, decorators, func, .. } => (key, decorators.clone(), Option.Some(func))
+        _ => { return }
+    }
+    if decorators.len() == 0 { return }
+    let whole = a.parent(m)
+    if a.nodes[whole].data is .Class { is_expr: true, .. } {
+        c.no_decorator(decorators[0])
+        return
+    }
+    let args = c.decorated(a, m, key)
+    let .Some(f) = func else {
+        for d in decorators { c.decorator(a, d, 1240, "property", args, VOID) }
+        return
+    }
+    if a.nodes[f].data is .Func { body: .None, .. } {
+        c.report(decorators[0], 1249, "A decorator can only decorate a method implementation, not an overload.")
+        return
+    }
+    let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
+    let held = c.t.reference(c.b.lib_type("TypedPropertyDescriptor"), "TypedPropertyDescriptor", [ty])
+    args.push(held)
+    let want = c.t.union([held, VOID])
+    for d in decorators { c.decorator(a, d, 1241, "method", args, want) }
+}
+
+/// Checks the decorators of the parameter `p`, the one at `at` of a method or constructor.
+pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) {
+    let .Param { decorators, .. } = a.nodes[p].data else { return }
+    if decorators.len() == 0 { return }
+    let m = a.parent(a.parent(p))
+    let args: Vec<u32> = if a.nodes[m].data is .CMethod { key, .. } { c.decorated(a, m, key) } else { [c.class_value(a, c.b.of[a.parent(m)]), UNDEFINED] }
+    args.push(c.t.num_lit("$at", false))
+    for d in decorators { c.decorator(a, d, 1239, "parameter", args, VOID) }
+}
+
+/// What a decorator is told of a member: whose it is, and its name.
+priv fn Checker.decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> Vec<u32> {
+    let sym = c.b.of[a.parent(m)]
+    let target = if is_static(a, m) { c.class_value(a, sym) } else { c.instance_of(a, sym) }
+    [target, if c.key_name(a, key) is .Some(name) { c.t.str_lit(name, false) } else { STR }]
+}
+
+/// Checks a decorator as a call with arguments of these types, which gives back `want`.
+priv fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what: str, args: Vec<u32>, want: u32) {
+    let ty = c.expr(a, d, .None)
+    if ty == ANY { return }
+    let sigs = c.calls_of(a, ty)
+    let uncalled = sigs.len() > 0
+    for sig in sigs {
+        let n = c.t.sigs[sig].params.len()
+        if c.required(sig) > 0 || (n > 0 && c.t.sigs[sig].params[n - 1].rest) || n >= c.passes(sig, args) { uncalled = false }
+    }
+    if uncalled {
+        c.report(d, 1329, "This expression accepts too few arguments to be used as a decorator here. Did you mean to call it first?")
+        return
+    }
+    for sig in sigs {
+        let .Some(chosen) = c.decorates(a, d, sig, args) else { continue }
+        let ret = c.ret_of(a, chosen)
+        if ret == ANY || c.assignable(a, ret, want) { return }
+        if want == VOID {
+            c.report(d, 1271, "Decorator function return type is '${c.t.show(ret)}' but is expected to be 'void' or 'any'.")
+        } else {
+            c.report(d, 1270, "Decorator function return type '${c.t.show(ret)}' is not assignable to type '${c.t.show(want)}'.")
+        }
+        return
+    }
+    c.report(d, code, "Unable to resolve signature of $what decorator when called as an expression.")
+}
+
+/// How many of `args` a signature is given: the descriptor is left out for one that takes two.
+priv fn Checker.passes(c: Checker, sig: u32, args: Vec<u32>) -> u64 {
+    let has_descriptor = args.len() == 3 && c.t.kinds[args[2]] is .Ref { .. }
+    if has_descriptor && c.t.sigs[sig].params.len() <= 2 { 2 } else { args.len() }
+}
+
+/// `sig` with its type parameters settled, if it takes arguments of these types.
+priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> Option<u32> {
+    let count = c.passes(sig, args)
+    let n = c.t.sigs[sig].params.len()
+    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
+    if c.required(sig) > count || (n < count && !has_rest) { return .None }
+    let chosen = sig
+    let formal = c.t.sigs[sig].type_params.clone()
+    if formal.len() > 0 {
+        let found: Map<u32, u32> = Map.new()
+        for i in 0..count {
+            if c.param_at(a, sig, i) is .Some(slot) { c.infer(a, slot, args[i], formal, mut found) }
+        }
+        let actual = c.settle(formal, found)
+        let before = c.diags.len()
+        c.check_bounds(a, d, formal, actual)
+        if c.diags.len() > before {
+            c.diags.truncate(before)
+            return .None
+        }
+        let _ = c.ret_of(a, sig)
+        chosen = c.t.subst_sig(sig, formal, actual)
+    }
+    for i in 0..count {
+        let slot = c.param_at(a, chosen, i) ?? ANY
+        if !c.assignable(a, args[i], slot) { return .None }
+    }
+    .Some(chosen)
+}
+
+/// Whether the parameter `p` of `func` can have decorators.
+pub fn takes_decorators(a: syntax.Ast, func: u32, p: u32) -> bool {
+    let .Func { kind: .Ctor | .Method, body: .Some(_), .. } = a.nodes[func].data else { return false }
+    if !(a.nodes[a.parent(a.parent(func))].data is .Class { is_expr: false, .. }) { return false }
+    a.nodes[p].data is .Param { name, .. } && !(a.nodes[name].data is .This)
+}

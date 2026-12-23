@@ -55,7 +55,7 @@ pub fn is_static(a: syntax.Ast, member: u32) -> bool {
 pub fn Checker.member_this(mut c: Checker, a: syntax.Ast, member: u32) -> u32 {
     let sym = c.b.of[a.parent(member)]
     if sym == NO_SYM { return ANY }
-    if is_static(a, member) { c.class_value(sym) } else { c.self_type(a, sym) }
+    if is_static(a, member) { c.class_value(a, sym) } else { c.self_type(a, sym) }
 }
 
 /// What `this` is at `id`, when a member of a class decides that.
@@ -73,9 +73,29 @@ pub fn Checker.class_this(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32>
 }
 
 /// The class `sym` as a value.
-pub fn Checker.class_value(mut c: Checker, sym: u32) -> u32 {
+pub fn Checker.class_value(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let name = c.b.syms[sym].name.clone()
-    c.t.class_of(sym, name)
+    let own = c.t.class_of(sym, name, c.outer(a, sym))
+    if c.mixed_into(a, sym) is .Some(param) { c.t.intersection([param, own]) } else { own }
+}
+
+/// The type parameters of the functions and classes around a declaration, the outermost first.
+/// They come before its own: `f<string>` and `f<number>` each have a class of their own.
+pub fn Checker.outer(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let groups: Vec<Vec<u32>> = []
+    let at = a.parent(c.b.syms[sym].decls[0])
+    while a.parent(at) != at {
+        match a.nodes[at].data {
+            .Func { type_params, .. } | .Class { type_params, .. } => {
+                if type_params.len() > 0 { groups.push(c.type_param_types(a, a.list(type_params))) }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    let out: Vec<u32> = []
+    for i in 0..groups.len() { out.append_copy(groups[groups.len() - 1 - i]) }
+    out
 }
 
 /// Types an initializer away from the code around it, with nothing known.
@@ -135,10 +155,12 @@ pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Bas
 /// The instance type that extending `ctor` with the type arguments `given` gives.
 priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, given: Vec<u32>) -> u32 {
     if ctor == ANY { return NEVER }
-    if c.t.kinds[ctor] is .ClassOf { sym, .. } {
+    if c.t.kinds[ctor].clone() is .ClassOf { sym, args, .. } {
         let .Some(all) = c.class_args(a, node, sym, given) else { return NEVER }
         let name = c.b.syms[sym].name.clone()
-        return c.t.reference(sym, name, move all)
+        let whole = args.clone()
+        whole.append_move(move all)
+        return c.t.reference(sym, name, move whole)
     }
     let sigs = c.news_of(a, ctor)
     if sigs.len() == 0 {
@@ -159,10 +181,10 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
 priv fn Checker.class_args(mut c: Checker, a: syntax.Ast, node: u32, sym: u32, given: Vec<u32>) -> Option<Vec<u32>> {
     let .Class { type_params, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .Some([]) }
     let out = given.clone()
-    let formal = c.formal(a, sym)
+    let formal = c.type_param_types(a, a.list(type_params))
     let least: u64 = 0
     for i in 0..type_params.len() {
-        let .TypeParam { fallback, .. } = a.nodes[type_params[i]].data else { continue }
+        let .TypeParam { fallback, .. } = a.nodes[a.list(type_params)[i]].data else { continue }
         if fallback is .None {
             least = i + 1
         } else if i >= out.len() && fallback is .Some(ty) {
@@ -263,7 +285,7 @@ pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             if find_prop(c.t.shapes[at], p.name) is .None { c.t.shapes[at].props.push(p.clone()) }
         }
         c.t.shapes[at].calls.append_copy(more.calls)
-        for b in bases { types.push(c.type_node(a, b)) }
+        for b in a.list(bases) { types.push(c.type_node(a, b)) }
     }
     c.bases.insert(sym, move types)
     at
@@ -403,7 +425,7 @@ pub fn Checker.member_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     if find_prop(c.t.shapes[own], name) is .Some(i) { return .Some(c.received(a, sym, own, i, args, receiver)) }
     for base in c.bases_of(a, sym, args) {
         let kind = c.t.kinds[base].clone()
-        let found = if kind is .Ref { sym: up, args: given, .. } { c.member_of(a, up, given, name, receiver) } else { c.prop(a, base, name) }
+        let found = if kind is .Ref { sym: up, args: given, .. } { c.member_of(a, up, given, name, receiver) } else { c.prop_for(a, base, name, receiver) }
         if found is .Some(p) { return .Some(p) }
     }
     .None
@@ -416,7 +438,7 @@ pub fn Checker.members_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32
     for i in 0..c.t.shapes[own].props.len() { out.push(c.received(a, sym, own, i, args, receiver)) }
     for base in c.bases_of(a, sym, args) {
         let kind = c.t.kinds[base].clone()
-        let more = if kind is .Ref { sym: up, args: given, .. } { c.members_of(a, up, given, receiver) } else { c.all_props(a, base) }
+        let more = if kind is .Ref { sym: up, args: given, .. } { c.members_of(a, up, given, receiver) } else { c.props_for(a, base, receiver) }
         add_hidden(mut out, more)
     }
     out
@@ -450,14 +472,36 @@ pub fn Checker.static_props(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Prop
     out
 }
 
+/// The static member `name` of a class whose surroundings have the type arguments `args`.
+pub fn Checker.static_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, name: str) -> Option<Prop> {
+    let .Some(p) = c.static_prop(a, sym, name) else { return .None }
+    let outer = c.outer(a, sym)
+    if outer == args { return .Some(p) }
+    c.finish(a, p.ty)
+    p.ty = c.t.subst(p.ty, outer, args)
+    .Some(p)
+}
+
+pub fn Checker.statics_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<Prop> {
+    let out = c.static_props(a, sym)
+    let outer = c.outer(a, sym)
+    if outer == args { return out }
+    for i in 0..out.len() {
+        let ty = out[i].ty
+        c.finish(a, ty)
+        out[i].ty = c.t.subst(ty, outer, args)
+    }
+    out
+}
+
 // ---- Constructing ----
 
 /// The construct signatures of a class: its constructor's, or those it inherits.
 pub fn Checker.class_news(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.class_made.lookup(sym) is .Some(sigs) { return sigs }
     let decl = c.b.syms[sym].decls[0]
-    let .Class { members, mods, base, .. } = a.nodes[decl].data else { return [] }
-    let formal = c.formal(a, sym)
+    let .Class { type_params, members, mods, base, .. } = a.nodes[decl].data else { return [] }
+    let formal = c.type_param_types(a, a.list(type_params))
     let instance = c.instance_of(a, sym)
     let heads: Vec<u32> = []
     let real: Vec<u32> = []
@@ -491,8 +535,8 @@ pub fn Checker.class_news(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
 /// What `super(...)` can be called with in a class whose `extends` is `node`.
 pub fn Checker.extended_news(mut c: Checker, a: syntax.Ast, node: u32, base: Base) -> Vec<u32> {
     let given: Vec<u32> = []
-    if c.t.kinds[base.ctor] is .ClassOf { .. } && c.t.kinds[base.instance] is .Ref { args, .. } {
-        given = args.clone()
+    if c.t.kinds[base.ctor] is .ClassOf { args: around, .. } && c.t.kinds[base.instance] is .Ref { args, .. } {
+        given = args.slice(around.len(), args.len())
     } else if a.nodes[node].data is .Extends { type_args, .. } {
         for x in type_args { given.push(c.type_node(a, x)) }
     }

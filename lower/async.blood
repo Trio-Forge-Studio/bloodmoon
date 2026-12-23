@@ -3,7 +3,7 @@ namespace lower
 /// The function `id` with this head and body, made to run as its `async` or `*` asks.
 pub fn Lower.wrapped(mut l: Lower, a: syntax.Ast, id: u32, move head: (Vec<luau.Expr>, bool), move body: Vec<luau.Stmt>) -> luau.Expr {
     let .Func { mods, .. } = a.nodes[id].data else { return .None }
-    let code = if mods.is_gen { l.generator(move body) } else { move body }
+    let code = if mods.is_gen { l.generator(a, id, move body) } else { move body }
     let func: luau.Expr = .Func { params: std.mem.take(mut head.0), varargs: head.1, body: move code }
     if mods.is_async { luau.call(l.ts("async"), [move func]) } else { func }
 }
@@ -11,13 +11,9 @@ pub fn Lower.wrapped(mut l: Lower, a: syntax.Ast, id: u32, move head: (Vec<luau.
 /// `function name() ... end`, or `name = TS.async(...)`, which cannot refer to itself.
 pub fn Lower.wrapped_statement(mut l: Lower, a: syntax.Ast, id: u32, move name: luau.Expr, is_local: bool, move head: (Vec<luau.Expr>, bool), move body: Vec<luau.Stmt>) -> luau.Stmt {
     if a.nodes[id].data is .Func { mods, .. } && mods.is_gen {
-        return .Func { name: move name, method: .None, is_local, params: std.mem.take(mut head.0), varargs: head.1, body: l.generator(move body) }
+        return .Func { name: move name, method: .None, is_local, params: std.mem.take(mut head.0), varargs: head.1, body: l.generator(a, id, move body) }
     }
     let value = l.wrapped(a, id, move head, move body)
     if is_local { .Local { names: [move name], values: [move value] } } else { .Assign { target: move name, op: "=", value: move value } }
 }
 
-/// `return TS.generator(function() ... end)`.
-priv fn Lower.generator(mut l: Lower, move body: Vec<luau.Stmt>) -> Vec<luau.Stmt> {
-    [.Return([luau.call(l.ts("generator"), [.Func { params: [], varargs: false, body: move body }])])]
-}

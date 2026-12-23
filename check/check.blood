@@ -26,6 +26,8 @@ pub struct FuncFrame {
     pub never: bool
     /// Only the return type is asked for.
     pub asking: bool
+    /// The place in `asks` that shuts off its statements, when asking.
+    pub wall: u64
 }
 
 /// Everything the checker learns, and what lowering reads.
@@ -366,6 +368,8 @@ pub fn Checker.narrow(mut c: Checker, a: syntax.Ast, cond: u32, holds: bool) {
         .Binary { op, left, right } => {
             if op is .And | .Or | .Nullish {
                 c.narrow_logical(a, op, left, right, holds)
+            } else if op == syntax.Op.InstanceOf {
+                c.narrow_instance(a, left, right, holds)
             } else if op == syntax.Op.Eq || op == syntax.Op.Ne {
                 let same = (op == syntax.Op.Eq) == holds
                 let tested = typeof_test(a, left, right)
@@ -492,10 +496,10 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
         if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
-    let params: Vec<u32> = match a.nodes[decl].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
-        _ => []
-    }
+    let params = a.list(match a.nodes[decl].data {
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
+        _ => syntax.NO_IDS
+    })
     let least: u64 = 0
     for i in 0..params.len() {
         if a.nodes[params[i]].data is .TypeParam { fallback, .. } {
@@ -530,7 +534,9 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
         let formal = c.type_param_types(a, params)
         return c.t.subst(body, formal, given)
     }
-    c.t.reference(sym, name, move given)
+    let all = c.outer(a, sym)
+    all.append_move(move given)
+    c.t.reference(sym, name, move all)
 }
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.
@@ -554,7 +560,7 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     ty
 }
 
-pub fn Checker.type_param_types(mut c: Checker, a: syntax.Ast, decls: Vec<u32>) -> Vec<u32> {
+pub fn Checker.type_param_types(mut c: Checker, a: syntax.Ast, decls: [u32]) -> Vec<u32> {
     let out: Vec<u32> = []
     for d in decls { out.push(c.type_param(a, d)) }
     out
@@ -622,7 +628,7 @@ pub fn Checker.shape_of(mut c: Checker, a: syntax.Ast, members: Vec<u32>) -> Sha
 
 /// The declared type of a symbol of the value namespace.
 pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
-    if c.b.syms[sym].kind is .Class { return c.class_value(sym) }
+    if c.b.syms[sym].kind is .Class { return c.class_value(a, sym) }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let decl = c.b.syms[sym].decls[0]
     let is_const = c.b.syms[sym].kind is .Const
@@ -713,7 +719,7 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         match a.nodes[d].data {
             .Interface { bases, members: own, .. } => {
                 members.append_copy(own)
-                parents.append_copy(bases)
+                for b in a.list(bases) { parents.push(b) }
             }
             .Alias { ty, .. } => {
                 if a.nodes[ty].data is .TObject(own) { members.append_copy(own) }
@@ -733,11 +739,13 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 }
 
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
-    let params: Vec<u32> = match a.nodes[c.b.syms[sym].decls[0]].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
-        _ => []
-    }
-    c.type_param_types(a, params)
+    let params = a.list(match a.nodes[c.b.syms[sym].decls[0]].data {
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
+        _ => syntax.NO_IDS
+    })
+    let out = c.outer(a, sym)
+    out.append_move(c.type_param_types(a, params))
+    out
 }
 
 /// What a reference's bases become with its arguments.
@@ -764,13 +772,16 @@ pub fn Checker.apparent(mut c: Checker, ty: u32) -> u32 {
 }
 
 /// The property `name` of `ty`, which is not nullish.
-pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.prop_for(a, ty, name, ty) }
+
+/// The property `name` of `ty` as `receiver`, which has everything `ty` has, sees it.
+pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, receiver: u32) -> Option<Prop> {
     let at = c.apparent(ty)
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_prop(a, sym, name)
-        .Ref { sym, args, .. } => c.member_of(a, sym, args, name, ty)
-        .ClassOf { sym, .. } => c.static_prop(a, sym, name)
+        .Ref { sym, args, .. } => c.member_of(a, sym, args, name, receiver)
+        .ClassOf { sym, args, .. } => c.static_of(a, sym, args, name)
         .Object(shape) => {
             for p in c.t.shapes[shape].props {
                 if p.name == name { return .Some(p.clone()) }
@@ -780,7 +791,7 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
         .Inter(items) => {
             let found: Option<Prop> = .None
             for i in items {
-                if c.prop(a, i, name) is .Some(p) {
+                if c.prop_for(a, i, name, receiver) is .Some(p) {
                     if found is .Some(old) {
                         let both = c.t.intersection([old.ty, p.ty])
                         found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl })
@@ -818,18 +829,20 @@ pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
     if p.opt { c.t.union([p.ty, UNDEFINED]) } else { p.ty }
 }
 
-pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> { c.props_for(a, ty, ty) }
+
+pub fn Checker.props_for(mut c: Checker, a: syntax.Ast, ty: u32, receiver: u32) -> Vec<Prop> {
     let at = c.apparent(ty)
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_props(a, sym)
-        .Ref { sym, args, .. } => c.members_of(a, sym, args, ty)
-        .ClassOf { sym, .. } => c.static_props(a, sym)
+        .Ref { sym, args, .. } => c.members_of(a, sym, args, receiver)
+        .ClassOf { sym, args, .. } => c.statics_of(a, sym, args)
         .Object(shape) => c.t.shapes[shape].props.clone()
         .Inter(items) => {
             let out: Vec<Prop> = []
             for i in items {
-                for p in c.all_props(a, i) { out.push(p.clone()) }
+                for p in c.props_for(a, i, receiver) { out.push(p.clone()) }
             }
             out
         }
@@ -1000,10 +1013,17 @@ pub fn Checker.bound_fits(mut c: Checker, a: syntax.Ast, source: Kind, to: u32) 
 
 pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
     if source is .Ref { sym, args, .. } && target is .Ref { sym: other, args: wanted, .. } && sym == other {
+        let sent = c.b.syms[sym].lib && args.len() == 3 && (c.t.kinds[to] is .Ref { name: "Generator" | "Iterator", .. })
         for i in 0..args.len() {
-            if !c.assignable(a, args[i], wanted[i]) { return false }
+            // `next` takes its argument, so a wider one fits.
+            let fits = if sent && i == 2 { c.assignable(a, wanted[i], args[i]) } else { c.assignable(a, args[i], wanted[i]) }
+            if !fits { return false }
         }
         return true
+    }
+    if source is .Tuple(_) && target is .Ref { .. } {
+        let list = c.apparent(from)
+        return c.assignable(a, list, to)
     }
     // What an interface extends, it fits.
     if source is .Ref { sym, args, .. } && target is .Ref { .. } {
@@ -1203,6 +1223,7 @@ pub fn Checker.statements(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
 /// Checks `cond` and narrows by it holding or not.
 pub fn Checker.condition(mut c: Checker, a: syntax.Ast, cond: u32) -> (Flow, Flow) {
     let _ = c.expr(a, cond, .None)
+    c.check_truth(a, cond)
     let start = c.flow.clone()
     c.narrow(a, cond, true)
     let yes = c.flow.clone()
@@ -1297,6 +1318,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             } else {
                 c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
+            c.check_sent(a, expr, list, 2763)
             c.forget_writes(a, body)
             c.forget_target(a, init)
             // Without a single turn, a variable from outside is as it was.
@@ -1472,7 +1494,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let to = c.type_node(a, ty)
             let from = c.expr(a, expr, .Some(to))
             let wide = c.t.widen(from)
-            if !c.assignable(a, to, wide) && !c.assignable(a, from, to) {
+            if !c.assignable(a, to, wide) && !c.assignable(a, from, to) && !c.lists_compare(a, wide, to) {
                 c.report(id, 2352, "Conversion of type '${c.t.show(from)}' to type '${c.t.show(to)}' may be a mistake because neither type sufficiently overlaps with the other.")
             }
             to
@@ -1510,6 +1532,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .New { callee, type_args, args } => c.construct(a, id, callee, type_args, args, wanted)
         .Func { .. } => c.function(a, id, wanted)
         .Unary { op: .Await, expr } => c.await_expression(a, id, expr, wanted)
+        .Yield { expr, all } => c.yield_expression(a, id, expr, all, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
@@ -1686,6 +1709,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         if a.nodes[items[i]].data is .Spread(_) {
             if is_tuple { c.report(items[i], 0, "Bloodmoon does not support spreading into a tuple yet") }
             if c.iterated(a, ty) is .Some(elem) {
+                c.check_sent(a, items[i], ty, 2764)
                 ty = elem
             } else {
                 c.report(items[i], 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
@@ -1751,7 +1775,10 @@ pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, n
 pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp, expr: u32) -> u32 {
     let ty = c.expr(a, expr, .None)
     match op {
-        .Not => BOOL
+        .Not => {
+            c.check_truth(a, expr)
+            BOOL
+        }
         .Minus => {
             if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`-` needs a number, not '${c.t.show(ty)}'") }
             let kind = c.t.kinds[ty].clone()
@@ -1841,6 +1868,7 @@ pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let skipped = c.flow.clone()
         c.flow = c.join(skipped, after)
         c.check_left(a, id, op, left)
+        if op == syntax.Op.Nullish { c.check_nullish(a, id, left, right) } else { c.check_truth(a, left) }
         // One that always decides is all there is.
         let goes_on: Test = match op {
             .And => .Truthy
@@ -1904,8 +1932,9 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             c.comma(a, id, left, right)
             y
         }
-        .In | .InstanceOf => {
-            c.report(id, 0, "Bloodmoon does not support `in` and `instanceof` yet")
+        .InstanceOf => c.instance_test(a, left, x, right, y)
+        .In => {
+            c.report(id, 0, "Bloodmoon does not support `in` yet")
             BOOL
         }
         _ => ANY
@@ -1928,7 +1957,7 @@ pub fn Checker.comparable(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool
     if c.is_nullish(x) || c.is_nullish(y) { return true }
     for i in c.t.parts(x) {
         for j in c.t.parts(y) {
-            if c.assignable(a, i, j) || c.assignable(a, j, i) { return true }
+            if c.assignable(a, i, j) || c.assignable(a, j, i) || c.lists_compare(a, i, j) { return true }
         }
     }
     x == NEVER || y == NEVER

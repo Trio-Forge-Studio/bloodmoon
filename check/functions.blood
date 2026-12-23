@@ -29,6 +29,8 @@ pub struct Ask {
 
 /// In place of a node: what is asked below this does not depend on what is asked above.
 const WALL: u32 = 4294967295
+/// In place of a wall while the operand of a `yield` is read, which the answer does depend on.
+const OPEN: u32 = 4294967294
 const NOWHERE: u64 = 18446744073709551615
 
 /// What `this` file keeps in the checker.
@@ -46,6 +48,8 @@ pub struct Functions {
     pub unsure: u64 = NOWHERE
     /// Variables whose type could not be worked out yet, and the function they wait for.
     pub unknown: Map<u32, u32> = Map.new()
+    /// By generator, while its body is read.
+    pub yielded: Map<u32, Yielded> = Map.new()
     /// Errors that hold however often the code around them is read.
     pub circles: Vec<Diag> = []
     /// By object literal: the type its context wants, and its own.
@@ -146,7 +150,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     // is filled in below.
     let sig = c.t.sig(Sig { type_params: [], this_ty: .None, params: [], ret: ANY, pending: false, inferred: false, guard: .None, node: func, is_method: false })
     c.f.written.insert(func, sig)
-    let formal = c.type_param_types(a, type_params)
+    let formal = c.type_param_types(a, a.list(type_params))
     let is_method = kind is .Method
     let this_ty: Option<u32> = .None
     let out: Vec<SigParam> = []
@@ -275,7 +279,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     let .Func { kind, params, type_params, .. } = a.nodes[id].data else { return ANY }
     let own = c.signature(a, id)
     // `function` in an object literal is a method, as it is for roblox-ts.
-    if kind is .Expr && a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } { c.t.sigs[own].is_method = true }
+    if kind is .Expr && c.t.sigs[own].this_ty is .None && a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } { c.t.sigs[own].is_method = true }
     let model: Option<u32> = if wanted is .Some(w) { c.asked_sig(a, id, w) } else { .None }
     let next = c.t.sigs[own].clone()
     let sensitive = is_sensitive(a, id)
@@ -570,7 +574,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
     c.enter_ctor(a, func)
     let answer: u32 = VOID
     if a.nodes[body].data is .Block(stmts) {
-        c.funcs.push(FuncFrame { func, declared, wanted, returns: [], bare: false, never: false, asking })
+        c.funcs.push(FuncFrame { func, declared, wanted, returns: [], bare: false, never: false, asking, wall: if asking { c.f.asks.len() - 1 } else { NOWHERE } })
         c.statements(a, stmts)
         c.leave_ctor(a, func)
         let top = c.funcs.len() - 1
@@ -584,7 +588,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
             answer = c.returned(c.t.union(returns), wanted)
         } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. } || a.nodes[a.parent(func)].data is .CMethod { .. })) {
             answer = NEVER
-        } else if wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
+        } else if !is_generator(a, func) && wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
             answer = UNDEFINED
         }
         if declared is .Some(to) && falls && !c.t.parts(to).contains(VOID) && to != ANY && to != UNDEFINED {

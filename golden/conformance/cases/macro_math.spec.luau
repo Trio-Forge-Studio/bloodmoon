@@ -1,5 +1,5 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(1 // 2).to.equal(0)
@@ -9,13 +9,15 @@ local function test()
 		expect(value // 2).to.equal(5)
 		expect(value // 3).to.equal(3)
 		expect(value // 4).to.equal(2)
+		local divisor = 2
+		expect(value // (divisor + 1)).to.equal(3)
 	end
 end
 return {
 	test = test,
 }
--- CASE 12
--- Compiled with roblox-ts v3.0.0
+-- CASE 14
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = CFrame.new(3, 7, 9)
@@ -30,8 +32,8 @@ end
 return {
 	test = test,
 }
--- CASE 22
--- Compiled with roblox-ts v3.0.0
+-- CASE 24
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = CFrame.new(3, 7, 9)
@@ -46,8 +48,8 @@ end
 return {
 	test = test,
 }
--- CASE 32
--- Compiled with roblox-ts v3.0.0
+-- CASE 34
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = CFrame.new(3, 7, 9)
@@ -62,8 +64,8 @@ end
 return {
 	test = test,
 }
--- CASE 42
--- Compiled with roblox-ts v3.0.0
+-- CASE 44
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = CFrame.new(3, 7, 9)
@@ -78,8 +80,8 @@ end
 return {
 	test = test,
 }
--- CASE 52
--- Compiled with roblox-ts v3.0.0
+-- CASE 54
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = UDim.new(1, 2)
@@ -93,8 +95,8 @@ end
 return {
 	test = test,
 }
--- CASE 61
--- Compiled with roblox-ts v3.0.0
+-- CASE 63
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = UDim.new(1, 2)
@@ -108,8 +110,8 @@ end
 return {
 	test = test,
 }
--- CASE 70
--- Compiled with roblox-ts v3.0.0
+-- CASE 72
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = UDim2.new(1, 2, 3, 4)
@@ -125,8 +127,8 @@ end
 return {
 	test = test,
 }
--- CASE 81
--- Compiled with roblox-ts v3.0.0
+-- CASE 83
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = UDim2.new(1, 2, 3, 4)
@@ -142,8 +144,8 @@ end
 return {
 	test = test,
 }
--- CASE 92
--- Compiled with roblox-ts v3.0.0
+-- CASE 94
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(1, 2)
@@ -157,8 +159,8 @@ end
 return {
 	test = test,
 }
--- CASE 101
--- Compiled with roblox-ts v3.0.0
+-- CASE 103
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(1, 2)
@@ -172,8 +174,8 @@ end
 return {
 	test = test,
 }
--- CASE 110
--- Compiled with roblox-ts v3.0.0
+-- CASE 112
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(1, 2)
@@ -187,8 +189,8 @@ end
 return {
 	test = test,
 }
--- CASE 119
--- Compiled with roblox-ts v3.0.0
+-- CASE 121
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(1, 2)
@@ -202,8 +204,8 @@ end
 return {
 	test = test,
 }
--- CASE 128
--- Compiled with roblox-ts v3.0.0
+-- CASE 130
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(8, 4)
@@ -217,8 +219,8 @@ end
 return {
 	test = test,
 }
--- CASE 137
--- Compiled with roblox-ts v3.0.0
+-- CASE 139
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(8, 4)
@@ -232,8 +234,8 @@ end
 return {
 	test = test,
 }
--- CASE 146
--- Compiled with roblox-ts v3.0.0
+-- CASE 148
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2int16.new(1, 2)
@@ -247,8 +249,8 @@ end
 return {
 	test = test,
 }
--- CASE 155
--- Compiled with roblox-ts v3.0.0
+-- CASE 157
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2int16.new(3, 4)
@@ -262,8 +264,8 @@ end
 return {
 	test = test,
 }
--- CASE 164
--- Compiled with roblox-ts v3.0.0
+-- CASE 166
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2int16.new(1, 2)
@@ -277,8 +279,8 @@ end
 return {
 	test = test,
 }
--- CASE 173
--- Compiled with roblox-ts v3.0.0
+-- CASE 175
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2int16.new(2, 4)
@@ -292,8 +294,8 @@ end
 return {
 	test = test,
 }
--- CASE 182
--- Compiled with roblox-ts v3.0.0
+-- CASE 184
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(1, 2, 3)
@@ -308,8 +310,8 @@ end
 return {
 	test = test,
 }
--- CASE 192
--- Compiled with roblox-ts v3.0.0
+-- CASE 194
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(1, 2, 3)
@@ -324,8 +326,8 @@ end
 return {
 	test = test,
 }
--- CASE 202
--- Compiled with roblox-ts v3.0.0
+-- CASE 204
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(1, 2, 3)
@@ -340,8 +342,8 @@ end
 return {
 	test = test,
 }
--- CASE 212
--- Compiled with roblox-ts v3.0.0
+-- CASE 214
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(1, 2, 3)
@@ -356,8 +358,8 @@ end
 return {
 	test = test,
 }
--- CASE 222
--- Compiled with roblox-ts v3.0.0
+-- CASE 224
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(4, 6, 8)
@@ -372,8 +374,8 @@ end
 return {
 	test = test,
 }
--- CASE 232
--- Compiled with roblox-ts v3.0.0
+-- CASE 234
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3.new(2, 4, 6)
@@ -388,8 +390,8 @@ end
 return {
 	test = test,
 }
--- CASE 242
--- Compiled with roblox-ts v3.0.0
+-- CASE 244
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3int16.new(1, 2, 3)
@@ -404,8 +406,8 @@ end
 return {
 	test = test,
 }
--- CASE 252
--- Compiled with roblox-ts v3.0.0
+-- CASE 254
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3int16.new(1, 2, 3)
@@ -420,8 +422,8 @@ end
 return {
 	test = test,
 }
--- CASE 262
--- Compiled with roblox-ts v3.0.0
+-- CASE 264
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3int16.new(1, 2, 3)
@@ -436,8 +438,8 @@ end
 return {
 	test = test,
 }
--- CASE 272
--- Compiled with roblox-ts v3.0.0
+-- CASE 274
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector3int16.new(2, 4, 6)
@@ -452,8 +454,136 @@ end
 return {
 	test = test,
 }
--- CASE 282
--- Compiled with roblox-ts v3.0.0
+-- CASE 284
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(1, 2, 3)
+		local b = vector.create(4, 5, 6)
+		local c = a + b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(5)
+		expect(c.y).to.equal(7)
+		expect(c.z).to.equal(9)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 294
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(1, 2, 3)
+		local b = vector.create(4, 5, 6)
+		local c = a - b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(-3)
+		expect(c.y).to.equal(-3)
+		expect(c.z).to.equal(-3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 304
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(1, 2, 3)
+		local b = vector.create(4, 5, 6)
+		local c = a * b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(4)
+		expect(c.y).to.equal(10)
+		expect(c.z).to.equal(18)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 314
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(1, 2, 3)
+		local b = 2
+		local c = a * b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(2)
+		expect(c.y).to.equal(4)
+		expect(c.z).to.equal(6)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 324
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(4, 6, 8)
+		local b = vector.create(2, 2, 2)
+		local c = a / b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(2)
+		expect(c.y).to.equal(3)
+		expect(c.z).to.equal(4)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 334
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(2, 4, 6)
+		local b = 2
+		local c = a / b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(1)
+		expect(c.y).to.equal(2)
+		expect(c.z).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 344
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(7, -7, 5)
+		local b = vector.create(2, 2, 2)
+		local c = a // b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(3)
+		expect(c.y).to.equal(-4)
+		expect(c.z).to.equal(2)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 354
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local a = vector.create(7, -7, 5)
+		local b = 2
+		local c = a // b
+		expect(type(c) == "vector").to.equal(true)
+		expect(c.x).to.equal(3)
+		expect(c.y).to.equal(-4)
+		expect(c.z).to.equal(2)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 364
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = Vector2.new(1, 2) * (1 + 3)

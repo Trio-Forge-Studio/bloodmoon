@@ -1,0 +1,79 @@
+namespace check
+
+// Classes that extend a type parameter: `class extends Base`, where `Base: T`.
+
+/// The type parameter the class `sym` extends, if it is one.
+pub fn Checker.mixed_into(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if !(a.nodes[c.b.syms[sym].decls[0]].data is .Class { base: .Some(_), .. }) { return .None }
+    let .Some(base) = c.class_base(a, sym) else { return .None }
+    if c.t.kinds[base.ctor] is .Param { .. } { .Some(base.ctor) } else { .None }
+}
+
+/// Reports a mixin class that cannot stand for any class it extends.
+pub fn Checker.check_mixin(mut c: Checker, a: syntax.Ast, node: u32, sym: u32) {
+    let .Some(param) = c.mixed_into(a, sym) else { return }
+    let sigs = c.class_news(a, sym)
+    if !c.is_mixin(a, sigs) {
+        c.report(node, 2545, "A mixin class must have a constructor with a single rest parameter of type 'any[]'.")
+        return
+    }
+    if c.t.sigs[sigs[0]].is_abstract { return }
+    for s in c.news_of(a, param) {
+        if c.t.sigs[s].is_abstract {
+            c.report(node, 2797, "A mixin class that extends from a type variable containing an abstract construct signature must also be declared 'abstract'.")
+            return
+        }
+    }
+}
+
+/// Whether these are the construct signatures of a mixin: only `new (...args: any[])`.
+priv fn Checker.is_mixin(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> bool {
+    if sigs.len() != 1 { return false }
+    let sig = sigs[0]
+    if c.t.sigs[sig].type_params.len() > 0 || c.t.sigs[sig].params.len() != 1 || !c.t.sigs[sig].params[0].rest { return false }
+    let ty = c.t.sigs[sig].params[0].ty
+    ty == ANY || c.element_type(a, ty) == Option<u32>.Some(ANY)
+}
+
+/// The construct signatures of an intersection. What a mixin makes is added to what the
+/// others do.
+pub fn Checker.news_of_all(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> Vec<u32> {
+    let groups: Vec<Vec<u32>> = []
+    let mixes: Vec<bool> = []
+    let plain = false
+    for i in items {
+        let sigs = c.news_of(a, i)
+        let mix = c.is_mixin(a, sigs)
+        if sigs.len() > 0 && !mix { plain = true }
+        groups.push(move sigs)
+        mixes.push(mix)
+    }
+    // Between mixins only, the first one is the class.
+    if !plain {
+        for i in 0..mixes.len() {
+            if mixes[i] {
+                mixes[i] = false
+                break
+            }
+        }
+    }
+    let out: Vec<u32> = []
+    for i in 0..groups.len() {
+        if mixes[i] { continue }
+        for s in groups[i] {
+            let made: Vec<u32> = []
+            for j in 0..groups.len() {
+                if i == j { made.push(c.ret_of(a, s)) } else if mixes[j] { made.push(c.ret_of(a, groups[j][0])) }
+            }
+            if made.len() == 1 {
+                out.push(s)
+                continue
+            }
+            let sig = c.t.sigs[s].clone()
+            sig.ret = c.t.intersection(made)
+            sig.pending = false
+            out.push(c.t.sig(move sig))
+        }
+    }
+    out
+}

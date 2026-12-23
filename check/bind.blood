@@ -80,6 +80,8 @@ pub struct Bound {
     /// The files that are declarations of a package.
     pub declares_only: Set<u32> = Set.new()
     priv scopes: Vec<Scope>
+    /// Empty scopes to use again.
+    priv spare: Vec<Scope> = []
     priv lib: bool
 }
 
@@ -167,15 +169,33 @@ pub fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
 pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
     while b.files.len() <= i { b.files.push(Scope.new()) }
     if !has_own_names(a, i) { return }
-    b.files[i] = b.scopes[b.scopes.len() - 1].clone()
-    b.pop()
+    b.files[i] = b.close()
 }
 
 pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new(), spaces: Map.new() } }
 
-pub fn Bound.push(mut b: Bound) { b.scopes.push(Scope.new()) }
+pub fn Bound.push(mut b: Bound) { b.scopes.push(b.spare.pop() ?? Scope.new()) }
 
-pub fn Bound.pop(mut b: Bound) { b.scopes.truncate(b.scopes.len() - 1) }
+pub fn Bound.pop(mut b: Bound) {
+    let s = b.close()
+    // Most scopes hold a few names, so one that is done with serves again. A large one would
+    // take long to empty.
+    if s.values.len() + s.types.len() + s.spaces.len() > 8 { return }
+    s.values.clear()
+    s.types.clear()
+    s.spaces.clear()
+    s.owner = NO_SYM
+    s.ambient = false
+    b.spare.push(move s)
+}
+
+/// Leaves the innermost scope and answers it.
+pub fn Bound.close(mut b: Bound) -> Scope {
+    let top = b.scopes.len() - 1
+    let s = std.mem.replace(mut b.scopes[top], Scope.new())
+    b.scopes.truncate(top)
+    s
+}
 
 /// The types declared in the innermost scope.
 pub fn Bound.innermost_types(b: Bound) -> Vec<u32> {
@@ -335,12 +355,12 @@ pub fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
     if a.nodes[key].data is .Computed(e) { b.visit(a, e) }
 }
 
-pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
+pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids { b.visit(a, id) }
 }
 
 /// Declares type parameters in the scope just pushed, then reads their bounds.
-pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
+pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids {
         if a.nodes[id].data is .TypeParam { name, .. } { b.declare(a, name, id, .TypeParam, false) }
     }
@@ -385,13 +405,16 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .Func { kind, type_params, params, ret, body, .. } => {
             for p in params {
-                if a.nodes[p].data is .Param { decorators, is_prop, .. } {
+                if a.nodes[p].data is .Param { name, decorators, is_prop, .. } {
                     b.visit_all(a, decorators)
+                    if decorators.len() > 0 && !takes_decorators(a, id, p) {
+                        if a.nodes[name].data is .This { b.report(decorators[0], 1433, "Neither decorators nor modifiers may be applied to 'this' parameters.") } else { b.report(decorators[0], 1206, "Decorators are not valid here.") }
+                    }
                     if is_prop && !(kind is .Ctor && body is .Some(_)) { b.report(p, 2369, "A parameter property is only allowed in a constructor implementation.") }
                 }
             }
             b.push()
-            b.type_params(a, type_params)
+            b.type_params(a, a.list(type_params))
             for p in params {
                 if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
             }
@@ -456,14 +479,14 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Catch { .. } => b.catch_clause(a, id)
         .Interface { type_params, bases, members, .. } => {
             b.push()
-            b.type_params(a, type_params)
-            b.visit_all(a, bases)
+            b.type_params(a, a.list(type_params))
+            b.visit_all(a, a.list(bases))
             b.visit_all(a, members)
             b.pop()
         }
         .Alias { type_params, ty, .. } => {
             b.push()
-            b.type_params(a, type_params)
+            b.type_params(a, a.list(type_params))
             b.visit(a, ty)
             b.pop()
         }

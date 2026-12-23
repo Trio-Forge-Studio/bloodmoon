@@ -1,6 +1,6 @@
 // node golden/run.mjs [TEXT]
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
-// in Lune, with roblox-ts's own RuntimeLib.lua, and the TypeScript itself as JavaScript.
+// in Lune, with roblox-ts's own RuntimeLib.luau, and the TypeScript itself as JavaScript.
 // Both must print the same. `blood test` holds Bloodmoon to that Luau byte for byte, so this
 // shows that what it prints also behaves; for a file with no `.luau`, its own output runs.
 //
@@ -52,7 +52,7 @@ const prelude = new vm.Script(fs.readFileSync(path.join(here, "run/prelude.js"),
 async function runTypeScript(name, source, run) {
 	const { outputText } = ts.transpileModule(source, {
 		fileName: `${name}.ts`,
-		compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true },
+		compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, experimentalDecorators: true },
 	});
 	const lines = [];
 	const context = vm.createContext({ __print: line => lines.push(line), __run: JSON.stringify(run), setTimeout });

@@ -1,9 +1,12 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
 	describe("should support basic math operators", function()
 		it("should add numbers", function()
 			expect(1 + 5).to.equal(6)
 			expect(22 + 44).to.equal(66)
+			local a = 1
+			local b = 1
+			expect(a + b).to.equal(2)
 		end)
 		it("should subtract numbers", function()
 			expect(10 - 3).to.equal(7)

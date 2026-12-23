@@ -60,3 +60,19 @@ declare const m: Map<string, number>;
 { const n: number = "a".gsub("a", "b")[0]; }
 { const n: number = select("#", 1, 2); }
 { const n: number = select(2, 1, 2); }
+{ const x = [true] as LuaTuple<[boolean]>; }
+{ const x = [1] as LuaTuple<[string]>; }
+{ const x = [1, 2] as LuaTuple<[number]>; }
+{ const x = [1, "a"] as LuaTuple<Array<number | string>>; }
+{ const x = pair() as [number, string]; }
+{ const x = pair() as [string, string]; }
+{ const x = tup as [1, string]; }
+{ const x = tup as [string, string]; }
+{ const x = tup.pop(); }
+{ const x: Array<defined> = tup; }
+{ const x: Array<string> = tup; }
+{ const x: ReadonlyArray<number | string> = tup; }
+{ const x: { [k: number]: string } = { 1: "a" }; }
+{ const x: { [k: number]: string } = { 1: 2 }; }
+{ const y = { 1: "a", b: 1 }; const x: { [k: number]: string } = y; }
+{ const y = { 1: 2, b: 1 }; const x: { [k: number]: string } = y; }

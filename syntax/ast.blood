@@ -91,6 +91,15 @@ pub struct MemberMods {
 }
 
 /// What a node is. Children are ids into `Ast.nodes`.
+/// A list of nodes that `Ast.list` reads. Every node takes as much room as the largest kind,
+/// so a kind with several lists keeps the rare ones this way.
+@derive(Copy, Eq)
+pub struct Ids { priv from: u32 = 0, priv count: u32 = 0 }
+
+pub const NO_IDS: Ids = Ids {}
+
+pub fn Ids.len(ids: Ids) -> u64 { ids.count.to_u64() }
+
 pub enum Data {
     // Expressions
     Ident { name: str }
@@ -122,7 +131,7 @@ pub enum Data {
     Index { object: u32, index: u32, opt: bool }
     Call { callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool }
     New { callee: u32, type_args: Vec<u32>, args: Vec<u32> }
-    Func { kind: FuncKind, name: Option<u32>, type_params: Vec<u32>, params: Vec<u32>, ret: Option<u32>, body: Option<u32>, mods: Mods }
+    Func { kind: FuncKind, name: Option<u32>, type_params: Ids, params: Vec<u32>, ret: Option<u32>, body: Option<u32>, mods: Mods }
     Param { name: u32, ty: Option<u32>, init: Option<u32>, opt: bool, rest: bool, decorators: Vec<u32> = [], mods: MemberMods = MemberMods {}, is_prop: bool = false }
     Unary { op: UnaryOp, expr: u32 }
     /// `all` for `yield*`.
@@ -139,7 +148,7 @@ pub enum Data {
 
     // JSX
     /// `tag` is an expression or a `JsxName`. `attrs` holds `JsxAttr`s and `Spread`s.
-    Jsx { tag: u32, type_args: Vec<u32>, attrs: Vec<u32>, children: Vec<u32> }
+    Jsx { tag: u32, type_args: Ids, attrs: Vec<u32>, children: Vec<u32> }
     JsxFragment { children: Vec<u32> }
     /// A tag that names an intrinsic element: `frame`, `a-b` or `ns:name`.
     JsxName { name: str }
@@ -175,10 +184,10 @@ pub enum Data {
     Try { body: u32, handler: Option<u32>, last: Option<u32> }
     /// `decl` is a `Decl` without an initializer.
     Catch { decl: Option<u32>, body: u32 }
-    Interface { name: u32, type_params: Vec<u32>, bases: Vec<u32>, members: Vec<u32>, mods: Mods }
+    Interface { name: u32, type_params: Ids, bases: Ids, members: Vec<u32>, mods: Mods }
     /// A class declaration, or with `is_expr` an expression. `base` is an `Extends`.
-    Class { name: Option<u32>, type_params: Vec<u32>, base: Option<u32>, implements: Vec<u32>, members: Vec<u32>, decorators: Vec<u32>, is_expr: bool, mods: Mods }
-    Alias { name: u32, type_params: Vec<u32>, ty: u32, mods: Mods }
+    Class { name: Option<u32>, type_params: Ids, base: Option<u32>, implements: Ids, members: Vec<u32>, decorators: Ids, is_expr: bool, mods: Mods }
+    Alias { name: u32, type_params: Ids, ty: u32, mods: Mods }
     Enum { name: u32, members: Vec<u32>, is_const: bool, mods: Mods }
     EnumMember { key: u32, init: Option<u32> }
     /// `body` is a `Block`, or another `Namespace` for `namespace A.B`. `name` is a `Str`
@@ -311,9 +320,19 @@ pub struct SourceFile {
 pub struct Ast {
     pub nodes: Vec<Node>
     pub files: Vec<SourceFile>
+    /// What the `Ids` of the nodes hold.
+    priv lists: Vec<u32>
 }
 
-pub fn Ast.new() -> Ast { Ast { nodes: [], files: [] } }
+pub fn Ast.new() -> Ast { Ast { nodes: [], files: [], lists: [] } }
+
+pub fn Ast.list(a: Ast, ids: Ids) -> [u32] { a.lists[ids.from..ids.from + ids.count] }
+
+pub fn Ast.add_list(mut a: Ast, ids: Vec<u32>) -> Ids {
+    let from = a.lists.len().to_u32()
+    a.lists.append_copy(ids)
+    Ids { from, count: ids.len().to_u32() }
+}
 
 pub fn Ast.file_of(a: Ast, id: u32) -> u64 {
     // Files follow each other in `nodes`.
@@ -371,6 +390,10 @@ pub fn Ast.within(a: Ast, node: u32, root: u32) -> bool {
     }
 }
 
+priv fn add_all(mut out: Vec<u32>, ids: [u32]) {
+    for id in ids { out.push(id) }
+}
+
 priv fn add(mut out: Vec<u32>, id: Option<u32>) {
     if id is .Some(v) { out.push(v) }
 }
@@ -418,7 +441,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         }
         .Func { name, type_params, params, ret, body, .. } => {
             add(mut out, name)
-            out.append_copy(type_params)
+            add_all(mut out, a.list(type_params))
             out.append_copy(params)
             add(mut out, ret)
             add(mut out, body)
@@ -447,7 +470,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         .NonNull(expr) => out.push(expr)
         .Jsx { tag, type_args, attrs, children } => {
             out.push(tag)
-            out.append_copy(type_args)
+            add_all(mut out, a.list(type_args))
             out.append_copy(attrs)
             out.append_copy(children)
         }
@@ -508,16 +531,16 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         }
         .Interface { name, type_params, bases, members, .. } => {
             out.push(name)
-            out.append_copy(type_params)
-            out.append_copy(bases)
+            add_all(mut out, a.list(type_params))
+            add_all(mut out, a.list(bases))
             out.append_copy(members)
         }
         .Class { name, type_params, base, implements, members, decorators, .. } => {
-            out.append_copy(decorators)
+            add_all(mut out, a.list(decorators))
             add(mut out, name)
-            out.append_copy(type_params)
+            add_all(mut out, a.list(type_params))
             add(mut out, base)
-            out.append_copy(implements)
+            add_all(mut out, a.list(implements))
             out.append_copy(members)
         }
         .Extends { expr, type_args } => {
@@ -543,7 +566,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
         .StaticBlock(body) => out.push(body)
         .Alias { name, type_params, ty, .. } => {
             out.push(name)
-            out.append_copy(type_params)
+            add_all(mut out, a.list(type_params))
             out.push(ty)
         }
         .Enum { name, members, .. } => {

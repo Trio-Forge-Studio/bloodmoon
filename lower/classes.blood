@@ -26,7 +26,6 @@ pub fn Lower.class_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.S
 pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let .Class { name, members, is_expr, .. } = a.nodes[id].data else { return .None }
     let sym = l.c.b.of[id]
-    l.no_decorators(a, id)
     if name is .Some(n) { l.check_name(a, n) }
     // A class expression's own name is only for the class itself.
     let inner_name = is_expr && name is .Some(_)
@@ -38,8 +37,9 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     l.class_table(a, mut body, id, own, inner_name)
     l.constructor(a, mut body, id, own)
     for m in members { l.check_member(a, id, m) }
+    let keys: Map<u32, luau.Expr> = Map.new()
     for m in members {
-        if a.nodes[m].data is .CMethod { .. } { l.method(a, mut body, id, m, own) }
+        if a.nodes[m].data is .CMethod { .. } { l.method(a, mut body, id, m, own, mut keys) }
     }
     let instance = l.c.instance_of(a, sym)
     if l.c.prop(a, instance, "toString") is .Some(p) && a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. } {
@@ -59,6 +59,7 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
         }
     }
     if inner_name { body.push(.Assign { target: result.clone(), op: "=", value: own.clone() }) }
+    l.decorators(a, mut body, id, result, keys)
     out.push(.Do(move body))
     result
 }
@@ -185,13 +186,13 @@ priv fn Lower.check_bases(mut l: Lower, a: syntax.Ast, id: u32, m: u32, key: u32
     let .Some(have) = mine else { return }
     let types: Vec<u32> = []
     if base is .Some(_) && l.c.class_base(a, sym) is .Some(from) { types.push(from.instance) }
-    for i in implements { types.push(l.c.type_node(a, i)) }
+    for i in a.list(implements) { types.push(l.c.type_node(a, i)) }
     for ty in types {
         if l.c.prop(a, ty, name) is .Some(want) { l.same_calls(a, m, l.c.read_type(have), l.c.read_type(want)) }
     }
 }
 
-priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, m: u32, own: luau.Expr) {
+priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, m: u32, own: luau.Expr, mut keys: Map<u32, luau.Expr>) {
     let .CMethod { key, func, mods, .. } = a.nodes[m].data else { return }
     let sym = l.c.b.of[id]
     if plain_key(a, key) is .Some(name) {
@@ -207,6 +208,10 @@ priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
     if a.nodes[func].data is .Func { body: .None, .. } { return }
     let made = l.function(a, func)
     let name = l.key(a, mut out, key)
+    if is_decorated(a, m) {
+        if !name.is_primitive() { name = l.keep(mut out, move name, "key") }
+        keys.insert(m, name.clone())
+    }
     if name is .Str(text) && luau.is_name(text) && made is .Func { params, varargs, body } {
         let takes_self = l.c.takes_self(a, l.c.node_ty[func])
         let rest = if takes_self { params.slice(1, params.len()) } else { params.clone() }

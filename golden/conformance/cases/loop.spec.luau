@@ -1,5 +1,1834 @@
 -- CASE 17
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local callbacks = {}
+		local limit = 3
+		do
+			local _i = 0
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				if i == 1 then
+				end
+				do
+				end
+				table.insert(callbacks, function()
+					return i
+				end)
+				_i = i
+			end
+		end
+		local _arg0 = function(callback)
+			return callback()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#callbacks)
+		for _k, _v in callbacks do
+			_newValue[_k] = _arg0(_v, _k - 1, callbacks)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, ",")).to.equal("0,1,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 30
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local index = 0
+		local function advance()
+			index += 1
+			assert(index <= 3, "iterator was called after its first return value became nil")
+			return if index <= 2 then index else nil, index * 10
+		end
+		local iterator = advance
+		local total = 0
+		for _element, _element_1 in iterator do
+			local pair = { _element, _element_1 }
+			total += pair[2]
+		end
+		expect(total).to.equal(30)
+		index = 0
+		local pair
+		local _iterator = iterator
+		while true do
+			local _v = { _iterator() }
+			if _v[1] == nil then
+				break
+			end
+			pair = _v
+			total += pair[2]
+		end
+		expect(total).to.equal(60)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 52
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 3
+		local visits = 0
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				if i == 0 then
+				else
+					visits += 1
+				end
+				do
+				end
+			end
+		end
+		expect(visits).to.equal(2)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 67
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local values = {}
+		local visited = {}
+		local limit = 4
+		do
+			local _i = 0
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(values, function()
+					return i
+				end)
+				if i == 0 then
+					table.insert(visited, i)
+					_i = i
+					continue
+				elseif i == 1 then
+					_i = i
+					continue
+				else
+					do
+						if i == 2 then
+							_i = i
+							continue
+						end
+						table.insert(visited, i)
+						_i = i
+						continue
+					end
+				end
+				_i = i
+			end
+		end
+		local _arg0 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#values)
+		for _k, _v in values do
+			_newValue[_k] = _arg0(_v, _k - 1, values)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, ",")).to.equal("0,1,2,3")
+		expect(table.concat(visited, ",")).to.equal("0,3")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 93
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local outer = {}
+		local inner = {}
+		local visited = {}
+		local limit = 4
+		do
+			local _i = 0
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(outer, function()
+					return i
+				end)
+				if i == 1 then
+					i += 1
+				end
+				local _exitType, _returns = TS.try(function()
+					if i == 2 then
+						return TS.TRY_CONTINUE
+					end
+				end, function() end)
+				if _exitType then
+					_i = i
+					continue
+				end
+				do
+					local _j = 0
+					local _shouldIncrement_1 = false
+					while true do
+						local j = _j
+						if _shouldIncrement_1 then
+							j += 1
+						else
+							_shouldIncrement_1 = true
+						end
+						if not (j < limit - 2) then
+							break
+						end
+						table.insert(inner, function()
+							return j
+						end)
+						if j == 0 then
+							_j = j
+							continue
+						end
+						table.insert(visited, i * 10 + j)
+						_j = j
+					end
+				end
+				_i = i
+			end
+		end
+		local _arg0 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#outer)
+		for _k, _v in outer do
+			_newValue[_k] = _arg0(_v, _k - 1, outer)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, ",")).to.equal("0,2,3")
+		local _arg0_1 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue_1 = table.create(#inner)
+		for _k, _v in inner do
+			_newValue_1[_k] = _arg0_1(_v, _k - 1, inner)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue_1, ",")).to.equal("0,1,0,1")
+		expect(table.concat(visited, ",")).to.equal("1,31")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 124
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local initial = {}
+		local iterations = {}
+		do
+			local _iCopy = 0
+			local read = function()
+				return _iCopy
+			end
+			local _i = _iCopy
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 3) then
+					break
+				end
+				table.insert(initial, read)
+				table.insert(iterations, function()
+					return i
+				end)
+				_i = i
+			end
+		end
+		local _arg0 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#initial)
+		for _k, _v in initial do
+			_newValue[_k] = _arg0(_v, _k - 1, initial)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, ",")).to.equal("0,0,0")
+		local _arg0_1 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue_1 = table.create(#iterations)
+		for _k, _v in iterations do
+			_newValue_1[_k] = _arg0_1(_v, _k - 1, iterations)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue_1, ",")).to.equal("0,1,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 136
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local values = {}
+		do
+			local _binding, _, _binding_1 = {
+				value = 0,
+			}, 100, { 2 }
+			local value = _binding.value
+			local other = _binding_1[1]
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					value += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (value < 2) then
+					break
+				end
+				table.insert(values, value + other)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("2,3")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 145
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local values = {}
+		do
+			local _i
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				i = #values
+				if not (i < 2) then
+					break
+				end
+				table.insert(values, i)
+				_i = i
+			end
+		end
+		do
+			local _i = 2
+			while true do
+				local i = _i
+				if not (i < 4) then
+					break
+				end
+				local _original = i
+				i += 1
+				table.insert(values, _original)
+				_i = i
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i > 10) then
+					break
+				end
+				table.insert(values, 100)
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i ~= 2) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2,3,0,1")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 163
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local iterations = 0
+		local checks = 0
+		local function finished()
+			checks += 1
+			return if iterations == 3 then "done" else ""
+		end
+		repeat
+			do
+				iterations += 1
+			end
+			local _value = finished()
+		until _value ~= "" and _value
+		expect(iterations).to.equal(3)
+		expect(checks).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 179
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local MAX_SLOTS = 10
+		local slots = {}
+		local callbacks = {}
+		for slot = 0, MAX_SLOTS - 1 do
+			table.insert(callbacks, function()
+				return slot
+			end)
+			if slot == 2 then
+				continue
+			end
+			table.insert(slots, slot)
+		end
+		expect(table.concat(slots, ",")).to.equal("0,1,3,4,5,6,7,8,9")
+		local _arg0 = function(read)
+			return read()
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#callbacks)
+		for _k, _v in callbacks do
+			_newValue[_k] = _arg0(_v, _k - 1, callbacks)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, ",")).to.equal("0,1,2,3,4,5,6,7,8,9")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 195
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local start = 3
+		local limit = -2
+		local ascending = {}
+		for i = limit, start, 2 do
+			table.insert(ascending, i)
+		end
+		local descending = {}
+		for i = start, limit + 1, -2 do
+			table.insert(descending, i)
+		end
+		expect(table.concat(ascending, ",")).to.equal("-2,0,2")
+		expect(table.concat(descending, ",")).to.equal("3,1,-1")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 212
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 10
+		local values = {}
+		do
+			local _i = 0
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(values, i)
+				i += 2
+				_i = i
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,3,6,9")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 223
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 4
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(values, i)
+				limit -= 1
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 234
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 3
+		local values = {}
+		for i = 0, limit - 1 do
+			table.insert(values, i)
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 244
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local initial = 1
+		local start = initial
+		local limit = start + 2 * 3
+		local step = 2
+		local ascending = {}
+		for i = start, limit - 1, step do
+			table.insert(ascending, i)
+		end
+		local descending = {}
+		for i = limit, start, -step do
+			table.insert(descending, i)
+		end
+		expect(table.concat(ascending, ",")).to.equal("1,3,5")
+		expect(table.concat(descending, ",")).to.equal("7,5,3,1")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 263
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local calls = 0
+		local function getLimit()
+			calls += 1
+			return 3
+		end
+		local function getStep()
+			calls += 1
+			return 1
+		end
+		local limit = getLimit()
+		local step = getStep()
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += step
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2")
+		expect(calls).to.equal(2)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 285
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local source = {
+			limit = 3,
+		}
+		local alias = source
+		alias.limit = 2.5
+		local function getLimit()
+			return source.limit
+		end
+		local computed = getLimit()
+		local destructured = source.limit
+		local element = source.limit
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < computed) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < destructured) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < element) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2,0,1,2,0,1,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 310
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local source = {
+			start = 0,
+		}
+		local alias = source
+		alias.start = 0.5
+		local start = source.start
+		local values = {}
+		do
+			local i = start
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 3) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0.5,1.5,2.5")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 323
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local source = {
+			step = 1,
+		}
+		local alias = source
+		alias.step = -1
+		local step = source.step
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += step
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 3) then
+					break
+				end
+				table.insert(values, i)
+				if #values == 3 then
+					break
+				end
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,-1,-2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 339
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local calls = 0
+		local function getOptions()
+			calls += 1
+			return {
+				step = 1,
+			}
+		end
+		local start, _, limit = 0, 99, 3
+		local step = getOptions().step
+		local values = {}
+		do
+			local i = start
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += step
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2")
+		expect(calls).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 357
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 3
+		local step = -1
+		local descending = {}
+		for i = 0, -limit + 1, step do
+			table.insert(descending, i)
+		end
+		local ascending = {}
+		for i = 0, 6 / 2 + 1, 2 ^ 1 do
+			table.insert(ascending, i)
+		end
+		expect(table.concat(descending, ",")).to.equal("0,-1,-2")
+		expect(table.concat(ascending, ",")).to.equal("0,2,4")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 374
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local start = -0
+		local limit = 0
+		local step = 1
+		for i = start, limit, step do
+			expect(1 / i).to.equal(-math.huge)
+		end
+	end
+end
+return {
+	test = test,
+}
+-- CASE 383
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local checks = 0
+		local increments = 0
+		local function bound()
+			checks += 1
+			return 2
+		end
+		local function step()
+			increments += 1
+			return 1
+		end
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += step()
+				else
+					_shouldIncrement = true
+				end
+				if not (i < bound() + 1) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2")
+		expect(checks).to.equal(4)
+		expect(increments).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 405
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local calls = 0
+		local function step()
+			calls += 1
+			return 1
+		end
+		local values = {}
+		for i = 3, 1, (-step()) do
+			table.insert(values, i)
+		end
+		expect(table.concat(values, ",")).to.equal("3,2,1")
+		expect(calls).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 421
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local assigned = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i = 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 2) then
+					break
+				end
+				table.insert(assigned, i)
+				if #assigned == 3 then
+					break
+				end
+			end
+		end
+		local multiplied = {}
+		do
+			local i = 1
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i = i * 2
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 8) then
+					break
+				end
+				table.insert(multiplied, i)
+			end
+		end
+		expect(table.concat(assigned, ",")).to.equal("0,1,1")
+		expect(table.concat(multiplied, ",")).to.equal("1,2,4")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 439
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local checks = 0
+		local function keepGoing()
+			checks += 1
+			return checks <= 3
+		end
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not keepGoing() then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2")
+		expect(checks).to.equal(4)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 455
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local bounds = { 3, 4 }
+		local dynamic = bounds[1]
+		local _binding = {}
+		local missing = _binding[1]
+		if missing == nil then
+			missing = 2
+		end
+		local _array = {}
+		local _length = #_array
+		table.move(bounds, 1, #bounds, _length + 1, _array)
+		local spread = _array[1]
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < dynamic) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < missing) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < spread) then
+					break
+				end
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,1,2,0,1,0,1,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 474
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local limit = 3
+		local values = {}
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i -= 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i > -limit) then
+					break
+				end
+				limit -= 1
+				table.insert(values, i)
+			end
+		end
+		expect(table.concat(values, ",")).to.equal("0,-1")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 485
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local visited = 0
+		local step
+		local function run()
+			do
+				local i = 1
+				local _shouldIncrement = false
+				while true do
+					if _shouldIncrement then
+						i += step
+					else
+						_shouldIncrement = true
+					end
+					if not (i < 0) then
+						break
+					end
+					visited += 1
+				end
+			end
+			do
+				local i = 0
+				local _shouldIncrement = false
+				while true do
+					if _shouldIncrement then
+						i += step
+					else
+						_shouldIncrement = true
+					end
+					if not (i < 1) then
+						break
+					end
+					visited += 1
+					break
+				end
+			end
+		end
+		run()
+		step = 1
+		expect(visited).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 502
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local ascending = {}
+		for i = 0x0_0, 29, 10 do
+			table.insert(ascending, i)
+		end
+		expect(table.concat(ascending, ",")).to.equal("0,10,20")
+		local descending = {}
+		for i = 3_0, 1, -10 do
+			table.insert(descending, i)
+		end
+		expect(table.concat(descending, ",")).to.equal("30,20,10")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 516
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		for i = -0, 0 do
+			expect(1 / i).to.equal(-math.huge)
+		end
+	end
+end
+return {
+	test = test,
+}
+-- CASE 522
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local iterations = 0
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 0
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 1) then
+					break
+				end
+				iterations += 1
+				break
+			end
+		end
+		expect(iterations).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 531
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local values = { 1, 2, 3, 4 }
+		local iterations = 0
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < #values) then
+					break
+				end
+				values[#values] = nil
+				iterations += 1
+			end
+		end
+		expect(iterations).to.equal(2)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 541
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local calls = 0
+		local function limit()
+			calls += 1
+			return 2
+		end
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < limit()) then
+					break
+				end
+			end
+		end
+		expect(calls).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 551
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local condition = 2
+		local iterations = 0
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (condition < 3) then
+					break
+				end
+				condition += 1
+				iterations += 1
+			end
+		end
+		expect(iterations).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 561
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local remaining = 3
+		do
+			local i = 3
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					remaining -= 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i > 0) then
+					break
+				end
+				if remaining == 1 then
+					break
+				end
+			end
+		end
+		expect(remaining).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 569
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local iterations = 0
+		do
+			local _i = 0
+			local _shouldIncrement = false
+			while true do
+				local i = _i
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < 3) then
+					break
+				end
+				i = 5
+				iterations += 1
+				_i = i
+			end
+		end
+		expect(iterations).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 578
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -19,8 +1848,7 @@ local function test()
 		local hit = {}
 		local sum = 10
 		for i = 0, 9 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			sum -= 1
 		end
 		expect(sum).to.equal(0)
@@ -39,8 +1867,8 @@ end
 return {
 	test = test,
 }
--- CASE 37
--- Compiled with roblox-ts v3.0.0
+-- CASE 598
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -60,8 +1888,7 @@ local function test()
 		local hit = {}
 		local n = 0
 		for i = 1, 3 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -73,8 +1900,8 @@ end
 return {
 	test = test,
 }
--- CASE 50
--- Compiled with roblox-ts v3.0.0
+-- CASE 611
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -94,8 +1921,7 @@ local function test()
 		local hit = {}
 		local n = 0
 		for i = 3, 1, -1 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -107,100 +1933,8 @@ end
 return {
 	test = test,
 }
--- CASE 63
--- Compiled with roblox-ts v3.0.0
-local function difference(set1, set2)
-	local result = {}
-	for value in set1 do
-		if not (set2[value] ~= nil) then
-			result[value] = true
-		end
-	end
-	for value in set2 do
-		if not (set1[value] ~= nil) then
-			result[value] = true
-		end
-	end
-	return result
-end
-local function test()
-	do
-		local hit = {}
-		local n = 0
-		do
-			local i = 1
-			local _shouldIncrement = false
-			while true do
-				if _shouldIncrement then
-					i = i + 1
-				else
-					_shouldIncrement = true
-				end
-				if not (i <= 3) then
-					break
-				end
-				local _i = i
-				hit[_i] = true
-				n += 1
-			end
-		end
-		expect(n).to.equal(3)
-		expect(hit[1] ~= nil).to.equal(true)
-		expect(hit[2] ~= nil).to.equal(true)
-		expect(hit[3] ~= nil).to.equal(true)
-	end
-end
-return {
-	test = test,
-}
--- CASE 76
--- Compiled with roblox-ts v3.0.0
-local function difference(set1, set2)
-	local result = {}
-	for value in set1 do
-		if not (set2[value] ~= nil) then
-			result[value] = true
-		end
-	end
-	for value in set2 do
-		if not (set1[value] ~= nil) then
-			result[value] = true
-		end
-	end
-	return result
-end
-local function test()
-	do
-		local hit = {}
-		local n = 0
-		do
-			local i = 3
-			local _shouldIncrement = false
-			while true do
-				if _shouldIncrement then
-					i = i - 1
-				else
-					_shouldIncrement = true
-				end
-				if not (i >= 1) then
-					break
-				end
-				local _i = i
-				hit[_i] = true
-				n += 1
-			end
-		end
-		expect(n).to.equal(3)
-		expect(hit[1] ~= nil).to.equal(true)
-		expect(hit[2] ~= nil).to.equal(true)
-		expect(hit[3] ~= nil).to.equal(true)
-	end
-end
-return {
-	test = test,
-}
--- CASE 89
--- Compiled with roblox-ts v3.0.0
+-- CASE 624
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -220,8 +1954,7 @@ local function test()
 		local hit = {}
 		local n = 0
 		for i = 1, 3 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -233,8 +1966,8 @@ end
 return {
 	test = test,
 }
--- CASE 102
--- Compiled with roblox-ts v3.0.0
+-- CASE 637
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -252,11 +1985,9 @@ end
 local function test()
 	do
 		local hit = {}
-		local limit = 1
 		local n = 0
-		for i = 3, limit, -1 do
-			local _i = i
-			hit[_i] = true
+		for i = 3, 1, -1 do
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -268,8 +1999,41 @@ end
 return {
 	test = test,
 }
--- CASE 116
--- Compiled with roblox-ts v3.0.0
+-- CASE 650
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local hit = {}
+		local n = 0
+		for i = 1, 3 do
+			hit[i] = true
+			n += 1
+		end
+		expect(n).to.equal(3)
+		expect(hit[1] ~= nil).to.equal(true)
+		expect(hit[2] ~= nil).to.equal(true)
+		expect(hit[3] ~= nil).to.equal(true)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 663
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -301,8 +2065,7 @@ local function test()
 				if not (i <= limit) then
 					break
 				end
-				local _i = i
-				hit[_i] = true
+				hit[i] = true
 				n += 1
 			end
 		end
@@ -311,8 +2074,7 @@ local function test()
 		expect(hit[2] ~= nil).to.equal(false)
 		expect(hit[3] ~= nil).to.equal(false)
 		for i = 3, limit, -1 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -324,8 +2086,8 @@ end
 return {
 	test = test,
 }
--- CASE 139
--- Compiled with roblox-ts v3.0.0
+-- CASE 686
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -356,8 +2118,7 @@ local function test()
 				if not (i <= 1) then
 					break
 				end
-				local _i = i
-				hit[_i] = true
+				hit[i] = true
 				n += 1
 			end
 		end
@@ -366,8 +2127,7 @@ local function test()
 		expect(hit[2] ~= nil).to.equal(false)
 		expect(hit[3] ~= nil).to.equal(false)
 		for i = 3, 1, -1 do
-			local _i = i
-			hit[_i] = true
+			hit[i] = true
 			n += 1
 		end
 		expect(n).to.equal(3)
@@ -379,8 +2139,8 @@ end
 return {
 	test = test,
 }
--- CASE 161
--- Compiled with roblox-ts v3.0.0
+-- CASE 708
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -416,8 +2176,8 @@ end
 return {
 	test = test,
 }
--- CASE 173
--- Compiled with roblox-ts v3.0.0
+-- CASE 720
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -452,8 +2212,8 @@ end
 return {
 	test = test,
 }
--- CASE 184
--- Compiled with roblox-ts v3.0.0
+-- CASE 731
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -488,8 +2248,8 @@ end
 return {
 	test = test,
 }
--- CASE 195
--- Compiled with roblox-ts v3.0.0
+-- CASE 742
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -525,8 +2285,8 @@ end
 return {
 	test = test,
 }
--- CASE 207
--- Compiled with roblox-ts v3.0.0
+-- CASE 754
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -551,8 +2311,8 @@ end
 return {
 	test = test,
 }
--- CASE 213
--- Compiled with roblox-ts v3.0.0
+-- CASE 760
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -592,8 +2352,8 @@ end
 return {
 	test = test,
 }
--- CASE 224
--- Compiled with roblox-ts v3.0.0
+-- CASE 771
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -634,8 +2394,8 @@ end
 return {
 	test = test,
 }
--- CASE 236
--- Compiled with roblox-ts v3.0.0
+-- CASE 783
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -659,10 +2419,8 @@ local function test()
 			["3"] = "4",
 		} do
 			local v = { _k, _v }
-			local _arg0 = v[1]
-			hit[_arg0] = true
-			local _arg0_1 = v[2]
-			hit[_arg0_1] = true
+			hit[v[1]] = true
+			hit[v[2]] = true
 			n += 1
 		end
 		expect(n).to.equal(2)
@@ -677,8 +2435,8 @@ end
 return {
 	test = test,
 }
--- CASE 251
--- Compiled with roblox-ts v3.0.0
+-- CASE 798
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -703,10 +2461,8 @@ local function test()
 		local n = 0
 		for _k, _v in map do
 			local v = { _k, _v }
-			local _arg0 = v[1]
-			hit[_arg0] = true
-			local _arg0_1 = v[2]
-			hit[_arg0_1] = true
+			hit[v[1]] = true
+			hit[v[2]] = true
 			n += 1
 		end
 		expect(n).to.equal(2)
@@ -721,8 +2477,8 @@ end
 return {
 	test = test,
 }
--- CASE 267
--- Compiled with roblox-ts v3.0.0
+-- CASE 814
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -762,8 +2518,8 @@ end
 return {
 	test = test,
 }
--- CASE 283
--- Compiled with roblox-ts v3.0.0
+-- CASE 830
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -800,8 +2556,8 @@ end
 return {
 	test = test,
 }
--- CASE 300
--- Compiled with roblox-ts v3.0.0
+-- CASE 847
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -832,8 +2588,8 @@ end
 return {
 	test = test,
 }
--- CASE 312
--- Compiled with roblox-ts v3.0.0
+-- CASE 859
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -864,8 +2620,8 @@ end
 return {
 	test = test,
 }
--- CASE 324
--- Compiled with roblox-ts v3.0.0
+-- CASE 871
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -895,8 +2651,8 @@ end
 return {
 	test = test,
 }
--- CASE 335
--- Compiled with roblox-ts v3.0.0
+-- CASE 882
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -936,8 +2692,8 @@ end
 return {
 	test = test,
 }
--- CASE 354
--- Compiled with roblox-ts v3.0.0
+-- CASE 901
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -964,8 +2720,8 @@ end
 return {
 	test = test,
 }
--- CASE 362
--- Compiled with roblox-ts v3.0.0
+-- CASE 909
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1000,8 +2756,8 @@ end
 return {
 	test = test,
 }
--- CASE 377
--- Compiled with roblox-ts v3.0.0
+-- CASE 924
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1032,8 +2788,8 @@ end
 return {
 	test = test,
 }
--- CASE 390
--- Compiled with roblox-ts v3.0.0
+-- CASE 937
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1064,8 +2820,8 @@ end
 return {
 	test = test,
 }
--- CASE 402
--- Compiled with roblox-ts v3.0.0
+-- CASE 949
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1085,8 +2841,8 @@ local function test()
 		local shortIterator = (function()
 			return true
 		end)
-		for _element in shortIterator do
-			local tuple = { _element }
+		for _value in shortIterator do
+			local tuple = { _value }
 			expect(#tuple).to.equal(1)
 			break
 		end
@@ -1095,8 +2851,8 @@ end
 return {
 	test = test,
 }
--- CASE 411
--- Compiled with roblox-ts v3.0.0
+-- CASE 959
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1126,8 +2882,99 @@ end
 return {
 	test = test,
 }
--- CASE 422
--- Compiled with roblox-ts v3.0.0
+-- CASE 970
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local callCount = 0
+		local restIterator = (function()
+			callCount += 1
+			if callCount == 1 then
+				return 10, 20, 30
+			end
+			return unpack(nil)
+		end)
+		local _restIterator = restIterator
+		while true do
+			local tuple = { _restIterator() }
+			if tuple[1] == nil then
+				break
+			end
+			expect(#tuple).to.equal(3)
+			expect(tuple[1]).to.equal(10)
+			expect(tuple[2]).to.equal(20)
+			expect(tuple[3]).to.equal(30)
+			break
+		end
+	end
+end
+return {
+	test = test,
+}
+-- CASE 989
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function difference(set1, set2)
+	local result = {}
+	for value in set1 do
+		if not (set2[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	for value in set2 do
+		if not (set1[value] ~= nil) then
+			result[value] = true
+		end
+	end
+	return result
+end
+local function test()
+	do
+		local function collectFirst(iter)
+			local _iter = iter
+			while true do
+				local entry = { _iter() }
+				if entry[1] == nil then
+					break
+				end
+				return entry
+			end
+			return nil
+		end
+		local callCount = 0
+		local iter = (function()
+			callCount += 1
+			if callCount == 1 then
+				return 10, 20, 30
+			end
+			return unpack(nil)
+		end)
+		local result = collectFirst(iter)
+		expect(result).to.be.ok()
+		expect(#result).to.equal(3)
+		expect(result[1]).to.equal(10)
+		expect(result[2]).to.equal(20)
+		expect(result[3]).to.equal(30)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 1016
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1166,8 +3013,8 @@ end
 return {
 	test = test,
 }
--- CASE 442
--- Compiled with roblox-ts v3.0.0
+-- CASE 1036
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do
@@ -1186,7 +3033,7 @@ local function test()
 	do
 		local hit = {}
 		local sum = 10
-		for i = 9, 0, -1 or 1 do
+		for i = 9, 0, -1 do
 			hit[i] = true
 			sum -= 1
 		end
@@ -1206,8 +3053,8 @@ end
 return {
 	test = test,
 }
--- CASE 462
--- Compiled with roblox-ts v3.0.0
+-- CASE 1056
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function difference(set1, set2)
 	local result = {}
 	for value in set1 do

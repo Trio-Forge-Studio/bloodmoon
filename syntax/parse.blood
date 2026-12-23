@@ -18,6 +18,8 @@ pub struct Parser {
     pub broken: Option<Syntax> = .None
     /// How many statements, expressions, types and patterns the parser is inside of.
     pub depth: u64 = 0
+    /// The `depth` of a decorator being read, where `[` starts the member after it.
+    pub decorator: Option<u64> = .None
     pub words: Words = Words {}
     /// Where a `(` turned out not to open an arrow function, by offset.
     pub no_arrow: Set<u32> = Set.new()
@@ -379,7 +381,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
             while p.eat(.Comma) { bases.push(p.type_primary()?) }
         }
         let members = p.members()?
-        return p.finish(from, .Interface { name, type_params: move type_params, bases: move bases, members: move members, mods })
+        return p.finish(from, .Interface { name, type_params, bases: p.ast.add_list(bases), members: move members, mods })
     }
     if word == "class" || word == "abstract" { return p.class_like(from, [], mods, false)? }
     if word == "type" {
@@ -389,7 +391,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
         p.expect(.Eq, "`=`")?
         let ty = p.type_expr()?
         p.end_statement()?
-        return p.finish(from, .Alias { name, type_params: move type_params, ty, mods })
+        return p.finish(from, .Alias { name, type_params, ty, mods })
     }
     if p.at_global() { return p.global_declaration(from)? }
     if word == "enum" { return p.enum_declaration(from, mods)? }
@@ -497,7 +499,7 @@ pub fn Parser.function_rest(mut p: Parser, from: u64, kind: FuncKind, name: Opti
         fail p.wanted("`{`")
     }
     p.words = outer
-    p.finish(from, .Func { kind, name, type_params: move type_params, params: move params, ret, body, mods })
+    p.finish(from, .Func { kind, name, type_params, params: move params, ret, body, mods })
 }
 
 pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
@@ -787,6 +789,7 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
                 }
             }
             .LBracket => {
+                if p.decorator == Option<u64>.Some(p.depth) { break }
                 p.pos += 1
                 let index = p.expression()?
                 p.expect(.RBracket, "`]`")?

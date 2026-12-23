@@ -1,8 +1,9 @@
 // node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
 // Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
-// @rbxts declarations, and says how many come out as stock roblox-ts 3.0.0-dev-d850993 has them.
+// @rbxts declarations, and says how many come out as stock roblox-ts has them.
 // Exits with 1 when a file that `conformance.txt` counts as
-// the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own.
+// the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own, and
+// the snippets are the programs inside roblox-ts's tests of its compiler.
 //   --save      write the numbers to `conformance.txt`
 //   --no-build  use the `bloodmoon.exe` that is there
 //   --refresh   compile the roblox-ts side again; it is otherwise done only when its input changed
@@ -13,6 +14,7 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { casesOf } from "./cases.mjs";
+import { snippetsOf } from "./snippets.mjs";
 
 const here = import.meta.dirname;
 const root = path.dirname(here);
@@ -25,9 +27,8 @@ const args = process.argv.slice(2);
 const flag = name => args.includes(name);
 const only = args.find(a => !a.startsWith("--"));
 
-if (!fs.existsSync(path.join(suite, "node_modules/@rbxts/roact"))) {
-	execFileSync("node", [path.join(root, "oracle/setup.mjs")], { stdio: "inherit" });
-}
+// Quick when the version that is pinned is there already.
+execFileSync("node", [path.join(root, "oracle/setup.mjs")], { stdio: "inherit" });
 
 const caseDir = path.join(suite, "src/tests/cases");
 const walk = dir =>
@@ -40,12 +41,18 @@ const sources = walk(path.join(suite, "src"))
 	.map(f => slashes(path.relative(path.join(suite, "src"), f)))
 	.filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
 
-// Each case becomes a module of the suite, `tests/cases/NAME.spec/LINE.ts`.
+const projects = ["common", "external", "shared"].flatMap(p => walk(path.join(suite, "projects", p)).filter(f => !/[\\/](out|node_modules)[\\/]/.test(f)));
+
+// Each case becomes a module of the suite, `tests/cases/NAME.spec/LINE.ts`, and
+// each snippet `tests/cases/compiler-NAME/NUMBER.tsx`.
 const compiler = path.join(root, "oracle/node_modules/roblox-ts/package.json");
 const cases = [];
 fs.rmSync(caseDir, { recursive: true, force: true });
 for (const f of sources.filter(f => f.startsWith("tests/"))) {
-	const text = fs.readFileSync(path.join(suite, "src", f), "utf8").replace(/\r\n/g, "\n");
+	// A case is two folders further down than its file, and so are the modules that it imports.
+	const text = fs.readFileSync(path.join(suite, "src", f), "utf8")
+		.replace(/\r\n/g, "\n")
+		.replace(/(\bfrom |\bimport |\bimport\(|\brequire\()"(\.\.?\/)/g, '$1"../../$2');
 	const name = path.basename(f).replace(/\.tsx?$/, "");
 	fs.mkdirSync(path.join(caseDir, name), { recursive: true });
 	for (const c of casesOf(text, f, compiler)) {
@@ -55,13 +62,21 @@ for (const f of sources.filter(f => f.startsWith("tests/"))) {
 	}
 }
 
+const SNIPPETS = "tests/cases/compiler-";
+for (const { name, number, text } of snippetsOf(path.join(suite, "compiler"), compiler)) {
+	const to = `${SNIPPETS}${name}/${number}.tsx`;
+	fs.mkdirSync(path.dirname(path.join(suite, "src", to)), { recursive: true });
+	fs.writeFileSync(path.join(suite, "src", to), text);
+	cases.push(to);
+}
+
 // The roblox-ts side: `conformance/PATH.luau`, or `PATH.txt` with one `line:col: message` per
 // refusal. `conformance/cases/NAME.spec.luau` has the cases of a file, each under its line.
-// A case that roblox-ts refuses on its own is left out. `inputs.txt` says what they were made from.
-const heading = /^-- CASE (\d+)\n/m;
+// `-- REFUSED` stands before the refusals of a case. `inputs.txt` says what they were made from.
+const heading = /^-- (CASE|REFUSED) (\d+)\n/m;
 const inputs = () => {
 	const hash = crypto.createHash("sha256");
-	for (const f of [...walk(path.join(suite, "src")), path.join(here, "cases.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")]) {
+	for (const f of [...walk(path.join(suite, "src")), ...projects, ...walk(path.join(suite, "compiler")), path.join(here, "cases.mjs"), path.join(here, "snippets.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")]) {
 		hash.update(slashes(path.relative(suite, f))).update(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n"));
 	}
 	const version = dir => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
@@ -74,59 +89,66 @@ const inputs = () => {
 	].join("\n");
 };
 
-/// What `src/CLI/test.ts` of roblox-ts does, keeping what each file gave.
+/// What `tests/compiler/compile.test.ts` of roblox-ts does, keeping what each file gave.
 const refresh = () => {
 	const require = createRequire(import.meta.url);
 	const out = path.join(root, "oracle/node_modules/roblox-ts/out");
 	const load = name => require(path.join(out, name));
 	const ts = createRequire(path.join(out, "x.js"))("typescript");
-	const { DEFAULT_PROJECT_OPTIONS } = load("Shared/constants.js");
-	const data = load("Project/functions/createProjectData.js").createProjectData(
-		path.join(suite, "tsconfig.json"),
-		{ ...DEFAULT_PROJECT_OPTIONS, allowCommentDirectives: true, optimizedLoops: true },
-	);
+	// The suite imports from two projects that it refers to, which have to be built first.
+	const { ProjectBuild } = load("Project/classes/ProjectBuild.js");
+	const build = new ProjectBuild(path.join(suite, "tsconfig.json"), { allowCommentDirectives: true, optimizedLoops: true });
+	const references = build.build(undefined, true);
+	if (references.emitSkipped) throw new Error(ts.formatDiagnostics(references.diagnostics, ts.createCompilerHost({})));
+	const { data } = build.graph.root;
 	const program = load("Project/functions/createProjectProgram.js").createProjectProgram(data);
 	const translator = load("Project/functions/createPathTranslator.js").createPathTranslator(program, data);
 	const { compileFiles } = load("Project/functions/compileFiles.js");
 	load("Project/functions/copyInclude.js").copyInclude(data);
 
+	const shown = d => {
+		const at = d.file ? ts.getLineAndCharacterOfPosition(d.file, d.start) : { line: -1, character: -1 };
+		const text = ts.flattenDiagnosticMessageText(d.messageText, "\n").replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0].replaceAll("\\", "/");
+		const tag = typeof d.code === "number" ? `TS${d.code}: ` : "";
+		return `${at.line + 1}:${at.character + 1}: ${tag}${text}\n`;
+	};
+
 	fs.rmSync(wantedDir, { recursive: true, force: true });
+	// All go together, which is much quicker. The first file that cannot be lowered ends a round:
+	// those before it are right, and those after it go into the next one.
+	const file = f => program.getSourceFile(slashes(path.join(suite, "src", f)));
+	const refusals = new Map();
+	const right = [];
+	let left = [...sources, ...cases].map(file);
+	while (left.length > 0) {
+		const { diagnostics } = compileFiles(program.getProgram(), data, translator, left);
+		for (const d of diagnostics) {
+			if (!left.includes(d.file)) throw new Error(`${d.file?.fileName}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
+			refusals.set(d.file, (refusals.get(d.file) ?? "") + shown(d));
+		}
+		const first = left.findIndex(f => refusals.has(f));
+		right.push(...left.slice(0, first < 0 ? left.length : first));
+		left = first < 0 ? [] : left.slice(first).filter(f => !refusals.has(f));
+	}
+	const { diagnostics } = compileFiles(program.getProgram(), data, translator, right);
+	if (diagnostics.length > 0) throw new Error(diagnostics.map(shown).join(""));
+	const made = f => fs.readFileSync(translator.getOutputPath(file(f).fileName), "utf8");
 	for (const f of sources) {
-		const file = program.getSourceFile(slashes(path.join(suite, "src", f)));
-		const { diagnostics } = compileFiles(program.getProgram(), data, translator, [file]);
 		const to = path.join(wantedDir, f.replace(/\.tsx?$/, ""));
 		fs.mkdirSync(path.dirname(to), { recursive: true });
-		if (diagnostics.length === 0) {
-			fs.copyFileSync(translator.getOutputPath(file.fileName), `${to}.luau`);
-			continue;
-		}
-		const lines = diagnostics.map(d => {
-			const at = d.file ? ts.getLineAndCharacterOfPosition(d.file, d.start) : { line: -1, character: -1 };
-			const text = ts.flattenDiagnosticMessageText(d.messageText, "\n").replace(/\x1b\[[0-9;]*m/g, "").split("\n")[0].replaceAll("\\", "/");
-			const tag = typeof d.code === "number" ? `TS${d.code}: ` : "";
-			return `${at.line + 1}:${at.character + 1}: ${tag}${text}`;
-		});
-		fs.writeFileSync(`${to}.txt`, `${lines.join("\n")}\n`);
-	}
-
-	// The cases go together, which is much quicker; one refusal stops them all, so drop and retry.
-	let left = [...cases].map(f => program.getSourceFile(slashes(path.join(suite, "src", f))));
-	for (;;) {
-		const { diagnostics } = compileFiles(program.getProgram(), data, translator, left);
-		if (diagnostics.length === 0) break;
-		for (const d of diagnostics) {
-			if (!d.file) throw new Error(ts.flattenDiagnosticMessageText(d.messageText, " "));
-			if (left.includes(d.file)) console.log(`left out: ${d.file.fileName}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
-			left = left.filter(f => f !== d.file);
-		}
+		const refusal = refusals.get(file(f));
+		fs.writeFileSync(refusal ? `${to}.txt` : `${to}.luau`, refusal ?? made(f));
 	}
 	const together = new Map();
-	for (const { fileName } of left) {
-		const { dir, name } = path.parse(fileName);
-		together.set(dir, `${together.get(dir) ?? ""}-- CASE ${name}\n${fs.readFileSync(translator.getOutputPath(fileName), "utf8")}`);
+	for (const f of cases) {
+		const { dir, name } = path.parse(f);
+		const refusal = refusals.get(file(f));
+		const part = refusal ? `-- REFUSED ${name}\n${refusal}` : `-- CASE ${name}\n${made(f)}`;
+		together.set(dir, (together.get(dir) ?? "") + part);
 	}
 	fs.mkdirSync(path.join(wantedDir, "cases"));
 	for (const [dir, text] of together) fs.writeFileSync(path.join(wantedDir, "cases", `${path.basename(dir)}.luau`), text);
+	build.close();
 	fs.writeFileSync(path.join(wantedDir, "inputs.txt"), inputs());
 };
 const stamp = path.join(wantedDir, "inputs.txt");
@@ -139,8 +161,10 @@ const wantedCases = new Map();
 for (const f of walk(path.join(wantedDir, "cases"))) {
 	const name = path.basename(f, ".luau");
 	const parts = fs.readFileSync(f, "utf8").split(heading);
-	const ext = sources.find(s => path.parse(s).name === name).match(/\.tsx?$/)[0];
-	for (let i = 1; i < parts.length; i += 2) wantedCases.set(`tests/cases/${name}/${parts[i]}${ext}`, parts[i + 1]);
+	const ext = path.extname(sources.find(s => path.parse(s).name === name) ?? "x.tsx");
+	for (let i = 1; i < parts.length; i += 3) {
+		wantedCases.set(`tests/cases/${name}/${parts[i + 1]}${ext}`, { refused: parts[i] === "REFUSED", text: parts[i + 2] });
+	}
 }
 
 if (!flag("--no-build")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
@@ -170,7 +194,7 @@ const compile = list => {
 	const said = done.stderr.toString("utf8").trim().split("\n")[0];
 	if (done.status === 2) throw new Error(said);
 	if (left.length === 1) {
-		const crash = done.error ? "takes over two minutes" : `crash: ${said || `exit ${done.status}`}`;
+		const crash = done.error ? "takes over two minutes" : `crash: ${said.replace(/ pc=\S+/, "") || `exit ${done.status}`}`;
 		answers.set(left[0], { crash });
 		return;
 	}
@@ -191,13 +215,20 @@ const reason = p => {
 	return p.code === "2304" ? p.text : p.code ? `TS${p.code}: ${p.text.replace(/'[^']*'/g, "'…'")}` : p.text;
 };
 
-const judge = f => {
+const wantedOf = f => {
+	if (wantedCases.has(f)) return wantedCases.get(f);
 	const base = path.join(wantedDir, f.replace(/\.tsx?$/, ""));
+	const refused = fs.existsSync(`${base}.txt`);
+	return { refused, text: fs.readFileSync(refused ? `${base}.txt` : `${base}.luau`, "utf8") };
+};
+
+const judge = f => {
+	const right = wantedOf(f);
 	const { ok, text, crash } = answers.get(f);
 	if (crash) return { f, is: "refused", why: crash };
 	const found = ok ? [] : problems(text);
-	if (fs.existsSync(`${base}.txt`)) {
-		const wanted = fs.readFileSync(`${base}.txt`, "utf8");
+	if (right.refused) {
+		const wanted = right.text;
 		if (ok) return { f, is: "accepted", why: wanted.trim().split("\n")[0].replace(/^[-\d]+:[-\d]+: /, ""), detail: wanted };
 		// The refusal must be roblox-ts's own: on its lines, of its kind, and not a missing feature.
 		const said = wanted.trim().split("\n").map(l => l.match(/^(-?\d+):-?\d+: (?:TS(\d+): )?/));
@@ -206,7 +237,7 @@ const judge = f => {
 		return { f, is: "refused", why: reason(odd), detail: `${text}roblox-ts says:\n${wanted}` };
 	}
 	if (!ok) return { f, is: "refused", why: reason(found[0]), detail: text };
-	const wanted = (wantedCases.get(f) ?? fs.readFileSync(`${base}.luau`, "utf8")).split("\n");
+	const wanted = right.text.split("\n");
 	// Bloodmoon does not read `default.project.json` yet, and the suite's keeps the library elsewhere.
 	const made = text.replace('WaitForChild("rbxts_include")', 'WaitForChild("include")').split("\n");
 	const at = wanted.findIndex((l, i) => l !== made[i]);
@@ -247,9 +278,10 @@ const summary = [
 	score("  tests", files.filter(r => r.f.startsWith("tests/"))),
 	score("  refusals", files.filter(r => r.f.startsWith("diagnostics/"))),
 	score("  other", files.filter(r => !/^(tests|diagnostics)\//.test(r.f))),
-	score("cases", parts),
+	score("cases", parts.filter(r => !r.f.startsWith(SNIPPETS))),
+	score("snippets", parts.filter(r => r.f.startsWith(SNIPPETS))),
 	"",
-	"                                    files  cases",
+	"                                    files  cases and snippets",
 	`different output                      ${count(files, "different")}    ${count(parts, "different")}`,
 	`refused, or for another reason        ${count(files, "refused")}    ${count(parts, "refused")}`,
 	`accepted, though it must be refused   ${count(files, "accepted")}    ${count(parts, "accepted")}`,
@@ -257,13 +289,13 @@ const summary = [
 	"What stops the refused files first",
 	...grouped(files, "refused"),
 	"",
-	"What stops the refused cases first",
+	"What stops the refused cases and snippets first",
 	...grouped(parts, "refused"),
 	"",
 	"Files",
 	...files.map(shown),
 	"",
-	"Cases that are not the same",
+	"Cases and snippets that are not the same",
 	...parts.filter(r => r.is !== "same").map(shown),
 	"",
 ].join("\n");
@@ -271,7 +303,7 @@ console.log(summary.slice(0, summary.indexOf("\nFiles\n")));
 
 // The board lists every file, but only the cases that are not the same.
 const before = fs.existsSync(board) ? fs.readFileSync(board, "utf8") : "";
-const knownCases = before.includes("\nCases that are not the same\n");
+const knownCases = before.includes("\nCases and snippets that are not the same\n");
 const had = r => (wantedCases.has(r.f) ? knownCases : before.includes(` ${r.f}`));
 const listed = new Set(before.split("\n").map(l => l.match(/^(\w+) +(\S+\.tsx?)/)).filter(m => m && m[1] !== "same").map(m => m[2]));
 const was = r => had(r) && !listed.has(r.f.replace("tests/cases/", ""));

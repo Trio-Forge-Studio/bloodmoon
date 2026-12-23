@@ -30,8 +30,9 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
-come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a
-case. `golden/conformance.txt` keeps the numbers and what stops each other file and case.
+come out as roblox-ts has them. It also compiles each `it(...)` of the tests on its own, a case,
+and each program inside its tests of the compiler, a snippet. `golden/conformance.txt` keeps the
+numbers and what stops each other file, case and snippet.
 A TEXT argument shows the first difference of those whose path has it.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
@@ -54,8 +55,8 @@ constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with func
 components, and `export`ed declarations.
 
 Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
-statics and static blocks, `extends`, `super`, `abstract`, generics, and the `this` type. The
-checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
+statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` type,
+decorators, `instanceof`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value.
 
 Files export in every form: lists, `export default`, `export =` and variables that change.
@@ -73,7 +74,7 @@ Namespaces work as roblox-ts has them: nested, dotted, declared, with exports th
 at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 
-Also `async` functions, `await`, and `Promise`.
+Also `async` functions, `await`, `Promise`, and generator functions with `yield` and `yield*`.
 
 ## What does not yet
 
@@ -81,11 +82,10 @@ Also `async` functions, `await`, and `Promise`.
   (`check/bind_modules.blood`), but nothing finds the files yet, so every import is refused.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- In classes: decorators and a class inside a generic function.
-- `declare module`, an exported `let` in a namespace written `module A`, and generator functions.
+- `declare module`, and an exported `let` in a namespace written `module A`.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
-- `in`, `instanceof`, `as const`, and conditional, mapped and
+- `in`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
@@ -94,8 +94,9 @@ Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, in
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
-roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken
-Luau; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept, since the output is
+roblox-ts turns `for (const [end] of map)`, `for (const [k, ...rest] of map)` and a `...rest`
+parameter of a generator into Luau that does not load; Bloodmoon refuses all three. Two mistakes
+of roblox-ts with enums are kept, since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
 

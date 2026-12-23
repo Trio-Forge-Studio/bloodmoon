@@ -31,7 +31,8 @@ pub enum Kind {
     /// What the name of an enum gives: an object with its members.
     Space { sym: u32, name: str }
     /// A class itself: its constructor and static members.
-    ClassOf { sym: u32, name: str }
+    /// `args` are for the type parameters of what is around the class.
+    ClassOf { sym: u32, name: str, args: Vec<u32> }
     /// A type the library writes and Bloodmoon cannot work out yet. `why` is the error for the
     /// program that uses it.
     Later { why: str }
@@ -185,7 +186,11 @@ pub fn Types.param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32
 }
 
 /// The class `sym` itself, `typeof C`.
-pub fn Types.class_of(mut t: Types, sym: u32, name: str) -> u32 { t.intern("c$sym", .ClassOf { sym, name: name.clone() }) }
+pub fn Types.class_of(mut t: Types, sym: u32, name: str, move args: Vec<u32>) -> u32 {
+    let key = "c$sym"
+    for i in args { key.push(",$i") }
+    t.intern(move key, .ClassOf { sym, name: name.clone(), args: move args })
+}
 
 /// The type `this` in the class or interface `sym`, whose instances are `bound`.
 pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this$sym", .Param { sym, name: "this", bound: .Some(bound) }) }
@@ -359,7 +364,7 @@ priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
 priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
     if params.contains(id) { return true }
     match t.kinds[id] {
-        .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } => {
+        .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } | .ClassOf { args: items, .. } => {
             for i in items {
                 if t.finds(i, params, mut seen) { return true }
             }
@@ -408,6 +413,7 @@ pub fn Types.subst(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) -> u
         .Inter(items) => t.intersection(t.subst_all(items, params, args))
         .Tuple(items) => t.tuple(t.subst_all(items, params, args))
         .Ref { sym, name, args: items } => t.reference(sym, name, t.subst_all(items, params, args))
+        .ClassOf { sym, name, args: items } => t.class_of(sym, name, t.subst_all(items, params, args))
         .Object(at) => {
             let shape = t.shapes[at].clone()
             for i in 0..shape.props.len() { shape.props[i].ty = t.subst(shape.props[i].ty, params, args) }
