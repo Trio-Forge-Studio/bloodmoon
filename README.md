@@ -119,7 +119,8 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
-Also `async` functions, `await`, `Promise`, and generator functions with `yield` and `yield*`.
+Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
+`Promise.all`, and generator functions with `yield` and `yield*`.
 
 ## What does not yet
 
@@ -133,7 +134,6 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
   none of them names is made from a variable `Fragment`.
 - `import("x")` types, `const` type parameters, and a getter and setter of different types.
 - Loops drop what was known about the variables they write instead of working it out.
-- `Promise.all` and awaiting a type parameter.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
