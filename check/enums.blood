@@ -22,8 +22,17 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Ident(text) = a.nodes[name].data else { return }
     let kind: SymKind = if is_const { .ConstEnum } else { .Enum }
     let sym = b.held(text, .Value) ?? b.held(text, .Type) ?? b.held(text, .Space) ?? NO_SYM
-    if sym != NO_SYM && b.syms[sym].kind is .Namespace {
-        b.report(name, 0, "Bloodmoon does not support an enum merged with a namespace")
+    if sym != NO_SYM && b.syms[sym].kind is .Namespace && [d for d in b.syms[sym].decls if is_value(a, d)].len() == 0 {
+        // The enum takes over the types declared under its name.
+        b.syms[sym].kind = kind
+        let decls: Vec<u32> = [id]
+        decls.append_copy(b.syms[sym].decls)
+        b.syms[sym].decls = move decls
+        b.put(text, .Value, sym)
+        b.put(text, .Type, sym)
+    } else if sym != NO_SYM && b.syms[sym].kind is .Namespace {
+        let counted = !mods.declared && [d for d in b.syms[sym].decls if leaves_value(a, d)].len() > 0
+        if counted { b.refuse_merging(a, name, sym) } else { b.report(name, 0, "Bloodmoon does not support an enum merged with a namespace") }
         b.of[name] = sym
         return
     }
@@ -38,7 +47,7 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
         b.put(text, .Type, sym)
         b.put(text, .Space, sym)
         b.members.insert(sym, Scope.new())
-    } else {
+    } else if b.syms[sym].decls[0] != id {
         b.syms[sym].decls.push(id)
     }
     b.of[name] = sym
@@ -351,7 +360,8 @@ pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) 
     // What an alias stands for may only be a type.
     if c.b.value_of(sym) == NO_SYM { return .None }
     if owner == c.b.global_this && is_hidden_global(c.b, a, sym) { return .None }
-    .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl: c.b.syms[sym].decls[0] })
+    let decl = c.b.syms[sym].decls[0]
+    .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl, readonly: is_fixed(a, decl) })
 }
 
 pub fn Checker.space_props(mut c: Checker, a: syntax.Ast, owner: u32) -> Vec<Prop> {
@@ -386,7 +396,7 @@ pub fn Checker.member_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) ->
         return match target {
             .Str => .Some(value is .Text(_))
             .Num => .Some(!(value is .Text(_)))
-            .StrLit { value: text, .. } => .Some(value is .Text(mine) && mine == cooked(text))
+            .StrLit { value: text, .. } => .Some(value is .Text(mine) && mine == text)
             .NumLit { text, .. } => .Some(value is .Number(mine) && mine == literal_text(text))
             .EnumLit { owner: other, value: wanted, .. } => .Some(owner == other && member_key(0, value, false) == member_key(0, wanted, false))
             _ => .None

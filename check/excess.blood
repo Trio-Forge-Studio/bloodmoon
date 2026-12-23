@@ -1,0 +1,111 @@
+namespace check
+
+// What a literal says that its target does not know. The literal may stand inside others.
+
+/// Reports properties of a literal, or of those in it, that `wanted` does not have.
+pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
+    match a.nodes[node].data {
+        // A cast gives another type, that has nothing to report. `as const` does not.
+        .As { expr, ty } if is_const_word(a, ty) => c.excess_props(a, expr, wanted)
+        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => c.excess_props(a, expr, wanted)
+        .Cond { yes, no, .. } => {
+            c.excess_props(a, yes, wanted)
+            c.excess_props(a, no, wanted)
+        }
+        .Binary { op: .Nullish | .Or | .And, right, .. } => c.excess_props(a, right, wanted)
+        .Array(items) => {
+            for i in 0..items.len() {
+                let types: Vec<u32> = []
+                for part in c.t.parts(wanted) {
+                    if c.t.kinds[part] is .Tuple { items: held, .. } && i < held.len() {
+                        types.push(held[i])
+                    } else if c.element_type(a, part) is .Some(ty) {
+                        types.push(ty)
+                    }
+                }
+                if types.len() > 0 && !(a.nodes[items[i]].data is .Spread(_)) { c.excess_props(a, items[i], c.t.union(types)) }
+            }
+        }
+        .Object(props) => c.excess_in(a, node, props, wanted)
+        _ => {}
+    }
+}
+
+priv fn Checker.excess_in(mut c: Checker, a: syntax.Ast, node: u32, props: Vec<u32>, wanted: u32) {
+    // Whether some target takes any name, or any number.
+    let open = false
+    let listed = false
+
+    for part in c.t.parts(wanted) {
+        if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
+        if c.string_index(a, part) is .Some(_) { open = true }
+        if !c.t.is_stringy(part) && c.element_type(a, part) is .Some(_) { listed = true }
+    }
+    let targets = c.told_apart(a, props, wanted)
+    for p in props {
+        let key = match a.nodes[p].data {
+            .Prop { key, .. } | .MethodDef { key, .. } => key
+            .Short(name) => name
+            _ => { continue }
+        }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        let types: Vec<u32> = []
+        for part in targets {
+            if c.prop(a, part, name) is .Some(held) {
+                types.push(c.read_type(held))
+            } else if c.symbol_index(a, part, name) is .Some(ty) {
+                types.push(ty)
+            } else if c.string_index(a, part) is .Some(ty) {
+                types.push(ty)
+            }
+        }
+        if types.len() == 0 {
+            if !open && !(listed && is_numeric(name)) { c.report(key, 2353, "Object literal may only specify known properties, and '${c.shown_key(a, p, name)}' does not exist in type '${c.t.show(c.t.union([x for x in targets if c.is_shape(x)]))}'.") }
+            continue
+        }
+        let .Prop { value, .. } = a.nodes[p].data else { continue }
+        let held = c.t.union(types)
+        // It fits one of several targets, but says something wrong of another.
+        if targets.len() > 1 && !open && !c.assignable(a, c.node_ty[value], c.t.union([held, UNDEFINED])) {
+            c.report(node, 2322, "Type '${c.t.show(c.node_ty[node])}' is not assignable to type '${c.t.show(wanted)}'.")
+            return
+        }
+        c.excess_props(a, value, held)
+    }
+}
+
+/// Whether `ty` is an object, which an error about a literal names; it leaves the rest out.
+priv fn Checker.is_shape(c: Checker, ty: u32) -> bool {
+    c.t.kinds[ty] is .Object(_) | .Ref { .. } | .Mapped { .. } | .Tuple { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. }
+}
+
+/// The name of a property as its literal writes it.
+priv fn Checker.shown_key(c: Checker, a: syntax.Ast, prop: u32, name: str) -> str {
+    let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[prop].data else { return name.clone() }
+    if a.nodes[key].data is .Computed(_) { a.text(key) } else { name.clone() }
+}
+
+/// The members of a union an object literal can be, by the properties that tell them apart.
+priv fn Checker.told_apart(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32) -> Vec<u32> {
+    let all = c.t.parts(wanted)
+    let left = all.clone()
+    if all.len() == 1 { return left }
+    for p in props {
+        let .Prop { key, value } = a.nodes[p].data else { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        let literal = false
+        let types: Vec<Option<u32>> = []
+        for part in all {
+            let ty: Option<u32> = if c.prop(a, part, name) is .Some(held) { .Some(c.read_type(held)) } else { .None }
+            if ty is .Some(t) && c.has_literal(t) { literal = true }
+            types.push(ty)
+        }
+        if !literal { continue }
+        let kept: Vec<u32> = []
+        for i in 0..all.len() {
+            if left.contains(all[i]) && (types[i] is .None || c.assignable(a, c.node_ty[value], types[i] ?? ANY)) { kept.push(all[i]) }
+        }
+        if kept.len() > 0 { left = move kept }
+    }
+    left
+}

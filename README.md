@@ -110,9 +110,13 @@ loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with 
 rest elements in tuple types.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
-`import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or one with a function, interface or enum, when
-at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
+`import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or
+one with a function, class, interface or enum, when at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
+
+`as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
+computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
+literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
 Also `async` functions, `await`, `Promise`, and generator functions with `yield` and `yield*`.
 
@@ -126,7 +130,6 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-- `as const`.
 - `import("x")` types, `const` type parameters, and a getter and setter of different types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.

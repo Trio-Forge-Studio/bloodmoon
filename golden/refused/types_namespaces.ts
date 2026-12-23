@@ -1,6 +1,6 @@
 // ---
 namespace A1 { const x = 1; print(x); } print(A1.x); // differs: the message or its place
-namespace A2 { export type T2 = number; } print(A2); // differs: the message or its place
+namespace A2 { export type T2 = number; } print(A2);
 namespace A3 { export type T3 = number; } let a3: A3.U; print(a3!); // differs: the message or its place
 let a4: Missing.T4; print(a4!);
 namespace A5 { export namespace B5 {} } let a5: A5.C5.T5; print(a5!); // differs: the message or its place
@@ -11,8 +11,8 @@ namespace A11 { export namespace B11 { export const x = 1; } } import C11 = A11.
 namespace A12 { export const x = 1; } import B12 = A12.y; // differs: the message or its place
 import B13 = Missing;
 import B14 = Missing.x;
-namespace A15 { export type T15 = number; } import B15 = A15.T15; print(B15); // differs: the message or its place
-namespace A16 { export const x = 1; } import B16 = A16.x; let b16: B16; print(b16!); // differs: the message or its place
+namespace A15 { export type T15 = number; } import B15 = A15.T15; print(B15);
+namespace A16 { export const x = 1; } import B16 = A16.x; let b16: B16; print(b16!);
 function f17() { namespace A17 { export const x = 1; } } f17(); // differs: the message or its place
 if (true) { namespace A18 { export const x = 1; } } // differs: the message or its place
 const A19 = 1; namespace A19 { export const x = 1; } print(A19); // differs: the message or its place
@@ -31,6 +31,6 @@ namespace A31 { let y = 1; export const f31 = () => y; } print(A31.y, A31.f31())
 namespace A32 { print(x); export const x = 1; } // differs: the message or its place
 namespace A33 { export let x: number; print(x); }
 namespace A34 { export const enum K { A34 } } print(A34.K);
-namespace A35 { export const x = 1; } type T35 = A35; print(1 as T35); // differs: the message or its place
+namespace A35 { export const x = 1; } type T35 = A35; print(1 as T35);
 declare module "x" { export const a13: number; } print(1); // differs: the message or its place
 namespace A40 { export const enum K { P } } A40.K = A40.K; // differs: the message or its place
