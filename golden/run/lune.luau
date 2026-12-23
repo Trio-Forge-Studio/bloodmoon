@@ -27,6 +27,8 @@ local function show(v: any, open: { any }?): string
 		return '"' .. string.gsub(v, '[\n\r\t"\\]', ESCAPES) .. '"'
 	elseif type(v) ~= "table" then
 		return if type(v) == "function" then "function" else tostring(v)
+	elseif rawget(v, "__index") == v then
+		return "class"
 	end
 	local inside = if open then table.clone(open) else {}
 	if table.find(inside, v) then

@@ -52,7 +52,7 @@ const prelude = new vm.Script(fs.readFileSync(path.join(here, "run/prelude.js"),
 async function runTypeScript(name, source, run) {
 	const { outputText } = ts.transpileModule(source, {
 		fileName: `${name}.ts`,
-		compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true },
+		compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, strict: true, experimentalDecorators: true },
 	});
 	const lines = [];
 	const context = vm.createContext({ __print: line => lines.push(line), __run: JSON.stringify(run), setTimeout });
