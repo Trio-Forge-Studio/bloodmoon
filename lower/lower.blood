@@ -22,6 +22,8 @@ pub struct Lower {
     pub uses_runtime: bool
     /// The `try` statements around the code being lowered, in this function or not.
     pub tries: Vec<TryUses> = []
+    /// By class: the variable that holds it inside itself.
+    pub class_ids: Map<u32, luau.Expr>
 }
 
 /// What a type is tested for. A test of a union asks about all of it, or any of it.
@@ -51,7 +53,7 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
 }
 
 pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64) -> Tree {
-    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), runtime: default_runtime(), uses_runtime: false }
+    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), runtime: default_runtime(), uses_runtime: false, class_ids: Map.new() }
     let root = a.files[at].root
     let body = l.statements(a, root, a.children(root))
     l.exports(a, at, mut body)
@@ -394,7 +396,8 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
     let statement = l.c.b.syms[sym].decls[0]
-    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Enum { .. } | .File(_)) { statement = a.parent(statement) }
+    if a.nodes[statement].data is .Class { is_expr: true, .. } { return }
+    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
     let siblings: Vec<u32> = match a.nodes[block].data {
         .File(stmts) | .Block(stmts) => stmts.clone()
@@ -415,7 +418,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     }
     if use_at > decl_at { return }
     if use_at == decl_at {
-        if a.nodes[statement].data is .Func { .. } { return }
+        if a.nodes[statement].data is .Func { .. } | .Class { .. } { return }
         // Outside any function, a variable cannot refer to itself anyway.
         let up = a.parent(id)
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
@@ -457,7 +460,9 @@ pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids:
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     match a.nodes[id].data {
         .Ident(_) => l.variable(a, id)
-        .This => luau.name("self")
+        .This => l.this_value(a, id)
+        .Super => luau.name("super")
+        .Class { .. } => l.class(a, mut out, id)
         .Num(text) => .Num(text.clone())
         .Str(raw) => luau.string(raw)
         .TplText(raw) => .Interp([.Text(raw.clone())])

@@ -52,7 +52,7 @@ pub struct Functions {
 // ---- Circular definitions ----
 
 /// Notes that the type of `node` is asked for while it is being worked out.
-priv fn Checker.leads_back(mut c: Checker, node: u32) {
+pub fn Checker.leads_back(mut c: Checker, node: u32) {
     let at = c.f.asks.len()
     while at > 0 && c.f.asks[at - 1].node != node {
         at -= 1
@@ -437,17 +437,22 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
 priv fn is_named(a: syntax.Ast, func: u32) -> bool {
     if a.nodes[func].data is .Func { name: .Some(_), .. } { return true }
     match a.nodes[a.parent(func)].data {
-        .Prop { .. } | .PatItem { .. } | .MethodDef { .. } => true
+        .Prop { .. } | .PatItem { .. } | .MethodDef { .. } | .CMethod { .. } | .Accessor { .. } => true
         .Decl { name, .. } => a.nodes[name].data is .Ident(_)
         .Assign { left, .. } => a.nodes[left].data is .Ident(_) | .Member { .. } | .Index { .. }
         _ => false
     }
 }
 
-/// The function a node belongs to, or its file.
+/// The function a node belongs to, or its file. An instance's field is one too: it is set
+/// when the instance is made.
 pub fn func_of(a: syntax.Ast, id: u32) -> u32 {
     let at = a.parent(id)
-    while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+    let from = id
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) && !is_field_value(a, at, from) {
+        from = at
+        at = a.parent(at)
+    }
     at
 }
 
@@ -491,7 +496,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         if returns.len() > 0 {
             if falls || bare { returns.push(UNDEFINED) }
             answer = c.returned(c.t.union(returns), wanted)
-        } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. })) {
+        } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. } || a.nodes[a.parent(func)].data is .CMethod { .. })) {
             answer = NEVER
         } else if wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
             answer = UNDEFINED
@@ -605,6 +610,7 @@ pub fn Checker.returned(mut c: Checker, ty: u32, wanted: Option<u32>) -> u32 {
 
 /// The type of `this` at `id`.
 pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if c.class_this(a, id) is .Some(ty) { return ty }
     let func = func_of(a, id)
     while a.nodes[func].data is .Func { kind: .Arrow, .. } { func = func_of(a, func) }
     if !(a.nodes[func].data is .File(_)) {
