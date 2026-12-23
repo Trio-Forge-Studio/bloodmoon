@@ -16,8 +16,10 @@ priv enum Wanted {
 pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>) fails { Refused } {
     let .Some(sig) = w.c.node_sig.lookup(id) else { fail Refused { text: "Bloodmoon cannot tell which signature this Flamework macro uses" } }
     let doc = doc_of(a, w.c.t.sigs[sig].node)
-    if doc.links.len() > 0 { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `${doc.links[0].key}`" } }
-    if doc.asks("intrinsic-arg-shift") { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `intrinsic-arg-shift`" } }
+    for l in doc.links {
+        if l.key == "intrinsic-middleware" { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `${l.key}`" } }
+    }
+    let from = w.edits.len()
     let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
     for i in 0..w.parameter_count(sig) {
@@ -43,19 +45,54 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
         let text = "${w.build(a, id, wanted)?} as never"
         if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
     }
-    if added.len() > 0 {
-        let all = std.text.join(added, ", ")
-        if args.len() > 0 {
-            let at = a.nodes[args[args.len() - 1]].end
-            w.edit(at, at, ", $all")
-        } else {
-            let end = a.nodes[id].end
-            if !a.text(id).ends_with(")") { fail Refused { text: "Bloodmoon does not support a Flamework macro called without parentheses yet" } }
-            w.edit(end - 1, end - 1, move all)
-        }
+    // What was read inside them may have had problems of its own.
+    w.blame = id
+    let inlined = doc.linked("intrinsic-inline")
+    if inlined.len() == 1 {
+        w.inline(a, id, sig, inlined[0], args, added, from)?
+        return
     }
+    w.check_const(a, sig, doc.linked("intrinsic-const"), args)?
+    w.blame = id
+    let target: Option<Linked> = .None
+    let links = doc.linked("intrinsic-flamework-rewrite")
+    if links.len() > 0 { target = w.rewrite_target(a, sig, links[0])? }
+    if target is .Some(to) {
+        let space = w.imported("@flamework/core", to.space)
+        w.edit(a.nodes[callee].start, a.nodes[callee].end, "$space[${requoted(to.name)}]")
+    } else {
+        w.visit(a, callee)
+    }
+    w.place_args(a, id, args, move added, doc.asks("intrinsic-arg-shift"), from)?
     let _ = type_args
-    w.visit(a, callee)
+}
+
+/// Writes the arguments a call lacks after those it has. `shift` takes the first one away.
+/// The edits in the arguments begin at `from`.
+priv fn Pass.place_args(mut w: Pass, a: syntax.Ast, id: u32, args: Vec<u32>, move added: Vec<str>, shift: bool, from: u64) fails { Refused } {
+    let end = a.nodes[id].end
+    if args.len() == 0 {
+        if shift && added.len() > 0 { added = added.slice(1, added.len()) }
+        if added.len() == 0 { return }
+        if !a.text(id).ends_with(")") { fail Refused { text: "Bloodmoon does not support a Flamework macro called without parentheses yet" } }
+        w.edit(end - 1, end - 1, std.text.join(added, ", "))
+        return
+    }
+    let last = a.nodes[args[args.len() - 1]].end
+    if shift {
+        let first = a.nodes[args[0]]
+        let kept: Vec<Edit> = w.edits.slice(0, from)
+        for i in from..w.edits.len() {
+            if w.edits[i].start < first.start || w.edits[i].end > first.end { kept.push(w.edits[i].clone()) }
+        }
+        w.edits = move kept
+        if args.len() == 1 {
+            w.edit(first.full, end - 1, std.text.join(added, ", "))
+            return
+        }
+        w.edit(first.full, a.nodes[args[1]].full, "")
+    }
+    if added.len() > 0 { w.edit(last, last, ", ${std.text.join(added, ", ")}") }
 }
 
 /// How many parameters a signature has, those of a rest tuple counted one by one.

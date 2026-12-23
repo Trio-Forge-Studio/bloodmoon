@@ -1,0 +1,127 @@
+namespace flamework
+
+// What a macro's metadata names with `{@link NAME KEY}`.
+
+/// Everything a declaration links under `key`.
+pub fn Doc.linked(d: Doc, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in d.links {
+        if l.key == key { out.push(l.name.clone()) }
+    }
+    out
+}
+
+/// Which parameter of a signature a link names.
+pub fn Pass.linked_param(w: Pass, sig: u32, name: str) -> Option<u64> {
+    for i in 0..w.c.t.sigs[sig].params.len() {
+        if w.c.t.sigs[sig].params[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// The call a macro becomes when `intrinsic-inline` names the parameter it stands for: that
+/// argument, as what the macro returns. `from` is where the edits of its arguments begin.
+pub fn Pass.inline(mut w: Pass, a: syntax.Ast, id: u32, sig: u32, name: str, args: Vec<u32>, added: Vec<str>, from: u64) fails { Refused } {
+    let .Some(at) = w.linked_param(sig, name) else { fail Refused { text: "Bloodmoon does not support a Flamework macro that inlines something other than its parameter `$name`" } }
+    let .Func { ret: .Some(ret), .. } = a.nodes[w.c.t.sigs[sig].node].data else { fail Refused { text: "Bloodmoon does not support an inlined Flamework macro without a return type" } }
+    let edits = w.edits.slice(from, w.edits.len())
+    w.edits.truncate(from)
+    let value = if at < args.len() {
+        let arg = a.nodes[args[at]]
+        let own: Vec<Edit> = []
+        for e in edits {
+            if e.start >= arg.start && e.end <= arg.end { own.push(e.clone()) }
+        }
+        apply(a.files[a.file_of(id)].text, arg.start, arg.end, move own)
+    } else {
+        if at - args.len() >= added.len() { fail Refused { text: "Bloodmoon does not support this Flamework macro: nothing fills in `$name`" } }
+        added[at - args.len()].clone()
+    }
+    let whole = "$value as ${a.text(ret)}"
+    w.edit(a.nodes[id].start, a.nodes[id].end, if cast_needs_parens(a, id) { "($whole)" } else { move whole })
+}
+
+/// Whether TypeScript writes parentheses around a cast that takes the place of `id`.
+priv fn cast_needs_parens(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Member { .. } | .NonNull(_) | .Unary { .. } | .Step { .. } | .Extends { .. } => true
+        .Index { object, .. } => object == id
+        .Call { callee, .. } | .New { callee, .. } => callee == id
+        .Tagged { tag, .. } => tag == id
+        .Binary { op, right, .. } => match op {
+            // As tight as a cast, which groups to the left.
+            .Lt | .Le | .Gt | .Ge | .In | .InstanceOf => right == id
+            .Shl | .Shr | .UShr | .Add | .Sub | .Mul | .Div | .Mod | .Pow => true
+            _ => false
+        }
+        _ => false
+    }
+}
+
+/// Checks that the arguments `intrinsic-const` names are written out, one level deep.
+pub fn Pass.check_const(mut w: Pass, a: syntax.Ast, sig: u32, names: Vec<str>, args: Vec<u32>) fails { Refused } {
+    for name in names {
+        let .Some(at) = w.linked_param(sig, name) else { continue }
+        if at >= args.len() { continue }
+        w.blame = args[at]
+        let inside: Vec<u32> = match a.nodes[args[at]].data {
+            .Num(_) | .Str(_) | .TplText(_) => continue
+            .Object(items) | .Array(items) => items.clone()
+            _ => fail Refused { text: "Flamework expected this argument to be a literal expression." }
+        }
+        for i in inside {
+            if a.nodes[i].data is .Spread(_) {
+                w.blame = i
+                fail Refused { text: "Flamework does not support spread expressions in this location." }
+            }
+        }
+    }
+}
+
+/// A function in a namespace of `@flamework/core`.
+pub struct Linked {
+    pub space: str
+    pub name: str
+}
+
+/// What `intrinsic-flamework-rewrite` names, seen from the macro itself. Like the original,
+/// a name that nothing has changes nothing.
+pub fn Pass.rewrite_target(w: Pass, a: syntax.Ast, sig: u32, name: str) -> Option<Linked> fails { Refused } {
+    let decl = w.c.t.sigs[sig].node
+    let parts = name.split(".")
+    if parts.len() > 2 { fail Refused { text: "Bloodmoon does not support the Flamework link `$name` yet" } }
+    if parts.len() == 1 && w.linked_param(sig, name) is .Some(_) { return .None }
+    let at = decl
+    loop {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .Namespace { name: space, body, .. } => {
+                if parts.len() == 1 && declares(a, body, name) { return .Some(Linked { space: a.text(space), name: name.clone() }) }
+                if parts.len() == 2 && has_member(a, body, parts[0], parts[1]) { return .Some(Linked { space: parts[0].clone(), name: parts[1].clone() }) }
+            }
+            .File(_) => {
+                if parts.len() == 2 && has_member(a, at, parts[0], parts[1]) { return .Some(Linked { space: parts[0].clone(), name: parts[1].clone() }) }
+                if parts.len() == 1 && declares(a, at, name) { fail Refused { text: "Bloodmoon does not support a Flamework link to `$name`, which is in no namespace" } }
+                return .None
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Whether one of the statements right under `home` declares `name`.
+priv fn declares(a: syntax.Ast, home: u32, name: str) -> bool {
+    for s in a.children(home) {
+        if name_node(a, s) is .Some(n) && a.text(n) == name { return true }
+        if a.nodes[s].data is .Var { .. } && declares(a, s, name) { return true }
+    }
+    false
+}
+
+/// Whether a namespace `space` right under `home` declares `name`.
+priv fn has_member(a: syntax.Ast, home: u32, space: str, name: str) -> bool {
+    for s in a.children(home) {
+        if a.nodes[s].data is .Namespace { name: own, body, .. } && a.text(own) == space && declares(a, body, name) { return true }
+    }
+    false
+}

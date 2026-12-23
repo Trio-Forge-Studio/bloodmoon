@@ -1,0 +1,137 @@
+namespace flamework
+
+// Enums of the program, whose guards check for their values, and Roblox's, which are
+// interfaces in the namespaces of `Enum`.
+
+/// The enum whose every member `ty` has, and nothing else, when it has more than one.
+pub fn Pass.whole_enum(w: Pass, ty: u32) -> Option<u32> {
+    let .Union(items) = w.c.t.kinds[ty] else { return .None }
+    let .EnumLit { owner, .. } = w.c.t.kinds[items[0]] else { return .None }
+    if w.c.t.enums.lookup(owner) == Option<u32>.Some(ty) { .Some(owner) } else { .None }
+}
+
+pub fn Pass.enum_member(w: Pass, a: syntax.Ast, owner: u32, member: str) -> Option<u32> {
+    for d in w.c.b.syms[owner].decls {
+        let .Enum { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let .EnumMember { key, .. } = a.nodes[m].data else { continue }
+            let own = match a.nodes[key].data {
+                .Ident(name) => name.clone()
+                .Str(raw) => raw.clone()
+                _ => continue
+            }
+            if own == member || member.ends_with(".$own") { return .Some(m) }
+        }
+    }
+    .None
+}
+
+pub fn Pass.odd_enum(w: Pass, ty: u32) -> Refused { Refused { text: "Bloodmoon does not support the enum member ${w.c.t.show(ty)} in a Flamework guard yet: its value is not a plain one" } }
+
+/// Refuses a union whose order Bloodmoon cannot tell: TypeScript makes the types of an enum
+/// when something first uses it, and so between any literals.
+pub fn Pass.check_enum_order(w: Pass, parts: Vec<u32>, ty: u32) fails { Refused } {
+    let owner: Option<u32> = .None
+    let mixed = false
+    let plain = false
+    for p in parts {
+        match w.c.t.kinds[p] {
+            .EnumLit { owner: own, .. } => {
+                if owner is .Some(first) && first != own { mixed = true }
+                owner = .Some(own)
+            }
+            .StrLit { .. } | .NumLit { .. } => { plain = true }
+            _ => {}
+        }
+    }
+    if owner is .Some(_) && (mixed || plain) { fail Refused { text: "Bloodmoon does not support a guard for an enum beside literals or another enum yet: ${w.c.t.show(ty)}" } }
+}
+
+/// An item of one of Roblox's enums: `Enum.KIND.NAME`.
+pub struct RobloxItem {
+    pub kind: str
+    pub name: str
+    /// The namespace `Enum.KIND`.
+    pub space: u32
+}
+
+pub fn Pass.roblox_item(w: Pass, a: syntax.Ast, ty: u32) -> Option<RobloxItem> {
+    let .Ref { sym, .. } = w.c.t.kinds[ty] else { return .None }
+    if !w.c.b.syms[sym].lib { return .None }
+    let decl = w.c.b.syms[sym].decls[0]
+    let .Interface { name, .. } = a.nodes[decl].data else { return .None }
+    let space = a.parent(a.parent(decl))
+    let .Namespace { name: kind, .. } = a.nodes[space].data else { return .None }
+    let above = space
+    // `namespace Enum.Axis` is one in the other, without a block between.
+    while a.parent(above) != above {
+        above = a.parent(above)
+        if a.nodes[above].data is .Namespace { name: outer, .. } {
+            if a.text(outer) != "Enum" { return .None }
+            return .Some(RobloxItem { kind: a.text(kind), name: a.text(name), space })
+        }
+    }
+    .None
+}
+
+/// The items of one enum in a union.
+pub struct RobloxKind {
+    pub kind: str
+    pub names: Vec<str>
+    /// How many names its namespace has.
+    pub size: u64
+    pub items: u64
+}
+
+/// The enums whose items are among `parts`, in the order they come.
+pub fn Pass.roblox_kinds(w: Pass, a: syntax.Ast, parts: Vec<u32>) -> Vec<RobloxKind> {
+    let out: Vec<RobloxKind> = []
+    for p in parts {
+        let .Some(item) = w.roblox_item(a, p) else { continue }
+        let at = out.len()
+        for i in 0..out.len() {
+            if out[i].kind == item.kind { at = i }
+        }
+        if at == out.len() {
+            let all: Set<str> = Set.new()
+            let items: Set<str> = Set.new()
+            let sym = w.c.b.of[item.space]
+            let decls: Vec<u32> = if sym == check.NO_SYM { [item.space] } else { w.c.b.syms[sym].decls.clone() }
+            for d in decls {
+                let .Namespace { body, .. } = a.nodes[d].data else { continue }
+                exported_names(a, body, mut all, mut items)
+            }
+            out.push(RobloxKind { kind: item.kind.clone(), names: [], size: all.len(), items: items.len() })
+        }
+        out[at].names.push(item.name.clone())
+    }
+    out
+}
+
+priv fn exported_names(a: syntax.Ast, home: u32, mut all: Set<str>, mut items: Set<str>) {
+    for s in a.children(home) {
+        if a.nodes[s].data is .Var { .. } { exported_names(a, s, mut all, mut items) }
+        let .Some(n) = name_node(a, s) else { continue }
+        let _ = all.insert(a.text(n))
+        if a.nodes[s].data is .Interface { .. } { let _ = items.insert(a.text(n)) }
+    }
+}
+
+/// The enum that is the whole of a union, which Flamework knows by the union having its name.
+pub fn Pass.named_kind(w: Pass, a: syntax.Ast, parts: Vec<u32>, kinds: Vec<RobloxKind>) -> Option<str> fails { Refused } {
+    if kinds.len() != 1 || kinds[0].names.len() != parts.len() || kinds[0].items != parts.len() { return .None }
+    // Written out item by item it has no name, but the type is the same one here.
+    for f in a.files {
+        if f.origin != syntax.Origin.Module { continue }
+        for id in f.first..f.root + 1 {
+            let .TUnion(items) = a.nodes[id].data else { continue }
+            if items.len() < parts.len() { continue }
+            let written: u64 = 0
+            for i in items {
+                if a.text(i).starts_with("Enum.${kinds[0].kind}.") { written += 1 }
+            }
+            if written >= parts.len() { fail Refused { text: "Bloodmoon does not support a guard for every item of Enum.${kinds[0].kind} written out; use Enum.${kinds[0].kind}" } }
+        }
+    }
+    .Some(kinds[0].kind.clone())
+}

@@ -1,7 +1,7 @@
 namespace flamework
 
 /// Text to put in place of `start..end`.
-priv struct Edit {
+pub struct Edit {
     start: u32
     end: u32
     text: str
@@ -48,7 +48,16 @@ pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project) -> Rewritt
     for i in 0..a.files.len() {
         texts.push(if a.files[i].origin == syntax.Origin.Module { w.file(a, i) } else { Option<str>.None })
     }
-    Rewritten { checker: move w.c, project: move w.p, texts: move texts, diags: move w.diags }
+    // A macro in the arguments of a decorator is read twice, and its problem said once.
+    let diags: Vec<check.Diag> = []
+    for d in w.diags {
+        let known = false
+        for e in diags {
+            if e.node == d.node && e.text == d.text { known = true }
+        }
+        if !known { diags.push(d.clone()) }
+    }
+    Rewritten { checker: move w.c, project: move w.p, texts: move texts, diags: move diags }
 }
 
 pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
@@ -73,7 +82,7 @@ pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
 }
 
 /// `text[from..to]` with the edits in it made.
-priv fn apply(text: str, from: u32, to: u32, move edits: Vec<Edit>) -> str {
+pub fn apply(text: str, from: u32, to: u32, move edits: Vec<Edit>) -> str {
     let out = ""
     let at = from
     edits.sort_by { x, y => x.start.cmp(y.start) }
@@ -152,11 +161,12 @@ pub fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) {
             if w.is_macro(a, id, callee) {
                 // Like the original, one problem costs the whole call.
                 w.busy = Set.new()
+                w.blame = id
                 let held = w.imports.len()
                 try { w.macro_call(a, id, callee, type_args, args)? } catch {
                     Refused { text } => {
                         w.imports.truncate(held)
-                        w.diags.push(check.Diag { node: id, code: 0, text: move text })
+                        w.diags.push(check.Diag { node: w.blame, code: 0, text: move text })
                     }
                 }
                 return
