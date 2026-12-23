@@ -13,3 +13,5 @@ const x = "// @ts-ignore";
 // @ts-ignore⏎const y = 1;⏎const x: string = n;
 // @ts-ignore⏎var y = n;
 // @ts-nocheck⏎const x: number = n;
+// @ts-ignore⏎const x: string = n +;
+// @ts-ignore⏎n++ ++;
