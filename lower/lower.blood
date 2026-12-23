@@ -468,6 +468,17 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     l.declared(a, id)
 }
 
+/// Whether `id` is in the default of a pattern that holds `name`: it runs before the pattern
+/// is taken apart.
+priv fn in_default_of(a: syntax.Ast, id: u32, name: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        if a.nodes[at].data is .PatItem { name: pattern, .. } && a.within(name, pattern) { return pattern != name && !a.within(id, pattern) }
+    }
+    false
+}
+
 /// Declares a variable early when `id` reads it before its declaration.
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
@@ -479,7 +490,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         // A default can make a function that reads a name the loop declares after it.
         let name = l.c.b.syms[sym].decls[0]
         if a.nodes[name].data is .PatItem { name: inner, .. } { name = inner }
-        if a.within(id, statement) && a.nodes[id].start < a.nodes[name].start { let _ = l.hoisted.insert(sym) }
+        if a.within(id, statement) && (a.nodes[id].start < a.nodes[name].start || in_default_of(a, id, name)) { let _ = l.hoisted.insert(sym) }
         return
     }
     if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
