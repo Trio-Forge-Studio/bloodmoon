@@ -935,11 +935,17 @@ pub fn Checker.string_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => c.t.shapes[shape].str_index
+        .Param { bound: .Some(b), .. } => c.string_index(a, b)
         .Ref { sym, args, .. } => {
             let own = c.own_shape(a, sym)
-            let .Some(raw) = c.t.shapes[own].str_index else { return .None }
-            let formal = c.formal(a, sym)
-            .Some(c.t.subst(raw, formal, args))
+            if c.t.shapes[own].str_index is .Some(raw) {
+                let formal = c.formal(a, sym)
+                return .Some(c.t.subst(raw, formal, args))
+            }
+            for base in c.bases_of(a, sym, args) {
+                if c.string_index(a, base) is .Some(ty) { return .Some(ty) }
+            }
+            .None
         }
         _ => .None
     }
@@ -1482,7 +1488,17 @@ pub fn Checker.expr(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>)
     if c.meets_later(ty) { ty = ANY }
     c.site = outer
     c.node_ty[id] = ty
+    if wanted is .Some(w) && w != ty && c.may_be_called(ty) { c.node_want.insert(id, w) }
     ty
+}
+
+/// Whether a value of this type may be a function, as far as can be told at once.
+priv fn Checker.may_be_called(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Object(shape) => c.t.shapes[shape].calls.len() > 0
+        .Ref { .. } | .Inter(_) | .Union(_) | .Param { .. } => true
+        _ => false
+    }
 }
 
 pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {

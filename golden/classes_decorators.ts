@@ -5,7 +5,9 @@ function note(tag: string) {
 	seen.push(made);
 	return (target: object, key?: unknown, at?: unknown) => {
 		const name = tostring(key);
-		const place = tostring(at);
+		let place = "-";
+		if (at === 0) place = "first";
+		if (at === 1) place = "second";
 		const line = `run ${tag} ${name} ${place}`;
 		seen.push(line);
 	};
