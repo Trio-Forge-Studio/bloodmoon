@@ -35,6 +35,8 @@ pub struct Bound {
     /// By file: the names a module declares. Those of a global file are in `globals`.
     pub files: Vec<Scope>
     pub globals: Scope
+    /// The symbol of the value `undefined`.
+    pub undefined: u32
     /// The first node of the program's own files. The library's come before it.
     pub user: u32
     priv scopes: Vec<Scope>
@@ -70,12 +72,13 @@ pub fn is_intrinsic(name: str) -> bool {
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), user: a.nodes.len().to_u32(), scopes: [], lib: true }
+    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, user: a.nodes.len().to_u32(), scopes: [], lib: true }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
     }
     for _ in 0..a.nodes.len() { b.of.push(NO_SYM) }
     b.push()
+    b.builtins(a)
     for i in 0..a.files.len() {
         b.enter(a, i)
         b.hoist(a, a.children(a.files[i].root))
@@ -103,14 +106,6 @@ pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
     if a.files[i].origin != syntax.Origin.Module { return }
     b.files[i] = b.scopes[b.scopes.len() - 1].clone()
     b.pop()
-}
-
-/// The symbol of the library type called `name`.
-pub fn Bound.lib_type(b: Bound, name: str) -> u32 {
-    for i in 0..b.syms.len() {
-        if b.syms[i].lib && b.syms[i].kind is .Interface | .Alias && b.syms[i].name == name { return i.to_u32() }
-    }
-    NO_SYM
 }
 
 pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new() } }
@@ -410,11 +405,11 @@ test "names resolve through scopes, hoisting and shadowing" {
     let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?
     let b = bind(ast)
     assert b.diags.len() == 0
-    assert b.syms.len() == 4
-    // Functions are declared first.
-    assert b.syms[0].name == "g" && b.syms[1].name == "a"
-    assert b.syms[3].name == "b" && b.syms[3].assigned
-    assert !b.syms[1].assigned
+    assert b.syms.len() == 5
+    // Functions are declared first, after `undefined`.
+    assert b.syms[1].name == "g" && b.syms[2].name == "a"
+    assert b.syms[4].name == "b" && b.syms[4].assigned
+    assert !b.syms[2].assigned
 }
 
 test "unknown names and writes to constants are reported" {
