@@ -30,6 +30,24 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 
+### The order of evaluation
+
+roblox-ts keeps a value in a variable only when what runs before its use could change it. To
+know that, lowering asks what a piece of Luau does: `l.effects(expr)` and
+`l.effects_of(statements)` in `lower/effects.blood`, then `l.commute(x, y)`.
+
+| To lower | Call |
+|---|---|
+| Several expressions that run in order | `l.in_order(a, mut out, ids)`, or `l.ordered` when they are lowered already |
+| The arguments of a call | `l.args_in_order(a, mut out, ids)`, which also says what they do |
+| A macro, or anything that uses its operands in its own order | `l.plan(operands)`, then `l.settle(...)` |
+| A place that is written after a value is worked out | `l.slot(...)`, then `l.steady_slot(...)` |
+| An expression whose value is dropped | `l.dropped(expr)` |
+
+What the effects depend on is marked on the Luau tree: which variable a name stands for, and
+the facts at the top of `luau/tree.blood`. `l.expr` and `l.declared` mark what they make. A
+variable of the program must come from one of them: `luau.name` is for names of the compiler.
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
