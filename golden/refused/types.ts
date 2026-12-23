@@ -96,7 +96,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { p?.x; }
 { p satisfies P; }
 { p as unknown as string; }
-{ p as string; } // wording: the message
+{ p as string; }
 { const a: unknown = 1; a + 1; }
 { const a: unknown = 1; if (typeIs(a, "number")) a + 1; }
 { const a: never = 1; } // differs: the message or its place

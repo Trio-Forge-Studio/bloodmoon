@@ -29,6 +29,28 @@ end
 for first, second in named do
 	print(first, second)
 end
+local _named_1 = named
+while true do
+	local _binding = { _named_1() }
+	if _binding[1] == nil then
+		break
+	end
+	local first = _binding[1]
+	local others = table.move(_binding, 2, #_binding, 1, {})
+	print(first, others)
+end
+for _k, _v in map do
+	local _binding = { _k, _v }
+	local key = _binding[1]
+	local others = table.move(_binding, 2, #_binding, 1, {})
+	print(key, others)
+end
+for _name, _count in labeled do
+	local _binding = { _name, _count }
+	local name = _binding[1]
+	local others = table.move(_binding, 2, #_binding, 1, {})
+	print(name, others)
+end
 local _either = either
 while true do
 	local each = { _either() }

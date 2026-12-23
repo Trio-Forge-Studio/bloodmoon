@@ -1,0 +1,102 @@
+namespace check
+
+/// How far into members and results two types are compared. Past it they are said not to compare.
+const DEPTH: u64 = 6
+
+/// Whether `from` compares to `to`, as `as`, `===` and `case` ask one way or the other. It is
+/// assignability where one member of a union is enough, and a literal goes with its base.
+pub fn Checker.compares(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.compares_in(a, from, to, DEPTH) }
+
+priv fn is_plain(kind: Kind) -> bool { kind is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Tpl { .. } }
+
+priv fn Checker.compares_in(mut c: Checker, a: syntax.Ast, from: u32, to: u32, left: u64) -> bool {
+    if c.assignable(a, from, to) { return true }
+    if left == 0 { return false }
+    let source = c.t.kinds[from].clone()
+    if source is .Union(items) {
+        for i in items {
+            if c.compares_in(a, i, to, left) { return true }
+        }
+        return false
+    }
+    let target = c.t.kinds[to].clone()
+    if target is .Union(items) {
+        for i in items {
+            if c.compares_in(a, from, i, left) { return true }
+        }
+        return false
+    }
+    if is_plain(source) && is_plain(target) { return c.assignable(a, to, from) }
+    if target is .Inter(items) {
+        for i in items {
+            if !c.compares_in(a, from, i, left) { return false }
+        }
+        return true
+    }
+    if source is .Param { bound: .Some(b), .. } { return c.compares_in(a, b, to, left - 1) }
+    if source is .Inter(items) {
+        for i in items {
+            if c.compares_in(a, i, to, left) { return true }
+        }
+        return false
+    }
+    if source is .Tuple { items, form } && target is .Tuple { items: others, form: other } {
+        if form != other || items.len() != others.len() { return false }
+        for i in 0..items.len() {
+            if !c.compares_in(a, items[i], others[i], left - 1) { return false }
+        }
+        return true
+    }
+    if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && c.b.syms[sym].lib && args.len() < 3 {
+        // What the library's own types hold, they give.
+        for i in 0..args.len() {
+            if !c.compares_in(a, args[i], wanted[i], left - 1) { return false }
+        }
+        return true
+    }
+    if !(source is .Ref { .. } | .Object(_)) || !(target is .Ref { .. } | .Object(_)) { return false }
+    c.members_compare(a, from, to, left - 1)
+}
+
+priv fn Checker.members_compare(mut c: Checker, a: syntax.Ast, from: u32, to: u32, left: u64) -> bool {
+    if c.news_of(a, from).len() > 0 || c.news_of(a, to).len() > 0 { return false }
+    for want in c.indexes_of(a, to) {
+        if !c.index_fits(a, from, want) { return false }
+    }
+    for p in c.all_props(a, to) {
+        let .Some(mine) = c.prop(a, from, p.name) else {
+            if p.opt { continue }
+            return false
+        }
+        if !c.access_fits(a, mine.decl, p.decl) { return false }
+        let given = c.read_type(mine)
+        let wanted = c.read_type(p)
+        if !c.compares_in(a, given, wanted, left) { return false }
+    }
+    let have = c.calls_of(a, from)
+    for want in c.calls_of(a, to) {
+        let met = for mine in have {
+            if c.sig_compares(a, mine, want, left) { break true }
+        } else {
+            false
+        }
+        if !met { return false }
+    }
+    true
+}
+
+priv fn Checker.sig_compares(mut c: Checker, a: syntax.Ast, mine: u32, want: u32, left: u64) -> bool {
+    if c.sig_fits(a, mine, want) { return true }
+    let special = c.t.sigs[mine].type_params.len() + c.t.sigs[want].type_params.len() > 0 || c.t.sigs[mine].guard.is_some() || c.t.sigs[want].guard.is_some()
+    if special || c.required(mine) > c.param_list(a, want).len() { return false }
+    let methods = c.t.sigs[mine].is_method || c.t.sigs[want].is_method
+    for i in 0..c.t.sigs[mine].params.len() {
+        let .Some(given) = c.param_at(a, want, i) else { break }
+        let .Some(taken) = c.param_at(a, mine, i) else { break }
+        if !c.compares_in(a, given, taken, left) && !(methods && c.compares_in(a, taken, given, left)) { return false }
+    }
+    let wanted = c.ret_of(a, want)
+    if wanted == VOID { return true }
+    let ret = c.ret_of(a, mine)
+    c.compares_in(a, ret, wanted, left)
+}
