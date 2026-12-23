@@ -1,8 +1,10 @@
 # Bloodmoon brand
 
-The mark is a moon drawn as four lines of code. The two middle lines are indented, one level
-and then two, and the indents are the shadow on the moon. It is one shape in one color, so the
-same file works on light and dark backgrounds.
+The mark is changing to a blood moon with a crescent and a drop of blood: a painted moon on
+a night sky, in deep reds, with a glow. Three proposals are in `concepts/`, and none is
+chosen yet. Until then the files below still hold the earlier mark, a moon drawn as four lines
+of code. Once a proposal is chosen, it will replace them under the same names, and its
+painted version will become `moon.svg`.
 
 ## Files
 
@@ -18,7 +20,7 @@ same file works on light and dark backgrounds.
 | `icon.svg`, `icon-512.png`, `apple-touch-icon.png` | The mark on a dark square, for avatars and app icons |
 | `mark-512.png` | The mark alone, transparent, 512 pixels |
 | `social-preview.svg`, `social-preview.png` | The repository's social preview, 1280 by 640 |
-| `concepts/` | The two other candidates, Offset and Umbra, and sheets that compare all three |
+| `concepts/` | The three proposals for the new mark, and a sheet that compares them |
 
 The drawing sits on a 32 unit grid: a circle of radius 15, cut into four lines 6 units high
 with 2 units between them. The middle lines start at 8 and 14 units from the left. Keep
@@ -43,6 +45,24 @@ were rendered from the SVG files with headless Chromium.
 graphic on both. Text in red uses the second row: 6.2:1 on the light paper and 6.6:1 on the
 dark. Muted text is 5.6:1 and 7.1:1.
 
+### The night palette
+
+These are the colors of the new proposals: the sky, the moon's shadow and light, and its glow.
+
+| Token | Color | Use |
+|---|---|---|
+| `sky-top` | `#0B0709` | Top of the night sky |
+| `sky-mid` | `#1A0A0E` | Middle of the sky, at 55% |
+| `sky-bottom` | `#3B0D17` | Bottom of the sky, dark wine |
+| `shadow-deep` | `#2A070B` | The darkest part of the moon's shadow |
+| `shadow` | `#5A1119` | The moon's shadow |
+| `wine` | `#5E1420` | Deep accents on dark backgrounds |
+| `blood` | `#8E1B22` | The shadow in the flat marks |
+| `red` | `#D9402F` | The light in the flat marks, as above |
+| `ember` | `#EE5E43` | The glow, and the lit part of the moon |
+| `salmon` | `#F7A08A` | The lit edge of the moon |
+| `highlight` | `#FFD9CC` | Gloss on the drops |
+
 ## Typefaces
 
 All three are under the SIL Open Font License 1.1 and available as woff2 from Fontsource.
@@ -55,16 +75,20 @@ All three are under the SIL Open Font License 1.1 and available as woff2 from Fo
 
 The name is always written in lowercase in the lockup, `bloodmoon`, and as Bloodmoon in text.
 
-## Other candidates
+## Concepts
 
-`concepts/` keeps the two marks that were not chosen, with full color and one-color versions:
+Each folder in `concepts/` has the same mark four times: `rich.svg`, painted, for the README,
+the landing page, the social image and the app icon; `simple.svg`, flat, for 16 and 32 pixels;
+`mono.svg`, in `currentColor`; and `tile.svg`, the painted mark on the night sky with a few
+stars. `preview.png` shows them at every size, and `concepts/compare.png` shows the three side
+by side.
 
-- **Offset.** A moon cut along its middle, the lower half moved to the right: the same shape
-  in another form, as a program is when it is compiled. Its upper half is ink, so it needs
-  `offset-dark.svg` on dark backgrounds.
-- **Umbra.** A moon inside the Earth's shadow, whose edge is a circle more than twice its size, as in a
-  real lunar eclipse. It is the most literal of the three, and its dark part is faint on dark
-  backgrounds.
+- **melting-crescent.** A thick crescent whose lower horn melts into a drip, with a drop
+  falling from it.
+- **eclipse-drip.** The whole moon in shadow. Its lit edge forms the crescent, and the drip
+  leaves from it.
+- **moon-drop.** The moon is a drop of blood, falling at a slant, and its lit edge is the
+  crescent.
 
-`concepts/compare-small.png` shows the three at 16, 32 and 128 pixels on light and dark, and
-magnified at 16 and 32. `concepts/compare-large.png` shows them at 512.
+The painted versions are SVG gradients, blurs and noise, with no raster images. Each is under
+7 KB, and its glow fits inside its square.
