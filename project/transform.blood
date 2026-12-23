@@ -1,0 +1,89 @@
+namespace project
+
+const FLAMEWORK: str = "rbxts-transformer-flamework"
+
+/// The plugins that name a transformer.
+pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    for i in 0..plugins.len() {
+        let .Some(plugin) = plugins.at_view(i) else { continue }
+        if plugin.get_view("transform") is .Some(name) && name.as_str() is .Some(text) && text != "" { out.push(plugin.to_owned()) }
+    }
+    out
+}
+
+/// What is wrong with the project's transformers: only Flamework's can run, and once.
+pub fn other_transformers(c: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen = false
+    for t in c.transformers {
+        let name = if t.get_view("transform") is .Some(v) { v.as_str() ?? "" } else { "" }
+        if name != FLAMEWORK { out.push("Bloodmoon does not support the transformer \"$name\"") }
+        if name == FLAMEWORK && seen { out.push("Bloodmoon does not run the transformer \"$name\" twice") }
+        if name == FLAMEWORK { seen = true }
+    }
+    out
+}
+
+/// A program after a transformer: its files' new text, and what else to write.
+pub struct Transformed {
+    pub changed: Map<str, str>
+    pub artifacts: Vec<(str, str)>
+    /// Files of an earlier build that this one does not leave.
+    pub stale: Vec<str>
+}
+
+/// Runs Flamework over `p`, which `checker` found nothing wrong with. `home` is the folder of
+/// the project's `package.json`.
+pub fn run_flamework(c: Config, p: Program, move checker: check.Checker, translator: rojo.Translator, home: str, include: str) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError } {
+    if home != c.dir { fail stop("Bloodmoon does not support Flamework where tsconfig.json is not beside package.json yet") }
+    let setup = flamework.Setup { dir: c.dir.clone(), entry: c.transformers[0].clone(), root: translator.root.clone(), out: translator.out.clone() }
+    // Flamework starts over unless TypeScript goes on from its last build.
+    let known = c.text("tsBuildInfoFile")
+    let goes_on = c.is_on("incremental") && known != "" && std.sys.Fs.exists(known)?
+    if goes_on && !std.sys.Fs.exists(setup.build_path())? { fail stop("error: Flamework cannot be built in a dirty environment, please delete your tsbuildinfo") }
+    let given = try { setup.open(p.ast, goes_on)? } catch { flamework.Refused { text } => fail Refused { text: "error: $text" } }
+    let done = flamework.rewrite(move checker, p.ast, move given)
+    let wrong = report.lines(p.ast, [d.locate(p.ast) for d in done.diags])
+    if wrong != "" { fail Refused { text: wrong.trim() } }
+    let out = Transformed { changed: Map.new(), artifacts: [], stale: [] }
+    for i in p.order {
+        if done.texts[i] is .Some(new) { out.changed.insert(p.ast.files[i].path.clone(), new.clone()) }
+    }
+    out.artifacts.push((setup.build_path(), done.project.build.write()))
+    if done.project.name.starts_with("@") { return out }
+    // What Flamework reads at run time, for a game.
+    if done.project.build.globs is .Some(_) { fail stop("Bloodmoon does not support Flamework's paths yet") }
+    let packages = std.json.object()
+    let count: u64 = 0
+    for dep in done.project.deps {
+        if dep.prefix is .Some(prefix) && prefix != "" {
+            if dep.globs is .Some(_) { fail stop("Bloodmoon does not support the paths Flamework found in the package \"$prefix\" yet") }
+            if dep.config is .Some(config) {
+                packages.push(prefix, config)
+                count += 1
+            }
+        }
+    }
+    let at = rojo.join(include, "flamework")
+    out.stale.push(rojo.join(at, "globs.json"))
+    if done.project.build.config is .None && count == 0 {
+        out.stale.push(rojo.join(at, "config.json"))
+        return out
+    }
+    let whole = std.json.object()
+    if done.project.build.config is .Some(config) { whole.push("game", config) }
+    whole.push("packages", std.json.ObjectBuilder.finish(move packages))
+    out.artifacts.push((rojo.join(at, "config.json"), std.json.ObjectBuilder.finish(move whole).encode()))
+    out
+}
+
+/// Removes the files an earlier build left, and their folder with the last of them.
+pub fn remove_stale(files: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? }
+    }
+    if files.len() == 0 { return }
+    let dir = rojo.parent(files[0])
+    if rojo.is_dir(dir) && std.sys.Fs.list(dir)?.len() == 0 { std.sys.Fs.remove_tree(dir)? }
+}

@@ -45,11 +45,11 @@ priv struct Fixture {
 }
 
 /// Builds a fixture with `extra` files over its own, in memory.
-priv fn Fixture.build(f: Fixture, extra: Vec<(str, str)>) -> Outcome fails { std.sys.IoError } {
+priv fn Fixture.build(f: Fixture, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Random } fails { std.sys.IoError } {
     provide { std.sys.MemFs } { f.build_in("/work/project", extra)? }
 }
 
-priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError } {
     for file in f.files {
         let to = if file.0.starts_with("packages/") { "node_modules/${file.0[9..]}" } else { file.0.clone() }
         put("$dir/$to", file.1)?
@@ -106,7 +106,7 @@ priv fn has_problem(said: str, wanted: str) -> bool {
 }
 
 /// Compares a fixture of `golden/projects` with what roblox-ts made of it.
-priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
     let from = "golden/projects/$name"
     let same = true
     let .Ok(shared) = stand_in() else { return false }
@@ -164,7 +164,7 @@ priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fail
             } else {
                 false
             }
-            if !old { got.push("--- ${f.0}\n${if is_library(f.0) { "" } else { f.1.clone() }}") }
+            if !old { got.push("--- ${f.0}\n${if is_library(f.0) { "" } else if f.1 == "" || f.1.ends_with("\n") { f.1.clone() } else { "${f.1}\n" }}") }
         }
         got.push(one.removed)
         if one.wrong != "" { got = one.wrong.clone() }
@@ -193,4 +193,8 @@ test "JSX is made as the options and comments say" {
 
 test "options are taken and refused as roblox-ts does" {
     provide { std.sys.Host } { assert same_project("options")? }
+}
+
+test "a project with Flamework compiles as roblox-ts has it" {
+    provide { std.sys.Host } { assert same_project("flamework")? }
 }

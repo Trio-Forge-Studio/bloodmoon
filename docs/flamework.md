@@ -24,13 +24,13 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
 lists of those, checks what it wrote as if it had been there, describes classes that have Flamework's decorators or `@metadata reflect`, and
-keeps `flamework.build`. With `--project DIR` it runs when
-`DIR/tsconfig.json` lists the transformer; any other transformer is refused.
+keeps `flamework.build`. It runs when the project's `tsconfig.json` lists the transformer, over the
+whole project with `-p DIR` (`project/transform.blood`) or one file with `--project DIR FILE.ts`; any
+other transformer is refused. A project gets `include/flamework/config.json` too.
 
 Not yet: components, the metadata `constraint` and `intrinsic-middleware`, networking, paths,
-the labels of tuples, a guard for an enum beside literals or another enum, `guardGenerationDedupLimit`, and
-what needs the whole program: `preloadIds` and every `idGenerationMode` but `full`. A guard's
-or a class's `import` waits for modules, and nothing writes `include/flamework`.
+the labels of tuples, a guard for an enum beside literals or another enum, `guardGenerationDedupLimit` and
+`preloadIds`. One file alone has only the `idGenerationMode` `full`.
 
 ## What it does
 

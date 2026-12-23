@@ -28,6 +28,8 @@ priv struct Reader {
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
     problems: str = ""
+    /// By file: what a transformer made of it, to read instead.
+    changed: Map<str, str> = Map.new()
 }
 
 priv struct Link {
@@ -37,8 +39,9 @@ priv struct Link {
 }
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
-pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader) -> Program needs { std.sys.Fs } fails { Refused } {
-    let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader }
+/// `changed` has what stands for the text of some.
+pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>) -> Program needs { std.sys.Fs } fails { Refused } {
+    let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader, changed: move changed }
     let given = r.loader.files.len()
     for f in c.files { r.visit(f)? }
     // Declarations can import others.
@@ -91,7 +94,7 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 /// Reads one file, after what it imports.
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
-    let text = read_file(path)?
+    let text = if r.changed.lookup(path) is .Some(new) { new } else { read_file(path)? }
     if path.ends_with(".json") {
         let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
         // To its importers it is a module whose whole is that value.
