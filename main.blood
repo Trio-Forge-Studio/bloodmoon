@@ -1,25 +1,14 @@
 namespace bloodmoon
 
-/// The small library used until the real one checks.
-pub fn stand_in() -> Result<syntax.Ast, str> {
-    .Ok(check.libraries() catch {
-        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
-    })
-}
-
 /// The declarations the packages of the project in `dir` give every module.
 pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
-    let l = library.Loader.new(library.Options.standard(dir))
-    try {
-        l.packages()?
-        .Ok(l.parse()?)
-    } catch {
-        library.Missing { code, text } => .Err("error TS$code: $text\n")
+    try { .Ok(library.standard(dir)?) } catch {
+        library.Missing { code, text } => .Err(if code == 0 { "error bloodmoon: $text\n" } else { "error TS$code: $text\n" })
         library.Broken { path, at, text } => .Err("$path:${at.0}:${at.1}: error: $text\n")
     }
 }
 
-const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --batch DIR\n\n  --json         print the problems as a JSON array\n  --types        print the type of everything in the file\n  --tree         print the tree of the file\n  --project DIR  with one file: use the real declarations of the packages in\n                 DIR/node_modules\n"
+const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --batch DIR\n\n  --json         print the problems as a JSON array\n  --types        print the type of everything in the file\n  --tree         print the tree of the file\n  --project DIR  with one file: use the packages in DIR/node_modules, not those of the\n                 nearest folder that has @rbxts/compiler-types\n"
 
 /// Whether the command line asks for a whole project rather than for one file.
 priv fn wants_project(args: Vec<str>) -> bool {
@@ -87,8 +76,16 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
         let .Some(read) = source(path) else { return 1 }
         text = read.clone()
     }
-    let made = if project == "" { stand_in() } else { real_library(project) }
-    let shared = match move made {
+    if dump == "--tree" { return show(tree_of(path, text)) }
+    if project == "" {
+        let near = if folder == "" { path.clone() } else { std.path.join(folder, "0.ts") }
+        let .Some(found) = library.find_project(near) else {
+            std.sys.Stdio.eprintln("error bloodmoon: no folder around $near has @rbxts/compiler-types in its node_modules")
+            return 1
+        }
+        project = found.clone()
+    }
+    let shared = match real_library(project) {
         .Ok(tree) => tree
         .Err(why) => {
             std.sys.Stdio.eprintln(why.trim())
@@ -96,18 +93,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
         }
     }
     if folder != "" { return batch(shared, folder) }
-    if dump != "" {
-        match if dump == "--tree" { tree_of(path, text) } else { types_of(move shared, path, text) } {
-            .Err(why) => {
-                std.sys.Stdio.eprintln(why.trim())
-                return 1
-            }
-            .Ok(shown) => {
-                let _ = try { std.sys.Stdio.write_out(shown)? } catch { std.sys.IoError { .. } => { return 1 } }
-                return 0
-            }
-        }
-    }
+    if dump != "" { return show(types_of(move shared, path, text)) }
     let source = Source { path: path.clone(), text: move text }
     match build(move shared, [move source]) {
         .Err(refusal) => {
@@ -124,6 +110,20 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
                     1
                 }
             }
+        }
+    }
+}
+
+/// Prints a dump, or why there is none.
+priv fn show(made: Result<str, str>) -> u8 needs { std.sys.Stdio } {
+    match made {
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why.trim())
+            1
+        }
+        .Ok(shown) => {
+            std.sys.Stdio.write_out(shown) catch { std.sys.IoError { .. } => { return 1 } }
+            0
         }
     }
 }

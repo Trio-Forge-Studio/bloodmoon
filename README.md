@@ -10,6 +10,10 @@ blood build -o bloodmoon.exe
 ./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
 ```
 
+One file's project is the nearest folder around it whose `node_modules` has
+`@rbxts/compiler-types`. `--project DIR` names another: the fixtures here have no packages of
+their own, so they need `--project oracle`.
+
 ## How it works
 
 `syntax` scans and parses, `check` binds names and checks types, `lower` turns the checked
@@ -123,12 +127,14 @@ literal is checked for unknown properties at any depth, through arrays, conditio
 Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
 `Promise.all`, and generator functions with `yield` and `yield*`.
 
+The library is the real one: every global, class, enum and service of `@rbxts/types` and
+`@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
+`Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
+
 ## What does not yet
 
 - In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
-- The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
-  `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that

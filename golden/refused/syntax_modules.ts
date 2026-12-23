@@ -61,7 +61,7 @@ export const a = ;
 export function { }
 export function () { }
 export class { }
-export type; // differs: the message or its place
+export type;
 export type { a;
 export type A;
 export import a from "b";

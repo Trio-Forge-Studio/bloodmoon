@@ -14,7 +14,7 @@ export function run(programs) {
 	if (programs.length === 0) return [];
 	for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, file));
 	programs.forEach((text, i) => fs.writeFileSync(path.join(dir, `${i}.ts`), text));
-	const done = spawnSync(binary, ["--batch", dir], { encoding: "utf8", timeout: 5_000 + 1_000 * programs.length });
+	const done = spawnSync(binary, ["--project", path.join(import.meta.dirname, "../../oracle"), "--batch", dir], { encoding: "utf8", timeout: 5_000 + 1_000 * programs.length });
 	if (done.status !== 0) {
 		if (programs.length === 1) return [{ crash: `exit ${done.status ?? done.signal}: ${done.stderr.slice(0, 2000)}` }];
 		// One of them ends the process; halve until it is alone.

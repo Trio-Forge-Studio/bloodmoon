@@ -3,8 +3,7 @@
 //
 // The first form prints the type of every variable, property access, element access and
 // call, and every type error, as `bloodmoon --types FILE.ts` does. The second prints where
-// the two differ, for the given files or for every fixture in golden/. With --real after
-// --compare, Bloodmoon reads the real declarations of the packages too. It runs
+// the two differ, for the given files or for every fixture in golden/. It runs
 // ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
 //
 // Both sides write types their own way rather than as `typeToString`, so that the order in
@@ -23,8 +22,6 @@ const golden = path.join(here, "../golden");
 const args = process.argv.slice(2);
 const comparing = args[0] === "--compare";
 if (comparing) args.shift();
-const real = args[0] === "--real";
-if (real) args.shift();
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f)).map(f => path.join(dir, f));
 const files = args.length > 0 ? args.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "refused"))];
 
@@ -162,7 +159,7 @@ function bloodmoon(file) {
 		for (;;) {
 			const copy = path.join(dir, path.basename(file));
 			fs.writeFileSync(copy, lines.join("\n"));
-			const run = spawnSync(exe, [...(real ? ["--project", here] : []), "--types", copy], { encoding: "utf8", maxBuffer: 1 << 28 });
+			const run = spawnSync(exe, ["--project", here, "--types", copy], { encoding: "utf8", maxBuffer: 1 << 28 });
 			if (run.status === 0) return { text: run.stdout.split("\n").filter(l => l !== ""), skipped };
 			const said = (run.stderr || String(run.error ?? `exit ${run.status}`)).trim();
 			const at = /\.tsx?:(\d+):(\d+: .*)/.exec(said);

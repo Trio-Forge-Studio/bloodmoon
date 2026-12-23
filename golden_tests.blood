@@ -32,17 +32,25 @@ fn as_listed(same: bool, name: str, waiting: Set<str>, why: str) -> bool needs {
 test "output matches roblox-ts byte for byte" {
     provide { std.sys.Host } {
         let waiting = pending()?
-        let seen: u64 = 0
         let wrong: u64 = 0
+        let sources: Vec<Source> = []
+        let wanted: Vec<str> = []
         for entry in std.sys.Fs.list("golden")? {
             let .Some(stem) = source_stem(entry.name) else { continue }
-            let source = std.sys.Fs.read_text("golden/${entry.name}")?
-            let wanted = std.sys.Fs.read_text("golden/$stem.luau")?
-            let same = compile(entry.name, source) == Result<str, str>.Ok(move wanted)
-            if !as_listed(same, entry.name, waiting, "") { wrong += 1 }
-            seen += 1
+            sources.push(Source { path: entry.name.clone(), text: std.sys.Fs.read_text("golden/${entry.name}")? })
+            wanted.push(std.sys.Fs.read_text("golden/$stem.luau")?)
         }
-        assert seen > 0
+        assert sources.len() > 0
+        let made = compile_apart(installed()?, sources)
+        for i in 0..sources.len() {
+            let same = false
+            let why = ""
+            match made[i] {
+                .Ok(code) => { same = code == wanted[i] }
+                .Err(refusal) => { why = ": ${report.plain(refusal.files, refusal.problems)}" }
+            }
+            if !as_listed(same, sources[i].path, waiting, why) { wrong += 1 }
+        }
         assert wrong == 0
     }
 }
@@ -55,54 +63,46 @@ test "output matches roblox-ts byte for byte" {
 /// A case that Bloodmoon gets wrong says so in a comment at its end, which must be true:
 /// `// missed: why` when only one of the two refuses it, `// differs: why` when both do but
 /// for different reasons or places, and `// wording: why` when only a message differs.
-// There are too many cases for one test.
-test "the same cases are refused, for the same reasons: 1" {
-    provide { std.sys.Host } { assert same_refusals(0)? }
-}
-
-test "the same cases are refused, for the same reasons: 2" {
-    provide { std.sys.Host } { assert same_refusals(1)? }
-}
-
-test "the same cases are refused, for the same reasons: 3" {
-    provide { std.sys.Host } { assert same_refusals(2)? }
-}
-
-test "the same cases are refused, for the same reasons: 4" {
-    provide { std.sys.Host } { assert same_refusals(3)? }
-}
-
-/// Whether every fourth case, from the one at `part`, is refused as its mark says.
-priv fn same_refusals(part: u64) -> bool needs { std.sys.Host } fails { std.sys.IoError, NotFound, std.Malformed } {
-    let nth: u64 = 0
-    let waiting = pending()?
-    let wrong: u64 = 0
-    for entry in std.sys.Fs.list("golden/refused")? {
-        let .Some(name) = source_stem(entry.name) else { continue }
-        let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
-        let wanted = std.sys.Fs.read_text("golden/refused/$name.txt")?.lines()
-        let start = source.find("// ---\n")?
-        let shared = source[0..start].clone()
-        let cases = source[start + 7..].lines()
-        assert cases.len() == wanted.len()
-        for i in 0..cases.len() {
-            nth += 1
-            if nth % 4 != part { continue }
-            let marked = split_mark(cases[i])
-            let said = verdict(entry.name, shared, marked.0.replace("⏎", "\n"))
-            let key = "refused/${entry.name}: ${marked.0}"
+test "the same cases are refused, for the same reasons" {
+    provide { std.sys.Host } {
+        let waiting = pending()?
+        let wrong: u64 = 0
+        let sources: Vec<Source> = []
+        // What is declared before each case, the case with its mark, and what roblox-ts says.
+        let before: Vec<u64> = []
+        let marks: Vec<(str, str)> = []
+        let wanted: Vec<str> = []
+        for entry in std.sys.Fs.list("golden/refused")? {
+            let .Some(name) = source_stem(entry.name) else { continue }
+            let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
+            for line in std.sys.Fs.read_text("golden/refused/$name.txt")?.lines() { wanted.push(line.clone()) }
+            let start = source.find("// ---\n")?
+            let shared = source[0..start].clone()
+            let cases = source[start + 7..].lines()
+            for case in cases {
+                let marked = split_mark(case)
+                sources.push(Source { path: entry.name.clone(), text: "$shared${marked.0.replace("⏎", "\n")}\n" })
+                before.push(shared.len())
+                marks.push(move marked)
+            }
+            assert marks.len() == wanted.len()
+        }
+        let made = compile_apart(installed()?, sources)
+        for i in 0..marks.len() {
+            let said = verdict(made[i], before[i])
+            let key = "refused/${sources[i].path}: ${marks[i].0}"
             if waiting.contains(key) {
                 // Until it is ported, what Bloodmoon says against it is not held to anything.
                 if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
                 continue
             }
             let found = compare(said, wanted[i])
-            if found == marked.1 { continue }
-            std.sys.Stdio.eprintln("golden/refused/${entry.name}: ${marked.0}\n  marked: ${marked.1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
+            if found == marks[i].1 { continue }
+            std.sys.Stdio.eprintln("golden/$key\n  marked: ${marks[i].1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
             wrong += 1
         }
+        assert wrong == 0
     }
-    wrong == 0
 }
 
 /// A case and what its comment says of it: `same` without one.
@@ -114,11 +114,78 @@ priv fn split_mark(line: str) -> (str, str) {
     (line.clone(), "same")
 }
 
-/// How two verdicts relate.
+/// How two verdicts relate. TypeScript orders the members of a union by when it first met
+/// each, which depends on the other files it was given, so their order does not count.
 priv fn compare(ours: str, theirs: str) -> str {
-    if ours == theirs { return "same" }
+    if ours == theirs || unordered(ours) == unordered(theirs) { return "same" }
     if (ours == "ok") != (theirs == "ok") { return "missed" }
     if places(ours) == places(theirs) { "wording" } else { "differs" }
+}
+
+/// Part of a text up to a bracket: what is settled, then the members of the union being read.
+priv struct Span {
+    done: str = ""
+    members: Vec<str> = []
+    member: str = ""
+}
+
+/// Ends the union being read, putting its members in order.
+priv fn Span.settle(mut s: Span) {
+    s.members.push(std.mem.take(mut s.member))
+    s.members.sort()
+    s.done.push(std.text.join(s.members, " | "))
+    s.members.clear()
+}
+
+/// `text` with the members of each union in it in alphabetical order.
+priv fn unordered(text: str) -> str {
+    let open: Vec<Span> = [Span {}]
+    let i: u64 = 0
+    while i < text.len() {
+        let last = open.len() - 1
+        if text[i..].starts_with(" | ") {
+            open[last].members.push(std.mem.take(mut open[last].member))
+            i += 3
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+        let letter = text[i..end].clone()
+        match text.byte(i) {
+            '(' | '[' | '{' | '<' => {
+                open[last].member.push(letter)
+                open.push(Span {})
+            }
+            ')' | ']' | '}' | '>' if last > 0 && !(i > 0 && text.byte(i - 1) == '=') => {
+                open[last].settle()
+                let inner = open.pop() catch { NotFound => Span {} }
+                open[last - 1].member.push(inner.done)
+                open[last - 1].member.push(letter)
+            }
+            // `>` is an arrow's here.
+            '\'' | ',' | ';' | ':' | '\t' | '>' => {
+                // A space after it belongs to no member.
+                if end < text.len() && text.byte(end) == ' ' && text.byte(i) != '\'' { end += 1 }
+                open[last].settle()
+                open[last].done.push(text[i..end])
+            }
+            _ => open[last].member.push(letter)
+        }
+        i = end
+    }
+    let out = ""
+    for s in mut open {
+        s.settle()
+        out.push(s.done)
+    }
+    out
+}
+
+test "the order of a union's members does not count" {
+    assert unordered("1+2 TS1 Type '\"c\"' is not 'b | a'.") == "1+2 TS1 Type '\"c\"' is not 'a | b'."
+    assert unordered("'[string] | [number, B | A]'") == unordered("'[number, A | B] | [string]'")
+    assert unordered("(x: b | a) => d | c") == unordered("(x: a | b) => c | d")
+    assert unordered("Type 'a' is not 'b'") != unordered("Type 'b' is not 'a'")
 }
 
 /// A verdict without its messages.
@@ -131,16 +198,14 @@ priv fn places(verdict: str) -> Vec<str> {
     out
 }
 
-/// What Bloodmoon says of a case, as `NAME.txt` would.
-priv fn verdict(path: str, shared: str, case: str) -> str {
-    let .Ok(shared_names) = stand_in() else { return "no library" }
-    let made = build(shared_names.clone(), [Source { path: path.clone(), text: "$shared$case\n" }])
+/// What Bloodmoon says of a case that starts at `from`, as `NAME.txt` would.
+priv fn verdict(made: Result<str, Refusal>, from: u64) -> str {
     let .Err(refusal) = made else { return "ok" }
     let out: Vec<str> = []
     for p in refusal.problems {
-        if p.start.to_u64() < shared.len() || refusal.files[p.file].path != path { return "a problem outside the case: ${p.text}" }
+        if p.start.to_u64() < from { return "a problem outside the case: ${p.text}" }
         let text = refusal.files[p.file].text
-        let at = units(text, shared.len(), p.start.to_u64())
+        let at = units(text, from, p.start.to_u64())
         out.push("${at + 1}+${units(text, p.start.to_u64(), p.end.to_u64())} ${report.code_name(p.code)} ${p.text.replace("\n", "\\n")}")
     }
     std.text.join(out, "\t")
@@ -154,7 +219,9 @@ priv fn units(text: str, from: u64, to: u64) -> u64 {
 }
 
 test "what roblox-ts turns into Luau that does not load is refused" {
-    assert compile("a.ts", "function* f(...rest: number[]) { yield 1; }\n").is_err()
-    assert compile("a.ts", "const f = { *m(...rest: number[]) { yield rest; } };\n").is_err()
-    assert compile("a.ts", "function* f(...[a, b]: [number, number]) { yield a + b; }\n").is_ok()
+    provide { std.sys.Host } {
+        assert compile(installed()?, "a.ts", "function* f(...rest: number[]) { yield 1; }\n").is_err()
+        assert compile(installed()?, "a.ts", "const f = { *m(...rest: number[]) { yield rest; } };\n").is_err()
+        assert compile(installed()?, "a.ts", "function* f(...[a, b]: [number, number]) { yield a + b; }\n").is_ok()
+    }
 }
