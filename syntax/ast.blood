@@ -52,6 +52,7 @@ pub enum FuncKind {
     Arrow
     /// `name() {}` in an object literal, or a method signature in a type.
     Method
+    Ctor
     /// A function type, or a call signature.
     Type
 }
@@ -67,6 +68,22 @@ pub enum Change { Keep, Add, Remove }
 pub struct Mods {
     pub exported: bool = false
     pub declared: bool = false
+    pub is_abstract: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Access { Public, Protected, Private }
+
+/// The modifiers of a class member, or of a constructor's parameter.
+@derive(Copy)
+pub struct MemberMods {
+    pub access: Access = .Public
+    pub is_static: bool = false
+    pub is_abstract: bool = false
+    pub is_override: bool = false
+    pub readonly: bool = false
+    pub declared: bool = false
+    pub accessor: bool = false
 }
 
 /// What a node is. Children are ids into `Ast.nodes`.
@@ -74,6 +91,8 @@ pub enum Data {
     // Expressions
     Ident { name: str }
     This
+    /// Only before `(`, `.` or `[`.
+    Super
     Num { text: str }
     /// The text between the quotes, escapes untouched.
     Str { raw: str }
@@ -96,7 +115,7 @@ pub enum Data {
     Call { callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool }
     New { callee: u32, type_args: Vec<u32>, args: Vec<u32> }
     Func { kind: FuncKind, name: Option<u32>, type_params: Vec<u32>, params: Vec<u32>, ret: Option<u32>, body: Option<u32>, mods: Mods }
-    Param { name: u32, ty: Option<u32>, init: Option<u32>, opt: bool, rest: bool }
+    Param { name: u32, ty: Option<u32>, init: Option<u32>, opt: bool, rest: bool, decorators: Vec<u32> = [], mods: MemberMods = MemberMods {}, is_prop: bool = false }
     Unary { op: UnaryOp, expr: u32 }
     /// `++` and `--`.
     Step { expr: u32, prefix: bool, up: bool }
@@ -143,6 +162,8 @@ pub enum Data {
     /// No `test` for `default`.
     Case { cond: Option<u32>, stmts: Vec<u32> }
     Interface { name: u32, type_params: Vec<u32>, bases: Vec<u32>, members: Vec<u32>, mods: Mods }
+    /// A class declaration, or with `is_expr` an expression. `base` is an `Extends`.
+    Class { name: Option<u32>, type_params: Vec<u32>, base: Option<u32>, implements: Vec<u32>, members: Vec<u32>, decorators: Vec<u32>, is_expr: bool, mods: Mods }
     Alias { name: u32, type_params: Vec<u32>, ty: u32, mods: Mods }
     Enum { name: u32, members: Vec<u32>, is_const: bool, mods: Mods }
     EnumMember { key: u32, init: Option<u32> }
@@ -206,6 +227,14 @@ pub enum Data {
     /// `get key(): T`, or `set key(value: T)`.
     MAccessor { key: u32, func: u32, is_get: bool }
     MIndex { key: u32, value: u32 }
+
+    // Classes, whose index signatures are `MIndex`. Decorators are the expressions after `@`.
+    Extends { expr: u32, type_args: Vec<u32> }
+    CField { key: u32, opt: bool, ty: Option<u32>, init: Option<u32>, decorators: Vec<u32>, mods: MemberMods, definite: bool = false }
+    CMethod { key: u32, opt: bool, func: u32, decorators: Vec<u32>, mods: MemberMods }
+    Ctor { func: u32, mods: MemberMods }
+    Accessor { key: u32, func: u32, is_get: bool, mods: MemberMods }
+    StaticBlock { body: u32 }
 }
 
 pub struct Node {
@@ -311,7 +340,7 @@ priv fn add(mut out: Vec<u32>, id: Option<u32>) {
 pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     match a.nodes[id].data {
-        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis | .JsxName(_) | .JsxText { .. } => {}
+        .Ident(_) | .This | .Super | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis | .JsxName(_) | .JsxText { .. } => {}
         .Tpl { exprs, .. } => out.append_copy(exprs)
         .Array(items) => out.append_copy(items)
         .Object(props) => out.append_copy(props)
@@ -342,7 +371,8 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
             add(mut out, ret)
             add(mut out, body)
         }
-        .Param { name, ty, init, .. } => {
+        .Param { name, ty, init, decorators, .. } => {
+            out.append_copy(decorators)
             out.push(name)
             add(mut out, ty)
             add(mut out, init)
@@ -420,6 +450,35 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
             out.append_copy(bases)
             out.append_copy(members)
         }
+        .Class { name, type_params, base, implements, members, decorators, .. } => {
+            out.append_copy(decorators)
+            add(mut out, name)
+            out.append_copy(type_params)
+            add(mut out, base)
+            out.append_copy(implements)
+            out.append_copy(members)
+        }
+        .Extends { expr, type_args } => {
+            out.push(expr)
+            out.append_copy(type_args)
+        }
+        .CField { key, ty, init, decorators, .. } => {
+            out.append_copy(decorators)
+            out.push(key)
+            add(mut out, ty)
+            add(mut out, init)
+        }
+        .CMethod { key, func, decorators, .. } => {
+            out.append_copy(decorators)
+            out.push(key)
+            out.push(func)
+        }
+        .Ctor { func, .. } => out.push(func)
+        .Accessor { key, func, .. } => {
+            out.push(key)
+            out.push(func)
+        }
+        .StaticBlock(body) => out.push(body)
         .Alias { name, type_params, ty, .. } => {
             out.push(name)
             out.append_copy(type_params)

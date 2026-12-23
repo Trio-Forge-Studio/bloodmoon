@@ -1,0 +1,52 @@
+namespace check
+
+/// What `new` can be called with on `ty`.
+pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let at = c.apparent(ty)
+    let kind = c.t.kinds[at].clone()
+    match kind {
+        .Object(shape) => c.t.shapes[shape].news.clone()
+        .Ref { sym, args, .. } => {
+            let own = c.own_shape(a, sym)
+            let formal = c.formal(a, sym)
+            let out: Vec<u32> = []
+            for s in c.t.shapes[own].news.clone() { out.push(c.t.subst_sig(s, formal, args)) }
+            for base in c.bases_of(a, sym, args) { out.append_copy(c.news_of(a, base)) }
+            out
+        }
+        .Union(items) | .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.append_copy(c.news_of(a, i)) }
+            out
+        }
+        _ => []
+    }
+}
+
+/// Whether `from` can be constructed every way `to` can.
+pub fn Checker.news_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    for want in c.news_of(a, to) {
+        let met = for have in c.news_of(a, from) {
+            if c.sig_fits(a, have, want) { break true }
+        } else {
+            false
+        }
+        if !met { return false }
+    }
+    true
+}
+
+/// `new callee(args)`.
+pub fn Checker.construct(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
+    let from = c.expr(a, callee, .None)
+    let base = c.receiver(a, callee, from, false)
+    let sigs = c.news_of(a, base)
+    if sigs.len() == 0 {
+        if base != ANY { c.report(callee, 2351, "This expression is not constructable. Type '${c.t.show(base)}' has no construct signatures.") }
+        for x in args { let _ = c.expr(a, x, .None) }
+        return ANY
+    }
+    let given: Vec<u32> = []
+    for x in type_args { given.push(c.type_node(a, x)) }
+    c.overloads(a, id, sigs, given, args, wanted)
+}
