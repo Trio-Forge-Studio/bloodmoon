@@ -159,21 +159,30 @@ pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u3
 }
 
 /// A `case` becomes a block of its own, so a variable another case uses is declared outside.
+/// One that a loop's head uses early is declared at the top of the loop.
 pub fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
-    if l.hoisted.contains(sym) { return }
     let statement = id
     while !(a.nodes[statement].data is .Var { .. } | .File(_)) { statement = a.parent(statement) }
     let clause = a.parent(statement)
+    if l.hoisted.contains(sym) {
+        if a.nodes[clause].data is .ForOf { .. } { l.hoist_at(statement, sym) }
+        return
+    }
     if !(a.nodes[clause].data is .Case { cond: .Some(_), .. }) { return }
     for r in l.uses(a, sym, a.parent(clause)) {
         if !a.within(r, clause) {
             let _ = l.hoisted.insert(sym)
-            let names = l.hoists.lookup(clause) ?? []
-            names.push(l.c.b.syms[sym].name.clone())
-            l.hoists.insert(clause, move names)
+            l.hoist_at(clause, sym)
             return
         }
     }
+}
+
+/// Has `push_hoists` declare `sym` for the node `at`.
+pub fn Lower.hoist_at(mut l: Lower, at: u32, sym: u32) {
+    let names = l.hoists.lookup(at) ?? []
+    names.push(l.c.b.syms[sym].name.clone())
+    l.hoists.insert(at, move names)
 }
 
 pub fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) {

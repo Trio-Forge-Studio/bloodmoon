@@ -441,6 +441,13 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if a.nodes[statement].data is .Class { is_expr: true, .. } { return }
     while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .Import { .. } | .ImportRequire { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
+    if a.nodes[block].data is .ForOf { .. } {
+        // A default can make a function that reads a name the loop declares after it.
+        let name = l.c.b.syms[sym].decls[0]
+        if a.nodes[name].data is .PatItem { name: inner, .. } { name = inner }
+        if a.within(id, statement) && a.nodes[id].start < a.nodes[name].start { let _ = l.hoisted.insert(sym) }
+        return
+    }
     if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
     // The statement of that block the use sits in.
     let at = id
@@ -460,9 +467,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
     let _ = l.hoisted.insert(sym)
-    let names = l.hoists.lookup(at) ?? []
-    names.push(l.c.b.syms[sym].name.clone())
-    l.hoists.insert(at, move names)
+    l.hoist_at(at, sym)
 }
 
 // ---- Expressions ----
