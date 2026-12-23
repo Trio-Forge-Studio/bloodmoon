@@ -103,9 +103,9 @@ class C16 extends Base { hidden = 3; } // wording: the message
 class C18 extends Base { open() { return 1; } } // wording: the message
 class C19 extends Base { static count = "a"; } // wording: the message
 class C20 extends Base { override method() { return 1; } }
-class C21 extends Base { override missing() {} } // differs: the message or its place
-class C22 { override missing() {} } // differs: the message or its place
-class C23 extends Base { static override missing() {} } // differs: the message or its place
+class C21 extends Base { override missing() {} }
+class C22 { override missing() {} }
+class C23 extends Base { static override missing() {} }
 class C24 implements Shape { area() { return 1; } }
 class C25 implements Shape {} // wording: the message
 class C26 implements Shape { area() { return "a"; } } // wording: the message
@@ -126,7 +126,7 @@ class C40 { x: number; y = this.x; constructor() { this.x = 1; } } // differs: t
 class C41 { x = this.y; y = 1; } // differs: the message or its place
 class C42 { static x = C42.y; static y = 1; } // differs: the message or its place
 class C43 { static x: number; }
-class C44 { x; } // differs: the message or its place
+class C44 { x; }
 class C45 { x = 1; x = 2; } // differs: the message or its place
 class C46 { x = 1; x() {} }
 class C47 { x() {} x() {} }
@@ -134,15 +134,15 @@ class C48 { static x = 1; x = 2; }
 class C49 { x(): void; }
 class C50 { x(): void; y() {} }
 class C51 { x(): void; x(a?: number) {} }
-class C52 { constructor(); } // differs: the message or its place
-class C53 { constructor() {} constructor(a: number) {} } // differs: the message or its place
+class C52 { constructor(); }
+class C53 { constructor() {} constructor(a: number) {} }
 class C54 { static x(): void; x(a?: number) {} }
-class C55 { abstract x(): void; } // differs: the message or its place
+class C55 { abstract x(): void; }
 abstract class C56 { abstract x() {} }
-abstract class C57 { private abstract x(): void; } // differs: the message or its place
+abstract class C57 { private abstract x(): void; }
 abstract class C58 { abstract x = 1; }
-abstract class C59 { static abstract x(): void; } // differs: the message or its place
-class C60 extends Base { constructor() {} } // differs: the message or its place
+abstract class C59 { static abstract x(): void; }
+class C60 extends Base { constructor() {} }
 class C61 extends Base { constructor() { this.open = 1; super(); } }
 class C62 extends Base { constructor() { super(1); } } // differs: the message or its place
 class C63 { constructor() { super(); } }
@@ -174,7 +174,7 @@ class C88 { x(): number {} }
 class C89 { constructor() { return 1; } }
 class C90 { method(public x: number) {} }
 class C91 { constructor(public x: number); constructor(x: number) {} }
-class C92 { readonly method() {} } // differs: the message or its place
+class C92 { readonly method() {} }
 class C93 { private x = 1; } class D93 extends C93 { x = 1; } // wording: the message
 class C94 {} class C94 {} // differs: the message or its place
 const C95 = class Inner {}; Inner;

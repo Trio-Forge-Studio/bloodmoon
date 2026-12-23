@@ -1,0 +1,309 @@
+namespace syntax
+
+/// Where errors of grammar go: those of `later` count only without syntax errors.
+priv struct Findings {
+    pub file: u64
+    pub later: Vec<Problem>
+    pub notes: Vec<Problem>
+}
+
+priv fn Findings.late(mut f: Findings, at: (u32, u32), code: u32, text: str) {
+    f.later.push(Problem { file: f.file, start: at.0, end: at.1, code, text: text.clone() })
+}
+
+priv fn Findings.note(mut f: Findings, at: (u32, u32), code: u32, text: str) {
+    f.notes.push(Problem { file: f.file, start: at.0, end: at.1, code, text: text.clone() })
+}
+
+/// The names of types that nothing can be declared with.
+const TYPE_NAMES: [str; 11] = ["any", "unknown", "never", "number", "bigint", "boolean", "string", "symbol", "void", "object", "undefined"]
+
+/// What is wrong with the nodes `first..=root` of the file being read that shows once the tree
+/// is whole: TypeScript's `checkGrammar...` functions.
+pub fn Ast.check_grammar(a: Ast, text: str, first: u32, root: u32, mut later: Vec<Problem>, mut notes: Vec<Problem>) {
+    let f = Findings { file: a.files.len(), later: [], notes: [] }
+    for id in first..root {
+        // What a guess left behind belongs to nothing.
+        if a.nodes[id].parent == 0 && !(a.nodes[id].data is .File(_)) { continue }
+        a.check_node(text, id, mut f)
+    }
+    later.append_move(std.mem.take(mut f.later))
+    notes.append_move(std.mem.take(mut f.notes))
+}
+
+priv fn Ast.range(a: Ast, id: u32) -> (u32, u32) { (a.nodes[id].start, a.nodes[id].end) }
+
+priv fn logical(op: Op) -> str {
+    match op {
+        .Or => "||"
+        .And => "&&"
+        _ => "??"
+    }
+}
+
+/// The first word or mark of a node.
+priv fn Ast.first_token(a: Ast, text: str, id: u32) -> (u32, u32) {
+    let start = a.nodes[id].start
+    let i = start.to_u64()
+    if i >= text.len() { return (start, start) }
+    if !is_word_start(text.byte(i)) { return (start, start + 1) }
+    while i < text.len() && is_word_part(text.byte(i)) { i += 1 }
+    (start, i.to_u32())
+}
+
+/// Where `mark` stands at or after `from`.
+priv fn seek(text: str, from: u32, mark: str) -> (u32, u32) {
+    let at = text.find_from(mark, from.to_u64()) ?? from.to_u64()
+    (at.to_u32(), (at + mark.len()).to_u32())
+}
+
+/// Whether statements under `up` are those of a file or a namespace.
+pub fn Ast.is_top(a: Ast, up: u32) -> bool {
+    match a.nodes[up].data {
+        .File(_) => true
+        .Block(_) => a.nodes[a.nodes[up].parent].data is .Namespace { .. } | .Global(_)
+        _ => false
+    }
+}
+
+/// Whether nothing at `id` runs: it or something around it is declared.
+priv fn Ast.is_declared(a: Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let found = match a.nodes[at].data {
+            .Var { mods, .. } | .Func { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } | .Enum { mods, .. } => mods.declared
+            .CMethod { mods, .. } => mods.declared
+            .Global(_) => true
+            _ => false
+        }
+        if found { return true }
+        if a.nodes[at].parent == at || a.nodes[at].data is .File(_) { return false }
+        at = a.nodes[at].parent
+    }
+    false
+}
+
+priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
+    let up = a.nodes[id].parent
+    match a.nodes[id].data {
+        .Var { kind, decls, mods } => {
+            if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.check_vars(text, id, up, kind, decls, mut f)
+        }
+        .Func { kind, params, body, mods, .. } => {
+            if kind == FuncKind.Decl && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.check_params(text, params, mut f)
+            if body is .Some(b) && kind != FuncKind.Arrow && kind != FuncKind.Expr && a.is_declared(id) { f.late((a.nodes[b].start, a.nodes[b].start + 1), 1183, "An implementation cannot be declared in ambient contexts.") }
+        }
+        .Class { name, mods, is_expr, .. } => {
+            if !is_expr && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            if name is .Some(n) { a.check_name(n, 2414, "Class name", mut f) }
+        }
+        .Interface { name, bases, mods, .. } => {
+            if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.check_name(name, 2427, "Interface name", mut f)
+            for b in a.list(bases) {
+                if !(a.nodes[b].data is .TName { .. } | .TQualified { .. }) {
+                    f.note(a.range(b), 2499, "An interface can only extend an identifier/qualified-name with optional type arguments.")
+                }
+            }
+        }
+        .Alias { name, mods, .. } => {
+            if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.check_name(name, 2457, "Type alias name", mut f)
+        }
+        .Enum { name, mods, .. } => {
+            if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.check_name(name, 2431, "Enum name", mut f)
+        }
+        .TypeParam { name, .. } => a.check_name(name, 2368, "Type parameter name", mut f)
+        .Import { name, items, space, type_only, .. } => {
+            if !a.is_top(up) {
+                f.late(a.first_token(text, id), 1232, "An import declaration can only be used at the top level of a namespace or module.")
+            } else if type_only {
+                if name is .Some(n) && (items.len() > 0 || space is .Some(_)) {
+                    let clause = seek(text, a.nodes[id].start + 6, "type").0
+                    let last = if space is .Some(s) { a.nodes[s].end } else { seek(text, a.nodes[items[items.len() - 1]].end, "}").1 }
+                    let _ = n
+                    f.late((clause, last), 1363, "A type-only import can specify a default import or named bindings, but not both.")
+                }
+                a.check_types_only(text, items, "import", mut f)
+            }
+        }
+        .ExportList { items, type_only, .. } => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1233, "An export declaration can only be used at the top level of a namespace or module.") } else if type_only { a.check_types_only(text, items, "export", mut f) }
+        }
+        .ExportAll { .. } => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1233, "An export declaration can only be used at the top level of a namespace or module.") }
+        }
+        .ExportDefault(_) => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1258, "A default export must be at the top level of a file or module declaration.") }
+        }
+        .ExportEquals(_) => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1231, "An export assignment must be at the top level of a file or module declaration.") }
+        }
+        .Switch { cases, .. } => {
+            let seen = false
+            for c in cases {
+                let .Case { cond: .None, stmts } = a.nodes[c].data else { continue }
+                if seen {
+                    let end = if stmts.len() > 0 { a.nodes[stmts[0]].full } else { a.nodes[c].end }
+                    f.late((a.nodes[c].start, end), 1113, "A 'default' clause cannot appear more than once in a 'switch' statement.")
+                    break
+                }
+                seen = true
+            }
+        }
+        .If { yes, .. } => {
+            if a.nodes[yes].data is .Empty { f.note(a.range(yes), 1313, "The body of an 'if' statement cannot be the empty statement.") }
+        }
+        .Binary { op: outer, left, right } => {
+            for side in [left, right] {
+                let .Binary { op: inner, .. } = a.nodes[side].data else { continue }
+                if !(if outer == Op.Nullish { inner is .Or | .And } else { outer is .Or | .And && inner == Op.Nullish }) { continue }
+                f.late(a.range(side), 5076, "'${logical(inner)}' and '${logical(outer)}' operations cannot be mixed without parentheses.")
+                break
+            }
+        }
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in 0..items.len() {
+                let .PatItem { name, init, rest: true, .. } = a.nodes[items[i]].data else { continue }
+                if i + 1 < items.len() {
+                    f.late(a.range(name), 2462, "A rest element must be last in a destructuring pattern.")
+                } else if init is .Some(_) {
+                    f.late(seek(text, a.nodes[name].end, "="), 1186, "A rest element cannot have an initializer.")
+                }
+            }
+        }
+        .TTuple(items) => a.check_tuple(text, items, mut f)
+        .TUnique(ty) => {
+            if !(a.nodes[ty].data is .TName { name: "symbol", .. }) { f.late(a.range(ty), 1005, "'symbol' expected.") }
+        }
+        .TInfer(_) => {
+            let at = id
+            loop {
+                let parent = a.nodes[at].parent
+                if a.nodes[parent].data is .TCond { bound, .. } && bound == at { return }
+                if parent == at || a.is_statement(parent) || a.nodes[parent].data is .File(_) { break }
+                at = parent
+            }
+            f.late(a.range(id), 1338, "'infer' declarations are only permitted in the 'extends' clause of a conditional type.")
+        }
+        _ => {}
+    }
+}
+
+/// Reports what is declared with the name of a type every program has.
+priv fn Ast.check_name(a: Ast, name: u32, code: u32, what: str, mut f: Findings) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    if one_of(TYPE_NAMES, text) { f.note(a.range(name), code, "$what cannot be '$text'.") }
+}
+
+/// Reports `type` before names that an `import type` or `export type` lists.
+priv fn Ast.check_types_only(a: Ast, text: str, items: Vec<u32>, word: str, mut f: Findings) {
+    for i in items {
+        let .Specifier { type_only: true, .. } = a.nodes[i].data else { continue }
+        let code: u32 = if word == "import" { 2206 } else { 2207 }
+        f.late(a.first_token(text, i), code, "The 'type' modifier cannot be used on a named $word when '$word type' is used on its $word statement.")
+        return
+    }
+}
+
+priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls: Vec<u32>, mut f: Findings) {
+    if a.nodes[up].data is .ForOf { init, .. } && init == id {
+        // The loop of a `for in` goes over an empty string instead.
+        let is_in = a.nodes[up].parent != 0 && a.nodes[a.nodes[up].parent].data is .Refused { why, .. } && why == rbxts.NO_FOR_IN_STATEMENT
+        let shown = if is_in { "for...in" } else { "for...of" }
+        if decls.len() > 1 {
+            f.late(a.first_token(text, decls[1]), if is_in { 1091 } else { 1188 }, "Only a single variable declaration is allowed in a '$shown' statement.")
+            return
+        }
+        if decls.len() == 0 { return }
+        let .Decl { name, ty, init: given } = a.nodes[decls[0]].data else { return }
+        if given is .Some(_) {
+            f.late(a.range(name), if is_in { 1189 } else { 1190 }, "The variable declaration of a '$shown' statement cannot have an initializer.")
+        } else if ty is .Some(_) {
+            f.late(a.range(name), if is_in { 2404 } else { 2483 }, "The left-hand side of a '$shown' statement cannot use a type annotation.")
+        }
+        return
+    }
+    let declared = a.is_declared(id)
+    for d in decls {
+        let .Decl { name, ty, init } = a.nodes[d].data else { continue }
+        if declared {
+            let .Some(value) = init else { continue }
+            if kind == VarKind.Const && ty is .None {
+                if !a.is_constant(value) {
+                    f.late(a.range(value), 1254, "A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference.")
+                }
+            } else {
+                f.late(a.range(value), 1039, "Initializers are not allowed in ambient contexts.")
+            }
+        } else if init is .None {
+            if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+                f.late(a.range(d), 1182, "A destructuring declaration must have an initializer.")
+            } else if kind == VarKind.Const {
+                f.late(a.range(d), 1155, "'const' declarations must be initialized.")
+            }
+        }
+    }
+}
+
+/// Whether a declared `const` can have this value.
+priv fn Ast.is_constant(a: Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Str(_) | .Num(_) | .TplText(_) | .True | .False | .Member { .. } | .Index { .. } => true
+        .Unary { op: .Minus, expr } => a.nodes[expr].data is .Num(_)
+        _ => false
+    }
+}
+
+priv fn Ast.check_params(a: Ast, text: str, params: Vec<u32>, mut f: Findings) {
+    for i in 1..params.len() {
+        if a.nodes[params[i]].data is .Param { name, .. } && a.nodes[name].data is .This { f.note(a.range(params[i]), 2680, "A 'this' parameter must be the first parameter.") }
+    }
+    let optional = false
+    for i in 0..params.len() {
+        let .Param { name, init, opt, rest, .. } = a.nodes[params[i]].data else { continue }
+        let mark = a.nodes[name].end
+        if rest {
+            if i + 1 < params.len() { return f.late(seek(text, a.nodes[params[i]].start, "..."), 1014, "A rest parameter must be last in a parameter list.") }
+            if opt { return f.late(seek(text, mark, "?"), 1047, "A rest parameter cannot be optional.") }
+            if init is .Some(_) { return f.late(a.range(name), 1048, "A rest parameter cannot have an initializer.") }
+        } else if opt {
+            optional = true
+            if init is .Some(_) { return f.late(a.range(name), 1015, "Parameter cannot have question mark and initializer.") }
+        } else if optional && init is .None {
+            return f.late(a.range(name), 1016, "A required parameter cannot follow an optional parameter.")
+        }
+    }
+}
+
+priv fn Ast.check_tuple(a: Ast, text: str, items: Vec<u32>, mut f: Findings) {
+    let optional = false
+    let spread = false
+    for i in items {
+        let .TElem { name, ty, opt, rest } = a.nodes[i].data else {
+            if optional { return f.late(a.range(i), 1257, "A required element cannot follow an optional element.") }
+            continue
+        }
+        if name != "" {
+            if opt && rest { return f.late(a.range(i), 5085, "A tuple member cannot be both optional and rest.") }
+            if a.nodes[ty].data is .TJsdoc { mark: "?", .. } {
+                return f.late(a.range(ty), 5086, "A labeled tuple element is declared as optional with a question mark after the name and before the colon, rather than after the type.")
+            }
+        }
+        if rest {
+            // Only an array adds any number of items.
+            if !(a.nodes[ty].data is .TArray(_)) { continue }
+            if spread { return f.late(a.range(i), 1265, "A rest element cannot follow another rest element.") }
+            spread = true
+        } else if opt {
+            if spread { return f.late(a.range(i), 1266, "An optional element cannot follow a rest element.") }
+            optional = true
+        } else if optional {
+            return f.late(a.range(i), 1257, "A required element cannot follow an optional element.")
+        }
+    }
+    let _ = text
+}

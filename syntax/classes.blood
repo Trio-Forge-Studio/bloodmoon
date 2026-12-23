@@ -1,10 +1,5 @@
 namespace syntax
 
-/// Words that may come before a class member or a constructor's parameter.
-const MODIFIERS: [str; 10] = [
-    "public", "protected", "private", "static", "abstract", "override", "readonly", "declare", "accessor", "async"
-]
-
 /// Reads `@expr @expr`.
 pub fn Parser.decorators(mut p: Parser) -> Vec<u32> fails { Syntax } {
     let out: Vec<u32> = []
@@ -19,87 +14,84 @@ pub fn Parser.decorators(mut p: Parser) -> Vec<u32> fails { Syntax } {
 pub fn Parser.decorated_class(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let decorators = p.decorators()?
-    let mods = Mods {}
-    while p.at_word("export") || p.at_word("declare") {
-        if p.at_word("export") { mods.exported = true } else { mods.declared = true }
-        p.pos += 1
-    }
-    if mods.exported && p.eat_word("default") { mods.is_default = true }
-    if !p.at_word("class") && !p.at_word("abstract") { fail p.wanted("`class`") }
-    p.class_like(from, move decorators, mods, false)?
+    p.modified(from, move decorators)?
 }
 
 /// Everything from `abstract` or `class` on. `from` is where the declaration began.
 pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, given: Mods, is_expr: bool) -> u32 fails { Syntax } {
     let mods = given
     if p.eat_word("abstract") { mods.is_abstract = true }
-    p.expect_word("class")?
+    p.expect_word("class")
+    let words = p.words
+    p.words.in_class = true
+    if mods.declared { p.words.ambient = true }
     let name: Option<u32> = .None
-    if p.at(.Word) && !p.at_word("extends") && !p.at_word("implements") { name = .Some(p.ident()?) }
-    if name is .None && !is_expr && !mods.is_default { fail p.wanted("a name") }
+    if p.is_name(0) && !(p.at_word("implements") && p.peek(1) == Tok.Word) { name = .Some(p.ident()) }
+    if name is .None && !is_expr && !mods.is_default {
+        p.late(p.toks[from].start, p.toks[from].end, 1211, "A class declaration without the 'default' modifier must have a name.")
+    }
     let type_params = p.type_params()?
     let base: Option<u32> = .None
-    if p.at_word("extends") {
-        p.pos += 1
-        let at = p.pos
-        let expr = p.postfix()?
-        let type_args = if p.at(.Lt) { p.type_args()? } else { [] }
-        base = .Some(p.finish(at, .Extends { expr, type_args: move type_args }))
-        if p.at(.Comma) { fail p.refuse("a class can only extend one class") }
-    }
     let implements: Vec<u32> = []
-    if p.eat_word("implements") {
-        implements.push(p.type_primary()?)
-        while p.eat(.Comma) { implements.push(p.type_primary()?) }
+    let extended = false
+    let implemented = false
+    let outer = p.open_list(.Heritage)
+    while (p.at_word("extends") || p.at_word("implements")) && p.more() {
+        let start = p.toks[p.pos].start
+        let is_base = p.at_word("extends")
+        let first = if is_base { !extended } else { !implemented }
+        p.pos += 1
+        let named = p.behind()
+        let count: u64 = 0
+        let clause = p.open_list(.Bases)
+        while p.more() {
+            let at = p.pos
+            if is_base {
+                let expr = p.postfix()?
+                let type_args = if p.at(.Lt) { p.type_args()? } else { [] }
+                let id = p.finish(at, .Extends { expr, type_args: move type_args })
+                if first && count == 0 { base = .Some(id) }
+                if count == 1 && first && !implemented { p.late(p.ast.nodes[id].start, p.ast.nodes[id].end, 1174, "Classes can only extend a single class.") }
+            } else {
+                let ty = p.type_primary()?
+                if first { implements.push(ty) }
+            }
+            count += 1
+            if !p.comma(at) { break }
+        }
+        p.close_list(clause)
+        let word = if is_base { "extends" } else { "implements" }
+        if !first {
+            p.late(start, named, if is_base { 1172 } else { 1175 }, "'$word' clause already seen.")
+        } else if is_base && implemented {
+            p.late(start, named, 1173, "'extends' clause must precede 'implements' clause.")
+        } else {
+            if count == 0 { p.late(named, named, 1097, "'$word' list cannot be empty.") }
+            p.no_trailing(count)
+        }
+        if is_base { extended = true } else { implemented = true }
     }
-    p.expect(.LBrace, "`{`")?
+    p.close_list(outer)
     let members: Vec<u32> = []
-    let outer = p.enter_class()
-    while !p.eat(.RBrace) {
-        if p.at(.Eof) { fail p.wanted("`}`") }
-        if p.eat(.Semi) { continue }
-        members.push(p.class_member()?)
+    if p.at(.LBrace) {
+        p.pos += 1
+        let body = p.open_list(.ClassMembers)
+        while p.more() {
+            if !p.eat(.Semi) { members.push(p.class_member(mods.is_abstract)?) }
+        }
+        p.close_list(body)
+        p.expect(.RBrace, "}")
+    } else {
+        p.lacks("{")
     }
-    p.words = outer
+    p.words = words
     p.finish(from, .Class {
         name, type_params, base, implements: p.ast.add_list(implements), members: move members, decorators: p.ast.add_list(decorators), is_expr, mods
     })
 }
 
-/// Whether the word here modifies the member after it, rather than naming one.
-pub fn Parser.at_modifier(p: Parser) -> bool {
-    if !p.at(.Word) || !one_of(MODIFIERS, p.text_at(p.pos)) { return false }
-    if p.toks[p.pos + 1].newline && !p.at_word("static") { return false }
-    p.peek(1) is .Word | .Str | .Num | .LBracket | .LBrace | .Hash | .Star | .Ellipsis
-}
-
-priv fn note(mut mods: MemberMods, word: str) {
-    match word {
-        "protected" => { mods.access = .Protected }
-        "private" => { mods.access = .Private }
-        "static" => { mods.is_static = true }
-        "abstract" => { mods.is_abstract = true }
-        "override" => { mods.is_override = true }
-        "readonly" => { mods.readonly = true }
-        "declare" => { mods.declared = true }
-        "accessor" => { mods.accessor = true }
-        _ => {}
-    }
-}
-
-/// A parameter's modifiers, and whether they make it a property too.
-pub fn Parser.param_mods(mut p: Parser) -> (MemberMods, bool) {
-    let mods = MemberMods {}
-    let any = false
-    while p.at_modifier() {
-        note(mut mods, p.text_at(p.pos))
-        any = true
-        p.pos += 1
-    }
-    (mods, any)
-}
-
-pub fn Parser.class_member(mut p: Parser) -> u32 fails { Syntax } {
+/// A member of a class; `open` when that class is abstract.
+pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
     let from = p.pos
     let decorators = p.decorators()?
     if p.at_word("static") && p.peek(1) == Tok.LBrace {
@@ -107,22 +99,28 @@ pub fn Parser.class_member(mut p: Parser) -> u32 fails { Syntax } {
         let body = p.block()?
         return p.finish(from, .StaticBlock(body))
     }
-    let mods = MemberMods {}
-    while p.at_modifier() {
-        let word = p.text_at(p.pos)
-        if word == "async" { break }
-        note(mut mods, word)
+    let marks = p.modifiers(true)
+    if marks.len() > 0 && p.at_word("static") && p.peek(1) == Tok.LBrace {
+        p.late(p.toks[marks[0].at].start, p.toks[marks[0].at].end, 1184, "Modifiers cannot appear here.")
         p.pos += 1
+        let body = p.block()?
+        return p.finish(from, .StaticBlock(body))
     }
-    let made = p.method_mods()?
+    let mods = member_mods_of(marks)
+    let made = Mods { is_async: has_mark(marks, .Async) }
+    p.star(mut made)?
     if p.at(.LBracket) && p.peek(1) == Tok.Word && p.peek(2) == Tok.Colon {
-        let index = p.member()?
-        p.end_statement()?
+        let index = p.member(false)?
+        p.check_marks(marks, .Index, (0, 0), open)
+        p.end_statement()
         return index
     }
-    if p.at_word("constructor") && p.peek(1) == Tok.LParen && !mods.is_static {
+    if p.at_word("constructor") && p.peek(1) is .LParen | .Lt {
         p.pos += 1
+        let named = p.behind()
         let func = p.function_rest(from, .Ctor, .None, Mods {})?
+        p.check_marks(marks, .Ctor, (named, named), open)
+        if p.ast.nodes[func].data is .Func { ret: .Some(ret), .. } { p.late(p.ast.nodes[ret].start, p.ast.nodes[ret].end, 1093, "Type annotation cannot appear on a constructor declaration.") }
         return p.finish(from, .Ctor { func, mods })
     }
     if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) && !p.toks[p.pos + 1].newline {
@@ -130,26 +128,63 @@ pub fn Parser.class_member(mut p: Parser) -> u32 fails { Syntax } {
         p.pos += 1
         let key = p.prop_key()?
         let func = p.function_rest(from, .Method, .None, Mods {})?
+        p.check_marks(marks, .Accessor, (p.ast.nodes[key].start, p.ast.nodes[key].end), open)
         return p.finish(from, .Accessor { key, func, is_get, mods })
     }
-    let key = p.prop_key()?
+    let key: u32 = 0
+    if p.tok() is .Word | .Str | .Num | .LBracket | .Hash {
+        key = p.prop_key()?
+    } else if made.is_gen {
+        key = p.word()
+    } else {
+        p.error_behind(1146, "Declaration expected.")
+        key = p.missing()
+    }
+    let place = (p.ast.nodes[key].start, p.ast.nodes[key].end)
     let opt = p.eat(.Question)
-    if made.is_async || made.is_gen || p.at(.LParen) || p.at(.Lt) {
+    if made.is_gen || p.at(.LParen) || p.at(.Lt) {
         let func = p.function_rest(from, .Method, .None, made)?
+        p.check_marks(marks, .Method, place, open)
         return p.finish(from, .CMethod { key, opt, func, decorators: move decorators, mods })
     }
-    let definite = p.eat(.Bang)
+    p.check_marks(marks, .Field, place, open)
+    let mark = p.toks[p.pos]
+    let definite = !opt && !p.newline() && p.eat(.Bang)
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+    let outer = p.enter_property()
     let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
-    p.end_statement()?
+    p.words = outer
+    if definite { p.check_definite(mark, ty is .Some(_), init is .Some(_), mods.is_static || mods.is_abstract || mods.declared || p.words.ambient) }
+    p.end_field(key, ty is .Some(_), init is .Some(_))
     p.finish(from, .CField { key, opt, ty, init, decorators: move decorators, mods, definite })
+}
+
+/// The end of the field `key`, which may have a type and a first value.
+priv fn Parser.end_field(mut p: Parser, key: u32, has_type: bool, has_init: bool) {
+    if p.at(.At) && !p.newline() {
+        p.error(1436, "Decorators must precede the name and all keywords of property declarations.")
+    } else if p.at(.LParen) {
+        p.error(1441, "Cannot start a function call in a type annotation.")
+        p.pos += 1
+    } else if p.can_end() {
+        p.end_statement()
+    } else if has_init {
+        p.lacks(";")
+    } else if has_type {
+        p.error(1442, "Expected '=' for property initializer.")
+    } else {
+        p.unended(key)
+    }
 }
 
 pub fn Parser.super_word(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     p.pos += 1
-    if !(p.tok() is .LParen | .Dot | .LBracket) { fail p.wanted("`(` or `.` after `super`") }
-    p.finish(from, .Super)
+    let id = p.finish(from, .Super)
+    if p.tok() is .LParen | .Dot | .LBracket { return id }
+    p.error(1034, "'super' must be followed by an argument list or member access.")
+    let name = p.member_name()
+    p.extend(id, .Member { object: id, name: move name, opt: false })
 }
 
 /// What `new` calls: `a.b[c]`, whose first `(` holds the arguments of `new`.
@@ -157,13 +192,11 @@ pub fn Parser.new_callee(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
     loop {
         if p.eat(.Dot) {
-            if !p.at(.Word) { fail p.wanted("a property name") }
-            let name = p.text_at(p.pos)
-            p.pos += 1
+            let name = p.member_name()
             left = p.extend(left, .Member { object: left, name: move name, opt: false })
         } else if p.eat(.LBracket) {
-            let index = p.expression()?
-            p.expect(.RBracket, "`]`")?
+            let index = p.index()?
+            p.expect(.RBracket, "]")
             left = p.extend(left, .Index { object: left, index, opt: false })
         } else {
             return left

@@ -1,0 +1,253 @@
+namespace syntax
+
+/// A modifier as it is written: the token `at`.
+@derive(Copy)
+pub struct ModAt {
+    pub at: u64
+    pub kind: Modifier
+}
+
+@derive(Copy, Eq)
+pub enum Modifier { Abstract, Accessor, Async, Const, Declare, Default, Export, Public, Private, Protected, Readonly, Static, Override }
+
+/// What modifiers stand before.
+@derive(Copy, Eq)
+pub enum Marked { Class, Func, Import, Enum, Other, Field, Method, Accessor, Ctor, Index, Signature, IndexSignature, Param }
+
+priv fn modifier(word: str) -> Option<Modifier> {
+    .Some(match word {
+        "abstract" => .Abstract
+        "accessor" => .Accessor
+        "async" => .Async
+        "const" => .Const
+        "declare" => .Declare
+        "default" => .Default
+        "export" => .Export
+        "public" => .Public
+        "private" => .Private
+        "protected" => .Protected
+        "readonly" => .Readonly
+        "static" => .Static
+        "override" => .Override
+        _ => { return .None }
+    })
+}
+
+/// Whether what is `n` tokens ahead can come after a modifier.
+priv fn Parser.can_follow(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str | .Num | .LBracket | .LBrace | .Hash | .Star | .Ellipsis }
+
+priv fn Parser.same_line(p: Parser, n: u64) -> bool { p.pos + n < p.toks.len() && !p.toks[p.pos + n].newline }
+
+/// Whether what is `n` tokens ahead can come after `export default` when that is not an expression.
+priv fn Parser.can_follow_default(p: Parser, n: u64) -> bool {
+    p.peek_word(n, "class") || p.peek_word(n, "function") || p.peek_word(n, "interface") || p.peek(n) == Tok.At ||
+        (p.peek_word(n, "abstract") && p.peek_word(n + 1, "class") && p.same_line(n + 1)) ||
+        (p.peek_word(n, "async") && p.peek_word(n + 1, "function") && p.same_line(n + 1))
+}
+
+/// Whether what is `n` tokens ahead can come after the modifier `export`.
+priv fn Parser.can_follow_export(p: Parser, n: u64) -> bool { p.peek(n) == Tok.At || (p.can_follow(n) && !(p.peek(n) is .Star | .LBrace) && !p.peek_word(n, "as")) }
+
+/// The modifiers here. A statement keeps `abstract` and `async` for what they usually open.
+pub fn Parser.modifiers(mut p: Parser, in_class: bool) -> Vec<ModAt> {
+    let out: Vec<ModAt> = []
+    let fixed = false
+    while p.at(.Word) && modifier(p.text_at(p.pos)) is .Some(kind) {
+        let follows = match kind {
+            .Const => if in_class { p.same_line(1) && p.can_follow(1) } else { false }
+            .Static => !fixed && p.can_follow(1) && !(in_class && p.peek(1) == Tok.LBrace)
+            .Export => if p.peek_word(1, "default") { p.can_follow_default(2) } else { p.can_follow_export(if p.peek_word(1, "type") { 2 } else { 1 }) }
+            .Default => p.can_follow_default(1)
+            .Async => (in_class || !p.peek_word(1, "function")) && p.same_line(1) && p.can_follow(1)
+            .Abstract => (in_class || !p.peek_word(1, "class")) && p.same_line(1) && p.can_follow(1)
+            _ => p.same_line(1) && p.can_follow(1)
+        }
+        if !follows { break }
+        fixed = fixed || kind == Modifier.Static
+        out.push(ModAt { at: p.pos, kind })
+        p.pos += 1
+        if kind == Modifier.Default { break }
+    }
+    out
+}
+
+/// What the modifiers of a declaration mean.
+pub fn mods_of(marks: Vec<ModAt>) -> Mods {
+    let mods = Mods {}
+    for m in marks {
+        match m.kind {
+            .Export => { mods.exported = true }
+            .Declare => { mods.declared = true }
+            .Default => { mods.is_default = true }
+            .Abstract => { mods.is_abstract = true }
+            _ => {}
+        }
+    }
+    mods
+}
+
+/// What the modifiers of a member or of a parameter mean.
+pub fn member_mods_of(marks: Vec<ModAt>) -> MemberMods {
+    let mods = MemberMods {}
+    for m in marks {
+        match m.kind {
+            .Protected => { mods.access = .Protected }
+            .Private => { mods.access = .Private }
+            .Static => { mods.is_static = true }
+            .Abstract => { mods.is_abstract = true }
+            .Override => { mods.is_override = true }
+            .Readonly => { mods.readonly = true }
+            .Declare => { mods.declared = true }
+            .Accessor => { mods.accessor = true }
+            _ => {}
+        }
+    }
+    mods
+}
+
+pub fn has_mark(marks: Vec<ModAt>, kind: Modifier) -> bool {
+    for m in marks {
+        if m.kind == kind { return true }
+    }
+    false
+}
+
+/// Reports the first modifier that cannot stand where it does, as TypeScript's
+/// `checkGrammarModifiers`. `name` is where what they modify is named, and `open` whether
+/// they belong to a member of an abstract class.
+pub fn Parser.check_marks(mut p: Parser, marks: Vec<ModAt>, on: Marked, name: (u32, u32), open: bool) {
+    let seen: Vec<ModAt> = []
+    for m in marks {
+        if p.wrong_mark(m, seen, on, open) is .Some(why) {
+            // `const` is reported where the member is named.
+            let at = if m.kind == Modifier.Const { name } else { (p.toks[m.at].start, p.toks[m.at].end) }
+            return p.late(at.0, at.1, why.0, why.1)
+        }
+        seen.push(m)
+    }
+    if on == Marked.Ctor {
+        for kind in [Modifier.Static, .Override, .Async] {
+            for m in marks {
+                if m.kind == kind { return p.late(p.toks[m.at].start, p.toks[m.at].end, 1089, "'${p.text_at(m.at)}' modifier cannot appear on a constructor declaration.") }
+            }
+        }
+    }
+    for m in marks {
+        if m.kind == Modifier.Declare && on == Marked.Import {
+            return p.late(p.toks[m.at].start, p.toks[m.at].end, 1079, "A 'declare' modifier cannot be used with an import declaration.")
+        }
+        if m.kind == Modifier.Async && !(on is .Method | .Func) { return p.late(p.toks[m.at].start, p.toks[m.at].end, 1042, "'async' modifier cannot be used here.") }
+    }
+}
+
+/// What is wrong with the modifier `m` behind those in `seen`.
+priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, open: bool) -> Option<(u32, str)> {
+    let word = p.text_at(m.at)
+    let member = on is .Field | .Method | .Accessor | .Ctor | .Index
+    let loose = on is .Class | .Func | .Import | .Enum | .Other
+    let again: (u32, str) = (1030, "'$word' modifier already seen.")
+    if m.kind != Modifier.Readonly {
+        if on == Marked.Signature { return .Some((1070, "'$word' modifier cannot appear on a type member.")) }
+        if on == Marked.IndexSignature || (on == Marked.Index && m.kind != Modifier.Static) { return .Some((1071, "'$word' modifier cannot appear on an index signature.")) }
+    }
+    match m.kind {
+        .Const => return .Some((1248, "A class member cannot have the 'const' keyword."))
+        .Override => {
+            if has_mark(seen, .Override) { return .Some(again) }
+            if has_mark(seen, .Declare) { return .Some(clash(word, "declare")) }
+            for other in [Modifier.Readonly, .Accessor, .Async] {
+                if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
+            }
+        }
+        .Public | .Private | .Protected => {
+            if has_mark(seen, .Public) || has_mark(seen, .Private) || has_mark(seen, .Protected) { return .Some((1028, "Accessibility modifier already seen.")) }
+            for other in [Modifier.Override, .Static, .Accessor, .Readonly, .Async] {
+                if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
+            }
+            if loose { return .Some((1044, "'$word' modifier cannot appear on a module or namespace element.")) }
+            if has_mark(seen, .Abstract) { return .Some(if m.kind == Modifier.Private { clash(word, "abstract") } else { before(word, "abstract") }) }
+        }
+        .Static => {
+            if has_mark(seen, .Static) { return .Some(again) }
+            for other in [Modifier.Readonly, .Async, .Accessor] {
+                if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
+            }
+            if loose { return .Some((1044, "'$word' modifier cannot appear on a module or namespace element.")) }
+            if on == Marked.Param { return .Some((1090, "'$word' modifier cannot appear on a parameter.")) }
+            if has_mark(seen, .Abstract) { return .Some(clash(word, "abstract")) }
+            if has_mark(seen, .Override) { return .Some(before(word, "override")) }
+        }
+        .Accessor => {
+            if has_mark(seen, .Accessor) { return .Some(again) }
+            if has_mark(seen, .Readonly) { return .Some(clash(word, "readonly")) }
+            if has_mark(seen, .Declare) { return .Some(clash(word, "declare")) }
+            if on != Marked.Field { return .Some((1275, "'accessor' modifier can only appear on a property declaration.")) }
+        }
+        .Readonly => {
+            if has_mark(seen, .Readonly) { return .Some(again) }
+            if !(on is .Field | .Signature | .Index | .IndexSignature | .Param) {
+                return .Some((1024, "'readonly' modifier can only appear on a property declaration or index signature."))
+            }
+            if has_mark(seen, .Accessor) { return .Some(clash(word, "accessor")) }
+        }
+        .Export => {
+            if has_mark(seen, .Export) { return .Some(again) }
+            for other in [Modifier.Declare, .Abstract, .Async] {
+                if has_mark(seen, other) { return .Some(before(word, spelled(other))) }
+            }
+            if member { return .Some((1031, "'$word' modifier cannot appear on class elements of this kind.")) }
+            if on == Marked.Param { return .Some((1090, "'$word' modifier cannot appear on a parameter.")) }
+        }
+        .Default => if !has_mark(seen, .Export) { return .Some(before("export", "default")) }
+        .Declare => {
+            if has_mark(seen, .Declare) { return .Some(again) }
+            if has_mark(seen, .Async) { return .Some((1040, "'async' modifier cannot be used in an ambient context.")) }
+            if has_mark(seen, .Override) { return .Some((1040, "'override' modifier cannot be used in an ambient context.")) }
+            if member && on != Marked.Field { return .Some((1031, "'$word' modifier cannot appear on class elements of this kind.")) }
+            if on == Marked.Param { return .Some((1090, "'$word' modifier cannot appear on a parameter.")) }
+            if has_mark(seen, .Accessor) { return .Some(clash(word, "accessor")) }
+        }
+        .Abstract => {
+            if has_mark(seen, .Abstract) { return .Some(again) }
+            if on == Marked.Class { return .None }
+            if !(on is .Field | .Method | .Accessor) { return .Some((1242, "'abstract' modifier can only appear on a class, method, or property declaration.")) }
+            if !open {
+                return .Some(if on == Marked.Field { (1253, "Abstract properties can only appear within an abstract class.") } else { (1244, "Abstract methods can only appear within an abstract class.") })
+            }
+            if has_mark(seen, .Static) { return .Some(clash("static", word)) }
+            if has_mark(seen, .Private) { return .Some(clash("private", word)) }
+            if has_mark(seen, .Async) { return .Some(clash("async", word)) }
+            if has_mark(seen, .Override) { return .Some(before(word, "override")) }
+            if has_mark(seen, .Accessor) { return .Some(before(word, "accessor")) }
+        }
+        .Async => {
+            if has_mark(seen, .Async) { return .Some(again) }
+            if has_mark(seen, .Declare) || p.words.ambient { return .Some((1040, "'$word' modifier cannot be used in an ambient context.")) }
+            if on == Marked.Param { return .Some((1090, "'$word' modifier cannot appear on a parameter.")) }
+            if has_mark(seen, .Abstract) { return .Some(clash(word, "abstract")) }
+        }
+    }
+    .None
+}
+
+priv fn before(first: str, second: str) -> (u32, str) { (1029, "'$first' modifier must precede '$second' modifier.") }
+
+priv fn clash(one: str, other: str) -> (u32, str) { (1243, "'$one' modifier cannot be used with '$other' modifier.") }
+
+priv fn spelled(m: Modifier) -> str {
+    match m {
+        .Abstract => "abstract"
+        .Accessor => "accessor"
+        .Async => "async"
+        .Const => "const"
+        .Declare => "declare"
+        .Default => "default"
+        .Export => "export"
+        .Public => "public"
+        .Private => "private"
+        .Protected => "protected"
+        .Readonly => "readonly"
+        .Static => "static"
+        .Override => "override"
+    }
+}

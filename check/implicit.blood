@@ -1,0 +1,96 @@
+namespace check
+
+// What has no type and is given none by what is around it. Function expressions and the
+// parameters of class members are seen to where they are checked.
+
+/// Reports what the function `id` leaves without a type.
+pub fn Bound.untyped_function(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Func { kind, name, params, ret, body, .. } = a.nodes[id].data else { return }
+    let up = a.parent(id)
+    let is_type = a.nodes[up].data is .TFunc(_) | .TNew { .. } | .MCall(_) | .MNew(_) | .MMethod { .. } | .MAccessor { .. }
+    if is_type || kind is .Decl {
+        let at: u64 = 0
+        for p in params {
+            let .Param { name: named, ty, init, rest, .. } = a.nodes[p].data else { continue }
+            let place = at
+            at += 1
+            if ty is .Some(_) || init is .Some(_) { continue }
+            // A lone type is easily taken for one without a name.
+            if a.nodes[up].data is .TFunc(_) | .MCall(_) | .MMethod { .. } && a.nodes[named].data is .Ident(word) {
+                if is_keyword_type(word) || word == "undefined" || b.find(word, .Type) is .Some(_) {
+                    b.report(p, 7051, "Parameter has a name but no type. Did you mean 'arg$place: $word${if rest { "[]" } else { "" }}'?")
+                    continue
+                }
+            }
+            for d in untyped_param(a, p) { b.report(d.node, d.code, d.text.clone()) }
+        }
+    }
+    if ret is .Some(_) || (body is .Some(b) && !a.is_absent(b)) { return }
+    match a.nodes[up].data {
+        .MCall(_) => b.report(up, 7020, "Call signature, which lacks return-type annotation, implicitly has an 'any' return type.")
+        .MNew(_) => b.report(up, 7013, "Construct signature, which lacks return-type annotation, implicitly has an 'any' return type.")
+        .MMethod { key, .. } => b.untyped_return(a, up, key)
+        .CMethod { key, mods, .. } => {
+            if mods.access != syntax.Access.Private || !is_ambient(a, up) { b.untyped_return(a, key, key) }
+        }
+        _ => {
+            if kind is .Decl && name is .Some(n) { b.untyped_return(a, n, n) }
+        }
+    }
+}
+
+priv fn Bound.untyped_return(mut b: Bound, a: syntax.Ast, at: u32, name: u32) {
+    b.report(at, 7010, "'${shown(a, name)}', which lacks return-type annotation, implicitly has an 'any' return type.")
+}
+
+/// What a parameter without a type leaves unsaid.
+pub fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
+    let .Param { name, rest, .. } = a.nodes[p].data else { return [] }
+    let out: Vec<Diag> = []
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+        untyped_items(a, name, mut out)
+    } else if rest {
+        out.push(Diag { node: p, code: 7019, text: "Rest parameter '${shown(a, name)}' implicitly has an 'any[]' type." })
+    } else {
+        out.push(Diag { node: p, code: 7006, text: "Parameter '${shown(a, name)}' implicitly has an 'any' type." })
+    }
+    out
+}
+
+priv fn untyped_items(a: syntax.Ast, pattern: u32, mut out: Vec<Diag>) {
+    for i in a.children(pattern) {
+        let .PatItem { name, init: .None, .. } = a.nodes[i].data else { continue }
+        if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+            untyped_items(a, name, mut out)
+        } else {
+            out.push(Diag { node: name, code: 7031, text: "Binding element '${shown(a, name)}' implicitly has an 'any' type." })
+        }
+    }
+}
+
+/// Reports the member `id` of a type when it does not say what it holds.
+pub fn Bound.untyped_field(mut b: Bound, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .MField { key, ty: .None, .. } { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
+}
+
+/// Reports the variable `id` when only its declaration could say what it holds.
+pub fn Bound.untyped_variable(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Decl { name, ty: .None, init: .None } = a.nodes[id].data else { return }
+    let up = a.parent(id)
+    let .Var { kind, .. } = a.nodes[up].data else { return }
+    if a.nodes[a.parent(up)].data is .ForOf { init, .. } && init == up { return }
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
+        let found: Vec<Diag> = []
+        untyped_items(a, name, mut found)
+        for d in found { b.report(d.node, d.code, d.text.clone()) }
+    } else if kind is .Const || is_ambient(a, id) {
+        b.report(name, 7005, "Variable '${shown(a, name)}' implicitly has an 'any' type.")
+    }
+}
+
+/// A name as TypeScript shows it.
+pub fn shown(a: syntax.Ast, name: u32) -> str {
+    if a.nodes[name].data is .This { return "this" }
+    let text = a.text(name)
+    if text == "" { "(Missing)" } else { text }
+}

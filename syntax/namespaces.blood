@@ -4,7 +4,16 @@ namespace syntax
 /// The name of `declare module "x"` is a string.
 pub fn Parser.namespace_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     p.pos += 1
+    let words = p.words
+    if mods.declared { p.words.ambient = true }
+    let id = p.namespace_after(from, mods)?
+    p.words = words
+    id
+}
+
+priv fn Parser.namespace_after(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     if p.at(.Str) {
+        if !p.words.ambient { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1035, "Only ambient modules can use quoted names.") }
         let name = p.literal()
         if p.at(.LBrace) {
             let body = p.block()?
@@ -12,14 +21,14 @@ pub fn Parser.namespace_declaration(mut p: Parser, from: u64, mods: Mods) -> u32
         }
         let end = p.toks[p.pos - 1].end
         let body = p.finish_at(end, end, .Block([]))
-        p.end_statement()?
+        p.end_statement()
         return p.finish(from, .Namespace { name, body, mods })
     }
     p.namespace_rest(from, mods)?
 }
 
 priv fn Parser.namespace_rest(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
-    let name = p.ident()?
+    let name = p.word()
     // Each further name is a namespace that the one before it exports.
     let at = p.pos + 1
     let body = if p.eat(.Dot) { p.namespace_rest(at, Mods { exported: true, declared: mods.declared })? } else { p.block()? }
@@ -34,20 +43,23 @@ pub fn Parser.at_import_alias(p: Parser) -> bool {
 /// `import A = N.B;`
 pub fn Parser.import_alias(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     p.pos += 1
-    let name = p.ident()?
-    p.expect(.Eq, "`=`")?
+    let name = p.ident()
+    p.expect(.Eq, "=")
+    p.alias_target(from, name, mods)?
+}
+
+/// `N.B;`, which `name` stands for.
+pub fn Parser.alias_target(mut p: Parser, from: u64, name: u32, mods: Mods) -> u32 fails { Syntax } {
     let target = p.entity_name()?
-    p.end_statement()?
+    p.end_statement()
     p.finish(from, .ImportAlias { name, target, mods })
 }
 
 /// `A` or `A.B.C`, as an expression.
 pub fn Parser.entity_name(mut p: Parser) -> u32 fails { Syntax } {
-    let left = p.ident()?
+    let left = p.ident()
     while p.eat(.Dot) {
-        if !p.at(.Word) { fail p.wanted("a name") }
-        let name = p.text_at(p.pos)
-        p.pos += 1
+        let name = p.member_name()
         left = p.extend(left, .Member { object: left, name: move name, opt: false })
     }
     left
@@ -57,7 +69,7 @@ pub fn Parser.entity_name(mut p: Parser) -> u32 fails { Syntax } {
 pub fn Parser.qualified_type(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let whole = p.entity_name()?
-    let .Member { object, name, .. } = p.ast.nodes[whole].data else { fail p.wanted("`.`") }
+    let .Member { object, name, .. } = p.ast.nodes[whole].data else { return whole }
     let space = object
     let last = name.clone()
     let args = if p.at(.Lt) && !p.newline() { p.type_args()? } else { [] }

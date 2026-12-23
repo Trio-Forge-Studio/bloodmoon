@@ -1,16 +1,44 @@
 namespace report
 
-/// The type errors among `diags` that stand in file `i`, and the comments roblox-ts refuses
-/// there unless `silencing` lets them be.
+/// What is wrong with file `i` before roblox-ts looks at it: its syntax errors, the type errors
+/// among `diags` that stand in it, and the comments roblox-ts refuses unless `silencing` lets
+/// them be.
 pub fn before_lowering(a: syntax.Ast, i: u64, diags: Vec<check.Diag>, silencing: bool) -> Vec<syntax.Problem> {
-    let out: Vec<syntax.Problem> = []
-    for d in diags {
-        if a.file_of(d.node) == i { out.push(d.locate(a)) }
+    let out = [p.clone() for p in a.problems if p.file == i]
+    // What a file that was not read to its end lacks would give errors it does not have.
+    if !misses_code(a, i) {
+        for d in diags {
+            if a.file_of(d.node) == i && !(a.files[i].broken && (is_grammar(d.code) || d.code == syntax.OWN)) { out.push(d.locate(a)) }
+        }
     }
     a.obey_directives(i, mut out)
     if silencing { return out }
     for d in a.files[i].directives { out.push(syntax.Problem { file: i, start: d.start, end: d.end, code: syntax.RBXTS, text: rbxts.NO_COMMENT_DIRECTIVES.clone() }) }
     out
+}
+
+/// Whether file `i`, or one it reaches through its imports, was not read to its end.
+fn misses_code(a: syntax.Ast, i: u64) -> bool {
+    if !(a.files.any { f => f.partial }) { return false }
+    let seen: Vec<u64> = [i]
+    let next: u64 = 0
+    while next < seen.len() {
+        let f = a.files[seen[next]].clone()
+        if f.partial { return true }
+        for name in f.links.keys_view() {
+            if f.links.lookup(name) is .Some(to) && to.to_u64() < a.files.len() && !seen.contains(to.to_u64()) { seen.push(to.to_u64()) }
+        }
+        next += 1
+    }
+    false
+}
+
+/// Whether TypeScript leaves this error of its checker out of a file with syntax errors.
+fn is_grammar(code: u32) -> bool {
+    match code {
+        1192 | 1270 | 1345 | 1360 | 1361 | 1362 | 1064 | 1228 | 1313 | 1343 | 1320 => false
+        _ => (code >= 1000 && code < 2000) || (code >= 17000 && code < 19000) || code == 8020
+    }
 }
 
 /// Problems as lines, in the order roblox-ts gives them.

@@ -4,7 +4,7 @@ declare const map: Map<string, number>;
 declare const anything: any;
 declare const text: string;
 // ---
-{ const f = function* g() {}; } // differs: the message or its place
+{ const f = function* g() {}; }
 { const f = function* () {}; }
 { function* end() {} }
 { function* f(end: number) {} }
@@ -32,7 +32,7 @@ declare const text: string;
 { const g = Symbol.iterator; }
 { function* f() { for (const x of gen()) { yield x; continue; } } }
 { function* f() { switch (yield* gen()) { case "a": yield 1; } } }
-{ function* f() { label: for (const x of gen()) yield x; } } // differs: the message or its place
+{ function* f() { label: for (const x of gen()) yield x; } }
 { if (gen()) print(1); }
 { const f = function* () { yield 1; }; f?.(); }
 { function* f() { var x = 1; yield x; } }

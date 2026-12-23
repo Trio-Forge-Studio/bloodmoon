@@ -1,0 +1,68 @@
+namespace syntax
+
+/// The word of `known` that `name` most looks like, if any is near enough: TypeScript's
+/// `getSpellingSuggestion`.
+pub fn closest(name: str, known: [str]) -> Option<str> {
+    let len = name.len()
+    let apart = std.num.max(2, len * 34 / 100)
+    // In tenths, as a change of case alone costs one.
+    let best = (len * 4 / 10 + 1) * 10
+    let found: Option<str> = .None
+    for w in known {
+        let gap = if w.len() > len { w.len() - len } else { len - w.len() }
+        if gap > apart || w == name || (w.len() < 3 && !same_word(w, name)) { continue }
+        let .Some(d) = distance(name, w, best - 1) else { continue }
+        best = d
+        found = .Some(w.clone())
+    }
+    found
+}
+
+priv fn lower_byte(c: u8) -> u8 { if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+
+/// Whether two words differ at most by case.
+priv fn same_word(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if lower_byte(a.byte(i)) != lower_byte(b.byte(i)) { return false }
+    }
+    true
+}
+
+/// How many tenths of a letter must be typed to turn `a` into `b`, when no more than `most`.
+priv fn distance(a: str, b: str, most: u64) -> Option<u64> {
+    let before: Vec<u64> = [j * 10 for j in 0..b.len() + 1]
+    for i in 1..a.len() + 1 {
+        let row: Vec<u64> = [i * 10]
+        let least = i * 10
+        let first = if i * 10 > most { (i * 10 - most + 9) / 10 } else { 1 }
+        let last = std.num.min(b.len(), (most + i * 10) / 10)
+        for j in 1..b.len() + 1 {
+            if j < first || j > last {
+                row.push(most + 100)
+                continue
+            }
+            let x = a.byte(i - 1)
+            let y = b.byte(j - 1)
+            let d = before[j - 1]
+            if x != y {
+                d += if lower_byte(x) == lower_byte(y) { 1 } else { 20 }
+                d = std.num.min(d, std.num.min(before[j], row[j - 1]) + 10)
+            }
+            row.push(d)
+            least = std.num.min(least, d)
+        }
+        if least > most { return .None }
+        before = move row
+    }
+    if before[b.len()] > most { .None } else { .Some(before[b.len()]) }
+}
+
+test "the closest word is the one with the fewest changes" {
+    let words: [str; 4] = ["function", "const", "interface", "if"]
+    assert closest("fucntion", words) == .Some("function")
+    assert closest("cosnt", words) == .Some("const")
+    assert closest("Interface", words) == .Some("interface")
+    assert closest("banana", words) == .None
+    assert closest("const", words) == .None
+}

@@ -17,12 +17,36 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let _ = c.class_news(a, sym)
     c.class_rules(a, id, sym)
     c.class_decorators(a, id)
-    if !is_ambient(a, id) {
-        for m in members { c.class_member(a, m) }
+    let ambient = is_ambient(a, id)
+    for m in members {
+        c.untyped_setter(a, members, m)
+        if ambient { c.untyped_member(a, m) } else { c.class_member(a, m) }
     }
     let ty = c.class_value(a, sym)
     if name is .Some(n) { c.node_ty[n] = ty }
     ty
+}
+
+/// Reports a property whose setter is all there is, and does not say what it takes.
+priv fn Checker.untyped_setter(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) {
+    let .Accessor { key, func, is_get: false, .. } = a.nodes[m].data else { return }
+    let .Func { params, .. } = a.nodes[func].data else { return }
+    if params.len() == 0 || !(a.nodes[params[0]].data is .Param { ty: .None, .. }) { return }
+    let .Some(name) = c.key_name(a, key) else { return }
+    for other in members {
+        if a.nodes[other].data is .Accessor { key: k, is_get: true, .. } && is_static(a, other) == is_static(a, m) && c.key_name(a, k) == Option<str>.Some(name.clone()) { return }
+    }
+    c.report(key, 7032, "Property '$name' implicitly has type 'any', because its set accessor lacks a parameter type annotation.")
+}
+
+/// Reports the parameters of an ambient class's member that do not say what they take.
+priv fn Checker.untyped_member(mut c: Checker, a: syntax.Ast, m: u32) {
+    let .Ctor { func, .. } | .CMethod { func, .. } | .Accessor { func, .. } = a.nodes[m].data else { return }
+    let .Func { params, .. } = a.nodes[func].data else { return }
+    for p in params {
+        if !(a.nodes[p].data is .Param { ty: .None, init: .None, .. }) { continue }
+        for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+    }
 }
 
 priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32) {
@@ -64,18 +88,10 @@ priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
     let .Func { params, body, .. } = a.nodes[func].data else { return }
     for i in 0..params.len() {
         let p = params[i]
-        let .Param { name, ty, init, rest, .. } = a.nodes[p].data else { continue }
+        let .Param { name, ty, init, .. } = a.nodes[p].data else { continue }
         c.param_decorators(a, p, i)
-        if ty is .Some(_) || init is .Some(_) || a.nodes[name].data is .This { continue }
-        if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
-            for i in a.children(name) {
-                if a.nodes[i].data is .PatItem { name: inner, .. } { c.report(inner, 7031, "Binding element '${a.text(inner)}' implicitly has an 'any' type.") }
-            }
-        } else if rest {
-            c.report(p, 7019, "Rest parameter '${a.text(name)}' implicitly has an 'any[]' type.")
-        } else {
-            c.report(p, 7006, "Parameter '${a.text(name)}' implicitly has an 'any' type.")
-        }
+        if ty is .Some(_) || init is .Some(_) { continue }
+        for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
     }
     if body is .None { return }
     let around = c.f.sigs.lookup(func_of(a, func)) ?? 0

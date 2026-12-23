@@ -561,6 +561,8 @@ pub fn Checker.name_sym(c: Checker, a: syntax.Ast, decl: u32) -> u32 {
 
 pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     let sym = c.name_sym(a, decl)
+    // A broken file may lack its name.
+    if sym == NO_SYM { return ANY }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let name = c.b.syms[sym].name.clone()
     // Its bound may name it: `T extends Comparable<T>`.
@@ -596,6 +598,8 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
 
 /// The declared type of a symbol of the value namespace.
 pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    // The name is missing.
+    if sym == NO_SYM { return ANY }
     if c.b.syms[sym].kind is .Class { return c.class_value(a, sym) }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let decl = c.b.syms[sym].decls[0]
@@ -658,8 +662,8 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
     }
     let .Some(e) = init else {
         c.bind_types(a, name, ANY)
-        if a.nodes[a.parent(a.parent(name))].data is .Var { .. } && !(a.nodes[a.parent(a.parent(a.parent(name)))].data is .ForOf { .. }) {
-            c.report(name, 7034, "Bloodmoon needs a type for a variable without an initializer")
+        if a.nodes[a.parent(a.parent(name))].data is .Var { .. } && !(a.nodes[a.parent(a.parent(a.parent(name)))].data is .ForOf { .. }) && !is_const && !is_ambient(a, name) && a.nodes[name].data is .Ident(_) {
+            c.report(name, 0, "Bloodmoon needs a type for a variable without an initializer")
         }
         return .None
     }
@@ -975,7 +979,6 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Var { kind, decls, mods } => {
             for d in decls {
                 let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
-                if definite { c.check_definite(a, d, mods.declared) }
                 let given = c.declare(a, name, ty, init, kind is .Const)
                 if init is .None && !definite && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
                     let declared = c.symbol_type(a, c.b.of[name])
@@ -989,6 +992,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             }
         }
         .Func { name: .Some(name), body, .. } => {
+            if c.b.of[name] == NO_SYM { return }
             let _ = c.symbol_type(a, c.b.of[name])
             c.check_overloads(a, id, c.b.of[name])
             if body is .Some(_) { c.declare_function(a, id, c.b.of[name]) }
@@ -1081,6 +1085,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
             c.check_merged(a, a.children(id)[0])
             let _ = members }
+        .Refused { kids, .. } => { let _ = c.refused(a, kids) }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
@@ -1302,6 +1307,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Spread(expr) => c.expr(a, expr, .None)
         .Hole => UNDEFINED
         .ImportCall(args) => c.import_call(a, id, args)
+        .Refused { kids, .. } => c.refused(a, kids)
         .Class { .. } => c.class(a, id)
         .Super => c.super_value(a, id)
         .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
@@ -1393,7 +1399,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
         c.report(node, 2576, "Property '$name' does not exist on type '${c.t.show(base)}'. Did you mean to access the static member '$owner.$name' instead?")
         return ANY
     }
-    c.report(node, 2339, "Property '$name' does not exist on type '${c.t.show(base)}'.")
+    if name != "" { c.report(node, 2339, "Property '$name' does not exist on type '${c.t.show(base)}'.") }
     ANY
 }
 

@@ -68,8 +68,8 @@ declare const ros: readonly number[];
 { const { nope } = {}; }
 { const { id } = maybe; }
 { const [p] = o; } // differs: the message or its place
-{ const [p]; } // differs: the message or its place
-{ const { p }; } // differs: the message or its place
+{ const [p]; }
+{ const { p }; }
 { let x: number; [x] = [1]; print(x); }
 { let x: number; [x, str] = [1, "" + x]; print(x); }
 { let x: number; ({ id: x } = o); print(x); }

@@ -534,9 +534,11 @@ pub fn Bound.passes(b: Bound, sym: u32, what: Meaning) -> bool {
 
 /// Reports a name that is not there, or that is only the other kind of thing.
 pub fn Bound.unknown(mut b: Bound, id: u32, name: str, is_type: bool) {
+    if name == "" { return }
     if b.find(name, .Space) is .Some(sym) && b.syms[sym].kind is .Namespace && b.find(name, if is_type { .Type } else { .Value }) is .None {
         b.report(id, if is_type { 2709 } else { 2708 }, "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.")
     } else if b.find(name, if is_type { .Value } else { .Type }) is .None {
+        if !is_type && name is "any" | "string" | "number" | "boolean" | "never" | "unknown" { return b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.") }
         b.report(id, 2304, "Cannot find name '$name'.")
     } else if is_type {
         b.report(id, 2749, "'$name' refers to a value, but is being used as a type here. Did you mean 'typeof $name'?")
@@ -547,6 +549,8 @@ pub fn Bound.unknown(mut b: Bound, id: u32, name: str, is_type: bool) {
 
 /// Resolves a statement that imports or exports. Answers whether `id` is one.
 pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
+    // Inside a block they are an error of grammar, and TypeScript looks no further.
+    if a.nodes[id].data is .Import { .. } | .ExportList { .. } | .ExportAll { .. } && !a.is_top(a.parent(id)) { return true }
     match a.nodes[id].data {
         .Import { spec, name, space, items, bare, .. } => {
             if bare { return true }
@@ -611,7 +615,10 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
 
 /// Resolves a name in `export { ... }`, which must be the file's own or imported.
 priv fn Bound.visit_exported(mut b: Bound, a: syntax.Ast, id: u32, type_only: bool) {
+    // TypeScript itself fails on one.
+    if a.nodes[id].data is .Str(_) { return b.report(id, 0, "Bloodmoon does not support exporting something of this file by a string") }
     let .Ident(name) = a.nodes[id].data else { return }
+    if name == "" { return }
     let top = b.scopes.len() - 1
     let value = b.scopes[top].values.lookup(name)
     let found = value is .Some(_) || b.scopes[top].types.lookup(name) is .Some(_) || b.scopes[top].spaces.lookup(name) is .Some(_)
@@ -639,6 +646,7 @@ priv fn Bound.has_module(mut b: Bound, a: syntax.Ast, spec: u32) -> bool {
     let file = linked(a, spec)
     let name = a.spec_text(spec)
     if file == NO_SYM {
+        if !(a.nodes[spec].data is .Str(_)) { return false }
         if name.ends_with(".json") && !a.files[a.file_of(spec)].json_modules {
             b.report(spec, 2732, "Cannot find module '$name'. Consider using '--resolveJsonModule' to import module with '.json' extension.")
         } else {

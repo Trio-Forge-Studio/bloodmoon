@@ -3,14 +3,13 @@ namespace syntax
 /// `try { } catch (e) { } finally { }`.
 pub fn Parser.try_statement(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
-    p.pos += 1
+    p.expect_word("try")
     let body = p.block()?
     let handler: Option<u32> = if p.at_word("catch") { .Some(p.catch_clause()?) } else { .None }
     let last: Option<u32> = .None
-    if p.eat_word("finally") {
+    if p.at_word("finally") || handler is .None {
+        if !p.eat_word("finally") { p.error(1472, "'catch' or 'finally' expected.") }
         last = .Some(p.block()?)
-    } else if handler is .None {
-        fail p.wanted("`catch` or `finally`")
     }
     p.finish(from, .Try { body, handler, last })
 }
@@ -23,9 +22,12 @@ priv fn Parser.catch_clause(mut p: Parser) -> u32 fails { Syntax } {
         let at = p.pos
         let name = p.binding()?
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
-        if p.at(.Eq) { fail p.refuse("Catch clause variable cannot have an initializer.") }
+        if p.eat(.Eq) {
+            let init = p.assign()?
+            p.late(p.ast.nodes[init].start, p.ast.nodes[init].end, 1197, "Catch clause variable cannot have an initializer.")
+        }
         decl = .Some(p.finish(at, .Decl { name, ty, init: .None }))
-        p.expect(.RParen, "`)`")?
+        p.expect(.RParen, ")")
     }
     let body = p.block()?
     p.finish(from, .Catch { decl, body })

@@ -55,8 +55,13 @@ pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
             .StaticBlock(block) => {
                 if a.nodes[block].data is .Block(stmts) { body.push(.Do(l.statements(a, block, stmts))) }
             }
-            .CField { key, init: .Some(value), mods, .. } => {
-                if mods.is_static { l.field(a, mut body, own, key, value) }
+            .CField { key, init, mods, .. } => {
+                if !mods.is_static { continue }
+                if a.is_private_name(key) {
+                    l.refuse(m, rbxts.NO_PRIVATE_IDENTIFIER)
+                } else if init is .Some(value) {
+                    l.field(a, mut body, own, key, value)
+                }
             }
             _ => {}
         }
@@ -143,6 +148,11 @@ priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
 /// Sets the fields every instance starts with.
 priv fn Lower.fields(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, members: Vec<u32>) {
     for m in members {
+        if a.nodes[m].data is .CField { key, mods, .. } && !mods.is_static && a.is_private_name(key) {
+            // roblox-ts points at the class.
+            l.refuse(a.parent(m), rbxts.NO_PRIVATE_IDENTIFIER)
+            continue
+        }
         if a.nodes[m].data is .CField { key, init: .Some(value), mods, .. } && !mods.is_static { l.field(a, mut out, luau.name("self"), key, value) }
     }
 }
@@ -197,6 +207,10 @@ priv fn Lower.check_bases(mut l: Lower, a: syntax.Ast, id: u32, m: u32, key: u32
 
 priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, m: u32, own: luau.Expr, mut keys: Map<u32, luau.Expr>) {
     let .CMethod { key, func, mods, .. } = a.nodes[m].data else { return }
+    if a.is_private_name(key) {
+        if a.nodes[func].data is .Func { body: .Some(_), .. } { l.refuse(key, rbxts.NO_PRIVATE_IDENTIFIER) }
+        return
+    }
     let sym = l.c.b.of[id]
     if plain_key(a, key) is .Some(name) {
         for word in METAMETHODS {

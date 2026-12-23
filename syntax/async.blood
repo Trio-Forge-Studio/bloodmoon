@@ -11,12 +11,13 @@ pub struct Words {
     pub params: bool = false
     /// In a declaration file, whose names no engine runs.
     pub ambient: bool = false
+    pub in_class: bool = false
 }
 
 /// Moves into the parameters of a function with these modifiers. Answers what to go back to.
 pub fn Parser.enter_function(mut p: Parser, mods: Mods) -> Words {
     let old = p.words
-    p.words = Words { awaits: mods.is_async, yields: mods.is_gen, nested: true, params: true, ambient: old.ambient }
+    p.words = Words { awaits: mods.is_async, yields: mods.is_gen, nested: true, params: true, ambient: old.ambient, in_class: old.in_class }
     old
 }
 
@@ -24,56 +25,61 @@ pub fn Parser.enter_function(mut p: Parser, mods: Mods) -> Words {
 pub fn Parser.at_async(p: Parser) -> bool { p.at_word("async") && p.pos + 1 < p.toks.len() && !p.toks[p.pos + 1].newline }
 
 /// Whether `await` here is the operator.
-pub fn Parser.at_await(p: Parser) -> bool {
-    if !p.at_word("await") { return false }
-    if p.words.awaits { return true }
-    if p.pos + 1 >= p.toks.len() || p.toks[p.pos + 1].newline { return false }
-    p.toks[p.pos + 1].tok is .Word | .Str | .Num | .TplWhole | .TplHead
+pub fn Parser.at_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || p.before_operand()) }
+
+/// Whether the word here must be an operator, seen from what follows.
+priv fn Parser.before_operand(p: Parser) -> bool { p.peek(1) is .Word | .Str | .Num && !p.toks[p.pos + 1].newline }
+
+/// `await x`.
+pub fn Parser.await_expression(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let start = p.toks[from].start
+    let end = p.toks[from].end
+    if !p.words.nested {
+        p.late(start, end, 1378, "Top-level 'await' expressions are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.")
+    } else if !p.words.awaits {
+        p.late(start, end, 1308, "'await' expressions are only allowed within async functions and at the top levels of modules.")
+    }
+    let in_params = p.words.params
+    p.pos += 1
+    let expr = p.unary()?
+    let id = p.finish(from, .Unary { op: .Await, expr })
+    if in_params { p.note(id, 2524, "'await' expressions cannot be used in a parameter initializer.") }
+    id
 }
 
-/// Reads past `await`, refusing it where it may not stand.
-pub fn Parser.take_await(mut p: Parser) fails { Syntax } {
-    if !p.words.nested { fail p.refused("roblox-ts does not support `await` outside an async function") }
-    if !p.words.awaits { fail p.refused("'await' expressions are only allowed within async functions.") }
-    if p.words.params { fail p.refused("'await' expressions cannot be used in a parameter initializer.") }
-    p.pos += 1
-}
+/// What strict mode, which every module and class is in, keeps for itself.
+const STRICT_WORDS: [str; 9] = ["implements", "interface", "let", "package", "private", "protected", "public", "static", "yield"]
 
 /// Whether `name` is a word this function, or a file outside any function, keeps for itself.
 pub fn Parser.keeps(p: Parser, name: str) -> bool {
     if p.words.ambient { return false }
-    name == "yield" || (name == "await" && (p.words.awaits || !p.words.nested))
+    one_of(STRICT_WORDS, name) || (name == "await" && (p.words.awaits || !p.words.nested))
 }
 
-/// Moves into the members of a class, which run outside the function around it.
-pub fn Parser.enter_class(mut p: Parser) -> Words {
+/// Moves to the value of a property, which runs outside the function around its class.
+pub fn Parser.enter_property(mut p: Parser) -> Words {
     let old = p.words
-    p.words = Words { nested: true, ambient: old.ambient }
+    p.words = Words { nested: true, ambient: old.ambient, in_class: old.in_class }
     old
 }
 
+/// Whether `yield` here is the operator.
+pub fn Parser.at_yield(p: Parser) -> bool { p.at_word("yield") && (p.words.yields || p.before_operand()) }
+
 /// `yield`, `yield x` or `yield* x`.
 pub fn Parser.yield_expression(mut p: Parser) -> u32 fails { Syntax } {
-    if !p.words.yields { fail p.refused("A 'yield' expression is only allowed in a generator body.") }
-    if p.words.params { fail p.refused("'yield' expressions cannot be used in a parameter initializer.") }
     let from = p.pos
+    if !p.words.yields { p.late(p.toks[from].start, p.toks[from].end, 1163, "A 'yield' expression is only allowed in a generator body.") }
+    let in_params = p.words.params
     p.pos += 1
-    let all = p.at(.Star) && !p.toks[p.pos].newline
+    let all = p.at(.Star) && !p.newline()
     if all { p.pos += 1 }
-    let expr: Option<u32> = if all || (!p.toks[p.pos].newline && p.at_expression()) { .Some(p.assign()?) } else { .None }
-    p.finish(from, .Yield { expr, all })
+    let expr: Option<u32> = if all || (!p.newline() && p.starts_expression(0)) { .Some(p.assign()?) } else { .None }
+    let id = p.finish(from, .Yield { expr, all })
+    if in_params { p.note(id, 2523, "'yield' expressions cannot be used in a parameter initializer.") }
+    id
 }
-
-priv fn Parser.at_expression(p: Parser) -> bool {
-    match p.tok() {
-        .Word => !p.at_word("in") && !p.at_word("instanceof")
-        .Num | .Str | .TplWhole | .TplHead | .LParen | .LBracket | .LBrace | .Bang | .Minus | .Plus | .Tilde => true
-        .PlusPlus | .MinusMinus | .Slash | .SlashEq | .Lt => true
-        _ => false
-    }
-}
-
-priv fn Parser.refused(p: Parser, text: str) -> Syntax { Syntax { at: p.toks[p.pos].start, text: text.clone() } }
 
 /// Reads the `async` and `*` before the name of a method.
 pub fn Parser.method_mods(mut p: Parser) -> Mods fails { Syntax } {
@@ -89,13 +95,15 @@ pub fn Parser.method_mods(mut p: Parser) -> Mods fails { Syntax } {
 /// Reads the `*` of a generator, if there is one.
 pub fn Parser.star(mut p: Parser, mut mods: Mods) fails { Syntax } {
     if !p.at(.Star) { return }
-    if mods.is_async { fail p.refused("roblox-ts does not support async generator functions") }
-    if mods.declared { fail p.refused("Generators are not allowed in an ambient context.") }
+    if mods.declared { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1221, "Generators are not allowed in an ambient context.") }
     mods.is_gen = true
     p.pos += 1
 }
 
-priv fn parses(text: str) -> bool { (try parse_file(Ast.new(), "t.ts", text)).is_ok() }
+priv fn parses(text: str) -> bool {
+    let a = parse_file(Ast.new(), "t.ts", text) catch { Syntax { .. } => { return false } }
+    a.problems.len() == 0
+}
 
 test "await and yield are words only where they are operators" {
     assert parses("async function f() { await g(); const h = () => { const await = 1; return await; }; }")
@@ -107,6 +115,5 @@ test "await and yield are words only where they are operators" {
     assert !parses("function* f() { const g = () => { yield 1; }; }")
     assert !parses("async function f(x = await g()) {}") && !parses("function* f(x = yield 1) {}")
     assert parses("class A { async a() { await g(); } *b() { yield 1; } static async c() {} async = 1; }")
-    assert !parses("class A { async *a() {} }") && !parses("async function f() { class A { x = await g(); } }")
-    assert !parses("async function* f() {}") && !parses("const a = { async *f() {} };")
+    assert !parses("async function f() { class A { x = await g(); } }")
 }

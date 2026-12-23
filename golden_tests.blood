@@ -55,35 +55,54 @@ test "output matches roblox-ts byte for byte" {
 /// A case that Bloodmoon gets wrong says so in a comment at its end, which must be true:
 /// `// missed: why` when only one of the two refuses it, `// differs: why` when both do but
 /// for different reasons or places, and `// wording: why` when only a message differs.
-test "the same cases are refused, for the same reasons" {
-    provide { std.sys.Host } {
-        let waiting = pending()?
-        let wrong: u64 = 0
-        for entry in std.sys.Fs.list("golden/refused")? {
-            let .Some(name) = source_stem(entry.name) else { continue }
-            let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
-            let wanted = std.sys.Fs.read_text("golden/refused/$name.txt")?.lines()
-            let start = source.find("// ---\n")?
-            let shared = source[0..start].clone()
-            let cases = source[start + 7..].lines()
-            assert cases.len() == wanted.len()
-            for i in 0..cases.len() {
-                let marked = split_mark(cases[i])
-                let said = verdict(entry.name, shared, marked.0.replace("⏎", "\n"))
-                let key = "refused/${entry.name}: ${marked.0}"
-                if waiting.contains(key) {
-                    // Until it is ported, what Bloodmoon says against it is not held to anything.
-                    if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
-                    continue
-                }
-                let found = compare(said, wanted[i])
-                if found == marked.1 { continue }
-                std.sys.Stdio.eprintln("golden/refused/${entry.name}: ${marked.0}\n  marked: ${marked.1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
-                wrong += 1
+// There are too many cases for one test.
+test "the same cases are refused, for the same reasons: 1" {
+    provide { std.sys.Host } { assert same_refusals(0)? }
+}
+
+test "the same cases are refused, for the same reasons: 2" {
+    provide { std.sys.Host } { assert same_refusals(1)? }
+}
+
+test "the same cases are refused, for the same reasons: 3" {
+    provide { std.sys.Host } { assert same_refusals(2)? }
+}
+
+test "the same cases are refused, for the same reasons: 4" {
+    provide { std.sys.Host } { assert same_refusals(3)? }
+}
+
+/// Whether every fourth case, from the one at `part`, is refused as its mark says.
+priv fn same_refusals(part: u64) -> bool needs { std.sys.Host } fails { std.sys.IoError, NotFound, std.Malformed } {
+    let nth: u64 = 0
+    let waiting = pending()?
+    let wrong: u64 = 0
+    for entry in std.sys.Fs.list("golden/refused")? {
+        let .Some(name) = source_stem(entry.name) else { continue }
+        let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
+        let wanted = std.sys.Fs.read_text("golden/refused/$name.txt")?.lines()
+        let start = source.find("// ---\n")?
+        let shared = source[0..start].clone()
+        let cases = source[start + 7..].lines()
+        assert cases.len() == wanted.len()
+        for i in 0..cases.len() {
+            nth += 1
+            if nth % 4 != part { continue }
+            let marked = split_mark(cases[i])
+            let said = verdict(entry.name, shared, marked.0.replace("⏎", "\n"))
+            let key = "refused/${entry.name}: ${marked.0}"
+            if waiting.contains(key) {
+                // Until it is ported, what Bloodmoon says against it is not held to anything.
+                if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
+                continue
             }
+            let found = compare(said, wanted[i])
+            if found == marked.1 { continue }
+            std.sys.Stdio.eprintln("golden/refused/${entry.name}: ${marked.0}\n  marked: ${marked.1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
+            wrong += 1
         }
-        assert wrong == 0
     }
+    wrong == 0
 }
 
 /// A case and what its comment says of it: `same` without one.

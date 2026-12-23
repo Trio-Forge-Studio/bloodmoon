@@ -69,9 +69,9 @@ const A41 = class nil {};
 const A42 = class { new() {} };
 class A43 { constructor(nil: number) {} }
 class A44 { constructor(private end: number) {} }
-class A45 { #x = 1; } // differs: the message or its place
-class A46 { #x() {} } // differs: the message or its place
-class A47 { static #x = 1; } // differs: the message or its place
+class A45 { #x = 1; }
+class A46 { #x() {} }
+class A47 { static #x = 1; }
 class A48 { "a b"() {} }
 class A49 { 1 = 1; }
 class A50 { 1() {} }

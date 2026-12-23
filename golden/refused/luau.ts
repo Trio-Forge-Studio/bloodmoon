@@ -36,10 +36,10 @@ declare function id<T>(x: T): T;
 { const x = s < "a"; }
 { const x = n == 1; }
 { const x = n != 1; }
-{ const x = function foo() {}; } // differs: the message or its place
+{ const x = function foo() {}; }
 { const x = typeof n; }
 { const x = typeof n === "number"; }
-{ for (const k in o) print(k); } // differs: the message or its place
+{ for (const k in o) print(k); }
 { const x = null; }
 { const x: any = 1; print(x); }
 { const end = 1; }
@@ -57,9 +57,9 @@ declare function id<T>(x: T): T;
 { const x = id(o.m()); }
 { const x = id(() => 1)(); }
 { const x = b as unknown as number; }
-{ const x = /a/; } // differs: the message or its place
+{ const x = /a/; }
 { const x = assert; }
-{ debugger; } // differs: the message or its place
+{ debugger; }
 { const x = o.m?.(); }
 { const x = s.size?.(); }
 { const x = (o as M | undefined)?.m; }

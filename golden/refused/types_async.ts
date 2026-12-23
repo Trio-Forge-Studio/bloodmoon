@@ -43,17 +43,17 @@ declare const n: number;
 { async function h5(): any { } }
 { function f1() { const await = 1; return await; } }
 { async function f2() { const await = 1; } } // differs: the message or its place
-{ async function f3() { const x = async (y = await pn) => y; } } // differs: the message or its place
-{ async function f4() { const x = (y = await pn) => y; } } // differs: the message or its place
+{ async function f3() { const x = async (y = await pn) => y; } }
+{ async function f4() { const x = (y = await pn) => y; } }
 { const k1 = async (x: string): Promise<string> => x; }
 { async function k4(): Promise<{ a: "x" | "y"; b: (n: number) => number }> { return { a: "x", b: v => v }; } }
 { const k5: Promise<void> = (async () => { return pn; })(); } // differs: the message or its place
-{ const await = 1; } // differs: the message or its place
+{ const await = 1; }
 { async function g3(x: number) { if (x > 1) return "a"; return 1; } const g4: Promise<string | number> = g3(1); }
 { async function g3(x: number) { if (x > 1) return "a"; return 1; } const g5: Promise<string> = g3(1); } // differs: the message or its place
 { interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k2: W = { async m() { return 1; }, f: async x => `${x}` }; }
 { interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k3: W = { async m() { return "a"; }, f: async x => "a" }; } // differs: the message or its place
-{ function f() { await pn; } } // differs: the message or its place
+{ function f() { await pn; } }
 { pn.then(x => x + 1).then(x => x.size()); } // differs: the message or its place
 { const a: Promise<number> = pn.then(x => `${x}`); } // differs: the message or its place
 { const a: Promise<number> = pn.then(x => pn, () => "a"); } // differs: the message or its place
