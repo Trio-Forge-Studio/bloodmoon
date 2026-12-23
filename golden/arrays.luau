@@ -1,111 +1,107 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local xs = { 3, 1, 2 }
 local ys = { "a", "b" }
--- ▼ ReadonlyArray.map ▼
-local _newValue = table.create(#xs)
-local _callback = function(v)
+local _arg0 = function(v)
 	return v * 2
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#xs)
 for _k, _v in xs do
-	_newValue[_k] = _callback(_v, _k - 1, xs)
+	_newValue[_k] = _arg0(_v, _k - 1, xs)
 end
 -- ▲ ReadonlyArray.map ▲
 local doubled = _newValue
--- ▼ ReadonlyArray.map ▼
-local _newValue_1 = table.create(#xs)
-local _callback_1 = function(v, i)
+local _arg0_1 = function(v, i)
 	return `{i}:{v}`
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue_1 = table.create(#xs)
 for _k, _v in xs do
-	_newValue_1[_k] = _callback_1(_v, _k - 1, xs)
+	_newValue_1[_k] = _arg0_1(_v, _k - 1, xs)
 end
 -- ▲ ReadonlyArray.map ▲
--- ▼ ReadonlyArray.filter ▼
-local _newValue_2 = {}
-local _callback_2 = function(s)
+local _arg0_2 = function(s)
 	return s ~= "x"
 end
+-- ▼ ReadonlyArray.filter ▼
+local _newValue_2 = {}
 local _length = 0
 for _k, _v in _newValue_1 do
-	if _callback_2(_v, _k - 1, _newValue_1) == true then
+	if _arg0_2(_v, _k - 1, _newValue_1) == true then
 		_length += 1
 		_newValue_2[_length] = _v
 	end
 end
 -- ▲ ReadonlyArray.filter ▲
 local names = _newValue_2
+local _arg0_3 = function(a, b)
+	return a + b
+end
 -- ▼ ReadonlyArray.reduce ▼
 if #xs == 0 then
 	error("Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue.")
 end
 local _result = xs[1]
-local _callback_3 = function(a, b)
-	return a + b
-end
 for _i = 2, #xs do
-	_result = _callback_3(_result, xs[_i], _i - 1, xs)
+	_result = _arg0_3(_result, xs[_i], _i - 1, xs)
 end
 -- ▲ ReadonlyArray.reduce ▲
 local sum = _result
--- ▼ ReadonlyArray.reduce ▼
-local _result_1 = 0
-local _callback_4 = function(a, b)
+local _arg0_4 = function(a, b)
 	return a + b
 end
+-- ▼ ReadonlyArray.reduce ▼
+local _result_1 = 0
 for _i = 1, #xs do
-	_result_1 = _callback_4(_result_1, xs[_i], _i - 1, xs)
+	_result_1 = _arg0_4(_result_1, xs[_i], _i - 1, xs)
 end
 -- ▲ ReadonlyArray.reduce ▲
 local sum2 = _result_1
--- ▼ ReadonlyArray.find ▼
-local _callback_5 = function(v)
+local _arg0_5 = function(v)
 	return v > 1
 end
+-- ▼ ReadonlyArray.find ▼
 local _result_2
 for _i, _v in xs do
-	if _callback_5(_v, _i - 1, xs) == true then
+	if _arg0_5(_v, _i - 1, xs) == true then
 		_result_2 = _v
 		break
 	end
 end
 -- ▲ ReadonlyArray.find ▲
 local found = _result_2
--- ▼ ReadonlyArray.findIndex ▼
-local _callback_6 = function(v)
+local _arg0_6 = function(v)
 	return v > 1
 end
+-- ▼ ReadonlyArray.findIndex ▼
 local _result_3 = -1
 for _i, _v in xs do
-	if _callback_6(_v, _i - 1, xs) == true then
+	if _arg0_6(_v, _i - 1, xs) == true then
 		_result_3 = _i - 1
 		break
 	end
 end
 -- ▲ ReadonlyArray.findIndex ▲
 local at = _result_3
--- ▼ ReadonlyArray.forEach ▼
-local _callback_7 = function(v)
+local _arg0_7 = function(v)
 	return print(v)
 end
 for _k, _v in xs do
-	_callback_7(_v, _k - 1, xs)
+	_arg0_7(_v, _k - 1, xs)
 end
--- ▲ ReadonlyArray.forEach ▲
--- ▼ ReadonlyArray.forEach ▼
-local _callback_8 = function(v, i)
+local _arg0_8 = function(v, i)
 	print(v, i)
 end
 for _k, _v in xs do
-	_callback_8(_v, _k - 1, xs)
+	_arg0_8(_v, _k - 1, xs)
 end
--- ▲ ReadonlyArray.forEach ▲
--- ▼ ReadonlyArray.some ▼
-local _result_4 = false
-local _callback_9 = function(v)
+local _arg0_9 = function(v)
 	return v > 2
 end
+-- ▼ ReadonlyArray.some ▼
+local _result_4 = false
 for _k, _v in xs do
-	if _callback_9(_v, _k - 1, xs) then
+	if _arg0_9(_v, _k - 1, xs) then
 		_result_4 = true
 		break
 	end
@@ -113,13 +109,13 @@ end
 -- ▲ ReadonlyArray.some ▲
 local _condition = _result_4
 if _condition then
-	-- ▼ ReadonlyArray.every ▼
-	local _result_5 = true
-	local _callback_10 = function(v)
+	local _arg0_10 = function(v)
 		return v > 0
 	end
+	-- ▼ ReadonlyArray.every ▼
+	local _result_5 = true
 	for _k, _v in xs do
-		if not _callback_10(_v, _k - 1, xs) then
+		if not _arg0_10(_v, _k - 1, xs) then
 			_result_5 = false
 			break
 		end
@@ -156,9 +152,8 @@ if _value ~= nil then
 	xs[_length_2] = nil
 end
 -- ▲ Array.unorderedRemove ▲
-local _arg0 = len - 1
 -- ▼ Array.unorderedRemove ▼
-local _index = _arg0 + 1
+local _index = len
 local _length_3 = #xs
 local _value_1 = xs[_index]
 if _value_1 ~= nil then
@@ -186,14 +181,14 @@ end
 -- ▲ ReadonlyArray.join ▲
 print(_exp, _exp_1, table.concat(_result_6, ", "))
 print(#xs == 0, #xs - 1, xs[#xs])
--- ▼ ReadonlyArray.mapFiltered ▼
-local _newValue_3 = {}
-local _callback_10 = function(v)
+local _arg0_10 = function(v)
 	return if v > 1 then v else nil
 end
+-- ▼ ReadonlyArray.mapFiltered ▼
+local _newValue_3 = {}
 local _length_4 = 0
 for _k, _v in xs do
-	local _result_7 = _callback_10(_v, _k - 1, xs)
+	local _result_7 = _arg0_10(_v, _k - 1, xs)
 	if _result_7 ~= nil then
 		_length_4 += 1
 		_newValue_3[_length_4] = _result_7

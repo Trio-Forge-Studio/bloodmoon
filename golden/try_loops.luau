@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local seen = {}
 for _, x in { 1, 2, 3, 4, 5 } do
@@ -13,8 +13,7 @@ for _, x in { 1, 2, 3, 4, 5 } do
 	end, function()
 		return TS.TRY_BREAK
 	end, function()
-		local _arg0 = -x
-		table.insert(seen, _arg0)
+		table.insert(seen, -x)
 	end)
 	if _exitType == TS.TRY_BREAK then
 		break
@@ -120,7 +119,7 @@ local function find(rows, wanted)
 					continue
 				end
 				if x == wanted then
-					return TS.TRY_RETURN, { row }
+					return TS.TRY_RETURN, table.pack(row)
 				end
 			end
 			local _exp = #row
@@ -131,13 +130,13 @@ local function find(rows, wanted)
 				if _exp == 1 then
 					break
 				end
-				return TS.TRY_RETURN, { nil }
+				return TS.TRY_RETURN, table.pack(nil)
 			until true
 		end, function()
-			return TS.TRY_RETURN, { nil }
+			return TS.TRY_RETURN, table.pack(nil)
 		end)
 		if _exitType then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		end
 	end
 	return rows[1]
@@ -147,7 +146,7 @@ local function nested(xs)
 		for _, x in xs do
 			local _exitType_1, _returns_1 = TS.try(function()
 				if x == 1 then
-					return TS.TRY_RETURN, { "one" }
+					return TS.TRY_RETURN, table.pack("one")
 				end
 				if x == 2 then
 					return TS.TRY_BREAK
@@ -159,7 +158,7 @@ local function nested(xs)
 					error("four")
 				end
 			end, function()
-				return TS.TRY_RETURN, { "caught" }
+				return TS.TRY_RETURN, table.pack("caught")
 			end)
 			if _exitType_1 == TS.TRY_RETURN then
 				return _exitType_1, _returns_1
@@ -172,7 +171,7 @@ local function nested(xs)
 		end
 		local _exitType_1, _returns_1 = TS.try(function()
 			if #xs == 1 then
-				return TS.TRY_RETURN, { "alone" }
+				return TS.TRY_RETURN, table.pack("alone")
 			end
 		end, function() end)
 		if _exitType_1 then
@@ -182,7 +181,7 @@ local function nested(xs)
 		print("left")
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 	return "end"
 end
@@ -204,10 +203,10 @@ local function pick(n)
 		end
 		if _fallthrough or n == 2 then
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { "two" }
+				return TS.TRY_RETURN, table.pack("two")
 			end, function() end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		print("default")
@@ -225,12 +224,12 @@ local function closures()
 		end
 		local g = function()
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { f(2) }
+				return TS.TRY_RETURN, table.pack(f(2))
 			end, function()
-				return TS.TRY_RETURN, { 1 }
+				return TS.TRY_RETURN, table.pack(1)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		print(f(1) + g())

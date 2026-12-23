@@ -1,7 +1,6 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function assertNumber(value)
-	local _value = value
-	if not (type(_value) == "number") then
+	if not (type(value) == "number") then
 		error("not a number")
 	end
 end

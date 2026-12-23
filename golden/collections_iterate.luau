@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local i = 0
 for v in s do
 	print(v)
@@ -119,7 +119,7 @@ end
 for x = 1, 10, 2 do
 	print(x)
 end
-for x = 10, 1, -1 or 1 do
+for x = 10, 1, -1 do
 	print(x)
 end
 for x = 1, 10 do
@@ -229,8 +229,8 @@ for _char in string.gmatch(text, utf8.charpattern) do
 	_length_8 += 1
 	_array_8[_length_8] = _char
 end
-_array_8[_length_8 + 2] = "c"
-_array_8[_length_8 + 3] = "d"
+_array_8[_length_8 + 1] = "c"
+_array_8[_length_8 + 2] = "d"
 local b3 = _array_8
 local _array_9 = {}
 local _length_9 = #_array_9
@@ -270,7 +270,7 @@ for _result in gen().next do
 end
 local _original_3 = i
 i += 1
-_array_10[_length_10 + 2] = _original_3
+_array_10[_length_10 + 1] = _original_3
 local b5 = _array_10
 local _array_11 = { 1 }
 local _length_11 = #_array_11
@@ -287,7 +287,7 @@ for _result in getIter() do
 	_length_11 += 1
 	_array_11[_length_11] = _result
 end
-_array_11[_length_11 + 2] = 3
+_array_11[_length_11 + 1] = 3
 local b6 = _array_11
 local _array_12 = {}
 local _length_12 = 0
@@ -305,14 +305,13 @@ end
 many(1, unpack(_array_13))
 local _original_4 = i
 i += 1
-local _exp_1 = i
 local _array_14 = {}
 local _length_14 = 0
 for _char in string.gmatch(text, utf8.charpattern) do
 	_length_14 += 1
 	_array_14[_length_14] = _char
 end
-many(_original_4, _exp_1, unpack(_array_14))
+many(_original_4, i, unpack(_array_14))
 local _array_15 = {}
 local _length_15 = 0
 for _result in gen().next do
@@ -343,14 +342,14 @@ for _v in s do
 	_length_18 += 1
 	_array_18[_length_18] = _v
 end
-local _exp_2 = #_array_18
+local _exp_1 = #_array_18
 local _array_19 = {}
 local _length_19 = #_array_19
 for _k, _v in m do
 	_length_19 += 1
 	_array_19[_length_19] = { _k, _v }
 end
-print(_exp_2, _array_19[1])
+print(_exp_1, _array_19[1])
 local function chained(sets, maps)
 	for _, set in sets do
 		for v in set do

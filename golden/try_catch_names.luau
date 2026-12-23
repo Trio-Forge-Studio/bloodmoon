@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local exports = {}
 -- A caught variable counts as constant unless a `let` holds the whole `try`.
@@ -24,10 +24,9 @@ exports.inLet = function()
 	TS.try(function()
 		print("c")
 	end, function(e)
-		local _exp = e
 		local _original = i
 		i += 1
-		use(_exp, _original)
+		use(e, _original)
 	end)
 end
 local function shadow(e)
@@ -56,10 +55,10 @@ local function twice()
 end
 local function names(_exitType, _returns)
 	local _exitType_1, _returns_1 = TS.try(function()
-		return TS.TRY_RETURN, { _exitType }
+		return TS.TRY_RETURN, table.pack(_exitType)
 	end, function() end)
 	if _exitType_1 then
-		return unpack(_returns_1)
+		return unpack(_returns_1, 1, _returns_1.n)
 	end
 	return _returns
 end

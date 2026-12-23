@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local _a = node
 if _a ~= nil then
 	_a = _a.value
@@ -56,10 +56,9 @@ local _g = node
 if _g ~= nil then
 	_g = _g.items
 	if _g ~= nil then
-		local _exp = _g
 		local _original = i
 		i += 1
-		_g = _exp[_original + 1]
+		_g = _g[_original + 1]
 	end
 end
 local g = _g

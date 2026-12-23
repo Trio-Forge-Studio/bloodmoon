@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Fields, methods, statics and constructors.
 local Point
 do
@@ -59,9 +59,7 @@ do
 		self.seen = {}
 	end
 	function Shape:describe()
-		local _seen = self.seen
-		local _arg0 = self:area()
-		table.insert(_seen, _arg0)
+		table.insert(self.seen, self:area())
 		return self.name .. tostring(self:area())
 	end
 	Shape.kinds = { "circle" }
@@ -113,8 +111,7 @@ do
 		self.size = self:area()
 	end
 	do
-		local _exp = Disc.kinds
-		table.insert(_exp, "disc")
+		table.insert(Disc.kinds, "disc")
 		local n = #Disc.kinds
 		print(n)
 	end

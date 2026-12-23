@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Third round: shapes the other fixtures leave out.
 local function insert(tree, value)
 	if not tree then
@@ -78,19 +78,18 @@ local grid = {}
 for y = 0, 2 do
 	local row = {}
 	for x = 0, 2 do
-		local _arg0 = x * y
-		table.insert(row, _arg0)
+		table.insert(row, x * y)
 	end
 	table.insert(grid, row)
 end
 local _exp_2 = grid[2][3]
--- ▼ ReadonlyArray.map ▼
-local _newValue = table.create(#grid)
-local _callback = function(r)
+local _arg0 = function(r)
 	return table.concat(r, "")
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#grid)
 for _k, _v in grid do
-	_newValue[_k] = _callback(_v, _k - 1, grid)
+	_newValue[_k] = _arg0(_v, _k - 1, grid)
 end
 -- ▲ ReadonlyArray.map ▲
 local _exp_3 = table.concat(_newValue, "\n")
@@ -109,20 +108,19 @@ function outer()
 	end
 	return inner()
 end
-local _binding = dog
-local who = _binding.name
-local age = _binding.age
+local who = dog.name
+local age = dog.age
 if age == nil then
 	age = 0
 end
 who ..= "!"
 age += 1
-local _binding_1, _binding_2 = { 1, 2 }, {
+local _binding, _binding_1 = { 1, 2 }, {
 	three = 3,
 }
-local one = _binding_1[1]
-local two = _binding_1[2]
-local three = _binding_2.three
+local one = _binding[1]
+local two = _binding[2]
+local three = _binding_1.three
 print(who, age, one, two, three)
 local compose = function(f, g)
 	return function(a)
@@ -152,11 +150,10 @@ local neg = -(-total)
 local not2 = not not (total ~= 0 and total == total and total)
 local mixed = (total > 3) == not2
 local big = 1e6 + 0xff + 1_000 + 0b11 + 0.5
-local esc = "a\nb\\c\u0041"
+local esc = "a\nb\\c\u{0041}"
 local multi = `line1\
 line2 \{braces\} \`tick\``
-local _root = root
-print(neg, not2, mixed, big, esc, multi, typeof(_root) == "table")
+print(neg, not2, mixed, big, esc, multi, typeof(root) == "table")
 local enumLike = {
 	A = 1,
 	B = 2,

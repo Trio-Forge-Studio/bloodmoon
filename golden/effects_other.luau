@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function deletes()
 	o.a = nil
 	o.a = nil
@@ -19,22 +19,20 @@ local function deletes()
 	end
 	opt().a = nil
 	m[s()] = nil
-	local _exp = m
 	str ..= "x"
-	_exp[str] = nil
+	m[str] = nil
 	arr[i + 1] = nil
-	local _exp_1 = arr
 	local _original = i
 	i += 1
-	_exp_1[_original + 1] = nil
+	arr[_original + 1] = nil
 	o.a = nil
 	o.a = nil
 	local a = true
-	local _exp_2 = i
+	local _exp = i
 	m[str] = nil
 	local _original_1 = i
 	i += 1
-	local c = { _exp_2, true, _original_1 }
+	local c = { _exp, true, _original_1 }
 	local _result_2 = oo
 	if _result_2 ~= nil then
 		_result_2.b = nil
@@ -64,10 +62,9 @@ local function deletes()
 	end
 	local f = _result_3
 	o.a = nil
-	local _exp_3 = arr
 	local _original_2 = i
 	i += 1
-	_exp_3[_original_2 + 1] = nil
+	arr[_original_2 + 1] = nil
 	print(true, true)
 	do
 		o.a = nil
@@ -200,14 +197,13 @@ local function commas()
 	i += 1
 	local e = { _exp, i, i }
 	i = 1
-	local _exp_1 = i
 	j = 2
-	local _1 = j
+	local _1 = i
+	local _2 = j
 	local f = (i + j)
-	local _exp_2 = arr
 	local _original_5 = i
 	i += 1
-	local g = _exp_2[i + 1]
+	local g = arr[i + 1]
 	local _original_6 = i
 	i += 1
 	local h = o.a
@@ -237,18 +233,17 @@ local function commas()
 	local p = _condition
 	local _original_9 = i
 	i += 1
-	local _exp_3 = i
 	local _original_10 = j
 	j += 1
+	local _3 = i
 	local q = j
 	b()
 	local r = n()
 	local _original_11 = i
 	i += 1
-	local _exp_4 = i
 	local _original_12 = j
 	j += 1
-	local t = `{_exp_4}{j}`
+	local t = `{i}{j}`
 	local _original_13 = i
 	i += 1
 	if (b()) then
@@ -277,9 +272,9 @@ local function commas()
 	until not (i < 3)
 	do
 		i = 0
-		local _exp_5 = i
 		j = 0
-		local _2 = j
+		local _4 = i
+		local _5 = j
 		local _shouldIncrement = false
 		while true do
 			if _shouldIncrement then
@@ -322,17 +317,18 @@ local function commas()
 	end
 	local _original_14 = i
 	i += 1
+	local _exp_1 = i
 	repeat
 		local _fallthrough = false
 		local _original_15 = j
 		j += 1
-		if i == 1 then
+		if _exp_1 == 1 then
 			print(1)
 			_fallthrough = true
 		end
 		if not _fallthrough then
 			n()
-			_fallthrough = i == 2
+			_fallthrough = _exp_1 == 2
 		end
 		if _fallthrough then
 			print(2)
@@ -344,9 +340,9 @@ local function commas()
 		j += 1
 	until true
 	o.a = 1
-	local _exp_5 = (o.a)
+	local _exp_2 = (o.a)
 	o.a = 2
-	local _2 = (o.a)
+	local _4 = (o.a)
 	b()
 	local _original_15 = i
 	i += 1
@@ -356,12 +352,12 @@ local function commas()
 	local _original_17 = i
 	i += 1
 	arr[1] = 3
-	local _exp_6 = arr
 	local _original_18 = i
 	i += 1
+	local _readable = arr[1]
 	local _original_19 = i
 	i += 1
-	_exp_6[1] += 3
+	arr[1] = _readable + 3
 	local _original_20 = i
 	i += 1
 	local _original_21 = j
@@ -415,19 +411,20 @@ local function mixed()
 	local c = _exp_3 + i + n()
 	local _original_3 = i
 	i += 1
+	local _fn = fs[_original_3 + 1]
 	local _original_4 = i
 	i += 1
-	local d = fs[_original_3 + 1](_original_4)
-	local _exp_4 = i
+	local d = _fn(_original_4)
+	local _fn_1 = fs[i + 1]
 	local _original_5 = i
 	i += 1
-	local _exp_5 = fs[_exp_4 + 1](_original_5)
+	local _exp_4 = _fn_1(_original_5)
 	local _original_6 = i
 	i += 1
-	local e = _exp_5 + fs[_original_6 + 1](i)
-	local _exp_6 = o.a
+	local e = _exp_4 + fs[_original_6 + 1](i)
+	local _exp_5 = o.a
 	o.a = 2
-	local f = _exp_6 + (o.a) + o.a
+	local f = _exp_5 + (o.a) + o.a
 	local _original_7 = i
 	i += 1
 	local _condition = _original_7
@@ -441,7 +438,7 @@ local function mixed()
 		local _original_8 = i
 		i -= 1
 		local _condition_2 = _original_8
-		if _condition_2 == nil then
+		if not (_condition_2 ~= 0 and _condition_2 == _condition_2 and _condition_2) then
 			local _original_9 = j
 			j -= 1
 			_condition_2 = _original_9
@@ -517,9 +514,9 @@ local function mixed()
 	local _original_12 = i
 	i += 1
 	str ..= str
-	local _exp_7 = str
+	local _exp_6 = str
 	str ..= "b"
-	str = _exp_7 .. str .. str
+	str = _exp_6 .. str .. str
 	return { a, c, d, e, f, g, h, k, l, p, q }
 end
 return {

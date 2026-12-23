@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local Shapes
 local Shapes = {}
 do
@@ -99,14 +99,18 @@ print(Shapes.x, Shapes.z, Shapes.area(1), Shapes.Inner.deep, Shapes.Inner.mut)
 print(Shapes.Side.Left, Shapes.Side[1], 5, First.Second.Third.up(), Shapes.q, Shapes.rr, Shapes.n)
 Shapes.z = 5
 Shapes.z += 1
+local _exp = Shapes.Inner
+local _readable = _exp.mut
 local _original = Shapes.z
 Shapes.z -= 1
-Shapes.Inner.mut += _original
+_exp.mut = _readable + _original
 local _original_1 = Shapes.z
 Shapes.z += 1
 local kept = _original_1 + Shapes.Inner.mut
-local _exp = Shapes.Inner
-Shapes.z, _exp.mut = Shapes.Inner.mut, Shapes.z
+local _binding = Shapes.Inner.mut
+local _binding_1 = Shapes.z
+Shapes.z = _binding
+Shapes.Inner.mut = _binding_1
 local _exp_1 = Shapes.z
 local _exp_2 = Shapes.Inner.mut
 local _result = maybe
@@ -159,12 +163,12 @@ do
 	while _container.i > 0 do
 		_container.i -= 1
 	end
-	local _binding = {
+	local _binding_2 = {
 		a = 1,
 		b = 2,
 	}
-	_container.a = _binding.a
-	_container.b = _binding.b
+	_container.a = _binding_2.a
+	_container.b = _binding_2.b
 	_container.a, _container.b = _container.b, _container.a
 	local read = function()
 		return _container.a - _container.b
@@ -214,8 +218,7 @@ do
 	_container.both = both
 	_container.other = other
 end
-local _binding = Before
-local other = _binding.other
+local other = Before.other
 print(other, Before.both)
 local Classes
 local Classes = {}

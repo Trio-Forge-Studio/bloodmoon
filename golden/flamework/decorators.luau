@@ -1,19 +1,17 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Flamework's decorators, declared here as its library does.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
---* What the transformer's calls are checked against. 
+-- What the transformer's calls are checked against.
 --[[
-	*
-	 * Registers a class.
-	 * @metadata flamework:implements flamework:parameters injectable
-	 
+	Registers a class.
+	@metadata flamework:implements flamework:parameters injectable
 ]]
---* @metadata flamework:return_type flamework:parameters flamework:parameter_names 
---* @metadata flamework:type flamework:guard 
---* @metadata macro 
---* Sells. 
+-- @metadata flamework:return_type flamework:parameters flamework:parameter_names
+-- @metadata flamework:type flamework:guard
+-- @metadata macro
+-- Sells.
 local Shop
 do
 	Shop = setmetatable({}, {

@@ -1,10 +1,10 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Macros inside other code: the rewritten calls sit in any expression or statement.
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
---* @metadata macro 
---* @metadata macro 
---* @metadata macro 
+-- @metadata macro
+-- @metadata macro
+-- @metadata macro
 local checks = {
 	item = guard(t.interface({
 		name = t.string,

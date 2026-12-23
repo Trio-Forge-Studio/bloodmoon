@@ -1,4 +1,4 @@
-// Stock roblox-ts 3.0.0 as a function: many programs through one start, all in memory.
+// Stock roblox-ts 3.0.0-dev-d850993 as a function: many programs through one start, all in memory.
 // It repeats `compileFiles`, but keeps each file's problems apart and writes nothing.
 import path from "node:path";
 import { createRequire } from "node:module";

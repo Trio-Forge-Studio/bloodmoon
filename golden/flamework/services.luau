@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Dependency injection, lifecycle events and decorators.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
@@ -8,9 +8,9 @@ local Controller = _core.Controller
 local Modding = _core.Modding
 local Optional = _core.Optional
 local Service = _core.Service
---* @metadata flamework:parameters flamework:parameter_names flamework:return_type flamework:parameter_guards flamework:return_guard 
+-- @metadata flamework:parameters flamework:parameter_names flamework:return_type flamework:parameter_guards flamework:return_guard
 local Watched = Modding.createDecorator("Method", function() end)
---* @metadata flamework:type flamework:guard 
+-- @metadata flamework:type flamework:guard
 local Field = Modding.createMetaDecorator("Property")
 local Data
 do
@@ -116,7 +116,7 @@ end
 -- (Flamework) View decorators
 Reflect.decorate(View, "$:flamework@Optional", Optional, {})
 Reflect.decorate(View, "$:flamework@Controller", Controller, {})
---* @metadata reflect identifier 
+-- @metadata reflect identifier
 local Plain
 do
 	Plain = setmetatable({}, {

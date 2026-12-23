@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local items = { {
 	name = "a",
 	qty = 2,
@@ -22,8 +22,20 @@ local function total(xs, scale)
 			end
 		end
 	end
-	for i = 0, #xs - 1 do
-		sum += xs[i + 1].qty
+	do
+		local i = 0
+		local _shouldIncrement = false
+		while true do
+			if _shouldIncrement then
+				i += 1
+			else
+				_shouldIncrement = true
+			end
+			if not (i < #xs) then
+				break
+			end
+			sum += xs[i + 1].qty
+		end
 	end
 	return sum
 end
@@ -42,11 +54,10 @@ end
 local g = function(s)
 	return s .. "z"
 end
-local _arg0 = {
+table.insert(items, {
 	name = "c",
 	qty = f(1),
-}
-table.insert(items, _arg0)
+})
 local pick = if n > 1 then "x" else "y"
 local q = label ~= "" and n
 local _condition = items[1].tag

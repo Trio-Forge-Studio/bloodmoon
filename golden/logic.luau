@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local _condition = maybeStr
 if not (_condition ~= "" and _condition) then
 	_condition = "d"
@@ -73,16 +73,12 @@ if l == nil then
 	l = "z"
 end
 local m = maybeNum
-local _condition_6 = m
 if not (m ~= 0 and m == m and m) then
-	_condition_6 = 3
+	m = 3
 end
-m = _condition_6
-local _condition_7 = m
 if m ~= 0 and m == m and m then
-	_condition_7 = 4
+	m = 4
 end
-m = _condition_7
 if obj and obj.a then
 	print(obj.a.b)
 end

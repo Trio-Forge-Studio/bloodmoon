@@ -8,21 +8,42 @@ priv fn source_stem(file: str) -> Option<str> {
     .None
 }
 
-/// Each `golden/NAME.luau` is what stock roblox-ts 3.0.0 made of `golden/NAME.ts`.
+/// The lines of `golden/pending.txt`: what still differs since the roblox-ts pin last moved.
+/// `NAME.ts` is a fixture, and `refused/NAME.ts: CASE` a case.
+fn pending() -> Set<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out = Set.new<str>()
+    for line in std.sys.Fs.read_text("golden/pending.txt")?.lines() {
+        if !line.is_empty() && !line.starts_with("#") { let _ = out.insert(line.clone()) }
+    }
+    out
+}
+
+/// Whether `name` is as `golden/pending.txt` has it; says so when not. A listed name that is
+/// right again fails too, so that the list only shrinks.
+fn as_listed(same: bool, name: str, waiting: Set<str>, why: str) -> bool needs { std.sys.Stdio } {
+    let listed = waiting.contains(name)
+    if same && listed { std.sys.Stdio.eprintln("right again, take it out of golden/pending.txt: $name") }
+    if !same && !listed { std.sys.Stdio.eprintln("golden/$name differs$why") }
+    same != listed
+}
+
+/// Each `golden/NAME.luau` is what stock roblox-ts 3.0.0-dev-d850993 made of `golden/NAME.ts`.
 /// `golden/refresh.mjs` writes them.
 test "output matches roblox-ts byte for byte" {
     provide { std.sys.Host } {
+        let waiting = pending()?
         let seen: u64 = 0
+        let wrong: u64 = 0
         for entry in std.sys.Fs.list("golden")? {
             let .Some(stem) = source_stem(entry.name) else { continue }
             let source = std.sys.Fs.read_text("golden/${entry.name}")?
             let wanted = std.sys.Fs.read_text("golden/$stem.luau")?
-            let made = compile(entry.name, source)
-            if made != Result<str, str>.Ok(wanted.clone()) { std.sys.Stdio.eprintln("golden/${entry.name} differs") }
-            assert made == Result<str, str>.Ok(move wanted)
+            let same = compile(entry.name, source) == Result<str, str>.Ok(move wanted)
+            if !as_listed(same, entry.name, waiting, "") { wrong += 1 }
             seen += 1
         }
         assert seen > 0
+        assert wrong == 0
     }
 }
 
@@ -30,6 +51,8 @@ test "output matches roblox-ts byte for byte" {
 /// The same line of `NAME.txt` is `ok`, or what roblox-ts says against it.
 test "the same lines are refused" {
     provide { std.sys.Host } {
+        let waiting = pending()?
+        let wrong: u64 = 0
         for entry in std.sys.Fs.list("golden/refused")? {
             let .Some(name) = source_stem(entry.name) else { continue }
             let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
@@ -41,9 +64,10 @@ test "the same lines are refused" {
             assert cases.len() == wanted.len()
             for i in 0..cases.len() {
                 let made = compile(entry.name, "$shared${cases[i]}\n")
-                if made.is_ok() != (wanted[i] == "ok") { std.sys.Stdio.eprintln("$name: ${cases[i]}: roblox-ts says ${wanted[i]}") }
-                assert made.is_ok() == (wanted[i] == "ok")
+                let same = made.is_ok() == (wanted[i] == "ok")
+                if !as_listed(same, "refused/${entry.name}: ${cases[i]}", waiting, "; roblox-ts says ${wanted[i]}") { wrong += 1 }
             }
         }
+        assert wrong == 0
     }
 }

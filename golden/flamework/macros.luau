@@ -1,11 +1,11 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- What a macro can ask for besides guards.
---* @metadata macro 
---* @metadata macro 
---* @metadata macro 
---* @metadata macro 
---* @metadata macro 
---* @metadata macro 
+-- @metadata macro
+-- @metadata macro
+-- @metadata macro
+-- @metadata macro
+-- @metadata macro
+-- @metadata macro
 id("macros@Thing")
 id("$p:string")
 id("$ps:lit")
@@ -17,8 +17,8 @@ text("Thing")
 text("string | undefined")
 text("{ a: number; b?: string | undefined; }")
 print(line(41))
-where("here", 1, 13, 'where(\"here\")')
-where("there", 2, 25, 'where(\"there\", undefined)')
+where("here", 1, 13, "where(\"here\")")
+where("there", 2, 25, "where(\"there\", undefined)")
 many({
 	id = "macros@Thing",
 	both = { "Thing", 44 },

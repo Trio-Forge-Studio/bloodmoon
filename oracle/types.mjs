@@ -1,4 +1,4 @@
-// node oracle/types.mjs FILE.ts...        what TypeScript 5.5.3 makes of each file
+// node oracle/types.mjs FILE.ts...        what TypeScript 5.9.3 makes of each file
 // node oracle/types.mjs --compare [FILE.ts...]
 //
 // The first form prints the type of every variable, property access, element access and

@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Given in both blocks
 local function both()
@@ -16,10 +16,10 @@ local function leaves()
 	local _exitType, _returns = TS.try(function()
 		x = num()
 	end, function()
-		return TS.TRY_RETURN, { 0 }
+		return TS.TRY_RETURN, table.pack(0)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 	return x + 1
 end
@@ -40,7 +40,7 @@ local function widened(s)
 		v = "a"
 		v = num()
 		if s == nil then
-			return TS.TRY_RETURN, { 0 }
+			return TS.TRY_RETURN, table.pack(0)
 		end
 		print(#s)
 	end, function()
@@ -52,10 +52,9 @@ local function widened(s)
 		print(seen, _condition)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
-	local _v = v
-	return if type(_v) == "number" then v else 1
+	return if type(v) == "number" then v else 1
 end
 -- `finally` runs with everything, then flow goes on with what ended well
 local function through()
@@ -76,7 +75,7 @@ local function relayed()
 		local _exitType_1, _returns_1 = TS.try(function()
 			v = load()
 			if v == nil then
-				return TS.TRY_RETURN, { "none" }
+				return TS.TRY_RETURN, table.pack("none")
 			end
 		end, nil, function()
 			local _condition = v
@@ -97,7 +96,7 @@ local function relayed()
 		print(_condition)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 	local _condition = v
 	if _condition == nil then
@@ -109,25 +108,25 @@ end
 local function ends(b)
 	local _exitType, _returns = TS.try(function()
 		if b then
-			return TS.TRY_RETURN, { 1 }
+			return TS.TRY_RETURN, table.pack(1)
 		end
 		error("no")
 	end, function(e)
 		error(e)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function endless()
 	while true do
 		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, { num() }
+			return TS.TRY_RETURN, table.pack(num())
 		end, function()
 			return TS.TRY_CONTINUE
 		end)
 		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		elseif _exitType then
 			continue
 		end
@@ -137,14 +136,14 @@ end
 local kind = function(n)
 	local _exitType, _returns = TS.try(function()
 		if n > 1 then
-			return TS.TRY_RETURN, { "many" }
+			return TS.TRY_RETURN, table.pack("many")
 		end
-		return TS.TRY_RETURN, { n }
+		return TS.TRY_RETURN, table.pack(n)
 	end, function()
-		return TS.TRY_RETURN, { nil }
+		return TS.TRY_RETURN, table.pack(nil)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local k = kind(1)

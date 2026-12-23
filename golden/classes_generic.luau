@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local Stack
 do
 	Stack = setmetatable({}, {
@@ -14,15 +14,11 @@ do
 	function Stack:constructor(first)
 		self.items = {}
 		if first ~= nil then
-			local _items = self.items
-			local _first = first
-			table.insert(_items, _first)
+			table.insert(self.items, first)
 		end
 	end
 	function Stack:push(item)
-		local _items = self.items
-		local _item = item
-		table.insert(_items, _item)
+		table.insert(self.items, item)
 		return self
 	end
 	function Stack:peek()

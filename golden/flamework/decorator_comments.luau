@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Where comments go when decorators leave.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
@@ -29,7 +29,7 @@ Reflect.decorate(First, "decorator_comments@On", On, { "a" })
 -- (Flamework) First.a decorators
 Reflect.decorate(First, "decorator_comments@On", On, {}, "a", false)
 -- After.
--- Block. 
+-- Block.
 local Second
 do
 	Second = setmetatable({}, {

@@ -1,5 +1,5 @@
 // node golden/refresh.mjs
-// Rewrites the expected files with what stock roblox-ts 3.0.0 says, using oracle/.
+// Rewrites the expected files with what stock roblox-ts 3.0.0-dev-d850993 says, using oracle/.
 // Run `node oracle/setup.mjs` once before.
 import fs from "node:fs";
 import path from "node:path";

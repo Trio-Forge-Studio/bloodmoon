@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
 --!native
 exports.count = 0
@@ -7,7 +7,8 @@ local quiet = 1
 local fixed = 5
 local function bump()
 	exports.count += 1
-	exports.last ..= tostring(exports.count)
+	local _exp = exports
+	_exp.last ..= tostring(exports.count)
 	quiet = exports.count
 	return quiet
 end

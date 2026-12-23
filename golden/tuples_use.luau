@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local function make(q)
 	if q then
@@ -9,7 +9,7 @@ end
 local function made()
 	local _original = i
 	i += 1
-	return _original, i, "x", unpack(({ i, i }))
+	return _original, i, "x", unpack({ i, i })
 end
 local arrow = function()
 	return 1, 2
@@ -34,10 +34,10 @@ local function use()
 	local a, b = pair()
 	local _1, c = pair()
 	local _binding = { pair() }
-	local d = _binding[0]
+	local d = _binding[1]
 	local e = (pair())
 	local f = (select(2, pair()))
-	local g = (select(i + 1, pair()))
+	local g = ({ pair() })[i + 1]
 	local _exp = { pair() }
 	local _original = i
 	i += 1
@@ -52,9 +52,9 @@ local function use()
 	x, y = pair()
 	obj.n, y = pair()
 	x = obj:m()
-	many(unpack({ pair() }))
-	many(1, unpack({ pair() }))
-	two(unpack((pair())))
+	many(pair())
+	many(1, pair())
+	two(unpack({ pair() }))
 	many({ pair() })
 	local _array = {}
 	local _length = #_array
@@ -78,7 +78,7 @@ local function use()
 	}
 	local _mm = maybe
 	if _mm ~= nil then
-		_mm = _mm:m()
+		_mm = { _mm:m() }
 	end
 	local mm = _mm
 	local _mn = maybe
@@ -87,8 +87,7 @@ local function use()
 	end
 	local mn = _mn
 	local n1 = #{ pair() }
-	local _arg0 = { pair() }
-	local idt = { _arg0 }
+	local idt = { pair() }
 	for _2, v in { pair() } do
 		print(v)
 	end
@@ -118,7 +117,7 @@ local function strs(s)
 	local _iterFunc = string.gmatch(s, "%a+")
 	while true do
 		local w = { _iterFunc() }
-		if #w == 0 then
+		if w[1] == nil then
 			break
 		end
 		print(w)
@@ -132,7 +131,7 @@ local function strs(s)
 	local _iterFunc_1 = string.gmatch(s, "%a+")
 	while true do
 		local _v = { _iterFunc_1() }
-		if #_v == 0 then
+		if _v[1] == nil then
 			break
 		end
 		zz = _v
@@ -143,7 +142,7 @@ local function strs(s)
 	local _iterFunc_2 = string.gmatch(s, "x")
 	while true do
 		local _results = { _iterFunc_2() }
-		if #_results == 0 then
+		if _results[1] == nil then
 			break
 		end
 		_length += 1
@@ -155,7 +154,7 @@ local function strs(s)
 	local _iterFunc_3 = string.gmatch(s, "x")
 	while true do
 		local _results = { _iterFunc_3() }
-		if #_results == 0 then
+		if _results[1] == nil then
 			break
 		end
 		_length_1 += 1
@@ -164,10 +163,21 @@ local function strs(s)
 	_array_1[_length_1 + 1] = 3
 	local all2 = _array_1
 	local _binding = string.gmatch(s, "y")
-	local _binding_1 = { _binding() }
+	local _value = { _binding() }
+	local _done = _value[1] == nil
+	local _binding_1 = if _done then nil else _value
 	local p1 = _binding_1[1]
-	_binding()
-	local _binding_2 = { _binding() }
+	if not _done then
+		local _value_1 = _binding()
+		_done = _value_1 == nil
+	end
+	local _value_1
+	if not _done then
+		local _value_2 = { _binding() }
+		_done = _value_2[1] == nil
+		_value_1 = if _done then nil else _value_2
+	end
+	local _binding_2 = _value_1
 	local p2 = _binding_2[1]
 	local bs = { string.byte(s, 1, 2) }
 	local cnt = select("#", 1, 2)
@@ -186,7 +196,7 @@ local function iters(it)
 	local _it = it
 	while true do
 		local _v = { _it() }
-		if #_v == 0 then
+		if _v[1] == nil then
 			break
 		end
 		q = _v
@@ -195,20 +205,20 @@ local function iters(it)
 end
 local function tries()
 	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, { pair() }
+		return TS.TRY_RETURN, table.pack(pair())
 	end, function()
-		return TS.TRY_RETURN, { 1, "b" }
+		return TS.TRY_RETURN, table.pack(1, "b")
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function tryv(t)
 	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, { unpack(t) }
+		return TS.TRY_RETURN, table.pack(unpack(t))
 	end, function() end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 	return unpack(t)
 end
