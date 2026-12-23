@@ -24,14 +24,38 @@ pub fn Place.standard() -> Place { Place { runtime: default_runtime() } }
 
 /// `TS.import(script, ...)` for the module `spec` names.
 pub fn Lower.import_expr(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> luau.Expr {
-    let name = a.spec_text(spec)
     let args: Vec<luau.Expr> = [luau.name("script")]
+    args.append_move(l.import_parts(a, spec, lazy))
+    luau.call(l.ts("import"), move args)
+}
+
+/// What leads to the module `spec` names; nothing when that is refused.
+priv fn Lower.import_parts(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> Vec<luau.Expr> {
+    let name = a.spec_text(spec)
     match if lazy { l.place.lazy.lookup(name) } else { l.place.routes.lookup(name) } {
-        .Some(.Parts(parts)) => args.append_cloned(parts)
+        .Some(.Parts(parts)) => { return parts.clone() }
         .Some(.Wrong { text, whole_file }) => l.refuse(if whole_file { a.files[a.file_of(spec)].root } else { spec }, text)
         .None => l.refuse(spec, rbxts.NO_MODULE_SPECIFIER_FILE)
     }
-    luau.call(l.ts("import"), move args)
+    []
+}
+
+/// `$getModuleTree("x")`: `{ root, { "rest", "of", "path" } }`.
+pub fn Lower.module_tree(mut l: Lower, a: syntax.Ast, spec: u32) -> luau.Expr {
+    let parts = l.import_parts(a, spec, false)
+    if parts.len() == 0 { return .None }
+    // From a package, the root of another is `TS.getModule(...)`.
+    if is_from_call(parts[0]) { l.uses_runtime = true }
+    let rest: Vec<luau.Expr> = [parts[i].clone() for i in 1..parts.len()]
+    .Array([parts[0].clone(), .Array(move rest)])
+}
+
+priv fn is_from_call(e: luau.Expr) -> bool {
+    match e {
+        .Prop { base, .. } => is_from_call(base)
+        .Call { .. } => true
+        _ => false
+    }
 }
 
 /// `import("x")`.
