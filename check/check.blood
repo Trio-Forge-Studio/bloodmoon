@@ -26,6 +26,8 @@ pub struct FuncFrame {
     pub never: bool
     /// Only the return type is asked for.
     pub asking: bool
+    /// The place in `asks` that shuts off its statements, when asking.
+    pub wall: u64
 }
 
 /// Everything the checker learns, and what lowering reads.
@@ -1010,8 +1012,11 @@ pub fn Checker.bound_fits(mut c: Checker, a: syntax.Ast, source: Kind, to: u32) 
 
 pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
     if source is .Ref { sym, args, .. } && target is .Ref { sym: other, args: wanted, .. } && sym == other {
+        let sent = c.b.syms[sym].lib && args.len() == 3 && (c.t.kinds[to] is .Ref { name: "Generator" | "Iterator", .. })
         for i in 0..args.len() {
-            if !c.assignable(a, args[i], wanted[i]) { return false }
+            // `next` takes its argument, so a wider one fits.
+            let fits = if sent && i == 2 { c.assignable(a, wanted[i], args[i]) } else { c.assignable(a, args[i], wanted[i]) }
+            if !fits { return false }
         }
         return true
     }
@@ -1217,6 +1222,7 @@ pub fn Checker.statements(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
 /// Checks `cond` and narrows by it holding or not.
 pub fn Checker.condition(mut c: Checker, a: syntax.Ast, cond: u32) -> (Flow, Flow) {
     let _ = c.expr(a, cond, .None)
+    c.check_truth(a, cond)
     let start = c.flow.clone()
     c.narrow(a, cond, true)
     let yes = c.flow.clone()
@@ -1311,6 +1317,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             } else {
                 c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
+            c.check_sent(a, expr, list, 2763)
             c.forget_writes(a, body)
             c.forget_target(a, init)
             // Without a single turn, a variable from outside is as it was.
@@ -1524,6 +1531,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .New { callee, type_args, args } => c.construct(a, id, callee, type_args, args, wanted)
         .Func { .. } => c.function(a, id, wanted)
         .Unary { op: .Await, expr } => c.await_expression(a, id, expr, wanted)
+        .Yield { expr, all } => c.yield_expression(a, id, expr, all, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
@@ -1699,6 +1707,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         if a.nodes[items[i]].data is .Spread(_) {
             if is_tuple { c.report(items[i], 0, "Bloodmoon does not support spreading into a tuple yet") }
             if c.iterated(a, ty) is .Some(elem) {
+                c.check_sent(a, items[i], ty, 2764)
                 ty = elem
             } else {
                 c.report(items[i], 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
@@ -1764,7 +1773,10 @@ pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, n
 pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp, expr: u32) -> u32 {
     let ty = c.expr(a, expr, .None)
     match op {
-        .Not => BOOL
+        .Not => {
+            c.check_truth(a, expr)
+            BOOL
+        }
         .Minus => {
             if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`-` needs a number, not '${c.t.show(ty)}'") }
             let kind = c.t.kinds[ty].clone()
@@ -1847,6 +1859,7 @@ pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let skipped = c.flow.clone()
         c.flow = c.join(skipped, after)
         c.check_left(a, id, op, left)
+        if op == syntax.Op.Nullish { c.check_nullish(a, id, left, right) } else { c.check_truth(a, left) }
         let kept = if op == syntax.Op.And {
             c.falsy_part(first)
         } else if op == syntax.Op.Or {

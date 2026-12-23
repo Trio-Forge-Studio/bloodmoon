@@ -40,6 +40,12 @@ priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, body: Op
         return
     }
     let ty = c.node_ty[at]
+    if a.nodes[at].data is .Member { object, .. } && c.names_enum(a, object) && c.t.kinds[ty] is .EnumLit { value, .. } {
+        let zero = value is .Computed(_) || (value is .Number(n) && n == "0")
+        let empty = value is .Text(text) && text.is_empty()
+        c.report(at, 2845, "This condition will always return '${!(zero || empty)}'.")
+        return
+    }
     let parts = c.t.parts(ty)
     if parts.len() == 0 { return }
     let calls = true
@@ -57,6 +63,12 @@ priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, body: Op
     } else {
         c.report(at, 2774, "This condition will always return true since this function is always defined. Did you mean to call it instead?")
     }
+}
+
+/// Whether `id` is the name of an enum.
+priv fn Checker.names_enum(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    a.nodes[at].data is .Ident(_) && c.b.of[at] != NO_SYM && c.b.syms[c.b.of[at]].kind is .Enum
 }
 
 /// Whether what follows `cond` in its run of `&&` names `tested`.
@@ -93,5 +105,70 @@ priv fn Checker.same_path(c: Checker, a: syntax.Ast, x: u32, y: u32, whole: bool
         .Member { object, name, .. } => a.nodes[y].data is .Member { object: other, name: same, .. } && name == same && (if whole { c.same_path(a, object, other, whole) } else { c.same_prop(x, y) })
         .Call { callee, .. } => a.nodes[y].data is .Call { callee: other, .. } && whole && c.same_path(a, callee, other, whole)
         _ => false
+    }
+}
+
+// ---- What an expression is by its form ----
+
+/// How often something holds of an expression, as far as its form tells.
+@derive(Copy, Eq)
+priv enum Often { Always, Never, Sometimes }
+
+priv fn either_way(x: Often, y: Often) -> Often { if x == y { x } else { Often.Sometimes } }
+
+/// Reports a test of `void`, or of something that by its form is always or never truthy.
+pub fn Checker.check_truth(mut c: Checker, a: syntax.Ast, id: u32) {
+    if c.node_ty[id] == VOID {
+        c.report(id, 1345, "An expression of type 'void' cannot be tested for truthiness.")
+        return
+    }
+    match c.truthy_form(a, id) {
+        .Always => c.report(id, 2872, "This kind of expression is always truthy.")
+        .Never => c.report(id, 2873, "This kind of expression is always falsy.")
+        .Sometimes => {}
+    }
+}
+
+priv fn Checker.truthy_form(c: Checker, a: syntax.Ast, id: u32) -> Often {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .Num(_) => if c.t.kinds[c.node_ty[at]] is .NumLit { text, .. } && (text == "0" || text == "1") { .Sometimes } else { .Always }
+        .Array(_) | .Object(_) | .Func { .. } | .Class { .. } | .Jsx { .. } => .Always
+        .Unary { op: .Void, .. } | .Null => .Never
+        .Str(text) | .TplText(text) => if text.is_empty() { .Never } else { .Always }
+        .Cond { yes, no, .. } => either_way(c.truthy_form(a, yes), c.truthy_form(a, no))
+        .Ident(_) => if c.b.of[at] == c.b.undefined { .Never } else { .Sometimes }
+        _ => .Sometimes
+    }
+}
+
+/// Reports a `left ?? right` whose form settles it.
+pub fn Checker.check_nullish(mut c: Checker, a: syntax.Ast, id: u32, left: u32, right: u32) {
+    let first = a.skip_down(left)
+    match c.nullish_form(a, first) {
+        .Always => c.report(first, 2871, "This expression is always nullish.")
+        .Never => c.report(first, 2869, "Right operand of ?? is unreachable because the left operand is never nullish.")
+        .Sometimes => {}
+    }
+    if !(a.nodes[a.parent(id)].data is .Binary { op: .Nullish, .. }) { return }
+    let second = a.skip_down(right)
+    match c.nullish_form(a, second) {
+        .Always => c.report(second, 2871, "This expression is always nullish.")
+        .Never => c.report(second, 2881, "This expression is never nullish.")
+        .Sometimes => {}
+    }
+}
+
+priv fn Checker.nullish_form(c: Checker, a: syntax.Ast, id: u32) -> Often {
+    let at = a.skip_down(id)
+    match a.nodes[at].data {
+        .Unary { op: .Await, .. } | .Call { .. } | .Tagged { .. } | .Index { .. } | .New { .. } | .Member { .. } | .Yield { .. } | .This | .ImportCall(_) => .Sometimes
+        .Binary { op: .Nullish | .Or | .And, .. } => .Sometimes
+        .Binary { op: .Comma, right, .. } => c.nullish_form(a, right)
+        .Assign { op, .. } => if op is .Set | .Nullish | .Or | .And { .Sometimes } else { .Never }
+        .Cond { yes, no, .. } => either_way(c.nullish_form(a, yes), c.nullish_form(a, no))
+        .Null => .Always
+        .Ident(_) => if c.b.of[at] == c.b.undefined { .Always } else { .Sometimes }
+        _ => .Never
     }
 }

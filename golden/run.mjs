@@ -1,6 +1,6 @@
 // node golden/run.mjs [TEXT]
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
-// in Lune, with roblox-ts's own RuntimeLib.lua, and the TypeScript itself as JavaScript.
+// in Lune, with roblox-ts's own RuntimeLib.luau, and the TypeScript itself as JavaScript.
 // Both must print the same. `blood test` holds Bloodmoon to that Luau byte for byte, so this
 // shows that what it prints also behaves; for a file with no `.luau`, its own output runs.
 //

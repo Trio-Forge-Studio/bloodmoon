@@ -73,7 +73,7 @@ Namespaces work as roblox-ts has them: nested, dotted, declared, with exports th
 at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 
-Also `async` functions, `await`, and `Promise`.
+Also `async` functions, `await`, `Promise`, and generator functions with `yield` and `yield*`.
 
 ## What does not yet
 
@@ -81,7 +81,7 @@ Also `async` functions, `await`, and `Promise`.
   (`check/bind_modules.blood`), but nothing finds the files yet, so every import is refused.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- `declare module`, an exported `let` in a namespace written `module A`, and generator functions.
+- `declare module`, and an exported `let` in a namespace written `module A`.
 - The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
   them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `as const`, and conditional, mapped and
@@ -93,8 +93,9 @@ Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, in
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
-roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken
-Luau; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept, since the output is
+roblox-ts turns `for (const [end] of map)`, `for (const [k, ...rest] of map)` and a `...rest`
+parameter of a generator into Luau that does not load; Bloodmoon refuses all three. Two mistakes
+of roblox-ts with enums are kept, since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
 
