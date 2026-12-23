@@ -10,28 +10,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { compilerOptions } from "./options.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../golden/flamework");
 const cli = path.join(here, "node_modules/roblox-ts/out/CLI/cli.js");
 if (!fs.existsSync(cli)) throw new Error("run `node oracle-flamework/setup.mjs` first");
 
-const compilerOptions = {
-	allowSyntheticDefaultImports: true,
-	downlevelIteration: true,
-	module: "commonjs",
-	moduleResolution: "Node",
-	noLib: true,
-	resolveJsonModule: true,
-	experimentalDecorators: true,
-	forceConsistentCasingInFileNames: true,
-	moduleDetection: "force",
-	strict: true,
-	target: "ESNext",
-	typeRoots: ["node_modules/@rbxts", "node_modules/@flamework"],
-	rootDir: "src",
-	outDir: "out",
-};
 // The default salt is random.
 const defaults = { transform: "rbxts-transformer-flamework", salt: "bloodmoon" };
 
