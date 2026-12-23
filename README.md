@@ -94,9 +94,9 @@ Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, in
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
-roblox-ts turns `for (const [end] of map)`, `for (const [k, ...rest] of map)` and a `...rest`
-parameter of a generator into Luau that does not load; Bloodmoon refuses all three. Two mistakes
-of roblox-ts with enums are kept, since the output is
+roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
+Luau that does not load; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept,
+since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
 

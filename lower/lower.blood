@@ -844,48 +844,6 @@ pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
 
 // ---- Literals ----
 
-pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<u32>) -> luau.Expr {
-    let spreads = false
-    for i in items {
-        if a.nodes[i].data is .Spread(_) { spreads = true }
-    }
-    if !spreads { return .Array(l.in_order(a, mut out, items)) }
-    // The literal so far, until something forces it into a variable.
-    let inline: Vec<luau.Expr> = []
-    let list: Option<luau.Expr> = .None
-    let length = l.temp("length")
-    // Items written one by one since then, which `length` never counts.
-    let since: i64 = 0
-    for i in 0..items.len() {
-        let before: Vec<luau.Stmt> = []
-        let spread = a.nodes[items[i]].data is .Spread(_)
-        let value: luau.Expr = .None
-        if !spread { value = l.expr(a, mut before, items[i]) }
-        if list is .None && (spread || before.len() > 0) {
-            let id = l.keep(mut out, .Array(std.mem.take(mut inline)), "array")
-            out.push(.Local { names: [length.clone()], values: [luau.unary("#", id.clone())] })
-            list = .Some(id)
-            since = 0
-        }
-        let .Some(target) = list else {
-            inline.push(move value)
-            since += 1
-            continue
-        }
-        if a.nodes[items[i]].data is .Spread(expr) {
-            let source = l.source_of(a, expr)
-            let from = l.expr(a, mut out, expr)
-            l.add_all(a, mut out, expr, source, move from, target, length, since, i + 1 < items.len())
-        } else {
-            out.append_move(move before)
-            let at = luau.binary(length.clone(), "+", luau.number(since + 1))
-            out.push(.Assign { target: luau.index(target.clone(), move at), op: "=", value: move value })
-            since += 1
-        }
-    }
-    list ?? .Array(move inline)
-}
-
 /// A property's key, `"a"` for `a: 1`.
 pub fn Lower.key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     match a.nodes[id].data {
