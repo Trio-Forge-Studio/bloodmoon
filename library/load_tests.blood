@@ -1,0 +1,35 @@
+namespace library
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    std.sys.write_text(path, text)?
+}
+
+test "packages load once, after what they refer to" {
+    provide { std.sys.MemFs } {
+        let at = "/p/node_modules/@rbxts"
+        put("$at/compiler-types/package.json", "{\"types\": \"types/core.d.ts\"}")?
+        put("$at/compiler-types/types/core.d.ts", "/// <reference types=\"@rbxts/types\"/>\n/// <reference path=\"Array.d.ts\" />\ntype defined = {};")?
+        put("$at/compiler-types/types/Array.d.ts", "/// <reference types=\"@rbxts/types\"/>\ninterface Array<T> {}")?
+        put("$at/types/package.json", "{\"main\": \"include/roblox.d.ts\"}")?
+        put("$at/types/include/roblox.d.ts", "/// <reference types=\"@rbxts/compiler-types\" />\ndeclare const game: number;")?
+        put("$at/services/package.json", "{\"typings\": \"index.d.ts\"}")?
+        put("$at/services/index.d.ts", "export declare const Players: Players;")?
+        put("$at/old/package.json", "{\"typings\": null}")?
+        let l = Loader.new(Options.standard("/p"))
+        l.packages()?
+        let names = std.text.join([std.path.relative(at, f.path) for f in l.files], " ")
+        assert names == "types/include/roblox.d.ts compiler-types/types/Array.d.ts compiler-types/types/core.d.ts"
+        assert l.files[0].origin == syntax.Origin.Roblox && l.files[1].origin == syntax.Origin.Global
+    }
+}
+
+test "a package without declarations is refused" {
+    provide { std.sys.MemFs } {
+        put("/p/node_modules/@rbxts/bare/package.json", "{}")?
+        let l = Loader.new(Options.standard("/p"))
+        let code: u32 = 0
+        l.packages() catch { Missing { code: found, .. } => { code = found } }
+        assert code == 2688
+    }
+}
