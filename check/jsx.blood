@@ -1,5 +1,18 @@
 namespace check
 
+/// What the names of an element's factories stand for where it is. The symbols are those of
+/// the names, so an imported one is the import.
+@derive(Copy)
+pub struct JsxNames {
+    /// The `JSX` namespace.
+    pub space: u32 = NO_SYM
+    /// The variable the factory's name starts with, and the one the fragments' starts with.
+    pub root: u32 = NO_SYM
+    pub group: u32 = NO_SYM
+    /// What the last one means.
+    pub group_value: u32 = NO_SYM
+}
+
 /// What the attributes of an element give its component.
 priv struct Given {
     ty: u32
@@ -30,8 +43,9 @@ pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 /// The type called `name` in the `JSX` namespace an element sees, if there is one.
 priv fn Checker.jsx_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> Option<u32> {
-    let .Some(space) = c.b.jsx_space.lookup(id) else { return .None }
-    let .Some(sym) = c.b.member_of(space, name, .Type) else { return .None }
+    let .Some(names) = c.b.jsx.lookup(id) else { return .None }
+    if names.space == NO_SYM { return .None }
+    let .Some(sym) = c.b.member_of(names.space, name, .Type) else { return .None }
     .Some(c.symbol_named(a, id, c.b.through(sym, .Type) ?? NO_SYM, "JSX.$name", args.clone()))
 }
 
@@ -65,7 +79,8 @@ priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty
 /// Checks a fragment, which is an element of the component its factory names.
 priv fn Checker.jsx_fragment(mut c: Checker, a: syntax.Ast, id: u32, children: Vec<u32>) {
     let ty = ANY
-    if c.b.jsx_group.lookup(id) is .Some(root) && root != NO_SYM {
+    let root = if c.b.jsx.lookup(id) is .Some(names) { names.group_value } else { NO_SYM }
+    if root != NO_SYM {
         if c.b.syms[root].name == "Fragment" {
             ty = c.symbol_type(a, root)
         } else if c.b.member_of(c.b.value_of(root), "Fragment", .Value) is .Some(sym) && c.b.syms[sym].kind is .Const | .Let {
@@ -630,13 +645,20 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     let names: Vec<str> = [a.files[file].jsx_factory.clone()]
     let is_group = a.nodes[id].data is .JsxFragment(_)
     if is_group { names.push(a.files[file].jsx_fragment.clone()) }
+    let known = JsxNames {}
     for i in 0..names.len() {
         let path = names[i].clone()
         let root = path[0..path.find(".") ?? path.len()].clone()
         if b.find(root, .Value) is .Some(sym) {
             // An element is a use of what makes it, so an import of that stays.
             let made = b.follow(a, id, sym, .Value)
-            if i == 0 { b.of[id] = made } else { b.jsx_group.insert(id, made) }
+            if i == 0 {
+                b.of[id] = made
+                known.root = sym
+            } else {
+                known.group = sym
+                known.group_value = made
+            }
         } else if i == 0 {
             b.report(id, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.")
         } else {
@@ -648,6 +670,7 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     let space: Option<u32> = .None
     if b.find(own, .Space) is .Some(holder) { space = b.member_of(b.follow(a, id, holder, .Space), "JSX", .Space) }
     if space is .None { space = b.scopes[0].spaces.lookup("JSX") }
-    if space is .Some(sym) && b.through(sym, .Space) is .Some(to) { b.jsx_space.insert(id, to) }
+    if space is .Some(sym) && b.through(sym, .Space) is .Some(to) { known.space = to }
+    b.jsx.insert(id, known)
     b.visit_all(a, a.children(id))
 }
