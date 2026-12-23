@@ -13,6 +13,9 @@ for (const [name, count] of labeled) print(name, count);
 for (const each of open) print(each.size(), each[0]);
 for (const each of named) print(each);
 for (const [first, second] of named) print(first, second);
+for (const [first, ...others] of named) print(first, others);
+for (const [key, ...others] of map) print(key, others);
+for (const [name, ...others] of labeled) print(name, others);
 for (const each of either) print(each);
 
 const taken: Array<[string, number]> = [];
