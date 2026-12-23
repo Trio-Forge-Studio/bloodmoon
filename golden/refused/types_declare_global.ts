@@ -2,14 +2,14 @@ declare global {
 	interface GlobalRefused {
 		own: number;
 	}
-	interface GlobalRefusals {
+	interface GlobalRefused {
 		make(this: void, value: number): GlobalRefused;
 	}
-	var refusals: GlobalRefusals;
 }
 // ---
-const text: string = refusals.make(1).own; // differs: the message or its place
-const missing = refusals.other; // differs: the message or its place
+declare global { const refusedOne: GlobalRefused; } const text: string = refusedOne.make(1).own; // differs: TypeScript points at the variable
+declare global { const refusedTwo: GlobalRefused; } const missing = refusedTwo.other; // differs: TypeScript points at the property
+declare global { function refuseThree(value: number): GlobalRefused; } refuseThree("three");
 zzUnknown(1);
 function inner() { declare global { const innerGlobal: number; } }
 namespace Inside { declare global { const nestedGlobal: number; } }
