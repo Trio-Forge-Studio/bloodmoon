@@ -6,7 +6,7 @@ What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
 
 Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
+array literals with spreads (also of mapped types, enums, namespaces and classes), `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
