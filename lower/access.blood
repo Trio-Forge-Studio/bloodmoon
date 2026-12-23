@@ -1,0 +1,65 @@
+namespace lower
+
+/// Reports a member that roblox-ts does not read: `addIndexDiagnostics`.
+pub fn Lower.check_access(mut l: Lower, a: syntax.Ast, id: u32) {
+    l.not_method(a, id)
+    let (object, name) = match a.nodes[id].data {
+        .Member { object, name, .. } => (object, name.clone())
+        .Index { object, index, .. } => (object, l.index_name(a, index))
+        _ => { return }
+    }
+    l.check_prototype(a, id)
+    if name == "length" && l.may_be_tuple(l.type_of(a, object)) { l.refuse(id, rbxts.NO_LENGTH_INDEX_IN_TUPLES) }
+}
+
+/// Reports `a.prototype`, also where it is written.
+pub fn Lower.check_prototype(mut l: Lower, a: syntax.Ast, id: u32) {
+    let (object, name) = match a.nodes[id].data {
+        .Member { object, name, .. } => (object, name.clone())
+        .Index { object, index, .. } => (object, literal_text(a, index))
+        _ => { return }
+    }
+    // roblox-ts only looks for `prototype` on a name, or on members of one.
+    if name == "prototype" && (a.nodes[object].data is .This || is_path(a, object)) { l.refuse(id, rbxts.NO_PROTOTYPE) }
+}
+
+/// `length` when `index` may be that.
+priv fn Lower.index_name(l: Lower, a: syntax.Ast, index: u32) -> str {
+    for part in l.c.t.parts(l.bound(l.type_of(a, index))) {
+        if l.c.t.kinds[part] is .StrLit { value, .. } && value == "length" { return value.clone() }
+    }
+    ""
+}
+
+priv fn literal_text(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .Str(text) | .TplText(text) => text.clone()
+        _ => ""
+    }
+}
+
+/// Whether `id` is `a`, `a.b` or `a["b"]`, without anything around it.
+priv fn is_path(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) => true
+        .Member { object, .. } => is_path(a, object)
+        .Index { object, index, .. } => is_literal(a, index) && is_path(a, object)
+        _ => false
+    }
+}
+
+priv fn is_literal(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Str(_) | .TplText(_) | .Num(_) }
+
+priv fn Lower.may_be_tuple(l: Lower, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Tuple(_) => true
+        .Param { bound: .Some(b), .. } => l.may_be_tuple(b)
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if l.may_be_tuple(i) { return true }
+            }
+            false
+        }
+        _ => l.c.is_lua_tuple(ty)
+    }
+}

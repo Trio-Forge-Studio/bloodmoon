@@ -802,12 +802,13 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
 
 /// The property `name` of `ty` as `receiver`, which has everything `ty` has, sees it.
 pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, receiver: u32) -> Option<Prop> {
+    if name == "length" && c.tuple_length(ty) is .Some(p) { return .Some(p) }
     let at = c.apparent(ty)
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_prop(a, sym, name)
         .Ref { sym, args, .. } => c.member_of(a, sym, args, name, receiver)
-        .ClassOf { sym, args, .. } => c.static_of(a, sym, args, name)
+        .ClassOf { sym, args, .. } => if c.static_of(a, sym, args, name) is .Some(p) { .Some(p.clone()) } else { c.prototype_of(a, sym, name) }
         .Object(shape) => {
             for p in c.t.shapes[shape].props {
                 if p.name == name { return .Some(p.clone()) }
@@ -2007,6 +2008,10 @@ pub fn Checker.is_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool
         return false
     }
     if ty == ANY || !c.is_nullish(ty) { return true }
+    if a.nodes[id].data is .Null || a.text(id) == "undefined" {
+        c.report(id, 18050, "The value '${a.text(id)}' cannot be used here.")
+        return false
+    }
     if named { c.report(id, 18048, "'${a.text(id)}' is possibly 'undefined'.") } else { c.report(id, 2532, "Object is possibly 'undefined'.") }
     false
 }
