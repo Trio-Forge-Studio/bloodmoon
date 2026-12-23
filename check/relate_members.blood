@@ -1,0 +1,404 @@
+namespace check
+
+// Comparing objects by what they hold: properties, elements, signatures and index signatures.
+
+/// Compares properties. `skip` names those already compared; `optional` keeps to the
+/// optional ones.
+pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, optional: bool, skip: Vec<str>, state: u8) -> u8 {
+    let source = c.t.kinds[x].clone()
+    if c.t.kinds[y] is .Tuple { .. } {
+        if c.is_list(x) { return c.relate_tuple(a, rel, x, y, skip, state) }
+        if c.t.kinds[y] is .Tuple { items, form } && c.tuple_fixed(items, form) < items.len() { return NO }
+    }
+    let every = (rel == Rel.Sub || rel == Rel.StrictSub) && c.literal_node(x) == 0 && !(source is .Tuple { .. })
+    let wanted = c.all_props(a, y)
+    let mine: Vec<Option<Prop>> = []
+    for p in wanted {
+        let have = c.function_prop(a, x, p.name)
+        if have is .None && !optional && (every || !p.opt) { return NO }
+        mine.push(move have)
+    }
+    if c.literal_node(y) != 0 {
+        for p in c.all_props(a, x) {
+            if !skip.contains(p.name) && c.prop(a, y, p.name) is .None && p.ty != UNDEFINED { return NO }
+        }
+    }
+    let out = YES
+    for i in 0..wanted.len() {
+        if skip.contains(wanted[i].name) || (optional && !wanted[i].opt) { continue }
+        let .Some(have) = mine[i] else { continue }
+        out = std.num.min(out, c.relate_prop(a, rel, have, wanted[i], rel == Rel.Compare, state))
+        if out == NO { return NO }
+    }
+    out
+}
+
+pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, want: Prop, lax: bool, state: u8) -> u8 {
+    if rel == Rel.StrictSub && have.readonly && !want.readonly { return NO }
+    if !c.access_fits(a, have.decl, want.decl) { return NO }
+    let open = want.ty == ANY || (want.ty == UNKNOWN && rel != Rel.StrictSub)
+    let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.read_type(have), c.read_type(want), BOTH_SIDES, state) }
+    if out != NO && !lax && have.opt && !want.opt { return NO }
+    out
+}
+
+pub fn Checker.relate_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, news: bool, state: u8) -> u8 {
+    if x == ANY_FUNC || y == ANY_FUNC { return YES }
+    let wanted = if news { c.news_of(a, y) } else { c.calls_of(a, y) }
+    if wanted.len() == 0 { return YES }
+    let given = if news { c.news_of(a, x) } else { c.calls_of(a, x) }
+    if news && given.len() > 0 && !c.ctor_fits(a, given[0], wanted[0]) { return NO }
+    let same_decl = given.len() == wanted.len()
+    if same_decl {
+        for i in 0..given.len() {
+            if c.t.sigs[given[i]].node != c.t.sigs[wanted[i]].node { same_decl = false }
+        }
+    }
+    if same_decl && c.identity(a, x) == c.identity(a, y) {
+        let out = YES
+        for i in 0..given.len() {
+            out = std.num.min(out, c.relate_sig(a, rel, c.erased(a, given[i]), c.erased(a, wanted[i]), state))
+            if out == NO { return NO }
+        }
+        return out
+    }
+    if given.len() == 1 && wanted.len() == 1 {
+        if rel == Rel.Compare { return c.relate_sig(a, rel, c.erased(a, given[0]), c.erased(a, wanted[0]), state) }
+        return c.relate_sig(a, rel, given[0], wanted[0], state)
+    }
+    let out = YES
+    for want in wanted {
+        let target = c.erased(a, want)
+        let best = NO
+        for have in given {
+            best = c.relate_sig(a, rel, c.erased(a, have), target, state)
+            if best != NO { break }
+        }
+        if best == NO { return NO }
+        out = std.num.min(out, best)
+    }
+    out
+}
+
+/// A generic signature with its parameters forgotten.
+pub fn Checker.erased(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    let formal = c.t.sigs[sig].type_params.clone()
+    if formal.len() == 0 { return sig }
+    let _ = c.ret_of(a, sig)
+    let any: Vec<u32> = [ANY for _ in formal]
+    c.applied(a, sig, formal, any)
+}
+
+/// A generic signature with its type parameters given.
+pub fn Checker.applied(mut c: Checker, a: syntax.Ast, sig: u32, formal: Vec<u32>, actual: Vec<u32>) -> u32 {
+    let _ = c.ret_of(a, sig)
+    let made = c.t.sigs[c.subst_sig(a, sig, formal, actual)].clone()
+    made.type_params = []
+    c.t.sig(move made)
+}
+
+/// `(...args: any[]) => any`, which every function fits.
+pub fn Checker.is_top_sig(mut c: Checker, a: syntax.Ast, sig: u32) -> bool {
+    let s = c.t.sigs[sig].clone()
+    if s.type_params.len() > 0 || s.params.len() != 1 || !s.params[0].rest { return false }
+    if s.this_ty is .Some(t) && t != ANY { return false }
+    let held = if c.is_array(s.params[0].ty) { c.element_type(a, s.params[0].ty) ?? UNKNOWN } else { s.params[0].ty }
+    (held == ANY || held == NEVER) && (c.ret_of(a, sig) == ANY || c.ret_of(a, sig) == UNKNOWN)
+}
+
+pub fn Checker.relate_sig(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, state: u8) -> u8 {
+    let strict_top = rel == Rel.Sub || rel == Rel.StrictSub
+    c.compare_sigs(a, rel, have, want, false, false, rel == Rel.StrictSub, strict_top, state)
+}
+
+/// Whether a function `have` can stand for `want`. `callback` is set for the parameters of
+/// parameters, which are compared the lax way when `lax` is too.
+pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, callback: bool, lax: bool, arity: bool, strict_top: bool, state: u8) -> u8 {
+    if have == want { return YES }
+    if c.is_top_sig(a, want) && !(strict_top && c.is_top_sig(a, have)) { return YES }
+    if strict_top && c.is_top_sig(a, have) && !c.is_top_sig(a, want) { return NO }
+    let mine = have
+    let wanted_n = c.param_count(want)
+    if !c.has_rest(want) {
+        let more = if arity { c.has_rest(mine) || c.param_count(mine) > wanted_n } else { c.min_args(a, mine) > wanted_n }
+        if more { return NO }
+    }
+    if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params {
+        mine = c.sig_in_context(a, mine, want)
+    }
+    let mine_n = c.param_count(mine)
+    let mine_rest = c.odd_rest(a, mine)
+    let want_rest = c.odd_rest(a, want)
+    let strict = !callback && !c.is_method_sig(a, want)
+    let out = YES
+    if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
+        let ok = if strict { NO } else { c.relate(a, rel, this, other, BOTH_SIDES, state) }
+        if ok == NO { ok = c.relate(a, rel, other, this, BOTH_SIDES, state) }
+        if ok == NO { return NO }
+        out = std.num.min(out, ok)
+    }
+    let odd = mine_rest is .Some(_) || want_rest is .Some(_)
+    let count = if odd { std.num.min(mine_n, wanted_n) } else { std.num.max(mine_n, wanted_n) }
+    for i in 0..count {
+        let last = odd && i + 1 == count
+        let taken = if last { Option<u32>.Some(c.rest_or_any(a, mine, i)) } else { c.param_at(a, mine, i) }
+        let given = if last { Option<u32>.Some(c.rest_or_any(a, want, i)) } else { c.param_at(a, want, i) }
+        let .Some(s) = taken else { continue }
+        let .Some(t) = given else { continue }
+        if s == t && !arity { continue }
+        let one = NO
+        let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
+        let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
+        if inner is .Some(p) && outer is .Some(q) && c.t.sigs[p].guard is .None && c.t.sigs[q].guard is .None && c.is_nullish(s) == c.is_nullish(t) {
+            one = c.compare_sigs(a, rel, q, p, true, !strict, arity, false, state)
+        } else {
+            if !callback && !strict { one = c.relate(a, rel, s, t, BOTH_SIDES, state) }
+            if one == NO { one = c.relate(a, rel, t, s, BOTH_SIDES, state) }
+        }
+        if one != NO && arity && i >= c.min_args(a, mine) && i < c.min_args(a, want) && c.relate(a, rel, s, t, BOTH_SIDES, state) != NO { one = NO }
+        if one == NO { return NO }
+        out = std.num.min(out, one)
+    }
+    let wanted = c.ret_or_any(a, want)
+    if wanted == VOID || wanted == ANY { return out }
+    if c.t.sigs[want].guard is .Some(g) {
+        let .Some(h) = c.t.sigs[mine].guard else { return NO }
+        if h.param != g.param { return NO }
+        return std.num.min(out, c.relate(a, rel, h.ty, g.ty, BOTH_SIDES, state))
+    }
+    let ret = c.ret_or_any(a, mine)
+    let fits = if callback && lax { c.relate(a, rel, wanted, ret, BOTH_SIDES, state) } else { NO }
+    if fits == NO { fits = c.relate(a, rel, ret, wanted, BOTH_SIDES, state) }
+    std.num.min(out, fits)
+}
+
+/// What a signature returns, or `any` while that is being worked out.
+pub fn Checker.ret_or_any(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    if c.t.sigs[sig].pending && c.is_asked(c.t.sigs[sig].node) { ANY } else { c.ret_of(a, sig) }
+}
+
+/// Whether a signature was written as a method, whose parameters go both ways.
+pub fn Checker.is_method_sig(c: Checker, a: syntax.Ast, sig: u32) -> bool {
+    a.nodes[c.t.sigs[sig].node].data is .Func { kind: .Method, .. }
+}
+
+/// The only signature of a type that has nothing else.
+pub fn Checker.lone_sig(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if !(c.t.kinds[ty] is .Object(_) | .Ref { .. }) || c.is_array(ty) { return .None }
+    let calls = c.calls_of(a, ty)
+    if calls.len() != 1 || c.news_of(a, ty).len() > 0 || c.all_props(a, ty).len() > 0 || c.indexes_of(a, ty).len() > 0 { return .None }
+    .Some(calls[0])
+}
+
+/// Whether two signatures are the same, or alike when `partial`.
+pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: bool, no_this: bool, no_ret: bool) -> u8 {
+    if x == y { return YES }
+    let n = c.param_count(x)
+    let m = c.param_count(y)
+    let alike = n == m && c.min_args(a, x) == c.min_args(a, y) && c.has_rest(x) == c.has_rest(y)
+    if !alike && !(partial && c.min_args(a, x) <= c.min_args(a, y)) { return NO }
+    let mine = c.t.sigs[x].type_params.clone()
+    let others = c.t.sigs[y].type_params.clone()
+    if mine.len() != others.len() { return NO }
+    let left = x
+    if mine.len() > 0 {
+        left = c.applied(a, x, mine, others)
+        for i in 0..mine.len() {
+            let bound = c.subst(a, c.limit_of(a, mine[i]) ?? UNKNOWN, mine, others)
+            if !c.identical(a, bound, c.limit_of(a, others[i]) ?? UNKNOWN) { return NO }
+        }
+    }
+    let out = YES
+    if !no_this && c.t.sigs[left].this_ty is .Some(s) && c.t.sigs[y].this_ty is .Some(t) {
+        out = c.relate(a, .Same, s, t, BOTH_SIDES, 0)
+        if out == NO { return NO }
+    }
+    for i in 0..m {
+        out = std.num.min(out, c.relate(a, .Same, c.param_at(a, y, i) ?? ANY, c.param_at(a, left, i) ?? ANY, BOTH_SIDES, 0))
+        if out == NO { return NO }
+    }
+    if no_ret { return out }
+    let guard = c.t.sigs[left].guard
+    let other = c.t.sigs[y].guard
+    if guard is .Some(g) {
+        let .Some(h) = other else { return NO }
+        if g.param != h.param { return NO }
+        return std.num.min(out, c.relate(a, .Same, g.ty, h.ty, BOTH_SIDES, 0))
+    }
+    if other is .Some(_) { return NO }
+    std.num.min(out, c.relate(a, .Same, c.ret_or_any(a, left), c.ret_or_any(a, y), BOTH_SIDES, 0))
+}
+
+pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, primitive: bool, state: u8) -> u8 {
+    let wanted = c.indexes_of(a, y)
+    if wanted.len() == 0 { return YES }
+    let by_text = false
+    for i in wanted {
+        if i.key == STR { by_text = true }
+    }
+    let out = YES
+    for want in wanted {
+        if rel != Rel.StrictSub && !primitive && by_text && want.ty == ANY { continue }
+        let one = NO
+        if c.index_for(a, x, want.key) is .Some(have) {
+            one = c.relate(a, rel, have.ty, want.ty, BOTH_SIDES, state)
+        } else if state & FROM_INTER == 0 && (rel != Rel.StrictSub || c.is_fresh(x)) && c.has_open_index(x) {
+            one = YES
+            for p in c.all_props(a, x) {
+                let key = c.key_type(p)
+                if !c.key_applies(a, key, want.key) { continue }
+                // An optional property may be left out, which an index by name allows for.
+                let held = if want.key == NUM { c.read_type(p) } else { p.ty }
+                one = std.num.min(one, c.relate(a, rel, held, want.ty, BOTH_SIDES, state))
+                if one == NO { break }
+            }
+            for i in c.indexes_of(a, x) {
+                if one != NO && c.key_applies(a, i.key, want.key) { one = std.num.min(one, c.relate(a, rel, i.ty, want.ty, BOTH_SIDES, state)) }
+            }
+        }
+        if one == NO { return NO }
+        out = std.num.min(out, one)
+    }
+    out
+}
+
+/// Compares an object with a union by trying every value its telling properties can have.
+pub fn Checker.relate_discriminated(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> u8 {
+    let members: Vec<u32> = []
+    for part in c.t.parts(y) {
+        if c.t.is_object(part) || c.t.kinds[part] is .Inter(_) { members.push(part) }
+    }
+    if members.len() < 2 { return NO }
+    let whole = c.t.union(members)
+    let telling: Vec<Prop> = []
+    let choices: Vec<Vec<u32>> = []
+    let count: u64 = 1
+    for p in c.all_props(a, x) {
+        if !c.is_discriminant(a, whole, p.name) { continue }
+        let types = c.t.parts(c.read_type(p))
+        count *= types.len()
+        if count > 25 || count == 0 { return NO }
+        telling.push(p.clone())
+        choices.push(move types)
+    }
+    if telling.len() == 0 { return NO }
+    let matching: Vec<u32> = []
+    for n in 0..count {
+        let found = false
+        for m in members {
+            let fits = true
+            let rest = n
+            for i in 0..telling.len() {
+                let pick = choices[i][rest % choices[i].len()]
+                rest /= choices[i].len()
+                let .Some(want) = c.prop(a, m, telling[i].name) else {
+                    fits = false
+                    break
+                }
+                let have = Prop { ty: pick, opt: false, ..telling[i].clone() }
+                if c.relate_prop(a, rel, have, want, true, 0) == NO {
+                    fits = false
+                    break
+                }
+            }
+            if fits {
+                found = true
+                if !matching.contains(m) { matching.push(m) }
+            }
+        }
+        if !found { return NO }
+    }
+    let skip: Vec<str> = [p.name.clone() for p in telling]
+    let out = YES
+    for m in matching {
+        out = std.num.min(out, c.relate_props(a, rel, x, m, false, skip, 0))
+        if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, x, m, false, 0)) }
+        if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, x, m, true, 0)) }
+        if out != NO && !(c.t.kinds[x] is .Tuple { .. } && c.t.kinds[m] is .Tuple { .. }) { out = std.num.min(out, c.relate_indexes(a, rel, x, m, false, 0)) }
+        if out == NO { return NO }
+    }
+    out
+}
+
+/// Compares an array or tuple with a tuple, element by element.
+pub fn Checker.relate_tuple(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, skip: Vec<str>, state: u8) -> u8 {
+    let target = c.t.kinds[y].clone()
+    let .Tuple { items: wanted, form } = target else { return NO }
+    let given: Vec<u32> = []
+    let marks: Vec<Elem> = []
+    let readonly = false
+    let source = c.t.kinds[x].clone()
+    if source is .Tuple { items, form: mine } {
+        given = items.clone()
+        for i in 0..items.len() { marks.push(c.t.elem(mine, i)) }
+        readonly = c.t.forms[mine].readonly
+    } else {
+        given.push(c.element_type(a, x) ?? ANY)
+        marks.push(Elem.Rest)
+        readonly = source is .Ref { sym, .. } && sym == c.readonly_sym
+    }
+    if readonly && !c.t.forms[form].readonly { return NO }
+    let slots: Vec<Elem> = [c.t.elem(form, i) for i in 0..wanted.len()]
+    let n = given.len()
+    let m = wanted.len()
+    let endless = marks.contains(Elem.Rest)
+    if !endless && n < least_of(slots) { return NO }
+    if !slots.contains(Elem.Rest) && (m < least_of(marks) || endless || m < n) { return NO }
+    // Elements before the first `...` line up from the front, those after the last from the back.
+    let head: u64 = 0
+    while head < m && slots[head] != Elem.Rest { head += 1 }
+    let tail: u64 = 0
+    while tail < m - head && slots[m - 1 - tail] != Elem.Rest { tail += 1 }
+    let may_skip = skip.len() > 0
+    let out = YES
+    for i in 0..n {
+        let j = if i >= head && head < m { m - 1 - std.num.min(n - 1 - i, tail) } else { i }
+        let mark = marks[i]
+        let slot = slots[j]
+        if slot is .Variadic && !(mark is .Variadic) { return NO }
+        if mark is .Variadic && !(slot is .Rest | .Variadic) { return NO }
+        if slot is .Req && !(mark is .Req) { return NO }
+        if mark is .Rest | .Variadic || slot is .Rest | .Variadic { may_skip = false }
+        if may_skip && skip.contains("$i") { continue }
+        let have = if mark is .Opt { c.t.union([given[i], UNDEFINED]) } else { given[i] }
+        let want = wanted[j]
+        if slot is .Opt { want = c.t.union([want, UNDEFINED]) }
+        if mark is .Variadic && slot is .Rest { want = c.array_of(want) }
+        out = std.num.min(out, c.relate(a, rel, have, want, BOTH_SIDES, state))
+        if out == NO { return NO }
+    }
+    out
+}
+
+/// How many elements a tuple has at the least.
+priv fn least_of(marks: Vec<Elem>) -> u64 {
+    let least: u64 = 0
+    for m in marks {
+        if m is .Req | .Variadic { least += 1 }
+    }
+    least
+}
+
+/// The property `name` of `ty`. What can be called also has those of `Function`.
+pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    if c.prop(a, ty, name) is .Some(p) { return .Some(p) }
+    let sym = c.b.lib_type("Function")
+    if sym == NO_SYM || (c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0) { return .None }
+    let whole = c.t.reference(sym, "Function", [])
+    if whole == ty { .None } else { c.prop(a, whole, name) }
+}
+
+/// The generic signature `sig` with the type arguments that make it take what `want` is given.
+pub fn Checker.sig_in_context(mut c: Checker, a: syntax.Ast, sig: u32, want: u32) -> u32 {
+    let formal = c.t.sigs[sig].type_params.clone()
+    let out: Vec<u32> = []
+    let found = c.match_function(a, want, sig, formal)
+    for p in formal { out.push(found.lookup(p) ?? UNKNOWN) }
+    for i in 0..formal.len() {
+        let kind = c.t.kinds[formal[i]].clone()
+        let .Param { bound: .Some(b), .. } = kind else { continue }
+        let limit = c.subst(a, b, formal, out)
+        if !c.assignable(a, out[i], limit) { out[i] = limit }
+    }
+    c.applied(a, sig, formal, out)
+}

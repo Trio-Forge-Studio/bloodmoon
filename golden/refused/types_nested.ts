@@ -28,22 +28,22 @@ const numbers = made(1);
 const texts = made("a");
 // ---
 const a1: number = new NumberBox().value;
-const a2: string = new NumberBox().value; // differs: the message or its place
+const a2: string = new NumberBox().value;
 const a3: number | undefined = NumberBox.last;
-const a4: string | undefined = NumberBox.last; // differs: the message or its place
+const a4: string | undefined = NumberBox.last; // wording: the lines that say why
 const a5: typeof NumberBox = TextBox; // differs: the message or its place
 const a6: typeof NumberBox = boxed(2);
 numbers.value = 2;
-numbers.value = "b"; // differs: the message or its place
-const b1: typeof numbers = texts; // differs: the message or its place
+numbers.value = "b";
+const b1: typeof numbers = texts; // wording: how a type is shown
 const b2: { value: number } = numbers;
-const b3: { value: string } = numbers; // differs: the message or its place
+const b3: { value: string } = numbers; // wording: how a type is shown
 class C1 extends boxed("a") { value = "b"; }
 class C2 extends boxed("a") { value = 1; } // wording: the message
 const d1: string = new Outer("a").inner("b").one;
-const d2: string = new Outer("a").inner("b").two; // differs: the message or its place
-const d3: number = new Outer("a").inner("b").one; // differs: the message or its place
+const d2: string = new Outer("a").inner("b").two;
+const d3: number = new Outer("a").inner("b").one;
 new Outer("a").inner(1);
 function e1<T>(a: T) { class E { x: T = a; } const e: E = new E(); const t: T = e.x; return t; }
-function e2<T>(a: T) { class E { x: T = 1; } return new E(); } // differs: the message or its place
+function e2<T>(a: T) { class E { x: T = 1; } return new E(); } // wording: the lines that say why
 function e3<T>(a: T) { class E { static x: T = a; } return E.x; }

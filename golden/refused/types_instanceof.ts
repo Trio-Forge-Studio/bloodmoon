@@ -56,5 +56,5 @@ if (holder.a instanceof Derived) holder.a.z; // differs: the message or its plac
 function f1<T>(a: T) { return a instanceof Base ? a.x : 1; }
 function f2<T extends Base>(a: T) { return a instanceof Derived ? a.y : a.x; }
 function f3<T extends string>(a: T) { return a instanceof Base; }
-const r1: number = base instanceof Base; // differs: the message or its place
+const r1: number = base instanceof Base;
 const r2: boolean = base instanceof Base;

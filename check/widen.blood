@@ -1,0 +1,199 @@
+namespace check
+
+// The types of literals once they leave the place they were written in, and what a union
+// comes to when some of its members say no more than others.
+
+/// `ty` without its freshness: properties its target does not know are no longer mistakes.
+pub fn Checker.regular_object(mut c: Checker, ty: u32) -> u32 {
+    let .Object(at) = c.t.kinds[ty] else { return ty }
+    if !c.t.shapes[at].fresh { return ty }
+    if c.r.regulars.lookup(ty) is .Some(known) { return known }
+    let shape = c.t.shapes[at].clone()
+    shape.fresh = false
+    for i in 0..shape.props.len() { shape.props[i].ty = c.regular_object(shape.props[i].ty) }
+    let out = c.t.object(move shape)
+    c.r.regulars.insert(ty, out)
+    out
+}
+
+/// Whether `ty` holds an object literal's own type.
+priv fn Checker.holds_literal(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Object(shape) => c.t.shapes[shape].literal != 0
+        .Union(items) | .Inter(items) | .Tuple { items, .. } => items.any { i => c.holds_literal(i) }
+        .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && c.holds_literal(args[0])
+        _ => false
+    }
+}
+
+/// The type a variable gets from a value of type `ty`: the properties of object literals
+/// that stand together are pooled, so that `[{ a: 1 }, { b: 2 }]` can be asked for both.
+pub fn Checker.widened(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if !c.holds_literal(ty) { return ty }
+    if c.r.widened.lookup(ty) is .Some(known) { return known }
+    let out = c.widen_beside(a, ty, .None)
+    c.r.widened.insert(ty, out)
+    out
+}
+
+/// `beside` holds the types that stand where `ty` does, `ty` among them.
+priv fn Checker.widen_beside(mut c: Checker, a: syntax.Ast, ty: u32, beside: Option<Vec<u32>>) -> u32 {
+    if !c.holds_literal(ty) { return ty }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Object(at) => {
+            let shape = c.t.shapes[at].clone()
+            for i in 0..shape.props.len() {
+                let near: Option<Vec<u32>> = .None
+                if beside is .Some(others) { near = .Some(c.pooled(others, shape.props[i].name)) }
+                shape.props[i].ty = c.widen_beside(a, shape.props[i].ty, near)
+            }
+            if shape.str_index is .Some(held) { shape.str_index = .Some(c.widened(a, held)) }
+            if shape.num_index is .Some(held) { shape.num_index = .Some(c.widened(a, held)) }
+            if beside is .Some(others) {
+                for other in others {
+                    let .Object(from) = c.t.kinds[other] else { continue }
+                    if c.t.shapes[from].literal == 0 || c.t.shapes[from].spread { continue }
+                    for p in c.t.shapes[from].props.clone() {
+                        if shape.props.any({ mine => mine.name == p.name }) { continue }
+                        shape.props.push(Prop { name: p.name.clone(), ty: UNDEFINED, opt: true, decl: p.decl })
+                    }
+                }
+            }
+            shape.literal = 0
+            shape.fresh = false
+            c.t.object(move shape)
+        }
+        .Union(items) => {
+            let near = beside ?? items.clone()
+            let out: Vec<u32> = []
+            for i in items { out.push(c.widen_beside(a, i, .Some(near.clone()))) }
+            let empty = for i in out {
+                if c.is_empty_object(a, i) { break true }
+            } else {
+                false
+            }
+            if empty { c.narrow_union(a, out) } else { c.t.union(out) }
+        }
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.widened(a, i)) }
+            c.t.intersection(out)
+        }
+        .Tuple { items, form } => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.widened(a, i)) }
+            c.t.tuple_in(move out, form)
+        }
+        .Ref { sym, name, args } => {
+            let elem = c.widened(a, args[0])
+            c.t.reference(sym, name, [elem])
+        }
+        _ => ty
+    }
+}
+
+/// What the object literals among `types` hold under `name`.
+priv fn Checker.pooled(c: Checker, types: Vec<u32>, name: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for ty in types {
+        let .Object(at) = c.t.kinds[ty] else { continue }
+        if c.t.shapes[at].literal == 0 { continue }
+        for p in c.t.shapes[at].props {
+            if p.name == name { out.append_copy(c.t.parts(p.ty)) }
+        }
+    }
+    out
+}
+
+/// The union of `ids` without the members that another one covers: what an array literal,
+/// `?:`, `||`, `??` and a function's `return`s come to.
+pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
+    let whole = c.t.union(ids)
+    let parts = c.t.parts(whole)
+    if parts.len() < 2 { return whole }
+    if parts.contains(VOID) && parts.contains(UNDEFINED) { parts = [p for p in parts if p != UNDEFINED] }
+    let empty = for p in parts {
+        if c.t.is_object(p) && c.is_empty_object(a, p) { break true }
+    } else {
+        false
+    }
+    let at = parts.len()
+    while at > 0 {
+        at -= 1
+        let source = parts[at]
+        if !empty && !c.t.is_structured(source) { continue }
+        if c.t.kinds[source] is .Param { .. } && c.t.is_union(c.base_bound(a, source) ?? source) {
+            let others = c.t.union([p for p in parts if p != source])
+            if c.related(a, .StrictSub, source, others) { parts = [p for p in parts if p != source] }
+            continue
+        }
+        let tag: Option<Prop> = .None
+        if !c.t.is_primitive(source) {
+            for p in c.all_props(a, source) {
+                if !p.opt && c.t.is_unit(p.ty) {
+                    tag = .Some(p.clone())
+                    break
+                }
+            }
+        }
+        let covered = for target in parts {
+            if target == source { continue }
+            if tag is .Some(p) && !c.t.is_primitive(target) && c.prop(a, target, p.name) is .Some(q) {
+                if !q.opt && c.t.is_unit(q.ty) && c.t.regular(q.ty) != c.t.regular(p.ty) { continue }
+            }
+            if c.related(a, .StrictSub, source, target) { break true }
+        } else {
+            false
+        }
+        if covered { parts = [p for p in parts if p != source] }
+    }
+    c.t.union(parts)
+}
+
+// ---- Literals in place ----
+
+/// Whether a literal of type `ty` stays one where `want` is asked for.
+pub fn Checker.stays_literal(mut c: Checker, a: syntax.Ast, ty: u32, want: u32) -> bool {
+    let kind = c.t.kinds[want].clone()
+    match kind {
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if c.stays_literal(a, ty, i) { return true }
+            }
+            false
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let limit = c.base_bound(a, want) ?? UNKNOWN
+            for part in c.t.parts(limit) {
+                if part == STR && c.has_text(ty) || part == NUM && c.has_digits(ty) || part == SYMBOL && c.has_unique(ty) { return true }
+            }
+            limit != want && c.stays_literal(a, ty, limit)
+        }
+        .StrLit { .. } | .Keyof(_) | .Tpl { .. } | .Casing { .. } | .EnumLit { value: .Text(_), .. } => c.has_text(ty)
+        .NumLit { .. } | .EnumLit { .. } => c.has_digits(ty)
+        .BoolLit { .. } => c.t.parts(ty).any { p => c.t.is_boolish(p) }
+        .UniqueSym { .. } => c.has_unique(ty)
+        _ => false
+    }
+}
+
+priv fn Checker.has_text(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p => c.t.kinds[p] is .StrLit { .. } | .EnumLit { value: .Text(_), .. } } }
+
+priv fn Checker.has_digits(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p => c.t.kinds[p] is .NumLit { .. } || (c.t.kinds[p] is .EnumLit { .. } && !c.t.is_stringy(p)) } }
+
+priv fn Checker.has_unique(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p => c.t.kinds[p] is .UniqueSym { .. } } }
+
+/// The type a value of type `ty` has where it may change later: in a property or an array.
+/// A literal widens there unless the context asks for one.
+pub fn Checker.in_place(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, want: Option<u32>) -> u32 {
+    if a.nodes[expr].data is .As { .. } { return ty }
+    if want is .Some(w) && c.stays_literal(a, ty, w) { return c.t.regular(ty) }
+    let wide = c.t.widen(ty)
+    let kind = c.t.kinds[wide].clone()
+    match kind {
+        .UniqueSym { .. } => SYMBOL
+        .Union(_) => c.t.regular(wide)
+        _ => wide
+    }
+}

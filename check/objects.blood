@@ -29,11 +29,10 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
     if target is .Some(w) { c.f.literal_want.insert(id, w) } else { let _ = c.f.literal_want.remove(id) }
     let _ = c.f.literal_ty.remove(id)
     // Every shape the literal can take, once a union was spread into it.
-    let forms: Vec<Shape> = [Shape {}]
+    let forms: Vec<Shape> = [Shape { literal: id, fresh: true }]
     let whole: Vec<u32> = []
     let constant = in_const(a, id)
     let any = false
-    let spreads = false
     let run = Run {}
     // Where each name was last written.
     let named: Map<str, u32> = Map.new()
@@ -61,12 +60,12 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 continue
             }
             .Spread(expr) => {
-                spreads = true
                 let ty = c.expr(a, expr, target)
                 c.node_ty[p] = ty
                 if target is .Some(w) { c.node_want.insert(p, w) }
                 c.join_run(mut forms, run)
                 run = Run {}
+                for f in mut forms { f.spread = true }
                 if ty == ANY {
                     any = true
                     continue
@@ -80,11 +79,10 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if name is .Some(n) { want = c.wanted_prop(a, target, n) } else if target is .Some(t) { want = c.wanted_index(a, t, by) }
         if want is .Some(w) { c.node_want.insert(p, w) }
         let ty = c.expr(a, value, want)
-        let is_method = a.nodes[p].data is .MethodDef { .. }
         if constant {
             ty = c.t.regular(ty)
-        } else if !is_method && (want is .None || (want is .Some(w) && !c.has_literal(w))) {
-            ty = c.t.any_symbol(c.t.widen(ty))
+        } else if !(a.nodes[p].data is .MethodDef { .. }) {
+            ty = c.in_place(a, value, ty, want)
         }
         let .Some(n) = name else {
             if c.t.is_symbol(by) {
@@ -102,31 +100,10 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p, key: c.written_key(a, p) })
     }
     c.join_run(mut forms, run)
-    if !spreads { forms[0].literal = true }
     for f in mut forms { seal(mut f, constant) }
     let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     ty
-}
-
-/// What a variable holds when its value may be the literal `{}`: everything else that is not
-/// nullish is a `{}` as well, so TypeScript forgets it.
-pub fn Checker.without_empty(mut c: Checker, ty: u32) -> u32 {
-    if !c.t.is_union(ty) { return ty }
-    let empty: Option<u32> = .None
-    let nullish: Vec<u32> = []
-    for part in c.t.parts(ty) {
-        if part is UNDEFINED | NULL { nullish.push(part) }
-        let .Object(shape) = c.t.kinds[part] else { continue }
-        let s = c.t.shapes[shape].clone()
-        if s.literal && s.props.len() == 0 && s.num_index is .None && s.str_index is .None { empty = .Some(part) }
-        // Beside other literals it has their properties, as `undefined`.
-        if s.literal && s.props.len() > 0 { return ty }
-    }
-    let .Some(found) = empty else { return ty }
-    c.t.settle_literal(found)
-    nullish.push(found)
-    c.t.union(nullish)
 }
 
 /// What reading `name` gives for a member of a union that has no such property, when another
@@ -134,7 +111,7 @@ pub fn Checker.without_empty(mut c: Checker, ty: u32) -> u32 {
 pub fn Checker.missing_prop(mut c: Checker, a: syntax.Ast, part: u32, name: str) -> Option<u32> {
     if is_numeric(name) && c.element_type(a, part) is .Some(ty) { return .Some(ty) }
     if c.string_index(a, part) is .Some(ty) { return .Some(ty) }
-    if c.t.kinds[part] is .Object(shape) && c.t.shapes[shape].literal { .Some(UNDEFINED) } else { .None }
+    if c.t.kinds[part] is .Object(shape) && c.t.shapes[shape].literal != 0 && !c.t.shapes[shape].spread { .Some(UNDEFINED) } else { .None }
 }
 
 /// What `target` wants of a property whose name is only known to be a string or a number.

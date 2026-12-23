@@ -6,7 +6,7 @@ declare function run(f: () => void): void;
 { let x!: string, y: string; print(x, y); }
 { let x!: string, y!: number; print(x, y); }
 { let x!: string; run(() => { x = get(); }); print(x.size()); }
-{ let x!: string; const n: number = x; } // differs: the message or its place
+{ let x!: string; const n: number = x; }
 { let x! = "a"; }
 { let x!: string = "a"; }
 { let x!; } // differs: the message or its place

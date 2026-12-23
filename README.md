@@ -55,6 +55,21 @@ What the effects depend on is marked on the Luau tree: which variable a name sta
 the facts at the top of `luau/tree.blood`. `l.expr` and `l.declared` mark what they make. A
 variable of the program must come from one of them: `luau.name` is for names of the compiler.
 
+### How types compare
+
+Whether one type fits another follows TypeScript's `isTypeRelatedTo`: one function,
+`Checker.relate` in `check/relate.blood`, for assignability, comparability, subtypes and
+identity. What a class or interface does with each type parameter, unknown properties of
+literals and types whose every property is optional are part of it.
+
+| To | Call |
+|---|---|
+| Ask whether a value of one type can go where another is wanted | `c.assignable(a, from, to)` |
+| Ask whether two types overlap, as `===` and `as` do | `c.comparable(a, x, y)` |
+| Ask it in another relation | `c.related(a, .Sub, from, to)` |
+| Report an expression that does not fit, at the part of it that is wrong | `c.expect_assignable(a, at, expr, given, wanted, code)` |
+| Name a type in an error | `c.shown(a, ty)` |
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that

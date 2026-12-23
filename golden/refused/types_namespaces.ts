@@ -6,7 +6,7 @@ let a4: Missing.T4; print(a4!);
 namespace A5 { export namespace B5 {} } let a5: A5.C5.T5; print(a5!); // differs: the message or its place
 namespace A6 { export const x = 1; } A6.x = 2; // differs: the message or its place
 namespace A9 { export const x = 1; } A9 = A9;
-namespace A10 { export let x = 1; } A10.x = "a"; // differs: the message or its place
+namespace A10 { export let x = 1; } A10.x = "a";
 namespace A11 { export namespace B11 { export const x = 1; } } import C11 = A11.B11; C11 = C11;
 namespace A12 { export const x = 1; } import B12 = A12.y; // differs: the message or its place
 import B13 = Missing;
@@ -19,7 +19,7 @@ const A19 = 1; namespace A19 { export const x = 1; } print(A19); // differs: the
 namespace A20 { export const x = 1; } const A20 = 1; print(A20); // differs: the message or its place
 namespace A21 { export const x = 1; } function A21() {} print(A21); // differs: the message or its place
 const B22 = 1; namespace A22 { export const x = 1; } import B22 = A22.x; print(B22); // differs: the message or its place
-namespace A23 { export const x: number = "a"; } print(A23.x); // differs: the message or its place
+namespace A23 { export const x: number = "a"; } print(A23.x);
 namespace A24 { export const x = 1; export const x = 2; } print(A24.x); // differs: the message or its place
 namespace A25.B25 { const x = 1; print(x); } print(A25.B25.x); // differs: the message or its place
 declare namespace A26 { const x: number; } A26.x = 2; // differs: the message or its place

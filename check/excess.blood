@@ -1,127 +1,230 @@
 namespace check
 
-// What a literal says that its target does not know. The literal may stand inside others.
+// What an object literal may not say, and which member of a union it is written for.
 
-/// Reports a property that a literal in `node` has and its target does not: of each literal the
-/// first, unless one inside it has its own. Answers whether there was any.
-pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) -> bool {
-    match a.nodes[node].data {
-        // A cast gives another type, that has nothing to report. `as const` does not.
-        .As { expr, ty } if is_const_word(a, ty) => c.excess_props(a, expr, wanted)
-        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } | .JsxExpr { expr: .Some(expr), .. } => c.excess_props(a, expr, wanted)
-        .Cond { yes, no, .. } => {
-            let from = c.diags.len()
-            let found = c.excess_props(a, yes, wanted) || c.excess_props(a, no, wanted)
-            c.of_union(a, node, wanted, from)
-            found
+/// Whether every property of `ty` is optional, and there is one.
+pub fn Checker.is_weak(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if c.t.kinds[ty] is .Inter(_) {
+        for part in c.t.inter_parts(ty) {
+            if !c.is_weak(a, part) { return false }
         }
-        .Binary { op: .Nullish | .Or | .And, right, .. } => {
-            let from = c.diags.len()
-            let found = c.excess_props(a, right, wanted)
-            c.of_union(a, node, wanted, from)
-            found
+        return true
+    }
+    if !(c.t.kinds[ty] is .Ref { .. } | .Object(_)) || c.is_array(ty) { return false }
+    let props = c.prop_names(a, ty)
+    if props.len() == 0 { return false }
+    for p in props {
+        if !p.opt { return false }
+    }
+    c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0 && c.indexes_of(a, ty).len() == 0
+}
+
+pub fn Types.inter_parts(t: Types, id: u32) -> Vec<u32> {
+    if t.kinds[id] is .Inter(items) { items.clone() } else { [id] }
+}
+
+priv fn Checker.is_jsx(c: Checker, id: u32) -> bool {
+    if c.t.kinds[id] is .Object(shape) { c.t.shapes[shape].jsx } else { false }
+}
+
+/// Whether `y` is weak and `x` has none of its properties.
+pub fn Checker.nothing_shared(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    if !c.is_weak(a, y) { return false }
+    let props = c.prop_names(a, x)
+    if props.len() == 0 && c.calls_of(a, x).len() == 0 && c.news_of(a, x).len() == 0 { return false }
+    let jsx = c.is_jsx(x)
+    for p in props {
+        if (jsx && p.name.contains("-")) || c.knows_prop(a, y, p.name) { return false }
+    }
+    true
+}
+
+/// Whether an object literal for `ty` may have a property `name`.
+pub fn Checker.knows_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    if c.t.is_object(ty) {
+        if c.has_prop(a, ty, name) is .Some(_) || c.index_by_name(a, ty, name) is .Some(_) { return true }
+        // A symbol passes for a string here.
+        return name.starts_with("@@") && c.string_index(a, ty) is .Some(_)
+    }
+    if c.t.kinds[ty] is .Union(_) | .Inter(_) && c.wants_known(ty) {
+        let parts = if c.t.is_union(ty) { c.t.parts(ty) } else { c.t.inter_parts(ty) }
+        for part in parts {
+            if c.knows_prop(a, part, name) { return true }
         }
-        .Array(items) => {
-            let found = false
-            for i in 0..items.len() {
-                if a.nodes[items[i]].data is .Spread(_) { break }
-                if c.item_sought(a, wanted, i) is .Some(want) && c.excess_props(a, items[i], want) { found = true }
+    }
+    false
+}
+
+/// Whether unknown properties of a literal are mistakes for this target.
+pub fn Checker.wants_known(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } | .NonPrimitive => true
+        .Union(items) => {
+            for i in items {
+                if c.wants_known(i) { return true }
             }
-            found
+            false
         }
-        .Object(props) => c.excess_in(a, node, props, wanted)
+        .Inter(items) => {
+            for i in items {
+                if !c.wants_known(i) { return false }
+            }
+            true
+        }
         _ => false
     }
 }
 
-/// Puts what was reported since `from` under a message about `node`, when that may be one of
-/// several types.
-priv fn Checker.of_union(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32, from: u64) {
-    let both = c.node_ty[node]
-    if !c.t.is_union(both) { return }
-    for i in from..c.diags.len() {
-        if c.diags[i].code != 2353 { continue }
-        let head = "Type '${c.shown(a, both)}' is not assignable to type '${c.shown(a, wanted)}'."
-        c.diags[i].code = 2322
-        c.diags[i].text = "$head\n  ${c.diags[i].text}"
+/// Whether `ty` has no members at all, like `{}`.
+pub fn Checker.is_empty_object(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    match c.t.kinds[ty].clone() {
+        .NonPrimitive => true
+        .Ref { .. } | .Object(_) => {
+            if ty == ANY_FUNC { return false }
+            if ty == DEFINED { return true }
+            c.prop_names(a, ty).len() == 0 && c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0 && c.indexes_of(a, ty).len() == 0
+        }
+        .Union(items) => {
+            for i in items {
+                if c.is_empty_object(a, i) { return true }
+            }
+            false
+        }
+        .Inter(items) => {
+            for i in items {
+                if !c.is_empty_object(a, i) { return false }
+            }
+            true
+        }
+        _ => false
     }
 }
 
-priv fn Checker.excess_in(mut c: Checker, a: syntax.Ast, node: u32, props: Vec<u32>, wanted: u32) -> bool {
-    // Whether some target takes any number.
-    let listed = false
-    for part in c.t.parts(wanted) {
-        if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return false }
-        if !c.t.is_stringy(part) && c.element_type(a, part) is .Some(_) { listed = true }
+/// The first property of the literal `x` that `y` has no place for, or that no member of
+/// the union `y` takes.
+pub fn Checker.excess_prop(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<Prop> {
+    if !c.wants_known(y) { return .None }
+    if (rel == Rel.Assign || rel == Rel.Compare) && !c.is_jsx(x) && c.is_empty_object(a, y) { return .None }
+    let node = c.literal_node(x)
+    let jsx = c.is_jsx(x)
+    let known = y
+    let members: Vec<u32> = []
+    if c.t.is_union(y) {
+        known = c.discriminated(a, rel, x, y) ?? c.without_primitives(y)
+        members = c.t.parts(known)
     }
-    // Everything fits `{}`.
-    if !c.t.is_union(wanted) && !listed && c.indexes_of(a, wanted).len() == 0 && c.all_props(a, wanted).len() == 0 { return false }
-    let targets = c.told_apart(a, props, wanted)
-    let found = false
-    let extra: Option<(u32, str)> = .None
-    for p in props {
-        let key = match a.nodes[p].data {
-            .Prop { key, .. } | .MethodDef { key, .. } => key
-            .Short(name) => name
-            _ => { continue }
+    for p in c.all_props(a, x) {
+        // What a spread brought in was not written here.
+        if (p.decl != node && a.parent(p.decl) != node) || (jsx && p.name.contains("-")) { continue }
+        if !c.knows_prop(a, known, p.name) { return .Some(p.clone()) }
+        if members.len() > 0 {
+            let types: Vec<u32> = []
+            for m in members { types.push(c.prop_or_index(a, m, p.name) ?? UNDEFINED) }
+            let wanted = c.t.union(types)
+            let given = c.read_type(p)
+            if c.relate(a, rel, given, wanted, BOTH_SIDES, 0) == NO { return .Some(p.clone()) }
         }
-        let .Some(name) = c.key_name(a, key) else { continue }
-        let types: Vec<u32> = []
-        for part in targets {
-            if c.asks(a, part, name) is .Some(ty) { types.push(ty) }
-        }
-        if types.len() == 0 {
-            if extra is .None && !(listed && is_numeric(name)) { extra = .Some((key, c.shown_key(a, p, name))) }
-            continue
-        }
-        let .Prop { value, .. } = a.nodes[p].data else { continue }
-        let held = c.t.union(types)
-        // It fits one of several targets, but says something wrong of another.
-        if targets.len() > 1 && !c.assignable(a, c.node_ty[value], c.t.union([held, UNDEFINED])) {
-            c.report(node, 2322, "Type '${c.shown(a, c.node_ty[node])}' is not assignable to type '${c.shown(a, wanted)}'.")
-            return true
-        }
-        if c.excess_props(a, value, held) { found = true }
     }
-    if found { return true }
-    let .Some(at) = extra else { return false }
-    let shapes = c.t.union([x for x in targets if c.is_shape(x)])
-    c.report(at.0, 2353, "Object literal may only specify known properties, and '${at.1}' does not exist in type '${c.shown(a, shapes)}'.")
-    true
+    .None
 }
 
-/// Whether `ty` is an object, which an error about a literal names; it leaves the rest out.
-priv fn Checker.is_shape(c: Checker, ty: u32) -> bool {
-    c.t.kinds[ty] is .Object(_) | .Ref { .. } | .Mapped { .. } | .Tuple { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. }
-}
+pub fn Checker.has_excess(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool { c.excess_prop(a, rel, x, y) is .Some(_) }
 
-/// The name of a property as its literal writes it.
-priv fn Checker.shown_key(c: Checker, a: syntax.Ast, prop: u32, name: str) -> str {
-    let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[prop].data else { return name.clone() }
-    if a.nodes[key].data is .Computed(_) { a.text(key) } else { name.clone() }
-}
-
-/// The members of a union an object literal can be, by the properties that tell them apart.
-priv fn Checker.told_apart(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32) -> Vec<u32> {
-    let all = c.t.parts(wanted)
-    let left = all.clone()
-    if all.len() == 1 { return left }
-    for p in props {
-        let .Prop { key, value } = a.nodes[p].data else { continue }
-        let .Some(name) = c.key_name(a, key) else { continue }
-        let literal = false
-        let types: Vec<Option<u32>> = []
-        for part in all {
-            let ty: Option<u32> = if c.prop(a, part, name) is .Some(held) { .Some(c.read_type(held)) } else { .None }
-            if ty is .Some(t) && c.has_literal(t) { literal = true }
-            types.push(ty)
-        }
-        if !literal { continue }
-        let kept: Vec<u32> = []
-        for i in 0..all.len() {
-            if left.contains(all[i]) && (types[i] is .None || c.assignable(a, c.node_ty[value], types[i] ?? ANY)) { kept.push(all[i]) }
-        }
-        if kept.len() > 0 { left = move kept }
+/// `ty` without its primitives, when it also has `object`.
+pub fn Checker.without_primitives(mut c: Checker, ty: u32) -> u32 {
+    let parts = c.t.parts(ty)
+    if !parts.contains(NON_PRIMITIVE) { return ty }
+    let kept: Vec<u32> = []
+    for p in parts {
+        if !c.t.is_primitive(p) { kept.push(p) }
     }
-    left
+    c.t.union(kept)
+}
+
+/// What reading `name` from `ty` gives, by a property or an index signature.
+pub fn Checker.prop_or_index(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    if c.prop(a, ty, name) is .Some(p) { return .Some(c.read_type(p)) }
+    c.index_by_name(a, ty, name)
+}
+
+/// What the index signature that covers the property `name` holds.
+pub fn Checker.index_by_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    if name.starts_with("@@") { return c.symbol_index(a, ty, name) }
+    if c.indexes_of(a, ty).len() == 0 { return .None }
+    let key = c.t.str_lit(name, false)
+    let .Some(i) = c.index_for(a, ty, key) else { return .None }
+    .Some(i.ty)
+}
+
+/// Whether `name` tells the members of a union apart: their types for it differ, and one
+/// is a literal.
+pub fn Checker.is_discriminant(mut c: Checker, a: syntax.Ast, union: u32, name: str) -> bool {
+    let first: Option<u32> = .None
+    let differs = false
+    let literal = false
+    for part in c.t.parts(union) {
+        if c.t.is_primitive(part) { continue }
+        let .Some(p) = c.prop(a, part, name) else { continue }
+        let ty = c.read_type(p)
+        if first is .Some(old) { differs = differs || old != ty } else { first = .Some(ty) }
+        literal = literal || c.is_literal_type(ty)
+    }
+    differs && literal
+}
+
+/// A union of literals, or `boolean`.
+pub fn Checker.is_literal_type(c: Checker, ty: u32) -> bool {
+    for part in c.t.parts(ty) {
+        if !c.t.is_unit(part) { return false }
+    }
+    ty != NEVER
+}
+
+/// The members of the union `y` that the literal properties of `x` leave.
+pub fn Checker.discriminated(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<u32> {
+    let names: Vec<str> = []
+    let types: Vec<u32> = []
+    for p in c.all_props(a, x) {
+        if c.is_discriminant(a, y, p.name) {
+            names.push(p.name.clone())
+            types.push(c.read_type(p))
+        }
+    }
+    if names.len() == 0 { return .None }
+    let left = c.keep_matching(a, rel, y, names, types)
+    if left == y { .None } else { .Some(left) }
+}
+
+/// The members of the union `y` whose properties `names` can have `types`.
+pub fn Checker.keep_matching(mut c: Checker, a: syntax.Ast, rel: Rel, y: u32, names: Vec<str>, types: Vec<u32>) -> u32 {
+    let parts = c.t.parts(y)
+    let keep: Vec<bool> = []
+    for p in parts { keep.push(!c.t.is_primitive(p)) }
+    for n in 0..names.len() {
+        let fits: Vec<bool> = []
+        let matched = false
+        for i in 0..parts.len() {
+            // A member without the property says nothing.
+            let good = true
+            if keep[i] && c.prop_or_index(a, parts[i], names[n]) is .Some(wanted) {
+                good = false
+                for t in c.t.parts(types[n]) {
+                    if c.related(a, rel, t, wanted) {
+                        good = true
+                        break
+                    }
+                }
+                matched = matched || good
+            }
+            fits.push(good)
+        }
+        if matched {
+            for i in 0..parts.len() { keep[i] = keep[i] && fits[i] }
+        }
+    }
+    let kept: Vec<u32> = []
+    for i in 0..parts.len() {
+        if keep[i] { kept.push(parts[i]) }
+    }
+    if kept.len() == 0 { y } else { c.t.union(kept) }
 }

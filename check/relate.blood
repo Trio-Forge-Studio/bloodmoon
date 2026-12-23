@@ -1,0 +1,731 @@
+namespace check
+
+// Whether one type can stand for another: TypeScript's `isTypeRelatedTo` and the
+// `checkTypeRelatedTo` under it.
+
+/// The five relations, from the narrowest to the widest.
+@derive(Copy, Eq)
+pub enum Rel {
+    /// The same type, however it was written.
+    Same
+    /// Removes a member of a union that another one covers.
+    StrictSub
+    /// The first pass over overloads, and the choice among candidates.
+    Sub
+    Assign
+    /// `as`, `===` and `case`.
+    Compare
+}
+
+// What a comparison answers. A conjunction is the smallest answer.
+pub const NO: u8 = 0
+/// Not known, and not to be remembered.
+const UNSURE: u8 = 1
+/// True if a pair still being compared is.
+const MAYBE: u8 = 2
+pub const YES: u8 = 3
+
+// The side that got deeper in a comparison.
+const FROM_SIDE: u8 = 1
+const TO_SIDE: u8 = 2
+const BOTH_SIDES: u8 = 3
+
+// What an intersection around the pair already looks after.
+const FROM_INTER: u8 = 1
+const TO_INTER: u8 = 2
+
+// How a type changes with one of its parameters.
+const COVARIANT: u8 = 1
+const CONTRAVARIANT: u8 = 2
+const BIVARIANT: u8 = 3
+const INDEPENDENT: u8 = 4
+/// A mapped or conditional type was in the way, so only the members can tell.
+const UNRELIABLE: u8 = 16
+
+/// One comparison and everything it leads to.
+priv struct Walk {
+    rel: Rel = .Assign
+    /// Pairs that may be assumed, in the order they came up.
+    maybe: Vec<u64> = []
+    open: Set<u64> = Set.new()
+    from: Vec<u32> = []
+    to: Vec<u32> = []
+    /// The sides that nest without end.
+    wide: u8 = 0
+    /// The least certain answer the operators got since they were asked.
+    partial: u8 = YES
+    /// It met a type Bloodmoon cannot work out, which every use has to report.
+    vague: bool = false
+}
+
+pub struct Relating {
+    priv done: Map<u64, bool> = Map.new()
+    priv now: Walk = Walk {}
+    /// By interface or alias.
+    priv variances: Map<u32, Vec<u8>> = Map.new()
+    /// Set when a comparison went through a type whose variance cannot be trusted.
+    pub unreliable: bool = false
+    /// By object literal type: itself without its freshness, and widened.
+    pub regulars: Map<u32, u32> = Map.new()
+    pub widened: Map<u32, u32> = Map.new()
+}
+
+/// Whether a value of type `from` can go where `to` is wanted.
+pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.related(a, .Assign, from, to) }
+
+/// Whether the two types overlap, as `===` and `case` ask.
+pub fn Checker.comparable(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    x == UNDEFINED || y == UNDEFINED || x == NULL || y == NULL || c.related(a, .Compare, x, y) || c.related(a, .Compare, y, x)
+}
+
+pub fn Checker.identical(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool { c.related(a, .Same, x, y) }
+
+pub fn Checker.related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u32) -> bool {
+    if from == to { return true }
+    let outer = std.mem.replace(mut c.r.now, Walk { rel })
+    let out = c.relate(a, rel, from, to, BOTH_SIDES, 0)
+    c.r.now = move outer
+    out != NO
+}
+
+/// Whether `from` takes its part in fitting an intersection that holds `to`.
+pub fn Checker.fits_part(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let outer = std.mem.replace(mut c.r.now, Walk { rel: .Assign })
+    let out = c.relate(a, .Assign, from, to, TO_SIDE, TO_INTER)
+    c.r.now = move outer
+    out != NO
+}
+
+/// Compares two types for an operator, as part of the comparison that asked it.
+pub fn Checker.fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    c.fits_by(a, from, to, BOTH_SIDES)
+}
+
+/// The same where `to` is still what was asked for, and `from` was worked out.
+pub fn Checker.fits_from(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, FROM_SIDE) }
+
+pub fn Checker.fits_to(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, TO_SIDE) }
+
+priv fn Checker.fits_by(mut c: Checker, a: syntax.Ast, from: u32, to: u32, sides: u8) -> bool {
+    let rel = c.r.now.rel
+    let out = c.relate(a, rel, from, to, sides, 0)
+    if out != NO { c.r.now.partial = std.num.min(c.r.now.partial, out) }
+    out != NO
+}
+
+/// What an operator makes of the pair, if either type is one.
+pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<u8> {
+    let before = std.mem.replace(mut c.r.now.partial, YES)
+    let found = c.op_fits(a, x, y)
+    let sure = std.mem.replace(mut c.r.now.partial, before)
+    if c.t.kinds[x] is .Cond { .. } | .Mapped { .. } || c.t.kinds[y] is .Cond { .. } | .Mapped { .. } { c.r.unreliable = true }
+    let .Some(fits) = found else { return .None }
+    .Some(if fits { sure } else { NO })
+}
+
+/// `id` as a comparison sees it: no fresh literal, and no access that can be worked out.
+pub fn Checker.normal(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    match c.t.kinds[id] {
+        .Access { .. } => c.simpler(a, id) ?? id
+        .StrLit { fresh: true, .. } | .NumLit { fresh: true, .. } | .BoolLit { fresh: true, .. } | .EnumLit { fresh: true, .. } | .Union(_) => c.t.regular(id)
+        _ => id
+    }
+}
+
+/// Anything with members, parts or a type parameter in it.
+pub fn Types.is_structured(t: Types, id: u32) -> bool {
+    !(t.kinds[id] is .Any | .Unknown | .Never | .NonPrimitive) && !t.is_primitive(id)
+}
+
+pub fn Types.is_primitive(t: Types, id: u32) -> bool {
+    t.kinds[id] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .Undefined | .Null | .Void | .Symbol | .UniqueSym { .. }
+}
+
+/// Whether `id` has members of its own.
+pub fn Types.is_object(t: Types, id: u32) -> bool { t.kinds[id] is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Space { .. } | .ClassOf { .. } }
+
+/// A type parameter, or an operator waiting for one.
+pub fn Types.is_waiting(t: Types, id: u32) -> bool {
+    t.kinds[id] is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. }
+}
+
+/// The object literal whose own type this is, or 0.
+pub fn Checker.literal_node(c: Checker, id: u32) -> u32 {
+    if c.t.kinds[id] is .Object(shape) { c.t.shapes[shape].literal } else { 0 }
+}
+
+/// Whether `id` is an object literal's type where it was written, so that properties its
+/// target does not know are mistakes.
+pub fn Checker.is_fresh(c: Checker, id: u32) -> bool {
+    if c.t.kinds[id] is .Object(shape) { c.t.shapes[shape].fresh } else { false }
+}
+
+/// What holds without looking inside either type.
+pub fn Checker.simply(c: Checker, rel: Rel, x: u32, y: u32) -> bool {
+    if rel == Rel.Same { return false }
+    if c.simply_one_way(rel, x, y) { return true }
+    rel == Rel.Compare && y != NEVER && c.simply_one_way(rel, y, x)
+}
+
+pub fn Checker.simply_one_way(c: Checker, rel: Rel, x: u32, y: u32) -> bool {
+    if y == ANY || x == NEVER { return true }
+    if y == UNKNOWN { return !(rel == Rel.StrictSub && x == ANY) }
+    if y == NEVER { return false }
+    if x == ANY { return rel == Rel.Assign || rel == Rel.Compare }
+    if y == STR { return c.t.is_stringy(x) }
+    if y == NUM { return c.t.is_numeric(x) }
+    if y == SYMBOL { return c.t.kinds[x] is .UniqueSym { .. } }
+    if y == VOID { return x == UNDEFINED }
+    if y == BOOL { return c.t.is_boolish(x) }
+    if y == DEFINED && c.t.is_primitive(x) { return !c.is_nullish(x) && x != VOID }
+    if y == NON_PRIMITIVE { return c.t.is_object(x) && !(rel == Rel.StrictSub && x == DEFINED) }
+    if rel == Rel.Assign || rel == Rel.Compare {
+        // Any number may be a member of an enum of numbers.
+        if c.t.kinds[y] is .EnumLit { .. } && c.t.kinds[x] is .Num | .NumLit { .. } && c.member_fits(x, y) { return true }
+        if c.t.kinds[y] is .Union(items) && items.contains(UNDEFINED) && items.contains(NULL) && items.contains(DEFINED) { return true }
+    }
+    c.t.kinds[x] is .EnumLit { .. } && c.member_fits(x, y)
+}
+
+/// Whether a value of this type is certainly there.
+pub fn Checker.is_solid(c: Checker, id: u32) -> bool {
+    !(c.t.kinds[id] is .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Union(_) | .Inter(_) | .Param { .. } | .Access { .. } | .Cond { .. } | .Later(_))
+}
+
+/// Compares two types on the way through a bigger comparison.
+pub fn Checker.relate(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u32, sides: u8, state: u8) -> u8 {
+    if from == to { return YES }
+    let x = c.normal(a, from)
+    let y = c.normal(a, to)
+    if c.t.kinds[x] is .Later(_) || c.t.kinds[y] is .Later(_) {
+        let _ = c.meets_later(x) || c.meets_later(y)
+        c.r.now.vague = true
+        return YES
+    }
+    if x == y { return YES }
+    if rel == Rel.Same {
+        if c.t.is_primitive(x) || c.t.is_primitive(y) || !c.t.is_structured(x) || !c.t.is_structured(y) { return NO }
+        return c.relate_deep(a, rel, x, y, sides, 0)
+    }
+    if c.t.kinds[x] is .Param { bound: .Some(b), .. } && b == y { return YES }
+    if c.is_solid(x) && c.t.is_union(y) {
+        let there = c.non_null(y)
+        if !c.t.is_union(there) && there != NEVER && there != y {
+            y = c.normal(a, there)
+            if x == y { return YES }
+        }
+    }
+    if c.simply(rel, x, y) { return YES }
+    if !c.t.is_structured(x) && !c.t.is_structured(y) { return NO }
+    if state & TO_INTER == 0 {
+        if c.is_fresh(x) && c.has_excess(a, rel, x, y) { return NO }
+        let judged = c.t.is_primitive(x) || c.t.is_object(x) || c.t.kinds[x] is .Inter(_)
+        if judged && (rel != Rel.Compare || c.t.is_unit(x)) && (c.t.is_object(y) || c.t.kinds[y] is .Inter(_)) && c.nothing_shared(a, x, y) { return NO }
+    }
+    let few_from = c.t.kinds[x] is .Union(items) && items.len() < 4 && !c.t.is_union(y)
+    let few_to = c.t.kinds[y] is .Union(items) && items.len() < 4 && !c.t.is_structured(x)
+    if few_from || few_to { c.relate_members(a, rel, x, y, state) } else { c.relate_deep(a, rel, x, y, sides, state) }
+}
+
+// ---- Unions and intersections ----
+
+pub fn Checker.relate_members(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
+    if c.t.kinds[x] is .Union(items) {
+        let sources = items.clone()
+        if rel == Rel.Compare { return c.some_from(a, rel, sources, y, state) }
+        return c.each_from(a, rel, sources, y, state)
+    }
+    if c.t.is_union(y) {
+        let plain = c.regular_object(x)
+        return c.some_to(a, rel, plain, y, state)
+    }
+    if c.t.kinds[y] is .Inter(items) {
+        let out = YES
+        for part in items.clone() {
+            out = std.num.min(out, c.relate(a, rel, x, part, TO_SIDE, TO_INTER))
+            if out == NO { return NO }
+        }
+        return out
+    }
+    let parts = c.t.inter_parts(x)
+    if rel == Rel.Compare && c.t.is_primitive(y) {
+        let solid: Vec<u32> = []
+        let changed = false
+        for p in parts {
+            if c.t.is_waiting(p) {
+                solid.push(c.base_bound(a, p) ?? UNKNOWN)
+                changed = true
+            } else {
+                solid.push(p)
+            }
+        }
+        if changed {
+            let both = c.t.intersection(solid)
+            if both == NEVER { return NO }
+            if !(c.t.kinds[both] is .Inter(_)) {
+                return std.num.max(c.relate(a, rel, both, y, FROM_SIDE, 0), c.relate(a, rel, y, both, FROM_SIDE, 0))
+            }
+            parts = c.t.inter_parts(both)
+        }
+    }
+    c.some_from(a, rel, parts, y, FROM_INTER)
+}
+
+pub fn Checker.some_from(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec<u32>, y: u32, state: u8) -> u8 {
+    if sources.contains(y) { return YES }
+    for s in sources {
+        let out = c.relate(a, rel, s, y, FROM_SIDE, state)
+        if out != NO { return out }
+    }
+    NO
+}
+
+pub fn Checker.each_from(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec<u32>, y: u32, state: u8) -> u8 {
+    let targets: Vec<u32> = []
+    if c.t.is_union(y) {
+        targets = c.t.parts(y)
+        // Two unions of the same shape are compared member by member first.
+        if !sources.contains(UNDEFINED) && targets.contains(UNDEFINED) { targets = [t for t in targets if t != UNDEFINED] }
+    }
+    let n = targets.len()
+    let paired = n > 1 && sources.len() >= n && sources.len() % n == 0
+    let out = YES
+    for i in 0..sources.len() {
+        if n > 0 && targets.contains(sources[i]) { continue }
+        if paired {
+            let near = c.relate(a, rel, sources[i], targets[i % n], BOTH_SIDES, state)
+            if near != NO {
+                out = std.num.min(out, near)
+                continue
+            }
+        }
+        out = std.num.min(out, c.relate(a, rel, sources[i], y, FROM_SIDE, state))
+        if out == NO { return NO }
+    }
+    out
+}
+
+pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
+    let targets = c.t.parts(y)
+    if targets.contains(x) { return YES }
+    for t in targets {
+        let out = c.relate(a, rel, x, t, TO_SIDE, state)
+        if out != NO { return out }
+    }
+    NO
+}
+
+// ---- Structures ----
+
+/// Compares two structures once, assuming the pair while it is being compared.
+pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
+    let which: u64 = match rel {
+        .Same => 0
+        .StrictSub => 1
+        .Sub => 2
+        .Assign => 3
+        .Compare => 4
+    }
+    let key = ((which * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
+    if c.r.done.lookup(key) is .Some(known) { return if known { YES } else { NO } }
+    if c.r.now.open.contains(key) { return MAYBE }
+    if c.r.now.from.len() >= 100 || c.r.now.to.len() >= 100 { return NO }
+    let start = c.r.now.maybe.len()
+    c.r.now.maybe.push(key)
+    let _ = c.r.now.open.insert(key)
+    let wide = c.r.now.wide
+    if sides & FROM_SIDE != 0 {
+        c.r.now.from.push(x)
+        if c.r.now.wide & FROM_SIDE == 0 && c.nests(a, x, true) { c.r.now.wide |= FROM_SIDE }
+    }
+    if sides & TO_SIDE != 0 {
+        c.r.now.to.push(y)
+        if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false) { c.r.now.wide |= TO_SIDE }
+    }
+    let out = if c.r.now.wide == BOTH_SIDES { MAYBE } else { c.relate_structure(a, rel, x, y, state) }
+    if sides & FROM_SIDE != 0 { c.r.now.from.truncate(c.r.now.from.len() - 1) }
+    if sides & TO_SIDE != 0 { c.r.now.to.truncate(c.r.now.to.len() - 1) }
+    c.r.now.wide = wide
+    if out == NO {
+        if !c.r.now.vague { c.r.done.insert(key, false) }
+        c.close(start, false)
+    } else if out == YES || (c.r.now.from.len() == 0 && c.r.now.to.len() == 0) {
+        c.close(start, out != UNSURE)
+    }
+    out
+}
+
+/// Stops assuming the pairs from `start` on, remembering them if they held.
+pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
+    for i in start..c.r.now.maybe.len() {
+        let key = c.r.now.maybe[i]
+        let _ = c.r.now.open.remove(key)
+        if held && !c.r.now.vague { c.r.done.insert(key, true) }
+    }
+    c.r.now.maybe.truncate(start)
+}
+
+/// What tells instances of one recursive type: its declaration.
+pub fn Checker.identity(c: Checker, a: syntax.Ast, ty: u32) -> u64 {
+    let far: u64 = 4294967296
+    if c.t.delayed.get_view(ty) is .Some(held) { return 2 * far + held.0.to_u64() }
+    if c.ops.written_as.lookup(ty) is .Some(node) { return 2 * far + node.to_u64() }
+    match c.t.kinds[ty] {
+        .Ref { sym, .. } => sym.to_u64()
+        .Param { sym, .. } => sym.to_u64()
+        .Cond { node, .. } | .Mapped { node, .. } => far + node.to_u64()
+        .Access { object, .. } => {
+            let root = object
+            while c.t.kinds[root] is .Access { object: inner, .. } { root = inner }
+            3 * far + root.to_u64()
+        }
+        .Object(shape) => {
+            if c.t.shapes[shape].literal != 0 { return 3 * far + ty.to_u64() }
+            if c.t.shapes[shape].props.len() > 0 { return far + a.parent(c.t.shapes[shape].props[0].decl).to_u64() }
+            if c.t.shapes[shape].calls.len() > 0 { return far + c.t.sigs[c.t.shapes[shape].calls[0]].node.to_u64() }
+            3 * far + ty.to_u64()
+        }
+        .Tuple { form, .. } => 4 * far + form.to_u64()
+        _ => 3 * far + ty.to_u64()
+    }
+}
+
+/// Whether `ty` keeps coming back, each time as a newer type.
+pub fn Checker.nests(c: Checker, a: syntax.Ast, ty: u32, from: bool) -> bool {
+    let n = if from { c.r.now.from.len() } else { c.r.now.to.len() }
+    if n < 3 { return false }
+    if c.t.kinds[ty] is .Inter(items) {
+        for i in items {
+            if c.nests(a, i, from) { return true }
+        }
+        return false
+    }
+    let who = c.identity(a, ty)
+    // A delayed type is made after what it holds, where TypeScript makes it before.
+    let delayed = c.ops.written_as.contains(ty)
+    let count: u64 = 0
+    let last: u32 = 0
+    for i in 0..n {
+        let other = if from { c.r.now.from[i] } else { c.r.now.to[i] }
+        if c.identity(a, other) != who { continue }
+        if delayed || other >= last {
+            count += 1
+            if count >= 3 { return true }
+        }
+        last = other
+    }
+    false
+}
+
+pub fn Checker.relate_structure(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
+    let out = c.relate_inside(a, rel, x, y, state)
+    if rel == Rel.Same { return out }
+    let from_inter = c.t.kinds[x] is .Inter(_)
+    if out == NO && (from_inter || (c.t.kinds[x] is .Param { .. } && c.t.is_union(y))) {
+        if c.inter_bound(a, x, c.t.is_union(y)) is .Some(limit) && limit != x {
+            out = c.relate(a, rel, limit, y, FROM_SIDE, state)
+        }
+    }
+    if out == NO { return NO }
+    if state & TO_INTER == 0 && c.t.kinds[y] is .Inter(_) && (c.t.is_object(x) || from_inter) && !c.is_generic_object(a, y) {
+        // Each part took what it knows; together they must take every property.
+        out = std.num.min(out, c.relate_props(a, rel, x, y, false, [], 0))
+        if out != NO && c.is_fresh(x) { out = std.num.min(out, c.relate_indexes(a, rel, x, y, false, 0)) }
+    } else if from_inter && c.t.is_object(y) && !c.is_generic_object(a, y) && !c.is_list(y) && !c.t.inter_parts(x).contains(y) {
+        out = std.num.min(out, c.relate_props(a, rel, x, y, true, [], state))
+    }
+    out
+}
+
+/// What an intersection with type parameters is at least, or a type parameter's bound.
+pub fn Checker.inter_bound(mut c: Checker, a: syntax.Ast, x: u32, for_union: bool) -> Option<u32> {
+    let limits: Vec<u32> = []
+    let apart: Vec<u32> = []
+    for part in c.t.inter_parts(x) {
+        if c.t.is_waiting(part) {
+            let limit = c.limit_of(a, part)
+            for _ in 0..50 {
+                let .Some(l) = limit else { break }
+                if !(c.t.kinds[l] is .Param { .. } | .Keyof(_) | .Cond { .. }) { break }
+                limit = c.limit_of(a, l)
+            }
+            if limit is .Some(l) {
+                limits.push(l)
+                if for_union { limits.push(part) }
+            }
+        } else if c.t.is_primitive(part) || part == NON_PRIMITIVE || part == DEFINED {
+            apart.push(part)
+        }
+    }
+    if limits.len() == 0 || !(for_union || apart.len() > 0) { return .None }
+    limits.append_copy(apart)
+    .Some(c.t.intersection(limits))
+}
+
+pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
+    let source = c.t.kinds[x].clone()
+    let target = c.t.kinds[y].clone()
+    if rel == Rel.Same { return c.same_inside(a, x, source, y, target) }
+    let from_set = source is .Union(_) | .Inter(_)
+    if from_set || target is .Union(_) | .Inter(_) {
+        let out = c.relate_members(a, rel, x, y, state)
+        if out != NO { return out }
+        let deeper = c.t.is_waiting(x) || (c.t.is_object(x) && target is .Union(_)) ||
+            (source is .Inter(_) && (c.t.is_object(y) || target is .Union(_) || c.t.is_waiting(y)))
+        if !deeper { return NO }
+    }
+    if target is .Param { .. } && rel == Rel.Compare && source is .Param { .. } {
+        let limit = c.limit_of(a, x)
+        while limit is .Some(l) && c.any_param(l) {
+            let out = c.relate(a, rel, l, y, FROM_SIDE, 0)
+            if out != NO { return out }
+            limit = c.limit_of(a, l)
+        }
+        return NO
+    }
+    if c.relate_operator(a, x, y) is .Some(out) { return out }
+    if c.t.is_waiting(x) || c.t.is_waiting(y) { return NO }
+    let primitive = c.t.is_primitive(x)
+    let shown = if source is .Tuple { .. } { x } else { c.apparent(a, x) }
+    let mine = c.t.kinds[shown].clone()
+    if c.is_heir(a, rel, shown, y) { return YES }
+    if mine is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
+        let how = c.variances_of(a, sym)
+        // Still being worked out.
+        if how.len() != args.len() { return UNSURE }
+        let out = c.relate_args(a, rel, args, wanted, how, state)
+        if out != NO { return out }
+        let void_slot = false
+        for i in 0..how.len() {
+            if how[i] & UNRELIABLE != 0 {
+                void_slot = true
+                c.r.unreliable = true
+            }
+            if how[i] & 7 == COVARIANT && wanted[i] == VOID { void_slot = true }
+        }
+        if !void_slot { return NO }
+    } else if c.array_takes(shown, y) {
+        let given = c.element_type(a, shown) ?? ANY
+        let wanted = c.element_type(a, y) ?? ANY
+        return c.relate(a, rel, given, wanted, BOTH_SIDES, 0)
+    } else if (rel == Rel.Sub || rel == Rel.StrictSub) && c.is_fresh(y) && c.is_empty_object(a, y) && !c.is_empty_object(a, shown) {
+        return NO
+    }
+    if (c.t.is_object(shown) || mine is .Inter(_)) && c.t.is_object(y) {
+        let out = c.relate_props(a, rel, shown, y, false, [], state)
+        if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, false, state)) }
+        if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, true, state)) }
+        if out != NO { out = std.num.min(out, c.relate_indexes(a, rel, shown, y, primitive, state)) }
+        if out != NO { return out }
+    }
+    if (c.t.is_object(shown) || mine is .Inter(_)) && target is .Union(_) { return c.relate_discriminated(a, rel, shown, y) }
+    NO
+}
+
+/// Whether `x` is a type of the library written to extend `y`, which needs no comparing.
+pub fn Checker.is_heir(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
+    if rel != Rel.Assign && rel != Rel.Compare { return false }
+    let kind = c.t.kinds[x].clone()
+    let .Ref { sym, args, .. } = kind else { return false }
+    if !c.b.syms[sym].lib { return false }
+    for up in c.bases_of(a, sym, args) {
+        if up == y || c.is_heir(a, rel, up, y) { return true }
+    }
+    false
+}
+
+pub fn Checker.any_param(c: Checker, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if c.t.kinds[p] is .Param { .. } { return true }
+    }
+    false
+}
+
+/// An array type takes arrays and tuples by what they hold.
+pub fn Checker.array_takes(c: Checker, x: u32, y: u32) -> bool {
+    let .Ref { sym, .. } = c.t.kinds[y] else { return false }
+    if sym == c.readonly_sym { return c.is_list(x) }
+    if sym != c.array_sym { return false }
+    c.t.kinds[x] is .Tuple { form, .. } && !c.t.forms[form].readonly
+}
+
+/// Whether `ty` is `Array`, `ReadonlyArray` or a tuple.
+pub fn Checker.is_list(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Tuple { .. } => true
+        .Ref { sym, .. } => sym == c.array_sym || sym == c.readonly_sym
+        _ => false
+    }
+}
+
+/// Whether two types are the same but for how they were written.
+pub fn Checker.same_inside(mut c: Checker, a: syntax.Ast, x: u32, source: Kind, y: u32, target: Kind) -> u8 {
+    match source {
+        .Union(items) => {
+            let .Union(others) = target else { return NO }
+            return std.num.min(c.each_same(a, items, others), c.each_same(a, others, items))
+        }
+        .Inter(items) => {
+            let .Inter(others) = target else { return NO }
+            return std.num.min(c.each_same(a, items, others), c.each_same(a, others, items))
+        }
+        .Ref { sym, args, .. } => {
+            if target is .Ref { sym: other, args: wanted, name } && sym == other && name != "" {
+                let out = YES
+                for i in 0..args.len() { out = std.num.min(out, c.relate(a, .Same, args[i], wanted[i], BOTH_SIDES, 0)) }
+                return out
+            }
+        }
+        .Tuple { items, form } => {
+            let .Tuple { items: others, form: shape } = target else { return NO }
+            if items.len() != others.len() || c.t.forms[form].readonly != c.t.forms[shape].readonly { return NO }
+            let out = YES
+            for i in 0..items.len() {
+                if c.t.elem(form, i) != c.t.elem(shape, i) { return NO }
+                out = std.num.min(out, c.relate(a, .Same, items[i], others[i], BOTH_SIDES, 0))
+            }
+            return out
+        }
+        _ => {}
+    }
+    if source is .Cond { .. } && target is .Cond { .. } {
+        let mine = c.compared(a, x)
+        let theirs = c.compared(a, y)
+        if !c.fits(a, mine.0, theirs.0) || !c.fits(a, mine.1, theirs.1) { return NO }
+        let ways = c.branches(a, x)
+        let others = c.branches(a, y)
+        return if c.fits(a, ways.0, others.0) && c.fits(a, ways.1, others.1) { MAYBE } else { NO }
+    }
+    if c.t.is_waiting(x) || c.t.is_waiting(y) { return if c.same_operator(a, source, target) { YES } else { NO } }
+    if source is .Mapped { .. } && target is .Mapped { .. } && c.is_generic_mapped(a, x) && c.is_generic_mapped(a, y) { return if c.same_maps(a, x, y) { YES } else { NO } }
+    if !c.t.is_object(x) || !c.t.is_object(y) { return NO }
+    if c.is_list(x) != c.is_list(y) { return NO }
+    let mine = c.all_props(a, x)
+    if mine.len() != c.all_props(a, y).len() { return NO }
+    let out = YES
+    for p in mine {
+        let .Some(q) = c.prop(a, y, p.name) else { return NO }
+        if p.opt != q.opt || p.readonly != q.readonly { return NO }
+        out = std.num.min(out, c.relate(a, .Same, p.ty, q.ty, BOTH_SIDES, 0))
+        if out == NO { return NO }
+    }
+    let calls = c.calls_of(a, x)
+    let others = c.calls_of(a, y)
+    let news = c.news_of(a, x)
+    let other_news = c.news_of(a, y)
+    if calls.len() != others.len() || news.len() != other_news.len() { return NO }
+    for i in 0..calls.len() { out = std.num.min(out, c.same_sig(a, calls[i], others[i], false, false, false)) }
+    for i in 0..news.len() { out = std.num.min(out, c.same_sig(a, news[i], other_news[i], false, false, false)) }
+    let indexes = c.indexes_of(a, x)
+    let other_indexes = c.indexes_of(a, y)
+    if indexes.len() != other_indexes.len() { return NO }
+    for i in indexes {
+        let met = false
+        for j in other_indexes {
+            if i.key == j.key && i.readonly == j.readonly && c.relate(a, .Same, i.ty, j.ty, BOTH_SIDES, 0) != NO { met = true }
+        }
+        if !met { return NO }
+    }
+    out
+}
+
+pub fn Checker.each_same(mut c: Checker, a: syntax.Ast, items: Vec<u32>, others: Vec<u32>) -> u8 {
+    let out = YES
+    for i in items {
+        let best = NO
+        for j in others {
+            best = std.num.max(best, c.relate(a, .Same, i, j, BOTH_SIDES, 0))
+            if best == YES { break }
+        }
+        out = std.num.min(out, best)
+        if out == NO { return NO }
+    }
+    out
+}
+
+/// Whether two types that wait for a type parameter are the same one.
+pub fn Checker.same_operator(mut c: Checker, a: syntax.Ast, x: Kind, y: Kind) -> bool {
+    match x {
+        .Keyof(of) => y is .Keyof(other) && c.fits(a, of, other)
+        .Access { object, index } => y is .Access { object: from, index: by } && c.fits(a, object, from) && c.fits(a, index, by)
+        .Casing { how, of } => y is .Casing { how: other, of: from } && how == other && c.fits(a, of, from)
+        .Tpl { texts, types } => {
+            let .Tpl { texts: others, types: held } = y else { return false }
+            if texts != others { return false }
+            for i in 0..types.len() {
+                if !c.fits(a, types[i], held[i]) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+// ---- Variance ----
+
+/// How an interface or alias changes with each of its parameters. Empty while that is
+/// being worked out, and for a type without parameters.
+pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> {
+    if sym == c.array_sym || sym == c.readonly_sym { return [COVARIANT] }
+    if c.r.variances.lookup(sym) is .Some(known) { return known }
+    c.r.variances.insert(sym, [])
+    let formal = c.formal(a, sym)
+    let name = c.b.syms[sym].name.clone()
+    let out: Vec<u8> = []
+    let outer = c.r.unreliable
+    for i in 0..formal.len() {
+        c.r.unreliable = false
+        let wide = formal.clone()
+        let narrow = formal.clone()
+        let other = formal.clone()
+        wide[i] = MARK_WIDE
+        narrow[i] = MARK_NARROW
+        other[i] = MARK_OTHER
+        let of_wide = c.t.reference(sym, name, move wide)
+        let of_narrow = c.t.reference(sym, name, move narrow)
+        let how: u8 = 0
+        if c.by_members(a, of_narrow, of_wide) { how |= COVARIANT }
+        if c.by_members(a, of_wide, of_narrow) { how |= CONTRAVARIANT }
+        if how == BIVARIANT {
+            let of_other = c.t.reference(sym, name, move other)
+            if c.by_members(a, of_other, of_wide) { how = INDEPENDENT }
+        }
+        if c.r.unreliable { how |= UNRELIABLE }
+        out.push(how)
+    }
+    c.r.unreliable = outer
+    c.r.variances.insert(sym, out.clone())
+    out
+}
+
+/// Whether one reference fits another judging by members alone.
+pub fn Checker.by_members(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let outer = std.mem.replace(mut c.r.now, Walk {})
+    let out = c.relate_props(a, .Assign, x, y, false, [], 0)
+    if out != NO { out = std.num.min(out, c.relate_sigs(a, .Assign, x, y, false, 0)) }
+    if out != NO { out = std.num.min(out, c.relate_sigs(a, .Assign, x, y, true, 0)) }
+    if out != NO { out = std.num.min(out, c.relate_indexes(a, .Assign, x, y, false, 0)) }
+    c.r.now = move outer
+    out != NO
+}
+
+pub fn Checker.relate_args(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec<u32>, targets: Vec<u32>, how: Vec<u8>, state: u8) -> u8 {
+    let out = YES
+    for i in 0..std.num.min(sources.len(), targets.len()) {
+        let s = sources[i]
+        let t = targets[i]
+        let one = match how[i] & 7 {
+            COVARIANT => c.relate(a, rel, s, t, BOTH_SIDES, state)
+            CONTRAVARIANT => c.relate(a, rel, t, s, BOTH_SIDES, state)
+            BIVARIANT => std.num.max(c.relate(a, rel, t, s, BOTH_SIDES, 0), c.relate(a, rel, s, t, BOTH_SIDES, state))
+            INDEPENDENT => YES
+            _ => {
+                let there = c.relate(a, rel, s, t, BOTH_SIDES, state)
+                if there == NO { NO } else { std.num.min(there, c.relate(a, rel, t, s, BOTH_SIDES, state)) }
+            }
+        }
+        out = std.num.min(out, one)
+        if out == NO { return NO }
+    }
+    out
+}

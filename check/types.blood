@@ -105,13 +105,19 @@ pub struct Shape {
     pub news: Vec<u32> = []
     pub num_index: Option<u32> = .None
     pub str_index: Option<u32> = .None
-    /// What an object literal gives, until a variable takes it or a function returns it: in a
-    /// union, a property it does not have is `undefined`.
-    pub literal: bool = false
     /// Index signatures by symbol and by template.
     pub more_index: Vec<Index> = []
     pub readonly_num: bool = false
     pub readonly_str: bool = false
+    /// The object literal whose own type this is, until a variable takes it or a function
+    /// returns it, or 0. In a union, a property it does not have is `undefined`.
+    pub literal: u32 = 0
+    /// As the literal was written: what its target does not know is a mistake.
+    pub fresh: bool = false
+    /// The literal spreads something.
+    pub spread: bool = false
+    /// It is the attributes of a JSX element, where any name with a hyphen is known.
+    pub jsx: bool = false
 }
 
 pub struct SigParam {
@@ -175,6 +181,13 @@ pub const DEFINED: u32 = 14
 pub const SYMBOL: u32 = 15
 /// `string | number | symbol`: every key there can be.
 pub const ANY_KEY: u32 = 16
+/// A function whose type waits for its context. It fits every signature.
+pub const ANY_FUNC: u32 = 17
+// Type parameters that show how a type changes with its own.
+pub const MARK_WIDE: u32 = 18
+pub const MARK_NARROW: u32 = 19
+pub const MARK_OTHER: u32 = 20
+const MARKS: u32 = 4294960000
 
 pub struct Types {
     pub kinds: Vec<Kind>
@@ -212,6 +225,10 @@ pub fn Types.new() -> Types {
     let _ = t.object(Shape {})
     t.kinds.push(.Symbol)
     let _ = t.union([STR, NUM, SYMBOL])
+    let _ = t.object(Shape {})
+    let _ = t.param(MARKS, "T", .None)
+    let _ = t.param(MARKS + 1, "T", .Some(MARK_WIDE))
+    let _ = t.param(MARKS + 2, "T", .None)
     t
 }
 
@@ -241,11 +258,6 @@ pub fn Types.later(mut t: Types, why: str) -> u32 { t.intern("l:$why", .Later { 
 pub fn Types.object(mut t: Types, move shape: Shape) -> u32 {
     t.shapes.push(move shape)
     t.add(.Object((t.shapes.len() - 1).to_u32()))
-}
-
-/// What was an object literal is now an object like any other.
-pub fn Types.settle_literal(mut t: Types, id: u32) {
-    if t.kinds[id] is .Object(shape) { t.shapes[shape].literal = false }
 }
 
 /// The type of a function with these signatures.

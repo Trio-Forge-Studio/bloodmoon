@@ -15,16 +15,16 @@ let mix: (string | boolean)[] = [];
 let bag: { b?: string };
 // ---
 { const [, ...r] = triple; const n: [string, boolean] = r; }
-{ const [, ...r] = triple; const n: [string] = r; } // differs: the message or its place
+{ const [, ...r] = triple; const n: [string] = r; } // wording: the lines that say why
 { const [...r] = triple; const n: [number, string, boolean] = r; }
 { const [, , , ...r] = triple; const n: [] = r; }
-{ const [, , , ...r] = triple; const n: [number] = r; } // differs: the message or its place
+{ const [, , , ...r] = triple; const n: [number] = r; } // wording: the lines that say why
 { const [, ...r] = ro; r[0] = "a"; }
 { const [, ...r] = text; const n: string[] = r; }
-{ const [, ...r] = text; const n: number[] = r; } // differs: the message or its place
+{ const [, ...r] = text; const n: number[] = r; } // wording: the lines that say why
 { const [, ...r] = [1, "a", true]; const n: [string, boolean] = r; }
 { const [...r] = [1, 2]; r.push(3); }
-{ const [...r] = [1, 2]; const n: [number, number] = r; } // differs: the message or its place
+{ const [...r] = [1, 2]; const n: [number, number] = r; } // wording: the lines that say why
 { const [a, ...r] = [1]; const n: [] = r; }
 { const [a, ...[b, ...r]] = triple; const n: [boolean] = r; }
 { const [a, b, ...r] = [1]; }
@@ -59,7 +59,7 @@ let bag: { b?: string };
 { ({ ...o.a } = o); } // wording: how the type is written
 { ({ ...q } = o); } // wording: how the type is written
 { const f = ([a, ...r]: [number, ...string[]]) => r; const n: string[] = f([1, "a"]); }
-{ const f = ([a, ...r]: [number, ...string[]]) => r; const n: number[] = f([1, "a"]); } // differs: the message or its place
+{ const f = ([a, ...r]: [number, ...string[]]) => r; const n: number[] = f([1, "a"]); } // wording: the lines that say why
 { const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).b); }
 { const f = ({ a, ...r }: { a: number; b: string }) => r; print(f({ a: 1, b: "b" }).a); } // differs: the message or its place
 { [p, ...xs] = [1]; }

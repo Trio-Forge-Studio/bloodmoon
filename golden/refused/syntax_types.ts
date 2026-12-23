@@ -22,7 +22,7 @@ let a: Array<>;
 let a: Array<number, >;
 let a: Array<number string>;
 let a: (number;
-let a: (b: number) = 1; // differs: the message or its place
+let a: (b: number) = 1;
 let a: (b: number) number;
 let a: (b: number) => ;
 let a: (b number) => void;

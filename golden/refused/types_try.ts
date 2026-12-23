@@ -3,7 +3,7 @@ declare function load(): string | undefined;
 declare const b: boolean;
 declare const o: { a(): void } | undefined;
 // ---
-{ try { print(1); } catch (e) { const s: string = e; } } // differs: the message or its place
+{ try { print(1); } catch (e) { const s: string = e; } }
 { try { print(1); } catch (e) { print(e.message); } }
 { try { print(1); } catch (e: string) { print(e); } }
 { try { print(1); } catch (e: unknown) { print(e); } }
@@ -29,7 +29,7 @@ declare const o: { a(): void } | undefined;
 { function f(): number { try { num(); } finally { return 1; } } }
 { function f(): number { try { num(); } catch { return 1; } } }
 { function f(): number { try { error("a"); } finally { num(); } } }
-{ function f(): string { try { return 1; } catch { return "a"; } } } // differs: the message or its place
+{ function f(): string { try { return 1; } catch { return "a"; } } }
 { let s = load(); try { if (s === undefined) throw 1; } catch { s = ""; } print(s.size()); }
 { let s = load(); try { if (s === undefined) throw 1; } catch {} print(s.size()); } // differs: the message or its place
 { let s = load(); try { if (s === undefined) throw 1; } finally {} print(s.size()); }
@@ -54,11 +54,11 @@ declare const o: { a(): void } | undefined;
 { try { break; } catch {} }
 { try { continue; } catch {} }
 { while (b) { try { break; } catch { continue; } } }
-{ const f = () => { try { return 1; } catch { return "a"; } }; const x: number = f(); } // differs: the message or its place
+{ const f = () => { try { return 1; } catch { return "a"; } }; const x: number = f(); } // wording: the lines that say why
 { const f = () => { try { return 1; } catch { return "a"; } }; const x: number | string = f(); }
-{ const f = () => { try { return 1; } catch {} }; const x: number = f(); } // differs: the message or its place
+{ const f = () => { try { return 1; } catch {} }; const x: number = f(); } // wording: the lines that say why
 { const f = () => { try { return 1; } finally { print(1); } }; const x: number = f(); }
-{ const f = () => { try { return 1; } finally { return "a"; } }; const x: string = f(); } // differs: the message or its place
+{ const f = () => { try { return 1; } finally { return "a"; } }; const x: string = f(); } // wording: the lines that say why
 { function f(o: { a?: string }) { o.a = "x"; delete o.a; } }
 { function f(o: { a: string | undefined }) { o.a = undefined; delete o.a; } }
 { function f(o: { a: string }) { o.a = "x"; delete o.a; } }

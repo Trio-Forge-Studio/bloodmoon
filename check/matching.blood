@@ -33,6 +33,7 @@ const SPECULATIVE: i64 = 2
 const HOMOMORPHIC: i64 = 8
 const KEYS: i64 = 32
 const CONTRA_COND: i64 = 64
+const RETURN_TYPE: i64 = 128
 const LITERAL_KEYS: i64 = 256
 
 /// What each of `params` must be for `source` to be `target`.
@@ -40,10 +41,14 @@ pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u
     let m = Matching { found: [], params: params.clone(), priority: 0, contra: false, bivariant: false, best: NONE, visited: Map.new(), depth: 0 }
     for p in params { m.found.push(Found { param: p, priority: NONE, types: [], contra: [] }) }
     c.match_in(a, source, target, mut m)
+    c.settled_matches(a, m)
+}
+
+priv fn Checker.settled_matches(mut c: Checker, a: syntax.Ast, m: Matching) -> Map<u32, u32> {
     let out: Map<u32, u32> = Map.new()
     for f in m.found {
         if f.types.len() > 0 {
-            out.insert(f.param, c.widest(a, f.types))
+            out.insert(f.param, c.narrow_union(a, f.types))
         } else if f.contra.len() > 0 {
             out.insert(f.param, c.t.intersection(f.contra))
         }
@@ -51,21 +56,25 @@ pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u
     out
 }
 
-/// The union of `ids` without those another one covers.
-pub fn Checker.widest(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
-    let whole = c.t.union(ids)
-    let parts = c.t.parts(whole)
-    if parts.len() < 2 || parts.all({ p => p <= ANY_KEY || c.t.is_unit(p) }) { return whole }
-    let gone: Vec<u32> = []
-    for i in parts {
-        if c.t.is_unit(i) { continue }
-        for j in parts {
-            if i == j || gone.contains(j) || gone.contains(i) { continue }
-            if c.assignable(a, i, j) && !(c.assignable(a, j, i) && i < j) { gone.push(i) }
-        }
+/// What each of `params` must be for the function `wanted` to take what `mine` is given.
+pub fn Checker.match_function(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, params: Vec<u32>) -> Map<u32, u32> {
+    let m = Matching { found: [], params: params.clone(), priority: 0, contra: false, bivariant: false, best: NONE, visited: Map.new(), depth: 0 }
+    for p in params { m.found.push(Found { param: p, priority: NONE, types: [], contra: [] }) }
+    let give = c.param_list(a, mine)
+    let take = c.param_list(a, wanted)
+    let open = take.len() > 0 && take[take.len() - 1].rest
+    let count = if open { take.len() - 1 } else { take.len() }
+    if give.len() == 0 || !give[give.len() - 1].rest { count = std.num.min(count, give.len()) }
+    for i in 0..count {
+        let .Some(x) = c.listed_at(a, give, i) else { break }
+        let .Some(y) = c.listed_at(a, take, i) else { break }
+        c.match_in(a, x, y, mut m)
     }
-    if gone.len() == 0 { return whole }
-    c.t.union([p for p in parts if !gone.contains(p)])
+    if open { c.match_in(a, c.rest_from(a, give, count), take[take.len() - 1].ty, mut m) }
+    let given = c.ret_or_any(a, mine)
+    let slot = c.ret_or_any(a, wanted)
+    c.match_with(a, given, slot, RETURN_TYPE, mut m)
+    c.settled_matches(a, m)
 }
 
 priv fn Checker.match_with(mut c: Checker, a: syntax.Ast, source: u32, target: u32, more: i64, mut m: Matching) {

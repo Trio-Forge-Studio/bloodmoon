@@ -79,7 +79,6 @@ pub struct Checker {
     pub leaves: Option<Flow> = .None
     pub loops: Vec<LoopFrame>
     pub funcs: Vec<FuncFrame>
-    pub assumed: Set<str>
     /// Call nodes whose callee is a type guard: the argument it narrows, and to what.
     pub guards: Map<u32, (u32, u32)>
     pub f: Functions = Functions {}
@@ -87,10 +86,12 @@ pub struct Checker {
     pub node_sig: Map<u32, u32> = Map.new()
     /// By call of a generic: its signature before the type arguments are put in, and those.
     pub node_generic: Map<u32, Generic> = Map.new()
+    pub r: Relating = Relating {}
     pub array_sym: u32
     pub string_sym: u32
     pub number_sym: u32
     pub promise_sym: u32
+    pub readonly_sym: u32 = NO_SYM
 }
 
 /// How a test narrows a reference.
@@ -118,12 +119,13 @@ pub fn check(a: syntax.Ast) -> Checker {
     let c = Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(), ops: Ops {},
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
-        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
+        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], guards: Map.new(),
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new()
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
     c.array_sym = c.b.lib_type("Array")
+    c.readonly_sym = c.b.lib_type("ReadonlyArray")
     c.string_sym = c.b.lib_type("String")
     c.number_sym = c.b.lib_type("Number")
     c.promise_sym = c.b.lib_type("Promise")
@@ -657,7 +659,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         c.bind_types(a, name, declared)
         let .Some(e) = init else { return .None }
         let given = c.expr(a, e, .Some(declared))
-        c.expect_assignable(a, e, given, declared, 2322)
+        c.expect_assignable(a, name, e, given, declared, 2322)
         c.enough_items(a, name, given, declared, e)
         return .Some(given)
     }
@@ -672,10 +674,9 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         c.bind_types(a, name, ANY)
         return .None
     }
-    let widened = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
-    if a.nodes[name].data is .Ident(_) { widened = c.without_empty(widened) }
-    c.t.settle_literal(widened)
-    c.bind_from(a, name, c.t.any_symbol(widened), .Some(e))
+    let kept = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
+    let widened = c.t.any_symbol(c.widened(a, kept))
+    c.bind_from(a, name, widened, .Some(e))
     .Some(given)
 }
 
@@ -707,132 +708,6 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
 
 // ---- Assignability ----
 
-/// Whether a value of type `from` can go where `to` is wanted.
-pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
-    if c.meets_later(from) || c.meets_later(to) { return true }
-    if from == to || from == ANY || to == ANY || to == UNKNOWN || from == NEVER { return true }
-    if from == UNKNOWN || to == NEVER { return false }
-    if from == UNDEFINED && to == VOID { return true }
-    let source = c.t.kinds[from].clone()
-    if source is .Union(items) {
-        for i in items {
-            if !c.assignable(a, i, to) { return false }
-        }
-        return true
-    }
-    let target = c.t.kinds[to].clone()
-    if c.member_fits(a, from, to) is .Some(fits) { return fits }
-    match target {
-        .Union(items) => {
-            let plain = c.t.regular(from)
-            for i in items {
-                if i == plain || c.assignable(a, from, i) { return true }
-            }
-            // What waits for a type parameter fits when its bound does.
-            if source is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Tpl { .. } | .Casing { .. } | .Inter(_) && c.limit_of(a, from) is .Some(b) && b != from { return c.assignable(a, b, to) }
-            return false
-        }
-        .Inter(items) => {
-            for i in items {
-                if !c.assignable(a, from, i) { return false }
-            }
-            return true
-        }
-        _ => {}
-    }
-    if c.op_fits(a, from, to) is .Some(fits) { return fits }
-    match target {
-        .Str => { return source is .StrLit { .. } || c.bound_fits(a, source, to) }
-        .Num => { return source is .NumLit { .. } || c.bound_fits(a, source, to) }
-        .StrLit { value, .. } => {
-            if source is .StrLit { value: mine, .. } { return mine == value }
-            return c.bound_fits(a, source, to)
-        }
-        .NumLit { text, .. } => {
-            if source is .NumLit { text: mine, .. } { return mine == text }
-            return c.bound_fits(a, source, to)
-        }
-        .BoolLit { value, .. } => { return source is .BoolLit { value: mine, .. } && mine == value }
-        .Undefined | .Null | .Void | .Param { .. } => { return c.bound_fits(a, source, to) }
-        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .NonPrimitive | .ClassOf { .. } || c.bound_fits(a, source, to) }
-        _ => {}
-    }
-    match source {
-        .Undefined | .Null | .Void | .NonPrimitive => { return to == DEFINED && source is .NonPrimitive }
-        .Param { .. } => { return c.bound_fits(a, source, to) }
-        .Inter(items) => {
-            for i in items {
-                if c.assignable(a, i, to) { return true }
-            }
-        }
-        _ => {}
-    }
-    let pair = "$from>$to"
-    if !c.begin(from, to, pair) { return true }
-    let fits = c.structure_fits(a, from, source, to, target)
-    c.end(fits)
-    fits
-}
-
-/// A type parameter fits wherever its bound does, and an intersection where one of its members does.
-pub fn Checker.bound_fits(mut c: Checker, a: syntax.Ast, source: Kind, to: u32) -> bool {
-    if source is .Param { bound: .Some(b), .. } { return c.assignable(a, b, to) }
-    let .Inter(items) = source else { return false }
-    for i in items {
-        if c.assignable(a, i, to) { return true }
-    }
-    false
-}
-
-pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
-    if source is .Ref { sym, args, .. } && target is .Ref { sym: other, args: wanted, name } && sym == other && name != "" {
-        let sent = c.b.syms[sym].lib && args.len() == 3 && (name == "Generator" || name == "Iterator")
-        for i in 0..args.len() {
-            // `next` takes its argument, so a wider one fits.
-            let fits = if sent && i == 2 { c.assignable(a, wanted[i], args[i]) } else { c.assignable(a, args[i], wanted[i]) }
-            if !fits { return false }
-        }
-        return true
-    }
-    // What an interface extends, it fits.
-    if source is .Ref { sym, args, .. } && target is .Ref { .. } {
-        for base in c.bases_of(a, sym, args) {
-            if c.assignable(a, base, to) { return true }
-        }
-    }
-    if c.derives(a, source, to, target) { return true }
-    for p in c.all_props(a, to) {
-        if c.prop(a, from, p.name) is .Some(mine) {
-            if mine.opt && !p.opt { return false }
-            if !c.access_fits(a, mine.decl, p.decl) { return false }
-            let wanted = c.read_type(p)
-            let given = c.read_type(mine)
-            if !c.assignable(a, given, wanted) { return false }
-        } else if !p.opt {
-            return false
-        }
-    }
-    if !c.sigs_fit(a, c.calls_of(a, from), c.calls_of(a, to)) { return false }
-    if !c.news_fit(a, from, to) { return false }
-    for want in c.indexes_of(a, to) {
-        if !c.index_fits(a, from, want) { return false }
-    }
-    true
-}
-
-/// Whether each of `wanted` is met by one of `mine`.
-priv fn Checker.sigs_fit(mut c: Checker, a: syntax.Ast, mine: Vec<u32>, wanted: Vec<u32>) -> bool {
-    for want in wanted {
-        let met = for have in mine {
-            if c.sig_fits(a, have, want) { break true }
-        } else {
-            false
-        }
-        if !met { return false }
-    }
-    true
-}
-
 /// The type a call at position `i` must match, if the signature takes one.
 pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Option<u32> {
     let list = c.param_list(a, sig)
@@ -855,51 +730,6 @@ pub fn Checker.required(c: Checker, sig: u32) -> u64 {
     // A last parameter that takes `void` may be left out.
     while least > 0 && c.t.parts(types[least - 1]).contains(VOID) { least -= 1 }
     least
-}
-
-pub fn Checker.sig_fits(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -> bool {
-    let has_rest = c.t.sigs[want].params.len() > 0 && c.t.sigs[want].params[c.t.sigs[want].params.len() - 1].rest
-    if c.required(have) > c.param_list(a, want).len() && !has_rest { return false }
-    // A generic function fits as if its parameters were unknown.
-    let formal = c.t.sigs[have].type_params.clone()
-    let theirs = c.t.sigs[want].type_params.clone()
-    // Two generic functions alike in number are first compared parameter for parameter.
-    if formal.len() > 0 && formal.len() == theirs.len() && formal != theirs {
-        let renamed = c.subst_sig(a, have, formal, theirs)
-        if c.sig_takes(a, renamed, want) { return true }
-    }
-    let any: Vec<u32> = [ANY for _ in formal]
-    let mine = if formal == theirs { have } else { c.subst_sig(a, have, formal, any) }
-    c.sig_takes(a, mine, want)
-}
-
-/// Whether the parameters and the result of `mine` fit those of `want`.
-priv fn Checker.sig_takes(mut c: Checker, a: syntax.Ast, mine: u32, want: u32) -> bool {
-    let both_methods = c.t.sigs[mine].is_method || c.t.sigs[want].is_method
-    for i in 0..c.t.sigs[mine].params.len() {
-        let .Some(given) = c.param_at(a, want, i) else { break }
-        let .Some(taken) = c.param_at(a, mine, i) else { break }
-        let fits = c.assignable(a, given, taken) || (both_methods && c.assignable(a, taken, given))
-        if !fits { return false }
-    }
-    if c.t.sigs[want].guard is .Some(g) {
-        let .Some(mine_guard) = c.t.sigs[mine].guard else { return false }
-        return mine_guard.param == g.param && c.assignable(a, mine_guard.ty, g.ty)
-    }
-    let wanted = c.ret_of(a, want)
-    if wanted == VOID { return true }
-    let ret = c.ret_of(a, mine)
-    c.assignable(a, ret, wanted)
-}
-
-/// Reports `node`, of type `given`, where `wanted` was asked for.
-pub fn Checker.expect_assignable(mut c: Checker, a: syntax.Ast, node: u32, given: u32, wanted: u32, code: u32) {
-    let up = a.parent(node)
-    if c.assignable(a, given, wanted) {
-        let _ = c.excess_props(a, node, wanted)
-    } else {
-        c.misfit(a, if code == 1360 && a.nodes[up].data is .Satisfies { .. } { up } else { node }, .Some(node), given, wanted, code)
-    }
 }
 
 /// Whether `ty` contains a literal type, so that literals meant for it stay literal.
@@ -1054,8 +884,8 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             c.flow = rest.clone()
             let ty = c.expr(a, e, .Some(subject))
-            if ty != UNDEFINED && !c.share_values(a, ty, subject) {
-                c.report(e, 2678, "Type '${c.t.show(ty)}' is not comparable to type '${c.t.show(subject)}'.")
+            if ty != UNDEFINED && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
+                c.report(e, 2678, "Type '${c.show_given(a, ty, subject)}' is not comparable to type '${c.t.show(subject)}'.")
             }
             c.narrow_ref(a, expr, .Is(ty))
             let matched = c.flow.clone()
@@ -1166,16 +996,16 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .As { expr, ty } => {
             let to = c.type_node(a, ty)
             let from = c.expr(a, expr, .Some(to))
-            let wide = c.t.widen(from)
-            if !c.compares(a, to, wide) && !c.compares(a, from, to) {
-                c.report(id, 2352, "Conversion of type '${c.t.show(from)}' to type '${c.t.show(to)}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.")
+            let wide = c.t.widen(c.widened(a, from))
+            if !c.related(a, .Compare, to, wide) && !c.related(a, .Compare, wide, to) {
+                c.report(id, 2352, "Conversion of type '${c.t.show(c.t.widen(from))}' to type '${c.t.show(to)}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.")
             }
             to
         }
         .Satisfies { expr, ty } => {
             let to = c.type_node(a, ty)
             let from = c.expr(a, expr, .Some(to))
-            c.expect_assignable(a, expr, from, to, 1360)
+            c.expect_assignable(a, id, expr, from, to, 1360)
             from
         }
         .NonNull(expr) => {
@@ -1209,7 +1039,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
-            c.writable(a, a.skip_down(expr))
+            let _ = c.writable(a, a.skip_down(expr))
             if ty != ANY && !c.assignable(a, ty, NUM) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
@@ -1230,7 +1060,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let second = c.expr(a, no, wanted)
             let other = c.flow.clone()
             c.flow = c.join(then, other)
-            c.t.union([first, second])
+            c.narrow_union(a, [first, second])
         }
         .Spread(expr) => c.expr(a, expr, .None)
         .Hole => UNDEFINED
@@ -1411,15 +1241,17 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
             } else {
                 c.report(items[i], 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
-        } else if want is .None || (want is .Some(w) && !c.has_literal(w)) {
-            ty = c.t.any_symbol(c.t.widen(ty))
+        } else {
+            ty = c.in_place(a, items[i], ty, want)
         }
         types.push(ty)
     }
     if constant { return c.const_array(a, items, types) }
     if is_tuple { return c.t.tuple(move types) }
-    let elem = c.t.union(types)
-    c.array_of(elem)
+    if types.len() == 0 {
+        return c.array_of(NEVER)
+    }
+    c.array_of(c.narrow_union(a, types))
 }
 
 /// The part of a union an object literal is written for, judged by its literal properties.
@@ -1439,7 +1271,7 @@ pub fn Checker.pick_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wante
         }
         if fits { kept.push(part) }
     }
-    c.t.union(kept)
+    if kept.len() == 0 { wanted } else { c.t.union(kept) }
 }
 
 /// Adds a property, or replaces the one of that name.
@@ -1566,7 +1398,7 @@ priv fn Checker.either_side(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
         .Or => c.apply(a, first, .Truthy)
         _ => c.non_null(first)
     }
-    c.t.union([kept, second])
+    if op == syntax.Op.And { c.t.union([kept, second]) } else { c.narrow_union(a, [kept, second]) }
 }
 
 pub fn Checker.binary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32, wanted: Option<u32>) -> u32 {
@@ -1618,7 +1450,13 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
                 c.report(id, 2839, "This condition will always return '${op is .Ne | .LooseNe}' since JavaScript compares objects by reference, not value.")
             }
             if !c.comparable(a, x, y) {
-                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(c.t.regular(x))}' and '${c.t.show(c.t.regular(y))}' have no overlap.")
+                let l = c.t.widen(x)
+                let r = c.t.widen(y)
+                if c.comparable(a, l, r) {
+                    l = c.t.regular(x)
+                    r = c.t.regular(y)
+                }
+                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(l)}' and '${c.t.show(r)}' have no overlap.")
             }
             BOOL
         }
@@ -1659,30 +1497,6 @@ pub fn Checker.is_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool
     false
 }
 
-pub fn Checker.comparable(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
-    x == UNDEFINED || y == UNDEFINED || c.share_values(a, x, y)
-}
-
-/// Whether some member of `x` and some member of `y` can be the same value.
-fn Checker.share_values(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
-    for i in c.t.parts(x) {
-        for j in c.t.parts(y) {
-            if c.compares(a, i, j) || c.compares(a, j, i) { return true }
-            // A type parameter is only as far from a type as its bound is.
-            let bound_i = c.t.kinds[i] is .Param { .. }
-            let bound_j = c.t.kinds[j] is .Param { .. }
-            if bound_i && c.bound_shares(a, i, j, bound_j) || bound_j && c.bound_shares(a, j, i, bound_i) { return true }
-        }
-    }
-    x == NEVER || y == NEVER
-}
-
-fn Checker.bound_shares(mut c: Checker, a: syntax.Ast, param: u32, other: u32, both: bool) -> bool {
-    let .Param { bound: .Some(bound), .. } = c.t.kinds[param] else { return !both }
-    if both && !(c.t.kinds[bound] is .Param { .. }) { return false }
-    c.share_values(a, bound, other)
-}
-
 pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 {
     let target = a.skip_down(left)
     if a.nodes[target].data is .Array(_) | .Object(_) {
@@ -1697,11 +1511,12 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let slot = c.slot_type(a, target)
     if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const {
         // The binder has reported it.
+        c.node_ty[left] = ANY
         return c.expr(a, right, .None)
     }
     if op == syntax.Op.Set {
         let given = c.expr(a, right, .Some(slot))
-        c.expect_assignable(a, right, given, slot, 2322)
+        c.expect_assignable(a, left, right, given, slot, 2322)
         if key is .Some(k) { c.assigned(a, k, slot, given) }
         c.node_ty[left] = slot
         return given
@@ -1714,7 +1529,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     if op is .And | .Or | .Nullish {
         let start = c.flow.clone()
         let given = c.expr(a, right, .Some(slot))
-        c.expect_assignable(a, right, given, slot, 2322)
+        c.expect_assignable(a, left, right, given, slot, 2322)
         c.flow = move start
         if key is .Some(k) { c.assigned(a, k, slot, c.either_side(a, op, now, given)) }
         return c.logic_type(a, op, now, given)
@@ -1726,22 +1541,33 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     result
 }
 
-/// Reports a write to a property that is read-only.
-pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
-    if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if c.is_readonly(a, target, decl) || c.writes_module(a, target) {
-            c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+/// Reports a write to a place that is read-only. Answers whether what it is given still has
+/// to fit.
+pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
+    match a.nodes[target].data {
+        .Ident(_) => { return c.b.of[target] == NO_SYM || !(c.b.syms[c.b.of[target]].kind is .Const | .Enum | .ConstEnum) }
+        .Member { name, .. } => {
+            if c.node_prop.lookup(target) is .Some(decl) && (c.is_readonly(a, target, decl) || c.writes_module(a, target)) {
+                c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                return false
+            }
         }
-    }
-    if a.nodes[target].data is .Index { object, .. } && c.t.kinds[c.node_ty[object]] is .Space { .. } {
-        c.report(target, 2540, "Cannot assign to '${a.text(target)}' because it is a read-only property.")
-    }
-    c.index_writable(a, target)
-    if a.nodes[target].data is .Index { object, .. } {
-        if c.t.kinds[c.node_ty[object]] is .Ref { name, .. } && (name == "ReadonlyArray" || name == "ArrayLike") {
-            c.report(target, 2542, "Index signature in type '${c.t.show(c.node_ty[object])}' only permits reading.")
+        .Index { object, .. } => {
+            let from = c.node_ty[object]
+            if c.t.kinds[from] is .Space { .. } {
+                c.report(target, 2540, "Cannot assign to '${a.text(target)}' because it is a read-only property.")
+                return false
+            }
+            if c.t.kinds[from] is .Ref { name: "ReadonlyArray" | "ArrayLike", .. } {
+                c.report(target, 2542, "Index signature in type '${c.t.show(from)}' only permits reading.")
+            }
+            let quiet = c.diags.len()
+            c.index_writable(a, target)
+            return c.diags.len() == quiet
         }
+        _ => {}
     }
+    true
 }
 
 // ---- Calls ----
@@ -1828,7 +1654,7 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
         }
         let ty = c.expr(a, passed[i].node, .Some(slot))
         // The message names the parameter's own type, without the `undefined` of `?`.
-        c.expect_assignable(a, passed[i].node, ty, slot, 2345)
+        c.expect_assignable(a, passed[i].node, passed[i].node, ty, slot, 2345)
     }
     if c.diags.len() == quiet { c.fits_lists(a, id, chosen, passed) }
     c.node_sig.insert(id, chosen)
@@ -1934,7 +1760,7 @@ pub fn Checker.settle(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, found: Ma
             out.push(c.subst(a, raw, formal[0..known.len()].to_vec(), known))
             continue
         }
-        out.push(if c.has_literal(f) { c.t.regular(ty) } else { c.t.widen(ty) })
+        out.push(c.widened(a, if c.has_literal(f) { c.t.regular(ty) } else { c.t.widen(ty) }))
     }
     // What does not fit its bound becomes the bound, and the argument is what is wrong.
     for i in 0..formal.len() {

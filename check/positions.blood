@@ -1,0 +1,68 @@
+namespace check
+
+// The parameters of a signature by position, whatever its rest parameter is.
+
+/// The rest parameter's type, if the signature has one.
+pub fn Checker.rest_ty(c: Checker, sig: u32) -> Option<u32> {
+    let n = c.t.sigs[sig].params.len()
+    if n > 0 && c.t.sigs[sig].params[n - 1].rest { .Some(c.t.sigs[sig].params[n - 1].ty) } else { .None }
+}
+
+/// Whether a signature takes any number of arguments.
+pub fn Checker.has_rest(c: Checker, sig: u32) -> bool {
+    let .Some(list) = c.rest_ty(sig) else { return false }
+    let .Tuple { items, form } = c.t.kinds[list] else { return true }
+    for i in 0..items.len() {
+        if c.t.elem(form, i) is .Rest | .Variadic { return true }
+    }
+    false
+}
+
+/// How many parameters a signature has, counting the elements of a rest tuple.
+pub fn Checker.param_count(c: Checker, sig: u32) -> u64 {
+    let n = c.t.sigs[sig].params.len()
+    let .Some(list) = c.rest_ty(sig) else { return n }
+    let .Tuple { items, form } = c.t.kinds[list] else { return n }
+    let fixed = c.tuple_fixed(items, form)
+    if fixed < items.len() { n + fixed } else { n + fixed - 1 }
+}
+
+/// How many arguments a signature needs. Trailing parameters that take `void` may be left out.
+pub fn Checker.min_args(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
+    let least: u64 = 0
+    let n = c.t.sigs[sig].params.len()
+    for i in 0..n {
+        if !c.t.sigs[sig].params[i].opt && !c.t.sigs[sig].params[i].rest { least = i + 1 }
+    }
+    if c.rest_ty(sig) is .Some(list) && c.t.kinds[list] is .Tuple { items, form } {
+        let needed: u64 = 0
+        while needed < items.len() && c.t.elem(form, needed) == Elem.Req { needed += 1 }
+        if needed > 0 { least = n - 1 + needed }
+    }
+    while least > 0 {
+        let ty = c.param_at(a, sig, least - 1) ?? ANY
+        if !c.t.parts(ty).contains(VOID) { break }
+        least -= 1
+    }
+    least
+}
+
+/// The rest parameter as an array, when the signature has one without end.
+pub fn Checker.open_rest(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<u32> {
+    let .Some(list) = c.rest_ty(sig) else { return .None }
+    if list == ANY { return .Some(c.array_of(ANY)) }
+    let .Tuple { items, form } = c.t.kinds[list].clone() else { return .Some(list) }
+    if !c.has_rest(sig) { return .None }
+    .Some(c.tuple_slice(a, items, form, c.tuple_fixed(items, form), items.len()))
+}
+
+/// The rest parameter when it is something else than an array: a type parameter mostly.
+pub fn Checker.odd_rest(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<u32> {
+    let .Some(list) = c.open_rest(a, sig) else { return .None }
+    if list == ANY || (c.t.kinds[list] is .Ref { sym, .. } && (sym == c.array_sym || sym == c.readonly_sym)) { .None } else { .Some(list) }
+}
+
+pub fn Checker.rest_or_any(mut c: Checker, a: syntax.Ast, sig: u32, at: u64) -> u32 {
+    let list = c.rest_from(a, c.param_list(a, sig), at)
+    if c.is_array(list) && !(c.t.kinds[list] is .Tuple { .. }) && c.element_type(a, list) == Option<u32>.Some(ANY) { ANY } else { list }
+}
