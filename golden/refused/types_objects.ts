@@ -15,7 +15,7 @@ declare const named: Named;
 { const x: Listed = { [at]: "a" }; } // differs: the message or its place
 { const x: Named = { [key]: 1 }; }
 { const x: Named = { [key]: "a" }; } // differs: the message or its place
-{ const x: Named = { 1: "a" }; } // differs: the message or its place
+{ const x: Named = { 1: "a" }; }
 { const x: number = { [at]: 1 }[at]; }
 { const x: string = { [at]: 1 }[at]; } // differs: the message or its place
 { const x: number = { [key]: 1, b: "" }[key]; } // differs: the message or its place

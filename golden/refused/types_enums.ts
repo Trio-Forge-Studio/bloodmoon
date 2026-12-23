@@ -91,11 +91,11 @@ let i3 = Other.A; i3 = Other.B;
 let i4: Other.A = Other.A; i4 = Other.B; // differs: the message or its place
 const i5 = Other.A; const i6: Other.B = i5; // differs: the message or its place
 const i7: Array<Other> = [Other.A, Other.B];
-const i8: Array<Other.A> = [Other.A, Other.B]; // differs: the message or its place
+const i8: Array<Other.A> = [Other.A, Other.B];
 const i9 = [Other.A]; i9.push(Other.B);
 const j1 = { x: Other.A }; j1.x = Other.B;
 const j2: { k: Other.A; v: number } | { k: Other.B; w: string } = { k: Other.B, w: "" };
-const j3: { k: Other.A; v: number } | { k: Other.B; w: string } = { k: Other.B, v: 1 }; // differs: the message or its place
+const j3: { k: Other.A; v: number } | { k: Other.B; w: string } = { k: Other.B, v: 1 };
 function j4(x: { k: Other.A; v: number } | { k: Other.B; w: string }) { return x.k === Other.A ? x.v : x.w.size(); }
 function j5(x: { k: Other.A; v: number } | { k: Other.B; w: string }) { return x.k === Other.A ? x.w : 1; } // differs: the message or its place
 function j6(x: number | Str) { if (typeIs(x, "string")) { const y: Str = x; print(y); } }

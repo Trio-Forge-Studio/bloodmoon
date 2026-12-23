@@ -21,10 +21,10 @@ declare const flag: boolean;
 { const o = { v: 1, f() { return this.v; }, g: function () { return this.v; } }; const s: string = o.g(); } // differs: the message or its place
 { const o = { v: 1, f() { return this.w; } }; } // differs: the message or its place
 { const o = { v: 1, f() { return () => this.v; } }; const s: string = o.f()(); } // differs: the message or its place
-{ const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; } // differs: the message or its place
+{ const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; } // wording: the lines under the message
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.q; } }; }
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.z; } }; } // differs: the message or its place
-{ const o: { i: { f(): string } } & ThisType<{ q: number }> = { i: { f() { return this.q; } } }; } // differs: the message or its place
+{ const o: { i: { f(): string } } & ThisType<{ q: number }> = { i: { f() { return this.q; } } }; } // wording: the lines under the message
 { function f() { return this; } f(); }
 { const f = function () { return this; }; f(); }
 { const f: (this: Box) => number = function () { return this.v; }; }

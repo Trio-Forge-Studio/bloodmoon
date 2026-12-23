@@ -61,7 +61,7 @@ interface Node { value: number; left?: Node }
 { function* f(): Generator<"a" | "b"> { yield "a"; } }
 { function* f(): Generator<"a" | "b"> { yield "c"; } }
 { function* f(): Generator<{ k: "a" }> { yield { k: "a" }; } }
-{ function* f(): Generator<{ k: "a" }> { yield { k: "a", z: 1 }; } } // wording: a type written in place, or an alias, is shown in short
+{ function* f(): Generator<{ k: "a" }> { yield { k: "a", z: 1 }; } }
 { function* f(): Generator<(n: number) => number> { yield n => n + 1; } }
 { function* f(): Generator<number, (n: number) => number> { return n => n + 1; } }
 { function* f(): Generator<number> | undefined { yield 1; } }
@@ -118,7 +118,7 @@ interface Node { value: number; left?: Node }
 { const g: Generator<number, string, string> = free(); }
 { const g: Generator<number, string, unknown> = sent(); } // differs: the message or its place
 { const o: { m(): Generator<"a"> } = { *m() { yield "a"; } }; }
-{ const o: { m(): Generator<"a"> } = { *m() { yield "b"; } }; } // differs: the message or its place
+{ const o: { m(): Generator<"a"> } = { *m() { yield "b"; } }; } // wording: the lines under the message
 { class C { *m() { yield 1; } } const x: Generator<number> = new C().m(); }
 { class C { *m() { yield 1; } } const x: Generator<string> = new C().m(); } // differs: the message or its place
 { class C { *m(): Generator<string> { yield 1; } } }

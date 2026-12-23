@@ -38,16 +38,16 @@ declare const wrong: { size: string };
 declare const text: string;
 declare const anything: any;
 // ---
-print(<Frame size="a" />); // differs: the message or its place
+print(<Frame size="a" />);
 print(<Frame size={1} />);
-print(<Frame size />); // wording: the message
-print(<Frame on="yes" />); // differs: the message or its place
-print(<Frame nope={1} />); // differs: the message or its place
+print(<Frame size />);
+print(<Frame on="yes" />);
+print(<Frame nope={1} />);
 print(<Frame no-pe={1} />);
 print(<Frame size={undefined} />);
-print(<Need />); // wording: a type written in place, or an alias, is shown in short
-print(<Need id={1} />); // wording: a type written in place, or an alias, is shown in short
-print(<Need id={1} kind="c" />); // differs: the message or its place
+print(<Need />);
+print(<Need id={1} />);
+print(<Need id={1} kind="c" />);
 print(<Need id={1} kind="b" />);
 print(<Need {...whole} />);
 print(<Need {...loose} kind="a" />); // wording: the message
@@ -58,14 +58,14 @@ print(<Frame {...wrong} />); // wording: the message
 print(<Frame {...wrong} size={1} />);
 print(<Frame {...whole} />);
 print(<Frame {...whole} on />);
-print(<Frame {...text} />); // differs: the message or its place
-print(<Frame {...count} />); // differs: the message or its place
+print(<Frame {...text} />);
+print(<Frame {...count} />);
 print(<Frame {...maybe} />);
 print(<Frame {...anything} />);
 print(<Need {...anything} />);
 print(<Bare size={1} />);
 print(<Bare {...props} />);
-print(<Frame size={1} size={2} />); // differs: the message or its place
+print(<Frame size={1} size={2} />);
 print(<Frame size={1} on text="b" on />);
 print(<count />);
 print(<Missing />);
@@ -73,45 +73,63 @@ print(<ui.Missing />); // differs: the message or its place
 print(<ui />);
 print(<ui.deep />);
 print(<frame />);
-print(<frame size={1}>text</frame>); // differs: the message or its place
+print(<frame size={1}>text</frame>);
 print(<frame size={missing} />);
 print(<Frame>{missing}</Frame>);
 print(<Frame>{...count}</Frame>);
 print(<>{...text}</>);
-print(<Frame<number> />); // differs: the message or its place
+print(<Frame<number> />);
 print(<List items={[1, 2]} draw={x => <Frame size={x} />} />);
-print(<List items={["a"]} draw={x => <Frame size={x} />} />); // differs: the message or its place
+print(<List items={["a"]} draw={x => <Frame size={x} />} />);
 print(<List<string> items={["a"]} draw={x => <Frame text={x} />} />);
-print(<List<number> items={["a"]} draw={x => <Bare />} />); // differs: the message or its place
-print(<List<number, string> items={[1]} draw={x => <Bare />} />); // differs: the message or its place
-print(<List items={[1]} />); // wording: a type written in place, or an alias, is shown in short
+print(<List<number> items={["a"]} draw={x => <Bare />} />);
+print(<List<number, string> items={[1]} draw={x => <Bare />} />);
+print(<List items={[1]} />);
 print(<Two size={1} />);
 print(<Three size={1} />);
 print(<Kids><Bare /></Kids>);
 print(<Kids children={<Bare />} />);
-print(<Kids children={1} />); // differs: the message or its place
+print(<Kids children={1} />);
 print(<Either kind="a" size={1} />);
-print(<Either kind="b" size={1} />); // differs: the message or its place
+print(<Either kind="b" size={1} />);
 print(<Either kind="b" text="t" />);
-print(<Either kind="c" />); // differs: the message or its place
+print(<Either kind="c" />);
 print(<Over size={1} />);
 print(<Over text="a" />);
 print(<Over />); // wording: the message
 print(<Over size={1} text="a" />); // wording: the message
 print(<Frame click={x => print(x.nope)} />); // differs: the message or its place
-print(<Frame click={(x: string) => print(x)} />); // differs: the message or its place
+print(<Frame click={(x: string) => print(x)} />); // wording: the lines under the message
 print(<Frame click={() => {}} />);
 print(<Frame child=<Bare /> />);
-print(<Frame child="a" />); // differs: the message or its place
+print(<Frame child="a" />);
 print(<Frame {...{ size: 1 }} />);
 print(<Frame {...{ size: "a" }} />); // wording: the message
 print(<Frame {...{ nope: 1 }} />);
 print(<Frame size={1} {...{ size: 2 }} />);
 count = <Frame />;
 print(<Made size={1} />);
-print(<Made size="a" />); // differs: the message or its place
-print(<Made nope={1} />); // differs: the message or its place
+print(<Made size="a" />);
+print(<Made nope={1} />);
 print(<Held item={1} draw={x => print(x + 1)} />);
 print(<Held item={["a"]} draw={x => print(x.nope)} />); // differs: the message or its place
-print(<Held item={1} />); // wording: a type written in place, or an alias, is shown in short
-print(<Held size="a" />); // differs: the message or its place
+print(<Held item={1} />);
+print(<Held size="a" />);
+print(<Frame click={x => "a"} />);
+print(<List items={[1]} draw={x => x} />);
+print(<List items={[1]} draw={x => (x, "a")} />);
+print(<Frame child={Bare} />);
+print(<Frame size={1} {...{ text: "a" }} on={1} />);
+print(<Frame size={1} {...{ text: "a" }} no={1} />);
+print(<Frame {...{ size: 1, text: 2 }} />); // wording: the lines under the message
+print(<Frame {...{ size: 1, more: 2 }} />);
+print(<Frame {...count} size={1} />);
+print(<Frame<number, string> size={1} />);
+print(<List<number> items={["a", 1, "b"]} draw={x => <Bare />} />);
+print(<Need id={1} />);
+print(<Need />);
+print(<Need id="a" kind={2} />);
+print(<Need id={undefined} kind="a" />);
+print(<Need id={maybe} kind="a" />); // wording: the lines under the message
+print(<Frame size={count > 1 ? "a" : 1} />); // wording: the lines under the message
+print(<Frame⏎	size="a"⏎	on={2}⏎/>);

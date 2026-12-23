@@ -2,46 +2,63 @@ namespace check
 
 // What a literal says that its target does not know. The literal may stand inside others.
 
-/// Reports properties of a literal, or of those in it, that `wanted` does not have.
-pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
+/// Reports a property that a literal in `node` has and its target does not: of each literal the
+/// first, unless one inside it has its own. Answers whether there was any.
+pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) -> bool {
     match a.nodes[node].data {
         // A cast gives another type, that has nothing to report. `as const` does not.
         .As { expr, ty } if is_const_word(a, ty) => c.excess_props(a, expr, wanted)
-        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => c.excess_props(a, expr, wanted)
+        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } | .JsxExpr { expr: .Some(expr), .. } => c.excess_props(a, expr, wanted)
         .Cond { yes, no, .. } => {
-            c.excess_props(a, yes, wanted)
-            c.excess_props(a, no, wanted)
+            let from = c.diags.len()
+            let found = c.excess_props(a, yes, wanted) || c.excess_props(a, no, wanted)
+            c.of_union(a, node, wanted, from)
+            found
         }
-        .Binary { op: .Nullish | .Or | .And, right, .. } => c.excess_props(a, right, wanted)
+        .Binary { op: .Nullish | .Or | .And, right, .. } => {
+            let from = c.diags.len()
+            let found = c.excess_props(a, right, wanted)
+            c.of_union(a, node, wanted, from)
+            found
+        }
         .Array(items) => {
+            let found = false
             for i in 0..items.len() {
-                let types: Vec<u32> = []
-                for part in c.t.parts(wanted) {
-                    if c.t.kinds[part] is .Tuple { items: held, .. } && i < held.len() {
-                        types.push(held[i])
-                    } else if c.element_type(a, part) is .Some(ty) {
-                        types.push(ty)
-                    }
-                }
-                if types.len() > 0 && !(a.nodes[items[i]].data is .Spread(_)) { c.excess_props(a, items[i], c.t.union(types)) }
+                if a.nodes[items[i]].data is .Spread(_) { break }
+                if c.item_sought(a, wanted, i) is .Some(want) && c.excess_props(a, items[i], want) { found = true }
             }
+            found
         }
         .Object(props) => c.excess_in(a, node, props, wanted)
-        _ => {}
+        _ => false
     }
 }
 
-priv fn Checker.excess_in(mut c: Checker, a: syntax.Ast, node: u32, props: Vec<u32>, wanted: u32) {
-    // Whether some target takes any name, or any number.
-    let open = false
-    let listed = false
+/// Puts what was reported since `from` under a message about `node`, when that may be one of
+/// several types.
+priv fn Checker.of_union(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32, from: u64) {
+    let both = c.node_ty[node]
+    if !c.t.is_union(both) { return }
+    for i in from..c.diags.len() {
+        if c.diags[i].code != 2353 { continue }
+        let head = "Type '${c.shown(a, both)}' is not assignable to type '${c.shown(a, wanted)}'."
+        c.diags[i].code = 2322
+        c.diags[i].text = "$head\n  ${c.diags[i].text}"
+    }
+}
 
+priv fn Checker.excess_in(mut c: Checker, a: syntax.Ast, node: u32, props: Vec<u32>, wanted: u32) -> bool {
+    // Whether some target takes any number.
+    let listed = false
     for part in c.t.parts(wanted) {
-        if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
-        if c.string_index(a, part) is .Some(_) { open = true }
+        if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return false }
         if !c.t.is_stringy(part) && c.element_type(a, part) is .Some(_) { listed = true }
     }
+    // Everything fits `{}`.
+    if !c.t.is_union(wanted) && !listed && c.indexes_of(a, wanted).len() == 0 && c.all_props(a, wanted).len() == 0 { return false }
     let targets = c.told_apart(a, props, wanted)
+    let found = false
+    let extra: Option<(u32, str)> = .None
     for p in props {
         let key = match a.nodes[p].data {
             .Prop { key, .. } | .MethodDef { key, .. } => key
@@ -51,27 +68,26 @@ priv fn Checker.excess_in(mut c: Checker, a: syntax.Ast, node: u32, props: Vec<u
         let .Some(name) = c.key_name(a, key) else { continue }
         let types: Vec<u32> = []
         for part in targets {
-            if c.prop(a, part, name) is .Some(held) {
-                types.push(c.read_type(held))
-            } else if c.symbol_index(a, part, name) is .Some(ty) {
-                types.push(ty)
-            } else if c.string_index(a, part) is .Some(ty) {
-                types.push(ty)
-            }
+            if c.asks(a, part, name) is .Some(ty) { types.push(ty) }
         }
         if types.len() == 0 {
-            if !open && !(listed && is_numeric(name)) { c.report(key, 2353, "Object literal may only specify known properties, and '${c.shown_key(a, p, name)}' does not exist in type '${c.t.show(c.t.union([x for x in targets if c.is_shape(x)]))}'.") }
+            if extra is .None && !(listed && is_numeric(name)) { extra = .Some((key, c.shown_key(a, p, name))) }
             continue
         }
         let .Prop { value, .. } = a.nodes[p].data else { continue }
         let held = c.t.union(types)
         // It fits one of several targets, but says something wrong of another.
-        if targets.len() > 1 && !open && !c.assignable(a, c.node_ty[value], c.t.union([held, UNDEFINED])) {
-            c.report(node, 2322, "Type '${c.t.show(c.node_ty[node])}' is not assignable to type '${c.t.show(wanted)}'.")
-            return
+        if targets.len() > 1 && !c.assignable(a, c.node_ty[value], c.t.union([held, UNDEFINED])) {
+            c.report(node, 2322, "Type '${c.shown(a, c.node_ty[node])}' is not assignable to type '${c.shown(a, wanted)}'.")
+            return true
         }
-        c.excess_props(a, value, held)
+        if c.excess_props(a, value, held) { found = true }
     }
+    if found { return true }
+    let .Some(at) = extra else { return false }
+    let shapes = c.t.union([x for x in targets if c.is_shape(x)])
+    c.report(at.0, 2353, "Object literal may only specify known properties, and '${at.1}' does not exist in type '${c.shown(a, shapes)}'.")
+    true
 }
 
 /// Whether `ty` is an object, which an error about a literal names; it leaves the rest out.

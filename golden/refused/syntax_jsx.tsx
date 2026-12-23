@@ -52,10 +52,10 @@ print(<A:b />);
 print(<a:b.c />);
 print(<p x:y />); // wording: the message
 print(<p x: />); // wording: the message
-print(<A<number> />); // differs: the message or its place
+print(<A<number> />);
 print(<A<> />);
 print(<A x x />);
-print(<p x={1} y={2} x={3} />); // differs: the message or its place
+print(<p x={1} y={2} x={3} />);
 const f = <T>(x: T) => x;
 const g = <T,>(x: T) => x;
 const h = <number>1; // differs: the message or its place
@@ -64,4 +64,4 @@ print(<p x=⏎/>);⏎let c = ;
 print(<this />);
 print(<p>{/* nothing */}</p>, );
 print(</p>);
-print(<p x='a⏎b' z />); // wording: the message
+print(<p x='a⏎b' z />);

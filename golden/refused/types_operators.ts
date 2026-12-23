@@ -43,7 +43,7 @@ declare const pair: Pair;
 declare function lists(...v: [] | [string] | [number, boolean]): void;
 // ---
 { const x: Maybe<Part> = {}; print(x.size); }
-{ const x: Maybe<Part> = { size: "a" }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Maybe<Part> = { size: "a" }; print(x); }
 { const x: Maybe<Part> = { other: 1 }; print(x); } // wording: a type written in place, or an alias, is shown in short
 { const x: number = maybe.size; print(x); } // differs: TypeScript points at the variable
 { const x: number | undefined = maybe.size; print(x); }
@@ -59,7 +59,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Dict<"a" | "b", number> = { a: 1, b: 2 }; print(x.a); }
 { const x: Dict<"a" | "b", number> = { a: 1 }; print(x.a); } // differs: TS2741 there
 { const x: Dict<string, number> = { a: 1 }; print(x.anything); }
-{ const x: Dict<string, number> = { a: "1" }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Dict<string, number> = { a: "1" }; print(x); }
 { const x: keyof Part = "size"; print(x); }
 { const x: keyof Part = "weight"; print(x); } // differs: TypeScript points at the variable
 { const x: keyof Tail = 0; print(x); }
@@ -79,7 +79,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: KeysOf<Part, string> = "size"; print(x); } // differs: TypeScript points at the variable
 { const x: KeysOf<Part, string> = "tag"; print(x); } // differs: TypeScript points at the variable
 { const x: Args<(a: number, b?: string) => void> = [1]; print(x); }
-{ const x: Args<(a: number, b?: string) => void> = [1, 2]; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Args<(a: number, b?: string) => void> = [1, 2]; print(x); }
 { const x: Args<(...a: number[]) => void> = [1, 2, 3]; print(x); }
 { const x: Result<(a: string) => number> = 1; print(x); }
 { const x: Result<(a: string) => number> = "a"; print(x); } // differs: TypeScript points at the variable
@@ -88,7 +88,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: First<[1, 2]> = 1; print(x); }
 { const x: First<[1, 2]> = 2; print(x); } // differs: TypeScript points at the variable
 { const x: Rest<[1, 2, 3]> = [2, 3]; print(x); }
-{ const x: Rest<[1, 2, 3]> = [1, 2]; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Rest<[1, 2, 3]> = [1, 2]; print(x); }
 { const x: Last<[1, 2, 3]> = 3; print(x); }
 { const x: Last<[1, 2, 3]> = 1; print(x); } // differs: TypeScript points at the variable
 { const x: Both<{ a: number } | { b: string }> = { a: 1, b: "b" }; print(x); }
@@ -101,8 +101,8 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Split<"a.b.c"> = ["a", "b", "c"]; print(x); }
 { const x: Split<"a.b.c"> = ["a", "b"]; print(x); } // differs: TypeScript points at the variable
 { const x: Getters<{ size: number }> = { get_size: () => 1 }; print(x); }
-{ const x: Getters<{ size: number }> = { size: () => 1 }; print(x); } // differs: TS2353 there
-{ const x: Getters<{ size: number }> = { get_size: () => "a" }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Getters<{ size: number }> = { size: () => 1 }; print(x); } // wording: the lines under the message
+{ const x: Getters<{ size: number }> = { get_size: () => "a" }; print(x); }
 { const x: `on_${"a" | "b"}` = "on_a"; print(x); }
 { const x: `on_${"a" | "b"}` = "on_c"; print(x); } // differs: TypeScript points at the variable
 { const x: `v${number}` = "v12"; print(x); }
@@ -120,23 +120,23 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Json = { a: [1, "b", { c: true }] }; print(x); }
 { const x: Json = { a: [1, () => 1] }; print(x); } // differs: TypeScript points at the variable
 { const x: Tree<number> = { value: 1, kids: [{ value: 2 }] }; print(x); }
-{ const x: Tree<number> = { value: 1, kids: [{ value: "2" }] }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Tree<number> = { value: 1, kids: [{ value: "2" }] }; print(x); }
 { const x: number = tree.kids![0].kids![0].value; print(x); }
 { const x: string = tree.kids![0].kids![0].value; print(x); } // differs: TypeScript points at the variable
 { const x: Merged<number> = { a: 1, b: [1] }; print(x); }
-{ const x: Merged<number> = { a: 1, b: ["1"] }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Merged<number> = { a: 1, b: ["1"] }; print(x); }
 { const x: string = merged.b[0]; print(x); }
 { const x: string = longer.next().next().more; print(x); }
 { const x: number = longer.next().more; print(x); } // differs: TypeScript points at the variable
 { const x: Longer = longer.next(); print(x); }
 { const x: Pair = [1]; print(x); }
 { const x: Pair = [1, "a"]; print(x); }
-{ const x: Pair = [1, 2]; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Pair = [1, 2]; print(x); }
 { const x: Pair = [1, "a", 2]; print(x); } // differs: TypeScript points at the variable
 { const x: string = pair[1]; print(x); } // differs: TypeScript points at the variable
 { const x: number = pair[0]; print(x); }
 { const x: Tail = ["a", 1, 2, 3]; print(x); }
-{ const x: Tail = [1]; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Tail = [1]; print(x); }
 { const x: Tail = ["a", "b"]; print(x); } // differs: TypeScript points at the variable
 { const x: number = tail[3]; print(x); }
 { const x: string = tail[0]; print(x); }
@@ -148,7 +148,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const x: Event["kind"] = "a"; print(x); }
 { const x: Event["kind"] = "c"; print(x); } // differs: TypeScript points at the variable
 { const x: Without<Event, { kind: "a" }> = { kind: "b", b: "b" }; print(x); }
-{ const x: Without<Event, { kind: "a" }> = { kind: "a", a: 1 }; print(x); } // differs: TypeScript points at the part that is wrong
+{ const x: Without<Event, { kind: "a" }> = { kind: "a", a: 1 }; print(x); }
 { const f = <T extends Part>(x: T, k: keyof T): T[keyof T] => x[k]; print(f(part, "size")); }
 { const f = <T extends Part>(x: T): number => x.size; print(f(part)); }
 { const f = <T extends Part>(x: T): T => part; print(f(part)); } // wording: the lines that say why

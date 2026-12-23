@@ -32,7 +32,7 @@ print(t[s]);
 const c1: Tagged = { [tag]: 1, [other]: "a" }; print(c1);
 const c2: Tagged = { [tag]: 1 }; // differs: the message or its place
 const c3: Tagged = { [tag]: "a", [other]: "a" }; // differs: the message or its place
-const c4: { a: number } = { a: 1, [tag]: 1 }; // wording: the message
+const c4: { a: number } = { a: 1, [tag]: 1 };
 const c5: string = s; // differs: the message or its place
 const c6: object = s; // differs: the message or its place
 const c7: defined = s; print(c7);
