@@ -1,0 +1,27 @@
+namespace lower
+
+/// The Luau that gives a file roblox-ts's runtime library.
+priv fn game_runtime() -> luau.Expr {
+    let at = luau.method(luau.name("game"), "GetService", [luau.string("ReplicatedStorage")])
+    for part in ["rbxts_include", "RuntimeLib"] { at = luau.method(move at, "WaitForChild", [luau.string(part)]) }
+    luau.call(luau.name("require"), [move at])
+}
+
+/// `TS.name`, from the runtime library. Asking for it makes the file load the library.
+pub fn Lower.ts(mut l: Lower, name: str) -> luau.Expr {
+    l.uses_ts = true
+    luau.prop(luau.name("TS"), name)
+}
+
+/// `local TS = …`, when something asked for the library.
+pub fn Lower.runtime_import(l: Lower) -> Option<luau.Stmt> {
+    if !l.uses_ts { return .None }
+    .Some(.Local { names: [luau.name("TS")], values: [game_runtime()] })
+}
+
+test "asking for the runtime library loads it" {
+    let l = lower.Lower { c: check.check(syntax.parse_file(syntax.Ast.new(), "lib", "")?), diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), uses_ts: false }
+    assert l.runtime_import() is .None
+    let used = l.ts("async")
+    assert luau.print([l.runtime_import() ?? .Break, .Call(luau.call(move used, []))]) == "local TS = require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"rbxts_include\"):WaitForChild(\"RuntimeLib\"))\nTS.async()\n"
+}
