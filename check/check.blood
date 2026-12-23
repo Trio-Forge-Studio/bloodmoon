@@ -667,7 +667,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             c.sym_ty.insert(sym, ty)
             c.merge_space(a, sym)
         }
-        .Decl { name, ty, init } => {
+        .Decl { name, ty, init, .. } => {
             // Read before its statement was reached: its initializer sees no narrowing.
             let flow = c.flow.clone()
             c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
@@ -684,7 +684,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             let at = decl
             while !(a.nodes[at].data is .Decl { .. } | .Param { .. } | .File(_)) { at = a.parent(at) }
             if a.nodes[at].data is .Param { .. } { c.early_param(a, at) }
-            if a.nodes[at].data is .Decl { name, ty, init } {
+            if a.nodes[at].data is .Decl { name, ty, init, .. } {
                 if a.nodes[a.parent(a.parent(at))].data is .ForOf { expr, .. } {
                     // The loop has typed what it goes over by now.
                     let elem = c.iterated(a, c.node_ty[expr]) ?? ANY
@@ -1285,9 +1285,10 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Var { kind, decls, mods } => {
             if kind is .Var { c.report(id, 0, "roblox-ts does not support `var`; use `let` or `const`") }
             for d in decls {
-                let .Decl { name, ty, init } = a.nodes[d].data else { continue }
+                let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
+                if definite { c.check_definite(a, d, mods.declared) }
                 let given = c.declare(a, name, ty, init, kind is .Const)
-                if init is .None && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
+                if init is .None && !definite && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
                     let declared = c.symbol_type(a, c.b.of[name])
                     if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 }
@@ -1726,6 +1727,9 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             if at < items.len() { return items[at] }
             c.report(index, 2493, "Tuple type '${c.t.show(base)}' of length '${items.len()}' has no element at index '$text'.")
             return ANY
+        }
+        if c.t.is_union(base) && c.all_tuples(base) {
+            return c.item_of_any(a, base, index, text)
         }
         if c.t.kinds[c.list_of(base)] is .Tuple { items, .. } {
             // An intersection has the tuple's items, and past them only its number index.
