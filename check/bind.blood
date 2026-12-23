@@ -110,6 +110,8 @@ pub struct Scope {
     pub owner: u32 = NO_SYM
     /// Everything declared here is exported.
     pub ambient: bool = false
+    /// Unless a list says what is.
+    pub lists: bool = false
 }
 
 /// Type names the checker knows without a declaration.
@@ -192,6 +194,7 @@ pub fn Bound.pop(mut b: Bound) {
     s.spaces.clear()
     s.owner = NO_SYM
     s.ambient = false
+    s.lists = false
     b.spare.push(move s)
 }
 
@@ -268,6 +271,7 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
             .Namespace { .. } => b.declare_namespace(a, s)
             .ImportAlias { .. } => b.declare_alias(a, s)
+            .ExportList { .. } => b.declare_list(a, s)
             _ => {}
         }
     }
@@ -278,7 +282,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
     while i > 0 {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
-        if hit == NO_SYM || b.passes(hit, what) { continue }
+        if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
     }
