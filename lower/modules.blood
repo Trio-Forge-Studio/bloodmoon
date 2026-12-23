@@ -129,7 +129,7 @@ pub fn Lower.import_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.St
     if space is .Some(n) { let _ = l.define(a, mut done, n, .Some(from.clone())) }
     for i in kept {
         let .Specifier { name: n, from: other, .. } = a.nodes[i].data else { continue }
-        let _ = l.define(a, mut done, n, .Some(luau.prop(from.clone(), a.outer_name(other ?? n))))
+        let _ = l.define(a, mut done, n, .Some(outer_prop(a, from.clone(), other ?? n)))
     }
 }
 
@@ -150,7 +150,7 @@ pub fn Lower.export_from(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, 
             if type_only { return }
             let from = l.import_expr(a, spec, false)
             if name is .Some(n) {
-                done.push(.Assign { target: luau.prop(move exports, a.outer_name(n)), op: "=", value: move from })
+                done.push(.Assign { target: outer_prop(a, move exports, n), op: "=", value: move from })
             } else {
                 let k = l.temp("k")
                 let v = l.temp("v")
@@ -175,7 +175,7 @@ pub fn Lower.export_from(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, 
             if kept.len() > 1 { whole = l.keep(mut done, whole.clone(), module_temp(a.spec_text(spec))) }
             for i in kept {
                 let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
-                done.push(.Assign { target: luau.prop(exports.clone(), a.outer_name(name)), op: "=", value: luau.prop(whole.clone(), a.outer_name(from ?? name)) })
+                done.push(.Assign { target: outer_prop(a, exports.clone(), name), op: "=", value: outer_prop(a, whole.clone(), from ?? name) })
             }
             l.exports_early = true
         }
@@ -211,13 +211,13 @@ pub fn Lower.find_slots(mut l: Lower, a: syntax.Ast, file: u64) {
     for e in l.c.b.exports[file].list {
         if e.from is .Some(_) || e.type_only || e.value == check.NO_SYM || !l.is_mutable(e.value) { continue }
         // The last name wins when one variable has several.
-        l.slots.insert(e.value, e.name.clone())
+        l.slots.insert(e.value, export_place(a, e))
     }
 }
 
 /// `exports.x` for an exported `let`, which importers must see change.
 pub fn Lower.export_slot(l: Lower, sym: u32) -> Option<luau.Expr> {
-    if l.slots.lookup(sym) is .Some(name) { return .Some(luau.prop(luau.name("exports"), name)) }
+    if l.slots.lookup(sym) is .Some(place) { return .Some(place) }
     if sym == check.NO_SYM || !l.c.b.syms[sym].exported || !l.is_mutable(sym) { return .None }
     l.container_of(sym)
 }
@@ -248,7 +248,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
         return
     }
     let early = l.exports_early
-    let pairs: Vec<(str, str)> = []
+    let pairs: Vec<(check.Export, str)> = []
     for e in l.c.b.exports[file].list.clone() {
         if e.from is .Some(_) { continue }
         let seen: Vec<(u32, str)> = []
@@ -259,17 +259,17 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
             continue
         }
         if is_declared(a, e.node) { continue }
-        pairs.push((e.name.clone(), l.export_source(a, e)))
+        pairs.push((e.clone(), l.export_source(a, e)))
     }
     if early {
         let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
         all.append_move(std.mem.take(mut body))
-        for p in pairs { all.push(.Assign { target: luau.prop(exports.clone(), p.0), op: "=", value: luau.name(p.1) }) }
+        for p in pairs { all.push(.Assign { target: export_place(a, p.0), op: "=", value: luau.name(p.1) }) }
         all.push(.Return([move exports]))
         body = move all
     } else if pairs.len() > 0 {
         let fields: Vec<luau.Field> = []
-        for p in pairs { fields.push(luau.Field { key: luau.string(p.0), value: luau.name(p.1) }) }
+        for p in pairs { fields.push(luau.Field { key: export_key(a, p.0), value: luau.name(p.1) }) }
         body.push(.Return([.Table(move fields)]))
     } else if l.place.is_module && !ends_returning(body) {
         body.push(.Return([.Nil]))
