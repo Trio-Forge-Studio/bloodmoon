@@ -1,6 +1,7 @@
 // node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
 // Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
-// @rbxts declarations, and says how many come out as stock roblox-ts 3.0.0 has them. Exits with 1 when a file that `conformance.txt` counts as
+// @rbxts declarations, and says how many come out as stock roblox-ts 3.0.0-dev-d850993 has them.
+// Exits with 1 when a file that `conformance.txt` counts as
 // the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own.
 //   --save      write the numbers to `conformance.txt`
 //   --no-build  use the `bloodmoon.exe` that is there

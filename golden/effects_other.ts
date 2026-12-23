@@ -105,7 +105,7 @@ export function mixed() {
     const d = fs[i++](i++);
     const e = fs[i](i++) + fs[i++](i);
     const f = o.a! + (o.a = 2) + o.a;
-    const g = (i++ || j++) && (i-- ?? j--);
+    const g = (i++ || j++) && (i-- || j--);
     const h = i++ > 0 || (j = 1) > 0 || b();
     const k = { x: i++, y: (j++, i), ...o, z: i++ };
     const l = b() || (i++, b()) || b();

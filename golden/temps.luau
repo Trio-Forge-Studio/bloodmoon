@@ -1,43 +1,43 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Name collisions and temporaries.
 local _exp = 1
 local _result = 2
 local _exp_1 = { 1, 2 }
--- ▼ ReadonlyArray.map ▼
-local _newValue = table.create(#_exp_1)
-local _callback = function(v)
+local _arg0 = function(v)
 	return v + _exp
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue = table.create(#_exp_1)
 for _k, _v in _exp_1 do
-	_newValue[_k] = _callback(_v, _k - 1, _exp_1)
+	_newValue[_k] = _arg0(_v, _k - 1, _exp_1)
 end
 -- ▲ ReadonlyArray.map ▲
 local result = _newValue
 local function outer(value)
 	local _value = value
 	local _exp_2 = { value, _value }
-	-- ▼ ReadonlyArray.filter ▼
-	local _newValue_1 = {}
-	local _callback_1 = function(v)
+	local _arg0_1 = function(v)
 		return v > 0
 	end
+	-- ▼ ReadonlyArray.filter ▼
+	local _newValue_1 = {}
 	local _length = 0
 	for _k, _v in _exp_2 do
-		if _callback_1(_v, _k - 1, _exp_2) == true then
+		if _arg0_1(_v, _k - 1, _exp_2) == true then
 			_length += 1
 			_newValue_1[_length] = _v
 		end
 	end
 	-- ▲ ReadonlyArray.filter ▲
 	local list = _newValue_1
-	-- ▼ ReadonlyArray.filter ▼
-	local _newValue_2 = {}
-	local _callback_2 = function(v)
+	local _arg0_2 = function(v)
 		return v > 1
 	end
+	-- ▼ ReadonlyArray.filter ▼
+	local _newValue_2 = {}
 	local _length_1 = 0
 	for _k, _v in list do
-		if _callback_2(_v, _k - 1, list) == true then
+		if _arg0_2(_v, _k - 1, list) == true then
 			_length_1 += 1
 			_newValue_2[_length_1] = _v
 		end
@@ -45,45 +45,45 @@ local function outer(value)
 	-- ▲ ReadonlyArray.filter ▲
 	local list2 = _newValue_2
 	do
-		-- ▼ ReadonlyArray.map ▼
-		local _newValue_3 = table.create(#list2)
-		local _callback_3 = function(v)
-			-- ▼ ReadonlyArray.map ▼
-			local _newValue_4 = table.create(#list2)
-			local _callback_4 = function(w)
+		local _arg0_3 = function(v)
+			local _arg0_4 = function(w)
 				return v * w + _result
 			end
+			-- ▼ ReadonlyArray.map ▼
+			local _newValue_3 = table.create(#list2)
 			for _k, _v in list2 do
-				_newValue_4[_k] = _callback_4(_v, _k - 1, list2)
+				_newValue_3[_k] = _arg0_4(_v, _k - 1, list2)
 			end
 			-- ▲ ReadonlyArray.map ▲
-			return _newValue_4
+			return _newValue_3
 		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue_3 = table.create(#list2)
 		for _k, _v in list2 do
-			_newValue_3[_k] = _callback_3(_v, _k - 1, list2)
+			_newValue_3[_k] = _arg0_3(_v, _k - 1, list2)
 		end
 		-- ▲ ReadonlyArray.map ▲
 		local list3 = _newValue_3
 		print(#list3)
 	end
-	-- ▼ ReadonlyArray.map ▼
-	local _newValue_3 = table.create(#list2)
-	local _callback_3 = function(v)
+	local _arg0_3 = function(v)
 		return { v, v }
 	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue_3 = table.create(#list2)
 	for _k, _v in list2 do
-		_newValue_3[_k] = _callback_3(_v, _k - 1, list2)
+		_newValue_3[_k] = _arg0_3(_v, _k - 1, list2)
 	end
 	-- ▲ ReadonlyArray.map ▲
-	-- ▼ ReadonlyArray.map ▼
-	local _newValue_4 = table.create(#_newValue_3)
-	local _callback_4 = function(_param)
+	local _arg0_4 = function(_param)
 		local a = _param[1]
 		local b = _param[2]
 		return a + b
 	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue_4 = table.create(#_newValue_3)
 	for _k, _v in _newValue_3 do
-		_newValue_4[_k] = _callback_4(_v, _k - 1, _newValue_3)
+		_newValue_4[_k] = _arg0_4(_v, _k - 1, _newValue_3)
 	end
 	-- ▲ ReadonlyArray.map ▲
 	return _newValue_4
@@ -179,16 +179,15 @@ c += 1
 local _original_3 = c
 c += 1
 local _exp_2 = { _original_2, _original_3, c }
--- ▼ ReadonlyArray.map ▼
-local _newValue_1 = table.create(#_exp_2)
-local _callback_1 = function(v)
-	local _exp_3 = v
+local _arg0_1 = function(v)
 	local _original_4 = c
 	c += 1
-	return _exp_3 + _original_4
+	return v + _original_4
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue_1 = table.create(#_exp_2)
 for _k, _v in _exp_2 do
-	_newValue_1[_k] = _callback_1(_v, _k - 1, _exp_2)
+	_newValue_1[_k] = _arg0_1(_v, _k - 1, _exp_2)
 end
 -- ▲ ReadonlyArray.map ▲
 local t7 = _newValue_1
@@ -227,13 +226,13 @@ local t9 = _result_1
 local _original_6 = c
 c += 1
 local _exp_3 = outer(_original_6)
--- ▼ ReadonlyArray.map ▼
-local _newValue_2 = table.create(#_exp_3)
-local _callback_2 = function(v)
+local _arg0_2 = function(v)
 	return v
 end
+-- ▼ ReadonlyArray.map ▼
+local _newValue_2 = table.create(#_exp_3)
 for _k, _v in _exp_3 do
-	_newValue_2[_k] = _callback_2(_v, _k - 1, _exp_3)
+	_newValue_2[_k] = _arg0_2(_v, _k - 1, _exp_3)
 end
 -- ▲ ReadonlyArray.map ▲
 local _exp_4 = outer(c)

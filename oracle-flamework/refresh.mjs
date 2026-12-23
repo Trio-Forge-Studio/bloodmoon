@@ -1,5 +1,5 @@
 // node oracle-flamework/refresh.mjs [NAME...]
-// Rewrites the expected files of golden/flamework with what stock roblox-ts 3.0.0 and
+// Rewrites the expected files of golden/flamework with what stock roblox-ts 3.0.0-dev-d850993 and
 // Flamework's transformer 1.3.2 make of each fixture, or of the ones named.
 // Run `node oracle-flamework/setup.mjs` once before.
 //

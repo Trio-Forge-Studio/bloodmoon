@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local Num
 do
 	local _inverse = {}
@@ -79,11 +79,12 @@ local z = Num.A
 z = Num.B
 print(Num)
 local function f(x)
+	local _exp = x
 	repeat
-		if x == (Num.A) then
+		if _exp == Num.A then
 			return 1
 		end
-		if x == (Num.B) then
+		if _exp == Num.B then
 			return 2
 		end
 	until true

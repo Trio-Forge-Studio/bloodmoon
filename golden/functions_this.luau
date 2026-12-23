@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local counter = {
 	count = 0,
 	step = function(self, by)
@@ -28,9 +28,7 @@ local account = {
 		return sum
 	end,
 	add = function(self, n)
-		local _entries = self.entries
-		local _n = n
-		table.insert(_entries, _n)
+		table.insert(self.entries, n)
 		return function()
 			return #self.entries
 		end
@@ -58,9 +56,7 @@ late.run = function()
 end
 print(late:run())
 local handler = function(self, times)
-	local _name = self.name
-	local _times = times
-	return string.rep(_name, _times)
+	return string.rep(self.name, times)
 end
 local named = {
 	name = "a",

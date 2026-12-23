@@ -31,3 +31,7 @@ declare function take(x: unknown): void;
 { async function f() { return (await pn) + 1; } }
 { function f() { const await = 1; return await; } }
 { take(async () => { throw "a"; }); }
+{ async function f(): Promise<LuaTuple<[number]>> { return $tuple(1); } }
+{ async function f(t: LuaTuple<[number]>) { return t; } }
+{ const f = async () => $tuple(1); }
+{ function f(p: Promise<LuaTuple<[number]>>) { print(p); } }

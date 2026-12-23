@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
 local function writes()
 	local _original = i
@@ -7,172 +7,182 @@ local function writes()
 	i += 1
 	local _original_2 = i
 	i += 1
-	local _index = _original_2 + 1
+	arr[_original_2 + 1] = _original
 	local _original_3 = i
 	i += 1
-	local _index_1 = _original_3 + 1
-	arr[_index], arr[_index_1] = _original, _original_1
-	local _index_2 = i + 1
-	arr[_index_2], i = i, arr[i + 1]
+	arr[_original_3 + 1] = _original_1
+	local _binding = i
+	local _binding_1 = arr[i + 1]
+	arr[i + 1] = _binding
+	i = _binding_1
 	i, j = j, i
 	local _original_4 = i
 	i += 1
 	local _original_5 = j
 	j += 1
 	i, j = _original_4, _original_5
-	i, j = k, k
-	if i == nil then
-		i = n()
+	local _binding_2 = k
+	local _binding_3 = k
+	if _binding_3 == nil then
+		_binding_3 = n()
 	end
-	if j == nil then
-		j = i
+	i = _binding_3
+	if _binding_2 == nil then
+		_binding_2 = i
 	end
-	i, j = k, k
-	if i == nil then
+	j = _binding_2
+	local _binding_4 = k
+	if _binding_4 == nil then
 		local _original_6 = i
 		i += 1
-		i = _original_6
+		_binding_4 = _original_6
 	end
-	if j == nil then
+	i = _binding_4
+	local _binding_5 = k
+	if _binding_5 == nil then
 		i += 1
-		j = i
+		_binding_5 = i
 	end
+	j = _binding_5
 	local _exp = n()
 	local _exp_1 = i
 	local _original_6 = i
 	i += 1
-	local _binding
-	i, _binding = _exp, { _exp_1, _original_6 }
-	j = _binding[1]
+	i = _exp
+	local _binding_6 = { _exp_1, _original_6 }
+	j = _binding_6[1]
 	local _original_7 = i
 	i += 1
-	arr[_original_7 + 1] = _binding[2]
-	local _binding_1
-	i, _binding_1 = n(), list()
-	j = _binding_1[1]
-	local _binding_2
-	i, _binding_2 = n(), get()
-	j = _binding_2.a
-	local _index_3 = n() + 1
-	arr[_index_3], o.a = pair()
+	arr[_original_7 + 1] = _binding_6[2]
+	local _binding_7 = n()
+	local _binding_8 = list()
+	i = _binding_7
+	j = _binding_8[1]
+	local _binding_9 = n()
+	local _binding_10 = get()
+	i = _binding_9
+	j = _binding_10.a
+	local _binding_11, _binding_12 = pair()
+	arr[n() + 1], o.a = _binding_11, _binding_12
+	local _binding_13, _binding_14 = pair()
 	local _original_8 = i
 	i += 1
-	local _index_4 = _original_8 + 1
-	arr[_index_4], o.a = pair()
-	if o.a == nil then
+	arr[_original_8 + 1] = _binding_13
+	if _binding_14 == nil then
 		local _original_9 = i
 		i += 1
-		o.a = _original_9
+		_binding_14 = _original_9
 	end
-	local _exp_2 = get()
-	local _exp_3 = list()
-	local _index_5 = n() + 1
-	_exp_2.a, _exp_3[_index_5] = 1, 2
-	local _exp_4 = get()
-	local _exp_5 = list()
-	local _index_6 = n() + 1
-	_exp_4.a, _exp_5[_index_6] = pair()
-	local _binding_3 = list()
-	get().a = _binding_3[1]
-	list()[n() + 1] = _binding_3[2]
-	local _binding_4, _binding_5
-	_binding_4, _binding_5 = { 1 }, { 2 }
-	i = _binding_4[1]
-	j = _binding_5[1]
-	local _binding_6
-	_binding_6 = { k }
-	if _binding_6 == nil then
-		_binding_6 = { 4 }
+	o.a = _binding_14
+	get().a = 1
+	list()[n() + 1] = 2
+	local _binding_15, _binding_16 = pair()
+	get().a = _binding_15
+	list()[n() + 1] = _binding_16
+	local _binding_17 = list()
+	get().a = _binding_17[1]
+	list()[n() + 1] = _binding_17[2]
+	local _binding_18 = { 1 }
+	i = _binding_18[1]
+	local _binding_19 = { 2 }
+	j = _binding_19[1]
+	local _binding_20 = { k }
+	if _binding_20 == nil then
+		_binding_20 = { 4 }
 	end
-	i = _binding_6[1]
-	if i == nil then
-		i = 3
+	local _binding_21 = _binding_20[1]
+	if _binding_21 == nil then
+		_binding_21 = 3
 	end
-	local _binding_7 = o
-	i = _binding_7.a
-	j = _binding_7.b
-	if j == nil then
+	i = _binding_21
+	local _binding_22 = o
+	i = _binding_22.a
+	local _binding_23 = _binding_22.b
+	if _binding_23 == nil then
 		local _original_9 = i
 		i += 1
-		j = _original_9
+		_binding_23 = _original_9
 	end
-	local _binding_8 = get()
+	j = _binding_23
+	local _binding_24 = get()
 	local _original_9 = i
 	i += 1
-	arr[_original_9 + 1] = _binding_8.a
+	arr[_original_9 + 1] = _binding_24.a
 	local _original_10 = i
 	i += 1
-	local _index_7 = _original_10 + 1
-	arr[_index_7] = _binding_8.b
-	if arr[_index_7] == nil then
+	local _binding_25 = _binding_24.b
+	if _binding_25 == nil then
 		local _original_11 = i
 		i += 1
-		arr[_index_7] = _original_11
+		_binding_25 = _original_11
 	end
-	local _binding_9 = o
-	i = _binding_9[s()]
-	j = _binding_9[str]
-	local _binding_10 = get()
-	i = _binding_10.a
-	local _binding_11 = _binding_10.c
-	j = _binding_11[1]
-	arr[i + 1] = _binding_11[2]
-	local _binding_12 = _binding_10.d
-	k = _binding_12.e
-	if k == nil then
-		k = n()
+	arr[_original_10 + 1] = _binding_25
+	local _binding_26 = o
+	local _key = s()
+	i = _binding_26[_key]
+	local _key_1 = str
+	j = _binding_26[_key_1]
+	local _binding_27 = get()
+	i = _binding_27.a
+	local _binding_28 = _binding_27.c
+	j = _binding_28[1]
+	arr[i + 1] = _binding_28[2]
+	local _binding_29 = _binding_27.d
+	local _binding_30 = _binding_29.e
+	if _binding_30 == nil then
+		_binding_30 = n()
 	end
-	local _binding_13 = {
+	k = _binding_30
+	i = ({
 		a = i + 1,
-	}
-	i = _binding_13.a
-	local _binding_14 = {
+	}).a
+	local _binding_31 = {
 		a = j,
 		b = i,
 	}
-	i = _binding_14.a
-	j = _binding_14.b
-	local _binding_15 = { n() }
-	j = _binding_15[1]
-	local _binding_16 = _binding_15
-	i = _binding_16[1]
-	local _binding_17 = list()
-	j = _binding_17[1]
-	local _binding_18 = _binding_17
-	i = _binding_18[1]
-	local _binding_19 = list()
-	i = _binding_19[1]
-	j = _binding_19[2]
+	i = _binding_31.a
+	j = _binding_31.b
+	local _binding_32 = { n() }
+	j = _binding_32[1]
+	local _binding_33 = _binding_32
+	i = _binding_33[1]
+	local _binding_34 = list()
+	j = _binding_34[1]
+	local _binding_35 = _binding_34
+	i = _binding_35[1]
+	local _binding_36 = list()
+	i = _binding_36[1]
+	j = _binding_36[2]
 	local _original_11 = i
 	i += 1
 	local _condition = n() > 1
 	if _condition then
-		local _binding_20 = { j, i }
-		i = _binding_20[1]
-		j = _binding_20[2]
-		_condition = _binding_20
+		local _binding_37 = { j, i }
+		i = _binding_37[1]
+		j = _binding_37[2]
+		_condition = _binding_37
 	end
 	if n() > 1 then
-		local _binding_20 = { j, i }
-		i = _binding_20[1]
-		j = _binding_20[2]
+		local _binding_37 = { j, i }
+		i = _binding_37[1]
+		j = _binding_37[2]
 	else
-		local _binding_20 = o
-		i = _binding_20.a
+		local _binding_37 = o
+		i = _binding_37.a
 	end
-	local _exp_6 = i
-	local _binding_20 = { j, i }
-	i = _binding_20[1]
-	j = _binding_20[2]
-	local x = { _exp_6, _binding_20, i }
-	local _exp_7 = i
-	local _binding_21 = o
-	i = _binding_21.a
-	local y = { _exp_7, _binding_21, i }
-	local _binding_22 = { j, i }
-	i = _binding_22[1]
-	j = _binding_22[2]
-	local z = _binding_22[1] + i
+	local _exp_2 = i
+	local _binding_37 = { j, i }
+	i = _binding_37[1]
+	j = _binding_37[2]
+	local x = { _exp_2, _binding_37, i }
+	local _exp_3 = i
+	local _binding_38 = o
+	i = _binding_38.a
+	local y = { _exp_3, _binding_38, i }
+	local _binding_39 = { j, i }
+	i = _binding_39[1]
+	j = _binding_39[2]
+	local z = _binding_39[1] + i
 	return { x, y, z }
 end
 local function binds()
@@ -226,11 +236,12 @@ local function binds()
 	if t == nil then
 		t = r
 	end
-	local _binding_5 = o
-	local v = _binding_5[str]
+	local _key = str
+	local v = o[_key]
 	local _original = i
 	i += 1
-	local w = _binding_5[`{_original}x`]
+	local _key_1 = `{_original}x`
+	local w = o[_key_1]
 	return { a, b, c0, c1, e, a2, b2, p, q, r, t, v, w }
 end
 local function heads()
@@ -250,12 +261,13 @@ local function heads()
 	end
 	for _, _binding in pts do
 		i = _binding.x
-		j = _binding.y
-		if j == nil then
+		local _binding_1 = _binding.y
+		if _binding_1 == nil then
 			local _original = i
 			i += 1
-			j = _original
+			_binding_1 = _original
 		end
+		j = _binding_1
 		print(i, j)
 	end
 	for _, _binding in pts do
@@ -277,17 +289,18 @@ local function heads()
 	for _binding, _binding_1 in mp do
 		str = _binding
 		i = _binding_1.v
-		j = _binding_1.w
-		if j == nil then
+		local _binding_2 = _binding_1.w
+		if _binding_2 == nil then
 			local _original = i
 			i += 1
-			j = _original
+			_binding_2 = _original
 		end
+		j = _binding_2
 		print(str, i, j)
 	end
-	local _original = i
-	i += 1
 	for _, _v in list() do
+		local _original = i
+		i += 1
 		arr[_original + 1] = _v
 		print(i)
 	end
@@ -320,9 +333,9 @@ local function heads()
 		local _shouldIncrement = false
 		while true do
 			if _shouldIncrement then
-				local _original_1 = x
+				local _original = x
 				x += 1
-				local _original_2 = y
+				local _original_1 = y
 				y -= 1
 			else
 				_shouldIncrement = true
@@ -422,7 +435,8 @@ if m4 == nil then
 end
 local m5, _binding_1 = n(), get()
 exports.m6 = _binding_1.a
-exports.m5 = exports.m6
+local _binding_2 = exports.m6
+exports.m5 = _binding_2
 exports.writes = writes
 exports.binds = binds
 exports.heads = heads

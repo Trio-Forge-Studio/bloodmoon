@@ -1,6 +1,6 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Classes Flamework has nothing to do with, besides naming them.
---* @metadata macro 
+-- @metadata macro
 print(id("classes_plain@Later"))
 local Shop
 do

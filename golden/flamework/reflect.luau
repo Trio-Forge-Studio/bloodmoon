@@ -1,7 +1,7 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Classes described without decorators.
---* @metadata reflect identifier flamework:implements 
+-- @metadata reflect identifier flamework:implements
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
 local Tree
@@ -34,7 +34,7 @@ do
 		Reflect.defineMetadata(Tree, "flamework:parameter_guards", { t.number, t.optional(t.string) }, "act")
 	end
 end
---* @metadata reflect flamework:parameters flamework:parameter_names flamework:parameter_guards 
+-- @metadata reflect flamework:parameters flamework:parameter_names flamework:parameter_guards
 local Leaf
 do
 	Leaf = setmetatable({}, {
@@ -68,7 +68,7 @@ do
 		}), t.string })
 	end
 end
---* @metadata reflect * ~identifier 
+-- @metadata reflect * ~identifier
 local Every
 do
 	Every = setmetatable({}, {
@@ -94,7 +94,7 @@ do
 		Reflect.defineMetadata(Every, "flamework:type", "reflect@Leaf", "size")
 	end
 end
---* @metadata reflect 
+-- @metadata reflect
 local Nothing
 do
 	Nothing = setmetatable({}, {
@@ -113,7 +113,7 @@ do
 	do
 	end
 end
---* @metadata identifier 
+-- @metadata identifier
 local Unasked
 do
 	Unasked = setmetatable({}, {

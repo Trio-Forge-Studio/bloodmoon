@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local i = 0
 local m1 = {}
 local m2 = {
@@ -55,8 +55,8 @@ local m11 = {
 }
 local s1 = {}
 local s2 = {
-	["a"] = true,
-	["b"] = true,
+	a = true,
+	b = true,
 	["c d"] = true,
 }
 local _exp = i
@@ -238,23 +238,13 @@ _object.c = { {
 print(_object)
 local v1 = Vector3.new()
 local v2 = Vector3.new(1, 2, 3)
-local _vector3 = Vector3.new(1, 2, 3)
+local _exp_3 = Vector3.new(1, 2, 3)
 local _original_9 = i
 i += 1
-local _vector3_1 = Vector3.new(_original_9, i, 0)
-local v3 = (_vector3 + _vector3_1) * 2
-local _cFrame = CFrame.new(0, 1, 0)
-local _cFrame_1 = CFrame.new(v1)
-local cf = _cFrame * _cFrame_1 + v2
-local _uDim2 = UDim2.new(0, i, 1, 0)
-local _uDim2_1 = UDim2.new(UDim.new(), UDim.new(1, 2))
-local ud = _uDim2 + _uDim2_1
-local _exp_3 = Vector2.new(1, 1).Magnitude
-local _vector2int16 = Vector2int16.new(1, 2)
-local _vector2int16_1 = Vector2int16.new()
-print(_exp_3, _vector2int16 + _vector2int16_1, Vector3int16.new(1))
-local _zero = Vector3.zero
-local _one = Vector3.one
-print(_zero + _one, CFrame.identity, UDim2.fromScale(1, 1).X.Scale)
+local v3 = (_exp_3 + Vector3.new(_original_9, i, 0)) * 2
+local cf = CFrame.new(0, 1, 0) * CFrame.new(v1) + v2
+local ud = UDim2.new(0, i, 1, 0) + UDim2.new(UDim.new(), UDim.new(1, 2))
+print(Vector2.new(1, 1).Magnitude, Vector2int16.new(1, 2) + Vector2int16.new(), Vector3int16.new(1))
+print(Vector3.zero + Vector3.one, CFrame.identity, UDim2.fromScale(1, 1).X.Scale)
 Vector3.new(1)
 return nil

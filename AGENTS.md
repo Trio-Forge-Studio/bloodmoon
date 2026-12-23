@@ -1,7 +1,8 @@
 # Working on Bloodmoon
 
-The goal is a complete replacement for roblox-ts 3.0.0 written in Blood, then Flamework's
-transformer. Correct means what stock roblox-ts does: the same Luau byte for byte, and the
+The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
+transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
+5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
 same programs refused. Read `README.md` for the layout and the `blood` skill before writing
 Blood.
 
@@ -23,7 +24,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 `BLOOD_CC` from the user environment.
 
 ```sh
-node oracle/setup.mjs         # once per checkout: stock roblox-ts and its source
+node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files
 node golden/conformance.mjs   # roblox-ts's own tests; fails when a file got worse
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
@@ -44,6 +45,9 @@ node, name it in `syntax/dump.blood` and there.
   error stops roblox-ts before its own checks.
 - After a refresh, read the diff of the expected files. A change you did not mean is a bug.
 
+- `golden/pending.txt` lists the fixtures and cases that still come out as roblox-ts 3.0.0 had
+  them. Take a line out when it is right again; `blood test` fails until you do. Do not add
+  lines, except for a branch begun before the pin moved.
 - `golden/run/NAME.json` gives a fixture the names it declares and calls what it exports, so
   that `golden/run.mjs` can run it. The top of that script says how.
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after

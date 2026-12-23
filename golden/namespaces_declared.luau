@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Namespaces that leave nothing at run time.
 local n = Lib.a
 print(n, Lib.f(n), Lib.Other.q, Lib.later.v, Lib.Deep.E.X, 5)

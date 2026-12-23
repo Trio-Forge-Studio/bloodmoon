@@ -40,3 +40,5 @@ let a: number, b: string;
 { function f() { try { return $tuple(1); } catch {} } }
 { const s = pair().size; }
 { const p = pair().map((v) => v); }
+{ function f(q?: LuaTuple<[number]>): LuaTuple<[number]> | undefined { return q; } }
+{ function f(): LuaTuple<[number]> | undefined { return undefined; } }

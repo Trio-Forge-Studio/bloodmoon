@@ -1,8 +1,8 @@
 # Bloodmoon
 
 A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It
-follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) 3.0.0: the same Luau, byte for
-byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
+follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
+3.0.0-dev-d850993: the same Luau, byte for byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
 
 ```sh
 blood build -o bloodmoon.exe

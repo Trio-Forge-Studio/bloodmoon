@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Names worked out while running, and what reads them back.
 local function keys(k, i)
 	local byString = {

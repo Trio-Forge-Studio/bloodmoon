@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local _class
 do
 	_class = setmetatable({}, {
@@ -89,8 +89,8 @@ do
 	end
 	_class_2 = A
 end
-local _ = _class_2.new()
-print(_["$"](_))
+local _self = _class_2.new()
+print(_self["$"](_self))
 local Outer
 do
 	Outer = setmetatable({}, {

@@ -1,37 +1,105 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local a = 0
 local b = 0
 local c = ""
 local d = ""
 local u
 local function binds()
-	local _binding = m
-	local _k, _v = next(_binding)
-	local _binding_1 = { _k, _v }
-	local k = _binding_1[1]
-	local v = _binding_1[2]
-	local _k_1, _v_1 = next(_binding, _k)
-	local _binding_2 = { _k_1, _v_1 }
-	local k2 = _binding_2[1]
-	local _binding_3 = s
-	local _value = next(_binding_3)
-	local x = _value
-	next(_binding_3, _value)
-	local _value_1 = next(_binding_3, _value)
-	local y = _value_1
+	local _key
+	local _value
+	_key, _value = next(m, _key)
+	local _done = _key == nil
+	local _consumed = {}
+	if _key ~= nil then
+		_consumed[_key] = true
+	end
+	local _binding = if _done then nil else { _key, _value }
+	local k = _binding[1]
+	local v = _binding[2]
+	local _value_1
+	if not _done then
+		local _value_2
+		if _key ~= nil and m[_key] == nil then
+			_key = nil
+		end
+		_key, _value_2 = next(m, _key)
+		while _key ~= nil and _consumed[_key] do
+			_key, _value_2 = next(m, _key)
+		end
+		_done = _key == nil
+		_value_1 = if _done then nil else { _key, _value_2 }
+	end
+	local _binding_1 = _value_1
+	local k2 = _binding_1[1]
+	local _key_1
+	_key_1 = next(s, _key_1)
+	local _done_1 = _key_1 == nil
+	local _consumed_1 = {}
+	if _key_1 ~= nil then
+		_consumed_1[_key_1] = true
+	end
+	local x = _key_1
+	if not _done_1 then
+		if _key_1 ~= nil and s[_key_1] == nil then
+			_key_1 = nil
+		end
+		_key_1 = next(s, _key_1)
+		while _key_1 ~= nil and _consumed_1[_key_1] do
+			_key_1 = next(s, _key_1)
+		end
+		_done_1 = _key_1 == nil
+	end
+	if _key_1 ~= nil then
+		_consumed_1[_key_1] = true
+	end
+	local _value_2
+	if not _done_1 then
+		if _key_1 ~= nil and s[_key_1] == nil then
+			_key_1 = nil
+		end
+		_key_1 = next(s, _key_1)
+		while _key_1 ~= nil and _consumed_1[_key_1] do
+			_key_1 = next(s, _key_1)
+		end
+		_done_1 = _key_1 == nil
+		_value_2 = _key_1
+	end
+	local y = _value_2
 	if y == nil then
 		y = "z"
 	end
-	local _binding_4 = f
-	local p = _binding_4()
-	_binding_4()
-	local q = _binding_4()
-	local _binding_5 = gen()
-	local g = _binding_5.next().value
-	_binding_5.next()
-	local h = _binding_5.next().value
-	local _binding_6 = "hello"
-	local _matcher = string.gmatch(_binding_6, utf8.charpattern)
+	local _value_3 = f()
+	local _done_2 = _value_3 == nil
+	local p = _value_3
+	if not _done_2 then
+		local _value_4 = f()
+		_done_2 = _value_4 == nil
+	end
+	local _value_4
+	if not _done_2 then
+		local _value_5 = f()
+		_done_2 = _value_5 == nil
+		_value_4 = _value_5
+	end
+	local q = _value_4
+	local _binding_2 = gen()
+	local _next = _binding_2.next
+	local _result = _next()
+	local _done_3 = _result.done
+	local g = if _done_3 then nil else _result.value
+	if not _done_3 then
+		local _result_1 = _next()
+		_done_3 = _result_1.done
+	end
+	local _value_5
+	if not _done_3 then
+		local _result_1 = _next()
+		_done_3 = _result_1.done
+		_value_5 = if _done_3 then nil else _result_1.value
+	end
+	local h = _value_5
+	local _binding_3 = "hello"
+	local _matcher = string.gmatch(_binding_3, utf8.charpattern)
 	local ch = _matcher()
 	_matcher()
 	local ch2 = _matcher()
@@ -39,35 +107,109 @@ local function binds()
 end
 local function assigns()
 	local _binding = m
-	local _k, _v = next(_binding)
-	local _binding_1 = { _k, _v }
+	local _key
+	local _value
+	_key, _value = next(_binding, _key)
+	local _done = _key == nil
+	local _consumed = {}
+	if _key ~= nil then
+		_consumed[_key] = true
+	end
+	local _binding_1 = if _done then nil else { _key, _value }
 	c = _binding_1[1]
 	a = _binding_1[2]
-	local _k_1, _v_1 = next(_binding, _k)
-	local _binding_2 = { _k_1, _v_1 }
+	local _value_1
+	if not _done then
+		local _value_2
+		if _key ~= nil and _binding[_key] == nil then
+			_key = nil
+		end
+		_key, _value_2 = next(_binding, _key)
+		while _key ~= nil and _consumed[_key] do
+			_key, _value_2 = next(_binding, _key)
+		end
+		_done = _key == nil
+		_value_1 = if _done then nil else { _key, _value_2 }
+	end
+	local _binding_2 = _value_1
 	d = _binding_2[1]
 	local _binding_3 = s
-	local _value = next(_binding_3)
-	c = _value
-	next(_binding_3, _value)
-	local _value_1 = next(_binding_3, _value)
-	d = _value_1
-	local _binding_4 = s
-	local _value_2 = next(_binding_4)
-	c = _value_2
-	if c == nil then
-		c = "q"
+	local _key_1
+	_key_1 = next(_binding_3, _key_1)
+	local _done_1 = _key_1 == nil
+	local _consumed_1 = {}
+	if _key_1 ~= nil then
+		_consumed_1[_key_1] = true
 	end
-	local _binding_5 = f
-	a = _binding_5()
-	_binding_5()
-	b = _binding_5()
-	local _binding_6 = gen()
-	a = _binding_6.next().value
-	_binding_6.next()
-	b = _binding_6.next().value
-	local _binding_7 = "hello"
-	local _matcher = string.gmatch(_binding_7, utf8.charpattern)
+	c = _key_1
+	if not _done_1 then
+		if _key_1 ~= nil and _binding_3[_key_1] == nil then
+			_key_1 = nil
+		end
+		_key_1 = next(_binding_3, _key_1)
+		while _key_1 ~= nil and _consumed_1[_key_1] do
+			_key_1 = next(_binding_3, _key_1)
+		end
+		_done_1 = _key_1 == nil
+	end
+	if _key_1 ~= nil then
+		_consumed_1[_key_1] = true
+	end
+	local _value_2
+	if not _done_1 then
+		if _key_1 ~= nil and _binding_3[_key_1] == nil then
+			_key_1 = nil
+		end
+		_key_1 = next(_binding_3, _key_1)
+		while _key_1 ~= nil and _consumed_1[_key_1] do
+			_key_1 = next(_binding_3, _key_1)
+		end
+		_done_1 = _key_1 == nil
+		_value_2 = _key_1
+	end
+	d = _value_2
+	local _binding_4 = s
+	local _key_2
+	_key_2 = next(_binding_4, _key_2)
+	local _done_2 = _key_2 == nil
+	local _binding_5 = _key_2
+	if _binding_5 == nil then
+		_binding_5 = "q"
+	end
+	c = _binding_5
+	local _binding_6 = f
+	local _value_3 = _binding_6()
+	local _done_3 = _value_3 == nil
+	a = _value_3
+	if not _done_3 then
+		local _value_4 = _binding_6()
+		_done_3 = _value_4 == nil
+	end
+	local _value_4
+	if not _done_3 then
+		local _value_5 = _binding_6()
+		_done_3 = _value_5 == nil
+		_value_4 = _value_5
+	end
+	b = _value_4
+	local _binding_7 = gen()
+	local _next = _binding_7.next
+	local _result = _next()
+	local _done_4 = _result.done
+	a = if _done_4 then nil else _result.value
+	if not _done_4 then
+		local _result_1 = _next()
+		_done_4 = _result_1.done
+	end
+	local _value_5
+	if not _done_4 then
+		local _result_1 = _next()
+		_done_4 = _result_1.done
+		_value_5 = if _done_4 then nil else _result_1.value
+	end
+	b = _value_5
+	local _binding_8 = "hello"
+	local _matcher = string.gmatch(_binding_8, utf8.charpattern)
 	c = _matcher()
 	_matcher()
 	d = _matcher()
@@ -85,10 +227,11 @@ local function loops(o, list, objs)
 	end
 	for _, _binding in objs do
 		a = _binding.x
-		b = _binding.y
-		if b == nil then
-			b = 3
+		local _binding_1 = _binding.y
+		if _binding_1 == nil then
+			_binding_1 = 3
 		end
+		b = _binding_1
 		print(a, b)
 	end
 	for _binding, _binding_1 in m do
@@ -161,10 +304,11 @@ local function nested(mm)
 		end
 		a = _binding_1[1]
 		local _binding_2 = _binding_1[2]
-		b = _binding_2.z
-		if b == nil then
-			b = 4
+		local _binding_3 = _binding_2.z
+		if _binding_3 == nil then
+			_binding_3 = 4
 		end
+		b = _binding_3
 		print(a, b, c)
 	end
 end

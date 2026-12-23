@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Declarations, which are variables once wrapped.
 local first = TS.async(function(n)
@@ -99,8 +99,7 @@ local positions = TS.async(function(p)
 	local text = `{_exp_2} and {_original_2}`
 	local member = (TS.await(p)).a
 	local element = (TS.await(p)).list[TS.await(get(0)) + 1]
-	local _exp_3 = (TS.await(p)).list
-	table.insert(_exp_3, "a")
+	table.insert((TS.await(p)).list, "a")
 	local called = (TS.await(p)).f(TS.await(get(1)))
 	local picked = if (TS.await(get(1))) > 1 then TS.await(get(2)) else TS.await(get(3))
 	local both = (TS.await(get(1))) > 1 and (TS.await(get(2))) > 2
@@ -134,9 +133,10 @@ local positions = TS.async(function(p)
 			TS.await(get(j))
 		end
 	end
-	local _exp_4 = TS.await(get(1))
+	local _exp_3 = TS.await(get(1))
 	repeat
-		if _exp_4 == (TS.await(get(2))) then
+		local _caseValue = TS.await(get(2))
+		if _exp_3 == _caseValue then
 			print("two")
 			break
 		end

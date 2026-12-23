@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Plain blocks
 TS.try(function()
@@ -54,25 +54,25 @@ local function parse(s)
 		if n == nil then
 			error("not a number")
 		end
-		return TS.TRY_RETURN, { n }
+		return TS.TRY_RETURN, table.pack(n)
 	end, function(e)
-		return TS.TRY_RETURN, { nil }
+		return TS.TRY_RETURN, table.pack(nil)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function nothing(b)
 	local _exitType, _returns = TS.try(function()
 		if b then
-			return TS.TRY_RETURN, {}
+			return TS.TRY_RETURN, table.pack(nil)
 		end
 		print("on")
 	end, function()
-		return TS.TRY_RETURN, {}
+		return TS.TRY_RETURN, table.pack(nil)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 	print("after")
 end
@@ -81,48 +81,46 @@ local function last(b)
 		if b then
 			error("bad")
 		end
-		return TS.TRY_RETURN, { "try" }
+		return TS.TRY_RETURN, table.pack("try")
 	end, function()
-		return TS.TRY_RETURN, { "catch" }
+		return TS.TRY_RETURN, table.pack("catch")
 	end, function()
 		print("finally")
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function overrides()
 	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, { 1 }
+		return TS.TRY_RETURN, table.pack(1)
 	end, nil, function()
-		return TS.TRY_RETURN, { 2 }
+		return TS.TRY_RETURN, table.pack(2)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 -- A statement needed first
 local function order(xs)
 	local i = 0
 	local _exitType, _returns = TS.try(function()
-		local _exp = xs
 		local _original = i
 		i += 1
-		local _exp_1 = _exp[_original + 1]
-		local _exp_2 = xs
+		local _exp = xs[_original + 1]
 		local _original_1 = i
 		i += 1
-		return TS.TRY_RETURN, { _exp_1 + _exp_2[_original_1 + 1] }
+		return TS.TRY_RETURN, table.pack(_exp + xs[_original_1 + 1])
 	end, function(e)
 		local _original = i
 		i += 1
 		print(e, _original, i)
 		local _original_1 = i
 		i += 1
-		return TS.TRY_RETURN, { _original_1 }
+		return TS.TRY_RETURN, table.pack(_original_1)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 return {

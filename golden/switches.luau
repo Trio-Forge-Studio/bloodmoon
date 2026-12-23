@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function area(s)
 	local _exp = s.kind
 	repeat
@@ -53,7 +53,6 @@ repeat
 	end
 until true
 repeat
-	local _fallthrough = false
 	if k == 1 then
 		local inner = 2
 		print(inner)

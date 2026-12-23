@@ -61,8 +61,6 @@ export function ret2() { return pair() as [number, string]; }
 export function ret3() { return pair() as unknown as LuaTuple<[number]>; }
 export function ret4() { const t = pair(); return t; }
 export function ret5() { return [...pair()] as unknown as LuaTuple<[number]>; }
-export function ret6(q?: LuaTuple<[number]>): LuaTuple<[number]> | undefined { return q; }
-export function ret7(): LuaTuple<[number]> | undefined { return i > 1 ? nums() as never : undefined; }
 export function ret8(): LuaTuple<[]> { return $tuple(); }
 export function ret9() { return $tuple(pair(), pair()[1], i++, pair()); }
 export function ret10() { return $tuple(...pair()); }

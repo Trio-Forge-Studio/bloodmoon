@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local _object = table.clone(point)
 setmetatable(_object, nil)
 local a = _object
@@ -98,9 +98,7 @@ local function copy(from, more)
 end
 print(a, b, c, d, e, f, g, h, i, j, copy(point))
 if typeof(value) == "Vector3" then
-	local _exp = value.X
-	local _vector3 = Vector3.new()
-	print(_exp, value + _vector3)
+	print(value.X, value + Vector3.new())
 end
 if typeof(value) == "CFrame" then
 	print(value * value)

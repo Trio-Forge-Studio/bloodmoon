@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Evaluation order.
 local i = 0
 local xs = { 1, 2, 3 }
@@ -17,11 +17,9 @@ print(_original, _original_1, i)
 local _exp = i
 local _original_2 = i
 i += 1
-local _exp_1 = f(_exp, _original_2)
-local _exp_2 = xs
 local _original_3 = i
 i += 1
-print(_exp_1, _exp_2[_original_3 + 1], xs[i + 1])
+print(f(_exp, _original_2), xs[_original_3 + 1], xs[i + 1])
 local _object = {}
 local _left = "a"
 local _original_4 = i
@@ -33,13 +31,12 @@ local _original_5 = i
 i += 1
 _object[_left_1] = _original_5
 local o = _object
-local _exp_3 = i
+local _exp_1 = i
 local _original_6 = i
 i += 1
-local _exp_4 = f(1, 2)
 local _original_7 = i
 i -= 1
-local arr = { _exp_3, _original_6, _exp_4, _original_7 }
+local arr = { _exp_1, _original_6, f(1, 2), _original_7 }
 local _original_8 = i
 i += 1
 xs[_original_8 + 1] += 2
@@ -61,7 +58,7 @@ s ..= tostring(1)
 s ..= "y"
 s = s .. tostring(i) .. "z"
 local b1 = bit32.band(i, 3)
-local b2 = bit32.bxor((bit32.bor(i, 1)), (bit32.lshift(i, 2)))
+local b2 = bit32.bxor(bit32.bor(i, 1), (bit32.lshift(i, 2)))
 local b3 = bit32.arshift(bit32.bnot(i), 1)
 local b4 = bit32.rshift(i, 2)
 i = bit32.lshift(i, 1)
@@ -85,5 +82,5 @@ else
 	print("b")
 end
 print(o, arr, y, n, m, t, b1, b2, b3, b4, cond, z == 3, z ~= 4)
--- block comment 
+-- block comment
 return nil

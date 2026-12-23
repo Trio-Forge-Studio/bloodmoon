@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- What a function returns comes from its `return`s alone.
 local function countdown(n)
 	print(n)

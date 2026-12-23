@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
 -- Functions, hoisting and destructuring.
 exports.counter = 0
@@ -6,7 +6,8 @@ local function bump(by)
 	if by == nil then
 		by = 1
 	end
-	exports.counter += by
+	local _exp = exports
+	_exp.counter += by
 	exports.counter += 1
 	return exports.counter
 end
@@ -34,16 +35,15 @@ if d == nil then
 end
 local x, y = 1, 2
 local list = { 1, 2, 3 }
-local _binding_1 = list
-local p = _binding_1[1]
-local q = _binding_1[3]
-local _binding_2 = {
+local p = list[1]
+local q = list[3]
+local _binding_1 = {
 	r = {
 		s = 1,
 	},
 }
-local _binding_3 = _binding_2.r
-local s = _binding_3.s
+local _binding_2 = _binding_1.r
+local s = _binding_2.s
 local function rest(first, ...)
 	local others = { ... }
 	return #others + #first
@@ -97,6 +97,6 @@ end
 print(isEven(4), early(), a, c, d, x, y, p, q, s, rest("a", 1, 2), pat({
 	a = 1,
 }, { 2 }), un, fact(5), (noop()), (early2(1)))
-print((1 + 2), list[1], "it's", 'say "hi"', "plain", "tab\t")
+print((1 + 2), list[1], "it's", 'say "hi"', 'plain', "tab\t")
 exports.bump = bump
 return exports
