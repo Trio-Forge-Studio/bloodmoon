@@ -96,3 +96,11 @@ declare const o: { a(): void } | undefined;
 { const no: false = false; const x: false = no && num(); }
 { const yes: true = true; const x: true = yes || num(); }
 { const n: number = 1; const x: number = n ?? "a"; }
+{ const f = (o: { a?: string }) => { o.a = "a"; delete o["a"]; print(o.a.size()); }; }
+{ const f = (o: { a?: string }) => { o.a = "a"; delete (o.a); print(o.a.size()); }; }
+{ const f = (o: { a?: string }) => { delete o.a; print(o.a!.size()); }; }
+{ const f = (s: string | undefined) => { s = undefined; print(s!.size()); }; }
+{ const f = (s: string | undefined) => { s = undefined; print((s)!.size()); }; }
+{ const f = (o: { a?: { b?: string } }) => { delete o.a!.b; const n: undefined = o.a!.b; return n; }; }
+{ const f = (o: { a: string }) => { delete (o.a); }; }
+{ const f = (o: { a: string }) => { delete o["a"]; }; }
