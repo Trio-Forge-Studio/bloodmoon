@@ -1,0 +1,117 @@
+namespace flamework
+
+/// What the `@metadata` tags of a declaration ask for.
+pub struct Doc {
+    pub words: Vec<str> = []
+    /// `{@link NAME KEY}`: what each key names.
+    pub links: Vec<Link> = []
+}
+
+pub struct Link {
+    pub name: str
+    pub key: str
+}
+
+pub fn Doc.asks(d: Doc, what: str) -> bool {
+    if d.words.contains("~$what") { return false }
+    d.words.contains(what) || d.words.contains("*")
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// Adds `text` the way Flamework splits it: only its first run of white space is made one.
+priv fn Doc.add(mut d: Doc, text: str) {
+    let whole = text.trim()
+    let from: u64 = 0
+    let joined = whole.clone()
+    while from < whole.len() && !is_space(whole.byte(from)) { from += 1 }
+    if from < whole.len() {
+        let to = from
+        while to < whole.len() && is_space(whole.byte(to)) { to += 1 }
+        joined = "${whole[0..from]} ${whole[to..]}"
+    }
+    for word in joined.split(" ") { d.words.push(word.clone()) }
+}
+
+/// Reads one tag's text, links and all.
+priv fn Doc.read(mut d: Doc, text: str) {
+    let from: u64 = 0
+    while from < text.len() {
+        let rest = text[from..].clone()
+        let open = rest.find("{@link ") ?? rest.len()
+        if open == rest.len() {
+            d.add(rest)
+            return
+        }
+        if open > 0 { d.add(rest[0..open]) }
+        let close = open
+        while close < rest.len() && rest.byte(close) != '}' { close += 1 }
+        let inside = rest[open + 7..close].trim()
+        let cut: u64 = 0
+        while cut < inside.len() && !is_space(inside.byte(cut)) { cut += 1 }
+        d.links.push(Link { name: inside[0..cut].clone(), key: inside[cut..].trim() })
+        from += close + 1
+    }
+}
+
+/// The text of a comment without the `*` that starts each line.
+priv fn unstarred(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.lines() {
+        let bare = line.trim()
+        lines.push(if bare.starts_with("*") { bare[1..].clone() } else { move bare })
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Reads the last documentation comment among `comments`, which hold what is between their
+/// markers.
+priv fn read_doc(comments: Vec<syntax.Comment>) -> Doc {
+    let out = Doc {}
+    let last: Option<str> = .None
+    for c in comments {
+        if c.text.starts_with("*") { last = .Some(unstarred(c.text)) }
+    }
+    let .Some(text) = last else { return out }
+    let starts: Vec<u64> = []
+    for i in 0..text.len() {
+        let fresh = i == 0 || is_space(text.byte(i - 1))
+        if text.byte(i) == '@' && fresh && i + 1 < text.len() && syntax.is_word_start(text.byte(i + 1)) { starts.push(i) }
+    }
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1] } else { text.len() }
+        let tag = text[starts[i] + 1..end].clone()
+        let name: u64 = 0
+        while name < tag.len() && syntax.is_word_part(tag.byte(name)) { name += 1 }
+        if tag[0..name] == "metadata" && name < tag.len() { out.read(tag[name..]) }
+    }
+    out
+}
+
+/// The node a declaration's comment stands before.
+priv fn documented(a: syntax.Ast, decl: u32) -> u32 {
+    let up = a.parent(decl)
+    match a.nodes[up].data {
+        .MMethod { .. } | .MethodDef { .. } | .MCall(_) | .MNew(_) | .MAccessor { .. } | .CMethod { .. } | .Ctor { .. } | .Accessor { .. } | .Var { .. } => up
+        _ => decl
+    }
+}
+
+pub fn doc_of(a: syntax.Ast, decl: u32) -> Doc {
+    let at = documented(a, decl)
+    read_doc(syntax.leading_comments(a.files[a.file_of(at)].text, a.nodes[at].full))
+}
+
+priv fn doc_text(text: str) -> Doc { read_doc(syntax.leading_comments("$text x", 0)) }
+
+test "metadata is read from the last comment" {
+    let d = doc_text("/** @metadata old */\n/**\n * Does things.\n * @param x the thing\n * @metadata macro intrinsic-arg-shift {@link _addPaths intrinsic-flamework-rewrite}\n */")
+    assert d.asks("macro") && d.asks("intrinsic-arg-shift") && !d.asks("old") && !d.asks("the")
+    assert d.links.len() == 1 && d.links[0].name == "_addPaths" && d.links[0].key == "intrinsic-flamework-rewrite"
+}
+
+test "metadata can be everything but" {
+    let d = doc_text("/** @metadata * ~identifier */")
+    assert d.asks("anything") && !d.asks("identifier")
+    assert !doc_text("// @metadata macro").asks("macro")
+}

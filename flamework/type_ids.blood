@@ -1,0 +1,127 @@
+namespace flamework
+
+/// The identifier of a type, as a string literal.
+pub fn Pass.type_id(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let kind = w.c.t.kinds[ty].clone()
+    let decl: u32 = match kind {
+        .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Str | .Num | .NonPrimitive | .BoolLit { .. } => { return literal("$$p:${w.c.t.show(ty)}") }
+        .StrLit { value, .. } => { return requoted("$$ps:$value") }
+        .NumLit { text, .. } => { return literal("$$pn:${number(text) ?? fail Refused { text: "Bloodmoon does not support the number $text in a Flamework type yet; write it in plain decimal" }}") }
+        .Union(_) if ty == check.BOOL => { return literal("$$p:boolean") }
+        .Ref { sym, .. } => {
+            let first = w.c.b.syms[sym].decls[0]
+            // The name of a type alias is not the name of the object type it stands for.
+            if a.nodes[first].data is .Alias { ty: body, .. } { body } else { w.main_decl(sym) }
+        }
+        .ClassOf { sym, .. } => w.main_decl(sym)
+        .Param { sym, .. } => w.c.b.syms[sym].decls[0]
+        .Object(shape) => {
+            let found: Option<u32> = .None
+            if w.c.t.shapes[shape].calls.len() > 0 {
+                found = .Some(w.c.t.sigs[w.c.t.shapes[shape].calls[0]].node)
+            } else if w.c.t.shapes[shape].props.len() > 0 {
+                found = .Some(a.parent(w.c.t.shapes[shape].props[0].decl))
+            }
+            found ?? fail Refused { text: "Could not find UID for symbol \"__type\"" }
+        }
+        .Later(why) => fail Refused { text: why.clone() }
+        .EnumLit { .. } | .Space { .. } => fail w.no_enum(ty)
+        .Union(items) if w.c.t.kinds[items[0]] is .EnumLit { .. } => fail w.no_enum(ty)
+        .Union(_) | .Inter(_) | .Tuple(_) => fail Refused { text: "Could not find UID for type \"${w.c.t.show(ty)}\"" }
+    }
+    literal(w.p.declaration_id(a, decl))
+}
+
+/// The identifier of what a type node names: an alias keeps its own.
+pub fn Pass.node_id(mut w: Pass, a: syntax.Ast, node: u32) -> str fails { Refused } {
+    let named = match a.nodes[node].data {
+        .TName { .. } => node
+        .TTypeof { expr, .. } => expr
+        _ => { return w.type_id(a, w.c.type_node(a, node))? }
+    }
+    let sym = w.c.b.of[named]
+    if sym == check.NO_SYM { return w.type_id(a, w.c.type_node(a, node))? }
+    literal(w.p.declaration_id(a, w.main_decl(sym)))
+}
+
+/// The declaration that identifies a symbol: its value's, when a type and a value share the
+/// name. Those of a module are in one file, so only global ones can tell the difference.
+pub fn Pass.main_decl(w: Pass, sym: u32) -> u32 {
+    let name = w.c.b.syms[sym].name.clone()
+    if w.c.b.globals.types.lookup(name) == Option<u32>.Some(sym) && w.c.b.globals.values.lookup(name) is .Some(value) && w.c.b.syms[value].decls.len() > 0 { return w.c.b.syms[value].decls[0] }
+    w.c.b.syms[sym].decls[0]
+}
+
+/// A type as TypeScript prints it, when Bloodmoon is sure of that.
+pub fn Pass.type_text(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let text = w.shown(a, ty) ?? fail Refused { text: "Bloodmoon does not support the text of the type ${w.c.t.show(ty)} yet" }
+    // TypeScript shortens long ones.
+    if text.len() > 120 { fail Refused { text: "Bloodmoon does not support the text of a type this long yet" } }
+    text
+}
+
+pub fn Pass.shown(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<str> {
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Str | .Num | .NonPrimitive | .BoolLit { .. } => .Some(w.c.t.show(ty))
+        .StrLit { value, .. } => if value.contains("\\") { .None } else { .Some(requoted(value)) }
+        .NumLit { text, .. } => number(text)
+        .Param { name, .. } => .Some(name.clone())
+        .Ref { name, args, .. } => {
+            if (w.lib_name(ty) ?? "") == "Array" {
+                let .Some(elem) = w.shown(a, args[0]) else { return .None }
+                return .Some(if w.c.t.is_union(args[0]) && args[0] != check.BOOL { "($elem)[]" } else { "$elem[]" })
+            }
+            if args.len() == 0 { return .Some(name.clone()) }
+            let out: Vec<str> = []
+            for x in args {
+                let .Some(text) = w.shown(a, x) else { return .None }
+                out.push(text.clone())
+            }
+            .Some("$name<${std.text.join(out, ", ")}>")
+        }
+        .Union(_) => {
+            // An alias would be printed by its name, which the type does not keep.
+            if ty != check.BOOL && w.has_alias(a, ty) { return .None }
+            let parts = w.members(ty)
+            let out: Vec<str> = []
+            let whole = parts.contains(check.TRUE) && parts.contains(check.FALSE)
+            for p in parts {
+                if p == check.UNDEFINED || p == check.NULL { continue }
+                if whole && p == check.FALSE { continue }
+                let .Some(text) = (if whole && p == check.TRUE { Option<str>.Some("boolean") } else { w.shown(a, p) }) else { return .None }
+                out.push(text.clone())
+            }
+            if parts.contains(check.NULL) { out.push("null") }
+            if parts.contains(check.UNDEFINED) { out.push("undefined") }
+            .Some(std.text.join(out, " | "))
+        }
+        .Object(shape) => {
+            let own = w.c.t.shapes[shape].clone()
+            if own.calls.len() > 0 || own.news.len() > 0 || own.num_index is .Some(_) || own.str_index is .Some(_) { return .None }
+            if own.props.len() == 0 { return .Some("{}") }
+            let out = "{"
+            for p in own.props {
+                let whole = w.c.read_type(p)
+                let .Some(text) = w.shown(a, whole) else { return .None }
+                for i in 0..p.name.len() {
+                    if !syntax.is_word_part(p.name.byte(i)) { return .None }
+                }
+                out.push(" ${p.name}${if p.opt { "?" } else { "" }}: $text;")
+            }
+            out.push(" }")
+            .Some(out)
+        }
+        .Tuple(_) | .Inter(_) | .Later(_) | .ClassOf { .. } | .EnumLit { .. } | .Space { .. } => .None
+    }
+}
+
+pub fn Pass.has_alias(mut w: Pass, a: syntax.Ast, ty: u32) -> bool {
+    for i in 0..w.c.b.syms.len() {
+        if !(w.c.b.syms[i].kind is .Alias) { continue }
+        let .Alias { type_params, ty: body, .. } = a.nodes[w.c.b.syms[i].decls[0]].data else { continue }
+        if type_params.len() > 0 && !w.c.b.syms[i].lib { return true }
+        if type_params.len() == 0 && !w.c.b.syms[i].lib && w.c.type_node(a, body) == ty { return true }
+    }
+    false
+}

@@ -1,0 +1,48 @@
+namespace flamework
+
+/// Reads the classes under `id`, as Flamework does for the whole program before it changes
+/// anything: each takes an identifier, even one that Flamework has nothing to do with.
+pub fn Pass.view(mut w: Pass, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Class { is_expr: false, .. } => {
+            let _ = w.p.declaration_id(a, id)
+            if w.needs_metadata(a, id) is .Some(why) {
+                w.diags.push(check.Diag { node: id, code: 0, text: "Bloodmoon does not support Flamework classes yet: this one has $why" })
+                return
+            }
+        }
+        _ => {}
+    }
+    for child in a.children(id) { w.view(a, child) }
+}
+
+/// What makes a class one that Flamework describes at run time.
+priv fn Pass.needs_metadata(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
+    let .Class { implements, members, decorators, .. } = a.nodes[id].data else { return .None }
+    // Their types would show which are Flamework's; until then all are taken to be.
+    if decorators.len() > 0 { return .Some("decorators") }
+    for m in members {
+        let own: u64 = match a.nodes[m].data {
+            .CField { decorators, .. } | .CMethod { decorators, .. } => decorators.len()
+            _ => 0
+        }
+        if own > 0 { return .Some("decorators") }
+    }
+    let words = doc_of(a, id)
+    for i in implements {
+        let .TName { .. } = a.nodes[i].data else { continue }
+        let sym = w.c.b.of[i]
+        if sym == check.NO_SYM { continue }
+        for word in doc_of(a, w.main_decl(sym)).words { words.words.push(word.clone()) }
+    }
+    if words.asks("reflect") { .Some("`@metadata reflect`") } else { .None }
+}
+
+/// The class whose instances `ty` is.
+pub fn Pass.class_named(w: Pass, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Ref { sym, .. } = w.c.t.kinds[ty] else { return .None }
+    for d in w.c.b.syms[sym].decls {
+        if a.nodes[d].data is .Class { .. } { return .Some(d) }
+    }
+    .None
+}

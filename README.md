@@ -21,6 +21,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `check/` | Symbols, types, flow narrowing and inference |
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
+| `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |

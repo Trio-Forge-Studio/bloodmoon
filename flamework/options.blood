@@ -1,0 +1,85 @@
+namespace flamework
+
+/// The release whose behavior this folder follows, written into `flamework.build`.
+pub const VERSION: str = "1.3.2"
+
+/// How the identifiers a program uses are written.
+@derive(Copy, Eq)
+pub enum IdMode { Full, Short, Tiny, Obfuscated }
+
+/// Why a configuration or build file cannot be used.
+pub struct Refused { pub text: str }
+
+/// What `tsconfig.json` says beside `"transform": "rbxts-transformer-flamework"`.
+pub struct Options {
+    pub salt: Option<str> = .None
+    pub hash_prefix: Option<str> = .None
+    pub obfuscation: bool = false
+    pub mode: IdMode = .Full
+}
+
+priv fn wrong(name: str, wanted: str) -> Refused { Refused { text: "Flamework's option `$name` must be $wanted" } }
+
+priv fn text_option(from: std.json.Value, name: str) -> Option<str> fails { Refused } {
+    let .Some(given) = from.get_view(name) else { return .None }
+    if given.as_str() is .Some(text) { return .Some(text) }
+    fail wrong(name, "a string")
+}
+
+priv fn flag_option(from: std.json.Value, name: str) -> bool fails { Refused } {
+    let .Some(given) = from.get_view(name) else { return false }
+    given.as_bool() ?? fail wrong(name, "true or false")
+}
+
+/// Reads the transformer's entry in `plugins`.
+pub fn Options.read(entry: std.json.Value) -> Options fails { Refused } {
+    let out = Options { salt: text_option(entry, "salt")?, hash_prefix: text_option(entry, "hashPrefix")?, obfuscation: flag_option(entry, "obfuscation")? }
+    if flag_option(entry, "$$rbxpackmode$$")? { fail Refused { text: "Bloodmoon does not compile Flamework itself yet" } }
+    if flag_option(entry, "preloadIds")? { fail Refused { text: "Bloodmoon does not support Flamework's preloadIds yet" } }
+    if out.hash_prefix is .Some(prefix) && prefix.starts_with("$$") { fail Refused { text: "The hashPrefix $$ is used internally by Flamework" } }
+    if out.obfuscation { out.mode = .Obfuscated }
+    if text_option(entry, "idGenerationMode")? is .Some(mode) {
+        out.mode = match mode {
+            "full" => IdMode.Full
+            "short" => IdMode.Short
+            "tiny" => IdMode.Tiny
+            "obfuscated" => IdMode.Obfuscated
+            _ => fail wrong("idGenerationMode", "full, short, tiny or obfuscated")
+        }
+    }
+    if entry.get_view("optimizations") is .Some(more) && more.get_view("guardGenerationDedupLimit") is .Some(_) {
+        fail Refused { text: "Bloodmoon does not support Flamework's guardGenerationDedupLimit yet; remove it" }
+    }
+    out
+}
+
+/// Checks `flamework.json` as Flamework's schema does. Other keys are let through.
+pub fn check_config(config: std.json.Value) fails { Refused } {
+    if !config.is_object() { fail Refused { text: "Malformed flamework.json: it must be an object" } }
+    if config.get_view("logLevel") is .Some(level) {
+        let text = level.as_str() ?? ""
+        if text != "none" && text != "verbose" { fail Refused { text: "Malformed flamework.json: `logLevel` must be \"none\" or \"verbose\"" } }
+    }
+    for name in ["profiling", "disableDependencyWarnings"] {
+        if config.get_view(name) is .Some(flag) && !flag.is_bool() { fail Refused { text: "Malformed flamework.json: `$name` must be true or false" } }
+    }
+}
+
+test "options are read with their defaults" {
+    let none = Options.read(std.json.Value.parse("{\"transform\":\"rbxts-transformer-flamework\"}")?)?
+    assert none.mode == IdMode.Full && none.salt is .None && !none.obfuscation
+    let some = Options.read(std.json.Value.parse("{\"obfuscation\":true,\"salt\":\"s\"}")?)?
+    assert some.mode == IdMode.Obfuscated && some.salt == Option<str>.Some("s")
+    let tiny = Options.read(std.json.Value.parse("{\"obfuscation\":true,\"idGenerationMode\":\"tiny\"}")?)?
+    assert tiny.mode == IdMode.Tiny
+}
+
+test "wrong options and configurations are refused" {
+    for text in ["{\"salt\":1}", "{\"idGenerationMode\":\"long\"}", "{\"hashPrefix\":\"$$x\"}", "{\"obfuscation\":\"yes\"}", "{\"optimizations\":{\"guardGenerationDedupLimit\":5}}"] {
+        assert (try Options.read(std.json.Value.parse(text)?)).is_err()
+    }
+    for text in ["[]", "{\"logLevel\":\"loud\"}", "{\"profiling\":1}"] {
+        assert (try check_config(std.json.Value.parse(text)?)).is_err()
+    }
+    check_config(std.json.Value.parse("{\"logLevel\":\"verbose\",\"profiling\":true,\"else\":1}")?)?
+}

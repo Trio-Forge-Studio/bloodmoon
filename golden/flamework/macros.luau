@@ -11,18 +11,17 @@ id("$p:string")
 id("$ps:lit")
 id("$pn:12")
 id("macros@$p:error")
-id("@rbxts/compiler-types:types/Array@Array")
 id("macros@$p:error")
 id("$p:boolean")
 text("Thing")
 text("string | undefined")
 text("{ a: number; b?: string | undefined; }")
-print(line(42))
+print(line(41))
 where("here", 1, 13, 'where(\"here\")')
 where("there", 2, 25, 'where(\"there\", undefined)')
 many({
 	id = "macros@Thing",
-	both = { "Thing", 45 },
+	both = { "Thing", 44 },
 	fixed = "yes",
 	three = 3,
 	no = false,

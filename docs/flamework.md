@@ -1,14 +1,14 @@
-# Flamework in tsluau
+# Flamework in Bloodmoon
 
 What `rbxts-transformer-flamework` 1.3.2 does to a program, read from its source and checked
-against `golden/flamework`, and how tsluau does the same. The transformer is MIT, © 2021
+against `golden/flamework`, and how Bloodmoon does the same. The transformer is MIT, © 2021
 Flamework; Hashids, which it uses for short identifiers, is MIT too. `flamework/LICENSE`
 keeps both notices.
 
 ## Where it goes
 
 roblox-ts runs a transformer on checked files, prints each back to TypeScript, checks that
-text again and compiles it. tsluau keeps that shape, since the second check is what gives
+text again and compiles it. Bloodmoon keeps that shape, since the second check is what gives
 the new code its types:
 
 1. Parse and check the program. Type errors stop here, as the transformer stops on them.
@@ -19,6 +19,17 @@ the new code its types:
 that step can be compared alone, token by token, before the compiler can take the result.
 
 It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins`.
+
+## How far it is
+
+It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
+lists of those, and keeps `flamework.build`. With `--project DIR` it runs when
+`DIR/tsconfig.json` lists the transformer; any other transformer is refused.
+
+Not yet: decorators and `@metadata reflect`, components, networking, paths, macros with
+`{@link}` metadata or `intrinsic-arg-shift`, enums in guards, `guardGenerationDedupLimit`, and
+what needs the whole program: `preloadIds` and every `idGenerationMode` but `full`. A guard's
+`import` of `t` waits for modules, and nothing writes `include/flamework`.
 
 ## What it does
 
@@ -105,7 +116,7 @@ validated and written for run time to `include/flamework/config.json`, next to `
 `flamework.build` keeps the salt, the identifiers, the hashes and, for packages, the classes,
 between builds and for dependents. It is refused when another version wrote it.
 
-## What it asks of tsluau
+## What it asks of Bloodmoon
 
 | Part | Needs |
 |---|---|

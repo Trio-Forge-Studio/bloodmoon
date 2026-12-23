@@ -69,6 +69,8 @@ pub struct Checker {
     /// Call nodes whose callee is a type guard: the argument it narrows, and to what.
     pub guards: Map<u32, (u32, u32)>
     pub f: Functions = Functions {}
+    /// By call: the signature chosen, with its type arguments applied.
+    pub node_sig: Map<u32, u32> = Map.new()
     priv array_sym: u32
     priv string_sym: u32
     priv number_sym: u32
@@ -1118,7 +1120,15 @@ pub fn Checker.expect_assignable(mut c: Checker, a: syntax.Ast, node: u32, given
 
 /// Reports properties of a literal that its target does not have.
 pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
-    let .Object(props) = a.nodes[a.skip_down(node)].data else { return }
+    // A cast gives another type, that has nothing to report. `as const` would not.
+    let at = node
+    loop {
+        match a.nodes[at].data {
+            .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => { at = expr }
+            _ => { break }
+        }
+    }
+    let .Object(props) = a.nodes[at].data else { return }
     let targets: Vec<u32> = []
     for part in c.t.parts(wanted) {
         if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
@@ -1296,9 +1306,11 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Block(stmts) => c.statements(a, stmts)
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
-        .Interface { members, .. } => { let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
+        .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+            let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
             let _ = members }
-        .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
+        .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
+            let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
         .Class { .. } => { let _ = c.class(a, id) }
         .Namespace { .. } => c.check_namespace(a, id)
@@ -2098,6 +2110,7 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
         // The message names the parameter's own type, without the `undefined` of `?`.
         c.expect_assignable(a, passed[i].node, ty, slot, 2345)
     }
+    c.node_sig.insert(id, chosen)
     if c.t.sigs[chosen].guard is .Some(g) && g.param < args.len() { c.guards.insert(id, (args[g.param], g.ty)) }
     if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
         if c.t.sigs[chosen].guard is .Some(g) { c.narrow_ref(a, args[i], .Guard(g.ty)) } else { c.narrow(a, args[i], true) }

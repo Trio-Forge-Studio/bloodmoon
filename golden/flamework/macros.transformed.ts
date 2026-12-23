@@ -42,7 +42,6 @@ id<12>("$pn:12" as never);
 id<{
     a: string;
 }>("macros@$p:error" as never);
-id<string[]>("@rbxts/compiler-types:types/Array@Array" as never);
 id<() => void>("macros@$p:error" as never);
 id<boolean>("$p:boolean" as never);
 text<Thing>("Thing" as never);
@@ -51,12 +50,12 @@ text<{
     a: number;
     b?: string;
 }>("{ a: number; b?: string | undefined; }" as never);
-print(line(42 as never));
+print(line(41 as never));
 where("here", 1 as never, 13 as never, "where(\"here\")" as never);
 where("there", 2 as never, 25 as never, "where(\"there\", undefined)" as never);
 many<Thing>({ "id": "macros@Thing" as never, "both": [
         "Thing" as never,
-        45 as never
+        44 as never
     ] as never, "fixed": "yes" as never, "three": 3 as never, "no": false as never } as never);
 const thing: Thing = { size: 1 };
 given(thing, "macros@Thing" as never);

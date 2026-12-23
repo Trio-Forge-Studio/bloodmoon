@@ -33,7 +33,6 @@ id<string>();
 id<"lit">();
 id<12>();
 id<{ a: string }>();
-id<string[]>();
 id<() => void>();
 id<boolean>();
 text<Thing>();

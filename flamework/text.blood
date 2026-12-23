@@ -1,0 +1,161 @@
+namespace flamework
+
+// Values as TypeScript source.
+
+/// A string literal for `text`, as TypeScript prints one it made: in ASCII.
+pub fn literal(text: str) -> str {
+    let units: Vec<u32> = []
+    for c in text.chars() { push_units(mut units, c) }
+    quoted(units)
+}
+
+/// A string literal for what stood between the quotes of another, its escapes still written.
+pub fn requoted(raw: str) -> str {
+    let units: Vec<u32> = []
+    let chars: Vec<u32> = []
+    for c in raw.chars() {
+        let code: u32 = c
+        chars.push(code)
+    }
+    let i: u64 = 0
+    while i < chars.len() {
+        if chars[i] != '\\' || i + 1 >= chars.len() {
+            push_units(mut units, chars[i])
+            i += 1
+            continue
+        }
+        let next = chars[i + 1]
+        i += 2
+        match next {
+            'n' => units.push(10)
+            't' => units.push(9)
+            'r' => units.push(13)
+            'b' => units.push(8)
+            'v' => units.push(11)
+            'f' => units.push(12)
+            '0' => units.push(0)
+            // A line that goes on in the next one.
+            '\n' | 0x2028 | 0x2029 => {}
+            '\r' => {
+                if i < chars.len() && chars[i] == '\n' { i += 1 }
+            }
+            'x' => {
+                units.push(hex(chars, i, 2))
+                i += 2
+            }
+            'u' if i < chars.len() && chars[i] == '{' => {
+                let end = i + 1
+                while end < chars.len() && chars[end] != '}' { end += 1 }
+                push_units(mut units, hex(chars, i + 1, end - i - 1))
+                i = end + 1
+            }
+            'u' => {
+                units.push(hex(chars, i, 4))
+                i += 4
+            }
+            _ => push_units(mut units, next)
+        }
+    }
+    quoted(units)
+}
+
+/// The number `count` hexadecimal digits at `from` write.
+priv fn hex(chars: Vec<u32>, from: u64, count: u64) -> u32 {
+    let out: u32 = 0
+    for i in from..std.num.min(from + count, chars.len()) {
+        let c = chars[i]
+        let digit: u32 = if c >= 'a' { c - 'a' + 10 } else if c >= 'A' { c - 'A' + 10 } else { c - '0' }
+        // The scanner has refused what is past the last character.
+        if out < 0x110000 { out = out * 16 + digit }
+    }
+    out
+}
+
+/// A character in UTF-16, which is what JavaScript escapes.
+priv fn push_units(mut units: Vec<u32>, c: u32) {
+    if c < 0x10000 {
+        units.push(c)
+        return
+    }
+    units.push(0xD800 + (c - 0x10000) / 1024)
+    units.push(0xDC00 + (c - 0x10000) % 1024)
+}
+
+priv fn quoted(units: Vec<u32>) -> str {
+    let out = "\""
+    for i in 0..units.len() {
+        let u = units[i]
+        match u {
+            '"' => out.push("\\\"")
+            '\\' => out.push("\\\\")
+            10 => out.push("\\n")
+            13 => out.push("\\r")
+            9 => out.push("\\t")
+            8 => out.push("\\b")
+            11 => out.push("\\v")
+            12 => out.push("\\f")
+            0 => out.push(if i + 1 < units.len() && units[i + 1] >= '0' && units[i + 1] <= '9' { "\\x00" } else { "\\0" })
+            _ => {
+                if u >= 32 && u < 128 {
+                    std.text.push_char(mut out, std.text.Char(u))
+                    continue
+                }
+                out.push("\\u")
+                for at in 0..4 {
+                    let digit = (u.to_u64() >> ((3 - at) * 4)) & 15
+                    out.push("0123456789ABCDEF"[digit..digit + 1])
+                }
+            }
+        }
+    }
+    out.push("\"")
+    out
+}
+
+/// A number as JavaScript prints it, when that is certain.
+pub fn number(written: str) -> Option<str> {
+    let minus = written.starts_with("-")
+    let text = if minus { written[1..].clone() } else { written.clone() }
+    if text == "" || text.len() > 15 { return .None }
+    let dot = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '.' && !dot && i > 0 && i + 1 < text.len() {
+            dot = true
+        } else if !syntax.is_digit(c) {
+            return .None
+        }
+    }
+    // `007` and `0.50` are written shorter, and `0.0000001` as `1e-7`.
+    if text.len() > 1 && text.starts_with("0") && !text.starts_with("0.") { return .None }
+    if dot && (text.ends_with("0") || text.starts_with("0.00000")) { return .None }
+    .Some(if minus && text == "0" { move text } else { written.clone() })
+}
+
+/// The length of `text` as JavaScript counts it, in UTF-16.
+pub fn js_len(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        // A byte that starts a character, twice for those outside the first plane.
+        if c < 128 || c >= 192 { n += 1 }
+        if c >= 240 { n += 1 }
+    }
+    n
+}
+
+test "text is quoted as TypeScript prints it" {
+    assert literal("a \"b\"\n\\") == "\"a \\\"b\\\"\\n\\\\\""
+    assert requoted("it\\'s \"x\" \\n") == "\"it's \\\"x\\\" \\n\""
+    assert requoted("é\\u00e9\\x41\\u{1F600}\\d") == "\"\\u00E9\\u00E9A\\uD83D\\uDE00d\""
+    assert requoted("\\0") == "\"\\0\"" && literal("😀") == "\"\\uD83D\\uDE00\""
+}
+
+test "numbers are kept only when JavaScript would write them so" {
+    assert number("12") == Option<str>.Some("12") && number("-1.5") == Option<str>.Some("-1.5")
+    for text in ["0x10", "1_000", "1.0", "007", "1e3", ".5", "5.", "0.0000001"] { assert number(text) is .None }
+}
+
+test "lengths count UTF-16 units" {
+    assert js_len("aé☃😀") == 5
+}

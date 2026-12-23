@@ -1,0 +1,238 @@
+namespace flamework
+
+pub struct BuildDecorator {
+    pub name: str
+    pub internal: str
+}
+
+/// A class of a package that programs using it must know about.
+pub struct BuildClass {
+    pub file: str
+    pub internal: str
+    pub decorators: Vec<BuildDecorator>
+}
+
+/// `flamework.build`: what one build of a package or game leaves for the next, and for
+/// whoever depends on it.
+pub struct Build {
+    pub prefix: Option<str> = .None
+    pub salt: Option<str> = .None
+    /// The identifier a program uses, by internal identifier.
+    pub ids: Map<str, str>
+    pub hashes: Map<str, str>
+    pub classes: Vec<BuildClass> = []
+    /// `flamework.json`, exposed at run time.
+    pub config: Option<std.json.Value> = .None
+    /// The files each `addPathsGlob` found, and who asked.
+    pub globs: Option<std.json.Value> = .None
+    /// The top-level keys, in the order JavaScript would write them.
+    priv keys: Vec<str>
+}
+
+pub fn Build.new() -> Build {
+    Build { ids: Map.new(), hashes: Map.new(), keys: ["version", "flameworkVersion", "identifiers", "metadata"] }
+}
+
+priv fn Build.touch(mut b: Build, key: str) {
+    if !b.keys.contains(key) { b.keys.push(key.clone()) }
+}
+
+pub fn Build.set_prefix(mut b: Build, prefix: Option<str>) {
+    b.touch("identifierPrefix")
+    b.prefix = prefix.clone()
+}
+
+/// The next number to hash into an identifier.
+pub fn Build.next_id(b: Build) -> u64 { b.ids.len() + 1 }
+
+/// The salt this build keeps, made the first time it is asked for.
+pub fn Build.salted(mut b: Build, mut dice: Dice) -> str {
+    if b.salt is .Some(salt) { return salt.clone() }
+    let salt = dice.salt()
+    b.touch("salt")
+    b.salt = .Some(salt.clone())
+    salt
+}
+
+/// The UUID that stands for `text`, the same one every time.
+pub fn Build.hashed(mut b: Build, text: str, context: str, mut dice: Dice) -> str {
+    let key = "$context:$text"
+    if b.hashes.lookup(key) is .Some(id) { return id }
+    let id = dice.uuid()
+    b.touch("stringHashes")
+    b.hashes.insert(move key, id.clone())
+    id
+}
+
+pub fn Build.add_class(mut b: Build, move class: BuildClass) {
+    b.touch("classes")
+    b.classes.push(move class)
+}
+
+priv fn broken() -> Refused { Refused { text: "Found invalid build info" } }
+
+/// The members of a JSON object of strings.
+priv fn texts(from: Option<view std.json.Value>) -> Map<str, str> fails { Refused } {
+    let out: Map<str, str> = Map.new()
+    let .Some(given) = from else { return out }
+    let .Object { keys, values } = given else { fail broken() }
+    for i in 0..keys.len() { out.insert(keys[i].clone(), values[i].as_str() ?? fail broken()) }
+    out
+}
+
+/// Reads a `flamework.build`. One of a dependency may come from another version.
+pub fn Build.read(text: str) -> Build fails { Refused } {
+    let root = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail broken() }
+    let .Object { keys, .. } = root else { fail broken() }
+    let version = root.get_view("version") ?? fail broken()
+    if !version.is_number() || root.get_view("identifiers") is .None { fail broken() }
+    let out = Build { ids: texts(root.get_view("identifiers"))?, hashes: texts(root.get_view("stringHashes"))?, keys: [] }
+    for i in 0..keys.len() { out.touch(keys[i]) }
+    if root.get_view("identifierPrefix") is .Some(prefix) { out.prefix = .Some(prefix.as_str() ?? fail broken()) }
+    if root.get_view("salt") is .Some(salt) { out.salt = .Some(salt.as_str() ?? fail broken()) }
+    if root.get_view("metadata") is .Some(more) {
+        if more.get_view("globs") is .Some(globs) { out.globs = .Some(globs.to_owned()) }
+        if more.get_view("config") is .Some(config) { out.config = .Some(config.to_owned()) }
+    }
+    if root.get_view("classes") is .Some(classes) {
+        for i in 0..classes.len() {
+            let given = classes.at_view(i) ?? fail broken()
+            let class = BuildClass { file: member(given, "filePath")?, internal: member(given, "internalId")?, decorators: [] }
+            if given.get_view("decorators") is .Some(list) {
+                for j in 0..list.len() {
+                    let d = list.at_view(j) ?? fail broken()
+                    class.decorators.push(BuildDecorator { name: member(d, "name")?, internal: member(d, "internalId")? })
+                }
+            }
+            out.classes.push(move class)
+        }
+    }
+    out
+}
+
+priv fn member(from: std.json.Value, name: str) -> str fails { Refused } {
+    let given = from.get_view(name) ?? fail broken()
+    given.as_str() ?? fail broken()
+}
+
+/// Refuses to go on from what another version of Flamework built.
+pub fn check_version(text: str) fails { Refused } {
+    let root = try { std.json.Value.parse(text)? } catch { std.json.Bad { .. } => fail broken() }
+    let version = member(root, "flameworkVersion")?
+    if version != VERSION {
+        fail Refused { text: "Project was compiled on different version of Flamework. Please recompile by deleting the out directory. Current Flamework Version: $VERSION. Previous Flamework Version: $version" }
+    }
+}
+
+priv fn object_of(from: Map<str, str>) -> std.json.Value {
+    let out = std.json.object()
+    for k in from.keys_view() { out.push(k, .Str(from.lookup(k) ?? "")) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// The file's text, as JavaScript writes it.
+pub fn Build.write(b: Build) -> str {
+    let root = std.json.object()
+    for key in b.keys {
+        match key {
+            "version" => root.push(key, std.json.Value.from_u64(1))
+            "flameworkVersion" => root.push(key, .Str(VERSION.clone()))
+            "identifierPrefix" => { if b.prefix is .Some(prefix) { root.push(key, .Str(prefix.clone())) } }
+            "salt" => { if b.salt is .Some(salt) { root.push(key, .Str(salt.clone())) } }
+            "identifiers" => root.push(key, object_of(b.ids))
+            "stringHashes" => root.push(key, object_of(b.hashes))
+            "metadata" => {
+                let more = std.json.object()
+                if b.config is .Some(config) { more.push("config", config) }
+                if b.globs is .Some(globs) { more.push("globs", globs) }
+                root.push(key, std.json.ObjectBuilder.finish(move more))
+            }
+            "classes" => {
+                let list: Vec<std.json.Value> = []
+                for class in b.classes {
+                    let one = std.json.object()
+                    one.push("filePath", .Str(class.file.clone()))
+                    one.push("internalId", .Str(class.internal.clone()))
+                    let decorators: Vec<std.json.Value> = []
+                    for d in class.decorators {
+                        let made = std.json.object()
+                        made.push("internalId", .Str(d.internal.clone()))
+                        made.push("name", .Str(d.name.clone()))
+                        decorators.push(std.json.ObjectBuilder.finish(move made))
+                    }
+                    one.push("decorators", .List(decorators.items.clone()))
+                    list.push(std.json.ObjectBuilder.finish(move one))
+                }
+                root.push(key, .List(list.items.clone()))
+            }
+            _ => {}
+        }
+    }
+    let out = ""
+    push_json(mut out, std.json.ObjectBuilder.finish(move root), 0)
+    out
+}
+
+/// `JSON.stringify(value, undefined, "\t")`.
+priv fn push_json(mut out: str, value: std.json.Value, depth: u64) {
+    match value {
+        .List(items) => {
+            if items.len() == 0 {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..items.len() {
+                push_break(mut out, i > 0, depth + 1)
+                push_json(mut out, items[i], depth + 1)
+            }
+            push_break(mut out, false, depth)
+            out.push("]")
+        }
+        .Object { keys, values } => {
+            if keys.len() == 0 {
+                out.push("{}")
+                return
+            }
+            out.push("{")
+            for i in 0..keys.len() {
+                push_break(mut out, i > 0, depth + 1)
+                out.push(std.json.encode(keys[i]))
+                out.push(": ")
+                push_json(mut out, values[i], depth + 1)
+            }
+            push_break(mut out, false, depth)
+            out.push("}")
+        }
+        _ => out.push(value.encode())
+    }
+}
+
+priv fn push_break(mut out: str, comma: bool, depth: u64) {
+    out.push(if comma { ",\n" } else { "\n" })
+    for _ in 0..depth { out.push("\t") }
+}
+
+test "a build file is written as it was read" {
+    let text = "{\n\t\"version\": 1,\n\t\"flameworkVersion\": \"1.3.2\",\n\t\"identifiers\": {\n\t\t\"a:out/b@C\": \"b@C\"\n\t},\n\t\"metadata\": {\n\t\t\"config\": {\n\t\t\t\"logLevel\": \"none\"\n\t\t}\n\t},\n\t\"identifierPrefix\": \"p\",\n\t\"classes\": [\n\t\t{\n\t\t\t\"filePath\": \"out/b.lua\",\n\t\t\t\"internalId\": \"a:out/b@C\",\n\t\t\t\"decorators\": []\n\t\t}\n\t]\n}"
+    let read = Build.read(text)?
+    assert read.write() == text
+    assert read.next_id() == 2 && read.prefix == Option<str>.Some("p")
+}
+
+test "salts and hashes are kept" {
+    let b = Build.new()
+    let dice = Dice.new([7])
+    let salt = b.salted(mut dice)
+    assert b.salted(mut dice) == salt
+    let hash = b.hashed("fire", "remotes", mut dice)
+    assert b.hashed("fire", "remotes", mut dice) == hash && b.hashed("fire", "other", mut dice) != hash
+    let again = Build.read(b.write())?
+    assert again.salted(mut dice) == salt && again.hashed("fire", "remotes", mut dice) == hash
+}
+
+test "unusable build files are refused" {
+    assert (try Build.read("{}")).is_err() && (try Build.read("{\"version\":1,\"identifiers\":{\"a\":1}}")).is_err()
+    assert (try check_version("{\"flameworkVersion\":\"1.3.1\"}")).is_err()
+    check_version("{\"flameworkVersion\":\"1.3.2\"}")?
+}

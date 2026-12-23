@@ -16,7 +16,7 @@ interface Second {
 interface Third {
     c: string;
 }
-id<First>("pre:3X" as never);
-id<Second>("pre:5N" as never);
-id<First>("pre:3X" as never);
-id<Third>("pre:Av" as never);
+id<First>("pre:7R" as never);
+id<Second>("pre:q3" as never);
+id<First>("pre:7R" as never);
+id<Third>("pre:ax" as never);
