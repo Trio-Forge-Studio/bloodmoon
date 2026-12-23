@@ -65,12 +65,13 @@ pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fail
     let root = p.finish_at(0, 0, .File(move stmts))
     p.ast.nodes[root].end = text.len().to_u32()
     p.ast.link(first, root)
-    let broken = p.problems.len() > 0
+    let syntax_errors = p.problems.len()
+    let broken = syntax_errors > 0
     if origin == Origin.Module { p.ast.check_grammar(p.src, first, root, mut p.later, mut p.notes) }
     if !broken { p.problems = std.mem.take(mut p.later) }
     p.problems.append_move(std.mem.take(mut p.notes))
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
-    let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, origin, directives, partial: stopped is .Some(_), broken }
+    let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, origin, directives, partial: stopped is .Some(_), broken, syntax_errors }
     if tsx { jsx_pragmas(mut file)? }
     p.ast.files.push(move file)
     p.ast.problems.append_move(std.mem.take(mut p.problems))
@@ -886,16 +887,12 @@ pub fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
 /// The type arguments of a `new`, when the `<` here is not a comparison.
 priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
     let start = p.mark()
-    p.pos += 1
-    let outer = p.lists.len()
-    let parsed = try p.type_arg_list()
-    p.close_list(outer)
-    if parsed is .Ok(given) && p.at(.Gt) && !p.adjacent(1, .Gt) && !p.adjacent(1, .Eq) {
-        p.pos += 1
-        if p.at(.LParen) || p.newline() || p.binary_op() is .Some(_) || !p.starts_expression(0) { return given.clone() }
+    let given = p.value_type_args() ?? []
+    if given.len() > 0 && (p.at(.TplWhole) || p.at(.TplHead)) {
+        p.go_back(start)
+        return []
     }
-    p.go_back(start)
-    []
+    given
 }
 
 /// Whether `++` and `--` can change an expression.
@@ -953,21 +950,6 @@ pub fn Parser.opens_generic(p: Parser) -> bool {
     close < p.toks.len() && p.toks[close].tok is .Arrow | .Colon | .LBrace
 }
 
-/// Type arguments, when the `<` here opens a call's rather than a comparison.
-pub fn Parser.call_type_args(mut p: Parser) -> Option<Vec<u32>> {
-    let start = p.mark()
-    p.pos += 1
-    let outer = p.lists.len()
-    let parsed = try p.type_arg_list()
-    p.close_list(outer)
-    if parsed is .Ok(given) && p.at(.Gt) && !p.adjacent(1, .Gt) && !p.adjacent(1, .Eq) {
-        p.pos += 1
-        if p.at(.LParen) || p.at(.TplWhole) || p.at(.TplHead) { return .Some(given.clone()) }
-    }
-    p.go_back(start)
-    .None
-}
-
 pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
     loop {
@@ -975,6 +957,7 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
             .Dot => {
                 p.pos += 1
                 let name = p.member_name()
+                p.no_member(left)
                 left = p.extend(left, .Member { object: left, name: move name, opt: false })
             }
             .QuestionDot => {
@@ -1003,10 +986,14 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
                 left = p.extend(left, .Call { callee: left, type_args: [], args: move args, opt: false })
             }
             .Lt => {
-                let given = p.call_type_args()
+                let given = p.value_type_args()
                 let .Some(type_args) = given else { break }
                 if p.at(.TplWhole) || p.at(.TplHead) {
                     left = p.tagged(left, type_args)?
+                    continue
+                }
+                if !p.at(.LParen) {
+                    left = p.extend(left, .Applied { expr: left, type_args })
                     continue
                 }
                 let args = p.args()?
