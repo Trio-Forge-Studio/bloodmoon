@@ -35,13 +35,33 @@ priv fn Lower.may_be_void(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
             if part != check.VOID && part != check.NEVER && !l.has_param(part) { return false }
         }
     }
-    let limit = l.widest(ty)
+    if l.leaves_out_void(a, ty) { return false }
+    let limit = l.widest(a, ty)
     l.c.assignable(a, check.VOID, limit)
+}
+
+/// Whether `ty` is `T extends V ? never : T` where `V` takes `void`.
+priv fn Lower.leaves_out_void(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    let .Cond { node, args } = l.c.t.kinds[ty].clone() else { return false }
+    let .TCond { yes, no, .. } = a.nodes[node].data else { return false }
+    let root = l.c.cond_root(a, node)
+    let tested = root.check
+    let limit = l.c.subst(a, root.bound, root.outer, args)
+    // `[T] extends [V]` only keeps a union in one piece.
+    if l.only_item(tested) is .Some(x) && l.only_item(limit) is .Some(y) {
+        tested = x
+        limit = y
+    }
+    l.c.type_node(a, yes) == check.NEVER && l.c.type_node(a, no) == tested && l.c.assignable(a, check.VOID, limit)
+}
+
+priv fn Lower.only_item(l: Lower, ty: u32) -> Option<u32> {
+    if l.c.t.kinds[ty] is .Tuple { items, .. } && items.len() == 1 { .Some(items[0]) } else { .None }
 }
 
 priv fn Lower.has_param(l: Lower, ty: u32) -> bool {
     match l.c.t.kinds[ty] {
-        .Param { .. } => true
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Tpl { .. } | .Casing { .. } => true
         .Union(items) | .Inter(items) => {
             for i in items {
                 if l.has_param(i) { return true }
@@ -53,19 +73,20 @@ priv fn Lower.has_param(l: Lower, ty: u32) -> bool {
 }
 
 /// `ty` with its type parameters replaced by what they extend.
-priv fn Lower.widest(mut l: Lower, ty: u32) -> u32 {
+priv fn Lower.widest(mut l: Lower, a: syntax.Ast, ty: u32) -> u32 {
     let kind = l.c.t.kinds[ty].clone()
     match kind {
-        .Param { bound, .. } => if bound is .Some(b) { l.widest(b) } else { check.UNKNOWN }
+        .Param { bound, .. } => if bound is .Some(b) { l.widest(a, b) } else { check.UNKNOWN }
+        .Access { .. } | .Cond { .. } => l.c.base_bound(a, ty) ?? check.UNKNOWN
         .Union(items) => {
             let out: Vec<u32> = []
-            for i in items { out.push(l.widest(i)) }
+            for i in items { out.push(l.widest(a, i)) }
             l.c.t.union(out)
         }
         .Inter(items) => {
             let out: Vec<u32> = []
             for i in items {
-                let part = l.widest(i)
+                let part = l.widest(a, i)
                 if part != check.UNKNOWN { out.push(part) }
             }
             if out.len() == 0 { check.UNKNOWN } else { l.c.t.intersection(out) }

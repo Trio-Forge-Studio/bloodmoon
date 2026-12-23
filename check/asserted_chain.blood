@@ -1,0 +1,30 @@
+namespace check
+
+// `a?.b!.c` is one optional chain: `!` only says that `b` is there when `a` is.
+
+/// The type of `expr!`, where `expr` is of type `from`.
+pub fn Checker.asserted_chain(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, from: u32) -> u32 {
+    let solid = c.non_null(from)
+    let goes_on = match a.nodes[a.parent(id)].data {
+        .Member { object, .. } | .Index { object, .. } => object == id
+        .Call { callee, .. } => callee == id
+        .NonNull(_) => true
+        _ => false
+    }
+    if goes_on && c.may_stop(a, expr) { c.t.union([solid, UNDEFINED]) } else { solid }
+}
+
+/// Whether some `?.` of the chain that ends with `id` can find nothing.
+pub fn Checker.may_stop(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let (inner, opt) = match a.nodes[at].data {
+            .Member { object, opt, .. } | .Index { object, opt, .. } => (object, opt)
+            .Call { callee, opt, .. } => (callee, opt)
+            .NonNull(expr) => (expr, false)
+            _ => { return false }
+        }
+        if opt && c.is_nullish(c.node_ty[inner]) { return true }
+        at = inner
+    }
+}
