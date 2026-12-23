@@ -1,0 +1,112 @@
+namespace check
+
+/// Declares the type parameters of `decl`, one of the declarations of `sym`. Declarations that
+/// merge share their parameters: a name that an earlier one declares is the same type here.
+pub fn Bound.shared_params(mut b: Bound, a: syntax.Ast, sym: u32, decl: u32, ids: [u32]) {
+    let known: Map<str, u32> = Map.new()
+    if sym != NO_SYM && ids.len() > 0 && b.syms[sym].decls.len() > 1 {
+        for d in b.syms[sym].decls {
+            if d == decl { continue }
+            for p in written_params(a, d) {
+                let .TypeParam { name, .. } = a.nodes[p].data else { continue }
+                let .Ident(text) = a.nodes[name].data else { continue }
+                if b.of[name] != NO_SYM { known.insert(text.clone(), b.of[name]) }
+            }
+        }
+    }
+    let top = b.scopes.len() - 1
+    for id in ids {
+        let .TypeParam { name, .. } = a.nodes[id].data else { continue }
+        let .Ident(text) = a.nodes[name].data else { continue }
+        if known.lookup(text) is .Some(old) && !b.scopes[top].types.contains(text) {
+            b.scopes[top].types.insert(text.clone(), old)
+            b.syms[old].decls.push(id)
+            b.of[name] = old
+        } else {
+            b.declare(a, name, id, .TypeParam, false)
+        }
+    }
+    for id in ids {
+        if a.nodes[id].data is .TypeParam { bound, fallback, .. } {
+            b.visit_opt(a, bound)
+            b.visit_opt(a, fallback)
+        }
+    }
+}
+
+/// The type parameters written in the declaration `decl`.
+priv fn written_params(a: syntax.Ast, decl: u32) -> [u32] {
+    a.list(match a.nodes[decl].data {
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
+        _ => syntax.NO_IDS
+    })
+}
+
+/// The type parameters of `sym`: those of its first declaration, then what the others add.
+pub fn Checker.params_of(c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let first = true
+    for d in c.b.syms[sym].decls {
+        for p in written_params(a, d) {
+            if first || !(out.any { o => c.name_sym(a, o) == c.name_sym(a, p) }) { out.push(p) }
+        }
+        // Aliases do not merge. Of two that libraries declare, the first is the one in use.
+        if a.nodes[d].data is .Alias { .. } { return out }
+        first = false
+    }
+    out
+}
+
+/// The bound of the type parameter `param`, from the first of its declarations that has one.
+pub fn Checker.bound_of(c: Checker, a: syntax.Ast, param: u32) -> Option<u32> {
+    for d in c.b.syms[c.name_sym(a, param)].decls {
+        if a.nodes[d].data is .TypeParam { bound: .Some(b), .. } { return .Some(b) }
+    }
+    .None
+}
+
+/// The default of the type parameter `param`, from the first of its declarations that has one.
+pub fn Checker.fallback_of(c: Checker, a: syntax.Ast, param: u32) -> Option<u32> {
+    for d in c.b.syms[c.name_sym(a, param)].decls {
+        if a.nodes[d].data is .TypeParam { fallback: .Some(f), .. } { return .Some(f) }
+    }
+    .None
+}
+
+/// Reports `name`, which names one declaration of an interface or a class, when the
+/// declarations differ in their type parameters.
+pub fn Checker.check_merged(mut c: Checker, a: syntax.Ast, name: u32) {
+    let sym = c.b.of[name]
+    if sym == NO_SYM || c.b.syms[sym].decls.len() < 2 || c.same_params(a, sym) { return }
+    c.report(name, 2428, "All declarations of '${c.b.syms[sym].name}' must have identical type parameters.")
+}
+
+priv fn Checker.same_params(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let all = c.params_of(a, sym)
+    let least: u64 = 0
+    for i in 0..all.len() {
+        if c.fallback_of(a, all[i]) is .None { least = i + 1 }
+    }
+    for d in c.b.syms[sym].decls.clone() {
+        if !(a.nodes[d].data is .Interface { .. } | .Class { .. }) { continue }
+        let own = written_params(a, d)
+        if own.len() < least || own.len() > all.len() { return false }
+        for i in 0..own.len() {
+            if c.name_sym(a, own[i]) != c.name_sym(a, all[i]) { return false }
+            let .TypeParam { bound, fallback, .. } = a.nodes[own[i]].data else { continue }
+            if !c.same_node(a, bound, c.bound_of(a, all[i])) { return false }
+            if !c.same_node(a, fallback, c.fallback_of(a, all[i])) { return false }
+        }
+    }
+    true
+}
+
+/// Whether two type nodes are the same type. A missing one agrees with any.
+priv fn Checker.same_node(mut c: Checker, a: syntax.Ast, x: Option<u32>, y: Option<u32>) -> bool {
+    let .Some(p) = x else { return true }
+    let .Some(q) = y else { return true }
+    if p == q { return true }
+    let left = c.type_node(a, p)
+    let right = c.type_node(a, q)
+    left == right || c.t.show(left) == c.t.show(right) && c.assignable(a, left, right) && c.assignable(a, right, left)
+}

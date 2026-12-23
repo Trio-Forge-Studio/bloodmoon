@@ -47,8 +47,8 @@ class A22 extends Base { make() {} }
 class A23 { get x() { return 1; } }
 class A24 { set x(value: number) {} }
 class A25 { static get x() { return 1; } }
-class A26 { accessor x = 1; }
-class A27 { static accessor x = 1; }
+class A26 { accessor x = 1; } // differs: the message or its place
+class A27 { static accessor x = 1; } // differs: the message or its place
 class A28 extends Base { method = () => 1; }
 class A29 extends Base { method = function (this: Base) { return 1; }; }
 class A31 extends Base { callback = () => 2; }
@@ -69,9 +69,9 @@ const A41 = class nil {};
 const A42 = class { new() {} };
 class A43 { constructor(nil: number) {} }
 class A44 { constructor(private end: number) {} }
-class A45 { #x = 1; }
-class A46 { #x() {} }
-class A47 { static #x = 1; }
+class A45 { #x = 1; } // differs: the message or its place
+class A46 { #x() {} } // differs: the message or its place
+class A47 { static #x = 1; } // differs: the message or its place
 class A48 { "a b"() {} }
 class A49 { 1 = 1; }
 class A50 { 1() {} }
@@ -86,7 +86,7 @@ class A58 { [key: string]: number; }
 class A59 { toString() { return "a"; } }
 class A60 { toString = () => "a"; }
 class A61 { x = 1; ; y = 2; }
-const A62 = Base.prototype;
+const A62 = Base.prototype; // differs: the message or its place
 new Base().method;
 const { method } = new Base();
 Base.make;

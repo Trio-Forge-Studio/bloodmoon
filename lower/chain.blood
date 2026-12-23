@@ -118,7 +118,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let next: luau.Expr = .None
     if compound && item.call_opt {
         if l.macro_of(a, item.access) is .Some(_) {
-            l.report(item.node, "Macro methods can not be optionally called!")
+            l.refuse(item.node, rbxts.NO_OPTIONAL_MACRO_CALL)
             return .None
         }
         let .Call { args, .. } = a.nodes[item.node].data else { return .None }
@@ -187,7 +187,7 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             let of = l.c.non_null(l.type_of(a, object))
             if l.always(of, .Str, .None) { return l.string_index(mut out, move base, Operand { expr: move by, before: move before }, l.type_of(a, index)) }
             if l.is_mixed_string(of) {
-                l.report(item.node, "Cannot index a type containing both strings and other types!")
+                l.refuse(item.node, rbxts.NO_MIXED_STRING_INDEX)
                 return .None
             }
             let from = move base
@@ -245,7 +245,7 @@ pub fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Ve
 /// Reports a `...` with an argument after it.
 pub fn Lower.check_spreads(mut l: Lower, a: syntax.Ast, args: Vec<u32>) {
     for i in 0..args.len() {
-        if a.nodes[args[i]].data is .Spread(_) && i + 1 < args.len() { l.report(args[i], "Spread element must come last in a list of arguments!") }
+        if a.nodes[args[i]].data is .Spread(_) && i + 1 < args.len() { l.refuse(args[i], rbxts.NO_PRECEDING_SPREAD_ELEMENT) }
     }
 }
 
@@ -278,8 +278,6 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     l.gathered(a, id, luau.call(luau.indexable(move func), move values))
 }
 
-const NO_VARARG_SPREAD: str = "Macros which use variadic arguments do not support spread expressions!"
-
 /// A call of a macro: the method `found`, or one of `CALL_MACROS`. `callee` is what is
 /// called and `base` its object, or the macro itself.
 pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, move base: luau.Expr, args: Vec<u32>, move found: Option<Macro>) -> luau.Expr {
@@ -298,7 +296,7 @@ pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
         if sigs.len() > 0 {
             let params = l.c.t.sigs[sigs[0]].params.clone()
             if params.len() > 0 && params[params.len() - 1].rest {
-                l.report(arg, NO_VARARG_SPREAD)
+                l.refuse(arg, rbxts.NO_VAR_ARGS_MACRO_SPREAD)
                 return .None
             }
         }

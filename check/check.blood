@@ -521,18 +521,13 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
-    let params = a.list(match a.nodes[decl].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
-        _ => syntax.NO_IDS
-    })
+    let params = c.params_of(a, sym)
     let least: u64 = 0
     for i in 0..params.len() {
-        if a.nodes[params[i]].data is .TypeParam { fallback, .. } {
-            if fallback is .Some(ty) {
-                if i >= given.len() { given.push(c.type_node(a, ty)) }
-            } else {
-                least = i + 1
-            }
+        if c.fallback_of(a, params[i]) is .Some(ty) {
+            if i >= given.len() { given.push(c.type_node(a, ty)) }
+        } else {
+            least = i + 1
         }
     }
     if given.len() < least || given.len() > params.len() {
@@ -578,7 +573,7 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     let sym = c.name_sym(a, decl)
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let limit: Option<u32> = .None
-    if a.nodes[decl].data is .TypeParam { bound: .Some(b), .. } { limit = .Some(c.type_node(a, b)) }
+    if c.bound_of(a, decl) is .Some(b) { limit = .Some(c.type_node(a, b)) }
     let name = c.b.syms[sym].name.clone()
     let ty = if a.nodes[decl].data is .TypeParam { is_const: true, .. } { c.unsupported_type(decl, "`const` type parameters") } else { c.t.param(sym, name, limit) }
     c.sym_ty.insert(sym, ty)
@@ -660,7 +655,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     match a.nodes[decl].data {
         .File(_) | .ExportDefault(_) | .ExportEquals(_) => { let _ = c.module_type(a, sym, decl) }
         .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
-        .ImportAlias { .. } => {
+        .ImportAlias { .. } | .Specifier { .. } if c.b.syms[sym].kind is .ImportAlias => {
             let to = c.b.value_of(sym)
             c.sym_ty.insert(sym, if to == NO_SYM { ANY } else { c.symbol_type(a, to) })
         }
@@ -670,7 +665,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             c.sym_ty.insert(sym, ty)
             c.merge_space(a, sym)
         }
-        .Decl { name, ty, init } => {
+        .Decl { name, ty, init, .. } => {
             // Read before its statement was reached: its initializer sees no narrowing.
             let flow = c.flow.clone()
             c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
@@ -687,7 +682,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             let at = decl
             while !(a.nodes[at].data is .Decl { .. } | .Param { .. } | .File(_)) { at = a.parent(at) }
             if a.nodes[at].data is .Param { .. } { c.early_param(a, at) }
-            if a.nodes[at].data is .Decl { name, ty, init } {
+            if a.nodes[at].data is .Decl { name, ty, init, .. } {
                 if a.nodes[a.parent(a.parent(at))].data is .ForOf { expr, .. } {
                     // The loop has typed what it goes over by now.
                     let elem = c.iterated(a, c.node_ty[expr]) ?? ANY
@@ -772,10 +767,7 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 }
 
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
-    let params = a.list(match a.nodes[c.b.syms[sym].decls[0]].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
-        _ => syntax.NO_IDS
-    })
+    let params = c.params_of(a, sym)
     let out = c.outer(a, sym)
     out.append_move(c.type_param_types(a, params))
     out
@@ -1286,11 +1278,11 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.is_lib(id) { c.site = id }
     match a.nodes[id].data {
         .Var { kind, decls, mods } => {
-            if kind is .Var { c.report(id, 0, "roblox-ts does not support `var`; use `let` or `const`") }
             for d in decls {
-                let .Decl { name, ty, init } = a.nodes[d].data else { continue }
+                let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
+                if definite { c.check_definite(a, d, mods.declared) }
                 let given = c.declare(a, name, ty, init, kind is .Const)
-                if init is .None && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
+                if init is .None && !definite && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
                     let declared = c.symbol_type(a, c.b.of[name])
                     if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 }
@@ -1392,11 +1384,15 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
             let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
+            c.check_merged(a, a.children(id)[0])
             let _ = members }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
-        .Class { .. } => { let _ = c.class(a, id) }
+        .Class { name, .. } => {
+            let _ = c.class(a, id)
+            if name is .Some(n) { c.check_merged(a, n) }
+        }
         .Namespace { .. } => c.check_namespace(a, id)
         .ImportAlias { .. } => c.check_alias(a, id)
         .Global(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
@@ -1538,10 +1534,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .True => FRESH_TRUE
         .False => FRESH_FALSE
-        .Null => {
-            c.report(id, 0, "roblox-ts does not support `null`; use `undefined`")
-            ANY
-        }
+        .Null => NULL
         .Paren(expr) => c.expr(a, expr, wanted)
         .As { expr, ty } => {
             let to = c.type_node(a, ty)
@@ -1730,6 +1723,9 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             c.report(index, 2493, "Tuple type '${c.t.show(base)}' of length '${items.len()}' has no element at index '$text'.")
             return ANY
         }
+        if c.t.is_union(base) && c.all_tuples(base) {
+            return c.item_of_any(a, base, index, text)
+        }
         if c.t.kinds[c.list_of(base)] is .Tuple { items, .. } {
             // An intersection has the tuple's items, and past them only its number index.
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
@@ -1839,22 +1835,19 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             BOOL
         }
         .Minus => {
-            if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`-` needs a number, not '${c.t.show(ty)}'") }
+            let _ = c.is_there(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
             if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
         }
         .Plus => {
-            c.report(id, 0, "roblox-ts does not support unary `+`; use `tonumber()`")
+            let _ = c.is_there(a, expr, ty)
             NUM
         }
         .BitNot => {
-            if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`~` needs a number, not '${c.t.show(ty)}'") }
+            let _ = c.is_there(a, expr, ty)
             NUM
         }
-        .Typeof => {
-            c.report(id, 0, "roblox-ts does not support `typeof` on values; use `typeIs()`")
-            STR
-        }
+        .Typeof => STR
         .Void => UNDEFINED
         .Delete => {
             if a.nodes[a.skip_down(expr)].data is .Member { object, name, .. } {
@@ -1968,7 +1961,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         .Add => {
             if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
             if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
-            c.report(id, 2365, "Operator '+' cannot be applied to types '${c.t.show(x)}' and '${c.t.show(y)}'.")
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(c.t.widen(x))}' and '${c.t.show(c.t.widen(y))}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
@@ -1976,27 +1969,23 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if !c.assignable(a, y, NUM) { c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
             NUM
         }
-        .Eq | .Ne => {
+        .Eq | .Ne | .LooseEq | .LooseNe => {
             if is_new_object(a, left) || is_new_object(a, right) {
-                c.report(id, 2839, "This condition will always return '${op == syntax.Op.Ne}' since JavaScript compares objects by reference, not value.")
+                c.report(id, 2839, "This condition will always return '${op is .Ne | .LooseNe}' since JavaScript compares objects by reference, not value.")
             }
             if !c.comparable(a, x, y) {
                 c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(c.t.regular(x))}' and '${c.t.show(c.t.regular(y))}' have no overlap.")
             }
             BOOL
         }
-        .LooseEq => {
-            c.report(id, 0, "roblox-ts does not support `==`; use `===`")
-            BOOL
-        }
-        .LooseNe => {
-            c.report(id, 0, "roblox-ts does not support `!=`; use `!==`")
-            BOOL
-        }
         .Lt | .Gt | .Le | .Ge => {
-            let numbers = c.assignable(a, x, NUM) && c.assignable(a, y, NUM)
-            let strings = c.assignable(a, x, STR) && c.assignable(a, y, STR)
-            if !numbers && !strings { c.report(id, 2365, "Only two numbers or two strings can be ordered, not '${c.t.show(x)}' and '${c.t.show(y)}'.") }
+            let from = c.t.widen(x)
+            let to = c.t.widen(y)
+            let left_num = c.assignable(a, from, NUM)
+            let right_num = c.assignable(a, to, NUM)
+            if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(from)}' and '${c.t.show(to)}'.")
+            }
             BOOL
         }
         .Comma => {

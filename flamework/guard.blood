@@ -70,13 +70,14 @@ pub fn Pass.value_of(w: Pass, ty: u32) -> Option<str> fails { Refused } {
         .StrLit { value, .. } => .Some(requoted(value))
         .NumLit { text, .. } => .Some(number(text) ?? fail Refused { text: "Bloodmoon does not support the number $text in a Flamework type yet; write it in plain decimal" })
         .BoolLit { value, .. } => .Some("$value")
+        .EnumLit { value: .Text(text), .. } => .Some(literal(text))
+        .EnumLit { value: .Number(text), .. } => .Some(number(text) ?? fail w.odd_enum(ty))
+        .EnumLit { .. } => fail w.odd_enum(ty)
         _ => .None
     }
 }
 
 pub fn Pass.unknown(w: Pass, ty: u32) -> Refused { Refused { text: "An unknown type was encountered with no symbol: ${w.c.t.show(ty)}" } }
-
-pub fn Pass.no_enum(w: Pass, ty: u32) -> Refused { Refused { text: "Bloodmoon does not support enums in Flamework's macros yet: ${w.c.t.show(ty)}" } }
 
 /// The name of the library type `ty` is, when it is one.
 pub fn Pass.lib_name(w: Pass, ty: u32) -> Option<str> {
@@ -96,11 +97,11 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
         .Undefined | .Void => { return "$t[\"none\"]" }
         .Str => { return "$t[\"string\"]" }
         .Num => { return "$t[\"number\"]" }
-        .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } => { return w.listed("literal", [w.value_of(ty)? ?? ""]) }
+        .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => { return w.listed("literal", [w.value_of(ty)? ?? ""]) }
         .Never | .Null | .NonPrimitive => fail w.unknown(ty)
         .Later(why) => fail Refused { text: why.clone() }
         .ClassOf { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
-        .EnumLit { .. } | .Space { .. } => fail w.no_enum(ty)
+        .Space { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
         .Param { bound, .. } => {
             let .Some(limit) = bound else { fail Refused { text: "could not find constraint of type parameter" } }
             return w.guard(a, limit)?
@@ -123,6 +124,7 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
         return "$t[\"map\"]($key, ${w.guard(a, args[1])?})"
     }
     if (lib == "Set" || lib == "ReadonlySet") && args.len() == 1 { return "$t[\"set\"](${w.guard(a, args[0])?})" }
+    if w.roblox_item(a, ty) is .Some(item) { return w.listed("literal", ["Enum[\"${item.kind}\"][\"${item.name}\"]"]) }
     if lib == "Promise" { return "Promise[\"is\"]" }
     if lib == "buffer" { return "$t[\"typeof\"](\"buffer\")" }
     for name in DATA_TYPES {
@@ -205,6 +207,9 @@ pub fn Pass.union_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refu
     let literals: Vec<str> = []
     let optional = false
     let parts = w.members(ty)
+    w.check_enum_order(parts, ty)?
+    let kinds = w.roblox_kinds(a, parts)
+    if w.named_kind(a, parts, kinds)? is .Some(kind) { return "$t[\"enum\"](Enum[\"$kind\"])" }
     let whole = parts.contains(check.TRUE) && parts.contains(check.FALSE)
     if whole { made.push("$t[\"boolean\"]") }
     for p in parts {
@@ -213,8 +218,15 @@ pub fn Pass.union_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refu
             optional = true
         } else if w.value_of(p)? is .Some(value) {
             literals.push(value.clone())
+        } else if w.roblox_item(a, p) is .Some(_) {
+            // They come last, by enum.
         } else {
             made.push(w.guard(a, p)?)
+        }
+    }
+    for k in kinds {
+        if k.names.len() + 1 == k.size { made.push("$t[\"enum\"](Enum[\"${k.kind}\"])") } else {
+            for name in k.names { literals.push("Enum[\"${k.kind}\"][\"$name\"]") }
         }
     }
     if literals.len() > 0 { made.push(w.listed("literal", literals)) }

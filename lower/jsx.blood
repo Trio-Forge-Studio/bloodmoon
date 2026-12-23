@@ -3,8 +3,8 @@ namespace lower
 /// `React.createElement`, from the dotted name `path`.
 priv fn Lower.entity(mut l: Lower, id: u32, path: str) -> luau.Expr {
     let parts = path.split(".")
-    if !luau.is_name(parts[0]) { l.report(id, "Invalid Luau identifier: `${parts[0]}`") }
-    if is_taken(parts[0]) { l.report(id, "`${parts[0]}` is a reserved identifier in roblox-ts") }
+    if !luau.is_name(parts[0]) { l.refuse(id, rbxts.NO_INVALID_IDENTIFIER) }
+    if is_taken(parts[0]) { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
     let out = luau.name(parts[0])
     for i in 1..parts.len() { out = luau.prop(move out, parts[i]) }
     out
@@ -14,26 +14,135 @@ priv fn Lower.entity(mut l: Lower, id: u32, path: str) -> luau.Expr {
 pub fn Lower.jsx(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     let file = a.file_of(id)
     let factory = l.entity(id, a.files[file].jsx_factory)
-    if a.nodes[id].data is .JsxFragment(children) {
-        let args: Vec<luau.Expr> = [l.entity(id, a.files[file].jsx_fragment)]
-        let held = l.jsx_children(a, mut out, children)
-        if held.len() > 0 { args.push(.Nil) }
-        args.append_move(move held)
-        return luau.call(move factory, move args)
+    let items: Vec<Operand> = []
+    let inside: Vec<u32> = []
+    let bare = true
+    match a.nodes[id].data {
+        .JsxFragment(children) => {
+            let named = a.files[file].jsx_fragment.clone()
+            let group = l.entity(id, if named == "" { "Fragment" } else { named })
+            if group is .Name { .. } && l.c.b.jsx.lookup(id) is .Some(names) { group = bound(group, names.group) }
+            items.push(Operand { expr: move group })
+            inside = children.clone()
+        }
+        .Jsx { tag, attrs, children, .. } => {
+            let before: Vec<luau.Stmt> = []
+            let name = l.jsx_tag(a, mut before, tag)
+            items.push(Operand { expr: move name, before: move before })
+            if attrs.len() > 0 {
+                let first: Vec<luau.Stmt> = []
+                let table = l.jsx_attrs(a, mut first, attrs)
+                items.push(Operand { expr: move table, before: move first })
+                bare = false
+            }
+            inside = children.clone()
+        }
+        _ => {}
     }
-    let .Jsx { tag, attrs, children, .. } = a.nodes[id].data else { return .None }
+    for child in l.jsx_children(a, inside) {
+        let before: Vec<luau.Stmt> = []
+        let held = l.expr(a, mut before, child)
+        items.push(Operand { expr: move held, before: move before })
+    }
     let before: Vec<luau.Stmt> = []
-    let name = l.jsx_tag(a, mut before, tag)
-    if before.len() > 0 {
-        out.append_move(move before)
-        name = l.keep_if_complex(mut out, move name, "tagName")
+    let values = l.ordered(mut before, move items)
+    let args: Vec<luau.Expr> = []
+    for v in move values {
+        // Children come third, whether there are attributes or not.
+        if bare && args.len() == 1 { args.push(.Nil) }
+        args.push(move v)
     }
-    let args: Vec<luau.Expr> = [move name]
-    let given: Option<luau.Expr> = if attrs.len() > 0 { .Some(l.jsx_attrs(a, mut out, attrs)) } else { .None }
-    let held = l.jsx_children(a, mut out, children)
-    if given is .Some(table) { args.push(table.clone()) } else if held.len() > 0 { args.push(.Nil) }
-    args.append_move(move held)
+    if before.len() > 0 {
+        let root = l.c.b.jsx.lookup(id) ?? check.JsxNames {}
+        factory = rooted(factory, root.root)
+        if l.factory_changes(a, id, factory, before) { factory = l.keep(mut out, move factory, "fn") }
+        out.append_move(move before)
+    }
     luau.call(move factory, move args)
+}
+
+/// The name `e`, known to be the variable `sym`.
+priv fn bound(e: luau.Expr, sym: u32) -> luau.Expr {
+    if e is .Name { name, .. } && sym != check.NO_SYM { .Name { name: name.clone(), sym, facts: 0 } } else { e.clone() }
+}
+
+/// A factory whose first name is the variable `sym`. roblox-ts looks no further than `a.b`.
+priv fn rooted(factory: luau.Expr, sym: u32) -> luau.Expr {
+    if factory is .Prop { base, name, .. } && base.view() is .Name { .. } { return luau.prop(bound(base.view(), sym), name) }
+    bound(factory, sym)
+}
+
+/// How a file uses the variable its JSX factory belongs to, beyond its elements.
+@derive(Copy, Eq)
+pub enum FactoryUse {
+    /// Not at all.
+    Implicit
+    /// Only to read members, one of which something could assign.
+    Member
+    /// In a way that may hand it to any code.
+    Escapes
+}
+
+/// Whether `id`, which holds the name of the factory's variable, may hand it to other code.
+/// roblox-ts counts the names in types too, unless they stand after `extends`.
+priv fn hands_over(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    if a.nodes[a.parent(at)].data is .TQualified { .. } { at = a.parent(at) }
+    if a.nodes[at].data is .TQualified { .. } {
+        return !(a.nodes[a.parent(at)].data is .Interface { .. } | .Class { .. })
+    }
+    !(a.nodes[at].data is .Member { .. }) || a.nodes[a.parent(at)].data is .TTypeof { .. } | .ImportAlias { .. }
+}
+
+priv fn Lower.factory_used(mut l: Lower, a: syntax.Ast, file: u64) -> FactoryUse {
+    if l.factory_use is .Some(known) { return known }
+    let path = a.files[file].jsx_factory.clone()
+    let root = path[0..path.find(".") ?? path.len()].clone()
+    let found = FactoryUse.Implicit
+    for id in a.files[file].first..a.files[file].root {
+        let named = match a.nodes[id].data {
+            .Ident(name) => {
+                let up = a.parent(id)
+                let sym = l.c.b.of[id]
+                let declares = sym != check.NO_SYM && value_node(l.c.b, sym) is .Some(decl) && decl == up
+                name == root && !declares && !(a.nodes[up].data is .Namespace { .. })
+            }
+            .Member { name, .. } | .TName { name, .. } | .TQualified { name, .. } | .JsxAttr { name, .. } => name == root
+            _ => false
+        }
+        if !named { continue }
+        if hands_over(a, id) {
+            found = .Escapes
+            break
+        }
+        found = .Member
+    }
+    l.factory_use = .Some(found)
+    found
+}
+
+/// Whether running `before` could change what `factory` is, so that it has to be read first.
+priv fn Lower.factory_changes(mut l: Lower, a: syntax.Ast, id: u32, factory: luau.Expr, before: Vec<luau.Stmt>) -> bool {
+    let done = l.effects_of(before)
+    let whole = l.effects(factory)
+    let sym = l.c.b.value_of(l.c.b.of[id])
+    let decl: Option<u32> = if sym == check.NO_SYM { .None } else { value_node(l.c.b, sym) }
+    if factory is .Prop { base, name, .. } && decl is .Some(at) {
+        let used = l.factory_used(a, a.file_of(id))
+        if a.nodes[at].data is .Namespace { mods, .. } {
+            if used == FactoryUse.Implicit && !mods.exported && !mods.declared {
+                // A function of a namespace is only ever that function.
+                if l.c.b.member_of(sym, name, .Value) is .Some(member) && l.c.b.syms[member].kind is .Func { return false }
+            }
+            if used != FactoryUse.Escapes || a.file_of(at) != a.file_of(id) { return done.writes_heap }
+        }
+        if used != FactoryUse.Escapes && a.nodes[at].data is .Decl { init: .Some(init), .. } && a.nodes[a.skip_down(init)].data is .Object(_) {
+            let root = l.effects(base.view())
+            return done.writes_heap || !l.commute(root, done)
+        }
+    }
+    !l.commute(whole, done)
 }
 
 priv fn Lower.jsx_tag(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, tag: u32) -> luau.Expr {
@@ -72,7 +181,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
             }
             .Spread(expr) => {
                 let ty = l.type_of(a, expr)
-                if l.macro_only(ty) { l.report(attrs[i], "Macro classes cannot be used in an object spread!") }
+                if l.macro_only(ty) { l.refuse(attrs[i], rbxts.NO_MACRO_OBJECT_SPREAD) }
                 let whole = l.is_object(ty)
                 if i == 0 && whole {
                     let clone = luau.lib_call("table", "clone", [l.expr(a, mut out, expr)])
@@ -148,36 +257,20 @@ pub fn Lower.macro_only(l: Lower, ty: u32) -> bool {
     false
 }
 
-/// Children in order, each kept in a variable when a later one needs statements first.
-priv fn Lower.jsx_children(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, children: Vec<u32>) -> Vec<luau.Expr> {
+/// The children that are passed on: not blank text, nor empty braces.
+priv fn Lower.jsx_children(mut l: Lower, a: syntax.Ast, children: Vec<u32>) -> Vec<u32> {
     let real: Vec<u32> = []
     for c in children {
         if !(a.nodes[c].data is .JsxText { blank: true, .. }) { real.push(c) }
     }
-    let exprs: Vec<luau.Expr> = []
-    let befores: Vec<Vec<luau.Stmt>> = []
-    let last: u64 = 0
+    let kept: Vec<u32> = []
     for i in 0..real.len() {
         if i + 1 < real.len() && a.nodes[real[i]].data is .JsxExpr { spread: true, .. } {
-            l.report(real[i], "JSX spread expression must come last in children!")
+            l.refuse(real[i], rbxts.NO_PRECEDING_JSX_SPREAD_ELEMENT)
         }
-        if a.nodes[real[i]].data is .JsxExpr { expr: .None, .. } { continue }
-        let before: Vec<luau.Stmt> = []
-        exprs.push(l.expr(a, mut before, real[i]))
-        if before.len() > 0 { last = befores.len() }
-        befores.push(move before)
+        if !(a.nodes[real[i]].data is .JsxExpr { expr: .None, .. }) { kept.push(real[i]) }
     }
-    let result: Vec<luau.Expr> = []
-    for i in 0..exprs.len() {
-        out.append_cloned(befores[i])
-        let e = exprs[i].clone()
-        if i < last && !e.is_primitive() && !(e is .Temp { .. }) {
-            result.push(l.keep(mut out, move e, "exp"))
-        } else {
-            result.push(move e)
-        }
-    }
-    result
+    kept
 }
 
 /// What stands between tags, or in braces as an attribute.

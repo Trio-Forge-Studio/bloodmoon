@@ -165,7 +165,8 @@ pub enum Data {
 
     // Statements
     Var { kind: VarKind, decls: Vec<u32>, mods: Mods }
-    Decl { name: u32, ty: Option<u32>, init: Option<u32> }
+    /// `definite` for `let x!: T`.
+    Decl { name: u32, ty: Option<u32>, init: Option<u32>, definite: bool = false }
     Eval { expr: u32 }
     If { cond: u32, yes: u32, no: Option<u32> }
     While { cond: u32, body: u32 }
@@ -312,11 +313,20 @@ pub struct SourceFile {
     pub origin: Origin
     /// What makes elements, and what stands for a fragment: dotted names.
     pub jsx_factory: str = "React.createElement"
+    /// "" when nothing names it. roblox-ts then writes `Fragment`.
     pub jsx_fragment: str = "React.Fragment"
+    /// Whether comments of the file named those two.
+    pub jsx_own: bool = false
+    pub jsx_group_own: bool = false
+    /// The variable its project makes elements with, which types fragments nothing names.
+    pub jsx_space: str = "React"
+    /// The error of a fragment in a file that names no `jsx_fragment`, when that is one.
+    pub jsx_missing: u32 = 0
     /// By the text of a module name: the file it stands for, among `Ast.files`.
     pub links: Map<str, u32> = Map.new()
     /// Whether its project lets it import JSON.
     pub json_modules: bool = false
+    pub directives: Vec<Directive> = []
 }
 
 pub struct Ast {
@@ -487,7 +497,7 @@ pub fn Ast.add_children(a: Ast, id: u32, mut out: Vec<u32>) {
             add(mut out, init)
         }
         .Var { decls, .. } => out.append_copy(decls)
-        .Decl { name, ty, init } => {
+        .Decl { name, ty, init, .. } => {
             out.push(name)
             add(mut out, ty)
             add(mut out, init)
@@ -683,17 +693,21 @@ pub fn Ast.link(mut a: Ast, first: u32, root: u32) {
     a.nodes[root].parent = root
 }
 
-/// The line and column of an offset, both from 1.
+/// The line and column of an offset, both from 1. Columns count UTF-16 units, as TypeScript's do.
 pub fn line_col(text: str, at: u32) -> (u64, u64) {
     let line: u64 = 1
     let col: u64 = 1
     for i in 0..std.num.min(at.to_u64(), text.len()) {
-        if text.byte(i) == '\n' {
+        let c = text.byte(i)
+        if c == '\n' {
             line += 1
             col = 1
         } else {
-            col += 1
+            col += utf16_units(c)
         }
     }
     (line, col)
 }
+
+/// How many UTF-16 units the character starting with byte `c` takes: 0 when `c` starts none.
+pub fn utf16_units(c: u8) -> u64 { if c >= 240 { 2 } else if c >= 128 && c < 192 { 0 } else { 1 } }

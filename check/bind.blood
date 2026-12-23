@@ -62,10 +62,8 @@ pub struct Bound {
     pub members: Map<u32, Scope>
     /// By namespace declaration: the names it keeps to itself, until they are resolved.
     pub locals: Map<u32, Scope>
-    /// By JSX element: the `JSX` namespace it sees.
-    pub jsx_space: Map<u32, u32> = Map.new()
-    /// By JSX fragment: the variable its own factory's name starts with.
-    pub jsx_group: Map<u32, u32> = Map.new()
+    /// By JSX element or fragment: what its factories stand for.
+    pub jsx: Map<u32, JsxNames> = Map.new()
     /// By symbol: what `import A = N.B` stands for.
     pub aliases: Map<u32, Target>
     /// By file: what it exports, and the symbol for all of it.
@@ -96,9 +94,17 @@ pub struct Bound {
 /// A problem in the program, at a node.
 pub struct Diag {
     pub node: u32
-    /// TypeScript's number for it, or 0 for one of Bloodmoon's own.
+    /// TypeScript's number for it, `syntax.RBXTS` or `syntax.OWN`.
     pub code: u32
     pub text: str
+    /// The bytes to point at, when that is not where `node` is.
+    pub span: Option<(u32, u32)> = .None
+}
+
+/// A problem with its place in the source.
+pub fn Diag.locate(d: Diag, a: syntax.Ast) -> syntax.Problem {
+    let place = d.span ?? (if d.code == syntax.RBXTS || d.code == syntax.OWN { (a.nodes[d.node].start, a.nodes[d.node].end) } else { a.error_span(d.node) })
+    syntax.Problem { file: a.file_of(d.node), start: place.0, end: place.1, code: d.code, text: d.text.clone() }
 }
 
 pub struct Scope {
@@ -110,6 +116,8 @@ pub struct Scope {
     pub owner: u32 = NO_SYM
     /// Everything declared here is exported.
     pub ambient: bool = false
+    /// Unless a list says what is.
+    pub lists: bool = false
 }
 
 /// Type names the checker knows without a declaration.
@@ -192,6 +200,7 @@ pub fn Bound.pop(mut b: Bound) {
     s.spaces.clear()
     s.owner = NO_SYM
     s.ambient = false
+    s.lists = false
     b.spare.push(move s)
 }
 
@@ -223,7 +232,9 @@ pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: Sy
     if b.held(text, what) is .Some(sym) {
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
         if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
-        if !merges && !b.after_namespace(a, name, decl, sym) { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
+        if kind is .TypeParam {
+            b.report(name, 2300, "Duplicate identifier '$text'.")
+        } else if !merges && !b.after_namespace(a, name, decl, sym) { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
         b.syms[sym].decls.push(decl)
         b.of[name] = sym
         return
@@ -266,6 +277,7 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
             .Namespace { .. } => b.declare_namespace(a, s)
             .ImportAlias { .. } => b.declare_alias(a, s)
+            .ExportList { .. } => b.declare_list(a, s)
             _ => {}
         }
     }
@@ -276,7 +288,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
     while i > 0 {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
-        if hit == NO_SYM || b.passes(hit, what) { continue }
+        if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
     }
@@ -437,7 +449,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .Var { decls, .. } => {
             for d in decls {
-                if a.nodes[d].data is .Decl { name, ty, init } {
+                if a.nodes[d].data is .Decl { name, ty, init, .. } {
                     b.visit_opt(a, ty)
                     b.visit_binding(a, name)
                     b.visit_opt(a, init)
@@ -483,9 +495,9 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.pop()
         }
         .Catch { .. } => b.catch_clause(a, id)
-        .Interface { type_params, bases, members, .. } => {
+        .Interface { name, type_params, bases, members, .. } => {
             b.push()
-            b.type_params(a, a.list(type_params))
+            b.shared_params(a, b.of[name], id, a.list(type_params))
             b.visit_all(a, a.list(bases))
             b.visit_all(a, members)
             b.pop()

@@ -23,14 +23,14 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 ## How far it is
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
-lists of those, describes classes that have Flamework's decorators or `@metadata reflect`, and
-keeps `flamework.build`. With `--project DIR` it runs when
-`DIR/tsconfig.json` lists the transformer; any other transformer is refused.
+lists of those, checks what it wrote as if it had been there, describes classes that have Flamework's decorators or `@metadata reflect`, and
+keeps `flamework.build`. It runs when the project's `tsconfig.json` lists the transformer, over the
+whole project with `-p DIR` (`project/transform.blood`) or one file with `--project DIR FILE.ts`; any
+other transformer is refused. A project gets `include/flamework/config.json` too.
 
-Not yet: components, the metadata `constraint`, networking, paths, macros with
-`{@link}` metadata or `intrinsic-arg-shift`, enums in guards, `guardGenerationDedupLimit`, and
-what needs the whole program: `preloadIds` and every `idGenerationMode` but `full`. A guard's
-or a class's `import` waits for modules, and nothing writes `include/flamework`.
+Not yet: components, the metadata `constraint` and `intrinsic-middleware`, networking, paths,
+the labels of tuples, a guard for an enum beside literals or another enum, `guardGenerationDedupLimit` and
+`preloadIds`. One file alone has only the `idGenerationMode` `full`.
 
 ## What it does
 
@@ -78,7 +78,10 @@ another name if `t` is taken.
 Classes, `object`, `null`, `never`, template literals and several index signatures are
 refused. `optimizations.guardGenerationDedupLimit` moves repeated guards to variables.
 
-A union's members come in the order TypeScript created their types, not the order written.
+A union's members come in the order TypeScript created their types, not the order written. An
+enum's are made when something first uses it, which Bloodmoon does not track, so it refuses one
+beside other literals. One of Roblox's enums is `t.enum` only by its own name: with `undefined`
+beside it, as in an optional property, it is a list of its items.
 
 **Identifiers.** The internal one is `PACKAGE:PATH@NAME`, with the path of the output file
 and `NAME` qualified by what encloses it. What the program uses depends on
@@ -134,6 +137,9 @@ between builds and for dependents. It is refused when another version wrote it.
 | Paths, imports | Module resolution and Rojo |
 
 ## Known limits of the comparison
+
+`blood test` uses the small library. `node oracle-flamework/compare.mjs` compares every fixture
+over the real declarations.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
 salt and avoid the rest.

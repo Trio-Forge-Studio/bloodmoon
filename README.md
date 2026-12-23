@@ -7,7 +7,7 @@ follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
 ```sh
 blood build -o bloodmoon.exe
 ./bloodmoon.exe [-p DIR]                 # a project, as `rbxtsc` does
-./bloodmoon.exe FILE.ts [-o FILE.luau]   # one file
+./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
 ```
 
 ## How it works
@@ -25,6 +25,8 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
+| `rbxts/` | What roblox-ts says when it refuses a program |
+| `report/` | Problems for a terminal, one per line, or as JSON |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
@@ -103,7 +105,7 @@ loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with 
 rest elements in tuple types.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
-`import A = N.B` in and out of them. Two may merge, or one with a function, interface or enum, when
+`import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or one with a function, interface or enum, when
 at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 
@@ -111,17 +113,21 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 
 ## What does not yet
 
-- In projects: declaration files (`declaration`, `composite`), project references, transformers,
+- In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.
-- `jsxFactory` and `jsxFragmentFactory` of `tsconfig.json`; `@jsx` and `@jsxFrag` comments work.
+- `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
+  `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
+  none of them names is made from a variable `Fragment`.
   The real `@rbxts/react` types wait for the type operators they use.
 - `in`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
+- Some refusals carry another message or place than roblox-ts's. Each such case of
+  `golden/refused` ends with a comment that says so.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
@@ -134,3 +140,10 @@ defined to be its own: `CE.A.method()` on a `const enum` reads a table that is n
 does the bare name of a member in a computed initializer.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
+
+## Problems
+
+In a terminal, problems show with the source line, underlined; anywhere else, one per line.
+`--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
+only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
+`@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.

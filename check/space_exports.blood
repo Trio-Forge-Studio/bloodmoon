@@ -1,0 +1,64 @@
+namespace check
+
+/// Whether the body of a namespace says what it exports, instead of exporting everything.
+pub fn has_list(a: syntax.Ast, stmts: Vec<u32>) -> bool {
+    for s in stmts {
+        if a.nodes[s].data is .ExportList { .. } | .ExportDefault(_) | .ExportEquals(_) { return true }
+    }
+    false
+}
+
+/// Declares what `export { A, B as C }` in a namespace exports: aliases of what it names.
+pub fn Bound.declare_list(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .ExportList { items, spec: .None, .. } = a.nodes[id].data else { return }
+    let top = b.scopes.len() - 1
+    if b.scopes[top].owner == NO_SYM || !b.scopes[top].ambient { return }
+    for i in items {
+        let .Specifier { name, .. } = a.nodes[i].data else { continue }
+        let text = a.outer_name(name)
+        let sym = b.symbol(text, .ImportAlias, i, true)
+        for what in [Meaning.Value, .Type, .Space] {
+            if b.member_of(b.scopes[top].owner, text, what) is .None { b.put(text, what, sym) }
+        }
+        b.of[i] = sym
+        b.aliases.insert(sym, Target { listed: true })
+    }
+}
+
+/// Finds what the names of such a list stand for.
+pub fn Bound.resolve_list(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .ExportList { items, .. } = a.nodes[id].data else { return }
+    for i in items {
+        let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
+        let sym = b.of[i]
+        if sym == NO_SYM || !(b.aliases.get_view(sym) is .Some(_)) { continue }
+        if b.aliases.get_view(sym) is .Some(to) && to.done { continue }
+        if b.alias_target(a, from ?? name) is .Some(to) {
+            let next = to.clone()
+            next.listed = true
+            b.aliases.insert(sym, move next)
+        }
+    }
+}
+
+/// Resolves the names of a list in a namespace. Answers whether `id` is one.
+pub fn Bound.visit_list(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
+    let .ExportList { items, .. } = a.nodes[id].data else { return false }
+    if a.nodes[a.parent(id)].data is .File(_) { return false }
+    let top = b.scopes.len() - 1
+    if !b.scopes[top].ambient {
+        b.report(id, 1194, "Export declarations are not permitted in a namespace.")
+        return true
+    }
+    for i in items {
+        let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
+        let .Ident(text) = a.nodes[from ?? name].data else { continue }
+        if b.find(text, .Value) is .None && b.find(text, .Type) is .None && b.find(text, .Space) is .None {
+            b.report(from ?? name, 2304, "Cannot find name '$text'.")
+        }
+    }
+    true
+}
+
+/// Whether `sym` is a name that a list gives, which nothing inside the namespace can use.
+pub fn Bound.is_listed_only(b: Bound, sym: u32) -> bool { b.aliases.get_view(sym) is .Some(to) && to.listed }

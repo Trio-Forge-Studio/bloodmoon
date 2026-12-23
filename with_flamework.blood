@@ -1,0 +1,50 @@
+namespace bloodmoon
+
+/// A program after Flamework, before it is compiled.
+pub struct Prepared {
+    pub project: flamework.Project
+    /// The modules, those Flamework changed as it left them.
+    pub modules: Vec<Source>
+}
+
+/// Runs Flamework over a program that `project` describes, or gives the problems of both.
+pub fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move project: flamework.Project) -> Result<Prepared, Refusal> {
+    let first = shared.files.len()
+    let a = match read(move shared, modules) {
+        .Ok(tree) => move tree
+        .Err(refusal) => { return .Err(move refusal) }
+    }
+    let c = check.check(a)
+    let found: Vec<syntax.Problem> = []
+    for i in first..a.files.len() { found.append_move(report.before_lowering(a, i, c.diags, false)) }
+    if found.len() > 0 { return .Err(refused(move a, move found)) }
+    let done = flamework.rewrite(move c, a, move project)
+    if done.diags.len() > 0 { return .Err(refused(a.clone(), [d.locate(a) for d in done.diags])) }
+    let out: Vec<Source> = []
+    for i in 0..modules.len() {
+        let text = if done.texts[first + i] is .Some(new) { new.clone() } else { modules[i].text.clone() }
+        out.push(Source { path: modules[i].path.clone(), text: move text })
+    }
+    .Ok(Prepared { project: move done.project, modules: move out })
+}
+
+/// The Luau for a file of the project in `dir`, by way of Flamework when the project uses it.
+/// With `only_text`, the TypeScript Flamework leaves is the answer.
+pub fn build_in(dir: str, move shared: syntax.Ast, source: Source, only_text: bool) -> Result<Vec<str>, Refusal> needs { std.sys.Fs, std.sys.Random } {
+    let why = try {
+        let .Some(setup) = flamework.setup(dir)? else { return build(move shared, [source.clone()]) }
+        let project = setup.project(shared, source.path)?
+        let done = match prepare(shared.clone(), [source.clone()], move project) {
+            .Ok(all) => move all
+            .Err(refusal) => { return .Err(move refusal) }
+        }
+        if only_text { return .Ok([m.text.clone() for m in done.modules]) }
+        let made = build(move shared, done.modules)
+        if made is .Ok(_) { std.sys.write_text(setup.build_path(), done.project.build.write())? }
+        return move made
+    } catch {
+        flamework.Refused { text } => text
+        std.sys.IoError { .. } => "cannot write flamework.build"
+    }
+    .Err(unread(source, 0, why))
+}

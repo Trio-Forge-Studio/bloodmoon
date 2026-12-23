@@ -1,10 +1,12 @@
-// node golden/refresh.mjs
+// node golden/refresh.mjs [NAME...]
 // Rewrites the expected files with what stock roblox-ts 3.0.0-dev-d850993 says, using oracle/.
-// Run `node oracle/setup.mjs` once before.
+// Run `node oracle/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { diagnose } from "../oracle/diagnose.mjs";
 
 const project = path.join(import.meta.dirname, "../oracle");
 const here = import.meta.dirname;
@@ -26,34 +28,51 @@ const library = ts.createProgram(config.fileNames, config.options).getSourceFile
 fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
 fs.unlinkSync(`${project}/src/empty.ts`);
 
-const isSource = f => /\.tsx?$/.test(f);
+const only = process.argv.slice(2);
+const isSource = f => /\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 const files = fs.readdirSync(here).filter(isSource);
 for (const f of files) fs.copyFileSync(`${here}/${f}`, `${project}/src/${f}`);
-const said = compile();
+const said = files.length > 0 ? compile() : "";
 if (said.includes("error")) throw new Error(said);
 for (const name of files.map(f => path.parse(f).name)) fs.copyFileSync(`${project}/out/${name}.luau`, `${here}/${name}.luau`);
 
-// `types*.ts` holds type errors; they stop roblox-ts before its own checks run, so every
-// other file must be free of them.
-const refused = fs.readdirSync(`${here}/refused`).filter(isSource);
-for (const f of refused) {
+// The format is described in golden_tests.blood.
+const texts = {};
+const cases = {};
+for (const f of fs.readdirSync(`${here}/refused`).filter(isSource)) {
 	const { name, ext } = path.parse(f);
 	const text = fs.readFileSync(`${here}/refused/${f}`, "utf8");
-	const lines = text.trimEnd().split("\n");
-	const cut = lines.indexOf("// ---");
-	const copy = `${project}/src/refused_${name}${ext}`;
-	fs.writeFileSync(copy, `${text}\nexport {};\n`);
-	const out = compile();
-	fs.unlinkSync(copy);
-	const found = new Map();
-	for (const [, line, code, why] of out.matchAll(/^src\/\w+\.tsx?:(\d+):\d+ - error TS ?([\w-]+): (.*)$/gm)) {
-		found.set(+line, (found.get(+line) ?? new Set()).add(code === "roblox-ts" ? why : `TS${code}`));
-	}
-	const verdicts = lines.slice(cut + 1).map((_, i) => [...(found.get(cut + 2 + i) ?? ["ok"])].join(" | "));
-	if (found.size === 0 || (!name.startsWith("types") && verdicts.some(v => v.startsWith("TS")))) throw new Error(out);
-	fs.writeFileSync(`${here}/refused/${name}.txt`, `${verdicts.join("\n")}\n`);
+	const cut = text.indexOf("// ---\n");
+	const shared = text.slice(0, cut);
+	cases[name] = text.slice(cut + 7).trimEnd().split("\n").map((line, i) => {
+		const id = `${name}_${i}${ext}`;
+		texts[id] = `${shared}${line.replace(/ \/\/ (missed|differs|wording): .*$/, "").replaceAll("⏎", "\n")}\n`;
+		return { id, from: shared.length };
+	});
+}
+// roblox-ts takes minutes for all of them, so what it said is kept for as long as it holds.
+const kept = `${project}/node_modules/.cache/refused.json`;
+const reader = fs.readFileSync(`${project}/diagnose.mjs`, "utf8") + fs.readFileSync(`${project}/package.json`, "utf8");
+const key = id => createHash("sha1").update(`${reader}\0${path.extname(id)}\0${texts[id]}`).digest("hex");
+const known = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, "utf8")) : {};
+const fresh = Object.keys(texts).filter(id => !known[key(id)]);
+const asked = fresh.length > 0 ? diagnose(Object.fromEntries(fresh.map(id => [id, texts[id]]))) : {};
+for (const id of fresh) known[key(id)] = asked[id];
+fs.mkdirSync(path.dirname(kept), { recursive: true });
+fs.writeFileSync(kept, JSON.stringify(known));
+const verdicts = Object.fromEntries(Object.keys(texts).map(id => [id, known[key(id)]]));
+for (const name in cases) {
+	const lines = cases[name].map(({ id, from }) => {
+		const found = verdicts[id].map(({ start, length, code, text }) => {
+			if (code === "crash") return `${code} ${text}`;
+			if (start < from) throw new Error(`the declarations of ${name}.ts are refused: ${text}`);
+			return `${start - from + 1}+${length} ${code} ${text.replaceAll("\n", "\\n")}`;
+		});
+		return found.join("\t") || "ok";
+	});
+	fs.writeFileSync(`${here}/refused/${name}.txt`, `${lines.join("\n")}\n`);
 }
 
 // The whole projects, which are built in a folder of their own.
-const projects = spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
-if (projects.status !== 0) throw new Error("golden/projects.mjs failed");
+const projects = only.length === 0 && spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
+if (projects && projects.status !== 0) throw new Error("golden/projects.mjs failed");
