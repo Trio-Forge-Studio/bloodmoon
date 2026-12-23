@@ -103,15 +103,15 @@ async function build(name, extra) {
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
-	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ \w-]+): (.*(?:\n- .*|\nhttps.*)*)$/gm)) {
+	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*)*)$/gm)) {
 		const where = at === undefined ? "" : `${at}:${line}: `;
 		// The reason is JavaScript's own.
 		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
-		wrong.add(`${where}${code === "TS roblox-ts" ? told : code}`);
+		wrong.add(`${where}${code.startsWith("TS ") ? told : code}`);
 	}
 	if (done.status !== 0 && wrong.size === 0) {
-		// Why a file does not fit its schema is a library's to say.
-		wrong.add(said.trim().replaceAll("\n", " ").replace(/^\[Flamework\]: (Malformed flamework\.json).*/, "$1"));
+		// Why a file does not fit its schema is a library's to say, and the rest is laid out in lines.
+		wrong.add(said.trim().replaceAll("\n", " ").replace(/^\[Flamework\]: (Malformed flamework\.json|Project was compiled on different version of Flamework).*/, "$1"));
 	}
 	const after = files(dir);
 	const made = new Map([...after].filter(([f, text]) => before.get(f) !== text));

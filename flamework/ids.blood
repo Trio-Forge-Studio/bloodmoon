@@ -19,6 +19,8 @@ pub struct Project {
     pub build: Build
     /// The builds of the packages the program uses.
     pub deps: Vec<Build> = []
+    /// By folder of a package: its build, among `deps`.
+    pub homes: Map<str, u64> = Map.new()
     /// One for each file of the tree.
     pub places: Vec<Place>
     /// The module that has the `t` which `@flamework/core` uses.
@@ -113,7 +115,7 @@ pub fn Project.declaration_id(mut p: Project, a: syntax.Ast, decl: u32) -> str {
     } else {
         let hash = hashid(p.salt(), p.build.next_id())
         let bare = match p.options.mode {
-            .Short => "${last_part(place.path)}@$name{$hash}"
+            .Short => "${file_name(a.files[a.file_of(decl)].path)}@$name{$hash}"
             .Tiny => "$name{$hash}"
             .Full | .Obfuscated => move hash
         }
@@ -123,13 +125,16 @@ pub fn Project.declaration_id(mut p: Project, a: syntax.Ast, decl: u32) -> str {
     id
 }
 
-/// The file name in a path.
-priv fn last_part(path: str) -> str {
+/// A source file's name as short identifiers have it: only `index` itself is `init`.
+priv fn file_name(path: str) -> str {
     let from: u64 = 0
+    let to = path.len()
     for i in 0..path.len() {
         if path.byte(i) == '/' { from = i + 1 }
+        if path.byte(i) == '.' { to = i }
     }
-    path[from..].clone()
+    let name = path[from..std.num.max(from, to)].clone()
+    if name == "index" { "init" } else { move name }
 }
 
 /// `text` under another name when obfuscation is on.
@@ -142,4 +147,5 @@ test "internal identifiers lose their package and first folder" {
     assert shortened("@me/pkg:out/a@B.c", .Some("p")) == "p:a@B.c"
     assert shortened("game:out/a@$$p:error", .None) == "a@$$p:error"
     assert shortened("game:a@B", .None) == "a@B"
+    assert file_name("/x.y/index.ts") == "init" && file_name("/x/index.server.tsx") == "index.server"
 }

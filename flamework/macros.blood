@@ -99,13 +99,13 @@ priv fn Pass.place_args(mut w: Pass, a: syntax.Ast, id: u32, args: Vec<u32>, mov
 pub fn Pass.parameter_count(w: Pass, sig: u32) -> u64 {
     let n = w.c.t.sigs[sig].params.len()
     if n == 0 || !w.c.t.sigs[sig].params[n - 1].rest { return n }
-    if w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple(items) { n - 1 + items.len() } else { n }
+    if w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple { items, .. } { n - 1 + items.len() } else { n }
 }
 
 /// The type of parameter `i`, without `undefined`.
 pub fn Pass.parameter(mut w: Pass, a: syntax.Ast, sig: u32, i: u64) -> u32 {
     let n = w.c.t.sigs[sig].params.len()
-    if i + 1 >= n && w.c.t.sigs[sig].params[n - 1].rest && w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple(items) {
+    if i + 1 >= n && w.c.t.sigs[sig].params[n - 1].rest && w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple { items, .. } {
         return w.c.non_null(items[i + 1 - n])
     }
     let ty = w.c.param_at(a, sig, i) ?? check.ANY
@@ -121,7 +121,7 @@ pub fn Pass.mark(mut w: Pass, a: syntax.Ast, ty: u32, name: str) -> Option<u32> 
 
 pub fn Pass.string_of(w: Pass, ty: u32) -> Option<str> { if w.c.t.kinds[ty] is .StrLit { value, .. } { .Some(value.clone()) } else { .None } }
 
-pub fn Pass.items_of(w: Pass, ty: u32) -> Vec<u32> { if w.c.t.kinds[ty] is .Tuple(items) { items.clone() } else { [] } }
+pub fn Pass.items_of(w: Pass, ty: u32) -> Vec<u32> { if w.c.t.kinds[ty] is .Tuple { items, .. } { items.clone() } else { [] } }
 
 pub fn Pass.wanted_of_union(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> fails { Refused } {
     for part in w.members(ty) {
@@ -163,7 +163,7 @@ pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> 
 
 pub fn Pass.is_object(w: Pass, ty: u32) -> bool {
     match w.c.t.kinds[ty] {
-        .Ref { .. } | .Object(_) | .Tuple(_) => true
+        .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } => true
         .Inter(items) => {
             for i in items {
                 if !w.is_object(i) { return false }
@@ -182,7 +182,10 @@ pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> f
     let lib = w.lib_name(ty) ?? ""
     let listed = lib == "Array" || lib == "ReadonlyArray"
     match kind {
-        .Tuple(items) => { return w.wanted_list(a, items)? }
+        .Tuple { items, form } => {
+            w.only_plain(ty, form)?
+            return w.wanted_list(a, items)?
+        }
         .Ref { args, .. } if listed => {
             let items = w.members(args[0])
             return w.wanted_list(a, items)?
@@ -311,7 +314,8 @@ pub fn Pass.tuple_guards(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Ref
     let kind = w.c.t.kinds[ty].clone()
     let listed = (w.lib_name(ty) ?? "") == "Array"
     match kind {
-        .Tuple(items) => {
+        .Tuple { items, form } => {
+            w.only_plain(ty, form)?
             let out: Vec<str> = []
             for i in items { out.push(w.guard(a, i)?) }
             "[[${std.text.join(out, ", ")}], undefined]"

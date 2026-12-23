@@ -13,6 +13,9 @@ pub enum Kind {
     Num
     /// `object`: anything but a primitive.
     NonPrimitive
+    Symbol
+    /// `unique symbol`, one for each declaration.
+    UniqueSym { decl: u32, name: str }
     /// A literal is `fresh` until it is written as a type: only fresh ones widen.
     StrLit { value: str, fresh: bool }
     NumLit { text: str, fresh: bool }
@@ -24,7 +27,8 @@ pub enum Kind {
     Param { sym: u32, name: str, bound: Option<u32> }
     /// An interface, or an alias of an object type, with its arguments.
     Ref { sym: u32, name: str, args: Vec<u32> }
-    Tuple { items: Vec<u32> }
+    /// `form` is an id into `Types.forms`: 0 when every element is required.
+    Tuple { items: Vec<u32>, form: u32 }
     Object { shape: u32 }
     /// A member of the enum `owner`, shown as `member`.
     EnumLit { owner: u32, member: str, value: EnumValue, fresh: bool }
@@ -36,6 +40,40 @@ pub enum Kind {
     /// A type the library writes and Bloodmoon cannot work out yet. `why` is the error for the
     /// program that uses it.
     Later { why: str }
+    // What waits for a type parameter to be known. `Checker.subst` evaluates them.
+    Keyof { of: u32 }
+    /// `object[index]`.
+    Access { object: u32, index: u32 }
+    /// A conditional type: its node, and what the type parameters around it are.
+    Cond { node: u32, args: Vec<u32> }
+    /// A mapped type, which has members once its keys are known.
+    Mapped { node: u32, args: Vec<u32> }
+    /// A template literal type. `texts` holds one more entry than `types`.
+    Tpl { texts: Vec<str>, types: Vec<u32> }
+    /// `Uppercase<T>` and the like.
+    Casing { how: Casing, of: u32 }
+}
+
+@derive(Copy, Eq)
+pub enum Casing { Upper, Lower, Capital, Uncapital }
+
+@derive(Copy, Eq)
+pub enum Elem {
+    Req
+    Opt
+    /// `...T[]`: the item is `T`.
+    Rest
+    /// `...T`: the item is `T`, some array or tuple.
+    Variadic
+}
+
+/// What a tuple says about its elements besides their types.
+pub struct Form {
+    /// Empty when all are required.
+    pub flags: Vec<Elem> = []
+    /// Empty when none has a name.
+    pub names: Vec<str> = []
+    pub readonly: bool = false
 }
 
 pub struct Prop {
@@ -46,6 +84,17 @@ pub struct Prop {
     pub decl: u32
     /// Its type is still to be worked out by `Checker.settle`.
     pub lazy: bool = false
+    pub readonly: bool = false
+    /// The type of its key when that is a number or a symbol; otherwise 0, for `name`.
+    pub key: u32 = 0
+}
+
+/// `[key: string]: ty`, or by number, symbol or template.
+@derive(Copy)
+pub struct Index {
+    pub key: u32
+    pub ty: u32
+    pub readonly: bool
 }
 
 /// The members of an object type.
@@ -59,6 +108,10 @@ pub struct Shape {
     /// What an object literal gives, until a variable takes it or a function returns it: in a
     /// union, a property it does not have is `undefined`.
     pub literal: bool = false
+    /// Index signatures by symbol and by template.
+    pub more_index: Vec<Index> = []
+    pub readonly_num: bool = false
+    pub readonly_str: bool = false
 }
 
 pub struct SigParam {
@@ -110,18 +163,29 @@ pub const FRESH_FALSE: u32 = 12
 pub const BOOL: u32 = 13
 /// `{}`, which roblox-ts calls `defined`.
 pub const DEFINED: u32 = 14
+pub const SYMBOL: u32 = 15
+/// `string | number | symbol`: every key there can be.
+pub const ANY_KEY: u32 = 16
 
 pub struct Types {
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
+    pub forms: Vec<Form>
+    /// By reference without a name of its own: its members, once they were worked out.
+    pub drawn: Map<u32, u32>
+    /// References standing for a type node of a recursive alias: the node, and what the
+    /// type parameters around it are. Their kinds are filled in when the alias is known.
+    pub delayed: Map<u32, (u32, Vec<u32>)>
+    /// The types that mark a `LuaTuple`.
+    pub brands: Set<u32>
     /// By symbol: the type of an enum, once its members are known.
     pub enums: Map<u32, u32>
     pub interned: Map<str, u32>
 }
 
 pub fn Types.new() -> Types {
-    let t = Types { kinds: [], shapes: [], sigs: [], enums: Map.new(), interned: Map.new() }
+    let t = Types { kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new() }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
     t.kinds.push(.Never)
@@ -137,6 +201,8 @@ pub fn Types.new() -> Types {
     t.kinds.push(.BoolLit { value: false, fresh: true })
     let _ = t.union([TRUE, FALSE])
     let _ = t.object(Shape {})
+    t.kinds.push(.Symbol)
+    let _ = t.union([STR, NUM, SYMBOL])
     t
 }
 
@@ -195,7 +261,59 @@ pub fn Types.class_of(mut t: Types, sym: u32, name: str, move args: Vec<u32>) ->
 /// The type `this` in the class or interface `sym`, whose instances are `bound`.
 pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this$sym", .Param { sym, name: "this", bound: .Some(bound) }) }
 
-priv fn list_key(tag: str, ids: Vec<u32>) -> str {
+/// The type parameter `sym` with another bound: a generic signature inside a type whose
+/// own arguments became known.
+pub fn Types.rebound(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+    let limit = if bound is .Some(b) { "$b" } else { "-" }
+    t.intern("p$sym:$limit", .Param { sym, name: name.clone(), bound })
+}
+
+pub fn Types.unique_symbol(mut t: Types, decl: u32, name: str) -> u32 {
+    t.intern("y$decl", .UniqueSym { decl, name: name.clone() })
+}
+
+pub fn Types.keyof(mut t: Types, of: u32) -> u32 { t.intern("k$of", .Keyof(of)) }
+
+pub fn Types.access(mut t: Types, object: u32, index: u32) -> u32 {
+    t.intern("a$object,$index", .Access { object, index })
+}
+
+pub fn Types.cond(mut t: Types, node: u32, move args: Vec<u32>) -> u32 {
+    let key = list_key("c$node:", args)
+    t.intern(move key, .Cond { node, args: move args })
+}
+
+pub fn Types.mapped(mut t: Types, node: u32, move args: Vec<u32>) -> u32 {
+    let key = list_key("m$node:", args)
+    t.intern(move key, .Mapped { node, args: move args })
+}
+
+pub fn Types.template(mut t: Types, move texts: Vec<str>, move types: Vec<u32>) -> u32 {
+    let key = list_key("l", types)
+    for text in texts { key.push("${text.len()}:$text") }
+    t.intern(move key, .Tpl { texts: move texts, types: move types })
+}
+
+pub fn Types.casing(mut t: Types, how: Casing, of: u32) -> u32 {
+    let tag = match how {
+        .Upper => "U"
+        .Lower => "L"
+        .Capital => "C"
+        .Uncapital => "D"
+    }
+    t.intern("$tag$of", .Casing { how, of })
+}
+
+/// The reference that stands for `node` until its alias is known, and whether it is new.
+pub fn Types.delay(mut t: Types, node: u32, move args: Vec<u32>) -> (u32, bool) {
+    let key = list_key("d$node:", args)
+    if t.interned.lookup(key) is .Some(id) { return (id, false) }
+    let id = t.intern(move key, .Unknown)
+    t.delayed.insert(id, (node, move args))
+    (id, true)
+}
+
+pub fn list_key(tag: str, ids: Vec<u32>) -> str {
     let key = tag.clone()
     for i in ids { key.push("$i,") }
     key
@@ -206,10 +324,36 @@ pub fn Types.reference(mut t: Types, sym: u32, name: str, move args: Vec<u32>) -
     t.intern(move key, .Ref { sym, name: name.clone(), args: move args })
 }
 
-pub fn Types.tuple(mut t: Types, move items: Vec<u32>) -> u32 {
-    let key = list_key("t:", items)
-    t.intern(move key, .Tuple(move items))
+/// A tuple whose elements are all required.
+pub fn Types.tuple(mut t: Types, move items: Vec<u32>) -> u32 { t.tuple_in(move items, 0) }
+
+pub fn Types.tuple_in(mut t: Types, move items: Vec<u32>, form: u32) -> u32 {
+    let key = list_key("t$form:", items)
+    t.intern(move key, .Tuple { items: move items, form })
 }
+
+pub fn Types.form(mut t: Types, move form: Form) -> u32 {
+    let plain = !form.readonly && !form.flags.any({ f => f != Elem.Req })
+    if plain && !form.names.any({ n => n != "" }) { return 0 }
+    let key = if form.readonly { "fr" } else { "f" }
+    for f in form.flags {
+        key.push(match f {
+            .Req => "#"
+            .Opt => "?"
+            .Rest => "."
+            .Variadic => "*"
+        })
+    }
+    for n in form.names { key.push(",$n") }
+    if t.interned.lookup(key) is .Some(id) { return id }
+    t.forms.push(move form)
+    let id = (t.forms.len() - 1).to_u32()
+    t.interned.insert(move key, id)
+    id
+}
+
+/// What the element `i` of a tuple is.
+pub fn Types.elem(t: Types, form: u32, i: u64) -> Elem { t.forms[form].flags.get_cloned(i) ?? Elem.Req }
 
 /// The members of a union, or the type alone.
 pub fn Types.parts(t: Types, id: u32) -> Vec<u32> {
@@ -224,10 +368,10 @@ pub fn Types.is_union(t: Types, id: u32) -> bool { t.kinds[id] is .Union(_) }
 
 /// Whether only one value has this type.
 pub fn Types.is_unit(t: Types, id: u32) -> bool {
-    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null | .EnumLit { .. }
+    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .UniqueSym { .. } | .EnumLit { .. } | .Undefined | .Null
 }
 
-pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } | .EnumLit { value: .Text(_), .. } }
+pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } | .EnumLit { value: .Text(_), .. } | .Tpl { .. } | .Casing { .. } }
 
 pub fn Types.is_numeric(t: Types, id: u32) -> bool {
     t.kinds[id] is .Num | .NumLit { .. } | .EnumLit { value: .Number(_) | .Computed(_), .. }
@@ -246,10 +390,14 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
     if flat.contains(UNKNOWN) { return UNKNOWN }
     let has_str = flat.contains(STR)
     let has_num = flat.contains(NUM)
+    let has_symbol = flat.contains(SYMBOL)
+    let patterns = [p for p in flat if t.is_pattern(p)]
     let kept: Vec<u32> = []
     for p in flat {
         let drop = match t.kinds[p] {
-            .StrLit { fresh, .. } => has_str || (fresh && t.repeats(flat, p))
+            .StrLit { value, fresh } => has_str || (fresh && t.repeats(flat, p)) || patterns.any({ x => t.text_fits(value, x) })
+            .Tpl { .. } | .Casing { .. } => has_str
+            .UniqueSym { .. } => has_symbol
             .NumLit { fresh, .. } => has_num || (fresh && t.repeats(flat, p))
             .BoolLit { fresh, .. } => fresh && t.repeats(flat, p)
             .EnumLit { .. } => t.absorbs_member(flat, p, has_str, has_num)
@@ -264,41 +412,6 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
     t.intern(move key, .Union(move kept))
 }
 
-pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
-    let kept: Vec<u32> = []
-    for id in ids {
-        if id == NEVER { return NEVER }
-        if id == ANY { return ANY }
-        if id != UNKNOWN && !kept.contains(id) { kept.push(id) }
-    }
-    // `{}` only takes `undefined` and `null` away.
-    if kept.contains(DEFINED) {
-        for id in kept {
-            if t.kinds[id] is .Undefined | .Null | .Void { return NEVER }
-        }
-        let rest = kept.filter { id => id != DEFINED }
-        let solid = rest.len() > 0
-        for id in rest {
-            if t.kinds[id] is .Param { .. } | .Union(_) { solid = false }
-        }
-        if solid { kept = move rest }
-    }
-    if kept.len() == 0 { return UNKNOWN }
-    if kept.len() == 1 { return kept[0] }
-    for i in 0..kept.len() {
-        if !t.is_union(kept[i]) { continue }
-        // `(A | B) & C` is `(A & C) | (B & C)`.
-        let out: Vec<u32> = []
-        for part in t.parts(kept[i]) {
-            let one = kept.clone()
-            one[i] = part
-            out.push(t.intersection(one))
-        }
-        return t.union(out)
-    }
-    let key = list_key("i:", kept)
-    t.intern(move key, .Inter(move kept))
-}
 
 /// Whether `ids` also holds the regular form of the fresh literal `id`.
 pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
@@ -307,7 +420,7 @@ pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
 }
 
 /// The regular form of a literal, which must already exist unless it is a boolean.
-priv fn Types.regular_part(t: Types, id: u32) -> u32 {
+pub fn Types.regular_part(t: Types, id: u32) -> u32 {
     match t.kinds[id] {
         .StrLit { value, fresh: true } => t.interned.lookup("sfalse:$value") ?? id
         .NumLit { text, fresh: true } => t.interned.lookup("nfalse:$text") ?? id
@@ -350,35 +463,37 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
 }
 
 /// Whether any of `params` occurs in `id`.
-priv fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    let seen: Vec<u32> = []
+pub fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Set<u32> = Set.new()
     t.finds(id, params, mut seen)
 }
 
-priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    let seen: Vec<u32> = []
+pub fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Set<u32> = Set.new()
     t.sig_finds(id, params, mut seen)
 }
 
-/// `seen` holds the functions already gone through: one may return itself.
-priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
+/// `seen` holds the functions already gone through: one may return or take itself.
+priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>) -> bool {
     if params.contains(id) { return true }
+    // The items of a delayed reference may lead back to it.
+    if t.delayed.get_view(id) is .Some(held) { return t.any_finds(held.1, params, mut seen) }
     match t.kinds[id] {
-        .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } | .ClassOf { args: items, .. } => {
-            for i in items {
-                if t.finds(i, params, mut seen) { return true }
-            }
-            false
-        }
+        .Keyof(of) | .Casing { of, .. } => t.finds(of, params, mut seen)
+        .Access { object, index } => t.finds(object, params, mut seen) || t.finds(index, params, mut seen)
+        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } | .ClassOf { args: items, .. } | .Cond { args: items, .. } | .Mapped { args: items, .. } | .Tpl { types: items, .. } => t.any_finds(items, params, mut seen)
         .Object(shape) => {
             for p in t.shapes[shape].props {
                 if t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
-                if t.sig_mentions(c, params) { return true }
+                if t.sig_finds(c, params, mut seen) { return true }
             }
             for c in t.shapes[shape].calls {
                 if t.sig_finds(c, params, mut seen) { return true }
+            }
+            for i in t.shapes[shape].more_index {
+                if t.finds(i.ty, params, mut seen) { return true }
             }
             if t.shapes[shape].num_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
             if t.shapes[shape].str_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
@@ -388,67 +503,47 @@ priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> 
     }
 }
 
-priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
-    if t.sigs[id].inferred {
-        if seen.contains(id) { return false }
-        seen.push(id)
-    }
+priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>) -> bool {
+    if !seen.insert(id) { return false }
     for p in t.sigs[id].params {
         if t.finds(p.ty, params, mut seen) { return true }
     }
     if t.sigs[id].this_ty is .Some(ty) && t.finds(ty, params, mut seen) { return true }
+    for p in t.sigs[id].type_params {
+        if t.kinds[p] is .Param { bound: .Some(b), .. } && t.finds(b, params, mut seen) { return true }
+    }
     if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
     !t.sigs[id].pending && t.finds(t.sigs[id].ret, params, mut seen)
 }
 
-/// `id` with each of `params` replaced by the argument beside it.
-pub fn Types.subst(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
-    if params.len() == 0 || !t.mentions(id, params) { return id }
-    for i in 0..params.len() {
-        if params[i] == id { return args[i] }
+priv fn Types.any_finds(t: Types, ids: Vec<u32>, params: Vec<u32>, mut seen: Set<u32>) -> bool {
+    for i in ids {
+        if t.finds(i, params, mut seen) { return true }
     }
-    let kind = t.kinds[id].clone()
-    match kind {
-        .Union(items) => t.union(t.subst_all(items, params, args))
-        .Inter(items) => t.intersection(t.subst_all(items, params, args))
-        .Tuple(items) => t.tuple(t.subst_all(items, params, args))
-        .Ref { sym, name, args: items } => t.reference(sym, name, t.subst_all(items, params, args))
-        .ClassOf { sym, name, args: items } => t.class_of(sym, name, t.subst_all(items, params, args))
-        .Object(at) => {
-            let shape = t.shapes[at].clone()
-            for i in 0..shape.props.len() { shape.props[i].ty = t.subst(shape.props[i].ty, params, args) }
-            for i in 0..shape.calls.len() { shape.calls[i] = t.subst_sig(shape.calls[i], params, args) }
-            for i in 0..shape.news.len() { shape.news[i] = t.subst_sig(shape.news[i], params, args) }
-            if shape.num_index is .Some(ty) { shape.num_index = .Some(t.subst(ty, params, args)) }
-            if shape.str_index is .Some(ty) { shape.str_index = .Some(t.subst(ty, params, args)) }
-            t.object(move shape)
-        }
-        _ => id
-    }
-}
-
-pub fn Types.subst_all(mut t: Types, ids: Vec<u32>, params: Vec<u32>, args: Vec<u32>) -> Vec<u32> {
-    let out: Vec<u32> = []
-    for i in ids { out.push(t.subst(i, params, args)) }
-    out
-}
-
-pub fn Types.subst_sig(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
-    if !t.sig_mentions(id, params) { return id }
-    let sig = t.sigs[id].clone()
-    for i in 0..sig.params.len() { sig.params[i].ty = t.subst(sig.params[i].ty, params, args) }
-    if !sig.pending { sig.ret = t.subst(sig.ret, params, args) }
-    if sig.this_ty is .Some(ty) {
-        let this = t.subst(ty, params, args)
-        sig.this_ty = .Some(this)
-        sig.is_method = this != VOID
-    }
-    if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: t.subst(g.ty, params, args) }) }
-    t.sig(move sig)
+    false
 }
 
 /// A type as TypeScript writes it.
-pub fn Types.show(t: Types, id: u32) -> str {
+pub fn Types.show(t: Types, id: u32) -> str { t.show_at(id, 0) }
+
+priv fn Types.show_list(t: Types, ids: Vec<u32>, depth: u64, between: str) -> str {
+    std.text.join([t.show_at(i, depth) for i in ids], between)
+}
+
+/// The members of a reference without a name, when they are known.
+priv fn Types.drawn_shape(t: Types, id: u32) -> Option<u32> {
+    match t.kinds[id] {
+        .Object(shape) => .Some(shape)
+        .Ref { name, .. } => if name == "" { t.drawn.lookup(id) } else { .None }
+        .Mapped { .. } => t.drawn.lookup(id)
+        _ => .None
+    }
+}
+
+/// `depth` stops a type that leads back to itself.
+priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
+    if depth > 6 { return "..." }
+    let next = depth + 1
     match t.kinds[id] {
         .Any => "any"
         .Unknown => "unknown"
@@ -459,6 +554,8 @@ pub fn Types.show(t: Types, id: u32) -> str {
         .Str => "string"
         .Num => "number"
         .NonPrimitive => "object"
+        .Symbol => "symbol"
+        .UniqueSym { .. } => "unique symbol"
         .StrLit { value, .. } => "\"$value\""
         .NumLit { text, .. } => text.clone()
         .BoolLit { value, .. } => "$value"
@@ -474,73 +571,107 @@ pub fn Types.show(t: Types, id: u32) -> str {
                 if whole_bool && i == FALSE { continue }
                 if whole_bool && i == TRUE {
                     out.push("boolean")
-                } else if t.kinds[i] is .Object(shape) && t.shapes[shape].calls.len() > 0 {
-                    out.push("(${t.show(i)})")
+                } else if t.drawn_shape(i) is .Some(shape) && t.shapes[shape].calls.len() > 0 {
+                    out.push("(${t.show_at(i, next)})")
                 } else if i != UNDEFINED {
-                    out.push(t.show(i))
+                    out.push(t.show_at(i, next))
                 }
             }
             if items.contains(UNDEFINED) { out.push("undefined") }
             std.text.join(out, " | ")
         }
-        .Inter(items) => if t.branded(id) is .Some(list) { "LuaTuple<${t.show(list)}>" } else { std.text.join([t.show(i) for i in items], " & ") }
-        .Tuple(items) => "[${std.text.join([t.show(i) for i in items], ", ")}]"
+        .Inter(items) => if t.branded(id) is .Some(list) { "LuaTuple<${t.show_at(list, next)}>" } else { t.show_list(items, next, " & ") }
+        .Tuple { items, form } => {
+            let out: Vec<str> = []
+            for i in 0..items.len() {
+                let how = t.elem(form, i)
+                let dots = if how is .Rest | .Variadic { "..." } else { "" }
+                let mark = if how is .Opt { "?" } else { "" }
+                let list = if how is .Rest { "[]" } else { "" }
+                let label = t.forms[form].names.get_cloned(i) ?? ""
+                let shown = t.show_at(items[i], next)
+                if label == "" { out.push("$dots$shown$list$mark") } else { out.push("$dots$label$mark: $shown$list") }
+            }
+            let front = if t.forms[form].readonly { "readonly " } else { "" }
+            "$front[${std.text.join(out, ", ")}]"
+        }
         .Ref { name, args, .. } => {
             if name == "Array" {
-                let elem = t.show(args[0])
+                let elem = t.show_at(args[0], next)
                 return if t.kinds[args[0]] is .Union(_) | .Object(_) && !elem.starts_with("{") { "($elem)[]" } else { "$elem[]" }
             }
+            if name == "" { return if t.drawn.lookup(id) is .Some(shape) { t.show_shape(shape, next) } else { "{ ... }" } }
             if args.len() == 0 { return name.clone() }
-            "$name<${std.text.join([t.show(i) for i in args], ", ")}>"
+            "$name<${t.show_list(args, next, ", ")}>"
         }
-        .Object(shape) => t.show_shape(shape)
         .EnumLit { member, .. } => t.show_member([id], id) ?? member.clone()
         .Space { name, .. } => "typeof $name"
         .ClassOf { name, .. } => "typeof $name"
+        .Object(shape) => t.show_shape(shape, next)
+        .Mapped { .. } => if t.drawn.lookup(id) is .Some(shape) { t.show_shape(shape, next) } else { "{ [x in ...]: ... }" }
         .Later(_) => "unknown"
+        .Keyof(of) => "keyof ${t.show_at(of, next)}"
+        .Access { object, index } => "${t.show_at(object, next)}[${t.show_at(index, next)}]"
+        .Cond { .. } => "a conditional type"
+        .Tpl { texts, types } => {
+            let out = "`${texts[0]}"
+            for i in 0..types.len() { out.push("$${${t.show_at(types[i], next)}}${texts[i + 1]}") }
+            out.push("`")
+            out
+        }
+        .Casing { how, of } => {
+            let name = match how {
+                .Upper => "Uppercase"
+                .Lower => "Lowercase"
+                .Capital => "Capitalize"
+                .Uncapital => "Uncapitalize"
+            }
+            "$name<${t.show_at(of, next)}>"
+        }
     }
 }
 
-priv fn Types.show_shape(t: Types, at: u32) -> str {
+priv fn Types.show_shape(t: Types, at: u32, depth: u64) -> str {
     let calls = t.shapes[at].calls.len()
     let props = t.shapes[at].props.len()
     if calls == 0 && props == 0 && t.shapes[at].news.len() == 1 {
         let sig = t.shapes[at].news[0]
-        return "new ${t.show_params(sig)} => ${t.show_ret(sig)}"
+        return "new ${t.show_params(sig, depth)} => ${t.show_ret(sig, depth)}"
     }
     if calls == 1 && props == 0 {
         let sig = t.shapes[at].calls[0]
-        return "${t.show_params(sig)} => ${t.show_ret(sig)}"
+        return "${t.show_params(sig, depth)} => ${t.show_ret(sig, depth)}"
     }
     let out: Vec<str> = []
-    for c in t.shapes[at].calls { out.push("${t.show_params(c)}: ${t.show_ret(c)};") }
-    for c in t.shapes[at].news { out.push("new ${t.show_params(c)}: ${t.show_ret(c)};") }
-    if t.shapes[at].num_index is .Some(ty) { out.push("[x: number]: ${t.show(ty)};") }
-    if t.shapes[at].str_index is .Some(ty) { out.push("[x: string]: ${t.show(ty)};") }
-    for p in t.shapes[at].props { out.push("${p.name}${if p.opt { "?" } else { "" }}: ${t.show(p.ty)};") }
+    for c in t.shapes[at].calls { out.push("${t.show_params(c, depth)}: ${t.show_ret(c, depth)};") }
+    for c in t.shapes[at].news { out.push("new ${t.show_params(c, depth)}: ${t.show_ret(c, depth)};") }
+    if t.shapes[at].num_index is .Some(ty) { out.push("[x: number]: ${t.show_at(ty, depth)};") }
+    if t.shapes[at].str_index is .Some(ty) { out.push("[x: string]: ${t.show_at(ty, depth)};") }
+    for i in t.shapes[at].more_index { out.push("[x: ${t.show_at(i.key, depth)}]: ${t.show_at(i.ty, depth)};") }
+    for p in t.shapes[at].props { out.push("${p.name}${if p.opt { "?" } else { "" }}: ${t.show_at(p.ty, depth)};") }
     if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, " ")} }" }
 }
 
-priv fn Types.show_ret(t: Types, sig: u32) -> str {
+priv fn Types.show_ret(t: Types, sig: u32, depth: u64) -> str {
     if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
-    t.show(t.sigs[sig].ret)
+    t.show_at(t.sigs[sig].ret, depth)
 }
 
 /// Whether what a function returns leads back to the function.
 priv fn Types.returns_itself(t: Types, sig: u32) -> bool {
     if !t.sigs[sig].inferred { return false }
-    let seen: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
     let _ = t.finds(t.sigs[sig].ret, [], mut seen)
     seen.contains(sig)
 }
 
-priv fn Types.show_params(t: Types, sig: u32) -> str {
+priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
     let out: Vec<str> = []
-    if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show(ty)}") }
+    if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show_at(ty, depth)}") }
     for p in t.sigs[sig].params {
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
-        out.push("$dots${p.name}$mark: ${t.show(p.ty)}")
+        out.push("$dots${p.name}$mark: ${t.show_at(p.ty, depth)}")
     }
     "(${std.text.join(out, ", ")})"
 }

@@ -281,8 +281,8 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
             return ANY
         }
         c.check_bounds(a, tag, formal, actual)
-        slot = c.t.subst(slot, formal, actual)
-        ret = c.t.subst(ret, formal, actual)
+        slot = c.subst(a, slot, formal, actual)
+        ret = c.subst(a, ret, formal, actual)
     }
     if !is_class && tag != id { c.jsx_arity(a, id, tag, sig) }
     let made = c.jsx_attributes(a, id, attrs, children, .Some(slot), false)
@@ -320,12 +320,12 @@ priv fn Checker.infer_jsx(mut c: Checker, a: syntax.Ast, id: u32, slot: u32, for
     for round in 0..2 {
         let partial: Vec<u32> = []
         for f in formal { partial.push(found.lookup(f) ?? (if round == 1 { UNKNOWN } else { f })) }
-        let context = c.t.subst(slot, formal, partial)
+        let context = c.subst(a, slot, formal, partial)
         let made = c.jsx_attributes(a, id, attrs, children, .Some(context), round == 0)
         c.infer(a, slot, made.ty, formal, mut found)
     }
     c.diags.truncate(quiet)
-    c.settle(formal, found)
+    c.settle(a, formal, found)
 }
 
 /// Whether an attribute's value needs the component's type before it can be typed.
@@ -411,7 +411,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
             let tuple = false
             if want is .Some(w) {
                 for part in c.t.parts(w) {
-                    if c.t.kinds[part] is .Tuple(_) { tuple = true }
+                    if c.t.kinds[part] is .Tuple { .. } { tuple = true }
                 }
             }
             let list = types.clone()
@@ -458,7 +458,7 @@ priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: V
             let types: Vec<u32> = []
             for part in c.t.parts(w) {
                 let kind = c.t.kinds[part].clone()
-                if kind is .Tuple(items) {
+                if kind is .Tuple { items, .. } {
                     if i < items.len() { types.push(items[i]) }
                 } else {
                     types.push(if c.is_array(part) { c.element_type(a, part) ?? part } else { part })
@@ -554,7 +554,7 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
     let lists: Vec<u32> = []
     let single: Vec<u32> = []
     for part in c.t.parts(want) {
-        if c.is_array(part) || c.t.kinds[part] is .Tuple(_) { lists.push(part) } else { single.push(part) }
+        if c.is_array(part) || c.t.kinds[part] is .Tuple { .. } { lists.push(part) } else { single.push(part) }
     }
     let whole = if c.prop(a, made.ty, made.children) is .Some(p) { p.ty } else { return false }
     if made.parts.len() == 1 {
@@ -573,7 +573,7 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
         let slots: Vec<u32> = []
         let open = true
         for part in lists {
-            if c.t.kinds[part] is .Tuple(items) {
+            if c.t.kinds[part] is .Tuple { items, .. } {
                 if i < items.len() { slots.push(items[i]) } else { open = false }
             } else {
                 slots.push(c.element_type(a, part) ?? UNKNOWN)

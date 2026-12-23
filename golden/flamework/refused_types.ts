@@ -27,6 +27,7 @@ guard<object | string>();
 guard<Array<object>>();
 guard<never>();
 guard<null>();
+guard<`a${string}`>();
 id<{}>();
 id<string | number>();
 id<"a" | "b">();

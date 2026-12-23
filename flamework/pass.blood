@@ -25,6 +25,10 @@ pub struct Pass {
     /// Of the file being read.
     edits: Vec<Edit> = []
     imports: Vec<Import> = []
+    /// The names its own first statements import, which are used before a new one is made.
+    given: Vec<Import> = []
+    /// The modules imported for Flamework's code, in order. One can end up with no names.
+    paths: Vec<str> = []
     names: Set<str>
     /// The node a problem is with, when it is not the whole of what was being read.
     blame: u32 = 0
@@ -38,16 +42,14 @@ pub struct Rewritten {
     pub diags: Vec<check.Diag>
 }
 
-/// What Flamework makes of every module of `a`, which has passed the checker.
-pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project) -> Rewritten {
+/// What Flamework makes of the modules of `a`, which has passed the checker. `modules` has them
+/// in TypeScript's order, which identifiers can count.
+pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project, modules: Vec<u64>) -> Rewritten {
     let w = Pass { c: move c, p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
     let texts: Vec<Option<str>> = []
-    for f in a.files {
-        if f.origin == syntax.Origin.Module { w.view(a, f.root) }
-    }
-    for i in 0..a.files.len() {
-        texts.push(if a.files[i].origin == syntax.Origin.Module { w.file(a, i) } else { Option<str>.None })
-    }
+    for _ in a.files { texts.push(.None) }
+    for i in modules { w.view(a, a.files[i].root) }
+    for i in modules { texts[i] = w.file(a, i) }
     // A macro in the arguments of a decorator is read twice, and its problem said once.
     let diags: Vec<check.Diag> = []
     for d in w.diags {
@@ -64,13 +66,15 @@ pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
     let root = a.files[at].root
     w.edits = []
     w.imports = []
+    w.paths = []
+    w.given = given_in(a, root)
     w.names = names_in(a, at)
     w.visit(a, root)
-    if w.edits.len() == 0 && w.imports.len() == 0 { return .None }
+    if w.edits.len() == 0 && w.paths.len() == 0 { return .None }
     let text = a.files[at].text.clone()
     let out = ""
     let from: u32 = 0
-    if w.imports.len() > 0 {
+    if w.paths.len() > 0 {
         // The comments of the first statement stay before everything.
         from = a.nodes[a.children(root)[0]].start
         out.push(text[0..from])
@@ -96,14 +100,24 @@ pub fn apply(text: str, from: u32, to: u32, move edits: Vec<Edit>) -> str {
 }
 
 pub fn Pass.import_lines(w: Pass) -> str {
-    let paths: Vec<str> = []
-    for i in w.imports {
-        if !paths.contains(i.path) { paths.push(i.path.clone()) }
-    }
     let out = ""
-    for path in paths {
+    for path in w.paths {
         let names = std.text.join(["${i.name} as ${i.local}" for i in w.imports if i.path == path], ", ")
         out.push("import { $names } from \"$path\";\n")
+    }
+    out
+}
+
+/// What the imports before every other statement of a file name one by one.
+priv fn given_in(a: syntax.Ast, root: u32) -> Vec<Import> {
+    let out: Vec<Import> = []
+    for s in a.children(root) {
+        let .Import { spec, items, type_only, .. } = a.nodes[s].data else { break }
+        if type_only { continue }
+        for i in items {
+            let .Specifier { name, from, type_only: false } = a.nodes[i].data else { continue }
+            out.push(Import { path: a.spec_text(spec), name: a.text(from ?? name), local: a.text(name) })
+        }
     }
     out
 }
@@ -124,6 +138,10 @@ priv fn names_in(a: syntax.Ast, at: u64) -> Set<str> {
 /// The name that `name` from `path` has in this file, importing it if needed.
 pub fn Pass.imported(mut w: Pass, path: str, name: str) -> str {
     for i in w.imports {
+        if i.path == path && i.name == name { return i.local.clone() }
+    }
+    if !w.paths.contains(path) { w.paths.push(path.clone()) }
+    for i in w.given {
         if i.path == path && i.name == name { return i.local.clone() }
     }
     let local = name.clone()

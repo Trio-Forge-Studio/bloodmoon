@@ -1,0 +1,241 @@
+namespace check
+
+// Tuples with optional, rest and variadic elements.
+
+/// A tuple with these elements, where `...T` was replaced by what `T` holds, `?` before a
+/// required element means nothing, and everything between two rests is one rest.
+pub fn Checker.tuple_type(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: Form) -> u32 {
+    let n = items.len()
+    let flags: Vec<Elem> = []
+    for i in 0..n { flags.push(form.flags.get_cloned(i) ?? Elem.Req) }
+    for i in 0..n {
+        if !(flags[i] is .Variadic) || !(c.t.kinds[items[i]] is .Union(_) | .Never) { continue }
+        let out: Vec<u32> = []
+        for p in c.t.parts(items[i]) {
+            let each = items.clone()
+            each[i] = p
+            out.push(c.tuple_type(a, each, form))
+        }
+        return c.t.union(out)
+    }
+    let types: Vec<u32> = []
+    let kinds: Vec<Elem> = []
+    let names: Vec<str> = []
+    for i in 0..n {
+        let name = form.names.get_cloned(i) ?? ""
+        if !(flags[i] is .Variadic) {
+            types.push(items[i])
+            kinds.push(flags[i])
+            names.push(name)
+            continue
+        }
+        let kind = c.t.kinds[items[i]].clone()
+        if kind is .Later(_) { return items[i] }
+        if kind is .Tuple { items: held, form: inner } {
+            for j in 0..held.len() {
+                types.push(held[j])
+                kinds.push(c.t.elem(inner, j))
+                names.push(c.t.forms[inner].names.get_cloned(j) ?? "")
+            }
+        } else if kind is .Param { .. } | .Access { .. } | .Cond { .. } || (kind is .Mapped { .. } && c.is_generic_mapped(a, items[i])) {
+            types.push(items[i])
+            kinds.push(.Variadic)
+            names.push(name)
+        } else {
+            types.push(if kind is .Any { ANY } else if c.is_list(items[i]) { c.element_type(a, items[i]) ?? ANY } else { ANY })
+            kinds.push(.Rest)
+            names.push(name)
+        }
+    }
+    let last_req: Option<u64> = .None
+    let first_rest: Option<u64> = .None
+    let last_loose: Option<u64> = .None
+    for i in 0..kinds.len() {
+        if kinds[i] is .Req { last_req = .Some(i) }
+        if kinds[i] is .Rest && first_rest is .None { first_rest = .Some(i) }
+        if kinds[i] is .Opt | .Rest { last_loose = .Some(i) }
+    }
+    if last_req is .Some(end) {
+        for i in 0..end {
+            if kinds[i] is .Opt {
+                kinds[i] = .Req
+                types[i] = c.t.union([types[i], UNDEFINED])
+            }
+        }
+    }
+    if first_rest is .Some(from) && last_loose is .Some(to) && from < to {
+        let merged: Vec<u32> = []
+        for i in from..to + 1 {
+            merged.push(if kinds[i] is .Variadic { c.access(a, types[i], NUM) ?? UNKNOWN } else { types[i] })
+        }
+        types[from] = c.t.union(merged)
+        let kept: Vec<u32> = []
+        let kept_kinds: Vec<Elem> = []
+        let kept_names: Vec<str> = []
+        for i in 0..types.len() {
+            if i > from && i <= to { continue }
+            kept.push(types[i])
+            kept_kinds.push(kinds[i])
+            kept_names.push(names[i].clone())
+        }
+        types = move kept
+        kinds = move kept_kinds
+        names = move kept_names
+    }
+    if types.len() == 1 && kinds[0] is .Rest {
+        return if form.readonly { c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", types) } else { c.array_of(types[0]) }
+    }
+    // An optional element may be `undefined` without saying so.
+    for i in 0..types.len() {
+        if kinds[i] is .Opt && c.t.is_union(types[i]) { types[i] = c.t.union([p for p in c.t.parts(types[i]) if p != UNDEFINED]) }
+    }
+    if !names.any({ x => x != "" }) { names = [] }
+    let at = c.t.form(Form { flags: move kinds, names: move names, readonly: form.readonly })
+    c.t.tuple_in(move types, at)
+}
+
+/// How many elements stand before the first `...`.
+pub fn Checker.tuple_fixed(c: Checker, items: Vec<u32>, form: u32) -> u64 {
+    for i in 0..items.len() {
+        if c.t.elem(form, i) is .Rest | .Variadic { return i }
+    }
+    items.len()
+}
+
+/// How many elements a tuple has at the least.
+pub fn Checker.tuple_least(c: Checker, items: Vec<u32>, form: u32) -> u64 {
+    let least: u64 = 0
+    for i in 0..items.len() {
+        if c.t.elem(form, i) is .Req | .Variadic { least += 1 }
+    }
+    least
+}
+
+/// What reading each element gives: with `undefined` for optional ones.
+pub fn Checker.tuple_reads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..items.len() {
+        out.push(match c.t.elem(form, i) {
+            .Req | .Rest => items[i]
+            .Opt => c.t.union([items[i], UNDEFINED])
+            .Variadic => c.access(a, items[i], NUM) ?? UNKNOWN
+        })
+    }
+    out
+}
+
+/// The element `i` of the tuple `ty` as a property, or its `length`.
+pub fn Checker.tuple_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    let kind = c.t.kinds[ty].clone()
+    let .Tuple { items, form } = kind else { return .None }
+    let fixed = c.tuple_fixed(items, form)
+    let readonly = c.t.forms[form].readonly
+    if name == "length" {
+        let types: Vec<u32> = [NUM]
+        if fixed == items.len() {
+            types = []
+            for n in c.tuple_least(items, form)..items.len() + 1 { types.push(c.t.num_lit("$n", false)) }
+        }
+        return .Some(Prop { name: "length", ty: c.t.union(types), opt: false, decl: 0, readonly })
+    }
+    if !is_number_text(name, true) { return .None }
+    let at = std.num.parse_u64(name) catch { std.Malformed { .. } => { return .None }, std.Overflow { .. } => { return .None } }
+    if at >= fixed { return .None }
+    .Some(Prop { name: name.clone(), ty: items[at], opt: c.t.elem(form, at) is .Opt, decl: 0, readonly })
+}
+
+/// What reading a tuple past its fixed elements gives.
+pub fn Checker.tuple_past(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Tuple { items, form } = kind else { return UNDEFINED }
+    let fixed = c.tuple_fixed(items, form)
+    if fixed == items.len() { return UNDEFINED }
+    c.t.union(c.tuple_reads(a, items, form)[fixed..].to_vec())
+}
+
+/// Whether `index` only names elements of the tuple that have a place of their own.
+pub fn Checker.is_fixed_index(c: Checker, object: u32, index: u32) -> bool {
+    let .Tuple { items, form } = c.t.kinds[object] else { return false }
+    let fixed = c.tuple_fixed(items, form)
+    for p in c.t.parts(index) {
+        let text = match c.t.kinds[p] {
+            .NumLit { text, .. } => text.clone()
+            .StrLit { value, .. } => value.clone()
+            _ => { return false }
+        }
+        let at = std.num.parse_u64(text) catch { std.Malformed { .. } => { return false }, std.Overflow { .. } => { return false } }
+        if at >= fixed { return false }
+    }
+    true
+}
+
+/// The elements `from..to` of a tuple as a tuple of their own.
+pub fn Checker.tuple_slice(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: u32, from: u64, to: u64) -> u32 {
+    let types: Vec<u32> = []
+    let out = Form {}
+    for i in from..to {
+        types.push(items[i])
+        out.flags.push(c.t.elem(form, i))
+        out.names.push(c.t.forms[form].names.get_cloned(i) ?? "")
+    }
+    c.tuple_type(a, types, out)
+}
+
+/// Whether a tuple or an array fits the tuple `to`.
+pub fn Checker.tuple_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let target = c.t.kinds[to].clone()
+    let .Tuple { items: wanted, form: want } = target else { return false }
+    let source = c.t.kinds[from].clone()
+    let mine: Vec<u32> = []
+    let have: u32 = 0
+    if source is .Tuple { items, form } {
+        mine = items.clone()
+        have = form
+        if c.t.forms[form].readonly && !c.t.forms[want].readonly { return false }
+    } else {
+        // An array only fits a tuple that is all rest, optional elements aside.
+        if !c.is_list(from) || c.tuple_least(wanted, want) > 0 || c.tuple_fixed(wanted, want) == wanted.len() { return false }
+        if c.t.kinds[from] is .Ref { name, .. } && name != "Array" && !c.t.forms[want].readonly { return false }
+        let elem = c.element_type(a, from) ?? ANY
+        for i in 0..wanted.len() {
+            let slot = if c.t.elem(want, i) is .Variadic { c.access(a, wanted[i], NUM) ?? UNKNOWN } else { c.tuple_reads(a, wanted, want)[i] }
+            if !c.assignable(a, elem, slot) { return false }
+        }
+        return true
+    }
+    let n = mine.len()
+    let m = wanted.len()
+    let from_open = c.tuple_fixed(mine, have) < n
+    let to_open = c.tuple_fixed(wanted, want) < m
+    if c.tuple_least(mine, have) < c.tuple_least(wanted, want) { return false }
+    if !to_open && (from_open || n > m) { return false }
+    // Elements before and after the first `...` of each side line up from the two ends.
+    let front = c.tuple_fixed(wanted, want)
+    if from_open { front = std.num.min(front, c.tuple_fixed(mine, have)) }
+    let back: u64 = 0
+    if to_open {
+        while back < m && back < n - std.num.min(front, n) && c.t.elem(want, m - 1 - back) is .Req | .Opt && c.t.elem(have, n - 1 - back) is .Req | .Opt { back += 1 }
+    }
+    for i in 0..n {
+        let j = i
+        if to_open && i >= front { j = if n - i <= back { m - (n - i) } else { std.num.min(i, m - 1 - back) } }
+        let mark = c.t.elem(have, i)
+        let slot = c.t.elem(want, j)
+        if slot is .Variadic && !(mark is .Variadic) { return false }
+        if mark is .Variadic && !(slot is .Variadic | .Rest) { return false }
+        if slot is .Req && !(mark is .Req) { return false }
+        let given = mine[i]
+        if mark is .Variadic && slot is .Rest { given = c.access(a, given, NUM) ?? UNKNOWN }
+        if mark is .Opt { given = c.t.union([given, UNDEFINED]) }
+        let wants = if slot is .Opt { c.t.union([wanted[j], UNDEFINED]) } else { wanted[j] }
+        if mark is .Opt && slot is .Rest { given = mine[i] }
+        if !c.assignable(a, given, wants) { return false }
+    }
+    true
+}
+
+/// Whether `ty` is a tuple or one of the array types themselves, and not an interface built
+/// on one.
+pub fn Checker.is_list(c: Checker, ty: u32) -> bool {
+    c.t.kinds[ty] is .Tuple { .. } || (c.t.kinds[ty] is .Ref { name, sym, .. } && c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "ArrayLike"))
+}

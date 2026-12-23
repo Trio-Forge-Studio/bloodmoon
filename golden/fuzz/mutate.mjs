@@ -27,6 +27,7 @@ export function mutate(ts, seed) {
 			node.forEachChild(visit);
 		};
 		visit(file);
+		if (found.length === 0) break;
 		const at = pick(found);
 		const mine = at.getText(file);
 		const other = pick(found).getText(file);

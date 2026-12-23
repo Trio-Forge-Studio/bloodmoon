@@ -1,0 +1,680 @@
+namespace check
+
+// The members of a type. An interface can be huge and refer to itself, so its members are
+// listed first and each one is only typed when something reads it.
+
+/// One name of an interface or object type.
+pub struct Slot {
+    pub name: str
+    /// As in `Prop`.
+    pub key: u32
+    pub opt: bool
+    pub readonly: bool
+    /// Several for overloads and for a getter with its setter.
+    pub decls: Vec<u32>
+    /// Before the type's own arguments are known.
+    pub ty: Option<u32>
+    pub busy: bool
+}
+
+/// What the declarations of a symbol hold. All but `slots` are nodes.
+pub struct Members {
+    pub slots: Vec<Slot> = []
+    pub calls: Vec<u32> = []
+    pub news: Vec<u32> = []
+    pub indexes: Vec<u32> = []
+    pub bases: Vec<u32> = []
+    /// Their signatures, once something asked for them.
+    pub call_sigs: Option<Vec<u32>> = .None
+    pub new_sigs: Option<Vec<u32>> = .None
+    /// By name: the place in `slots`.
+    pub at: Map<str, u64> = Map.new()
+}
+
+/// The name a property has when its key is the unique symbol declared at `decl`.
+pub fn symbol_key(decl: u32) -> str { "@@$decl" }
+
+/// The name of a property key and the type of the key itself, when both are known before
+/// the program runs.
+pub fn Checker.key_of(mut c: Checker, a: syntax.Ast, key: u32) -> Option<(str, u32)> {
+    match a.nodes[key].data {
+        .Num(text) => { return .Some((syntax.plain_number(text), c.t.num_lit(text, false))) }
+        .Computed(expr) => {
+            let ty = c.expr(a, expr, .None)
+            return c.key_from(ty)
+        }
+        _ => {}
+    }
+    if c.key_name(a, key) is .Some(name) { .Some((name, 0)) } else { .None }
+}
+
+/// The property a key of type `ty` names.
+pub fn Checker.key_from(mut c: Checker, ty: u32) -> Option<(str, u32)> {
+    let kind = c.t.plain(ty)
+    match kind {
+        .StrLit { value, .. } => .Some((value, 0))
+        .NumLit { text, .. } => .Some((text.clone(), c.t.num_lit(text, false)))
+        .UniqueSym { decl, .. } => .Some((symbol_key(decl), ty))
+        _ => .None
+    }
+}
+
+/// Whether the interface or object type `sym` is known to declare nothing.
+pub fn Checker.is_empty(c: Checker, sym: u32) -> bool {
+    let .Some(at) = c.ops.members_of.lookup(sym) else { return false }
+    let m: view Members = c.ops.members[at]
+    m.slots.len() == 0 && m.calls.len() == 0 && m.news.len() == 0 && m.indexes.len() == 0 && m.bases.len() == 0
+}
+
+/// Lists what the declarations of `sym` hold. Answers its place in `ops.members`.
+pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
+    if c.ops.members_of.lookup(sym) is .Some(m) { return m }
+    let out = Members {}
+    for d in c.b.syms[sym].decls.clone() {
+        let own: Vec<u32> = []
+        match a.nodes[d].data {
+            .Interface { bases, members, .. } => {
+                own.append_copy(members)
+                for b in a.list(bases) { out.bases.push(b) }
+            }
+            .Alias { ty, .. } => {
+                if a.nodes[ty].data is .TObject(members) { own.append_copy(members) }
+            }
+            .TObject(members) => own.append_copy(members)
+            .TFunc(func) => out.calls.push(func)
+            .TNew { func, .. } => out.news.push(func)
+            _ => {}
+        }
+        for m in own {
+            let key: u32 = 0
+            let opt = false
+            let readonly = false
+            match a.nodes[m].data {
+                .MCall(func) => {
+                    out.calls.push(func)
+                    continue
+                }
+                .MNew(func) => {
+                    out.news.push(func)
+                    continue
+                }
+                .MIndex { .. } => {
+                    out.indexes.push(m)
+                    continue
+                }
+                .MField { key: k, opt: o, readonly: r, .. } => {
+                    key = k
+                    opt = o
+                    readonly = r
+                }
+                .MMethod { key: k, opt: o, .. } => {
+                    key = k
+                    opt = o
+                }
+                .MAccessor { key: k, .. } => {
+                    key = k
+                    readonly = only_reads(a, m)
+                }
+                _ => { continue }
+            }
+            let .Some(named) = c.key_of(a, key) else { continue }
+            if out.at.lookup(named.0) is .Some(i) {
+                out.slots[i].decls.push(m)
+            } else {
+                out.at.insert(named.0.clone(), out.slots.len())
+                out.slots.push(Slot { name: named.0.clone(), key: named.1, opt, readonly, decls: [m], ty: .None, busy: false })
+            }
+        }
+    }
+    c.ops.members.push(move out)
+    let m = c.ops.members.len() - 1
+    c.ops.members_of.insert(sym, m)
+    m
+}
+
+/// The type of a slot, before the arguments of its type are known.
+pub fn Checker.member_slot(mut c: Checker, a: syntax.Ast, sym: u32, i: u64) -> u32 {
+    let m = c.list_members(a, sym)
+    if c.ops.members[m].slots[i].ty is .Some(ty) { return ty }
+    let decls = c.ops.members[m].slots[i].decls.clone()
+    if c.ops.members[m].slots[i].busy {
+        if !c.is_lib(decls[0]) { c.report(decls[0], 2502, "'${a.text(a.children(decls[0])[0])}' is referenced directly or indirectly in its own type annotation.") }
+        return ANY
+    }
+    c.ops.members[m].slots[i].busy = true
+    let ty: u32 = ANY
+    match a.nodes[decls[0]].data {
+        .MMethod { .. } => {
+            let calls: Vec<u32> = []
+            for d in decls {
+                if a.nodes[d].data is .MMethod { func, .. } {
+                    calls.push(c.signature(a, func))
+                }
+            }
+            ty = c.t.callable(move calls)
+        }
+        .MField { ty: written, .. } => {
+            if written is .Some(t) { ty = c.type_node(a, t) }
+            // The library writes `iterator: symbol`, and TypeScript knows better.
+            if ty == SYMBOL && c.is_lib(decls[0]) && c.b.syms[sym].name == "SymbolConstructor" { ty = c.t.unique_symbol(decls[0], c.ops.members[m].slots[i].name) }
+        }
+        .MAccessor { .. } => { ty = c.accessor_pair(a, decls) }
+        _ => {}
+    }
+    c.ops.members[m].slots[i].busy = false
+    c.ops.members[m].slots[i].ty = .Some(ty)
+    ty
+}
+
+/// The type parameters of a declared type, or for a type written in place, those around it.
+pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let decl = c.b.syms[sym].decls[0]
+    if a.is_type(decl) { return c.outer_params(a, decl) }
+    let out = c.outer(a, sym)
+    out.append_move(c.type_param_types(a, c.params_of(a, sym)))
+    out
+}
+
+/// Puts a reference's arguments, and `self_ty` for `this`, into a type from its members.
+pub fn Checker.placed(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, args: Vec<u32>, self_ty: u32) -> u32 {
+    let formal = c.formal(a, sym)
+    let given = args.clone()
+    c.with_this(sym, self_ty, mut formal, mut given)
+    c.subst(a, ty, formal, given)
+}
+
+pub fn Checker.placed_sig(mut c: Checker, a: syntax.Ast, sig: u32, sym: u32, args: Vec<u32>, self_ty: u32) -> u32 {
+    let formal = c.formal(a, sym)
+    let given = args.clone()
+    c.with_this(sym, self_ty, mut formal, mut given)
+    c.subst_sig(a, sig, formal, given)
+}
+
+priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u32>, mut given: Vec<u32>) {
+    if c.this_types.lookup(sym) is .Some(this) && this != self_ty {
+        formal.push(this)
+        given.push(self_ty)
+    }
+}
+
+/// What a reference's bases become with its arguments.
+pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
+    if c.b.syms[sym].kind is .Class { let _ = c.own_shape(a, sym) }
+    if c.bases.lookup(sym) is .None {
+        // A base may be read while the bases themselves are worked out.
+        c.bases.insert(sym, [])
+        let types = c.listed_bases(a, sym)
+        c.bases.insert(sym, types.clone())
+        // `is_lib_type` follows them all the way up.
+        for t in types {
+            if c.t.kinds[t] is .Ref { sym: up, args: given, .. } { let _ = c.bases_of(a, up, given.clone()) }
+        }
+    }
+    let raw = c.bases.lookup(sym) ?? []
+    if raw.len() == 0 { return [] }
+    c.subst_all(a, raw, c.formal(a, sym), args)
+}
+
+/// What the interfaces declared as `sym` extend, before their arguments are known.
+pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
+    let nodes = c.ops.members[c.list_members(a, sym)].bases.clone()
+    let types: Vec<u32> = []
+    for n in nodes { types.push(c.type_node(a, n)) }
+    types
+}
+
+/// Every member written in the declarations of `sym`, typed before its arguments are known.
+pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.shapes.lookup(sym) is .Some(at) { return at }
+    if c.b.syms[sym].kind is .Class { return c.class_shape(a, sym) }
+    let shape = c.listed_shape(a, sym)
+    c.t.shapes.push(move shape)
+    let at = (c.t.shapes.len() - 1).to_u32()
+    c.shapes.insert(sym, at)
+    at
+}
+
+/// The members the interfaces or the object type declared as `sym` write.
+pub fn Checker.listed_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> Shape {
+    let m = c.list_members(a, sym)
+    let shape = Shape { calls: c.own_sigs(a, sym, false), news: c.own_sigs(a, sym, true) }
+    for i in 0..c.ops.members[m].slots.len() {
+        let ty = c.member_slot(a, sym, i)
+        shape.props.push(c.slot_prop(m, i, ty))
+    }
+    for i in c.own_indexes(a, sym) { add_index(mut shape, i) }
+    shape
+}
+
+/// The slot `i` of the members at `m`, given its type.
+priv fn Checker.slot_prop(c: Checker, m: u64, i: u64, ty: u32) -> Prop {
+    let s: view Slot = c.ops.members[m].slots[i]
+    Prop { name: s.name.clone(), ty, opt: s.opt, decl: s.decls[0], readonly: s.readonly, key: s.key }
+}
+
+/// Adds an index signature to a shape, joining it with one for the same keys.
+pub fn add_index(mut shape: Shape, index: Index) {
+    if index.key == STR {
+        shape.str_index = .Some(index.ty)
+        shape.readonly_str = index.readonly
+    } else if index.key == NUM {
+        shape.num_index = .Some(index.ty)
+        shape.readonly_num = index.readonly
+    } else {
+        shape.more_index.push(index)
+    }
+}
+
+/// The index signatures of a shape, whatever they are keyed by.
+pub fn shape_indexes(shape: Shape) -> Vec<Index> {
+    let out: Vec<Index> = []
+    if shape.str_index is .Some(ty) { out.push(Index { key: STR, ty, readonly: shape.readonly_str }) }
+    if shape.num_index is .Some(ty) { out.push(Index { key: NUM, ty, readonly: shape.readonly_num }) }
+    out.append_copy(shape.more_index)
+    out
+}
+
+priv fn Checker.own_sigs(mut c: Checker, a: syntax.Ast, sym: u32, news: bool) -> Vec<u32> {
+    let m = c.list_members(a, sym)
+    let known = if news { c.ops.members[m].new_sigs.clone() } else { c.ops.members[m].call_sigs.clone() }
+    if known is .Some(done) { return done.clone() }
+    let nodes = if news { c.ops.members[m].news.clone() } else { c.ops.members[m].calls.clone() }
+    let out: Vec<u32> = []
+    for n in nodes {
+        let sig = c.signature(a, n)
+        if a.nodes[a.parent(n)].data is .TNew { is_abstract: true, .. } { c.t.sigs[sig].is_abstract = true }
+        out.push(sig)
+    }
+    if news { c.ops.members[m].new_sigs = .Some(out.clone()) } else { c.ops.members[m].call_sigs = .Some(out.clone()) }
+    out
+}
+
+priv fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Index> {
+    let nodes = c.ops.members[c.list_members(a, sym)].indexes.clone()
+    let out: Vec<Index> = []
+    for n in nodes {
+        let .MIndex { key, value } = a.nodes[n].data else { continue }
+        let by = c.type_node(a, key)
+        let ty = c.type_node(a, value)
+        for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly: a.text(n).starts_with("readonly") }) }
+    }
+    out
+}
+
+/// The type whose members `ty` has: the interface of a primitive, or the bound of what
+/// waits for a type parameter.
+pub fn Checker.apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.plain(ty)
+    match kind {
+        .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } => if c.string_sym == NO_SYM { ty } else { c.t.reference(c.string_sym, "String", []) }
+        .Num | .NumLit { .. } => if c.number_sym == NO_SYM { ty } else { c.t.reference(c.number_sym, "Number", []) }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let .Some(b) = c.base_bound(a, ty) else { return ty }
+            if b == ty { ty } else { c.apparent(a, b) }
+        }
+        .Tuple { items, form } => {
+            let elem = c.t.union(c.tuple_reads(a, items, form))
+            if c.t.forms[form].readonly && c.b.lib_type("ReadonlyArray") != NO_SYM { return c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) }
+            c.array_of(elem)
+        }
+        _ => ty
+    }
+}
+
+/// The type whose members `ty` has: its bound, or the interface of a primitive.
+priv fn Checker.stands_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } { c.base_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
+}
+
+/// The property `name` of `ty`, which is not nullish.
+pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.prop_for(a, ty, name, ty) }
+
+/// The property `name` of `ty`, whose `this` type is `self_ty`.
+pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => c.member_of(a, sym, args, name, self_ty)
+        .ClassOf { sym, args, .. } => if c.static_of(a, sym, args, name) is .Some(p) { .Some(p.clone()) } else { c.prototype_of(a, sym, name) }
+        .Ref { sym, args, .. } => {
+            let m = c.list_members(a, sym)
+            if c.bases.lookup(sym) is .None { let _ = c.bases_of(a, sym, args) }
+            if c.ops.members[m].at.lookup(name) is .Some(i) {
+                let raw = c.member_slot(a, sym, i)
+                return .Some(c.slot_prop(m, i, c.placed(a, raw, sym, args, self_ty)))
+            }
+            for base in c.bases_of(a, sym, args) {
+                if c.prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
+            }
+            .None
+        }
+        .Space { sym, .. } => c.space_prop(a, sym, name)
+        .Object(shape) => {
+            for p in c.t.shapes[shape].props {
+                if p.name == name { return .Some(p.clone()) }
+            }
+            .None
+        }
+        .Mapped { .. } => {
+            if c.is_generic_mapped(a, ty) { return .None }
+            c.mapped_prop(a, ty, name)
+        }
+        .Tuple { .. } => {
+            if c.tuple_prop(a, ty, name) is .Some(p) { return .Some(p) }
+            c.prop_for(a, c.apparent(a, ty), name, self_ty)
+        }
+        .Inter(items) => {
+            let found: Option<Prop> = .None
+            for i in items {
+                if c.prop_for(a, i, name, self_ty) is .Some(p) {
+                    if found is .Some(old) {
+                        let both = c.t.intersection([old.ty, p.ty])
+                        found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key })
+                    } else {
+                        found = .Some(p)
+                    }
+                }
+            }
+            found
+        }
+        .Union(items) => {
+            let types: Vec<u32> = []
+            let out = Prop { name: name.clone(), ty: NEVER, opt: false, decl: 0 }
+            let some = false
+            for i in items {
+                let .Some(p) = c.prop_for(a, i, name, i) else {
+                    let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
+                    types.push(ty)
+                    continue
+                }
+                some = true
+                types.push(p.ty)
+                out.opt = out.opt || p.opt
+                out.readonly = out.readonly || p.readonly
+                if out.decl == 0 { out.decl = p.decl }
+                out.key = p.key
+            }
+            if !some { return .None }
+            out.ty = c.t.union(types)
+            .Some(out)
+        }
+        _ => {
+            let up = c.stands_for(a, ty)
+            if up == ty { .None } else { c.prop_for(a, up, name, self_ty) }
+        }
+    }
+}
+
+pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> { c.gather(a, ty, ty, true) }
+
+/// The names of the properties of `ty`, whose types are left out: asking for the names of a
+/// type must not need the types of its members.
+pub fn Checker.prop_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> { c.gather(a, ty, ty, false) }
+
+pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, typed: bool) -> Vec<Prop> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => if typed { c.members_of(a, sym, args, self_ty) } else { c.member_heads(a, sym, args) }
+        .ClassOf { sym, args, .. } => c.statics_of(a, sym, args)
+        .Ref { sym, args, .. } => {
+            let m = c.list_members(a, sym)
+            let out: Vec<Prop> = []
+            let seen: Set<str> = Set.new()
+            for i in 0..c.ops.members[m].slots.len() {
+                let held: u32 = UNKNOWN
+                if typed {
+                    let raw = c.member_slot(a, sym, i)
+                    held = c.placed(a, raw, sym, args, self_ty)
+                }
+                let p = c.slot_prop(m, i, held)
+                let _ = seen.insert(p.name.clone())
+                out.push(move p)
+            }
+            for base in c.bases_of(a, sym, args) {
+                for p in c.gather(a, base, self_ty, typed) {
+                    if seen.insert(p.name.clone()) { out.push(p.clone()) }
+                }
+            }
+            out
+        }
+        .Space { sym, .. } => c.space_props(a, sym)
+        .Object(shape) => c.t.shapes[shape].props.clone()
+        .Mapped { .. } => if c.is_generic_mapped(a, ty) { [] } else { c.mapped_props(a, ty, typed) }
+        .Tuple { items, .. } => {
+            let out: Vec<Prop> = []
+            for i in 0..items.len() {
+                if c.tuple_prop(a, ty, "$i") is .Some(p) { out.push(p) }
+            }
+            if c.tuple_prop(a, ty, "length") is .Some(p) { out.push(p) }
+            out.append_cloned(c.gather(a, c.apparent(a, ty), self_ty, typed))
+            out
+        }
+        .Inter(items) => {
+            let out: Vec<Prop> = []
+            let seen: Set<str> = Set.new()
+            for i in items {
+                for p in c.gather(a, i, self_ty, false) {
+                    if !seen.insert(p.name.clone()) { continue }
+                    if typed {
+                        if c.prop_for(a, ty, p.name, self_ty) is .Some(whole) { out.push(whole) }
+                    } else {
+                        let whole = p.clone()
+                        for other in items {
+                            if other != i && c.has_prop(a, other, p.name) is .Some(q) {
+                                whole.opt = whole.opt && q.opt
+                                whole.readonly = whole.readonly && q.readonly
+                            }
+                        }
+                        out.push(whole)
+                    }
+                }
+            }
+            out
+        }
+        .Union(items) => {
+            let out: Vec<Prop> = []
+            for p in c.gather(a, items[0], items[0], false) {
+                if typed {
+                    if c.prop_for(a, ty, p.name, self_ty) is .Some(whole) { out.push(whole) }
+                    continue
+                }
+                let whole = p.clone()
+                let shared = for other in items {
+                    let .Some(q) = c.has_prop(a, other, p.name) else { break false }
+                    whole.opt = whole.opt || q.opt
+                    whole.readonly = whole.readonly || q.readonly
+                } else {
+                    true
+                }
+                if shared { out.push(whole) }
+            }
+            out
+        }
+        _ => {
+            let up = c.stands_for(a, ty)
+            if up == ty { [] } else { c.gather(a, up, self_ty, typed) }
+        }
+    }
+}
+
+/// The properties of an instance of a class, without their types.
+priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<Prop> {
+    let out = c.t.shapes[c.own_shape(a, sym)].props.clone()
+    let seen: Set<str> = Set.new()
+    for p in out { let _ = seen.insert(p.name.clone()) }
+    for base in c.bases_of(a, sym, args) {
+        for p in c.gather(a, base, base, false) {
+            if seen.insert(p.name.clone()) { out.push(p.clone()) }
+        }
+    }
+    out
+}
+
+/// The property `name` of `ty` without its type.
+pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
+            let m = c.list_members(a, sym)
+            if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
+            for base in c.bases_of(a, sym, args) {
+                if c.has_prop(a, base, name) is .Some(p) { return .Some(p) }
+            }
+            .None
+        }
+        .Object(_) => c.prop(a, ty, name)
+        _ => {
+            for p in c.prop_names(a, ty) {
+                if p.name == name { return .Some(p.clone()) }
+            }
+            .None
+        }
+    }
+}
+
+pub fn Checker.calls_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, false, ty) }
+
+/// The signatures `new` can use.
+pub fn Checker.news_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> { c.sigs_of(a, ty, true, ty) }
+
+priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self_ty: u32) -> Vec<u32> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Object(shape) => if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() }
+        .ClassOf { sym, args, .. } => {
+            if !news { return [] }
+            let outer = c.outer(a, sym)
+            [c.subst_sig(a, s, outer, args) for s in c.class_news(a, sym)]
+        }
+        .Inter(items) if news => c.news_of_all(a, items)
+        .Ref { sym, args, .. } => {
+            let out: Vec<u32> = []
+            for s in c.own_sigs(a, sym, news) { out.push(c.placed_sig(a, s, sym, args, self_ty)) }
+            for base in c.bases_of(a, sym, args) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
+            out
+        }
+        .Union(items) | .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.append_copy(c.sigs_of(a, i, news, self_ty)) }
+            out
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let up = c.apparent(a, ty)
+            if up == ty { [] } else { c.sigs_of(a, up, news, self_ty) }
+        }
+        _ => []
+    }
+}
+
+/// The index signatures of `ty`.
+pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Object(shape) => shape_indexes(c.t.shapes[shape])
+        .Ref { sym, args, .. } => {
+            let out: Vec<Index> = []
+            let own = if c.b.syms[sym].kind is .Class { shape_indexes(c.t.shapes[c.own_shape(a, sym)]) } else { c.own_indexes(a, sym) }
+            for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly }) }
+            for base in c.bases_of(a, sym, args) {
+                for i in c.indexes_of(a, base) {
+                    if !out.any({ o => o.key == i.key }) { out.push(i) }
+                }
+            }
+            out
+        }
+        .Mapped { .. } => if c.is_generic_mapped(a, ty) { [] } else { c.mapped_indexes(a, ty) }
+        .Tuple { .. } => c.indexes_of(a, c.apparent(a, ty))
+        .Inter(items) => {
+            let out: Vec<Index> = []
+            for x in items {
+                for i in c.indexes_of(a, x) {
+                    let at = out.find_index({ o => o.key == i.key })
+                    if at is .Some(n) {
+                        out[n].ty = c.t.intersection([out[n].ty, i.ty])
+                        out[n].readonly = out[n].readonly && i.readonly
+                    } else {
+                        out.push(i)
+                    }
+                }
+            }
+            out
+        }
+        .Union(items) => {
+            let out = c.indexes_of(a, items[0])
+            for x in items {
+                let theirs = c.indexes_of(a, x)
+                let kept: Vec<Index> = []
+                for o in out {
+                    for i in theirs {
+                        if i.key == o.key { kept.push(Index { key: o.key, ty: c.t.union([o.ty, i.ty]), readonly: o.readonly || i.readonly }) }
+                    }
+                }
+                out = move kept
+            }
+            out
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let up = c.apparent(a, ty)
+            if up == ty { [] } else { c.indexes_of(a, up) }
+        }
+        _ => []
+    }
+}
+
+/// What indexing `ty` with a number gives.
+pub fn Checker.element_type(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                let .Some(elem) = c.element_type(a, i) else { return .None }
+                out.push(elem)
+            }
+            .Some(c.t.union(out))
+        }
+        .Space { sym, .. } => c.space_element(a, sym)
+        .Tuple { items, form } => .Some(c.t.union(c.tuple_reads(a, items, form)))
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let up = c.stands_for(a, ty)
+            if up == ty { .None } else { c.element_type(a, up) }
+        }
+        .Str | .StrLit { .. } | .Tpl { .. } | .Casing { .. } | .EnumLit { value: .Text(_), .. } => if c.string_sym == NO_SYM { .None } else { c.element_type(a, c.t.reference(c.string_sym, "String", [])) }
+        _ => {
+            for i in c.indexes_of(a, ty) {
+                if i.key == NUM { return .Some(i.ty) }
+            }
+            .None
+        }
+    }
+}
+
+/// What indexing `ty` with an arbitrary string gives.
+pub fn Checker.string_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    for i in c.indexes_of(a, ty) {
+        if i.key == STR { return .Some(i.ty) }
+    }
+    .None
+}
+
+/// The kind of `ty` for who does not evaluate types: one that is written in place, or mapped
+/// from known keys, is an object type with all its members.
+pub fn Checker.plain_kind(mut c: Checker, a: syntax.Ast, ty: u32) -> Kind {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { name: "", .. } => .Object(c.draw(a, ty))
+        .Mapped { .. } => if c.is_generic_mapped(a, ty) { kind } else { .Object(c.draw(a, ty)) }
+        _ => kind
+    }
+}
+
+/// The members of a type written in place or mapped, all worked out, as one shape. `show`
+/// writes them from then on.
+pub fn Checker.draw(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if c.t.drawn.lookup(ty) is .Some(at) { return at }
+    let shape = Shape { props: c.all_props(a, ty), calls: c.calls_of(a, ty), news: c.news_of(a, ty) }
+    for i in c.indexes_of(a, ty) { add_index(mut shape, i) }
+    c.t.shapes.push(move shape)
+    let at = (c.t.shapes.len() - 1).to_u32()
+    c.t.drawn.insert(ty, at)
+    at
+}

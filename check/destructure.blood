@@ -100,9 +100,11 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u6
     }
     for part in c.t.parts(ty) {
         let kind = c.t.kinds[c.list_of(part)].clone()
-        if kind is .Tuple { items, .. } {
-            if n < items.len() {
-                out.push(items[n])
+        if kind is .Tuple { items, form } {
+            if n < c.tuple_fixed(items, form) {
+                out.push(c.tuple_reads(a, items, form)[n])
+            } else if c.tuple_fixed(items, form) < items.len() {
+                out.push(c.tuple_past(a, c.list_of(part)))
             } else if c.list_of(part) != part && items.len() > 0 {
                 // Past its items, an intersection has only the tuple's number index.
                 out.push(c.t.union(items))
@@ -126,20 +128,26 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u6
 /// Whether every member of `ty` is a tuple, by itself or in an intersection.
 pub fn Checker.all_tuples(c: Checker, ty: u32) -> bool {
     for part in c.t.parts(ty) {
-        if !(c.t.kinds[c.list_of(part)] is .Tuple(_)) { return false }
+        if !(c.t.kinds[c.list_of(part)] is .Tuple { .. }) { return false }
     }
     true
 }
 
 /// The item `text` of a union of tuples: `undefined` from those too short to have it.
 pub fn Checker.item_of_any(mut c: Checker, a: syntax.Ast, base: u32, index: u32, text: str) -> u32 {
-    let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
     let types: Vec<u32> = []
     let found = false
     for part in c.t.parts(base) {
-        let .Tuple { items, .. } = c.t.kinds[c.list_of(part)] else { continue }
-        if at < items.len() { found = true }
-        types.push(if at < items.len() { items[at] } else { UNDEFINED })
+        let list = c.list_of(part)
+        let kind = c.t.kinds[list].clone()
+        let .Tuple { items, form } = kind else { continue }
+        if c.tuple_prop(a, list, text) is .Some(p) {
+            found = true
+            types.push(c.read_type(p))
+        } else {
+            if c.tuple_fixed(items, form) < items.len() { found = true }
+            types.push(c.tuple_past(a, list))
+        }
     }
     if !found { c.report(index, 2339, "Property '$text' does not exist on type '${c.t.show(base)}'.") }
     c.t.union(types)
@@ -219,6 +227,8 @@ pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key
             c.index_type(a, node, ty, expr, by)
         }
         .Num(text) => c.index_type(a, node, ty, key, c.t.num_lit(text, false))
+        // `{ "0": first }` counts as `{ 0: first }`, one byte.
+        .Str(raw) if c.t.is_stringy(ty) && syntax.number_value(raw) is .Some(_) => c.index_type(a, node, ty, key, c.t.str_lit(raw, false))
         _ => if c.key_name(a, key) is .Some(text) { c.named_part(a, node, ty, text, source, has_default) } else { ANY }
     }
 }

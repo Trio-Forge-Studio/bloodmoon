@@ -1,0 +1,411 @@
+namespace check
+
+// Which of the types that wait for a type parameter fit where, and how tuples, arrays,
+// templates and symbols fit one another. `assignable` asks here first.
+
+/// Whether `from` fits `to`, when either is one of this file's kinds. `to` is neither a
+/// union nor an intersection, and `from` is no union.
+pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<bool> {
+    if c.t.kinds[from] is .Access { .. } && c.simpler(a, from) is .Some(s) && s != from { return .Some(c.assignable(a, s, to)) }
+    if c.t.kinds[to] is .Access { .. } && c.simpler(a, to) is .Some(s) && s != to { return .Some(c.assignable(a, from, s)) }
+    let source = c.t.kinds[from].clone()
+    let target = c.t.kinds[to].clone()
+    let waits = target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } || (target is .Mapped { .. } && c.is_generic_mapped(a, to))
+    let starts = source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }
+    let texts = target is .Tpl { .. } | .Casing { .. } || source is .Tpl { .. } | .Casing { .. }
+    if waits || starts || texts {
+        let pair = "$from>$to"
+        if !c.assumed.insert(pair.clone()) { return .Some(true) }
+        let fits = c.waiting_fits(a, from, source, to, target)
+        if !fits { let _ = c.assumed.remove(pair) }
+        return .Some(fits)
+    }
+    // One of its parts must fit, which `assignable` looks into.
+    if source is .Inter(_) { return .None }
+    if target is .Symbol { return .Some(source is .UniqueSym { .. }) }
+    if target is .UniqueSym { .. } { return .Some(false) }
+    if source is .Symbol | .UniqueSym { .. } { return .Some(to == DEFINED) }
+    if target is .Tuple { .. } { return .Some(c.tuple_fits(a, from, to)) }
+    if c.is_list(from) && c.is_list(to) {
+        if c.array_rank(from) < c.array_rank(to) { return .Some(false) }
+        let given = c.element_type(a, from) ?? ANY
+        let wanted = c.element_type(a, to) ?? ANY
+        return .Some(c.assignable(a, given, wanted))
+    }
+    .None
+}
+
+/// How much an array can do: written to, read as an array, or only indexed.
+priv fn Checker.array_rank(c: Checker, ty: u32) -> u64 {
+    match c.t.kinds[ty] {
+        .Tuple { form, .. } => if c.t.forms[form].readonly { 1 } else { 2 }
+        .Ref { name, .. } => if name == "Array" { 2 } else if name == "ReadonlyArray" { 1 } else { 0 }
+        _ => 0
+    }
+}
+
+priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
+    match target {
+        .Param { .. } => {
+            // `{ [K in keyof T]: T[K] }` is `T` again.
+            if source is .Mapped { node, .. } {
+                let root = c.map_root(a, node)
+                let keys = c.map_keys(a, from)
+                let all = c.keyof(a, to)
+                if root.renamed is .None && !(root.opt is .Add) && c.same(a, all, keys) {
+                    let slot = c.t.access(to, root.key)
+                    if c.mapped_at(a, from, root.key) is .Some(held) && c.assignable(a, held, slot) { return true }
+                }
+            }
+        }
+        .Keyof(of) => {
+            if source is .Keyof(mine) && c.assignable(a, of, mine) { return true }
+            if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
+                let keys = c.keyof(a, limit)
+                if c.assignable(a, from, keys) { return true }
+            } else if c.t.kinds[of] is .Mapped { .. } {
+                let keys = c.map_keys(a, of)
+                if c.assignable(a, from, keys) { return true }
+            }
+        }
+        .Access { object, index } => {
+            if source is .Access { object: mine, index: by } && c.assignable(a, mine, object) && c.assignable(a, by, index) { return true }
+            let base = c.base_bound(a, object) ?? object
+            let by = c.base_bound(a, index) ?? index
+            if !c.is_generic_object(a, base) && !c.is_generic_index(a, by) {
+                if c.written_access(a, base, by, base != object) is .Some(slot) && c.assignable(a, from, slot) { return true }
+            }
+        }
+        .Mapped { node, .. } => {
+            if c.is_generic_mapped(a, to) && c.fits_mapped(a, from, to, node) { return true }
+        }
+        .Cond { node, args } => {
+            let root = c.cond_root(a, node)
+            let own = source is .Cond { node: other, .. } && other == node
+            if root.infers.len() == 0 && !own && !c.uses_spread(a, node, root) {
+                let sides = c.compared(a, to)
+                let ways = c.branches(a, to)
+                let _ = args
+                let open_check = c.opened(a, sides.0, true)
+                let open_bound = c.opened(a, sides.1, true)
+                let never_yes = !c.assignable(a, open_check, open_bound)
+                let shut_check = c.opened(a, sides.0, false)
+                let shut_bound = c.opened(a, sides.1, false)
+                let never_no = !never_yes && c.assignable(a, shut_check, shut_bound)
+                if (never_yes || c.assignable(a, from, ways.0)) && (never_no || c.assignable(a, from, ways.1)) { return true }
+            }
+        }
+        .Tpl { texts, types } => {
+            if c.template_parts(a, from, texts, types) is .Some(parts) {
+                let all = for i in 0..parts.len() {
+                    if !c.fits_hole(a, parts[i], types[i]) { break false }
+                } else {
+                    true
+                }
+                if all { return true }
+            }
+        }
+        .Casing { how, of } => {
+            if source is .Casing { how: other, of: mine } { return how == other && c.assignable(a, mine, of) }
+            if c.casing_type(a, how, from) == from && c.assignable(a, from, of) { return true }
+        }
+        _ => {}
+    }
+    match source {
+        .Param { .. } | .Access { .. } => {
+            if source is .Access { .. } && target is .Access { .. } { return false }
+            let limit = c.limit_of(a, from) ?? UNKNOWN
+            limit != from && c.assignable(a, limit, to)
+        }
+        .Keyof(of) => {
+            if c.assignable(a, ANY_KEY, to) { return true }
+            if c.t.kinds[of] is .Mapped { .. } {
+                let keys = c.map_keys(a, of)
+                return keys != from && c.assignable(a, keys, to)
+            }
+            false
+        }
+        .Tpl { .. } | .Casing { .. } => {
+            if to == STR || to == DEFINED { return true }
+            if target is .Tpl { .. } && source is .Tpl { .. } { return false }
+            let limit = c.base_bound(a, from) ?? STR
+            if limit != from { return c.assignable(a, limit, to) }
+            target is .Object(_) | .Ref { .. } && c.structure_fits(a, from, source, to, target)
+        }
+        .Cond { node, .. } => {
+            if target is .Cond { node: other, .. } && c.conds_fit(a, from, node, to, other) { return true }
+            if c.spread_bound(a, from) is .Some(limit) && c.assignable(a, limit, to) { return true }
+            let ways = c.branches(a, from)
+            c.assignable(a, ways.0, to) && c.assignable(a, ways.1, to)
+        }
+        .Inter(_) => c.bound_fits(a, source, to)
+        _ => false
+    }
+}
+
+/// Whether the branches of a conditional type use the parameter it distributes over.
+priv fn Checker.uses_spread(mut c: Checker, a: syntax.Ast, node: u32, root: CondRoot) -> bool {
+    let .Some(i) = root.spread else { return false }
+    let .TCond { yes, no, .. } = a.nodes[node].data else { return false }
+    let first = c.written(a, yes)
+    let second = c.written(a, no)
+    c.t.mentions(first, [root.outer[i]]) || c.t.mentions(second, [root.outer[i]])
+}
+
+/// Two conditional types that wait: alike when they compare with the same type.
+priv fn Checker.conds_fit(mut c: Checker, a: syntax.Ast, from: u32, node: u32, to: u32, other: u32) -> bool {
+    let mine = c.compared(a, from)
+    let theirs = c.compared(a, to)
+    let root = c.cond_root(a, node)
+    let bound = mine.1
+    let ways = c.branches(a, from)
+    if root.infers.len() > 0 {
+        let wanted = c.cond_root(a, other).infers.clone()
+        if wanted.len() != root.infers.len() { return false }
+        bound = c.subst(a, bound, root.infers, wanted)
+        ways.0 = c.subst(a, ways.0, root.infers, wanted)
+    }
+    if !c.same(a, bound, theirs.1) { return false }
+    if !c.assignable(a, mine.0, theirs.0) && !c.assignable(a, theirs.0, mine.0) { return false }
+    let wanted_ways = c.branches(a, to)
+    c.assignable(a, ways.0, wanted_ways.0) && c.assignable(a, ways.1, wanted_ways.1)
+}
+
+/// What can be written to `object[index]`: something every one of the keys takes.
+priv fn Checker.written_access(mut c: Checker, a: syntax.Ast, object: u32, index: u32, named_only: bool) -> Option<u32> {
+    let types: Vec<u32> = []
+    for key in c.t.parts(index) {
+        if c.key_from(key) is .Some(k) && c.prop(a, object, k.0) is .Some(p) {
+            types.push(c.read_type(p))
+        } else if named_only {
+            return .None
+        } else {
+            let .Some(ty) = c.access(a, object, key) else { return .None }
+            types.push(ty)
+        }
+    }
+    .Some(c.t.intersection(types))
+}
+
+/// Whether `from` fits a mapped type whose keys are not known.
+priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, node: u32) -> bool {
+    let root = c.map_root(a, node)
+    if c.t.kinds[from] is .Mapped { .. } && c.is_generic_mapped(a, from) { return c.maps_fit(a, from, to) }
+    if root.opt is .Remove || root.renamed is .Some(_) { return false }
+    // The mark `?` adds is left out: what goes in may be missing.
+    let kind = c.t.kinds[to].clone()
+    let .Mapped { args, .. } = kind else { return false }
+    let held = c.subst(a, root.ty, root.outer, args)
+    if held == c.t.access(from, root.key) { return true }
+    let wanted = c.map_keys(a, to)
+    let mine = c.keyof(a, from)
+    if root.opt is .Add {
+        if c.t.intersection([wanted, mine]) == NEVER { return false }
+    } else if !c.assignable(a, wanted, mine) {
+        return false
+    }
+    let solid = c.non_null(held)
+    if c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.assignable(a, from, object) }
+    let slot = c.access(a, from, root.key) ?? UNKNOWN
+    c.assignable(a, slot, held)
+}
+
+/// Two mapped types whose keys are not known.
+priv fn Checker.maps_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let source = c.t.kinds[from].clone()
+    let target = c.t.kinds[to].clone()
+    let .Mapped { node, .. } = source else { return false }
+    let .Mapped { node: other, .. } = target else { return false }
+    let mine = c.map_root(a, node)
+    let theirs = c.map_root(a, other)
+    if opt_state(mine) > opt_state(theirs) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
+    let have = c.map_keys(a, from)
+    let want = c.map_keys(a, to)
+    if !c.assignable(a, want, have) { return false }
+    let .Some(given) = c.mapped_at(a, from, theirs.key) else { return node == other && have == want }
+    let .Some(slot) = c.mapped_at(a, to, theirs.key) else { return false }
+    c.assignable(a, given, slot)
+}
+
+/// Whether two mapped types whose keys are not known are the same.
+priv fn Checker.same_maps(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let .Mapped { node, .. } = c.t.kinds[x].clone() else { return false }
+    let .Mapped { node: other, .. } = c.t.kinds[y].clone() else { return false }
+    let mine = c.map_root(a, node)
+    let theirs = c.map_root(a, other)
+    if mine.readonly != theirs.readonly || mine.opt != theirs.opt { return false }
+    if !c.same(a, c.map_keys(a, x), c.map_keys(a, y)) { return false }
+    let .Some(first) = c.mapped_at(a, x, theirs.key) else { return false }
+    let .Some(second) = c.mapped_at(a, y, theirs.key) else { return false }
+    c.same(a, first, second)
+}
+
+priv fn opt_state(root: MapRoot) -> i64 {
+    match root.opt {
+        .Add => 1
+        .Remove => -1
+        .Keep => 0
+    }
+}
+
+/// Whether `part`, cut out of some text, may stand in a hole of type `hole`.
+pub fn Checker.fits_hole(mut c: Checker, a: syntax.Ast, part: u32, hole: u32) -> bool {
+    let kind = c.t.kinds[hole].clone()
+    match kind {
+        .Str => { return true }
+        .Inter(items) => {
+            for i in items {
+                if i != DEFINED && !c.fits_hole(a, part, i) { return false }
+            }
+            return true
+        }
+        _ => {}
+    }
+    if c.assignable(a, part, hole) { return true }
+    let given = c.t.kinds[part].clone()
+    match given {
+        .StrLit { value, .. } => {
+            match kind {
+                .Num => is_number_text(value, false)
+                .BoolLit { value: yes, .. } => value == "$yes"
+                .Undefined => value == "undefined"
+                .Null => value == "null"
+                .Union(items) => {
+                    for i in items {
+                        if c.fits_hole(a, part, i) { return true }
+                    }
+                    false
+                }
+                _ => false
+            }
+        }
+        .Tpl { texts, types } => texts.len() == 2 && texts[0] == "" && texts[1] == "" && c.assignable(a, types[0], hole)
+        _ => false
+    }
+}
+
+/// Whether what `from` holds fits the index signature `want`.
+pub fn Checker.index_fits(mut c: Checker, a: syntax.Ast, from: u32, want: Index) -> bool {
+    if want.key == STR && want.ty == ANY { return true }
+    if c.index_for(a, from, want.key) is .Some(mine) { return c.assignable(a, mine.ty, want.ty) }
+    if !c.has_open_index(from) { return false }
+    for p in c.all_props(a, from) {
+        let key = c.key_type(p)
+        if c.key_applies(a, key, want.key) && !c.assignable(a, p.ty, want.ty) { return false }
+    }
+    for i in c.indexes_of(a, from) {
+        if c.key_applies(a, i.key, want.key) && !c.assignable(a, i.ty, want.ty) { return false }
+    }
+    true
+}
+
+// ---- The same type ----
+
+/// Whether two types are the same, member by member.
+pub fn Checker.same(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    if x == y { return true }
+    let one = c.t.kinds[x].clone()
+    let two = c.t.kinds[y].clone()
+    match one {
+        .Union(items) => {
+            let .Union(others) = two else { return false }
+            items.len() == others.len() && c.each_same(a, items, others) && c.each_same(a, others, items)
+        }
+        .Inter(items) => {
+            let .Inter(others) = two else { return false }
+            items.len() == others.len() && c.each_same(a, items, others) && c.each_same(a, others, items)
+        }
+        .Tuple { items, form } => {
+            let .Tuple { items: others, form: other_form } = two else { return false }
+            if items.len() != others.len() || c.t.forms[form].readonly != c.t.forms[other_form].readonly { return false }
+            for i in 0..items.len() {
+                if c.t.elem(form, i) != c.t.elem(other_form, i) || !c.same(a, items[i], others[i]) { return false }
+            }
+            true
+        }
+        .Keyof(of) => two is .Keyof(other) && c.same(a, of, other)
+        .Access { object, index } => two is .Access { object: from, index: by } && c.same(a, object, from) && c.same(a, index, by)
+        .Casing { how, of } => two is .Casing { how: other, of: from } && how == other && c.same(a, of, from)
+        .Cond { .. } => {
+            if !(two is .Cond { .. }) { return false }
+            let mine = c.compared(a, x)
+            let theirs = c.compared(a, y)
+            if !c.same(a, mine.0, theirs.0) || !c.same(a, mine.1, theirs.1) { return false }
+            let ways = c.branches(a, x)
+            let others = c.branches(a, y)
+            c.same(a, ways.0, others.0) && c.same(a, ways.1, others.1)
+        }
+        .Object(_) | .Ref { .. } | .Mapped { .. } => {
+            if !(two is .Object(_) | .Ref { .. } | .Mapped { .. }) { return false }
+            let pair = "$x=$y"
+            if !c.assumed.insert(pair.clone()) { return true }
+            let alike = c.same_members(a, x, y)
+            if !alike { let _ = c.assumed.remove(pair) }
+            alike
+        }
+        _ => false
+    }
+}
+
+priv fn Checker.each_same(mut c: Checker, a: syntax.Ast, items: Vec<u32>, others: Vec<u32>) -> bool {
+    for i in items {
+        let met = for j in others {
+            if c.same(a, i, j) { break true }
+        } else {
+            false
+        }
+        if !met { return false }
+    }
+    true
+}
+
+priv fn Checker.same_members(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let one = c.t.kinds[x].clone()
+    let two = c.t.kinds[y].clone()
+    if one is .Ref { sym, args, name } && two is .Ref { sym: other, args: others, .. } && sym == other && name != "" {
+        for i in 0..args.len() {
+            if !c.same(a, args[i], others[i]) { return false }
+        }
+        return true
+    }
+    if one is .Mapped { .. } && two is .Mapped { .. } && c.is_generic_mapped(a, x) && c.is_generic_mapped(a, y) {
+        return c.same_maps(a, x, y)
+    }
+    let mine = c.all_props(a, x)
+    if mine.len() != c.prop_names(a, y).len() { return false }
+    for p in mine {
+        let .Some(q) = c.prop(a, y, p.name) else { return false }
+        if p.opt != q.opt || p.readonly != q.readonly || !c.same(a, p.ty, q.ty) { return false }
+    }
+    if !c.same_sigs(a, c.calls_of(a, x), c.calls_of(a, y)) { return false }
+    if !c.same_sigs(a, c.news_of(a, x), c.news_of(a, y)) { return false }
+    let indexes = c.indexes_of(a, x)
+    let others = c.indexes_of(a, y)
+    if indexes.len() != others.len() { return false }
+    for i in indexes {
+        let at = others.find_index { o => o.key == i.key } ?? others.len()
+        if at == others.len() || others[at].readonly != i.readonly || !c.same(a, i.ty, others[at].ty) { return false }
+    }
+    true
+}
+
+priv fn Checker.same_sigs(mut c: Checker, a: syntax.Ast, mine: Vec<u32>, others: Vec<u32>) -> bool {
+    if mine.len() != others.len() { return false }
+    for i in 0..mine.len() {
+        let x = mine[i]
+        let y = others[i]
+        let formal = c.t.sigs[x].type_params.clone()
+        let wanted = c.t.sigs[y].type_params.clone()
+        if formal.len() != wanted.len() { return false }
+        let first = c.subst_sig(a, x, formal, wanted)
+        let n = c.t.sigs[first].params.len()
+        if n != c.t.sigs[y].params.len() { return false }
+        for j in 0..n {
+            let p = c.t.sigs[first].params[j].clone()
+            let q = c.t.sigs[y].params[j].clone()
+            if p.opt != q.opt || p.rest != q.rest || !c.same(a, p.ty, q.ty) { return false }
+        }
+        if !c.same(a, c.ret_of(a, first), c.ret_of(a, y)) { return false }
+    }
+    true
+}

@@ -3,6 +3,34 @@ namespace bloodmoon
 /// Fixtures that need something Bloodmoon does not do yet.
 const WAITING: [str; 8] = ["components", "core", "imports", "networking", "services", "guards_library", "ids_library", "enums_roblox"]
 
+/// A program after Flamework, before it is compiled.
+priv struct Prepared {
+    project: flamework.Project
+    /// The modules, those Flamework changed as it left them.
+    modules: Vec<Source>
+}
+
+/// Runs Flamework over a program that `project` describes, or gives the problems of both.
+priv fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move project: flamework.Project) -> Result<Prepared, Refusal> {
+    let first = shared.files.len()
+    let a = match read(move shared, modules) {
+        .Ok(tree) => move tree
+        .Err(refusal) => { return .Err(move refusal) }
+    }
+    let c = check.check(a)
+    let found: Vec<syntax.Problem> = []
+    for i in first..a.files.len() { found.append_move(report.before_lowering(a, i, c.diags, false)) }
+    if found.len() > 0 { return .Err(refused(move a, move found)) }
+    let done = flamework.rewrite(move c, a, move project, [i for i in first..a.files.len()])
+    if done.diags.len() > 0 { return .Err(refused(a.clone(), [d.locate(a) for d in done.diags])) }
+    let out: Vec<Source> = []
+    for i in 0..modules.len() {
+        let text = if done.texts[first + i] is .Some(new) { new.clone() } else { modules[i].text.clone() }
+        out.push(Source { path: modules[i].path.clone(), text: move text })
+    }
+    .Ok(Prepared { project: move done.project, modules: move out })
+}
+
 /// What a `golden/flamework` fixture becomes, with the options beside it.
 priv fn rewritten(name: str) -> Result<Prepared, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, flamework.Refused } {
     let options = "{}"
@@ -126,8 +154,7 @@ test "Flamework rewrites modules as its transformer does" {
     }
 }
 
-/// `NAME.txt` holds the lines the transformer refuses and why. In `refused_early` they are
-/// lines Bloodmoon already refuses before Flamework runs, for reasons of its own.
+/// `NAME.txt` holds the lines the transformer refuses and why.
 test "Flamework refuses what its transformer refuses" {
     provide { std.sys.Host } {
         let waiting = pending()?
@@ -152,11 +179,11 @@ test "Flamework refuses what its transformer refuses" {
             assert made is .Err(_)
             let .Err(said) = made else { continue }
             let want: Vec<str> = []
-            for line in std.sys.Fs.read_text("golden/flamework/$name.txt")?.lines() { want.push(if name == "refused_early" { line.split(":")[0].clone() } else { line.replace(": @flamework/core: ", ": ") }) }
+            for line in std.sys.Fs.read_text("golden/flamework/$name.txt")?.lines() { want.push(line.replace(": @flamework/core: ", ": ")) }
             let have: Vec<str> = []
             for line in said.lines() {
                 let parts = line.split(":")
-                have.push(if name == "refused_early" { parts[1].clone() } else { "${parts[1]}: ${std.text.join(parts.slice(4, parts.len()), ":").trim()}" })
+                have.push("${parts[1]}: ${std.text.join(parts.slice(4, parts.len()), ":").trim()}")
             }
             if !as_listed(have == want, "flamework/$name.ts", waiting, "") {
                 std.sys.Stdio.eprintln(std.text.join(have, "\n"))

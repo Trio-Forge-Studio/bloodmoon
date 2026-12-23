@@ -78,13 +78,13 @@ Functions, overloads, `this`, closures, interfaces, type aliases, generics, unio
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads, `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
-sets, iterable functions, generators and `$range`, `new` on
+sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
 components, and `export`ed declarations.
 
 Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
 statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` type,
-decorators, `instanceof`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
+decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
@@ -95,6 +95,11 @@ that are copied or removed. Nothing but `include` is written when the code is wr
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change.
+
+Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, mapped types,
+indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
+types and guards, recursive aliases up to TypeScript's limit (TS2589), and merged interfaces.
+Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
@@ -121,9 +126,8 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-  The real `@rbxts/react` types wait for the type operators they use.
-- `in`, `as const`, and conditional, mapped and
-  indexed access types.
+- `as const`.
+- `import("x")` types, `const` type parameters, and a getter and setter of different types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
 - Some refusals carry another message or place than roblox-ts's. Each such case of

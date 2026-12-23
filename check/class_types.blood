@@ -171,7 +171,7 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         let formal = c.t.sigs[s].type_params.clone()
         if formal.len() != given.len() { continue }
         let ret = c.ret_of(a, s)
-        return c.t.subst(ret, formal, given)
+        return c.subst(a, ret, formal, given)
     }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER
@@ -189,7 +189,7 @@ priv fn Checker.class_args(mut c: Checker, a: syntax.Ast, node: u32, sym: u32, g
             least = i + 1
         } else if i >= out.len() && fallback is .Some(ty) {
             let made = c.type_node(a, ty)
-            out.push(c.t.subst(made, formal.slice(0, out.len()), out.clone()))
+            out.push(c.subst(a, made, formal.slice(0, out.len()), out.clone()))
         }
     }
     if given.len() < least || given.len() > type_params.len() {
@@ -232,18 +232,29 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             let .Func { params, body: .Some(_), .. } = a.nodes[func].data else { continue }
             if statics { continue }
             for p in params {
-                if a.nodes[p].data is .Param { name, opt, is_prop: true, .. } && a.nodes[name].data is .Ident(text) {
-                    if find_prop(shape, text) is .None { shape.props.push(Prop { name: text.clone(), ty: ANY, opt, decl: p, lazy: true }) }
+                if a.nodes[p].data is .Param { name, opt, is_prop: true, mods, .. } && a.nodes[name].data is .Ident(text) {
+                    if find_prop(shape, text) is .None { shape.props.push(Prop { name: text.clone(), ty: ANY, opt, decl: p, lazy: true, readonly: mods.readonly }) }
                 }
             }
             continue
         }
         if is_static(a, m) != statics { continue }
         let optional = false
+        let readonly = false
         let key = match a.nodes[m].data {
-            .CField { key, opt, .. } | .CMethod { key, opt, .. } => { optional = opt
-                key }
-            .Accessor { key, .. } => key
+            .CField { key, opt, mods, .. } => {
+                optional = opt
+                readonly = mods.readonly
+                key
+            }
+            .CMethod { key, opt, .. } => {
+                optional = opt
+                key
+            }
+            .Accessor { key, .. } => {
+                readonly = !has_setter(a, m)
+                key
+            }
             _ => { continue }
         }
         let .Some(name) = c.key_name(a, key) else {
@@ -256,7 +267,7 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
             }
             continue
         }
-        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true }) }
+        if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly }) }
     }
     shape
 }
@@ -274,18 +285,20 @@ pub fn Checker.class_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             if a.nodes[m].data is .MIndex { key, value } {
                 let by = c.type_node(a, key)
                 let ty = c.type_node(a, value)
-                if by == STR { c.t.shapes[at].str_index = .Some(ty) } else { c.t.shapes[at].num_index = .Some(ty) }
+                for part in c.t.parts(by) {
+                    if part == STR { c.t.shapes[at].str_index = .Some(ty) } else { c.t.shapes[at].num_index = .Some(ty) }
+                }
             }
         }
     }
-    for i in 1..decls.len() {
-        let .Interface { bases, members, .. } = a.nodes[decls[i]].data else { continue }
-        let more = c.shape_of(a, members)
+    if decls.len() > 1 {
+        // What the interfaces of the same name add.
+        let more = c.listed_shape(a, sym)
         for p in more.props {
             if find_prop(c.t.shapes[at], p.name) is .None { c.t.shapes[at].props.push(p.clone()) }
         }
         c.t.shapes[at].calls.append_copy(more.calls)
-        for b in a.list(bases) { types.push(c.type_node(a, b)) }
+        types.append_copy(c.listed_bases(a, sym))
     }
     c.bases.insert(sym, move types)
     at
@@ -415,7 +428,7 @@ priv fn Checker.received(mut c: Checker, a: syntax.Ast, sym: u32, own: u32, i: u
         actual.push(receiver)
     }
     if params == actual { return p }
-    p.ty = c.t.subst(p.ty, params, actual)
+    p.ty = c.subst(a, p.ty, params, actual)
     p
 }
 
@@ -424,9 +437,7 @@ pub fn Checker.member_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     let own = c.own_shape(a, sym)
     if find_prop(c.t.shapes[own], name) is .Some(i) { return .Some(c.received(a, sym, own, i, args, receiver)) }
     for base in c.bases_of(a, sym, args) {
-        let kind = c.t.kinds[base].clone()
-        let found = if kind is .Ref { sym: up, args: given, .. } { c.member_of(a, up, given, name, receiver) } else { c.prop_for(a, base, name, receiver) }
-        if found is .Some(p) { return .Some(p) }
+        if c.prop_for(a, base, name, receiver) is .Some(p) { return .Some(p) }
     }
     .None
 }
@@ -437,9 +448,7 @@ pub fn Checker.members_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32
     let out: Vec<Prop> = []
     for i in 0..c.t.shapes[own].props.len() { out.push(c.received(a, sym, own, i, args, receiver)) }
     for base in c.bases_of(a, sym, args) {
-        let kind = c.t.kinds[base].clone()
-        let more = if kind is .Ref { sym: up, args: given, .. } { c.members_of(a, up, given, receiver) } else { c.props_for(a, base, receiver) }
-        add_hidden(mut out, more)
+        add_hidden(mut out, c.gather(a, base, receiver, true))
     }
     out
 }
@@ -478,7 +487,7 @@ pub fn Checker.static_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
     let outer = c.outer(a, sym)
     if outer == args { return .Some(p) }
     c.finish(a, p.ty)
-    p.ty = c.t.subst(p.ty, outer, args)
+    p.ty = c.subst(a, p.ty, outer, args)
     .Some(p)
 }
 
@@ -489,7 +498,7 @@ pub fn Checker.statics_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32
     for i in 0..out.len() {
         let ty = out[i].ty
         c.finish(a, ty)
-        out[i].ty = c.t.subst(ty, outer, args)
+        out[i].ty = c.subst(a, ty, outer, args)
     }
     out
 }
@@ -544,7 +553,7 @@ pub fn Checker.extended_news(mut c: Checker, a: syntax.Ast, node: u32, base: Bas
     for s in c.news_of(a, base.ctor) {
         let formal = c.t.sigs[s].type_params.clone()
         if formal.len() != given.len() { continue }
-        let sig = c.t.sigs[c.t.subst_sig(s, formal, given)].clone()
+        let sig = c.t.sigs[c.subst_sig(a, s, formal, given)].clone()
         sig.type_params = []
         out.push(c.t.sig(move sig))
     }

@@ -86,7 +86,7 @@ class A58 { [key: string]: number; }
 class A59 { toString() { return "a"; } }
 class A60 { toString = () => "a"; }
 class A61 { x = 1; ; y = 2; }
-const A62 = Base.prototype; // differs: the message or its place
+const A62 = Base.prototype;
 new Base().method;
 const { method } = new Base();
 Base.make;

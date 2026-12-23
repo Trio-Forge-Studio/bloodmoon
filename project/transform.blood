@@ -33,49 +33,50 @@ pub struct Transformed {
     pub stale: Vec<str>
 }
 
-/// Runs Flamework over `p`, which `checker` found nothing wrong with. `home` is the folder of
-/// the project's `package.json`.
-pub fn run_flamework(c: Config, p: Program, move checker: check.Checker, translator: rojo.Translator, home: str, include: str) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError } {
-    if home != c.dir { fail stop("Bloodmoon does not support Flamework where tsconfig.json is not beside package.json yet") }
-    let setup = flamework.Setup { dir: c.dir.clone(), entry: c.transformers[0].clone(), root: translator.root.clone(), out: translator.out.clone() }
-    // Flamework starts over unless TypeScript goes on from its last build.
-    let known = c.text("tsBuildInfoFile")
-    let goes_on = c.is_on("incremental") && known != "" && std.sys.Fs.exists(known)?
-    if goes_on && !std.sys.Fs.exists(setup.build_path())? { fail stop("error: Flamework cannot be built in a dirty environment, please delete your tsbuildinfo") }
-    let given = try { setup.open(p.ast, goes_on)? } catch { flamework.Refused { text } => fail Refused { text: "error: $text" } }
-    let done = flamework.rewrite(move checker, p.ast, move given)
+/// Runs Flamework over `p`, which `checker` found nothing wrong with.
+priv fn run_flamework(site: Site, p: Program, move checker: check.Checker, translator: rojo.Translator, finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+    let c = site.config.clone()
+    // Flamework starts over unless roblox-ts goes on from its last build.
+    let known = build_infos(c, site.out)
+    let home = flamework.Home { dir: c.dir.clone(), root: rojo.parent(site.modules), entry: c.transformers[0].clone(), goes_on: known.len() > 1 && rojo.is_file(known[1]) }
+    if home.goes_on && !rojo.is_file(home.build_path()) { fail stop("error: Flamework cannot be built in a dirty environment, please delete your tsbuildinfo") }
+    let done = try {
+        let given = home.open()?
+        for f in p.ast.files {
+            let made: Option<str> = if is_in(f.path, c.root_dirs()) { .Some(rojo.relative(c.dir, translator.output(f.path))) } else { .None }
+            home.add(mut given, f.path, made)?
+        }
+        given.guard_library = guard_library(finder, c.root_dirs()[0])
+        flamework.rewrite(move checker, p.ast, move given, p.order)
+    } catch {
+        flamework.Refused { text } => fail stop("error: $text")
+    }
     let wrong = report.lines(p.ast, [d.locate(p.ast) for d in done.diags])
-    if wrong != "" { fail Refused { text: wrong.trim() } }
+    if wrong != "" { fail stop(wrong.trim()) }
     let out = Transformed { changed: Map.new(), artifacts: [], stale: [] }
     for i in p.order {
         if done.texts[i] is .Some(new) { out.changed.insert(p.ast.files[i].path.clone(), new.clone()) }
     }
-    out.artifacts.push((setup.build_path(), done.project.build.write()))
+    out.artifacts.push((home.build_path(), done.project.build.write()))
     if done.project.name.starts_with("@") { return out }
-    // What Flamework reads at run time, for a game.
-    if done.project.build.globs is .Some(_) { fail stop("Bloodmoon does not support Flamework's paths yet") }
-    let packages = std.json.object()
-    let count: u64 = 0
-    for dep in done.project.deps {
-        if dep.prefix is .Some(prefix) && prefix != "" {
-            if dep.globs is .Some(_) { fail stop("Bloodmoon does not support the paths Flamework found in the package \"$prefix\" yet") }
-            if dep.config is .Some(config) {
-                packages.push(prefix, config)
-                count += 1
-            }
-        }
-    }
-    let at = rojo.join(include, "flamework")
+    // What Flamework reads at run time, for a game. It does not look at `rbxts` in
+    // `tsconfig.json`, and would write where nothing reads.
+    let at = rojo.join(site.include, "flamework")
+    let config = done.project.runtime_config()
+    if config is .Some(_) && site.include != rojo.join(home.root, "include") { fail stop("Bloodmoon does not support flamework.json with another \"includePath\" yet") }
     out.stale.push(rojo.join(at, "globs.json"))
-    if done.project.build.config is .None && count == 0 {
-        out.stale.push(rojo.join(at, "config.json"))
-        return out
-    }
-    let whole = std.json.object()
-    if done.project.build.config is .Some(config) { whole.push("game", config) }
-    whole.push("packages", std.json.ObjectBuilder.finish(move packages))
-    out.artifacts.push((rojo.join(at, "config.json"), std.json.ObjectBuilder.finish(move whole).encode()))
+    if config is .Some(text) { out.artifacts.push((rojo.join(at, "config.json"), text.clone())) } else { out.stale.push(rojo.join(at, "config.json")) }
     out
+}
+
+/// The module with the `t` that `@flamework/core` uses, for a file in `dir`.
+priv fn guard_library(finder: Finder, dir: str) -> str needs { std.sys.Fs } {
+    let common = "@rbxts/t"
+    let .Some(core) = finder.find(dir, "@flamework/core") else { return move common }
+    let around = rojo.parent(core.real)
+    let .Some(its) = finder.find(around, common) else { return move common }
+    if finder.find(dir, common) is .Some(ours) && ours.real == its.real { return move common }
+    if rojo.is_under(its.real, rojo.join(around, "../node_modules/@rbxts/t")) { "@flamework/core/out/prelude" } else { move common }
 }
 
 /// Removes the files an earlier build left, and their folder with the last of them.

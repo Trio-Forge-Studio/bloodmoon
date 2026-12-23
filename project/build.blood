@@ -23,7 +23,7 @@ pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs
     notes
 }
 
-pub fn stop(text: str) -> Refused { Refused { text: text.clone() } }
+priv fn stop(text: str) -> Refused { Refused { text: text.clone() } }
 
 /// The nearest file called `name` in `dir` or the folders around it.
 priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
@@ -168,7 +168,8 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
     }
     // A transformer has the program read again.
     let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((lib.clone(), loader.clone())) } else { .None }
-    let p = read_program(c, Finder.new(c), move lib, move loader, Map.new())?
+    let finder = Finder.new(c)
+    let p = read_program(c, finder, move lib, move loader, Map.new())?
     let wrong = p.problems.clone()
     for i in p.order { o.add_source(translator, p.ast.files[i].path)? }
     if c.missing.len() > 0 {
@@ -198,10 +199,17 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
     if wrong != "" { fail Refused { text: wrong.trim() } }
     let made = Made {}
     if again is .Some(start) {
-        let done = run_flamework(c, p, move checker, translator, rojo.parent(site.modules), site.include)?
+        let done = run_flamework(site, p, move checker, translator, finder)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
-        p = read_program(c, Finder.new(c), start.0.clone(), start.1.clone(), done.changed.clone())?
+        p = read_program(c, finder, start.0.clone(), start.1.clone(), done.changed.clone())?
+        if site.options.write_transformed {
+            for i in p.order {
+                let to = translator.transformed(p.ast.files[i].path)
+                o.add_other(to, p.ast.files[i].path)?
+                made.files.push((to, p.ast.files[i].text.clone()))
+            }
+        }
         router.shown = p.shown.clone()
         checker = check.check(p.ast)
         wrong.push(p.problems)
