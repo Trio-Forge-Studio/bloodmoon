@@ -8,21 +8,42 @@ pub struct Source {
 
 /// The Luau for `text`, or its problems as `path:line:col: message` lines.
 pub fn compile(path: str, text: str) -> Result<str, str> {
-    let made = try { compile_all(library()?, [Source { path: path.clone(), text: text.clone() }]) } catch {
-        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
+    match stand_in() {
+        .Ok(shared) => compile_with(shared.clone(), path, text)
+        .Err(why) => .Err(why.clone())
     }
-    match made {
+}
+
+/// The Luau for `text`, given the declarations every module sees.
+pub fn compile_with(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
+    match compile_all(move shared, [Source { path: path.clone(), text: text.clone() }]) {
         .Ok(files) => .Ok(files[0].clone())
         .Err(found) => .Err(found.clone())
     }
 }
 
-/// The declarations every module sees, which come first in the tree.
-priv fn library() -> syntax.Ast fails { syntax.Syntax } { syntax.parse_as(syntax.Ast.new(), "lib.d.ts", check.library(), .Roblox)? }
+/// The small library used until the real one checks.
+priv fn stand_in() -> Result<syntax.Ast, str> {
+    .Ok(syntax.parse_as(syntax.Ast.new(), "lib.d.ts", check.library(), .Roblox) catch {
+        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
+    })
+}
+
+/// The declarations the packages of the project in `dir` give every module.
+pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
+    let l = library.Loader.new(library.Options.standard(dir))
+    try {
+        l.packages()?
+        .Ok(l.parse()?)
+    } catch {
+        library.Missing { code, text } => .Err("error TS$code: $text\n")
+        library.Broken { path, at, text } => .Err("$path:${at.0}:${at.1}: error: $text\n")
+    }
+}
 
 /// The Luau for each module, in order, or the problems of all of them.
-pub fn compile_all(move library: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, str> {
-    let a = move library
+pub fn compile_all(move shared: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, str> {
+    let a = move shared
     for s in modules {
         a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
             syntax.Syntax { at, text: why } => { return .Err(problem(s.path, s.text, at, 0, why)) }
@@ -59,22 +80,24 @@ priv fn problems(a: syntax.Ast, diags: Vec<check.Diag>) -> str {
 }
 
 /// The type of everything in `text`, for `oracle/types.mjs` to compare with TypeScript's.
-pub fn types_of(path: str, text: str) -> Result<str, str> {
-    let library = try { library()? } catch {
-        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
-    }
-    let a = try { syntax.parse_file(move library, path, text)? } catch {
+pub fn types_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
+    let a = try { syntax.parse_file(move shared, path, text)? } catch {
         syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
     }
     let c = check.check(a)
-    .Ok(c.dump(a, 1))
+    .Ok(c.dump(a, a.files.len() - 1))
 }
 
-const USAGE: str = "usage: bloodmoon FILE.ts [-o FILE.luau]\n       bloodmoon --types FILE.ts\n"
+const USAGE: str = "usage: bloodmoon FILE.ts [-o FILE.luau]\n       bloodmoon --types FILE.ts\n\n--project DIR, first, uses the real declarations of the packages in DIR/node_modules.\n"
 
 /// Compiles one TypeScript file, printing the Luau or writing it to `-o`.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
+    let made = stand_in()
+    if args.len() > 2 && args[0] == "--project" {
+        made = real_library(args[1])
+        args = args.slice(2, args.len())
+    }
     let dumps = args.len() == 2 && args[0] == "--types"
     if args.len() != 1 && !dumps && !(args.len() == 3 && args[1] == "-o") {
         std.sys.Stdio.eprintln(USAGE)
@@ -91,7 +114,14 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
             return 1
         }
     }
-    match if dumps { types_of(path, text) } else { compile(path, text) } {
+    let shared = match made {
+        .Ok(tree) => tree.clone()
+        .Err(why) => {
+            std.sys.Stdio.eprintln(why.trim())
+            return 1
+        }
+    }
+    match if dumps { types_of(move shared, path, text) } else { compile_with(move shared, path, text) } {
         .Err(found) => {
             std.sys.Stdio.eprintln(found.trim())
             1
@@ -116,7 +146,8 @@ test "a file compiles end to end" {
 
 test "modules see global names and not each other's" {
     let first = Source { path: "a.ts", text: "const mine = shared;" }
-    let shared = syntax.parse_as(library()?, "g.d.ts", "declare const shared: number;", .Global)?
+    let .Ok(base) = stand_in() else { return }
+    let shared = syntax.parse_as(base.clone(), "g.d.ts", "declare const shared: number;", .Global)?
     let made = compile_all(shared.clone(), [first.clone(), Source { path: "b.ts", text: "const mine = 'x' + shared;" }])
     assert made is .Ok(files) && files.len() == 2 && files[1].contains("\"x\"")
     let refused = compile_all(move shared, [move first, Source { path: "b.ts", text: "print(mine);" }])

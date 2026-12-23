@@ -91,7 +91,7 @@ pub fn Loader.refs_of(mut l: Loader, path: str, text: str) needs { std.sys.Fs } 
 /// Adds one file, after those it refers to.
 priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missing } {
     // Package managers link packages to each other; a file is one file by any path.
-    let real = std.path.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    let real = real_path(path)
     if !l.seen.insert(real.clone()) { return }
     let .Some(text) = read(real) else { fail Missing { code: 6053, text: "File '$path' not found." } }
     l.refs_of(real, text)?
@@ -112,7 +112,7 @@ pub fn Loader.parse(l: Loader) -> syntax.Ast fails { Broken } {
     a
 }
 
-/// A declaration file tsluau cannot read.
+/// A declaration file Bloodmoon cannot read.
 pub struct Broken {
     pub path: str
     pub at: (u64, u64)
@@ -127,7 +127,7 @@ priv fn Loader.find_types(l: Loader, name: str, from: str) -> Option<str> needs 
         if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
     }
     if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
-    let dir = std.path.resolve(from) catch { std.sys.IoError { .. } => from.clone() }
+    let dir = real_path(from)
     loop {
         let modules = std.path.join(dir, "node_modules")
         if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
@@ -185,7 +185,7 @@ priv fn has_null_typings(about: str) -> bool {
 }
 
 /// Whether `path` is part of the `@rbxts/types` package.
-priv fn in_roblox_types(path: str) -> bool { path.replace("\\", "/").contains("/node_modules/@rbxts/types/") }
+priv fn in_roblox_types(path: str) -> bool { path.contains("/node_modules/@rbxts/types/") }
 
 /// Whether a declaration file imports or exports, so that its names are its own.
 priv fn is_module(text: str) -> bool {
@@ -208,6 +208,12 @@ priv fn is_module(text: str) -> bool {
         }
     }
     false
+}
+
+/// `path` from the root, through links, with `/` between folders on Windows too.
+priv fn real_path(path: str) -> str needs { std.sys.Fs } {
+    let whole = std.path.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    if whole.len() > 2 && whole.byte(1) == ':' { whole.replace("\\", "/") } else { whole }
 }
 
 priv fn read(path: str) -> Option<str> needs { std.sys.Fs } {

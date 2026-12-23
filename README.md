@@ -17,6 +17,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | Where | What |
 |---|---|
 | `syntax/` | Tokens, comments, the tree and the parser |
+| `library/` | Finds a project's declaration files, the way TypeScript does |
 | `check/` | Symbols, types, flow narrowing and inference |
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
@@ -41,7 +42,8 @@ sets, iterable functions, generators and `$range`, `throw`, and `export`ed decla
 ## What does not yet
 
 - Imports, projects, `tsconfig.json` and Rojo.
-- The real `@rbxts` declarations. `check/lib.blood` stands in for a small part of them.
+- The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
+  `check/lib.blood` stands in for a small part of them.
 - Classes, `new`, enums, namespaces, `try`, `async`, generators and JSX.
 - Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
