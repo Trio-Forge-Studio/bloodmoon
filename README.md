@@ -113,7 +113,7 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 
 ## What does not yet
 
-- In projects: declaration files (`declaration`, `composite`), project references, transformers,
+- In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.

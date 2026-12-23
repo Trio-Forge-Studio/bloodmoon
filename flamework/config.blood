@@ -70,11 +70,20 @@ priv fn read_config(mut found: Found, path: str, depth: u64) needs { std.sys.Fs 
 
 /// The project a set-up describes, for compiling `path` alone after the declarations of `a`.
 pub fn Setup.project(s: Setup, a: syntax.Ast, path: str) -> Project needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+    let p = s.open(a, true)?
+    if p.options.mode != IdMode.Full { fail Refused { text: "Bloodmoon supports only the idGenerationMode `full` yet: the others number identifiers across the whole program, and it compiles one file at a time" } }
+    let own = s.place(p.name, path)?
+    p.places.push(move own)
+    p
+}
+
+/// The project a set-up describes, whose declarations and modules are those of `a`. With
+/// `goes_on`, it keeps the identifiers of the last build.
+pub fn Setup.open(s: Setup, a: syntax.Ast, goes_on: bool) -> Project needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let options = Options.read(s.entry)?
-    if options.mode != IdMode.Full { fail Refused { text: "Bloodmoon supports only the idGenerationMode `full` yet: the others number identifiers across the whole program, and it compiles one file at a time" } }
     let build = Build.new()
     let kept = s.build_path()
-    if there(kept) {
+    if goes_on && there(kept) {
         let text = text_of(kept)?
         check_version(text)?
         build = Build.read(text)?
@@ -91,7 +100,14 @@ pub fn Setup.project(s: Setup, a: syntax.Ast, path: str) -> Project needs { std.
     let p = Project.new(name, move options, move build, move seed)
     let known: Map<str, u64> = Map.new()
     for f in a.files {
-        let home = package_dir(f.path) ?? fail Refused { text: "${f.path} is in no package" }
+        if f.origin == syntax.Origin.Module {
+            p.places.push(s.place(name, f.path)?)
+            continue
+        }
+        let .Some(home) = package_dir(f.path) else {
+            p.places.push(Place { package: "", path: named(f.path), own: false })
+            continue
+        }
         let package = package_name(home)?
         let dep: Option<u64> = known.lookup(home)
         if dep is .None && there(std.path.join(home, "flamework.build")) {
@@ -101,10 +117,14 @@ pub fn Setup.project(s: Setup, a: syntax.Ast, path: str) -> Project needs { std.
         }
         p.places.push(Place { package, path: named(inside(home, f.path) ?? f.path.clone()), own: false, dep })
     }
+    p
+}
+
+/// Where the Luau of the module at `path` goes.
+priv fn Setup.place(s: Setup, name: str, path: str) -> Place fails { Refused } {
     let rest = inside(s.root, path) ?? fail Refused { text: "$path is not in the project's `rootDir`, ${s.root}" }
     let to = inside(s.dir, std.path.join(s.out, rest)) ?? fail Refused { text: "the project's `outDir`, ${s.out}, is not in ${s.dir}" }
-    p.places.push(Place { package: name.clone(), path: named(to) })
-    p
+    Place { package: name.clone(), path: named(to) }
 }
 
 pub fn Setup.build_path(s: Setup) -> str { std.path.join(s.dir, "flamework.build") }

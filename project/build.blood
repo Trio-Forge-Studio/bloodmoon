@@ -13,7 +13,7 @@ priv struct Site {
 
 /// Compiles the project `cmd` names into its `outDir`. Answers warnings, a line each.
 /// `shared` stands for the declarations of its packages when it is given.
-pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs } fails { Refused } {
+pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let notes = ""
     try { run(cmd, shared, mut notes)? } catch {
         Refused { text } => fail Refused { text }
@@ -23,7 +23,7 @@ pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs
     notes
 }
 
-priv fn stop(text: str) -> Refused { Refused { text: text.clone() } }
+pub fn stop(text: str) -> Refused { Refused { text: text.clone() } }
 
 /// The nearest file called `name` in `dir` or the folders around it.
 priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
@@ -115,7 +115,7 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
     }
 }
 
-priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = open_site(cmd, mut notes)?
     check_folders(site)?
     let c = site.config.clone()
@@ -144,13 +144,21 @@ priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { st
             o.set_configs(false)?
             fail Refused { text }
         }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
     }
-    for m in made { put_file(m.0, std.bytes.of_str(m.1), site.options.only_changed)? }
+    remove_stale(made.stale)?
+    for m in made.files { put_file(m.0, std.bytes.of_str(m.1), site.options.only_changed)? }
     o.sync(site.options.only_changed)?
 }
 
-/// Makes the Luau of every file: where it goes, and its text.
-priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Refused } {
+/// The text of every file a build makes, and what it removes besides old output.
+priv struct Made {
+    files: Vec<(str, str)> = []
+    stale: Vec<str> = []
+}
+
+/// Makes the Luau of every file.
+priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError } {
     let c = site.config.clone()
     let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
     let loader = library.Loader.new(library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types })
@@ -158,7 +166,9 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         .Some(given) => given.clone()
         .None => read_library(c, mut loader)?
     }
-    let p = read_program(c, Finder.new(c), move lib, move loader)?
+    // A transformer has the program read again.
+    let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((lib.clone(), loader.clone())) } else { .None }
+    let p = read_program(c, Finder.new(c), move lib, move loader, Map.new())?
     let wrong = p.problems.clone()
     for i in p.order { o.add_source(translator, p.ast.files[i].path)? }
     if c.missing.len() > 0 {
@@ -184,21 +194,38 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         if c.text("jsx") != "react" { wrong.push(needs_jsx(p.ast, i, c.text("jsx"))) }
     }
     let checker = check.check(p.ast)
-    // Only the files being compiled may not silence TypeScript.
-    for i in 0..p.ast.files.len() {
-        let silencing = site.options.comment_directives || !p.order.contains(i)
-        wrong.push(report.lines(p.ast, report.before_lowering(p.ast, i, checker.diags, silencing)))
-    }
+    wrong.push(type_problems(p, checker.diags, site.options.comment_directives))
     if wrong != "" { fail Refused { text: wrong.trim() } }
-    let made: Vec<(str, str)> = []
+    let made = Made {}
+    if again is .Some(start) {
+        let done = run_flamework(c, p, move checker, translator, rojo.parent(site.modules), site.include)?
+        made.files = done.artifacts.clone()
+        made.stale = done.stale.clone()
+        p = read_program(c, Finder.new(c), start.0.clone(), start.1.clone(), done.changed.clone())?
+        router.shown = p.shown.clone()
+        checker = check.check(p.ast)
+        wrong.push(p.problems)
+        wrong.push(type_problems(p, checker.diags, site.options.comment_directives))
+        if wrong != "" { fail Refused { text: wrong.trim() } }
+    }
     for i in p.order {
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
         wrong.push(report.lines(p.ast, [d.locate(p.ast) for d in done.diags]))
-        made.push((translator.output(p.ast.files[i].path), done.code.clone()))
+        made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
         checker = move done.checker
     }
     if wrong != "" { fail Refused { text: wrong.trim() } }
     made
+}
+
+/// What stands against the program before any of it is lowered.
+priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool) -> str {
+    let out = ""
+    // Only the files being compiled may not silence TypeScript.
+    for i in 0..p.ast.files.len() {
+        out.push(report.lines(p.ast, report.before_lowering(p.ast, i, found, silencing || !p.order.contains(i))))
+    }
+    out
 }
 
 /// Where TypeScript and roblox-ts keep what they know of the last build, which stays in the output.

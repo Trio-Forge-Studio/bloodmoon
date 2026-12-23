@@ -17,6 +17,7 @@ import { createRequire } from "node:module";
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
+const flamework = path.join(import.meta.dirname, "../oracle-flamework/node_modules/rbxts-transformer-flamework");
 const [, , only, some] = process.argv;
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
@@ -84,6 +85,15 @@ async function build(name, extra) {
 	if (fs.existsSync(path.join(dir, "packages"))) fs.renameSync(path.join(dir, "packages"), path.join(dir, "node_modules"));
 	fs.mkdirSync(path.join(dir, "node_modules/@rbxts"), { recursive: true });
 	for (const p of ["types", "compiler-types"]) fs.symlinkSync(path.join(oracle, "@rbxts", p), path.join(dir, "node_modules/@rbxts", p), "junction");
+	const transforms = fs.readdirSync(dir).some(f => f.endsWith(".json") && fs.readFileSync(path.join(dir, f), "utf8").includes("rbxts-transformer-flamework"));
+	if (transforms) {
+		if (!fs.existsSync(flamework)) throw new Error("run `node oracle-flamework/setup.mjs` first");
+		fs.symlinkSync(flamework, path.join(dir, "node_modules/rbxts-transformer-flamework"), "junction");
+		// It makes its program with the TypeScript of the roblox-ts it finds in the project.
+		fs.symlinkSync(path.join(oracle, "roblox-ts"), path.join(dir, "node_modules/roblox-ts"), "junction");
+		// It remembers what it read, for as long as it is loaded.
+		for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
+	}
 	const given = path.join(here, name, "args.txt");
 	let args = fs.existsSync(given) ? fs.readFileSync(given, "utf8") : "";
 	for (const [file, text] of extra) if (file === "args.txt") args = text; else put(path.join(dir, file), text);
@@ -99,12 +109,22 @@ async function build(name, extra) {
 		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
 		wrong.add(`${where}${code === "TS roblox-ts" ? told : code}`);
 	}
-	if (done.status !== 0 && wrong.size === 0) wrong.add(said.trim().replaceAll("\n", " "));
+	if (done.status !== 0 && wrong.size === 0) {
+		// Why a file does not fit its schema is a library's to say.
+		wrong.add(said.trim().replaceAll("\n", " ").replace(/^\[Flamework\]: (Malformed flamework\.json).*/, "$1"));
+	}
 	const after = files(dir);
 	const made = new Map([...after].filter(([f, text]) => before.get(f) !== text));
+	// The separator of these paths is that of the machine.
+	if (made.has("flamework.build")) made.set("flamework.build", made.get("flamework.build").replaceAll("\\\\", "/"));
+	// Flamework writes its own files after roblox-ts has failed. Bloodmoon does not.
+	if (wrong.size > 0) for (const f of made.keys()) if (/(^|\/)flamework(\.build$|\/)/.test(f)) made.delete(f);
+	if (process.env.SAY) console.log(said);
 	const removed = [...before.keys()].filter(f => !after.has(f)).map(f => `removed ${f}\n`);
 	return { wrong: [...wrong].sort(), made, removed, said };
 }
+/** What goes in a list of files, each on lines of its own. */
+const listed = text => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
 const is_library = f => /(^|\/)(RuntimeLib|Promise)\.luau?$/.test(f);
 
 for (const name of fs.readdirSync(here)) {
@@ -139,7 +159,7 @@ for (const name of fs.readdirSync(here)) {
 			continue;
 		}
 		out += "ok\n";
-		for (const [f, text] of made) if (base.made.get(f) !== text) out += `--- ${f}\n${is_library(f) ? "" : text}`;
+		for (const [f, text] of made) if (base.made.get(f) !== text) out += `--- ${f}\n${is_library(f) ? "" : listed(text)}`;
 		out += removed.join("");
 	}
 	fs.writeFileSync(written, out);
