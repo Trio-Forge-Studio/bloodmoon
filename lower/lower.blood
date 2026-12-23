@@ -24,6 +24,17 @@ pub struct Lower {
     pub tries: Vec<TryUses> = []
     /// By class: the variable that holds it inside itself.
     pub class_ids: Map<u32, luau.Expr>
+    /// Where the file uses each variable. Not there until something asks.
+    pub uses_of: Option<Uses> = .None
+}
+
+/// The uses of the variables of one file, as a list for each symbol.
+pub struct Uses {
+    /// By symbol: the first name that stands for it.
+    pub first: Map<u32, u32>
+    /// By name, counted from node `from`: the next one for the same symbol, or `NO_SYM`.
+    pub next: Vec<u32>
+    pub from: u32
 }
 
 /// What a type is tested for. A test of a union asks about all of it, or any of it.
@@ -266,7 +277,7 @@ pub fn Lower.truthy(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move e
     if zero || nan { checks.push(luau.binary(value.clone(), "==", value.clone())) }
     if empty { checks.push(luau.binary(value.clone(), "~=", luau.string(""))) }
     checks.push(move value)
-    luau.chain(checks, "and")
+    luau.chain(move checks, "and")
 }
 
 // ---- Names ----
@@ -399,25 +410,17 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if a.nodes[statement].data is .Class { is_expr: true, .. } { return }
     while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
-    let siblings: Vec<u32> = match a.nodes[block].data {
-        .File(stmts) | .Block(stmts) => stmts.clone()
-        .Case { stmts, .. } => stmts.clone()
-        _ => { return }
-    }
+    if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
     // The statement of that block the use sits in.
     let at = id
     while a.parent(at) != block {
         if a.parent(at) == at { return }
         at = a.parent(at)
     }
-    let use_at = siblings.len()
-    let decl_at = siblings.len()
-    for i in 0..siblings.len() {
-        if siblings[i] == at { use_at = i }
-        if siblings[i] == statement { decl_at = i }
-    }
-    if use_at > decl_at { return }
-    if use_at == decl_at {
+    if a.nodes[block].data is .Case { cond: .Some(test_node), .. } && test_node == at { return }
+    // What a file as a whole declares comes after its statements.
+    if statement != block && a.nodes[at].start > a.nodes[statement].start { return }
+    if at == statement {
         if a.nodes[statement].data is .Func { .. } | .Class { .. } { return }
         // Outside any function, a variable cannot refer to itself anyway.
         let up = a.parent(id)
@@ -435,26 +438,27 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
 /// Lowers several expressions so that they still run in order: when a later one needs
 /// statements first, the ones before it are kept in temporaries.
 pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids: Vec<u32>) -> Vec<luau.Expr> {
-    let exprs: Vec<luau.Expr> = []
-    let befores: Vec<Vec<luau.Stmt>> = []
+    let exprs: Vec<luau.Expr> = Vec.with_capacity(ids.len())
+    if ids.len() == 0 { return exprs }
+    // Nothing comes before the first, so what it needs goes straight out.
+    exprs.push(l.expr(a, mut out, ids[0]))
+    let befores: Vec<Vec<luau.Stmt>> = [[]]
     let last: u64 = 0
-    for i in 0..ids.len() {
+    for i in 1..ids.len() {
         let before: Vec<luau.Stmt> = []
         exprs.push(l.expr(a, mut before, ids[i]))
         if before.len() > 0 { last = i }
         befores.push(move before)
     }
-    let result: Vec<luau.Expr> = []
-    for i in 0..ids.len() {
-        out.append_cloned(befores[i])
-        let e = exprs[i].clone()
-        if i < last && !e.is_primitive() && !(e is .Temp { .. }) && !l.is_const_name(a, ids[i]) {
-            result.push(l.keep(mut out, move e, "exp"))
-        } else {
-            result.push(move e)
+    for i in 0..last {
+        let e = exprs[i]
+        if !e.is_primitive() && !(e is .Temp { .. }) && !l.is_const_name(a, ids[i]) {
+            let whole = luau.take(mut exprs[i])
+            exprs[i] = l.keep(mut out, move whole, "exp")
         }
+        out.append_move(std.mem.take(mut befores[i + 1]))
     }
-    result
+    exprs
 }
 
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
@@ -471,7 +475,7 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             let parts: Vec<luau.Part> = []
             for i in 0..texts.len() {
                 if texts[i].len() > 0 { parts.push(.Text(texts[i].clone())) }
-                if i < values.len() { parts.push(.Value(values[i].clone())) }
+                if i < values.len() { parts.push(.Value(luau.take(mut values[i]))) }
             }
             .Interp(move parts)
         }
@@ -511,7 +515,9 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             l.not_any(a, left)
             l.not_any(a, right)
             let sides = l.in_order(a, mut out, [left, right])
-            l.operator(mut out, sides[0], l.type_of(a, left), op, sides[1], l.type_of(a, right))
+            let x = luau.take(mut sides[0])
+            let y = luau.take(mut sides[1])
+            l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
             l.not_any(a, left)
@@ -568,9 +574,9 @@ pub fn Lower.drop_value(mut l: Lower, mut out: Vec<luau.Stmt>, move e: luau.Expr
 }
 
 /// `left op right` on lowered operands.
-pub fn Lower.operator(mut l: Lower, mut out: Vec<luau.Stmt>, left: luau.Expr, left_ty: u32, op: syntax.Op, right: luau.Expr, right_ty: u32) -> luau.Expr {
-    let x = left.clone()
-    let y = right.clone()
+pub fn Lower.operator(mut l: Lower, mut out: Vec<luau.Stmt>, move left: luau.Expr, left_ty: u32, op: syntax.Op, move right: luau.Expr, right_ty: u32) -> luau.Expr {
+    let x = move left
+    let y = move right
     match op {
         .Lt => luau.binary(move x, "<", move y)
         .Gt => luau.binary(move x, ">", move y)
@@ -669,25 +675,26 @@ pub fn Lower.logical(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
         let joins = links.len() > 0 && links[links.len() - 1].inline && inline
         if joins {
             let last = links.len() - 1
-            let old = links[last].expr.clone()
+            let old = luau.take(mut links[last].expr)
             links[last].expr = luau.binary(move old, if op == syntax.Op.And { "and" } else { "or" }, move expr)
         } else {
             links.push(Link { node: ids[i], expr: move expr, before: move before, inline })
         }
     }
-    if links.len() == 1 && links[0].inline { return links[0].expr.clone() }
+    if links.len() == 1 && links[0].inline { return luau.take(mut links[0].expr) }
     let result = l.temp("condition")
-    l.link(a, mut out, links, 0, result, op)
+    l.link(a, mut out, mut links, 0, result, op)
     result
 }
 
 /// Evaluates `links[at..]` into `result`, each inside the test of the one before.
-pub fn Lower.link(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, links: Vec<Link>, at: u64, result: luau.Expr, op: syntax.Op) {
-    out.append_cloned(links[at].before)
+pub fn Lower.link(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut links: Vec<Link>, at: u64, result: luau.Expr, op: syntax.Op) {
+    out.append_move(std.mem.take(mut links[at].before))
+    let value = luau.take(mut links[at].expr)
     if at == 0 {
-        out.push(.Local { names: [result.clone()], values: [links[at].expr.clone()] })
+        out.push(.Local { names: [result.clone()], values: [move value] })
     } else {
-        out.push(.Assign { target: result.clone(), op: "=", value: links[at].expr.clone() })
+        out.push(.Assign { target: result.clone(), op: "=", value: move value })
     }
     if at + 1 >= links.len() { return }
     let goes_on = if op == syntax.Op.Nullish {
@@ -697,7 +704,7 @@ pub fn Lower.link(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, links: V
         if op == syntax.Op.And { holds } else { luau.unary("not", move holds) }
     }
     let body: Vec<luau.Stmt> = []
-    l.link(a, mut body, links, at + 1, result, op)
+    l.link(a, mut body, mut links, at + 1, result, op)
     out.push(.If { cond: move goes_on, yes: move body, no: [], chained: false })
 }
 
@@ -714,8 +721,8 @@ pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32,
         }
         .Index { object, index, .. } => {
             let parts = l.in_order(a, mut out, [object, index])
-            let base = parts[0].clone()
-            let by = l.array_index(l.type_of(a, object), parts[1].clone())
+            let base = luau.take(mut parts[0])
+            let by = l.array_index(l.type_of(a, object), luau.take(mut parts[1]))
             if reread {
                 base = l.keep_unless_id(mut out, move base, "exp")
                 by = l.keep_if_complex(mut out, move by, "index")
@@ -756,7 +763,7 @@ pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syn
     if sign == "" {
         let old = if before.len() > 0 { l.keep(mut out, slot.clone(), "readable") } else { slot.clone() }
         out.append_move(move before)
-        let result = l.operator(mut out, old, left_ty, op, value, right_ty)
+        let result = l.operator(mut out, move old, left_ty, op, move value, right_ty)
         out.push(.Assign { target: slot.clone(), op: "=", value: move result })
         return slot
     }
@@ -827,7 +834,7 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
         let value: luau.Expr = .None
         if !spread { value = l.expr(a, mut before, items[i]) }
         if list is .None && (spread || before.len() > 0) {
-            let id = l.keep(mut out, .Array(inline.clone()), "array")
+            let id = l.keep(mut out, .Array(std.mem.take(mut inline)), "array")
             out.push(.Local { names: [length.clone()], values: [luau.unary("#", id.clone())] })
             list = .Some(id)
             since = 0
@@ -909,7 +916,7 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
 /// Moves the literal so far into a variable, so statements can come between its fields.
 pub fn Lower.keep_fields(mut l: Lower, mut out: Vec<luau.Stmt>, mut fields: Vec<luau.Field>, mut kept: Option<luau.Expr>) -> luau.Expr {
     if kept is .Some(id) { return id.clone() }
-    let id = l.keep(mut out, .Table(fields.clone()), "object")
+    let id = l.keep(mut out, .Table(std.mem.take(mut fields)), "object")
     kept = .Some(id.clone())
     id
 }
@@ -983,5 +990,5 @@ pub fn Lower.function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
             code.push(.Return(move values))
         }
     }
-    .Func { params: head.0.clone(), varargs: head.1, body: move code }
+    .Func { params: std.mem.take(mut head.0), varargs: head.1, body: move code }
 }

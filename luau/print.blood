@@ -17,6 +17,19 @@ priv fn Printer.indent(mut p: Printer) {
     for _ in 0..p.depth { p.out.push("\t") }
 }
 
+/// Ends a statement with `ending`, which is ";" or nothing.
+priv fn Printer.end_line(mut p: Printer, ending: str) {
+    p.out.push(ending)
+    p.out.push("\n")
+}
+
+/// ` op `.
+priv fn Printer.sign(mut p: Printer, op: str) {
+    p.out.push(" ")
+    p.out.push(op)
+    p.out.push(" ")
+}
+
 /// A line of fixed text.
 priv fn Printer.line(mut p: Printer, text: str) {
     p.indent()
@@ -107,26 +120,26 @@ priv fn Printer.stmt(mut p: Printer, s: Stmt, ending: str) {
                 p.out.push(" = ")
                 p.list(values)
             }
-            p.out.push("$ending\n")
+            p.end_line(ending)
         }
         .Assign { target, op, value } => {
             p.indent()
             p.expr(target)
-            p.out.push(" $op ")
+            p.sign(op)
             p.expr(value)
-            p.out.push("$ending\n")
+            p.end_line(ending)
         }
         .AssignAll { targets, values } => {
             p.indent()
             p.list(targets)
             p.out.push(" = ")
             p.list(values)
-            p.out.push("$ending\n")
+            p.end_line(ending)
         }
         .Call(expr) => {
             p.indent()
             p.expr(expr)
-            p.out.push("$ending\n")
+            p.end_line(ending)
         }
         .Break => p.line("break")
         .Continue => p.line("continue")
@@ -161,15 +174,16 @@ priv fn Printer.stmt(mut p: Printer, s: Stmt, ending: str) {
             p.if_chain(s, "if")
             p.line("end")
         }
-        .NumFor { name, from, to, step, body } => {
+        .NumFor { range, body } => {
+            let r = range.view()
             p.indent()
             p.out.push("for ")
-            p.expr(name)
+            p.expr(r.name)
             p.out.push(" = ")
-            p.expr(from)
+            p.expr(r.from)
             p.out.push(", ")
-            p.expr(to)
-            if step is .Some(e) && !(e is .Num(text) && text == "1") {
+            p.expr(r.to)
+            if r.step is .Some(e) && !(e is .Num(text) && text == "1") {
                 p.out.push(", ")
                 p.expr(e)
             }
@@ -204,7 +218,8 @@ priv fn Printer.stmt(mut p: Printer, s: Stmt, ending: str) {
 priv fn Printer.if_chain(mut p: Printer, s: Stmt, word: str) {
     let .If { cond, yes, no, chained } = s else { return }
     p.indent()
-    p.out.push("$word ")
+    p.out.push(word)
+    p.out.push(" ")
     p.expr(cond)
     p.out.push(" then\n")
     p.block(yes)
@@ -218,7 +233,10 @@ priv fn Printer.if_chain(mut p: Printer, s: Stmt, word: str) {
 
 priv fn Printer.comment(mut p: Printer, text: str) {
     if !text.contains("\n") {
-        p.line("--$text")
+        p.indent()
+        p.out.push("--")
+        p.out.push(text)
+        p.out.push("\n")
         return
     }
     let eq = bracket_equals(text)
@@ -282,11 +300,12 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         .Str(text) => p.string(text, false)
         .VarArgs => p.out.push("...")
         .Name(name) => p.out.push(name)
-        .Temp { id, .. } => p.out.push(p.names.of.lookup(id) ?? "_")
+        .Temp { id, .. } => p.out.push(p.names.of[id])
         .Prop { base, name } => {
             p.expr(base.view())
             if is_name(name) {
-                p.out.push(".$name")
+                p.out.push(".")
+                p.out.push(name)
             } else {
                 p.out.push("[")
                 p.string(name, true)
@@ -305,7 +324,9 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         }
         .Method { base, name, args } => {
             p.expr(base.view())
-            p.out.push(":$name(")
+            p.out.push(":")
+            p.out.push(name)
+            p.out.push("(")
             p.list(args)
             p.out.push(")")
         }
@@ -332,7 +353,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         .Bin { op, left, right } => {
             let mine = precedence(e)
             p.operand(left.view(), mine, false)
-            p.out.push(" $op ")
+            p.sign(op)
             p.operand(right.view(), mine, true)
         }
         .Un { op, expr } => {
@@ -415,7 +436,8 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
 priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
     if key is .Str(text) {
         if is_name(text) {
-            p.out.push("$dot$text")
+            p.out.push(dot)
+            p.out.push(text)
         } else {
             p.out.push("[")
             p.string(text, true)
@@ -436,14 +458,20 @@ priv fn innermost(e: Expr) -> bool {
     }
 }
 
+priv fn Printer.quoted(mut p: Printer, text: str, quote: str) {
+    p.out.push(quote)
+    p.out.push(text)
+    p.out.push(quote)
+}
+
 priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
     if !text.contains("\n") {
         if !text.contains("\"") {
-            p.out.push("\"$text\"")
+            p.quoted(text, "\"")
             return
         }
         if !text.contains("'") {
-            p.out.push("'$text'")
+            p.quoted(text, "'")
             return
         }
     }

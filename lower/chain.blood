@@ -55,7 +55,7 @@ pub fn Lower.chain(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     let parts = split(a, id)
     let base = l.expr(a, mut out, parts.1)
     let temp: Option<luau.Expr> = .None
-    l.steps(a, mut out, parts.0, 0, base, mut temp)
+    l.steps(a, mut out, parts.0, 0, move base, mut temp)
 }
 
 /// Stores `value` in the variable a chain works in, declaring it the first time.
@@ -75,16 +75,16 @@ priv fn nil_check(id: luau.Expr, move body: Vec<luau.Stmt>) -> luau.Stmt {
     .If { cond: luau.binary(id.clone(), "~=", .Nil), yes: move body, no: [], chained: false }
 }
 
-pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<Item>, at: u64, start: luau.Expr, mut temp: Option<luau.Expr>) -> luau.Expr {
-    if at >= items.len() { return start.clone() }
+pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<Item>, at: u64, move start: luau.Expr, mut temp: Option<luau.Expr>) -> luau.Expr {
+    if at >= items.len() { return start }
     let item = items[at]
     if !item.opt && !item.call_opt {
-        let next = l.step(a, mut out, item, start)
-        return l.steps(a, mut out, items, at + 1, next, mut temp)
+        let next = l.step(a, mut out, item, move start)
+        return l.steps(a, mut out, items, at + 1, move next, mut temp)
     }
     let last = items[items.len() - 1].node
     let compound = item.access != item.node
-    let base = start.clone()
+    let base = move start
     let takes_self = false
     let self_arg: luau.Expr = .None
     if compound {
@@ -124,9 +124,9 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
         }
         next = l.gathered(a, item.node, luau.call(id.clone(), move given))
     } else {
-        next = l.step(a, mut inside, item, id)
+        next = l.step(a, mut inside, item, id.clone())
     }
-    let value = l.steps(a, mut inside, items, at + 1, next, mut temp)
+    let value = l.steps(a, mut inside, items, at + 1, move next, mut temp)
     let used = !(value is .None) && !is_statement(a, item.node)
     if used && !same_temp(id, value) {
         inside.push(.Assign { target: id.clone(), op: "=", value: move value })
@@ -143,13 +143,13 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
 }
 
 /// Lowers one step on a base known to be there.
-pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: Item, base: luau.Expr) -> luau.Expr {
+pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: Item, move base: luau.Expr) -> luau.Expr {
     match a.nodes[item.node].data {
         .Member { object, name, .. } => {
             l.not_any(a, object)
             l.not_method(a, item.node)
-            let whole = luau.prop(base.clone(), name)
-            l.deleted(a, mut out, item.node, whole)
+            let whole = luau.prop(move base, name)
+            l.deleted(a, mut out, item.node, move whole)
         }
         .Index { object, index, .. } => {
             l.not_any(a, object)
@@ -157,7 +157,7 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             l.not_method(a, item.node)
             let before: Vec<luau.Stmt> = []
             let by = l.expr(a, mut before, index)
-            let from = base.clone()
+            let from = move base
             let several = l.c.is_lua_tuple(l.bound(l.c.non_null(l.type_of(a, object))))
             if before.len() > 0 {
                 if several { from = .Array([move from]) }
@@ -166,22 +166,22 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             }
             if several && from.is_call() { return l.pick(move from, move by) }
             let whole = luau.index(move from, l.array_index(l.type_of(a, object), move by))
-            l.deleted(a, mut out, item.node, whole)
+            l.deleted(a, mut out, item.node, move whole)
         }
         .Call { args, .. } => {
-            if item.access == item.node { l.plain_call(a, mut out, item.node, base, args) } else { l.member_call(a, mut out, item.node, item.access, base, args) }
+            if item.access == item.node { l.plain_call(a, mut out, item.node, move base, args) } else { l.member_call(a, mut out, item.node, item.access, move base, args) }
         }
         _ => .None
     }
 }
 
 /// Writes `nil` when the access is what `delete` deletes.
-pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, whole: luau.Expr) -> luau.Expr {
+pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move whole: luau.Expr) -> luau.Expr {
     if a.nodes[a.parent(a.skip_up(id))].data is .Unary { op: .Delete, .. } {
-        out.push(.Assign { target: whole.clone(), op: "=", value: .Nil })
+        out.push(.Assign { target: move whole, op: "=", value: .Nil })
         return .None
     }
-    whole.clone()
+    whole
 }
 
 /// Whether `callee` is one of Roblox's own functions, rather than the program's.
@@ -198,7 +198,7 @@ pub fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Ve
     if !l.is_native(a, callee) { return }
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Call { .. } && l.maybe(l.type_of(a, args[i]), .Undefined) {
-            values[i] = .Paren(Box.new(values[i].clone()))
+            values[i] = .Paren(Box.new(luau.take(mut values[i])))
         }
     }
 }
@@ -210,7 +210,7 @@ pub fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Ve
     l.in_order(a, mut out, args)
 }
 
-pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
+pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move base: luau.Expr, args: Vec<u32>) -> luau.Expr {
     let .Call { callee, .. } = a.nodes[id].data else { return .None }
     l.not_any(a, callee)
     if a.nodes[callee].data is .Super { return l.super_call(a, mut out, callee, args) }
@@ -222,7 +222,7 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     let before: Vec<luau.Stmt> = []
     let values = l.args(a, mut before, args)
     l.solid_args(a, callee, mut values, args)
-    let func = base.clone()
+    let func = move base
     if before.len() > 0 && l.might_change(a, func, .Some(callee)) { func = l.keep(mut out, move func, "fn") }
     out.append_move(move before)
     l.gathered(a, id, luau.call(luau.indexable(move func), move values))
@@ -234,7 +234,7 @@ pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ca
     let values = if spreads { l.spread_across(a, mut out, callee, args) } else { l.args(a, mut out, args) }
     let kept: Vec<luau.Expr> = []
     for i in 0..values.len() {
-        let value = values[i].clone()
+        let value = luau.take(mut values[i])
         if l.might_change(a, value, if i < args.len() { .Some(args[i]) } else { .None }) {
             let name = name_or(value, "arg$i")
             value = l.keep(mut out, move value, name)
@@ -245,8 +245,8 @@ pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ca
 }
 
 /// `object.method(args)` and `object[key](args)`.
-pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
-    let from = base.clone()
+pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, move base: luau.Expr, args: Vec<u32>) -> luau.Expr {
+    let from = move base
     let object = a.children(access)[0]
     l.not_any(a, object)
     l.not_any(a, access)
@@ -259,7 +259,7 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             from = l.keep(mut out, move from, name)
         }
         out.append_move(move before)
-        return l.gathered(a, id, l.run_macro(a, mut out, id, found, from, values))
+        return l.gathered(a, id, l.run_macro(a, mut out, id, found, move from, move values))
     }
     let takes_self = l.c.takes_self(a, l.type_of(a, access))
     let before: Vec<luau.Stmt> = []
@@ -267,7 +267,7 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         let all: Vec<u32> = [index]
         all.append_copy(args)
         let values = l.args(a, mut before, all)
-        let by = values[0].clone()
+        let by = luau.take(mut values[0])
         let rest = values.slice(1, values.len())
         l.solid_args(a, access, mut rest, args)
         if before.len() > 0 && l.might_change(a, from, .Some(object)) {

@@ -7,7 +7,7 @@ priv fn ends_final(body: Vec<luau.Stmt>) -> bool { body.len() > 0 && is_final(bo
 
 /// Lowers the statements of `parent`, with the comments around them.
 pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>) -> Vec<luau.Stmt> {
-    let out: Vec<luau.Stmt> = []
+    let out: Vec<luau.Stmt> = Vec.with_capacity(ids.len())
     let file = a.file_of(parent)
     for id in ids {
         let before: Vec<luau.Stmt> = []
@@ -63,7 +63,7 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             let head = l.params(a, id, mut code)
             if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
             let is_local = !l.hoisted.contains(l.c.b.of[name])
-            done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: head.0.clone(), varargs: head.1, body: move code })
+            done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: std.mem.take(mut head.0), varargs: head.1, body: move code })
         }
         .Class { .. } => { return l.class_statement(a, id) }
         .Eval(expr) => { return l.eval(a, mut out, a.skip_down(expr)) }
@@ -124,19 +124,19 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
 // ---- Variables ----
 
 /// Declares `id` as `value`, or assigns it when it was declared earlier.
-pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, value: Option<luau.Expr>) -> luau.Expr {
+pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move value: Option<luau.Expr>) -> luau.Expr {
     l.check_name(a, id)
     let sym = l.c.b.of[id]
     if l.export_slot(sym) is .Some(slot) {
-        if value is .Some(v) { out.push(.Assign { target: slot.clone(), op: "=", value: v.clone() }) }
+        if move value is .Some(v) { out.push(.Assign { target: slot.clone(), op: "=", value: move v }) }
         return slot
     }
     let name = l.declared(a, id)
     l.hoist_case(a, id, sym)
     if l.hoisted.contains(sym) {
-        if value is .Some(v) { out.push(.Assign { target: name.clone(), op: "=", value: v.clone() }) }
+        if move value is .Some(v) { out.push(.Assign { target: name.clone(), op: "=", value: move v }) }
     } else {
-        out.push(.Local { names: [name.clone()], values: if value is .Some(v) { [v.clone()] } else { [] } })
+        out.push(.Local { names: [name.clone()], values: if move value is .Some(v) { [move v] } else { [] } })
     }
     name
 }
@@ -164,7 +164,7 @@ pub fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     let value: Option<luau.Expr> = .None
     if init is .Some(e) { value = .Some(l.expr(a, mut out, e)) }
     if a.nodes[name].data is .Ident(_) {
-        let _ = l.define(a, mut out, name, value)
+        let _ = l.define(a, mut out, name, move value)
         return
     }
     let .Some(whole) = value else { return }
@@ -259,24 +259,39 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
 // ---- Loops ----
 
 /// Every use of `sym` under `root`, leaving out where it is declared.
-pub fn Lower.uses(l: Lower, a: syntax.Ast, sym: u32, root: u32) -> Vec<u32> {
+pub fn Lower.uses(mut l: Lower, a: syntax.Ast, sym: u32, root: u32) -> Vec<u32> {
+    if l.uses_of is .None { l.uses_of = .Some(find_uses(l.c.b, a, a.file_of(root))) }
     let out: Vec<u32> = []
-    l.find_uses(a, sym, root, mut out)
+    if l.uses_of is .Some(all) {
+        let at = all.first.lookup(sym) ?? check.NO_SYM
+        while at != check.NO_SYM {
+            if a.within(at, root) { out.push(at) }
+            at = all.next[at - all.from]
+        }
+    }
     out
 }
 
-pub fn Lower.find_uses(l: Lower, a: syntax.Ast, sym: u32, at: u32, mut out: Vec<u32>) {
-    if a.nodes[at].data is .Ident(_) {
-        if l.c.b.of[at] == sym {
-            let declares = match a.nodes[a.parent(at)].data {
-                .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } => name == at
-                _ => false
-            }
-            if !declares { out.push(at) }
+priv fn find_uses(b: check.Bound, a: syntax.Ast, file: u64) -> Uses {
+    let from: u32 = if file == 0 { 0 } else { a.files[file - 1].root + 1 }
+    let end = a.files[file].root
+    let first: Map<u32, u32> = Map.new()
+    let next: Vec<u32> = Vec.filled((end - from).to_u64(), check.NO_SYM)
+    for i in 0..end - from {
+        // Backwards, so that each list is in the order of the file.
+        let id = end - 1 - i
+        if !(a.nodes[id].data is .Ident(_)) { continue }
+        let sym = b.of[id]
+        if sym == check.NO_SYM { continue }
+        let declares = match a.nodes[a.parent(id)].data {
+            .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } => name == id
+            _ => false
         }
-        return
+        if declares { continue }
+        next[id - from] = first.lookup(sym) ?? check.NO_SYM
+        first.insert(sym, id)
     }
-    for c in a.children(at) { l.find_uses(a, sym, c, mut out) }
+    Uses { first: move first, next: move next, from }
 }
 
 priv fn is_write(a: syntax.Ast, id: u32) -> bool {
@@ -349,7 +364,7 @@ pub fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<lua
     } else if op == syntax.Op.Gt {
         to = luau.offset(to, 1)
     }
-    out.push(.NumFor { name: move var, from: move from, to: move to, step: .Some(luau.number(step)), body: move code })
+    out.push(.NumFor { range: Box.new(luau.Range { name: move var, from: move from, to: move to, step: .Some(luau.number(step)) }), body: move code })
     .Some(out)
 }
 
