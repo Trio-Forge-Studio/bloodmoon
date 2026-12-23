@@ -1,0 +1,648 @@
+namespace check
+
+/// Something a file takes from another: one of its names, `EVERYTHING` or `EQUALS`.
+pub struct Remote {
+    /// The file, or `NO_SYM` when there is none, which is reported once.
+    pub file: u32
+    pub name: str
+    pub type_only: bool
+}
+
+/// The whole module, for `* as name`.
+pub const EVERYTHING: str = "*"
+/// What `export =` gives, or the whole module without one.
+pub const EQUALS: str = "export="
+
+/// One name a file exports. `value`, `ty` and `space` are what it means in that file.
+pub struct Export {
+    pub name: str
+    pub value: u32 = NO_SYM
+    pub ty: u32 = NO_SYM
+    pub space: u32 = NO_SYM
+    /// The declaration, specifier or `export default` that exports it first.
+    pub node: u32
+    /// For `export { from as name } from "spec"` and `export * as name from "spec"`.
+    pub from: Option<Remote> = .None
+    pub type_only: bool = false
+}
+
+pub struct Star {
+    pub node: u32
+    pub file: u32
+    pub type_only: bool
+}
+
+/// What a file exports, in the order TypeScript keeps: functions, then the rest as written.
+pub struct Exports {
+    pub list: Vec<Export> = []
+    pub stars: Vec<Star> = []
+}
+
+/// Whether a name can only be used as a type, and which statement says so.
+@derive(Copy, Eq)
+pub enum TypeOnly { No, Imported, Exported }
+
+/// What an imported name means once every re-export is followed.
+@derive(Copy)
+pub struct Meant {
+    pub value: u32 = NO_SYM
+    pub ty: u32 = NO_SYM
+    pub space: u32 = NO_SYM
+    pub type_only: TypeOnly = .No
+    /// There is no such thing, which is an error of its own where it is imported.
+    pub lost: bool = false
+}
+
+pub fn Exports.at(x: Exports, name: str) -> Option<u64> {
+    for i in 0..x.list.len() {
+        if x.list[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the names of a file are its own.
+pub fn has_own_names(a: syntax.Ast, file: u64) -> bool { a.files[file].origin is .Module | .Package }
+
+// ---- What a file declares for others ----
+
+/// The file a string node asks for.
+pub fn linked(a: syntax.Ast, spec: u32) -> u32 { a.files[a.file_of(spec)].links.lookup(a.spec_text(spec)) ?? NO_SYM }
+
+/// Declares what a file imports, once it has declared its own names.
+pub fn Bound.declare_imports(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        match a.nodes[s].data {
+            .Import { spec, name, space, items, type_only, .. } => {
+                let file = linked(a, spec)
+                if name is .Some(n) { b.declare_import(a, n, s, Remote { file, name: "default", type_only }) }
+                if space is .Some(n) { b.declare_import(a, n, s, Remote { file, name: EVERYTHING.clone(), type_only }) }
+                for i in items {
+                    let .Specifier { name: n, from, type_only: one } = a.nodes[i].data else { continue }
+                    b.declare_import(a, n, i, Remote { file, name: a.text(from ?? n), type_only: type_only || one })
+                }
+            }
+            .ImportRequire { name, spec, type_only, .. } => b.declare_import(a, name, s, Remote { file: linked(a, spec), name: EQUALS.clone(), type_only })
+            _ => {}
+        }
+    }
+}
+
+priv fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, move from: Remote) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    let sym = b.syms.len().to_u32()
+    b.syms.push(Symbol { name: text.clone(), kind: .Import, decls: [decl], exported: false, home: NO_SYM, assigned: false, lib: false })
+    b.imports.insert(sym, move from)
+    b.of[name] = sym
+    let top = b.scopes.len() - 1
+    let olds = [b.scopes[top].values.lookup(text), b.scopes[top].types.lookup(text), b.scopes[top].spaces.lookup(text)]
+    let twice = false
+    for old in olds {
+        if old is .Some(o) && b.syms[o].kind is .Import { twice = true }
+    }
+    if twice {
+        b.report(name, 2300, "Duplicate identifier '$text'.")
+        return
+    }
+    // A name of the file's own hides what is imported, which is an error when both mean the same.
+    if olds[0] is .Some(_) { b.clashes.push(Clash { name, sym, what: .Value }) } else { b.scopes[top].values.insert(text.clone(), sym) }
+    if olds[1] is .Some(_) { b.clashes.push(Clash { name, sym, what: .Type }) } else { b.scopes[top].types.insert(text.clone(), sym) }
+    if olds[2] is .Some(_) { b.clashes.push(Clash { name, sym, what: .Space }) } else { b.scopes[top].spaces.insert(text.clone(), sym) }
+}
+
+pub struct Clash {
+    pub name: u32
+    pub sym: u32
+    pub what: Meaning
+}
+
+/// The names a statement declares, and how.
+priv fn declares(a: syntax.Ast, s: u32) -> (Vec<u32>, syntax.Mods) {
+    match a.nodes[s].data {
+        .Var { decls, mods, .. } => {
+            let names: Vec<u32> = []
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, .. } { pattern_names(a, name, mut names) }
+            }
+            (names, mods)
+        }
+        .Func { name, mods, .. } | .Class { name, mods, .. } => (if name is .Some(n) { [n] } else { [] }, mods)
+        .Interface { name, mods, .. } | .Alias { name, mods, .. } | .Enum { name, mods, .. } | .Namespace { name, mods, .. }
+        | .ImportAlias { name, mods, .. } | .ImportRequire { name, mods, .. } => ([name], mods)
+        _ => ([], syntax.Mods {})
+    }
+}
+
+priv fn pattern_names(a: syntax.Ast, name: u32, mut out: Vec<u32>) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { pattern_names(a, inner, mut out) }
+            }
+        }
+        _ => out.push(name)
+    }
+}
+
+/// Lists what a file exports. Its scope is the innermost.
+pub fn Bound.list_exports(mut b: Bound, a: syntax.Ast, file: u64, stmts: Vec<u32>) -> Exports {
+    let out = Exports {}
+    // A declaration file that exports nothing by a list exports everything.
+    let implicit = a.files[file].origin is .Package
+    for s in stmts {
+        if a.nodes[s].data is .ExportList { .. } | .ExportAll { .. } | .ExportDefault(_) | .ExportEquals(_) { implicit = false }
+    }
+    for functions in [true, false] {
+        for s in stmts {
+            if (a.nodes[s].data is .Func { .. }) != functions { continue }
+            b.list_export(a, s, implicit, mut out)
+        }
+    }
+    if out.at(EQUALS) is .Some(i) && (out.list.len() > 1 || out.stars.len() > 0) {
+        b.report(out.list[i].node, 2309, "An export assignment cannot be used in a module with other exported elements.")
+    }
+    out
+}
+
+priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, mut out: Exports) {
+    match a.nodes[s].data {
+        .ExportList { items, spec, type_only } => {
+            for i in items {
+                let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
+                let source = a.text(from ?? name)
+                let e = Export { name: a.text(name), node: i, type_only: type_only || one }
+                if spec is .Some(at) {
+                    e.from = .Some(Remote { file: linked(a, at), name: move source, type_only: e.type_only })
+                } else {
+                    let top = b.scopes.len() - 1
+                    e.value = b.scopes[top].values.lookup(source) ?? NO_SYM
+                    e.ty = b.scopes[top].types.lookup(source) ?? NO_SYM
+                    e.space = b.scopes[top].spaces.lookup(source) ?? NO_SYM
+                }
+                b.add_export(mut out, move e)
+            }
+        }
+        .ExportAll { spec, name, type_only } => {
+            let file = linked(a, spec)
+            if name is .Some(n) {
+                b.add_export(mut out, Export { name: a.text(n), node: s, from: .Some(Remote { file, name: EVERYTHING.clone(), type_only }), type_only })
+            } else {
+                out.stars.push(Star { node: s, file, type_only })
+            }
+        }
+        .ExportDefault(expr) => b.export_value(a, s, expr, "default", mut out)
+        .ExportEquals(expr) => b.export_value(a, s, expr, EQUALS, mut out)
+        .Func { name: .None, mods, .. } => {
+            let sym = b.unnamed(s, .Func)
+            if mods.exported { b.add_export(mut out, Export { name: "default", node: s, value: sym }) }
+        }
+        .Class { name: .None, mods, .. } => {
+            let sym = b.unnamed(s, .Class)
+            if mods.exported { b.add_export(mut out, Export { name: "default", node: s, value: sym, ty: sym }) }
+        }
+        _ => {
+            let found = declares(a, s)
+            if !found.1.exported && !implicit { return }
+            for n in found.0 {
+                let .Ident(text) = a.nodes[n].data else { continue }
+                let top = b.scopes.len() - 1
+                let e = Export { name: if found.1.is_default { "default" } else { text.clone() }, node: s }
+                e.value = b.scopes[top].values.lookup(text) ?? NO_SYM
+                e.ty = b.scopes[top].types.lookup(text) ?? NO_SYM
+                e.space = b.scopes[top].spaces.lookup(text) ?? NO_SYM
+                for sym in [e.value, e.ty] {
+                    if sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
+                        b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
+                    }
+                }
+                b.add_export(mut out, move e)
+            }
+        }
+    }
+}
+
+/// A symbol for what `export default` gives without naming it.
+priv fn Bound.unnamed(mut b: Bound, node: u32, kind: SymKind) -> u32 {
+    let sym = b.syms.len().to_u32()
+    b.syms.push(Symbol { name: "default", kind, decls: [node], exported: true, home: NO_SYM, assigned: false, lib: false })
+    b.of[node] = sym
+    sym
+}
+
+/// `export default x` and `export = x` export all that a name means, or else a value.
+priv fn Bound.export_value(mut b: Bound, a: syntax.Ast, s: u32, expr: u32, name: str, mut out: Exports) {
+    let e = Export { name: name.clone(), node: s }
+    if a.nodes[expr].data is .Ident(text) {
+        let i = b.scopes.len()
+        while i > 0 {
+            i -= 1
+            if e.value == NO_SYM { e.value = b.scopes[i].values.lookup(text) ?? NO_SYM }
+            if e.ty == NO_SYM { e.ty = b.scopes[i].types.lookup(text) ?? NO_SYM }
+            if e.space == NO_SYM { e.space = b.scopes[i].spaces.lookup(text) ?? NO_SYM }
+        }
+    }
+    if e.value == NO_SYM && e.ty == NO_SYM && e.space == NO_SYM { e.value = b.unnamed(s, .Const) }
+    b.add_export(mut out, move e)
+}
+
+priv fn Bound.add_export(mut b: Bound, mut out: Exports, move e: Export) {
+    let .Some(at) = out.at(e.name) else {
+        out.list.push(move e)
+        return
+    }
+    let same = e.from is .None && out.list[at].from is .None && e.value == out.list[at].value && e.ty == out.list[at].ty
+    if same && !b.is_listed(e) && !b.is_listed(out.list[at]) { return }
+    // An interface and a value can both be the default.
+    if e.name == "default" && e.from is .None && !b.is_listed(e) && !b.is_listed(out.list[at]) {
+        if e.value == NO_SYM && out.list[at].ty == NO_SYM {
+            out.list[at].ty = e.ty
+            return
+        }
+        if out.list[at].value == NO_SYM && e.ty == NO_SYM {
+            out.list[at].value = e.value
+            return
+        }
+    }
+    if e.name == "default" || e.name == EQUALS {
+        b.report(e.node, 2528, "A module cannot have multiple default exports.")
+    } else {
+        b.report(e.node, 2300, "Duplicate identifier '${e.name}'.")
+    }
+}
+
+/// Whether a list or an expression exports it, rather than its own declaration.
+priv fn Bound.is_listed(b: Bound, e: Export) -> bool { b.listed.contains(e.node) }
+
+/// Notes which nodes export by a list or an expression.
+pub fn Bound.note_lists(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        match a.nodes[s].data {
+            .ExportList { items, .. } => {
+                for i in items { let _ = b.listed.insert(i) }
+            }
+            .ExportAll { .. } | .ExportDefault(_) | .ExportEquals(_) => { let _ = b.listed.insert(s) }
+            _ => {}
+        }
+    }
+}
+
+// ---- Following names from file to file ----
+
+/// Follows every import, now that each file's exports are listed.
+pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
+    // Only a file that another asks for needs to be a whole.
+    let asked: Set<u32> = Set.new()
+    for f in a.files {
+        for name in f.links.keys_view() {
+            if f.links.lookup(name) is .Some(to) { let _ = asked.insert(to) }
+        }
+    }
+    for i in 0..a.files.len() {
+        if !asked.contains(i.to_u32()) {
+            b.modules.push(NO_SYM)
+            continue
+        }
+        let sym = b.syms.len().to_u32()
+        b.syms.push(Symbol { name: "import(\"${without_ext(a.files[i].path)}\")", kind: .Module, decls: [a.files[i].root], exported: false, home: NO_SYM, assigned: false, lib: false })
+        b.modules.push(sym)
+    }
+    for i in 0..a.files.len() {
+        if !has_own_names(a, i) || b.modules[i] == NO_SYM { continue }
+        let held = Scope.new()
+        for name in b.names_of(i.to_u32()) {
+            let seen: Vec<(u32, str)> = []
+            let t = b.exported(i.to_u32(), name, mut seen)
+            if t.value != NO_SYM && t.type_only is .No { held.values.insert(name.clone(), t.value) }
+            if t.ty != NO_SYM { held.types.insert(name.clone(), t.ty) }
+            if t.space != NO_SYM { held.spaces.insert(name.clone(), t.space) }
+        }
+        b.members.insert(b.modules[i], move held)
+    }
+    let all: Vec<u32> = []
+    for sym in b.imports.keys_view() { all.push(sym) }
+    for sym in all {
+        let seen: Vec<(u32, str)> = []
+        let t = b.imported(sym, mut seen)
+        b.targets.insert(sym, t)
+    }
+    for clash in b.clashes {
+        let t = b.targets.lookup(clash.sym) ?? Meant {}
+        if t.means(clash.what) { b.diags.push(Diag { node: clash.name, code: 2440, text: "Import declaration conflicts with local declaration of '${b.syms[clash.sym].name}'." }) }
+    }
+}
+
+pub fn without_ext(path: str) -> str {
+    for e in [".d.ts", ".tsx", ".ts"] {
+        if path.ends_with(e) { return path[0..path.len() - e.len()].clone() }
+    }
+    path.clone()
+}
+
+pub fn Meant.means(t: Meant, what: Meaning) -> bool {
+    match what {
+        .Value => t.value != NO_SYM
+        .Type => t.ty != NO_SYM
+        .Space => t.space != NO_SYM
+    }
+}
+
+/// Every name a file exports, its own before those of `export *`.
+pub fn Bound.names_of(b: Bound, file: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Vec<u32> = []
+    b.add_names(file, mut seen, mut out)
+    out
+}
+
+priv fn Bound.add_names(b: Bound, file: u32, mut seen: Vec<u32>, mut out: Vec<str>) {
+    if file == NO_SYM || seen.contains(file) || file.to_u64() >= b.exports.len() { return }
+    let first = seen.len() == 0
+    seen.push(file)
+    for e in b.exports[file].list {
+        if e.name == EQUALS || (!first && e.name == "default") || out.contains(e.name) { continue }
+        out.push(e.name.clone())
+    }
+    for s in b.exports[file].stars { b.add_names(s.file, mut seen, mut out) }
+}
+
+/// What `file` exports as `name`.
+pub fn Bound.exported(b: Bound, file: u32, name: str, mut seen: Vec<(u32, str)>) -> Meant {
+    if file == NO_SYM { return Meant { lost: true } }
+    for s in seen {
+        if s.0 == file && s.1 == name { return Meant { lost: true } }
+    }
+    seen.push((file, name.clone()))
+    if b.exports[file].at(name) is .Some(i) {
+        let e = b.exports[file].list[i].clone()
+        if e.from is .Some(from) {
+            let t = b.remote(from, mut seen)
+            if e.type_only && t.type_only is .No { t.type_only = .Exported }
+            return t
+        }
+        let t = Meant {}
+        let parts = [(e.value, Meaning.Value), (e.ty, Meaning.Type), (e.space, Meaning.Space)]
+        for p in parts {
+            if p.0 == NO_SYM { continue }
+            let own = b.part(p.0, p.1, mut seen)
+            if own.type_only != TypeOnly.No { t.type_only = own.type_only }
+            if own.lost { t.lost = true }
+            match p.1 {
+                .Value => { t.value = own.value }
+                .Type => { t.ty = own.ty }
+                .Space => { t.space = own.space }
+            }
+        }
+        if e.type_only && t.type_only is .No { t.type_only = .Exported }
+        return t
+    }
+    if name != "default" && name != EQUALS {
+        for s in b.exports[file].stars {
+            // A missing file is reported where it is asked for, and could have any name.
+            if s.file == NO_SYM { return Meant { lost: true } }
+            let t = b.exported(s.file, name, mut seen)
+            if !t.lost {
+                if s.type_only && t.type_only is .No { t.type_only = .Exported }
+                return t
+            }
+        }
+    }
+    Meant { lost: true }
+}
+
+/// What a symbol of some file means, which may itself be imported.
+priv fn Bound.part(b: Bound, sym: u32, what: Meaning, mut seen: Vec<(u32, str)>) -> Meant {
+    if b.syms[sym].kind is .Import { return b.imported(sym, mut seen) }
+    match what {
+        .Value => Meant { value: sym }
+        .Type => Meant { ty: sym }
+        .Space => Meant { space: sym }
+    }
+}
+
+priv fn Bound.imported(b: Bound, sym: u32, mut seen: Vec<(u32, str)>) -> Meant {
+    if b.targets.lookup(sym) is .Some(done) { return done }
+    let .Some(from) = b.imports.lookup(sym) else { return Meant { lost: true } }
+    let t = b.remote(from, mut seen)
+    if from.type_only && t.type_only is .No { t.type_only = .Imported }
+    t
+}
+
+/// What `from` names in its file.
+pub fn Bound.remote(b: Bound, from: Remote, mut seen: Vec<(u32, str)>) -> Meant {
+    if from.file == NO_SYM { return Meant { lost: true } }
+    if b.exports[from.file].at(EQUALS) is .Some(_) {
+        let whole = b.exported(from.file, EQUALS, mut seen)
+        if from.name == EQUALS || from.name == EVERYTHING || from.name == "default" { return whole }
+        // A member of what the file is.
+        let t = Meant {}
+        if whole.space != NO_SYM && b.members.get_view(whole.space) is .Some(held) {
+            t.value = held.values.lookup(from.name) ?? NO_SYM
+            t.ty = held.types.lookup(from.name) ?? NO_SYM
+            t.space = held.spaces.lookup(from.name) ?? NO_SYM
+        }
+        t.lost = t.value == NO_SYM && t.ty == NO_SYM && t.space == NO_SYM
+        return t
+    }
+    if from.name == EQUALS || from.name == EVERYTHING {
+        let sym = b.modules[from.file]
+        return Meant { value: sym, space: sym }
+    }
+    let t = b.exported(from.file, from.name, mut seen)
+    if t.lost && from.name == "default" && b.declares_only.contains(from.file) && b.exports[from.file].at("default") is .None {
+        // `allowSyntheticDefaultImports`: a declaration file without a default is its own.
+        let sym = b.modules[from.file]
+        return Meant { value: sym, space: sym }
+    }
+    t
+}
+
+// ---- Resolving uses ----
+
+/// What `sym` means where `id` uses it. For an imported name, that is in another file.
+pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meaning) -> u32 {
+    if !(b.syms[sym].kind is .Import) { return sym }
+    b.uses.insert(id, sym)
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    match what {
+        .Value => {
+            if !in_type_query(a, id) {
+                let name = b.syms[sym].name.clone()
+                if t.type_only is .Imported { b.report(id, 1361, "'$name' cannot be used as a value because it was imported using 'import type'.") }
+                if t.type_only is .Exported { b.report(id, 1362, "'$name' cannot be used as a value because it was exported using 'export type'.") }
+                let _ = b.used.insert(sym)
+            }
+            t.value
+        }
+        .Type => b.through(t.ty, .Type) ?? NO_SYM
+        .Space => b.through(t.space, .Space) ?? NO_SYM
+    }
+}
+
+/// Whether an imported name means nothing of this kind, so that a name further out counts.
+pub fn Bound.passes(b: Bound, sym: u32, what: Meaning) -> bool {
+    if !(b.syms[sym].kind is .Import) { return false }
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    !t.lost && !t.means(what)
+}
+
+/// Reports a name that is not there, or that is only the other kind of thing.
+pub fn Bound.unknown(mut b: Bound, id: u32, name: str, is_type: bool) {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let other = if is_type { b.scopes[i].values.lookup(name) } else { b.scopes[i].types.lookup(name) }
+        if other is .Some(sym) && b.syms[sym].kind is .Import {
+            if is_type {
+                b.report(id, 2749, "'$name' refers to a value, but is being used as a type here. Did you mean 'typeof $name'?")
+            } else {
+                b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.")
+            }
+            return
+        }
+    }
+    b.report(id, 2304, "Cannot find name '$name'.")
+}
+
+/// Resolves a statement that imports or exports. Answers whether `id` is one.
+pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Import { spec, name, space, items, bare, .. } => {
+            if bare { return true }
+            if !b.has_module(a, spec) { return true }
+            if name is .Some(n) { b.check_remote(a, n, "default", spec) }
+            if space is .Some(n) { b.check_remote(a, n, EVERYTHING, spec) }
+            for i in items {
+                let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
+                b.check_remote(a, from ?? n, a.text(from ?? n), spec)
+            }
+        }
+        .ImportRequire { spec, .. } => { let _ = b.has_module(a, spec) }
+        .ExportAll { spec, name, .. } => {
+            if !b.has_module(a, spec) { return true }
+            let file = linked(a, spec)
+            if name is .None && b.exports[file].at(EQUALS) is .Some(_) {
+                b.report(spec, 2498, "Module '\"${a.spec_text(spec)}\"' uses 'export =' and cannot be used with 'export *'.")
+            }
+            if name is .None { b.check_stars(a, id, file) }
+        }
+        .ExportList { items, spec, type_only } => {
+            if spec is .Some(at) {
+                if !b.has_module(a, at) { return true }
+                for i in items {
+                    let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
+                    b.check_remote(a, from ?? n, a.text(from ?? n), at)
+                }
+                return true
+            }
+            for i in items {
+                let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
+                b.visit_exported(a, from ?? name, type_only || one)
+            }
+        }
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            // The name of a type alone exports the type.
+            if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Type) is .Some(sym) {
+                let _ = b.follow(a, expr, sym, .Type)
+                return true
+            }
+            b.visit(a, expr)
+        }
+        .ExportAs(_) => {}
+        .ImportCall(args) => {
+            b.visit_all(a, args)
+            if args.len() == 1 && a.nodes[args[0]].data is .Str(_) { let _ = b.has_module(a, args[0]) }
+        }
+        _ => { return false }
+    }
+    true
+}
+
+/// Resolves a name in `export { ... }`, which must be the file's own or imported.
+priv fn Bound.visit_exported(mut b: Bound, a: syntax.Ast, id: u32, type_only: bool) {
+    let .Ident(name) = a.nodes[id].data else { return }
+    let top = b.scopes.len() - 1
+    let value = b.scopes[top].values.lookup(name)
+    let found = value is .Some(_) || b.scopes[top].types.lookup(name) is .Some(_) || b.scopes[top].spaces.lookup(name) is .Some(_)
+    if !found {
+        if b.find(name, .Value) is .Some(_) || b.find(name, .Type) is .Some(_) {
+            b.report(id, 2661, "Cannot export '$name'. Only local declarations can be exported from a module.")
+        } else {
+            b.report(id, 2304, "Cannot find name '$name'.")
+        }
+        return
+    }
+    let .Some(sym) = value else { return }
+    if !(b.syms[sym].kind is .Import) {
+        b.of[id] = sym
+        return
+    }
+    b.uses.insert(id, sym)
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    b.of[id] = t.value
+    if !type_only && t.value != NO_SYM && t.type_only is .No { let _ = b.used.insert(sym) }
+}
+
+/// Whether a file has something to import, reporting it at `spec` when it does not.
+priv fn Bound.has_module(mut b: Bound, a: syntax.Ast, spec: u32) -> bool {
+    let file = linked(a, spec)
+    let name = a.spec_text(spec)
+    if file == NO_SYM {
+        b.report(spec, 2307, "Cannot find module '$name' or its corresponding type declarations.")
+        return false
+    }
+    if !has_own_names(a, file.to_u64()) {
+        b.report(spec, 2306, "File '${a.files[file].path}' is not a module.")
+        return false
+    }
+    true
+}
+
+/// Reports `name`, taken from the file `spec` names, when that file does not have it.
+priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec: u32) {
+    let file = linked(a, spec)
+    let from = Remote { file, name: name.clone(), type_only: false }
+    let seen: Vec<(u32, str)> = []
+    let t = b.remote(from, mut seen)
+    let shown = "Module '\"${a.spec_text(spec)}\"'"
+    if b.exports[file].at(EQUALS) is .Some(_) {
+        let is_plain = t.value != NO_SYM && !(b.syms[t.value].kind is .Const | .Let | .Module | .Enum) && t.space == NO_SYM
+        if name == EVERYTHING && is_plain {
+            b.report(spec, 2497, "This module can only be referenced with ECMAScript imports/exports by turning on the 'esModuleInterop' flag and referencing its default export.")
+        } else if t.lost && name != EVERYTHING && name != "default" {
+            b.report(id, 0, "Bloodmoon does not support importing a property of an `export =` value yet")
+        }
+        return
+    }
+    if !t.lost { return }
+    if name == "default" {
+        b.report(id, 1192, "$shown has no default export.")
+    } else if b.exports[file].at("default") is .Some(_) {
+        b.report(id, 2614, "$shown has no exported member '$name'. Did you mean to use 'import $name from \"${a.spec_text(spec)}\"' instead?")
+    } else if b.files[file].values.contains(name) || b.files[file].types.contains(name) {
+        b.report(id, 2459, "$shown declares '$name' locally, but it is not exported.")
+    } else {
+        b.report(id, 2305, "$shown has no exported member '$name'.")
+    }
+}
+
+/// Reports a name two `export *` of a file both give, with different meanings.
+priv fn Bound.check_stars(mut b: Bound, a: syntax.Ast, id: u32, file: u32) {
+    let own = a.file_of(id)
+    let before: Vec<Star> = []
+    for s in b.exports[own].stars {
+        if s.node == id { break }
+        before.push(s.clone())
+    }
+    for name in b.names_of(file) {
+        if name == "default" || b.exports[own].at(name) is .Some(_) { continue }
+        for s in before {
+            if s.file == NO_SYM { continue }
+            let here: Vec<(u32, str)> = []
+            let mine = b.exported(file, name, mut here)
+            let there: Vec<(u32, str)> = []
+            let first = b.exported(s.file, name, mut there)
+            if first.lost || mine.lost || (first.value == mine.value && first.ty == mine.ty && first.space == mine.space) { continue }
+            b.report(id, 2308, "Module \"${a.files[s.file].path}\" has already exported a member named '$name'. Consider explicitly re-exporting to resolve the ambiguity.")
+            break
+        }
+    }
+}

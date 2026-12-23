@@ -71,6 +71,16 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: std.mem.take(mut head.0), varargs: head.1, body: move code })
         }
         .Class { .. } => { return l.class_statement(a, id) }
+        .Func { name: .None, kind: .Decl, body: .Some(body), .. } => {
+            let code: Vec<luau.Stmt> = []
+            let head = l.params(a, id, mut code)
+            if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
+            done.push(.Func { name: luau.name("default"), method: .None, is_local: true, params: head.0.clone(), varargs: head.1, body: move code })
+        }
+        .Import { .. } => l.import_statement(a, mut done, id)
+        .ImportRequire { name, spec, .. } => l.require_statement(a, mut done, name, spec)
+        .ExportList { .. } | .ExportAll { .. } => l.export_from(a, mut done, id)
+        .ExportDefault(_) | .ExportEquals(_) => l.export_value(a, mut out, mut done, id)
         .Eval(expr) => { return l.eval(a, mut out, a.skip_down(expr)) }
         .If { .. } => done.push(l.if_statement(a, mut out, id))
         .While { cond, body } => {
@@ -465,52 +475,4 @@ priv fn before_continue(body: Vec<luau.Stmt>, extra: Vec<luau.Stmt>) -> Vec<luau
         }
     }
     out
-}
-
-// ---- Exports ----
-
-priv fn is_declared(a: syntax.Ast, decl: u32) -> bool {
-    let at = decl
-    loop {
-        match a.nodes[at].data {
-            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } | .Enum { mods, .. } | .Class { mods, is_expr: false, .. } | .Namespace { mods, .. } => { return mods.declared }
-            .File(_) => { return false }
-            _ => { at = a.parent(at) }
-        }
-    }
-}
-
-/// Ends the file by returning what it exports.
-pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.Stmt>) {
-    let names: Vec<str> = []
-    let changes = false
-    for i in 0..l.c.b.syms.len() {
-        let s = l.c.b.syms[i].clone()
-        if !s.exported || s.lib || s.home != check.NO_SYM || a.file_of(s.decls[0]) != file || !l.leaves_name(i.to_u32()) || is_declared(a, s.decls[0]) { continue }
-        if s.kind is .Namespace && !check.is_value(a, s.decls[0]) { continue }
-        if l.is_mutable(l.c.b.value_of(i.to_u32())) { changes = true } else { names.push(s.name.clone()) }
-    }
-    let exports = luau.name("exports")
-    if changes {
-        let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
-        all.append_cloned(body)
-        for n in names { all.push(.Assign { target: luau.prop(exports.clone(), n), op: "=", value: luau.name(n) }) }
-        all.push(.Return([exports.clone()]))
-        body = move all
-    } else if names.len() > 0 {
-        let fields: Vec<luau.Field> = []
-        for n in names { fields.push(luau.Field { key: luau.string(n), value: luau.name(n) }) }
-        body.push(.Return([.Table(move fields)]))
-    } else if body.len() == 0 || !ends_returning(body) {
-        body.push(.Return([.Nil]))
-    }
-}
-
-priv fn ends_returning(body: Vec<luau.Stmt>) -> bool {
-    let i = body.len()
-    while i > 0 {
-        i -= 1
-        if !(body[i] is .Comment(_)) { return body[i] is .Return(_) }
-    }
-    false
 }

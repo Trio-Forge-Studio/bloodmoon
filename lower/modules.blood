@@ -1,0 +1,257 @@
+namespace lower
+
+/// What a file's Luau needs to know of the project around it.
+pub struct Place {
+    pub runtime: Runtime
+    /// By module name: how to reach it, from a declaration and from `import()`.
+    pub routes: Map<str, Route> = Map.new()
+    pub lazy: Map<str, Route> = Map.new()
+    /// Whether it becomes a ModuleScript, which has to return something.
+    pub is_module: bool = true
+}
+
+/// The arguments that lead `TS.import` from a file to a module.
+pub enum Route {
+    Parts { parts: Vec<luau.Expr> }
+    /// roblox-ts refuses the import, or the whole file, which it reports at its start.
+    Wrong { text: str, whole_file: bool }
+}
+
+/// A file in the usual place of the usual game.
+pub fn Place.standard() -> Place { Place { runtime: default_runtime() } }
+
+/// `TS.import(script, ...)` for the module `spec` names.
+pub fn Lower.import_expr(mut l: Lower, a: syntax.Ast, spec: u32, lazy: bool) -> luau.Expr {
+    let name = a.spec_text(spec)
+    let args: Vec<luau.Expr> = [luau.name("script")]
+    match if lazy { l.place.lazy.lookup(name) } else { l.place.routes.lookup(name) } {
+        .Some(.Parts(parts)) => args.append_cloned(parts)
+        .Some(.Wrong { text, whole_file }) => l.report(if whole_file { a.files[a.file_of(spec)].root } else { spec }, text)
+        .None => l.report(spec, "Could not find file for import. Did you forget to `npm install`?")
+    }
+    luau.call(l.ts("import"), move args)
+}
+
+/// `import("x")`.
+pub fn Lower.import_call(mut l: Lower, a: syntax.Ast, id: u32, args: Vec<u32>) -> luau.Expr {
+    if args.len() == 0 || !(a.nodes[args[0]].data is .Str(_)) {
+        l.report(id, "Module specifiers must be a string literal.")
+        return .None
+    }
+    let found = l.import_expr(a, args[0], true)
+    let resolve = luau.name("resolve")
+    let body: Vec<luau.Stmt> = [.Call(luau.call(resolve.clone(), [move found]))]
+    luau.call(luau.prop(l.ts("Promise"), "new"), [.Func { params: [move resolve], varargs: false, body: move body }])
+}
+
+/// The name of the variable that holds a module: the end of its path.
+priv fn module_temp(spec: str) -> str {
+    let parts = spec.split("/")
+    let out: Vec<u8> = []
+    let last = parts[parts.len() - 1].clone()
+    // JavaScript counts a character outside the basic plane as two.
+    for c in last.chars() {
+        let plain = c < 128 && (syntax.is_word_part(c.to_u8()) && c != '$')
+        if plain { out.push(c.to_u8()) } else { out.push('_') }
+        if c > 65535 { out.push('_') }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+/// Whether a symbol is there at run time.
+pub fn Lower.is_value(l: Lower, a: syntax.Ast, sym: u32) -> bool {
+    if !l.leaves_name(sym) { return false }
+    if !(l.c.b.syms[sym].kind is .Namespace) { return true }
+    for d in l.c.b.syms[sym].decls {
+        if check.is_value(a, d) { return true }
+    }
+    false
+}
+
+/// Whether the imported name `id` declares needs a variable: something reads it.
+priv fn Lower.keeps_import(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let sym = l.c.b.of[id]
+    let t = l.c.b.targets.lookup(sym) ?? check.Meant {}
+    l.c.b.used.contains(sym) && l.is_value(a, t.value)
+}
+
+pub fn Lower.import_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
+    let .Import { spec, name, space, items, type_only, bare } = a.nodes[id].data else { return }
+    if type_only { return }
+    if bare {
+        done.push(.Call(l.import_expr(a, spec, false)))
+        return
+    }
+    let uses: u64 = if space is .Some(_) { 1 } else { 0 }
+    let has_default = name is .Some(n) && l.keeps_import(a, n)
+    if has_default { uses += 1 }
+    let kept: Vec<u32> = []
+    for i in items {
+        if a.nodes[i].data is .Specifier { name: n, .. } && l.keeps_import(a, n) { kept.push(i) }
+    }
+    uses += kept.len()
+    if uses == 0 { return }
+    let from = l.import_expr(a, spec, false)
+    if uses > 1 { from = l.keep(mut done, from.clone(), module_temp(a.spec_text(spec))) }
+    if has_default && name is .Some(n) {
+        let file = check.linked(a, spec)
+        let is_named = l.c.b.names_of(file).contains("default")
+        let value = if is_named { luau.prop(from.clone(), "default") } else { from.clone() }
+        let _ = l.define(a, mut done, n, .Some(move value))
+    }
+    if space is .Some(n) { let _ = l.define(a, mut done, n, .Some(from.clone())) }
+    for i in kept {
+        let .Specifier { name: n, from: other, .. } = a.nodes[i].data else { continue }
+        let _ = l.define(a, mut done, n, .Some(luau.prop(from.clone(), a.text(other ?? n))))
+    }
+}
+
+/// `import x = require("y")`, which stays even when nothing reads it.
+pub fn Lower.require_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, name: u32, spec: u32) {
+    let found = l.import_expr(a, spec, false)
+    let t = l.c.b.targets.lookup(l.c.b.of[name]) ?? check.Meant {}
+    if l.is_value(a, t.value) { let _ = l.define(a, mut done, name, .Some(move found)) }
+}
+
+/// `export { a as b } from "x"`, `export * from "x"` and `export * as n from "x"`.
+pub fn Lower.export_from(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
+    let exports = luau.name("exports")
+    match a.nodes[id].data {
+        .ExportAll { spec, name, type_only } => {
+            if type_only { return }
+            let from = l.import_expr(a, spec, false)
+            if name is .Some(n) {
+                done.push(.Assign { target: luau.prop(move exports, a.text(n)), op: "=", value: move from })
+            } else {
+                let k = l.temp("k")
+                let v = l.temp("v")
+                // A declaration file's module may give nothing.
+                let all = luau.binary(move from, "or", .Table([]))
+                done.push(.For { names: [k.clone(), v.clone()], expr: move all, body: [.Assign { target: luau.index(move exports, move k), op: "=", value: move v }] })
+            }
+            l.exports_early = true
+        }
+        .ExportList { items, spec: .Some(spec), type_only } => {
+            if type_only { return }
+            let kept: Vec<u32> = []
+            let file = check.linked(a, spec)
+            for i in items {
+                let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
+                let seen: Vec<(u32, str)> = []
+                let t = l.c.b.remote(check.Remote { file, name: a.text(from ?? name), type_only: false }, mut seen)
+                if !one && l.is_value(a, t.value) { kept.push(i) }
+            }
+            if kept.len() == 0 { return }
+            let whole = l.import_expr(a, spec, false)
+            if kept.len() > 1 { whole = l.keep(mut done, whole.clone(), module_temp(a.spec_text(spec))) }
+            for i in kept {
+                let .Specifier { name, from, .. } = a.nodes[i].data else { continue }
+                done.push(.Assign { target: luau.prop(exports.clone(), a.text(name)), op: "=", value: luau.prop(whole.clone(), a.text(from ?? name)) })
+            }
+            l.exports_early = true
+        }
+        _ => {}
+    }
+}
+
+/// `export default expr` and `export = expr`.
+pub fn Lower.export_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, id: u32) {
+    let equals = a.nodes[id].data is .ExportEquals(_)
+    let expr = a.children(id)[0]
+    let file = a.file_of(id)
+    let sym = l.c.b.of[expr]
+    if a.nodes[expr].data is .Ident(_) && l.c.b.uses.lookup(expr) is .None && sym != check.NO_SYM && l.is_mutable(sym) {
+        l.report(id, "Cannot use `export =` on a `let` variable!")
+    }
+    // A type leaves nothing.
+    let seen: Vec<(u32, str)> = []
+    let t = l.c.b.exported(file.to_u32(), if equals { check.EQUALS } else { "default" }, mut seen)
+    if !l.is_value(a, t.value) { return }
+    let value = l.expr(a, mut out, expr)
+    if !equals {
+        done.push(.Local { names: [luau.name("default")], values: [move value] })
+        return
+    }
+    l.exports_whole = true
+    let all = a.children(a.files[file].root)
+    if all[all.len() - 1] == id { done.push(.Return([move value])) } else { done.push(.Local { names: [luau.name("exports")], values: [move value] }) }
+}
+
+/// Finds the names an importer must see change: `exports.x` stands for each everywhere.
+pub fn Lower.find_slots(mut l: Lower, a: syntax.Ast, file: u64) {
+    for e in l.c.b.exports[file].list {
+        if e.from is .Some(_) || e.value == check.NO_SYM || !l.is_mutable(e.value) { continue }
+        // The last name wins when one variable has several.
+        l.slots.insert(e.value, e.name.clone())
+    }
+}
+
+/// `exports.x` for an exported `let`, which importers must see change.
+pub fn Lower.export_slot(l: Lower, sym: u32) -> Option<luau.Expr> {
+    if l.slots.lookup(sym) is .Some(name) { return .Some(luau.prop(luau.name("exports"), name)) }
+    if sym == check.NO_SYM || !l.c.b.syms[sym].exported || !l.is_mutable(sym) { return .None }
+    l.container_of(sym)
+}
+
+/// Whether `declare` covers the declaration that exports a name.
+priv fn is_declared(a: syntax.Ast, node: u32) -> bool {
+    match a.nodes[node].data {
+        .Var { mods, .. } | .Func { mods, .. } | .Enum { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } => mods.declared
+        _ => false
+    }
+}
+
+/// The local variable that holds what `e` exports.
+priv fn Lower.export_source(l: Lower, a: syntax.Ast, e: check.Export) -> str {
+    match a.nodes[e.node].data {
+        .Specifier { name, from, .. } => a.text(from ?? name)
+        .Func { name: .Some(name), .. } | .Class { name: .Some(name), .. } => a.text(name)
+        _ => e.name.clone()
+    }
+}
+
+/// Ends the file by returning what it exports.
+pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.Stmt>) {
+    let exports = luau.name("exports")
+    if l.exports_whole {
+        let all = a.children(a.files[file].root)
+        if !(a.nodes[all[all.len() - 1]].data is .ExportEquals(_)) { body.push(.Return([move exports])) }
+        return
+    }
+    let early = l.exports_early
+    let pairs: Vec<(str, str)> = []
+    for e in l.c.b.exports[file].list.clone() {
+        if e.from is .Some(_) { continue }
+        let seen: Vec<(u32, str)> = []
+        let t = l.c.b.exported(file.to_u32(), e.name, mut seen)
+        if !l.is_value(a, t.value) { continue }
+        if l.is_mutable(l.c.b.value_of(t.value)) {
+            early = true
+            continue
+        }
+        if is_declared(a, e.node) { continue }
+        pairs.push((e.name.clone(), l.export_source(a, e)))
+    }
+    if early {
+        let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
+        all.append_move(std.mem.take(mut body))
+        for p in pairs { all.push(.Assign { target: luau.prop(exports.clone(), p.0), op: "=", value: luau.name(p.1) }) }
+        all.push(.Return([move exports]))
+        body = move all
+    } else if pairs.len() > 0 {
+        let fields: Vec<luau.Field> = []
+        for p in pairs { fields.push(luau.Field { key: luau.string(p.0), value: luau.name(p.1) }) }
+        body.push(.Return([.Table(move fields)]))
+    } else if l.place.is_module && !ends_returning(body) {
+        body.push(.Return([.Nil]))
+    }
+}
+
+priv fn ends_returning(body: Vec<luau.Stmt>) -> bool {
+    let i = body.len()
+    while i > 0 {
+        i -= 1
+        if !(body[i] is .Comment(_)) { return body[i] is .Return(_) }
+    }
+    false
+}

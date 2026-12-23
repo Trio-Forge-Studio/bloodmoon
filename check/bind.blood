@@ -18,6 +18,10 @@ pub enum SymKind {
     Class
     Namespace
     ImportAlias
+    /// A name a file imports; `Bound.targets` says what it means.
+    Import
+    /// All that a file exports, for `import * as name`.
+    Module
 }
 
 /// One name, in either the value or the type namespace.
@@ -52,12 +56,29 @@ pub struct Bound {
     pub global_this: u32
     /// The first node of the program's own files. The library's come before it.
     pub user: u32
-    /// By symbol: the members of an enum, or the exports of a namespace.
+    /// Where the program's own files end. Those of packages come after them.
+    pub past: u32
+    /// By symbol: the members of an enum, or what a namespace or a file exports.
     pub members: Map<u32, Scope>
     /// By namespace declaration: the names it keeps to itself, until they are resolved.
     pub locals: Map<u32, Scope>
     /// By symbol: what `import A = N.B` stands for.
     pub aliases: Map<u32, Target>
+    /// By file: what it exports, and the symbol for all of it.
+    pub exports: Vec<Exports> = []
+    pub modules: Vec<u32> = []
+    /// By imported name: where it comes from, and what that turns out to mean.
+    pub imports: Map<u32, Remote> = Map.new()
+    pub targets: Map<u32, Meant> = Map.new()
+    /// By identifier: the imported name it uses. `of` has what that means.
+    pub uses: Map<u32, u32> = Map.new()
+    /// Imported names that something uses as a value.
+    pub used: Set<u32> = Set.new()
+    /// Nodes that export by a list or an expression.
+    pub listed: Set<u32> = Set.new()
+    pub clashes: Vec<Clash> = []
+    /// The files that are declarations of a package.
+    pub declares_only: Set<u32> = Set.new()
     priv scopes: Vec<Scope>
     priv lib: bool
 }
@@ -100,18 +121,32 @@ pub fn is_keyword_type(name: str) -> bool { is_intrinsic(name) && name != "defin
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: Vec.filled(a.nodes.len(), NO_SYM), diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), locals: Map.new(), aliases: Map.new(), scopes: [], lib: true }
-    for f in a.files {
-        if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
+    let b = Bound { syms: [], of: Vec.filled(a.nodes.len(), NO_SYM), diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, user: a.nodes.len().to_u32(), past: a.nodes.len().to_u32(), members: Map.new(), locals: Map.new(), aliases: Map.new(), scopes: [], lib: true }
+    for i in 0..a.files.len() {
+        let first = a.files[i].first
+        if a.files[i].origin == syntax.Origin.Module && first < b.user { b.user = first }
+        if a.files[i].origin == syntax.Origin.Package {
+            let _ = b.declares_only.insert(i.to_u32())
+            if first < b.past { b.past = first }
+        }
     }
     b.push()
     b.builtins(a)
     for i in 0..a.files.len() {
         b.enter(a, i)
-        b.hoist(a, a.children(a.files[i].root))
+        let stmts = a.children(a.files[i].root)
+        b.hoist(a, stmts)
+        if has_own_names(a, i) {
+            b.declare_imports(a, stmts)
+            b.note_lists(a, stmts)
+            b.exports.push(b.list_exports(a, i, stmts))
+        } else {
+            b.exports.push(Exports {})
+        }
         b.leave(a, i)
     }
     b.fill_global_this()
+    b.link(a)
     b.resolve_aliases(a)
     for i in 0..a.files.len() {
         b.enter(a, i)
@@ -123,7 +158,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
 
 /// Opens the scope of file `i`, with what it declared the last time.
 pub fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
-    b.lib = a.files[i].origin != syntax.Origin.Module
+    b.lib = !has_own_names(a, i)
     if b.lib { return }
     b.scopes.push(if i < b.files.len() { std.mem.replace(mut b.files[i], Scope.new()) } else { Scope.new() })
 }
@@ -131,7 +166,7 @@ pub fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
 /// Closes the scope of file `i` and keeps it in `files`.
 pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
     while b.files.len() <= i { b.files.push(Scope.new()) }
-    if a.files[i].origin != syntax.Origin.Module { return }
+    if !has_own_names(a, i) { return }
     b.files[i] = b.scopes[b.scopes.len() - 1].clone()
     b.pop()
 }
@@ -215,7 +250,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
     while i > 0 {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
-        if hit == NO_SYM { continue }
+        if hit == NO_SYM || b.passes(hit, what) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
     }
@@ -228,6 +263,10 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
     match a.nodes[id].data {
         .Ident(_) => {
             let sym = b.of[id]
+            if b.uses.lookup(id) is .Some(from) {
+                b.report(id, 2632, "Cannot assign to '${b.syms[from].name}' because it is an import.")
+                return
+            }
             if sym == NO_SYM { return }
             b.syms[sym].assigned = true
             if sym == b.global_this {
@@ -314,21 +353,18 @@ pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
 }
 
 pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
+    if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
-            if b.find(name, .Value) is .Some(sym) {
-                b.of[id] = sym
-            } else {
-                b.report(id, 2304, "Cannot find name '$name'.")
-            }
+            if b.find(name, .Value) is .Some(sym) { b.of[id] = b.follow(a, id, sym, .Value) } else { b.unknown(id, name, false) }
         }
         .TName { name, args } => {
             b.visit_all(a, args)
             if is_keyword_type(name) { return }
             if b.find(name, .Type) is .Some(sym) {
-                b.of[id] = sym
+                b.of[id] = b.follow(a, id, sym, .Type)
             } else if !is_intrinsic(name) {
-                b.report(id, 2304, "Cannot find name '$name'.")
+                b.unknown(id, name, true)
             }
         }
         .Prop { key, value } => {

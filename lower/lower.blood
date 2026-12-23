@@ -17,9 +17,16 @@ pub struct Lower {
     pub hoists: Map<u32, Vec<str>>
     /// Variables of type `any` already reported.
     pub any_seen: Set<u32>
-    /// Where the runtime library is, and whether anything so far needs it.
-    pub runtime: Runtime
+    /// What the project says of this file.
+    pub place: Place
+    /// Whether anything so far needs the runtime library.
     pub uses_runtime: bool
+    /// Exported variables that change, by the name importers read them from.
+    pub slots: Map<u32, str> = Map.new()
+    /// Something is written to `exports` before the file ends.
+    pub exports_early: bool = false
+    /// `export =` says what the file gives.
+    pub exports_whole: bool = false
     /// The `try` statements around the code being lowered, in this function or not.
     pub tries: Vec<TryUses> = []
     /// By class: the variable that holds it inside itself.
@@ -64,14 +71,15 @@ pub struct Tree {
 }
 
 /// The Luau for file `at` of `a`.
-pub fn file(move c: check.Checker, a: syntax.Ast, at: u64) -> Done {
-    let t = tree(move c, a, at)
+pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Done {
+    let t = tree(move c, a, at, move place)
     Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), checker: move t.checker }
 }
 
-pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64) -> Tree {
-    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), runtime: default_runtime(), uses_runtime: false, class_ids: Map.new() }
+pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Tree {
+    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new() }
     let root = a.files[at].root
+    l.find_slots(a, at)
     let body = l.statements(a, root, a.children(root))
     l.exports(a, at, mut body)
     // Directives such as `--!strict` only count at the very top.
@@ -90,7 +98,7 @@ pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64) -> Tree {
 
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     out.push(.Comment(HEADER.clone()))
-    if l.uses_runtime { out.push(runtime_import(l.runtime)) }
+    if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
 }
 
 pub fn Lower.report(mut l: Lower, node: u32, text: str) {
@@ -233,7 +241,8 @@ pub fn Lower.is_mutable(l: Lower, sym: u32) -> bool { l.c.b.syms[sym].kind is .L
 pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
     if !(a.nodes[id].data is .Ident(_)) { return false }
     let sym = l.c.b.of[id]
-    sym != check.NO_SYM && !l.is_mutable(sym)
+    // What is imported is never seen to change, even an exported `let`.
+    l.c.b.uses.contains(id) || (sym != check.NO_SYM && !l.is_mutable(sym))
 }
 
 /// Whether running other code first could change what `e` gives.
@@ -391,15 +400,13 @@ pub fn Lower.declared(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     luau.name(name)
 }
 
-/// `exports.x` for an exported `let`, which importers must see change.
-pub fn Lower.export_slot(l: Lower, sym: u32) -> Option<luau.Expr> {
-    if sym == check.NO_SYM || !l.c.b.syms[sym].exported || !l.is_mutable(sym) { return .None }
-    if l.c.b.syms[sym].home != check.NO_SYM { return l.container_of(sym) }
-    .Some(luau.prop(luau.name("exports"), l.c.b.syms[sym].name))
-}
 
 pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     let .Ident(name) = a.nodes[id].data else { return .None }
+    if l.c.b.uses.lookup(id) is .Some(from) {
+        l.hoist_use(a, id, from)
+        return l.declared(a, id)
+    }
     let sym = l.c.b.of[id]
     if sym == check.NO_SYM { return luau.name(name) }
     l.not_constructor(a, id)
@@ -424,7 +431,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
     let statement = l.c.b.syms[sym].decls[0]
     if a.nodes[statement].data is .Class { is_expr: true, .. } { return }
-    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .File(_)) { statement = a.parent(statement) }
+    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .Import { .. } | .ImportRequire { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
     if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
     // The statement of that block the use sits in.
@@ -515,6 +522,7 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
         }
         .Func { .. } => l.function(a, id)
         .New { .. } => l.new_object(a, mut out, id)
+        .ImportCall(args) => l.import_call(a, id, args)
         .Unary { op, expr } => l.unary(a, mut out, id, op, expr)
         .Step { expr, prefix, up } => {
             let slot = l.slot(a, mut out, expr, true)
