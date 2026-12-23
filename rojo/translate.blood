@@ -1,0 +1,67 @@
+namespace rojo
+
+/// Where the files of a project end up, as roblox-ts's `PathTranslator` has it.
+pub struct Translator {
+    pub root: str
+    pub out: str
+    /// `.luau`, or `.lua` when the project asks for it.
+    pub ext: str
+}
+
+/// `a.b.c` as `a` and `[".b", ".c"]`.
+priv struct Name {
+    dir: str
+    stem: str
+    exts: Vec<str>
+}
+
+priv fn Name.of(path: str) -> Name {
+    let parts = base_name(path).split(".")
+    let exts: Vec<str> = []
+    for i in 1..parts.len() { exts.push(".${parts[i]}") }
+    Name { dir: parent(path), stem: parts[0].clone(), exts: move exts }
+}
+
+priv fn Name.last(n: Name, back: u64) -> str {
+    let len = n.exts.len()
+    if back < len { n.exts[len - back - 1].clone() } else { "" }
+}
+
+priv fn Name.drop_ext(mut n: Name) { n.exts.truncate(n.exts.len() - 1) }
+
+priv fn Name.path(n: Name) -> str { join(n.dir, "${n.stem}${std.text.join(n.exts, "")}") }
+
+priv fn Name.is_script(n: Name) -> bool { n.last(0) == ".ts" || n.last(0) == ".tsx" }
+
+priv fn Translator.moved(t: Translator, n: Name) -> str { join(t.out, relative(t.root, n.path())) }
+
+/// What a source file or a copied one becomes.
+pub fn Translator.output(t: Translator, path: str) -> str {
+    let n = Name.of(path)
+    if n.is_script() && n.last(1) != ".d" {
+        n.drop_ext()
+        if n.stem == "index" { n.stem = "init" }
+        n.exts.push(t.ext.clone())
+    }
+    t.moved(n)
+}
+
+/// The Luau file an import of `path` loads.
+pub fn Translator.imported(t: Translator, path: str, is_package: bool) -> str {
+    let n = Name.of(path)
+    if n.is_script() {
+        n.drop_ext()
+        if n.last(0) == ".d" { n.drop_ext() }
+        if n.stem == "index" { n.stem = "init" }
+        n.exts.push(t.ext.clone())
+    }
+    if is_package { n.path() } else { t.moved(n) }
+}
+
+test "files are given their places" {
+    let t = Translator { root: "/p/src", out: "/p/out", ext: ".luau" }
+    assert t.output("/p/src/a/index.server.ts") == "/p/out/a/init.server.luau"
+    assert t.output("/p/src/a.d.ts") == "/p/out/a.d.ts" && t.output("/p/src/a.json") == "/p/out/a.json"
+    assert t.imported("/p/src/a.d.ts", false) == "/p/out/a.luau"
+    assert t.imported("/p/node_modules/@rbxts/x/index.d.ts", true) == "/p/node_modules/@rbxts/x/init.luau"
+}

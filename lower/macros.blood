@@ -43,7 +43,7 @@ pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, na
     }
     if values.len() == 0 { return .None }
     if name == "identity" { return values[0].clone() }
-    if name == "classIs" { return luau.binary(luau.prop(values[0].clone(), "ClassName"), "==", values[1].clone()) }
+    if name == "classIs" { return luau.binary(luau.prop(luau.indexable(values[0].clone()), "ClassName"), "==", values[1].clone()) }
     if name == "assert" {
         let all = values.clone()
         all[0] = l.truthy(a, mut out, values[0].clone(), args[0])
@@ -59,10 +59,10 @@ pub fn Lower.call_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, na
     luau.binary(luau.call(luau.name(test_name), [values[0].clone()]), "==", values[1].clone())
 }
 
-/// Runs a macro. One that needs several statements is fenced by comments naming it.
+/// Runs a macro on operands that are safe to use anywhere and any number of times. Several
+/// statements are fenced by comments naming it.
 pub fn Lower.run_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, found: Macro, move base: luau.Expr, move args: Vec<luau.Expr>) -> luau.Expr {
     let body: Vec<luau.Stmt> = []
-    let simple = base.is_simple()
     let result = if found.owner == "String" {
         string_macro(found.name, move base, move args)
     } else if found.owner == "Array" || found.owner == "ReadonlyArray" || found.owner == "ArrayLike" {
@@ -70,18 +70,14 @@ pub fn Lower.run_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
     } else {
         l.collection_macro(a, mut body, id, found, move base, mut args)
     }
-    // The object itself is kept outside the fence.
-    let from: u64 = 0
-    if !simple && body.len() > 0 && body[0] is .Local { names, .. } && names[0] is .Temp { name, .. } && name == "exp" { from = 1 }
-    let fenced = body.len() - from > 1 && body.len() > 0
-    let title = "${found.owner}.${found.name}"
-    let i: u64 = 0
-    for s in move body {
-        if i == from && fenced { out.push(.Comment(" ▼ $title ▼")) }
-        out.push(move s)
-        i += 1
+    if body.len() < 2 {
+        out.append_move(move body)
+        return result
     }
-    if fenced { out.push(.Comment(" ▲ $title ▲")) }
+    let title = "${found.owner}.${found.name}"
+    out.push(.Comment(" ▼ $title ▼"))
+    out.append_move(move body)
+    out.push(.Comment(" ▲ $title ▲"))
     result
 }
 
@@ -135,9 +131,8 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         }
         "every" | "some" => {
             let every = name == "every"
-            list = l.keep_if_complex(mut out, move list, "exp")
             let result = l.keep(mut out, luau.boolean(every), "result")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let k = l.temp("k")
             let v = l.temp("v")
             let found = visit(callback, v, k, list)
@@ -146,8 +141,7 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             result
         }
         "forEach" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let k = l.temp("k")
             let v = l.temp("v")
             let body: Vec<luau.Stmt> = [.Call(visit(callback, v, k, list))]
@@ -155,9 +149,8 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             nothing
         }
         "map" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
             let result = l.keep(mut out, luau.lib_call("table", "create", [luau.unary("#", list.clone())]), "newValue")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let k = l.temp("k")
             let v = l.temp("v")
             let body: Vec<luau.Stmt> = [set(luau.index(result.clone(), k.clone()), "=", visit(callback, v, k, list))]
@@ -165,9 +158,8 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             result
         }
         "mapFiltered" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
             let result = l.keep(mut out, .Array([]), "newValue")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let length = l.keep(mut out, luau.number(0), "length")
             let k = l.temp("k")
             let v = l.temp("v")
@@ -180,9 +172,8 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             result
         }
         "filter" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
             let result = l.keep(mut out, .Array([]), "newValue")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let length = l.keep(mut out, luau.number(0), "length")
             let k = l.temp("k")
             let v = l.temp("v")
@@ -194,12 +185,11 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         "reduce" => l.reduce(mut out, move list, mut args)
         "find" | "findIndex" => {
             let index_only = name == "findIndex"
-            list = l.keep_if_complex(mut out, move list, "exp")
-            let callback = l.keep_unless_id(mut out, luau.take(mut args[0]), "callback")
-            let i = l.temp("i")
-            let v = l.temp("v")
+            let callback = luau.indexable(luau.take(mut args[0]))
             let result = l.temp("result")
             out.push(.Local { names: [result.clone()], values: if index_only { [luau.number(-1)] } else { [] } })
+            let i = l.temp("i")
+            let v = l.temp("v")
             let hit = if index_only { luau.offset(i, -1) } else { v.clone() }
             let body: Vec<luau.Stmt> = [when(luau.binary(visit(callback, v, i, list), "==", .True), [set(result, "=", move hit), .Break])]
             out.push(.For { names: [move i, move v], expr: move list, body: move body })
@@ -207,12 +197,10 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         }
         "push" => {
             if args.len() == 0 { return luau.unary("#", move list) }
-            list = l.keep_if_complex(mut out, move list, "exp")
-            for i in 0..args.len() { out.push(.Call(luau.lib_call("table", "insert", [list.clone(), luau.take(mut args[i])]))) }
+            for value in mut args { out.push(.Call(luau.lib_call("table", "insert", [list.clone(), luau.take(mut value)]))) }
             if used { luau.unary("#", move list) } else { .None }
         }
         "pop" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
             let last = luau.unary("#", list.clone())
             let result: luau.Expr = .None
             if used {
@@ -224,7 +212,6 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         }
         "shift" => luau.lib_call("table", "remove", [move list, luau.number(1)])
         "unshift" => {
-            list = l.keep_if_complex(mut out, move list, "exp")
             let i = args.len()
             while i > 0 {
                 i -= 1
@@ -236,7 +223,6 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         "remove" => luau.lib_call("table", "remove", [move list, luau.offset(args[0], 1)])
         "unorderedRemove" => {
             let at = l.keep_if_complex(mut out, luau.offset(args[0], 1), "index")
-            list = l.keep_if_complex(mut out, move list, "exp")
             let length = l.keep(mut out, luau.unary("#", list.clone()), "length")
             let value = l.keep(mut out, luau.index(list.clone(), at.clone()), "value")
             out.push(when(luau.binary(value.clone(), "~=", .Nil), [
@@ -246,7 +232,6 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             if used { value } else { .None }
         }
         "sort" => {
-            if used { list = l.keep_if_complex(mut out, move list, "exp") }
             let given: Vec<luau.Expr> = [list.clone()]
             given.append_move(std.mem.take(mut args))
             out.push(.Call(luau.lib_call("table", "sort", move given)))
@@ -263,23 +248,26 @@ pub fn Lower.array_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     }
 }
 
+/// `value`, or `other` when `node`, the argument it comes from, may be `undefined`.
+priv fn Lower.or_default(l: Lower, a: syntax.Ast, node: Option<u32>, move value: luau.Expr, move other: luau.Expr) -> luau.Expr {
+    if value is .Nil { return other }
+    if value.is_primitive() { return value }
+    if node is .Some(n) && !(a.nodes[n].data is .Spread(_)) && !l.maybe(l.type_of(a, n), .Undefined) { return value }
+    let missing = luau.binary(value.clone(), "==", .Nil)
+    .If { cond: Box.new(move missing), yes: Box.new(move other), no: Box.new(move value) }
+}
+
 pub fn Lower.join(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move base: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
+    let .Call { args: given, .. } = a.nodes[id].data else { return .None }
     let between = luau.string(", ")
-    if args.len() > 0 {
-        between = luau.take(mut args[0])
-        if !between.is_primitive() {
-            let name = name_or(between, "arg0")
-            between = l.keep(mut out, move between, name)
-            out.push(when(luau.binary(between.clone(), "==", .Nil), [set(between, "=", luau.string(", "))]))
-        }
-    }
+    if args.len() > 0 { between = l.or_default(a, given.get_cloned(0), luau.take(mut args[0]), move between) }
     let list = move base
     let callee = a.children(id)[0]
     let object = a.children(a.skip_down(callee))[0]
+    let elem = l.c.element_type(a, l.type_of(a, object))
     // `table.concat` only takes strings and numbers. roblox-ts forgets that after `?.`, where
     // the array may be `undefined`.
-    if l.c.element_type(a, l.type_of(a, object)) is .Some(elem) && !l.always(elem, .Str, .Some(Is.Num)) {
-        list = l.keep_if_complex(mut out, move list, "exp")
+    if elem is .Some(of) && !l.always(of, .Str, .Some(Is.Num)) {
         let result = l.keep(mut out, luau.lib_call("table", "create", [luau.unary("#", list.clone())]), "result")
         let k = l.temp("k")
         let v = l.temp("v")
@@ -291,7 +279,7 @@ pub fn Lower.join(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32,
 }
 
 pub fn Lower.filter_undefined(mut l: Lower, mut out: Vec<luau.Stmt>, move base: luau.Expr) -> luau.Expr {
-    let list = l.keep_if_complex(mut out, move base, "exp")
+    let list = move base
     // `#` stops at a hole, so the length is the highest index there is.
     let length = l.keep(mut out, luau.number(0), "length")
     let i = l.temp("i")
@@ -311,7 +299,7 @@ pub fn Lower.filter_undefined(mut l: Lower, mut out: Vec<luau.Stmt>, move base: 
 const EMPTY_REDUCE: str = "Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue."
 
 pub fn Lower.reduce(mut l: Lower, mut out: Vec<luau.Stmt>, move base: luau.Expr, mut args: Vec<luau.Expr>) -> luau.Expr {
-    let list = l.keep_if_complex(mut out, move base, "exp")
+    let list = move base
     let count = luau.unary("#", list.clone())
     let start: i64 = 1
     let result: luau.Expr = .None
@@ -322,7 +310,7 @@ pub fn Lower.reduce(mut l: Lower, mut out: Vec<luau.Stmt>, move base: luau.Expr,
     } else {
         result = l.keep(mut out, luau.take(mut args[1]), "result")
     }
-    let callback = l.keep(mut out, luau.take(mut args[0]), "callback")
+    let callback = luau.indexable(luau.take(mut args[0]))
     let i = l.temp("i")
     let next = luau.call(move callback, [result.clone(), luau.index(list.clone(), i.clone()), luau.offset(i, -1), list.clone()])
     out.push(.NumFor { range: Box.new(luau.Range { name: move i, from: luau.number(start), to: move count, step: .None }), body: [set(result, "=", move next)] })

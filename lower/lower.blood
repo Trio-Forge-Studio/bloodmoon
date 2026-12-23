@@ -82,6 +82,7 @@ pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) ->
     l.find_slots(a, at)
     let body = l.statements(a, root, a.children(root))
     l.exports(a, at, mut body)
+    if l.uses_runtime && l.place.no_runtime != "" { l.report(root, l.place.no_runtime.clone()) }
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
     let first: u64 = 0
@@ -341,10 +342,10 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     l.report(id, NO_ANY)
 }
 
-/// Reports a method read as a value, which would lose its `self`.
-pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
+/// Whether a method may be named at `id` without being called: it is only tested there.
+pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let up = a.parent(a.skip_up(id))
-    let tested = match a.nodes[up].data {
+    match a.nodes[up].data {
         .Binary { .. } | .Assign { .. } | .Step { prefix: true, .. } => true
         .Unary { op, .. } => op is .Not | .Minus | .Plus | .BitNot
         .Call { callee, .. } => {
@@ -353,16 +354,11 @@ pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
         }
         _ => false
     }
-    if l.macro_of(a, id) is .Some(_) || (!tested && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
 }
 
-/// Reports a method given where a plain function is wanted, or the other way around.
-pub fn Lower.same_calls(mut l: Lower, a: syntax.Ast, prop: u32, have: u32, want: u32) {
-    if !l.has_calls(a, have) || !l.has_calls(a, want) { return }
-    let has_self = l.takes_self(a, prop, have)
-    let wants_self = l.takes_self(a, prop, want)
-    if wants_self == has_self { return }
-    l.report(prop, if wants_self { "Attempted to assign non-method where method was expected." } else { "Attempted to assign method where non-method was expected." })
+/// Reports a method read as a value, which would lose its `self`.
+pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
+    if l.macro_of(a, id) is .Some(_) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
 }
 
 pub fn Lower.has_calls(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
@@ -503,6 +499,7 @@ pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids:
 }
 
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    l.check_value(a, id)
     match a.nodes[id].data {
         .Ident(_) => l.variable(a, id)
         .This => l.this_value(a, id)
@@ -860,48 +857,6 @@ pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
 }
 
 // ---- Literals ----
-
-pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<u32>) -> luau.Expr {
-    let spreads = false
-    for i in items {
-        if a.nodes[i].data is .Spread(_) { spreads = true }
-    }
-    if !spreads { return .Array(l.in_order(a, mut out, items)) }
-    // The literal so far, until something forces it into a variable.
-    let inline: Vec<luau.Expr> = []
-    let list: Option<luau.Expr> = .None
-    let length = l.temp("length")
-    // Items written one by one since then, which `length` never counts.
-    let since: i64 = 0
-    for i in 0..items.len() {
-        let before: Vec<luau.Stmt> = []
-        let spread = a.nodes[items[i]].data is .Spread(_)
-        let value: luau.Expr = .None
-        if !spread { value = l.expr(a, mut before, items[i]) }
-        if list is .None && (spread || before.len() > 0) {
-            let id = l.keep(mut out, .Array(std.mem.take(mut inline)), "array")
-            out.push(.Local { names: [length.clone()], values: [luau.unary("#", id.clone())] })
-            list = .Some(id)
-            since = 0
-        }
-        let .Some(target) = list else {
-            inline.push(move value)
-            since += 1
-            continue
-        }
-        if a.nodes[items[i]].data is .Spread(expr) {
-            let source = l.source_of(a, expr)
-            let from = l.expr(a, mut out, expr)
-            l.add_all(a, mut out, expr, source, move from, target, length, since, i + 1 < items.len())
-        } else {
-            out.append_move(move before)
-            let at = luau.binary(length.clone(), "+", luau.number(since + 1))
-            out.push(.Assign { target: luau.index(target.clone(), move at), op: "=", value: move value })
-            since += 1
-        }
-    }
-    list ?? .Array(move inline)
-}
 
 /// A property's key, `"a"` for `a: 1`.
 pub fn Lower.key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {

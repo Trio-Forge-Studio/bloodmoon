@@ -2,7 +2,7 @@ namespace lower
 
 /// What roblox-ts takes an iterated value to be, which decides the loop it writes.
 @derive(Copy, Eq)
-pub enum Source { Array, Set, Map, Str, Func, Generator, Iterable, Unknown }
+pub enum Source { Array, Set, Map, Str, Func, Tuples, Generator, Iterable, Unknown }
 
 pub const NO_ITERABLE: str = "Iterating on Iterable<T> is not supported! You must use a more specific type."
 const NO_UNION: str = "Macro cannot be applied to a union type!"
@@ -12,9 +12,13 @@ priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
     match source {
         .Array => l.c.is_array(part)
         .Set => l.c.is_lib_type(part, ["Set", "ReadonlySet", "WeakSet"])
-        .Map => l.c.is_lib_type(part, ["Map", "ReadonlyMap", "WeakMap"])
+        .Map => l.c.is_lib_type(part, ["Map", "ReadonlyMap", "WeakMap", "SharedTable"])
         .Str => l.c.t.is_stringy(part)
         .Func => l.c.is_lib_type(part, ["IterableFunction"])
+        .Tuples => {
+            let .Ref { args, .. } = l.c.t.kinds[part] else { return false }
+            args.len() > 0 && l.c.is_lib_type(part, ["IterableFunction"]) && l.c.is_lua_tuple(l.bound(args[0]))
+        }
         .Generator => l.c.is_lib_type(part, ["Generator"])
         .Iterable => l.c.is_lib_type(part, ["Iterable"])
         .Unknown => false
@@ -41,7 +45,7 @@ pub fn Lower.all_come_from(l: Lower, ty: u32, source: Source) -> bool {
 /// Reports a value that roblox-ts cannot iterate, and answers `Unknown` for it.
 pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
     let ty = l.bound(l.type_of(a, node))
-    let order: [Source; 7] = [.Array, .Set, .Map, .Str, .Func, .Generator, .Iterable]
+    let order: [Source; 8] = [.Array, .Set, .Map, .Str, .Tuples, .Func, .Generator, .Iterable]
     for source in order {
         if !l.all_come_from(ty, source) { continue }
         if source == Source.Iterable {
@@ -50,27 +54,20 @@ pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
         }
         return source
     }
-    if ty == check.ANY { return .Unknown }
-    l.report(node, if l.c.t.is_union(ty) { NO_UNION } else { "Bloodmoon cannot iterate over this yet" })
+    l.report(node, if l.c.t.is_union(ty) { NO_UNION } else { "Cannot iterate over this type!" })
     .Unknown
 }
 
 // ---- `for of` ----
 
-/// The variable a loop declares or writes, with what must open the body for it.
-pub fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
+/// The variable a loop gives each value to. `first` gets what must open the body for it.
+priv fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
     if a.nodes[init].data is .Var { decls, .. } {
         let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
         return l.bound_name(a, mut first, name)
     }
-    if is_pattern(a, init) {
-        let whole = l.temp("binding")
-        l.scatter(a, mut first, init, whole)
-        return whole
-    }
-    let id = l.temp("v")
-    let slot = l.slot(a, mut out, init, false)
-    first.push(.Assign { target: move slot, op: "=", value: id.clone() })
+    let id = l.temp(if is_pattern(a, init) { "binding" } else { "v" })
+    l.write_head(a, mut first, init, id.clone())
     id
 }
 
@@ -82,46 +79,86 @@ priv fn Lower.bound_name(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>,
     id
 }
 
-/// Gives the loop's variable a value worked out inside the loop.
-priv fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut first: Vec<luau.Stmt>, init: u32, move value: luau.Expr) {
-    if a.nodes[init].data is .Var { .. } {
-        let after: Vec<luau.Stmt> = []
-        let id = l.loop_head(a, mut out, mut after, init)
-        first.push(.Local { names: [move id], values: [move value] })
-        first.append_move(move after)
-        return
-    }
+/// Assigns `value` to the places the head of a loop without a declaration names.
+priv fn Lower.write_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32, move value: luau.Expr) {
     if is_pattern(a, init) {
-        let whole = l.keep(mut first, move value, "binding")
+        let whole = l.keep_unless_id(mut first, move value, "binding")
         l.scatter(a, mut first, init, whole)
         return
     }
-    let slot = l.slot(a, mut out, init, false)
-    first.push(.Assign { target: move slot, op: "=", value: move value })
+    let slot = l.slot(a, mut first, init, false)
+    first.push(set(slot, "=", move value))
 }
 
-/// The pattern in `for (const [a, b] of ...)`.
-pub fn head_pattern(a: syntax.Ast, init: u32) -> Option<Vec<u32>> {
+/// Gives the head of a loop a value worked out inside the loop.
+priv fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32, move value: luau.Expr) {
+    if !(a.nodes[init].data is .Var { .. }) {
+        l.write_head(a, mut first, init, move value)
+        return
+    }
+    let after: Vec<luau.Stmt> = []
+    let id = l.loop_head(a, mut after, init)
+    first.push(.Local { names: [move id], values: [move value] })
+    first.append_move(move after)
+}
+
+/// `for (const [a, b] of m)` as `for a, b in m`, when no `...` is among them. `first` gets
+/// what must open the body for them.
+priv fn Lower.inline_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, init: u32) -> Option<Vec<luau.Expr>> {
+    if a.nodes[init].data is .Array(places) {
+        for p in places {
+            if a.nodes[p].data is .Spread(_) { return .None }
+        }
+        return .Some(l.inline_writes(a, mut first, places))
+    }
     let .Var { decls, .. } = a.nodes[init].data else { return .None }
-    let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
-    if a.nodes[name].data is .ArrPat(items) { .Some(items.clone()) } else { .None }
-}
-
-/// `for (const [a, b] of m)` as `for a, b in m`.
-pub fn Lower.inline_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, items: Vec<u32>) -> Vec<luau.Expr> {
+    let .Decl { name: head, .. } = a.nodes[decls[0]].data else { return .None }
+    let .ArrPat(items) = a.nodes[head].data else { return .None }
+    for i in items {
+        if a.nodes[i].data is .PatItem { rest: true, .. } { return .None }
+    }
     let ids: Vec<luau.Expr> = []
     for i in items {
-        let .PatItem { name, init, .. } = a.nodes[i].data else {
+        let .PatItem { name, init: default, .. } = a.nodes[i].data else {
             ids.push(l.temp(""))
             continue
         }
-        // roblox-ts lets a name Luau cannot read through here.
-        if a.nodes[name].data is .Ident(_) { l.check_name(a, name) }
-        let id = l.bound_name(a, mut first, name)
-        if init is .Some(e) { l.default(a, mut first, id, e) }
+        let nested = !(a.nodes[name].data is .Ident(_))
+        if !nested { l.check_name(a, name) }
+        let id = if nested { l.temp("binding") } else { l.declared(a, name) }
+        if default is .Some(e) { l.default(a, mut first, id, e) }
+        if nested { l.unpack(a, mut first, name, id) }
         ids.push(move id)
     }
-    ids
+    .Some(move ids)
+}
+
+/// A variable for each value a `LuaTuple` of known length gives.
+priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<luau.Expr>> {
+    let .Ref { args, .. } = l.c.t.kinds[l.bound(l.type_of(a, expr))] else { return .None }
+    let .Some(held) = l.c.t.branded(l.bound(args[0])) else { return .None }
+    let .Tuple { items, .. } = l.c.t.kinds[held] else { return .None }
+    .Some([l.temp("element") for _ in items])
+}
+
+/// Goes over a function that gives several values at a time, until the first of them is `nil`.
+priv fn Lower.tuple_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, move from: luau.Expr, move code: Vec<luau.Stmt>) {
+    let name = name_or(from, "iterFunc")
+    let next = l.keep(mut out, move from, name)
+    let first: Vec<luau.Stmt> = []
+    let whole = l.loop_head(a, mut first, init)
+    let body = gather(next, whole)
+    body.append_move(move first)
+    body.append_move(move code)
+    out.push(.While { cond: .True, body: move body })
+}
+
+/// `local item = { next() }`, leaving the loop when nothing came.
+priv fn gather(next: luau.Expr, item: luau.Expr) -> Vec<luau.Stmt> {
+    [
+        .Local { names: [item.clone()], values: [.Array([luau.call(next.clone(), [])])] },
+        when(luau.binary(luau.index(item.clone(), luau.number(1)), "==", .Nil), [.Break])
+    ]
 }
 
 pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32) {
@@ -134,32 +171,37 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
     let code = l.nested(a, body)
     let first: Vec<luau.Stmt> = []
     let names: Vec<luau.Expr> = []
-    if l.gives_tuples(l.type_of(a, expr)) {
-        l.tuple_loop(a, mut out, init, expr, move of, move code)
-        return
-    }
     match l.source_of(a, expr) {
-        .Array => names = [l.temp(""), l.loop_head(a, mut out, mut first, init)]
-        .Set | .Func => names = [l.loop_head(a, mut out, mut first, init)]
+        .Array => names = [l.temp(""), l.loop_head(a, mut first, init)]
+        .Set | .Func => names = [l.loop_head(a, mut first, init)]
         .Str => {
-            names = [l.loop_head(a, mut out, mut first, init)]
+            names = [l.loop_head(a, mut first, init)]
             of = each_char(move of)
         }
         .Map => {
-            if head_pattern(a, init) is .Some(items) {
-                names = l.inline_head(a, mut first, items)
-            } else if a.nodes[init].data is .Array(items) {
-                names = l.inline_writes(a, mut first, items)
+            if l.inline_head(a, mut first, init) is .Some(ids) {
+                names = ids.clone()
             } else {
                 names = [l.temp("k"), l.temp("v")]
-                l.loop_value(a, mut out, mut first, init, .Array(names.clone()))
+                l.loop_value(a, mut first, init, .Array(names.clone()))
+            }
+        }
+        .Tuples => {
+            if l.inline_head(a, mut first, init) is .Some(ids) {
+                names = ids.clone()
+            } else if a.nodes[init].data is .Var { .. } && l.tuple_ids(a, expr) is .Some(ids) {
+                names = ids.clone()
+                l.loop_value(a, mut first, init, .Array(names.clone()))
+            } else {
+                l.tuple_loop(a, mut out, init, move of, move code)
+                return
             }
         }
         .Generator => {
             let result = l.temp("result")
             names = [result.clone()]
             first.push(when(luau.prop(result.clone(), "done"), [.Break]))
-            l.loop_value(a, mut out, mut first, init, luau.prop(move result, "value"))
+            l.loop_value(a, mut first, init, luau.prop(move result, "value"))
             of = luau.prop(move of, "next")
         }
         .Iterable | .Unknown => { return }
@@ -179,35 +221,43 @@ priv fn Lower.range_args(l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<u32>>
 
 priv fn Lower.range_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, args: Vec<u32>, body: u32) {
     let first: Vec<luau.Stmt> = []
-    let id = l.loop_head(a, mut out, mut first, init)
+    let id = l.loop_head(a, mut first, init)
     let ends = l.in_order(a, mut out, args)
     first.append_move(l.nested(a, body))
     let step: Option<luau.Expr> = .None
-    if ends.len() > 2 { step = .Some(if ends[2] is .Num(_) { ends[2].clone() } else { luau.binary(ends[2].clone(), "or", luau.number(1)) }) }
+    if ends.len() > 2 {
+        // `for` fails on a `nil` step, which only something worked out can be.
+        let solid = is_number(ends[2]) || a.nodes[a.skip_down(args[2])].data is .Unary { op: .Minus, .. }
+        step = .Some(if solid { ends[2].clone() } else { luau.binary(ends[2].clone(), "or", luau.number(1)) })
+    }
     out.push(.NumFor { range: Box.new(luau.Range { name: move id, from: ends[0].clone(), to: ends[1].clone(), step: move step }), body: move first })
+}
+
+priv fn is_number(e: luau.Expr) -> bool {
+    match e {
+        .Num(_) => true
+        .Paren(inner) => is_number(inner.view())
+        .Un { op, expr } => op == "-" && is_number(expr.view())
+        _ => false
+    }
 }
 
 // ---- Spreads ----
 
-/// Adds what `from`, the value of `node`, holds to the end of `list`. `length` counts all
-/// of `list` but its last `since` items, and is only kept right afterwards when `more`
-/// items follow. Like roblox-ts, `since` still counts items that `length` came to include.
-pub fn Lower.add_all(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr, since: i64, more: bool) {
-    if source == Source.Array {
-        let items = l.keep_unless_id(mut out, move from, "array")
-        let count = luau.unary("#", items.clone())
-        if more { count = l.keep(mut out, move count, "${name_of(items)}Length") }
-        out.push(.Call(luau.lib_call("table", "move", [
-            move items, luau.number(1), count.clone(), luau.binary(length.clone(), "+", luau.number(since + 1)), list.clone()
-        ])))
-        if more { out.push(set(length, "+=", move count)) }
-        return
-    }
-    if l.gives_tuples(l.type_of(a, node)) {
-        l.add_tuples(mut out, move from, list, length, since)
-        return
-    }
-    if since > 0 { out.push(set(length, "+=", luau.number(since))) }
+/// Adds the items of the array `from` to `list`, whose last `since` items `length` does not
+/// count. `length` is only kept right when `more` items follow.
+pub fn Lower.add_array(mut l: Lower, mut out: Vec<luau.Stmt>, move from: luau.Expr, list: luau.Expr, length: luau.Expr, since: i64, more: bool) {
+    let items = l.keep_unless_id(mut out, move from, "array")
+    let count = luau.unary("#", items.clone())
+    if more { count = l.keep(mut out, move count, "${name_of(items)}Length") }
+    out.push(.Call(luau.lib_call("table", "move", [
+        move items, luau.number(1), count.clone(), luau.binary(length.clone(), "+", luau.number(since + 1)), list.clone()
+    ])))
+    if more { out.push(set(length, "+=", move count)) }
+}
+
+/// The loop that adds what `from`, of the kind `source`, gives to the end of `list`.
+pub fn Lower.spread_loop(mut l: Lower, mut out: Vec<luau.Stmt>, source: Source, move from: luau.Expr, list: luau.Expr, length: luau.Expr) -> Option<luau.Stmt> {
     let body: Vec<luau.Stmt> = []
     let names: Vec<luau.Expr> = []
     let item: luau.Expr = .None
@@ -226,6 +276,13 @@ pub fn Lower.add_all(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node:
             names = [l.temp("k"), l.temp("v")]
             item = .Array(names.clone())
         }
+        .Tuples => {
+            let next = l.keep(mut out, move of, "iterFunc")
+            let whole = l.temp("results")
+            body = gather(next, whole)
+            body.append_move(append(list, length, whole))
+            return .Some(.While { cond: .True, body: move body })
+        }
         .Func => {
             names = [l.temp("result")]
             item = names[0].clone()
@@ -236,10 +293,57 @@ pub fn Lower.add_all(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node:
             item = luau.prop(names[0].clone(), "value")
             of = luau.prop(move of, "next")
         }
-        _ => { return }
+        .Array | .Iterable | .Unknown => { return .None }
     }
     body.append_move(append(list, length, item))
-    out.push(.For { names: move names, expr: move of, body: move body })
+    .Some(.For { names: move names, expr: move of, body: move body })
+}
+
+/// An array literal. It stays one until a spread, or an item that needs statements first.
+pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<u32>) -> luau.Expr {
+    let spreads = false
+    for i in items {
+        if a.nodes[i].data is .Spread(_) { spreads = true }
+    }
+    if !spreads { return .Array(l.in_order(a, mut out, items)) }
+    let inline: Vec<luau.Expr> = []
+    let list: Option<luau.Expr> = .None
+    let length = l.temp("length")
+    // The items at the end that `length` does not count yet.
+    let since: i64 = 0
+    for i in 0..items.len() {
+        let before: Vec<luau.Stmt> = []
+        let value: luau.Expr = .None
+        let spread = a.nodes[items[i]].data is .Spread(_)
+        if !spread { value = l.expr(a, mut before, items[i]) }
+        if list is .None && (spread || before.len() > 0) {
+            let id = l.keep(mut out, .Array(std.mem.take(mut inline)), "array")
+            out.push(.Local { names: [length.clone()], values: [luau.unary("#", id.clone())] })
+            list = .Some(id)
+        }
+        let .Some(target) = list else {
+            inline.push(move value)
+            continue
+        }
+        let .Spread(expr) = a.nodes[items[i]].data else {
+            out.append_move(move before)
+            since += 1
+            out.push(set(luau.index(target.clone(), luau.binary(length.clone(), "+", luau.number(since))), "=", move value))
+            continue
+        }
+        let from = l.expr(a, mut out, expr)
+        let source = l.source_of(a, expr)
+        if source == Source.Array {
+            // The items go after those not counted yet, which stay so.
+            l.add_array(mut out, move from, target, length, since, i + 1 < items.len())
+            continue
+        }
+        let copies = l.spread_loop(mut out, source, move from, target, length)
+        if since > 0 { out.push(set(length, "+=", luau.number(since))) }
+        since = 0
+        if copies is .Some(code) { out.push(code.clone()) }
+    }
+    list ?? .Array(move inline)
 }
 
 /// `...node` as the last argument of a call.
@@ -250,6 +354,6 @@ pub fn Lower.spread_arg(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, no
     if source == Source.Array || source == Source.Unknown { return luau.call(luau.name("unpack"), [move from]) }
     let list = l.keep(mut out, .Array([]), "array")
     let length = l.keep(mut out, luau.number(0), "length")
-    l.add_all(a, mut out, node, source, move from, list, length, 0, false)
+    if l.spread_loop(mut out, source, move from, list, length) is .Some(code) { out.push(code.clone()) }
     luau.call(luau.name("unpack"), [move list])
 }

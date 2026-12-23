@@ -46,37 +46,22 @@ pub fn compile_all(move shared: syntax.Ast, modules: Vec<Source>) -> Result<Vec<
     let a = move shared
     for s in modules {
         a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
-            syntax.Syntax { at, text: why } => { return .Err(problem(s.path, s.text, at, 0, why)) }
+            syntax.Syntax { at, text: why } => { return .Err(project.problem(s.path, s.text, at, 0, why)) }
         }
     }
     let c = check.check(a)
-    let found = problems(a, c.diags)
+    let found = project.problems(a, c.diags)
     if found != "" { return .Err(move found) }
     let made: Vec<str> = []
     let refused = ""
     for i in 0..a.files.len() {
         if a.files[i].origin != syntax.Origin.Module { continue }
         let done = lower.file(move c, a, i, lower.Place.standard())
-        refused.push(problems(a, done.diags))
+        refused.push(project.problems(a, done.diags))
         made.push(done.code.clone())
         c = move done.checker
     }
     if refused == "" { .Ok(move made) } else { .Err(move refused) }
-}
-
-priv fn problem(path: str, text: str, at: u32, code: u32, why: str) -> str {
-    let place = syntax.line_col(text, at)
-    let tag = if code == 0 { "error" } else { "error TS$code" }
-    "$path:${place.0}:${place.1}: $tag: $why\n"
-}
-
-priv fn problems(a: syntax.Ast, diags: Vec<check.Diag>) -> str {
-    let out = ""
-    for d in diags {
-        let file = a.file_of(d.node)
-        out.push(problem(a.files[file].path, a.files[file].text, a.nodes[d.node].start, d.code, d.text))
-    }
-    out
 }
 
 /// A program after Flamework, before it is compiled.
@@ -86,20 +71,20 @@ pub struct Prepared {
     pub modules: Vec<Source>
 }
 
-/// Runs Flamework over a program that `project` describes, or gives the problems of both.
-pub fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move project: flamework.Project) -> Result<Prepared, str> {
+/// Runs Flamework over a program that `setup` describes, or gives the problems of both.
+pub fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move setup: flamework.Project) -> Result<Prepared, str> {
     let a = move shared
     let first = a.files.len()
     for s in modules {
         a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
-            syntax.Syntax { at, text: why } => { return .Err(problem(s.path, s.text, at, 0, why)) }
+            syntax.Syntax { at, text: why } => { return .Err(project.problem(s.path, s.text, at, 0, why)) }
         }
     }
     let c = check.check(a)
-    let found = problems(a, c.diags)
+    let found = project.problems(a, c.diags)
     if found != "" { return .Err(move found) }
-    let done = flamework.rewrite(move c, a, move project)
-    let refused = problems(a, done.diags)
+    let done = flamework.rewrite(move c, a, move setup)
+    let refused = project.problems(a, done.diags)
     if refused != "" { return .Err(move refused) }
     let out: Vec<Source> = []
     for i in 0..modules.len() {
@@ -130,7 +115,7 @@ priv fn compile_in(dir: str, move shared: syntax.Ast, path: str, text: str) -> R
 /// The type of everything in `text`, for `oracle/types.mjs` to compare with TypeScript's.
 pub fn types_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
     let a = try { syntax.parse_file(move shared, path, text)? } catch {
-        syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
+        syntax.Syntax { at, text: why } => { return .Err(project.problem(path, text, at, 0, why)) }
     }
     let c = check.check(a)
     .Ok(c.dump(a, a.files.len() - 1))
@@ -139,17 +124,41 @@ pub fn types_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, st
 /// The tree of `text`, for `oracle/tree.mjs` to compare with TypeScript's.
 pub fn tree_of(path: str, text: str) -> Result<str, str> {
     let a = try { syntax.parse_file(syntax.Ast.new(), path, text)? } catch {
-        syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
+        syntax.Syntax { at, text: why } => { return .Err(project.problem(path, text, at, 0, why)) }
     }
     .Ok(a.dump(0))
 }
 
-const USAGE: str = "usage: bloodmoon FILE.ts [-o FILE.luau]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n\n--project DIR, first, uses the real declarations of the packages in DIR/node_modules,\nand Flamework's transformer when DIR/tsconfig.json lists it.\n"
+const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau]\n       bloodmoon FILE.ts [-o FILE.luau]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n\n--project DIR, first, uses the real declarations of the packages in DIR/node_modules,\nand Flamework's transformer when DIR/tsconfig.json lists it.\n"
 
-/// Compiles one TypeScript file, printing the Luau or writing it to `-o`.
+/// Whether the command line asks for a whole project rather than for one file.
+priv fn wants_project(args: Vec<str>) -> bool {
+    if args.len() > 0 && args[0].starts_with("-") && (args.contains("--batch") || args.contains("--help") || args.contains("-h")) { return false }
+    for a in args {
+        if project.source_ext(a) != "" { return false }
+    }
+    true
+}
+
+/// Compiles a project into its `outDir`.
+priv fn compile_project(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let said = project.build(project.command(args, ".")?, .None)?
+        if said != "" { std.sys.Stdio.eprintln(said.trim()) }
+        0
+    } catch {
+        project.Refused { text } => {
+            std.sys.Stdio.eprintln(text)
+            1
+        }
+    }
+}
+
+/// Compiles a project, or one TypeScript file, printing the Luau or writing it to `-o`.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--each" { return compile_each(args.slice(1, args.len())) }
+    if wants_project(args) { return compile_project(args) }
     let made = stand_in()
     let dir: Option<str> = .None
     if args.len() > 2 && args[0] == "--project" {

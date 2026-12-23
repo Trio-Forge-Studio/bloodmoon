@@ -1,0 +1,53 @@
+namespace rojo
+
+priv const GAME: str = r#"{
+    "name": "game",
+    "tree": {
+        "$className": "DataModel",
+        "ReplicatedStorage": { "TS": { "$path": "out/shared" }, "one": { "$path": "extra/one.lua" }, "pkg": { "$path": { "optional": "pkg" } } },
+        "ServerScriptService": { "TS": { "$path": "out/server" } },
+        "StarterPlayer": { "StarterPlayerScripts": { "TS": { "$path": "out/client" } } }
+    }
+}"#
+
+test "a game's files are placed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/pkg/inner")?
+        std.sys.write_text("/p/default.project.json", GAME)?
+        std.sys.write_text("/p/pkg/default.project.json", "{ \"name\": \"pkg\", \"tree\": { \"$$path\": \"lib\" } }")?
+        assert find_config("/p")?.0 == Option<str>.Some("/p/default.project.json")
+        let r = from_config("/p/default.project.json")?
+        assert r.is_game && r.warnings.len() == 0
+        assert r.place("/p/out/shared/a/b.luau") == Option<Vec<str>>.Some(["ReplicatedStorage", "TS", "a", "b"])
+        assert r.place("/p/out/shared/a/init.lua") == Option<Vec<str>>.Some(["ReplicatedStorage", "TS", "a"])
+        assert r.place("/p/out/server/main.server.luau") == Option<Vec<str>>.Some(["ServerScriptService", "TS", "main"])
+        assert r.place("/p/extra/one.lua") == Option<Vec<str>>.Some(["ReplicatedStorage", "one"])
+        assert r.place("/p/pkg/lib/x.json") == Option<Vec<str>>.Some(["ReplicatedStorage", "pkg", "x"])
+        assert r.place("/p/src/x.ts") is .None
+        let shared: Vec<str> = ["ReplicatedStorage", "TS"]
+        let server: Vec<str> = ["ServerScriptService", "TS"]
+        let client: Vec<str> = ["StarterPlayer", "StarterPlayerScripts", "TS"]
+        assert r.network(server) == Network.Server && r.network(client) == Network.Client && r.network(shared) == Network.Unknown
+        assert r.relation(shared, client) == Relation.OutToIn && r.relation(client, client) == Relation.InToIn
+        assert r.relation(client, shared) == Relation.InToOut && r.relation(shared, server) == Relation.OutToOut
+        assert steps(client, ["StarterPlayer", "x"]) == [PARENT, PARENT, "x"]
+    }
+}
+
+test "scripts are told apart by name" {
+    assert script_kind("/a/b.server.luau") == Script.Server && script_kind("/a/init.client.lua") == Script.Client
+    assert script_kind("/a/b.luau") == Script.Module && script_kind("/a/b.json") == Script.Module && script_kind("/a/b.spec.luau") == Script.Module && script_kind("/a/b.plugin.lua") == Script.Plugin
+}
+
+test "a wrong project file is a warning" {
+    provide { std.sys.MemFs } {
+        for c in [
+            ("[]", "data must be object"), ("{\"name\":\"a\"}", "data must have required property 'tree'"),
+            ("{\"name\":1,\"tree\":{}}", "data/name must be string"), ("{\"name\":\"a\",\"tree\":{\"b\":1}}", "data/tree/b must be object"),
+            ("{\"name\":\"a\",\"tree\":{\"$$path\":1}}", "data/tree/$$path must be string, data/tree/$$path must be object, data/tree/$$path must match a schema in anyOf")
+        ] {
+            std.sys.write_text("/x.project.json", c.0)?
+            assert from_config("/x.project.json")?.warnings == ["RojoResolver: Invalid configuration! ${c.1}"]
+        }
+    }
+}

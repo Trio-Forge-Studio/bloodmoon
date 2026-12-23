@@ -1,0 +1,224 @@
+namespace project
+
+@derive(Copy, Eq)
+pub enum Kind { Game, Model, Package }
+
+/// roblox-ts's own options, from the command line or from `rbxts` in `tsconfig.json`.
+pub struct Options {
+    pub include_path: str = ""
+    pub rojo: str = ""
+    pub kind: Option<Kind> = .None
+    pub verbose: bool = false
+    pub no_include: bool = false
+    pub only_changed: bool = false
+    pub comment_directives: bool = false
+    pub luau: bool = true
+    pub optimized_loops: bool = true
+}
+
+/// What the command line says: the project, and the options given in order.
+pub struct Command {
+    pub dir: str = "."
+    /// The folder that paths on the command line start from.
+    pub here: str = "."
+    pub given: Vec<(str, std.json.Value)> = []
+}
+
+const FLAGS: [str; 9] = [
+    "verbose", "noInclude", "logTruthyChanges", "writeOnlyChanged", "writeTransformedFiles", "optimizedLoops",
+    "allowCommentDirectives", "luau", "watch"
+]
+const VALUES: [str; 3] = ["type", "includePath", "rojo"]
+
+/// `no-include` and `noInclude` are the same option to roblox-ts.
+priv fn camel(name: str) -> str {
+    let parts = name.split("-")
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        if parts[i] == "" { continue }
+        out.push(std.text.ascii_upper_str(parts[i][0..1].clone()))
+        out.push(parts[i][1..])
+    }
+    out
+}
+
+/// Reads the command line of a build run from the folder `here`.
+pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
+    let c = Command { here: here.clone() }
+    let i: u64 = 0
+    if args.len() > 0 && args[0] == "build" { i = 1 }
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if !arg.starts_with("-") { fail Refused { text: "Unknown argument: $arg" } }
+        let name = arg[if arg.starts_with("--") { 2 } else { 1 }..].clone()
+        let value: Option<str> = .None
+        if name.contains("=") {
+            let cut = name.split("=")
+            value = .Some(name[cut[0].len() + 1..].clone())
+            name = cut[0].clone()
+        }
+        if !arg.starts_with("--") {
+            name = match name {
+                "p" => "project"
+                "w" => "watch"
+                "i" => "includePath"
+                _ => fail Refused { text: "Unknown argument: $arg" }
+            }
+        }
+        name = camel(name)
+        // `--no-luau` turns an option off, except the one whose own name starts that way.
+        let off = false
+        if name.starts_with("no") && name != "noInclude" && name.len() > 3 {
+            let first = std.text.ascii_lower_str(name[2..3].clone())
+            let rest = "$first${name[3..].clone()}"
+            off = one_of(FLAGS, rest)
+            if off { name = move rest }
+        }
+        if one_of(FLAGS, name) {
+            let on = !off
+            if value is .Some(v) {
+                on = v == "true"
+            } else if i < args.len() && (args[i] == "true" || args[i] == "false") {
+                on = args[i] == "true"
+                i += 1
+            }
+            c.given.push((name, std.json.Value.Bool(on)))
+            continue
+        }
+        if name != "project" && !one_of(VALUES, name) { fail Refused { text: "Unknown argument: $arg" } }
+        if value is .None && i < args.len() && !args[i].starts_with("-") {
+            value = .Some(args[i].clone())
+            i += 1
+        }
+        let text = value ?? ""
+        if name == "project" { c.dir = move text } else { c.given.push((name, std.json.Value.Str(text))) }
+    }
+    c
+}
+
+priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refused } {
+    let on = v.as_bool() ?? false
+    let text = v.as_str() ?? ""
+    match name {
+        "verbose" => { o.verbose = on }
+        "noInclude" => { o.no_include = on }
+        "writeOnlyChanged" => { o.only_changed = on }
+        "allowCommentDirectives" => { o.comment_directives = on }
+        "luau" => { o.luau = on }
+        "optimizedLoops" => { o.optimized_loops = on }
+        "includePath" => { o.include_path = move text }
+        "rojo" => { o.rojo = move text }
+        "type" => {
+            o.kind = match text {
+                "game" => .Some(Kind.Game)
+                "model" => .Some(Kind.Model)
+                "package" => .Some(Kind.Package)
+                _ => fail Refused { text: "Invalid values:\n  Argument: type, Given: \"$text\", Choices: \"game\", \"model\", \"package\"" }
+            }
+        }
+        "watch" | "logTruthyChanges" | "writeTransformedFiles" => {
+            if on { fail Refused { text: "Bloodmoon does not support `$name`" } }
+        }
+        _ => {}
+    }
+}
+
+/// Reads `rbxts` of the project file at `path`. Answers what is wrong with it, or "".
+pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value)>, mut notes: str) -> str {
+    let .Object { keys, values } = v else { return "expected an object" }
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let held = values[i].clone()
+        if name == "includePath" || name == "rojo" {
+            let .Some(at) = held.as_str() else { return "\"$name\" must be a string" }
+            // An empty one stands for none.
+            if at != "" { held = .Str(rojo.join(rojo.parent(path), at)) }
+        } else if name == "type" {
+            if !one_of(["game", "model", "package"], held.as_str() ?? "") { return "\"type\" must be \"game\", \"model\", or \"package\"" }
+        } else if one_of(FLAGS, name) && !one_of(["watch", "verbose"], name) {
+            if !held.is_bool() { return "\"$name\" must be a boolean" }
+        } else {
+            notes.push("Ignoring unsupported \"rbxts\" option \"$name\" in \"$path\".\n")
+            continue
+        }
+        into.push((move name, move held))
+    }
+    ""
+}
+
+/// The options of a project: the command line's go before those of `tsconfig.json`.
+pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Value)>) -> Options fails { Refused } {
+    let o = Options {}
+    for g in own { o.put(g.0, g.1)? }
+    for g in given { o.put(g.0, g.1)? }
+    if !o.optimized_loops { fail Refused { text: "Bloodmoon does not support turning `optimizedLoops` off" } }
+    o
+}
+
+/// Options of TypeScript that change what is refused or written, in ways Bloodmoon does not
+/// follow yet. Those of the second list only do so when they are off.
+const NOT_ON: [str; 26] = [
+    "noUnusedLocals", "noUnusedParameters", "noImplicitReturns", "noFallthroughCasesInSwitch", "noUncheckedIndexedAccess",
+    "exactOptionalPropertyTypes", "noImplicitOverride", "noPropertyAccessFromIndexSignature", "isolatedDeclarations",
+    "isolatedModules", "verbatimModuleSyntax", "allowJs", "checkJs", "preserveSymlinks", "allowImportingTsExtensions",
+    "allowArbitraryExtensions", "composite", "declaration", "emitDecoratorMetadata", "removeComments", "noEmit", "esModuleInterop",
+    "erasableSyntaxOnly", "rewriteRelativeImportExtensions", "noUncheckedSideEffectImports", "preserveValueImports"
+]
+const NOT_OFF: [str; 13] = [
+    "allowUnreachableCode", "allowUnusedLabels", "noImplicitAny", "strictNullChecks", "strictFunctionTypes", "strictBindCallApply",
+    "strictPropertyInitialization", "noImplicitThis", "useUnknownInCatchVariables", "alwaysStrict", "useDefineForClassFields",
+    "forceConsistentCasingInFileNames", "strictBuiltinIteratorReturn"
+]
+
+/// Checks the options roblox-ts asks for, then those Bloodmoon does not follow.
+pub fn check_options(c: Config, project: str) needs { std.sys.Fs } fails { Refused } {
+    let wrong: Vec<str> = []
+    if !c.is_on("noLib") { wrong.push("\"noLib\" must be true") }
+    if !c.is_on("strict") { wrong.push("\"strict\" must be true") }
+    if c.text("module") != "commonjs" { wrong.push("\"module\" must be commonjs") }
+    if c.text("moduleDetection") != "force" { wrong.push("\"moduleDetection\" must be \"force\"") }
+    if c.text("moduleResolution") != "node10" { wrong.push("\"moduleResolution\" must be \"Node\"") }
+    if !c.is_on("allowSyntheticDefaultImports") { wrong.push("\"allowSyntheticDefaultImports\" must be true") }
+    let modules = rojo.join(project, "node_modules/@rbxts")
+    let roots = c.list("typeRoots")
+    let has_packages = for r in roots {
+        if rojo.base_name(r) == "@rbxts" && rojo.base_name(rojo.parent(r)) == "node_modules" { break true }
+    } else {
+        false
+    }
+    if !has_packages { wrong.push("\"typeRoots\" must contain a node_modules/@rbxts directory, such as $modules") }
+    let homes = roots.clone()
+    if !c.has("typeRoots") { homes.push(modules.clone()) }
+    for t in c.list("types") {
+        let found = false
+        for r in homes {
+            let at = rojo.join(r, t)
+            if rojo.is_dir(at) || rojo.is_file(at) || rojo.is_file("$at.d.ts") { found = true }
+        }
+        if !found { wrong.push("\"types\" $t were not found. Make sure the path is relative to `typeRoots`") }
+    }
+    if !c.has("rootDir") && !c.has("rootDirs") { wrong.push("\"rootDir\" or \"rootDirs\" must be defined") }
+    if !c.has("outDir") { wrong.push("\"outDir\" must be defined") }
+    if c.has("importsNotUsedAsValues") {
+        let instead = c.text("importsNotUsedAsValues") == "preserve"
+        wrong.push("\"importsNotUsedAsValues\" is no longer supported, use \"verbatimModuleSyntax\": $instead instead")
+    }
+    if wrong.len() > 0 {
+        let lines: Vec<str> = ["- $w" for w in wrong]
+        fail Refused { text: "Invalid \"tsconfig.json\" configuration!\nhttps://roblox-ts.com/docs/quick-start#project-folder-setup\n${std.text.join(lines, "\n")}" }
+    }
+    let missing: Vec<str> = []
+    for name in NOT_ON {
+        if c.is_on(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
+    }
+    for name in NOT_OFF {
+        if c.is_off(name) { missing.push("Bloodmoon does not support turning the compiler option \"$name\" off") }
+    }
+    for name in ["outFile", "moduleSuffixes", "customConditions", "jsxImportSource"] {
+        if c.has(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
+    }
+    if c.options.get_view("plugins") is .Some(v) && v is .Json(list) && list.len() > 0 { missing.push("Bloodmoon does not support transformers yet") }
+    if c.has_references { missing.push("Bloodmoon does not support project references yet") }
+    if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }
+}

@@ -6,7 +6,8 @@ follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
 
 ```sh
 blood build -o bloodmoon.exe
-./bloodmoon.exe FILE.ts [-o FILE.luau]
+./bloodmoon.exe [-p DIR]                 # a project, as `rbxtsc` does
+./bloodmoon.exe FILE.ts [-o FILE.luau]   # one file
 ```
 
 ## How it works
@@ -21,6 +22,8 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `check/` | Symbols, types, flow narrowing and inference |
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
+| `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
+| `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
@@ -44,9 +47,13 @@ Both must print the same.
 `node golden/fuzz/run.mjs --seed N` compares the two on generated programs, and shrinks each
 difference to a few lines. It needs a built `bloodmoon.exe`; the options are at its top.
 
+`node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
+`golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
+`project/include.blood`, the runtime library that goes into every project.
+
 ## What works
 
-One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
+Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
@@ -59,7 +66,13 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` 
 decorators, `instanceof`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value.
 
-Files export in every form: lists, `export default`, `export =` and variables that change.
+Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
+files with their nested ones, games, models and packages, network boundaries, `include`, and the files
+that are copied or removed. Nothing but `include` is written when the code is wrong.
+
+Files import and export in every form: lists, names that are strings, `export default`, `export =`,
+`import x = require()`, `import()`, and variables that change.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
@@ -78,13 +91,14 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 
 ## What does not yet
 
-- Projects, `tsconfig.json` and Rojo. Names are followed from file to file
-  (`check/bind_modules.blood`), but nothing finds the files yet, so every import is refused.
+- In projects: declaration files (`declaration`, `composite`), project references, transformers,
+  watch mode, JSON modules, `verbatimModuleSyntax` and the other options `project/options.blood` lists,
+  and importing a property of an `export =` value by its name.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.
-- The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
-  them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
+- `jsxFactory` and `jsxFragmentFactory` of `tsconfig.json`; `@jsx` and `@jsxFrag` comments work.
+  The real `@rbxts/react` types wait for the type operators they use.
 - `in`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
@@ -94,9 +108,9 @@ Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, in
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
-roblox-ts turns `for (const [end] of map)`, `for (const [k, ...rest] of map)` and a `...rest`
-parameter of a generator into Luau that does not load; Bloodmoon refuses all three. Two mistakes
-of roblox-ts with enums are kept, since the output is
+roblox-ts fails on `for (const [end] of map)`, and turns a `...rest` parameter of a generator into
+Luau that does not load; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept,
+since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
 

@@ -7,24 +7,32 @@ priv struct Given {
     fresh: bool
     /// The property the children go to, when there are any.
     children: str
+    /// Those children.
+    parts: Vec<u32>
 }
+
+/// What kind of component makes an element.
+@derive(Copy, Eq)
+priv enum Maker { Function, Class, Either }
 
 /// The type of an element or a fragment, once everything in it is checked.
 pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let sym = c.b.of[id]
     if sym != NO_SYM { c.too_early(a, id, sym) }
+    let element = c.jsx_type(a, id, "Element", [])
     match a.nodes[id].data {
-        .JsxFragment(children) => { let _ = c.jsx_children(a, id, children, .None) }
+        .JsxFragment(children) => c.jsx_fragment(a, id, children)
         .Jsx { tag, type_args, attrs, children } => c.jsx_element(a, id, tag, a.list(type_args), attrs, children)
         _ => {}
     }
-    c.jsx_type(a, id, "Element", []) ?? ANY
+    element ?? ANY
 }
 
 /// The type called `name` in the `JSX` namespace an element sees, if there is one.
 priv fn Checker.jsx_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> Option<u32> {
-    // Bloodmoon does not read namespaces yet, so no program that gets here has one.
-    .None
+    let .Some(space) = c.b.jsx_space.lookup(id) else { return .None }
+    let .Some(sym) = c.b.member_of(space, name, .Type) else { return .None }
+    .Some(c.symbol_named(a, id, c.b.through(sym, .Type) ?? NO_SYM, "JSX.$name", args.clone()))
 }
 
 /// The one property of an interface like `JSX.ElementChildrenAttribute`: none without the
@@ -51,8 +59,43 @@ priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty
         return
     }
     let ty = c.expr(a, tag, .None)
+    c.jsx_component(a, id, tag, ty, given, attrs, children)
+}
+
+/// Checks a fragment, which is an element of the component its factory names.
+priv fn Checker.jsx_fragment(mut c: Checker, a: syntax.Ast, id: u32, children: Vec<u32>) {
+    let ty = ANY
+    if c.b.jsx_group.lookup(id) is .Some(root) && root != NO_SYM {
+        if c.b.syms[root].name == "Fragment" {
+            ty = c.symbol_type(a, root)
+        } else if c.b.member_of(c.b.value_of(root), "Fragment", .Value) is .Some(sym) && c.b.syms[sym].kind is .Const | .Let {
+            ty = c.symbol_type(a, sym)
+        }
+    }
+    c.jsx_component(a, id, id, ty, [], [], children)
+}
+
+/// Checks the attributes and children of an element against its component, of type `ty`.
+priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) {
     if ty == ANY {
         let _ = c.jsx_attributes(a, id, attrs, children, .None, false)
+        return
+    }
+    if ty == STR {
+        // Which element it is stays unknown, so only what `JSX` gives to all is.
+        let target = c.jsx_context(a, id, ty, UNKNOWN)
+        let made = c.jsx_attributes(a, id, attrs, children, .Some(target), false)
+        c.jsx_fits(a, tag, attrs, made, target)
+        if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, ANY, .Either) }
+        return
+    }
+    let kind = c.t.kinds[ty].clone()
+    if kind is .StrLit { value, .. } {
+        c.jsx_literal(a, id, tag, value, ty, attrs, children)
+        return
+    }
+    if c.t.is_union(ty) {
+        c.jsx_union(a, id, tag, ty, given.len() > 0, attrs, children)
         return
     }
     let sigs = c.news_of(a, ty)
@@ -66,8 +109,11 @@ priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty
     let before = c.diags.len()
     let start = c.flow.clone()
     for i in 0..sigs.len() {
-        c.try_jsx(a, id, tag, sigs[i], is_class, given, attrs, children)
-        if c.diags.len() == before || sigs.len() == 1 { return }
+        let ret = c.try_jsx(a, id, tag, ty, sigs[i], is_class, given, attrs, children)
+        if c.diags.len() == before || sigs.len() == 1 {
+            if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, ret, if is_class { Maker.Class } else { Maker.Function }) }
+            return
+        }
         if i + 1 < sigs.len() {
             c.diags.truncate(before)
             c.flow = start.clone()
@@ -75,6 +121,56 @@ priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty
     }
     c.diags.truncate(before)
     c.report(tag, 2769, "No overload matches this call.")
+}
+
+/// Checks an element whose tag is a variable holding one of the names in
+/// `JSX.IntrinsicElements`.
+priv fn Checker.jsx_literal(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, name: str, ty: u32, attrs: Vec<u32>, children: Vec<u32>) {
+    let target: Option<u32> = .None
+    if c.jsx_type(a, id, "IntrinsicElements", []) is .Some(all) {
+        let own: Option<u32> = .None
+        if c.prop(a, all, name) is .Some(p) { own = .Some(p.ty) } else { own = c.string_index(a, all) }
+        if own is .Some(p) {
+            target = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p))
+        } else {
+            c.report(id, 2339, "Property '$name' does not exist on type 'JSX.IntrinsicElements'.")
+            c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
+        }
+    }
+    let made = c.jsx_attributes(a, id, attrs, children, target, false)
+    if target is .Some(t) { c.jsx_fits(a, tag, attrs, made, t) }
+    let _ = c.jsx_allowed(a, id, tag, ty)
+}
+
+/// Checks an element whose component is one of several: each has to take the attributes.
+priv fn Checker.jsx_union(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, generic: bool, attrs: Vec<u32>, children: Vec<u32>) {
+    let slots: Vec<u32> = []
+    let rets: Vec<u32> = []
+    let news: u64 = 0
+    let parts = c.t.parts(ty)
+    for part in parts {
+        let sigs = c.news_of(a, part)
+        if sigs.len() > 0 { news += 1 } else { sigs = c.calls_of(a, part) }
+        if sigs.len() == 0 {
+            c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
+            let _ = c.jsx_attributes(a, id, attrs, children, .None, false)
+            return
+        }
+        if generic || sigs.len() > 1 || c.t.sigs[sigs[0]].type_params.len() > 0 {
+            c.report(tag, 0, "Bloodmoon does not support an element of several generic or overloaded components yet")
+            return
+        }
+        slots.push(c.param_at(a, sigs[0], 0) ?? UNKNOWN)
+        rets.push(c.ret_of(a, sigs[0]))
+    }
+    if news == parts.len() {
+        c.report(tag, 0, "Bloodmoon does not support an element of several classes yet")
+        return
+    }
+    let target = c.jsx_context(a, id, ty, c.t.intersection(slots))
+    let made = c.jsx_attributes(a, id, attrs, children, .Some(target), false)
+    c.jsx_fits(a, tag, attrs, made, target)
+    if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, c.t.union(rets), if news == 0 { Maker.Function } else { Maker.Either }) }
 }
 
 /// Checks an element named in `JSX.IntrinsicElements`.
@@ -92,15 +188,47 @@ priv fn Checker.jsx_intrinsic(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
         c.report(id, 7026, "JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.")
     }
     let context: Option<u32> = .None
-    if props is .Some(p) { context = .Some(c.jsx_context(a, id, p)) }
+    if props is .Some(p) { context = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p)) }
     let made = c.jsx_attributes(a, id, attrs, children, context, false)
     if props is .Some(p) { c.jsx_fits(a, tag, attrs, made, p) }
+    let literal = c.t.str_lit(name, false)
+    let _ = c.jsx_allowed(a, id, tag, literal)
 }
 
-/// What an element's attributes may be: the component's own, and those `JSX` gives to all.
-priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, own: u32) -> u32 {
-    let .Some(all) = c.jsx_type(a, id, "IntrinsicAttributes", []) else { return own }
-    c.t.intersection([all, own])
+/// The type of what makes the elements `JSX.IntrinsicElements` names.
+priv fn Checker.jsx_maker(mut c: Checker, a: syntax.Ast, id: u32, props: u32) -> u32 {
+    let ret = c.jsx_type(a, id, "Element", []) ?? ANY
+    c.t.callable([c.t.sig(Sig { type_params: [], params: [SigParam { name: "props", ty: props, opt: false, rest: false }], ret, pending: false, guard: .None, node: id, is_method: false })])
+}
+
+/// Checks a tag against `JSX.ElementType`. Answers whether that settles
+/// it: there is such a type, or the element is a fragment, which may be anything.
+priv fn Checker.jsx_allowed(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32) -> bool {
+    if a.nodes[id].data is .JsxFragment(_) { return true }
+    let .Some(all) = c.jsx_type(a, id, "ElementType", []) else { return false }
+    if !c.assignable(a, ty, all) { c.report(tag, 2786, "'${a.text(tag)}' cannot be used as a JSX component.") }
+    true
+}
+
+/// Checks what a component makes against `JSX.Element` and `JSX.ElementClass`.
+priv fn Checker.jsx_makes(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, made: u32, by: Maker) {
+    let func: Option<u32> = .None
+    if c.jsx_type(a, id, "Element", []) is .Some(ty) { func = .Some(c.t.union([ty, NULL])) }
+    let class = c.jsx_type(a, id, "ElementClass", [])
+    let wanted = if by == Maker.Class { class } else { func }
+    if by == Maker.Either && func is .Some(x) {
+        wanted = class
+        if class is .Some(y) { wanted = .Some(c.t.union([x, y])) }
+    }
+    if wanted is .Some(w) && !c.assignable(a, made, w) { c.report(tag, 2786, "'${a.text(tag)}' cannot be used as a JSX component.") }
+}
+
+/// What an element's attributes may be: those of its component, which has the type `maker`,
+/// as `JSX.LibraryManagedAttributes` changes them, and those `JSX` gives to all.
+priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, maker: u32, own: u32) -> u32 {
+    let ty = c.jsx_type(a, id, "LibraryManagedAttributes", [maker, own]) ?? own
+    let .Some(all) = c.jsx_type(a, id, "IntrinsicAttributes", []) else { return ty }
+    c.t.intersection([all, ty])
 }
 
 /// The attributes a class component takes, given the signature that constructs it:
@@ -116,25 +244,30 @@ priv fn Checker.jsx_class_props(mut c: Checker, a: syntax.Ast, id: u32, sig: u32
     UNKNOWN
 }
 
-/// Calls one signature of a component, reporting what does not fit.
-priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, sig: u32, is_class: bool, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) {
+/// Calls one signature of a component of type `ty`, reporting what does not fit. Answers with
+/// what the component makes.
+priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, sig: u32, is_class: bool, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) -> u32 {
     let formal = c.t.sigs[sig].type_params.clone()
-    let slot = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { c.param_at(a, sig, 0) ?? UNKNOWN }
+    let own = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { c.param_at(a, sig, 0) ?? UNKNOWN }
+    let slot = c.jsx_context(a, id, ty, own)
+    let ret = c.ret_of(a, sig)
+    if is_class && c.jsx_type(a, id, "IntrinsicClassAttributes", [ret]) is .Some(all) { slot = c.t.intersection([all, slot]) }
     if formal.len() > 0 || given.len() > 0 {
         let actual = given.clone()
         if given.len() == 0 {
             actual = c.infer_jsx(a, id, slot, formal, attrs, children)
         } else if given.len() != formal.len() {
             c.report(tag, 2558, "Expected ${formal.len()} type arguments, but got ${given.len()}.")
-            return
+            return ANY
         }
         c.check_bounds(a, tag, formal, actual)
         slot = c.t.subst(slot, formal, actual)
+        ret = c.t.subst(ret, formal, actual)
     }
-    if !is_class { c.jsx_arity(a, id, tag, sig) }
-    let target = c.jsx_context(a, id, slot)
-    let made = c.jsx_attributes(a, id, attrs, children, .Some(target), false)
-    c.jsx_fits(a, tag, attrs, made, target)
+    if !is_class && tag != id { c.jsx_arity(a, id, tag, sig) }
+    let made = c.jsx_attributes(a, id, attrs, children, .Some(slot), false)
+    c.jsx_fits(a, tag, attrs, made, slot)
+    ret
 }
 
 /// Reports a component that needs more arguments than the factory will ever pass it.
@@ -243,8 +376,11 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
     }
     let slot = ""
     let holder = c.jsx_name(a, id, "ElementChildrenAttribute") ?? ""
-    let want: Option<u32> = if holder == "" { .None } else { c.wanted_prop(a, target, holder) }
-    let types = c.jsx_children(a, id, children, want)
+    // TypeScript gives the children of a fragment no context.
+    let want: Option<u32> = if holder == "" || a.nodes[id].data is .JsxFragment(_) { .None } else { c.wanted_prop(a, target, holder) }
+    let waits = false
+    for child in children { waits = waits || (early && is_deferred_part(a, child)) }
+    let types: Vec<u32> = if waits { [] } else { c.jsx_children(a, id, children, want) }
     if types.len() > 0 && holder != "" && !any {
         if named.lookup(holder) is .Some(old) {
             c.report(old, 2710, "'$holder' are specified twice. The attribute named '$holder' will be overwritten.")
@@ -263,8 +399,8 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
         }
         for f in mut forms { put_prop(mut f, Prop { name: holder.clone(), ty, opt: false, decl: id }) }
     }
-    if any { return Given { ty: ANY, fresh: false, children: "" } }
-    Given { ty: c.joined_forms(forms, whole), fresh: named.len() > 0, children: slot }
+    if any { return Given { ty: ANY, fresh: false, children: "", parts: [] } }
+    Given { ty: c.joined_forms(forms, whole), fresh: named.len() > 0, children: slot, parts: real_children(a, children) }
 }
 
 /// The type of an attribute's value or of a child, widened as its context allows.
@@ -283,12 +419,18 @@ priv fn Checker.jsx_value(mut c: Checker, a: syntax.Ast, id: u32, want: Option<u
     ty
 }
 
-/// The types of the children that stand for something. `want` is the type of all of them.
-priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: Vec<u32>, want: Option<u32>) -> Vec<u32> {
+/// The children that stand for something.
+priv fn real_children(a: syntax.Ast, children: Vec<u32>) -> Vec<u32> {
     let real: Vec<u32> = []
     for child in children {
         if !(a.nodes[child].data is .JsxText { blank: true, .. } | .JsxExpr { expr: .None, .. }) { real.push(child) }
     }
+    real
+}
+
+/// The types of the children that stand for something. `want` is the type of all of them.
+priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: Vec<u32>, want: Option<u32>) -> Vec<u32> {
+    let real = real_children(a, children)
     let out: Vec<u32> = []
     for i in 0..real.len() {
         let slot = want
@@ -327,51 +469,126 @@ priv fn Checker.is_weak(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     props.len() > 0
 }
 
-/// Reports what is wrong with an element's attributes, given what its component takes.
+/// Reports what is wrong with an element's attributes, given what its component takes: the
+/// attributes that are wrong, or else the first thing TypeScript would find.
 priv fn Checker.jsx_fits(mut c: Checker, a: syntax.Ast, tag: u32, attrs: Vec<u32>, made: Given, target: u32) {
     if made.ty == ANY || target == ANY || target == UNKNOWN { return }
-    if !c.assignable(a, made.ty, target) {
-        // Point at the attribute that is wrong rather than at the tag.
-        let found = false
+    let unknown: Option<(str, u32)> = .None
+    if made.fresh && c.takes_known(a, target) {
         for at in attrs {
             let .JsxAttr { name, .. } = a.nodes[at].data else { continue }
-            if name.contains("-") { continue }
-            if c.wanted_prop(a, .Some(target), name) is .Some(want) && !c.assignable(a, c.node_ty[at], want) {
-                c.report(at, 2322, "Type '${c.t.show(c.node_ty[at])}' is not assignable to type '${c.t.show(want)}'.")
-                found = true
-            }
+            if unknown is .None && !name.contains("-") && !c.is_known(a, target, name) { unknown = .Some((name.clone(), at)) }
         }
-        if found { return }
-        for p in c.all_props(a, target) {
-            if !p.opt && c.prop(a, made.ty, p.name) is .None {
-                c.report(tag, 2741, "Property '${p.name}' is missing in type '${c.t.show(made.ty)}' but required in type '${c.t.show(target)}'.")
-                return
-            }
-        }
-        c.report(tag, 2322, "Type '${c.t.show(made.ty)}' is not assignable to type '${c.t.show(target)}'.")
-        return
+        if unknown is .None && made.children != "" && !c.is_known(a, target, made.children) { unknown = .Some((made.children.clone(), tag)) }
     }
-    // The names that must be known, and where each was written.
-    let names: Vec<(str, u32)> = []
+    let weak = !made.fresh && c.shares_nothing(a, made.ty, target)
+    let fits = c.assignable(a, made.ty, target)
+    if fits && unknown is .None && !weak { return }
+    let found = false
     for at in attrs {
-        if a.nodes[at].data is .JsxAttr { name, .. } && !name.contains("-") { names.push((name.clone(), at)) }
-    }
-    if made.children != "" { names.push((made.children.clone(), tag)) }
-    if made.fresh && c.takes_known(a, target) {
-        for n in names {
-            if !c.is_known(a, target, n.0) { c.report(n.1, 2322, "Property '${n.0}' does not exist on type '${c.t.show(target)}'.") }
+        let .JsxAttr { name, value } = a.nodes[at].data else { continue }
+        if name.contains("-") { continue }
+        if c.wanted_prop(a, .Some(target), name) is .Some(want) && !c.assignable(a, c.node_ty[at], want) {
+            let inner = value ?? at
+            if a.nodes[inner].data is .JsxExpr { expr: .Some(e), .. } && a.nodes[a.skip_down(e)].data is .Object(_) {
+                c.expect_assignable(a, e, c.node_ty[at], want, 2322)
+            } else {
+                c.report(at, 2322, "Type '${c.t.show(c.node_ty[at])}' is not assignable to type '${c.t.show(want)}'.")
+            }
+            found = true
         }
+    }
+    if made.children != "" && !(a.nodes[tag].data is .JsxFragment(_)) && c.jsx_children_fit(a, tag, made, target) { found = true }
+    if found { return }
+    if unknown is .Some(at) {
+        c.report(at.1, 2322, "Property '${at.0}' does not exist on type '${c.t.show(target)}'.")
         return
     }
-    let held = c.all_props(a, made.ty)
-    if held.len() == 0 { return }
-    for part in c.t.parts(target) {
-        if !c.is_weak(a, part) { return }
-        for p in held {
-            if p.name.contains("-") || c.is_known(a, part, p.name) { return }
+    if weak {
+        c.report(tag, 2559, "Type '${c.t.show(made.ty)}' has no properties in common with type '${c.t.show(target)}'.")
+        return
+    }
+    let missing: Vec<str> = []
+    if !c.t.is_union(target) {
+        for p in c.all_props(a, target) {
+            if !p.opt && !missing.contains(p.name) && c.prop(a, made.ty, p.name) is .None { missing.push(p.name.clone()) }
         }
     }
-    c.report(tag, 2559, "Type '${c.t.show(made.ty)}' has no properties in common with type '${c.t.show(target)}'.")
+    let have = c.t.show(made.ty)
+    let want = c.t.show(target)
+    if missing.len() == 0 || (a.nodes[tag].data is .JsxFragment(_) && c.t.kinds[target] is .Inter(_)) {
+        c.report(tag, 2322, "Type '$have' is not assignable to type '$want'.")
+    } else if missing.len() == 1 {
+        c.report(tag, 2741, "Property '${missing[0]}' is missing in type '$have' but required in type '$want'.")
+    } else if missing.len() < 5 {
+        c.report(tag, 2739, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing, ", ")}")
+    } else {
+        c.report(tag, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
+    }
+}
+
+/// Reports the children of an element that are wrong, and answers whether there are any.
+priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: Given, target: u32) -> bool {
+    let .Some(want) = c.wanted_prop(a, .Some(target), made.children) else { return false }
+    // What takes several children, and what takes one.
+    let lists: Vec<u32> = []
+    let single: Vec<u32> = []
+    for part in c.t.parts(want) {
+        if c.is_array(part) || c.t.kinds[part] is .Tuple(_) { lists.push(part) } else { single.push(part) }
+    }
+    let whole = if c.prop(a, made.ty, made.children) is .Some(p) { p.ty } else { return false }
+    if made.parts.len() == 1 {
+        if single.len() > 0 { return c.jsx_child_fits(a, tag, made, made.parts[0], want) }
+        if c.assignable(a, whole, want) { return false }
+        c.report(tag, 2745, "This JSX tag's '${made.children}' prop expects type '${c.t.show(want)}' which requires multiple children, but only a single child was provided.")
+        return true
+    }
+    if lists.len() == 0 {
+        if c.assignable(a, whole, want) { return false }
+        c.report(tag, 2746, "This JSX tag's '${made.children}' prop expects a single child of type '${c.t.show(want)}', but multiple children were provided.")
+        return true
+    }
+    let found = false
+    for i in 0..made.parts.len() {
+        let slots: Vec<u32> = []
+        let open = true
+        for part in lists {
+            if c.t.kinds[part] is .Tuple(items) {
+                if i < items.len() { slots.push(items[i]) } else { open = false }
+            } else {
+                slots.push(c.element_type(a, part) ?? UNKNOWN)
+            }
+        }
+        if open && c.jsx_child_fits(a, tag, made, made.parts[i], c.t.union(slots)) { found = true }
+    }
+    found
+}
+
+/// Reports a child that is not a `want`, and answers whether it did.
+priv fn Checker.jsx_child_fits(mut c: Checker, a: syntax.Ast, tag: u32, made: Given, child: u32, want: u32) -> bool {
+    let ty = c.node_ty[child]
+    if c.assignable(a, ty, want) { return false }
+    if a.nodes[child].data is .JsxText { .. } {
+        c.report(child, 2747, "'${a.text(tag)}' components don't accept text as child elements. Text in JSX has the type 'string', but the expected type of '${made.children}' is '${c.t.show(want)}'.")
+        return true
+    }
+    let shown = child
+    if a.nodes[child].data is .JsxExpr { expr: .Some(e), .. } { shown = e }
+    c.expect_assignable(a, shown, ty, want, 2322)
+    true
+}
+
+/// Whether `target` asks for nothing, and none of what it knows is in `from`.
+priv fn Checker.shares_nothing(mut c: Checker, a: syntax.Ast, from: u32, target: u32) -> bool {
+    let held = c.all_props(a, from)
+    if held.len() == 0 { return false }
+    for part in c.t.parts(target) {
+        if !c.is_weak(a, part) { return false }
+        for p in held {
+            if p.name.contains("-") || c.is_known(a, part, p.name) { return false }
+        }
+    }
+    true
 }
 
 /// Whether names `ty` lacks are errors when attributes are written for it.
@@ -411,16 +628,26 @@ priv fn Checker.is_known(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> b
 pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     let file = a.file_of(id)
     let names: Vec<str> = [a.files[file].jsx_factory.clone()]
-    if a.nodes[id].data is .JsxFragment(_) { names.push(a.files[file].jsx_fragment.clone()) }
-    for path in names {
+    let is_group = a.nodes[id].data is .JsxFragment(_)
+    if is_group { names.push(a.files[file].jsx_fragment.clone()) }
+    for i in 0..names.len() {
+        let path = names[i].clone()
         let root = path[0..path.find(".") ?? path.len()].clone()
         if b.find(root, .Value) is .Some(sym) {
             // An element is a use of what makes it, so an import of that stays.
-            let _ = b.follow(a, id, sym, .Value)
-            if b.of[id] == NO_SYM { b.of[id] = sym }
+            let made = b.follow(a, id, sym, .Value)
+            if i == 0 { b.of[id] = made } else { b.jsx_group.insert(id, made) }
+        } else if i == 0 {
+            b.report(id, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.")
         } else {
-            b.report(id, 2304, "Cannot find name '$root'.")
+            b.report(id, 2879, "Using JSX fragments requires fragment factory '$root' to be in scope, but it could not be found.")
         }
     }
+    // The factory's own `JSX` namespace goes before the global one.
+    let own = names[0][0..names[0].find(".") ?? names[0].len()].clone()
+    let space: Option<u32> = .None
+    if b.find(own, .Space) is .Some(holder) { space = b.member_of(b.follow(a, id, holder, .Space), "JSX", .Space) }
+    if space is .None { space = b.scopes[0].spaces.lookup("JSX") }
+    if space is .Some(sym) && b.through(sym, .Space) is .Some(to) { b.jsx_space.insert(id, to) }
     b.visit_all(a, a.children(id))
 }
