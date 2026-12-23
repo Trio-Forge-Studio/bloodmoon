@@ -59,20 +59,10 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
 /// Checks `right` for a pattern, and assigns its parts. Answers the type of `right`.
 pub fn Checker.assign_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, right: u32) -> u32 {
     let want = c.pattern_want(a, pattern)
-    let given = c.expr(a, right, c.literal_want(a, right, want))
+    let given = c.expr(a, right, .Some(want))
     if !c.unsure() { c.fl.settled.insert(right, given) }
     c.assign_parts(a, pattern, given, .Some(right))
     given
-}
-
-/// `want` for a literal without spreads, which nothing here could place.
-pub fn Checker.literal_want(c: Checker, a: syntax.Ast, right: u32, want: u32) -> Option<u32> {
-    if a.nodes[a.skip_down(right)].data is .Array(items) {
-        for i in items {
-            if a.nodes[i].data is .Spread(_) { return .None }
-        }
-    }
-    .Some(want)
 }
 
 /// The part of the literal `source` that has the name or the position `name`.
@@ -341,17 +331,24 @@ priv fn is_in_rest(a: syntax.Ast, id: u32) -> bool {
 
 /// The type a declared pattern asks of its initializer: only which arrays are tuples matters.
 pub fn Checker.binding_want(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
+    c.i.patterns.push(name)
+    let out = c.pattern_asks(a, name)
+    let _ = c.i.patterns.pop() catch { NotFound { .. } => 0 }
+    out
+}
+
+priv fn Checker.pattern_asks(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
     match a.nodes[name].data {
         .ArrPat(items) => {
             let types: Vec<u32> = []
             let form = Form {}
             for i in items {
-                let .PatItem { name: inner, rest, .. } = a.nodes[i].data else {
-                    types.push(ANY)
+                let .PatItem { name: inner, init, rest, .. } = a.nodes[i].data else {
+                    types.push(PATTERN_ANY)
                     form.flags.push(.Req)
                     continue
                 }
-                types.push(if rest { ANY } else { c.binding_want(a, inner) })
+                types.push(if rest { PATTERN_ANY } else { c.item_want(a, inner, init) })
                 form.flags.push(if rest { Elem.Rest } else { Elem.Req })
             }
             c.tuple_type(a, types, form)
@@ -359,13 +356,31 @@ pub fn Checker.binding_want(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
         .ObjPat(items) => {
             let shape = Shape {}
             for i in items {
-                let .PatItem { key, name: inner, rest: false, .. } = a.nodes[i].data else { continue }
-                if c.key_name(a, key ?? inner) is .Some(text) { shape.props.push(Prop { name: text, ty: c.binding_want(a, inner), opt: false, decl: i }) }
+                let .PatItem { key, name: inner, init, rest: false, .. } = a.nodes[i].data else { continue }
+                if c.key_name(a, key ?? inner) is .Some(text) { shape.props.push(Prop { name: text, ty: c.item_want(a, inner, init), opt: init is .Some(_), decl: i }) }
             }
             c.t.object(move shape)
         }
-        _ => ANY
+        _ => PATTERN_ANY
     }
+}
+
+/// The same for one part of a pattern, whose default tells what it takes.
+priv fn Checker.item_want(mut c: Checker, a: syntax.Ast, name: u32, init: Option<u32>) -> u32 {
+    let .Some(e) = init else { return c.binding_want(a, name) }
+    let ty = c.item_default(a, name, e)
+    if ty == ANY { PATTERN_ANY } else { c.t.union([ty, UNDEFINED]) }
+}
+
+/// Whether `id`, which means `sym`, stands in the pattern that declares it while that is read
+/// for what it asks.
+pub fn Checker.in_own_pattern(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    if c.i.patterns.len() == 0 || c.b.syms[sym].decls.len() == 0 { return false }
+    let decl = c.b.syms[sym].decls[0]
+    let item = if a.nodes[decl].data is .PatItem { .. } { decl } else { a.parent(decl) }
+    if !(a.nodes[item].data is .PatItem { .. }) { return false }
+    let pattern = a.parent(item)
+    c.i.patterns.contains(pattern) && a.within(id, pattern)
 }
 
 /// Reports a literal that is shorter than the pattern taking it apart, as TypeScript does by

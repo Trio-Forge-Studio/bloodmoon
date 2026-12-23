@@ -20,7 +20,7 @@ interface Node { value: number; left?: Node }
 { function* f() { yield { a: 1 }; } const x: Generator<{ a: number }> = f(); }
 { function* f() { yield { a: 1 }; } const x: Generator<{ a: string }> = f(); } // wording: the lines that say why
 { function* f() { const x: string = yield 1; return x; } f().next("a"); }
-{ function* f() { const x: string = yield 1; return x; } f().next(1); } // wording: the message
+{ function* f() { const x: string = yield 1; return x; } f().next(1); }
 { function* f() { const x: string = yield 1; return x; } f().next(); }
 { function* f() { const x: string = yield 1; const y: number = yield 1; return x; } const t: Generator<number, string, never> = f(); }
 { function* f() { const x = yield 1; return x; } } // differs: the message or its place

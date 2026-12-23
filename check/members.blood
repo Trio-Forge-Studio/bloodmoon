@@ -326,6 +326,7 @@ pub fn Checker.apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
             if c.t.forms[form].readonly && c.b.lib_type("ReadonlyArray") != NO_SYM { return c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) }
             c.array_of(elem)
         }
+        .Ref { .. } => if c.no_infer_of(ty) is .Some(inner) { c.apparent(a, inner) } else { ty }
         _ => ty
     }
 }
@@ -563,7 +564,21 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
             for base in c.bases_of(a, sym, args) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
             out
         }
-        .Union(items) | .Inter(items) => {
+        .Union(items) => {
+            let held = if news { c.ops.shared_news.lookup(ty) } else { c.ops.shared_calls.lookup(ty) }
+            if held is .Some(known) { return known }
+            let lists: Vec<Vec<u32>> = []
+            for i in items {
+                if c.is_nullish(i) { continue }
+                lists.push(c.sigs_of(a, i, news, i))
+                if lists[lists.len() - 1].len() == 0 { return [] }
+            }
+            if lists.len() == 0 { return [] }
+            let out = c.union_sigs(a, lists)
+            if news { c.ops.shared_news.insert(ty, out.clone()) } else { c.ops.shared_calls.insert(ty, out.clone()) }
+            out
+        }
+        .Inter(items) => {
             let out: Vec<u32> = []
             for i in items { out.append_copy(c.sigs_of(a, i, news, self_ty)) }
             out

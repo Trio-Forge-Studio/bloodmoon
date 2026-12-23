@@ -702,7 +702,10 @@ pub fn Checker.value_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     // The statement holding `id` reports its problems.
     let told = c.diags.len()
     c.fl.aside += 1
+    // No call around it decides what it is.
+    let call = std.mem.replace(mut c.i.at, .None)
     let ty = c.expr(a, id, wanted)
+    c.i.at = call
     c.fl.aside -= 1
     if !c.unsure() { c.fl.settled.insert(id, ty) }
     c.take_back(a, id, told)
@@ -746,6 +749,9 @@ pub fn Checker.forget_inside(mut c: Checker, a: syntax.Ast, func: u32) {
     let first = first_node(a, func)
     for i in first..func + 1 {
         let _ = c.fl.settled.remove(i)
+        let _ = c.i.calls.remove(i)
+        let _ = c.i.free.remove(i)
+        if i != func { let _ = c.i.settled.remove(i) }
         let _ = c.fl.covered.remove(i)
         let _ = c.fl.clause_types.remove(i)
         let _ = c.fl.effects.remove(i)
@@ -829,7 +835,7 @@ priv fn Checker.assigned_type(mut c: Checker, a: syntax.Ast, node: u32, wanted: 
             if !in_pattern {
                 if a.nodes[left].data is .Array(_) | .Object(_) && !c.fl.seen[right] {
                     let want = c.pattern_want(a, left)
-                    return c.value_type(a, right, c.literal_want(a, right, want))
+                    return c.value_type(a, right, .Some(want))
                 }
                 return c.value_type(a, right, wanted)
             }

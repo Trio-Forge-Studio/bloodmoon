@@ -18,13 +18,13 @@ print(f1() as const); function f1() { return 1; }
 print((() => 1) as const);
 o.a = 1; // differs: the message or its place
 o["a"] = 1; // differs: the message or its place
-o.b[0] = 1; // differs: the message or its place
+o.b[0] = 1;
 o.b.push(1); // differs: the message or its place
 o.c.d = "x"; // differs: the message or its place
 o.c = { d: "x" }; // differs: the message or its place
 o.f = () => {}; // differs: the message or its place
-t[0] = 1; // differs: the message or its place
-t[1] = "a"; // differs: the message or its place
+t[0] = 1;
+t[1] = "a";
 t.push(1); // differs: the message or its place
 print(t[2]);
 print(t["2"]);

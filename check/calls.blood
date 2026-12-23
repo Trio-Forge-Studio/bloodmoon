@@ -1,0 +1,780 @@
+namespace check
+
+// Calls: which signature is meant, and what is wrong when there is none. TypeScript tries
+// every signature twice, first for arguments that are subtypes of what it takes. Of each
+// it reads the arguments without the functions that need their context first, then all.
+
+/// What a call came to. It is worked out once, however often the code around it is read.
+pub struct Resolved {
+    pub sig: u32
+    /// The type of the call, and whether the chain it is in may have stopped before it.
+    pub ty: u32
+    pub stops: bool = false
+    /// What was reported on the way.
+    pub said: Vec<Diag>
+    pub failed: bool
+    /// The generic signature that was called, and what it was given.
+    pub generic: Option<Generic> = .None
+}
+
+/// An argument: an expression, or an element of a tuple that is spread.
+@derive(Copy)
+pub enum Arg {
+    Node { node: u32 }
+    /// `ty` is the array of them when `spread`.
+    Item { node: u32, ty: u32, spread: bool }
+}
+
+/// One call while it is worked out.
+pub struct Call {
+    pub node: u32
+    pub args: Vec<Arg>
+    /// The type arguments written down, and their nodes.
+    pub given: Vec<u32>
+    pub given_at: Vec<u32>
+    pub wanted: Option<u32>
+    // What went wrong last.
+    pub unfit: Vec<u32> = []
+    pub arity: Option<u32> = .None
+    pub bounds: Option<u32> = .None
+    /// The generic signature last tried, and what it was given.
+    pub generic: Option<Generic> = .None
+}
+
+pub fn arg_node(x: Arg) -> u32 {
+    match x {
+        .Node(node) | .Item { node, .. } => node
+    }
+}
+
+pub fn is_spread(a: syntax.Ast, x: Arg) -> bool {
+    match x {
+        .Node(node) => a.nodes[node].data is .Spread(_)
+        .Item { spread, .. } => spread
+    }
+}
+
+/// The arguments of a call, with the elements of the tuples it spreads.
+pub fn Checker.arguments(mut c: Checker, a: syntax.Ast, args: Vec<u32>) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    let spreads = false
+    for x in args {
+        let .Spread(expr) = a.nodes[x].data else {
+            if a.nodes[a.parent(x)].data is .Tagged { tpl, .. } && tpl == x {
+                c.node_ty[x] = c.strings_type(a)
+                out.push(.Item { node: x, ty: c.node_ty[x], spread: false })
+            } else {
+                out.push(.Node(x))
+            }
+            continue
+        }
+        spreads = true
+        let ty = c.expr(a, expr, .None)
+        c.node_ty[x] = ty
+        let kind = c.t.kinds[ty].clone()
+        if kind is .Tuple { items, form } {
+            for i in 0..items.len() {
+                let how = c.t.elem(form, i)
+                out.push(.Item { node: x, ty: if how is .Rest { c.array_of(items[i]) } else { items[i] }, spread: how is .Rest | .Variadic })
+            }
+        } else {
+            out.push(.Node(x))
+        }
+    }
+    let _ = spreads
+    out
+}
+
+/// Reads an argument where `want` is asked for, which may name the parameters of `k`.
+pub fn Checker.argument(mut c: Checker, a: syntax.Ast, x: Arg, want: u32, k: Option<u64>, mode: u8) -> u32 {
+    let .Node(node) = x else {
+        let .Item { ty, .. } = x else { return ANY }
+        return ty
+    }
+    let at = std.mem.replace(mut c.i.at, k)
+    let before = std.mem.replace(mut c.i.mode, if k is .Some(_) { mode | INFERRING } else { mode })
+    let ty: u32 = ANY
+    if a.nodes[node].data is .Spread(expr) {
+        let list = c.expr_in(a, expr, .None)
+        if c.iterated(a, list) is .Some(elem) {
+            c.check_sent(a, expr, list, 2764)
+            ty = elem
+        } else {
+            c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+        }
+    } else {
+        ty = c.expr_in(a, node, .Some(want))
+        let asked = c.want_for(a, want, false)
+        if c.stays_literal(a, ty, asked) { ty = c.t.regular(ty) }
+    }
+    if k is .Some(n) { c.i.open[n].sites = [] }
+    c.i.at = at
+    c.i.mode = before
+    ty
+}
+
+/// The arguments from `from` on as the tuple or array a rest parameter of type `rest` gets.
+priv fn Checker.rest_given(mut c: Checker, a: syntax.Ast, call: Call, from: u64, rest: u32, k: Option<u64>, mode: u8) -> u32 {
+    let n = call.args.len()
+    let fixed = c.is_const_param(a, rest)
+    if from + 1 >= n && n > 0 && is_spread(a, call.args[n - 1]) {
+        let list = c.spread_list(a, call.args[n - 1], .Some(rest), k, mode)
+        return if list.1 { list.0 } else { c.array_of(list.0) }
+    }
+    let types: Vec<u32> = []
+    let form = Form {}
+    for i in from..n {
+        if is_spread(a, call.args[i]) {
+            let list = c.spread_list(a, call.args[i], .None, .None, 0)
+            types.push(list.0)
+            form.flags.push(if list.1 { Elem.Variadic } else { Elem.Rest })
+            continue
+        }
+        let key = c.t.num_lit("${i - from}", false)
+        let kind = c.t.kinds[rest].clone()
+        let slot = if kind is .Tuple { items, form: held } {
+            c.nth_wanted(a, items, held, i - from, n - from)
+        } else {
+            c.access(a, rest, key) ?? UNKNOWN
+        }
+        let ty = c.argument(a, call.args[i], slot, k, mode)
+        types.push(if fixed || c.asks_primitive(slot) { c.t.regular(ty) } else { c.t.widen(ty) })
+        form.flags.push(.Req)
+    }
+    form.readonly = fixed && !c.takes_mutable(a, rest)
+    c.tuple_type(a, types, form)
+}
+
+/// Whether a literal for `ty` keeps its value: it holds a primitive or waits for one.
+priv fn Checker.asks_primitive(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Union(items) | .Inter(items) => items.any { i => c.asks_primitive(i) }
+        .Keyof(_) | .Tpl { .. } | .Casing { .. } => true
+        _ => c.t.is_primitive(ty)
+    }
+}
+
+/// What the element `i` of `n` is asked to be by a tuple.
+pub fn Checker.nth_wanted(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: u32, i: u64, n: u64) -> u32 {
+    let fixed = c.tuple_fixed(items, form)
+    if i < fixed { return items[i] }
+    if fixed == items.len() { return UNDEFINED }
+    let end = c.tuple_end(items, form)
+    if n - i <= end { return items[items.len() - (n - i)] }
+    let types: Vec<u32> = []
+    let reads = c.tuple_reads(a, items, form)
+    for at in fixed..items.len() - end { types.push(reads[at]) }
+    c.t.union(types)
+}
+
+/// What is spread: an array or tuple and true, or the type of its elements and false.
+priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<u32>, k: Option<u64>, mode: u8) -> (u32, bool) {
+    let ty: u32 = ANY
+    let node: u32 = arg_node(x)
+    match x {
+        .Item { ty: held, .. } => { ty = held }
+        .Node(at) => {
+            let .Spread(expr) = a.nodes[at].data else { return (ANY, false) }
+            node = expr
+            ty = if want is .Some(w) { c.argument(a, .Node(expr), w, k, mode) } else { c.expr(a, expr, .None) }
+        }
+    }
+    if ty == ANY { return (ANY, false) }
+    let solid = c.apparent(a, ty)
+    if c.is_array(solid) || (ty != NEVER && c.t.parts(solid).all({ p => c.is_array(p) })) {
+        let kind = c.t.kinds[ty].clone()
+        if want is .Some(_) && c.is_fixed_list(ty) {
+            // It is copied: what gets it may change it.
+            if kind is .Tuple { items, form } {
+                let open = c.t.forms[form].clone()
+                open.readonly = false
+                return (c.tuple_type(a, items, open), true)
+            }
+            return (c.array_of(c.element_type(a, ty) ?? ANY), true)
+        }
+        return (ty, true)
+    }
+    if c.iterated(a, ty) is .Some(elem) {
+        c.check_sent(a, node, ty, 2764)
+        return (elem, false)
+    }
+    c.report(node, 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+    (ANY, false)
+}
+
+/// Whether `ty` is an array or a tuple that cannot be changed.
+pub fn Checker.is_fixed_list(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Tuple { form, .. } => c.t.forms[form].readonly
+        .Ref { sym, .. } => sym == c.readonly_sym
+        _ => false
+    }
+}
+
+pub fn Checker.takes_mutable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let limit = c.base_bound(a, ty) ?? ty
+    c.t.parts(limit).any { p => c.is_array(p) && !c.is_fixed_list(p) }
+}
+
+// ---- Arity ----
+
+priv fn Checker.takes_count(mut c: Checker, a: syntax.Ast, call: Call, sig: u32) -> bool {
+    let n = call.args.len()
+    let least = c.min_args(a, sig)
+    for i in 0..n {
+        if is_spread(a, call.args[i]) { return i >= least && (c.has_rest(sig) || i < c.param_count(sig)) }
+    }
+    n >= least && (c.has_rest(sig) || n <= c.param_count(sig))
+}
+
+/// The fewest type arguments a signature takes.
+pub fn Checker.min_types(mut c: Checker, a: syntax.Ast, sig: u32) -> u64 {
+    let least: u64 = 0
+    let own = c.t.sigs[sig].type_params.clone()
+    for i in 0..own.len() {
+        if c.default_of(a, own[i]) is .None { least = i + 1 }
+    }
+    least
+}
+
+pub fn Checker.takes_types(mut c: Checker, a: syntax.Ast, n: u64, sig: u32) -> bool {
+    n == 0 || (n >= c.min_types(a, sig) && n <= c.t.sigs[sig].type_params.len())
+}
+
+// ---- Type arguments ----
+
+/// The type arguments `given` for `sig`, with its defaults for the rest. `.None` when one
+/// does not fit what its parameter is bound to. `at` holds their nodes when that is reported.
+pub fn Checker.types_given(mut c: Checker, a: syntax.Ast, sig: u32, given: Vec<u32>, at: Vec<u32>) -> Option<Vec<u32>> {
+    let own = c.t.sigs[sig].type_params.clone()
+    let out = c.fill_types(a, own, given)
+    for i in 0..std.num.min(given.len(), own.len()) {
+        let .Some(limit) = c.limit_of(a, own[i]) else { continue }
+        let wanted = c.subst(a, limit, own, out)
+        if c.assignable(a, out[i], wanted) { continue }
+        if at.len() > i { c.misfit(a, at[i], .None, out[i], wanted, 2344) }
+        return .None
+    }
+    .Some(out)
+}
+
+/// Type arguments for each of `own`: those given, then the defaults.
+pub fn Checker.fill_types(mut c: Checker, a: syntax.Ast, own: Vec<u32>, given: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = given.clone()
+    if out.len() > own.len() { out.truncate(own.len()) }
+    for i in out.len()..own.len() {
+        if c.default_of(a, own[i]) is .Some(ty) {
+            let to = out.clone()
+            for _ in i..own.len() { to.push(UNKNOWN) }
+            out.push(c.subst(a, ty, own, to))
+        } else {
+            out.push(UNKNOWN)
+        }
+    }
+    out
+}
+
+/// Works out the type parameters `k` of `sig` from what the call says.
+priv fn Checker.infer_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, k: u64, mode: u8) -> Vec<u32> {
+    if call.wanted is .Some(w) { c.infer_from_place(a, call.node, sig, k, w) }
+    let params = c.formals_of(k)
+    let n = call.args.len()
+    let rest = c.odd_rest(a, sig)
+    let count = if rest is .Some(_) { std.num.min(c.param_count(sig) - 1, n) } else { n }
+    if rest is .Some(r) && params.find_index({ p => p == r }) is .Some(at) {
+        let open = for i in count..n {
+            if is_spread(a, call.args[i]) { break true }
+        } else {
+            false
+        }
+        c.i.open[k].found[at].arity = if open { .None } else { .Some(n - count) }
+    }
+    if c.t.sigs[sig].this_ty is .Some(slot) && c.t.mentions(slot, params) {
+        let ty = c.this_argument(a, call.node) ?? VOID
+        c.infer_in(a, k, ty, slot, 0)
+    }
+    for i in 0..count {
+        let slot = c.param_at(a, sig, i) ?? ANY
+        if !c.t.mentions(slot, [ANY_PARAM]) { continue }
+        let ty = c.argument(a, call.args[i], slot, .Some(k), mode)
+        c.infer_in(a, k, ty, slot, 0)
+    }
+    if rest is .Some(r) && c.t.mentions(r, [ANY_PARAM]) {
+        let ty = c.rest_given(a, call, count, r, .Some(k), mode)
+        c.infer_in(a, k, ty, r, 0)
+    }
+    c.all_inferred(a, k)
+}
+
+/// Works out type parameters from the type the call `node` is asked to have.
+priv fn Checker.infer_from_place(mut c: Checker, a: syntax.Ast, node: u32, sig: u32, k: u64, wanted: u32) {
+    let params = c.formals_of(k)
+    let ret = c.ret_of(a, sig)
+    if !c.t.mentions(ret, params) { return }
+    let by_pattern = c.i.by_pattern == node
+    if by_pattern && params.all({ p => c.default_of(a, p) is .Some(_) }) { return }
+    if !by_pattern {
+        let source = wanted
+        if c.i.at is .Some(outer) && c.t.mentions(wanted, c.formals_of(outer)) {
+            // What the call around it does not know yet is no candidate here.
+            let copy = c.i.open[outer].clone()
+            copy.silent = true
+            copy.sites = []
+            c.i.open.push(move copy)
+            let at = c.i.open.len() - 1
+            source = c.fix_in(a, at, wanted)
+            c.i.open.truncate(at)
+        }
+        if c.lone_sig(a, source) is .Some(s) && c.t.sigs[s].type_params.len() > 0 {
+            let _ = c.ret_of(a, s)
+            let bare = c.t.sigs[s].clone()
+            bare.type_params = []
+            source = c.t.callable([c.t.sig(move bare)])
+        }
+        c.infer_in(a, k, source, ret, RETURN_TYPE)
+    }
+    let source = wanted
+    if c.i.at is .Some(outer) {
+        let back = c.i.open[outer].back.clone()
+        if back is .Some(s) { source = c.subst(a, wanted, s.from, s.to) }
+        // Then what the call around it knows so far, without settling it there.
+        let copy = c.i.open[outer].clone()
+        copy.sites = []
+        c.i.open.push(move copy)
+        let at = c.i.open.len() - 1
+        source = c.fix_in(a, at, source)
+        c.i.open.truncate(at)
+    }
+    let trial = c.open_inference(params, sig)
+    c.infer_in(a, trial, source, ret, 0)
+    let back = Swap { from: [], to: [] }
+    for i in 0..params.len() {
+        if c.i.open[trial].found[i].types.len() + c.i.open[trial].found[i].contra.len() == 0 { continue }
+        c.i.open[trial].found[i].fixed = true
+        back.from.push(params[i])
+        back.to.push(c.solved(a, trial, i))
+    }
+    c.i.open.truncate(trial)
+    c.i.open[k].back = if back.from.len() > 0 { .Some(move back) } else { .None }
+}
+
+/// `sig` with its type parameters given. What it answers keeps those of its arguments.
+pub fn Checker.instance(mut c: Checker, a: syntax.Ast, sig: u32, types: Vec<u32>, extra: Vec<u32>) -> u32 {
+    let own = c.t.sigs[sig].type_params.clone()
+    let made = c.applied(a, sig, own, types)
+    if extra.len() == 0 { return made }
+    let .Some(answer) = c.lone_sig(a, c.ret_of(a, made)) else { return made }
+    let kept = c.t.sigs[answer].clone()
+    kept.type_params = extra.clone()
+    let ret = c.t.callable([c.t.sig(move kept)])
+    let out = c.t.sigs[made].clone()
+    out.ret = ret
+    out.pending = false
+    c.t.sig(move out)
+}
+
+/// A generic function called inside itself: its type parameters there are not the ones
+/// around the call.
+priv fn Checker.set_apart(mut c: Checker, a: syntax.Ast, node: u32, sig: u32) -> u32 {
+    let own = c.t.sigs[sig].type_params.clone()
+    let .Param { sym: first, .. } = c.t.kinds[own[0]] else { return sig }
+    let .Some(decl) = c.param_decl(a, first) else { return sig }
+    if !a.within(node, a.parent(decl)) { return sig }
+    let to: Vec<u32> = []
+    for p in own {
+        let kind = c.t.kinds[p].clone()
+        let .Param { sym, name, bound } = kind else { return sig }
+        to.push(c.t.inner_param(sym, name, bound))
+    }
+    for i in 0..to.len() {
+        let kind = c.t.kinds[to[i]].clone()
+        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, own) {
+            let limit = c.subst(a, b, own, to)
+            c.t.kinds[to[i]] = .Param { sym, name, bound: .Some(limit) }
+        }
+    }
+    let made = c.applied(a, sig, own, to)
+    c.t.sigs[made].type_params = move to
+    made
+}
+
+// ---- Choosing ----
+
+/// Whether a call fits `sig`. Reports what does not when `report`.
+priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, rel: Rel, mode: u8, k: Option<u64>, report: bool) -> bool {
+    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !(a.nodes[call.node].data is .New { .. }) {
+        let given = c.this_argument(a, call.node) ?? VOID
+        if !c.related(a, rel, given, wanted) {
+            if report { c.blame(a, this_place(a, call.node), given, wanted, 2684) }
+            return false
+        }
+    }
+    let n = call.args.len()
+    let rest = c.odd_rest(a, sig)
+    let count = if rest is .Some(_) { std.num.min(c.param_count(sig) - 1, n) } else { n }
+    for i in 0..count {
+        let slot = c.param_at(a, sig, i) ?? ANY
+        let ty = c.argument(a, call.args[i], slot, .None, mode)
+        if mode & NO_FUNCTIONS != 0 { ty = c.regular_object(ty) }
+        if k is .Some(at) { ty = c.peek_in(a, at, ty) }
+        if c.related(a, rel, ty, slot) { continue }
+        if report {
+            let at = arg_node(call.args[i])
+            loop {
+                at = match a.nodes[at].data {
+                    .Paren(inner) | .Satisfies { expr: inner, .. } => inner
+                    _ => { break }
+                }
+            }
+            c.expect_assignable(a, at, at, ty, slot, 2345)
+        }
+        return false
+    }
+    let .Some(slot) = rest else { return true }
+    let ty = c.rest_given(a, call, count, slot, .None, mode)
+    if c.related(a, rel, ty, slot) { return true }
+    if report { c.blame(a, if count < n { arg_node(call.args[count]) } else { call.node }, ty, slot, 2345) }
+    false
+}
+
+/// The object a method is called on, or the call.
+priv fn this_place(a: syntax.Ast, call: u32) -> u32 {
+    let at = match a.nodes[call].data {
+        .Call { callee, .. } | .Tagged { tag: callee, .. } => callee
+        _ => call
+    }
+    loop {
+        at = match a.nodes[at].data {
+            .Paren(inner) | .NonNull(inner) | .As { expr: inner, .. } | .Satisfies { expr: inner, .. } => inner
+            _ => { break }
+        }
+    }
+    match a.nodes[at].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => call
+    }
+}
+
+/// The first of `sigs` that a call fits, with its type parameters given. `mode` is how the
+/// arguments are read first; once one signature was tried with everything, so are the rest.
+priv fn Checker.choose(mut c: Checker, a: syntax.Ast, mut call: Call, sigs: Vec<u32>, rel: Rel, mut mode: u8) -> Option<u32> {
+    call.unfit = []
+    call.arity = .None
+    call.bounds = .None
+    if sigs.len() == 1 && c.t.sigs[sigs[0]].type_params.len() == 0 {
+        if call.given.len() > 0 || !c.takes_count(a, call, sigs[0]) { return .None }
+        if c.takes_call(a, call, sigs[0], rel, 0, .None, false) { return .Some(sigs[0]) }
+        call.unfit.push(sigs[0])
+        return .None
+    }
+    for listed in sigs {
+        if !c.takes_types(a, call.given.len(), listed) || !c.takes_count(a, call, listed) { continue }
+        let sig = listed
+        let made = listed
+        call.generic = .None
+        let k: Option<u64> = .None
+        if c.t.sigs[listed].type_params.len() > 0 {
+            sig = c.set_apart(a, call.node, listed)
+            let types: Vec<u32> = []
+            let extra: Vec<u32> = []
+            if call.given.len() > 0 {
+                let .Some(fit) = c.types_given(a, sig, call.given, []) else {
+                    call.bounds = .Some(sig)
+                    continue
+                }
+                types = move fit
+            } else {
+                let at = c.open_inference(c.t.sigs[sig].type_params.clone(), sig)
+                k = .Some(at)
+                for ty in c.infer_call(a, call, sig, at, mode | NO_GENERICS) { types.push(c.peek_in(a, at, ty)) }
+                if c.i.open[at].skipped { mode = mode | NO_GENERICS }
+                extra = c.i.open[at].extra.clone()
+            }
+            made = c.instance(a, sig, types, extra)
+            call.generic = .Some(Generic { sig, args: types.clone() })
+            if c.odd_rest(a, sig) is .Some(_) && !c.takes_count(a, call, made) {
+                call.arity = .Some(made)
+                if k is .Some(at) { c.i.open.truncate(at) }
+                continue
+            }
+        }
+        let fits = c.takes_call(a, call, made, rel, mode, k, false)
+        if fits && mode != 0 {
+            mode = 0
+            if k is .Some(at) {
+                let types: Vec<u32> = []
+                for ty in c.infer_call(a, call, sig, at, 0) { types.push(c.fix_in(a, at, ty)) }
+                let extra = c.i.open[at].extra.clone()
+                made = c.instance(a, sig, types, extra)
+                call.generic = .Some(Generic { sig, args: types.clone() })
+                if c.odd_rest(a, sig) is .Some(_) && !c.takes_count(a, call, made) {
+                    call.arity = .Some(made)
+                    c.i.open.truncate(at)
+                    continue
+                }
+            }
+            fits = c.takes_call(a, call, made, rel, 0, k, false)
+        }
+        if k is .Some(at) { c.i.open.truncate(at) }
+        if fits { return .Some(made) }
+        call.unfit.push(made)
+    }
+    .None
+}
+
+/// `sig` with its type parameters given, when a call of these arguments fits it.
+pub fn Checker.choose_given(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<Arg>, sig: u32, rel: Rel) -> Option<u32> {
+    let call = Call { node, args: args.clone(), given: [], given_at: [], wanted: .None }
+    let mode: u8 = 0
+    c.choose(a, mut call, [sig], rel, mut mode)
+}
+
+/// The signature a call means, or the one its result has when it fits none.
+priv fn Checker.resolve(mut c: Checker, a: syntax.Ast, mut call: Call, listed: Vec<u32>) -> (u32, bool) {
+    let sigs = c.in_order(a, listed)
+    let plain = sigs.len() == 1 && c.t.sigs[sigs[0]].type_params.len() == 0
+    let mode: u8 = 0
+    if !plain {
+        for x in call.args {
+            if x is .Node(node) && is_sensitive(a, node) { mode = NO_FUNCTIONS }
+        }
+    }
+    if sigs.len() > 1 {
+        if c.choose(a, mut call, sigs, .Sub, mut mode) is .Some(sig) { return (sig, true) }
+    }
+    if c.choose(a, mut call, sigs, .Assign, mut mode) is .Some(sig) { return (sig, true) }
+    let sig = c.nearest_sig(a, call, sigs)
+    c.explain_call(a, call, sigs)
+    (sig, false)
+}
+
+/// The signatures in the order they are tried: those that ask for literals come first, and
+/// the ones declared last before others of the same name.
+priv fn Checker.in_order(c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> Vec<u32> {
+    if sigs.len() < 2 { return sigs.clone() }
+    let out: Vec<u32> = []
+    let owner: Option<u32> = .None
+    let name: Option<str> = .None
+    let cut: u64 = 0
+    let index: u64 = 0
+    let special: u64 = 0
+    for s in sigs {
+        let node = c.t.sigs[s].node
+        let up = a.parent(node)
+        let mine = if a.nodes[node].data is .Func { name: .Some(n), .. } { a.text(n).clone() } else { "" }
+        match a.nodes[up].data {
+            .MMethod { key, .. } | .CMethod { key, .. } => {
+                mine = a.text(key).clone()
+                up = a.parent(up)
+            }
+            .MCall { .. } | .MNew { .. } | .Ctor { .. } => { up = a.parent(up) }
+            _ => {}
+        }
+        if name is .None || name == Option<str>.Some(mine.clone()) {
+            if owner == Option<u32>.Some(up) {
+                index += 1
+            } else {
+                owner = .Some(up)
+                index = cut
+            }
+        } else {
+            index = out.len()
+            cut = out.len()
+            owner = .Some(up)
+        }
+        name = .Some(move mine)
+        let to = index
+        if asks_literal(a, node) {
+            to = special
+            special += 1
+            cut += 1
+        }
+        let next: Vec<u32> = []
+        for i in 0..out.len() {
+            if i == to { next.push(s) }
+            next.push(out[i])
+        }
+        if to >= out.len() { next.push(s) }
+        out = move next
+    }
+    out
+}
+
+/// Whether a parameter of a function is written as one literal.
+priv fn asks_literal(a: syntax.Ast, func: u32) -> bool {
+    let .Func { params, .. } = a.nodes[func].data else { return false }
+    for p in params {
+        if a.nodes[p].data is .Param { ty: .Some(ty), .. } && a.nodes[ty].data is .TLit(_) { return true }
+    }
+    false
+}
+
+/// The signature that says what a call gives when it fits none.
+priv fn Checker.nearest_sig(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec<u32>) -> u32 {
+    if sigs.len() > 1 && sigs.all({ s => c.t.sigs[s].type_params.len() == 0 }) {
+        let longest = sigs[0]
+        for s in sigs {
+            if c.t.sigs[s].params.len() > c.t.sigs[longest].params.len() { longest = s }
+        }
+        let out = c.t.sigs[longest].clone()
+        let rets: Vec<u32> = []
+        for s in sigs { rets.push(c.ret_of(a, s)) }
+        out.ret = c.t.intersection(rets)
+        for i in 0..out.params.len() {
+            let types: Vec<u32> = []
+            for s in sigs { types.push(c.param_at(a, s, i) ?? out.params[i].ty) }
+            if !out.params[i].rest { out.params[i].ty = c.t.union(types) }
+        }
+        out.pending = false
+        out.guard = .None
+        return c.t.sig(move out)
+    }
+    let best = sigs[0]
+    let most: Option<u64> = .None
+    for s in sigs {
+        let n = c.param_count(s)
+        if c.has_rest(s) || n >= call.args.len() {
+            best = s
+            break
+        }
+        if most is .None || n > (most ?? 0) {
+            best = s
+            most = .Some(n)
+        }
+    }
+    let own = c.t.sigs[best].type_params.clone()
+    if own.len() == 0 { return best }
+    if call.given.len() > 0 {
+        let types = call.given.clone()
+        if types.len() > own.len() { types.truncate(own.len()) }
+        for i in types.len()..own.len() { types.push(c.default_of(a, own[i]) ?? c.limit_of(a, own[i]) ?? UNKNOWN) }
+        return c.instance(a, best, types, [])
+    }
+    let k = c.open_inference(own, best)
+    let types = c.infer_call(a, call, best, k, NO_FUNCTIONS | NO_GENERICS)
+    c.i.open.truncate(k)
+    c.instance(a, best, types, [])
+}
+
+/// Reports why a call fits none of `sigs`.
+priv fn Checker.explain_call(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec<u32>) {
+    let n = call.unfit.len()
+    if n > 0 {
+        let failed: Vec<Tried> = []
+        for sig in call.unfit {
+            let known = std.mem.take(mut c.diags)
+            let _ = c.takes_call(a, call, sig, .Assign, 0, .None, true)
+            let wrong = std.mem.replace(mut c.diags, move known)
+            failed.push(Tried { chosen: sig, wrong: move wrong })
+        }
+        if n > 1 { return c.no_overload(a, call.node, failed, sigs.len()) }
+        for d in failed[0].wrong { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+        return
+    }
+    if call.arity is .Some(sig) { return c.wrong_count(a, call.node, [sig], call.args) }
+    if call.bounds is .Some(sig) {
+        let _ = c.types_given(a, sig, call.given, call.given_at)
+        return
+    }
+    let right: Vec<u32> = []
+    for s in sigs {
+        if c.takes_types(a, call.given.len(), s) { right.push(s) }
+    }
+    if right.len() == 0 { c.wrong_type_count(a, call.node, sigs, call.given.len()) } else { c.wrong_count(a, call.node, right, call.args) }
+}
+
+// ---- The call itself ----
+
+/// Reads the arguments of a call that has no signature.
+pub fn Checker.untyped_args(mut c: Checker, a: syntax.Ast, args: Vec<u32>) {
+    for x in args { let _ = c.expr(a, x, .None) }
+}
+
+pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool, wanted: Option<u32>) -> u32 {
+    if a.nodes[callee].data is .Super { return c.super_call(a, id, callee, args, wanted) }
+    if c.i.calls.contains(id) { return c.called_before(a, id) }
+    let said = c.diags.len()
+    // What is wanted of the call is wanted of a function called where it is written.
+    let inner = a.skip_down(callee)
+    if a.nodes[inner].data is .Func { .. } {
+        if wanted is .Some(w) { c.f.call_wants.insert(inner, w) } else { let _ = c.f.call_wants.remove(inner) }
+    }
+    let from = c.expr(a, callee, .None)
+    let link = c.link(a, callee, from, opt)
+    let base = c.receiver(a, callee, link.ty)
+    if base == SILENT { return SILENT }
+    if base == ANY {
+        c.untyped_args(a, args)
+        return ANY
+    }
+    let sigs = c.calls_of(a, c.apparent(a, base))
+    if sigs.len() == 0 { sigs = c.array_calls(a, callee, base) }
+    if sigs.len() == 0 || !c.all_callable(a, base) {
+        if c.news_of(a, base).len() > 0 {
+            c.report(id, 2348, "Value of type '${c.shown(a, base)}' is not callable. Did you mean to include 'new'?")
+        } else {
+            c.not_callable(a, id, callee, base, false)
+        }
+        c.untyped_args(a, args)
+        return ANY
+    }
+    if c.i.mode & NO_GENERICS != 0 && type_args.len() == 0 {
+        for s in sigs {
+            if c.t.sigs[s].type_params.len() > 0 && c.calls_of(a, c.ret_of(a, s)).len() > 0 {
+                // It is read again once the rest is known.
+                if c.i.mode & INFERRING != 0 && c.i.at is .Some(k) { c.i.open[k].skipped = true }
+                return SILENT
+            }
+        }
+    }
+    c.call_one_of(a, id, sigs, type_args, args, wanted, link.stops, said)
+}
+
+/// Works out the call `id` of one of `sigs`. The chain it is in may have stopped before it
+/// when it `stops`. `said` is how many problems came before it.
+pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, type_args: Vec<u32>, args: Vec<u32>, wanted: Option<u32>, stops: bool, said: u64) -> u32 {
+    let given: Vec<u32> = []
+    for x in type_args { given.push(c.type_node(a, x)) }
+    let listed = c.arguments(a, args)
+    let call = Call { node: id, args: move listed, given: move given, given_at: type_args.clone(), wanted }
+    let known = c.i.open.len()
+    let found = c.resolve(a, mut call, sigs)
+    c.i.open.truncate(known)
+    if !found.1 { c.leftover_args(a, args, found.0) }
+    let ret = c.ret_of(a, found.0)
+    if !c.unsure() {
+        let words: Vec<Diag> = []
+        for i in std.num.min(said, c.diags.len())..c.diags.len() { words.push(c.diags[i].clone()) }
+        c.i.calls.insert(id, Resolved { sig: found.0, ty: ret, stops, said: move words, failed: !found.1, generic: call.generic.clone() })
+    }
+    c.note_generic(id, if found.1 { call.generic.clone() } else { .None })
+    c.node_sig.insert(id, found.0)
+    c.linked(a, id, ret, stops)
+}
+
+/// Reads the arguments of a call that failed, as far as nothing did before.
+priv fn Checker.leftover_args(mut c: Checker, a: syntax.Ast, args: Vec<u32>, sig: u32) {
+    for i in 0..args.len() {
+        if a.nodes[args[i]].data is .Spread(_) { continue }
+        let _ = c.argument(a, .Node(args[i]), c.param_at(a, sig, i) ?? ANY, .None, 0)
+    }
+}
+
+/// The type of a call that was worked out already.
+pub fn Checker.called_before(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let .Some(r) = c.i.calls.get_view(id) else { return ANY }
+    let said = r.said.clone()
+    let ty = r.ty
+    let stops = r.stops
+    let sig = r.sig
+    let failed = r.failed
+    let generic = r.generic.clone()
+    for d in said { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+    c.note_generic(id, if failed { .None } else { generic })
+    c.node_sig.insert(id, sig)
+    c.linked(a, id, ty, stops)
+}
+
+priv fn Checker.note_generic(mut c: Checker, id: u32, made: Option<Generic>) {
+    if made is .Some(g) { c.node_generic.insert(id, g.clone()) } else { let _ = c.node_generic.remove(id) }
+}

@@ -19,12 +19,16 @@ pub fn Checker.regular_object(mut c: Checker, ty: u32) -> u32 {
 /// Whether `ty` holds an object literal's own type.
 priv fn Checker.holds_literal(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
+        _ if c.t.written.contains(ty) => true
         .Object(shape) => c.t.shapes[shape].literal != 0
         .Union(items) | .Inter(items) | .Tuple { items, .. } => items.any { i => c.holds_literal(i) }
         .Ref { sym, args, .. } => (sym == c.array_sym || sym == c.readonly_sym) && c.holds_literal(args[0])
         _ => false
     }
 }
+
+/// Whether `ty` is the type of an object or array literal where it was written.
+pub fn Checker.is_written(c: Checker, ty: u32) -> bool { c.literal_node(ty) != 0 || c.t.written.contains(ty) }
 
 /// The type a variable gets from a value of type `ty`: the properties of object literals
 /// that stand together are pooled, so that `[{ a: 1 }, { b: 2 }]` can be asked for both.
@@ -188,7 +192,8 @@ priv fn Checker.has_unique(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p 
 /// A literal widens there unless the context asks for one.
 pub fn Checker.in_place(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, want: Option<u32>) -> u32 {
     if a.nodes[expr].data is .As { .. } { return ty }
-    if want is .Some(w) && c.stays_literal(a, ty, w) { return c.t.regular(ty) }
+    if want is .Some(w) && c.names_const(a, w, 0) && c.takes_const(a, expr) { return c.t.regular(ty) }
+    if want is .Some(w) && c.stays_literal(a, ty, c.want_for(a, w, false)) { return c.t.regular(ty) }
     let wide = c.t.widen(ty)
     let kind = c.t.kinds[wide].clone()
     match kind {

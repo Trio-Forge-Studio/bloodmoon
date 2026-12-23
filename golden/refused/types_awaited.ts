@@ -15,8 +15,8 @@ declare const box: Box<string>;
 { const x: Awaited<Promise<Promise<number>>> = pn; }
 { const a: Promise<[number, string]> = Promise.all([pn, ps]); }
 { const a: Promise<[string, string]> = Promise.all([pn, ps]); }
-{ const a: Promise<number[]> = Promise.all(list); } // wording: the message
-{ const a: Promise<string[]> = Promise.all(list); } // wording: the message
+{ const a: Promise<number[]> = Promise.all(list); }
+{ const a: Promise<string[]> = Promise.all(list); }
 { const a: Promise<[number, string]> = Promise.all([n, ps]); }
 { async function f() { const [a, b] = await Promise.all([pn, ps]); const x: number = a; const y: string = b; } }
 { async function f() { const [a, b] = await Promise.all([pn, ps]); const x: string = a; } }
@@ -92,7 +92,7 @@ declare const box: Box<string>;
 { async function f() { const y = await Promise.all<[Promise<number>, string]>([pn, "a"]); const z: string = y[1]; } }
 { async function f() { const y = await Promise.all<Promise<number>[]>([pn, pn]); const z: number = y[1]; } }
 { async function f(xs: Promise<number>[]) { const y = await Promise.all<Promise<number>[]>(xs); const z: number = y[1]; } }
-{ async function f(xs: Promise<number>[]) { const y = await Promise.all([...xs]); const z: number = y[1]; } } // differs: the message or its place
+{ async function f(xs: Promise<number>[]) { const y = await Promise.all([...xs]); const z: number = y[1]; } }
 { async function f(xs: number[]) { const y = await Promise.all(xs.map(async (x) => x)); return y.size(); } }
 { async function f() { return Promise.all([pn, ps]); } const r: Promise<[number, string]> = f(); }
 { async function f(): Promise<[number, string]> { return Promise.all([pn, ps]); } }

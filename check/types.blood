@@ -118,6 +118,8 @@ pub struct Shape {
     pub fresh: bool = false
     /// The literal spreads something.
     pub spread: bool = false
+    /// It is what is known of a function before its context is.
+    pub stub: bool = false
     /// It is the attributes of a JSX element, where any name with a hyphen is known.
     pub jsx: bool = false
 }
@@ -155,6 +157,10 @@ pub struct Sig {
     pub is_abstract: bool = false
     /// Where its return type comes from, when that waits until something asks for it.
     pub put: Option<Put> = .None
+    /// Only what it returns is known.
+    pub stub: bool = false
+    /// The signatures of a union's members it stands for: it returns what any of them may.
+    pub parts: Vec<u32> = []
 }
 
 /// The return type of `sig`, with `args` in the place of `params`.
@@ -189,13 +195,18 @@ pub const ANY_FUNC: u32 = 17
 pub const MARK_WIDE: u32 = 18
 pub const MARK_NARROW: u32 = 19
 pub const MARK_OTHER: u32 = 20
+/// Asks `mentions` for any type parameter.
+pub const ANY_PARAM: u32 = 4294967294
 const MARKS: u32 = 4294960000
-/// `never` for something a loop being worked out does not tell yet: it is not an error.
+/// `never` for something a loop being worked out does not tell yet, or a type parameter nothing
+/// is known of: it is not an error, and no candidate for another.
 pub const SILENT: u32 = 21
 /// `never` for a place nothing reaches.
 pub const UNREACHED: u32 = 22
 /// The type of `let x;`, which follows its assignments.
 pub const AUTO: u32 = 23
+/// `any` for a name in a pattern: it asks nothing of what the pattern takes apart.
+pub const PATTERN_ANY: u32 = 24
 
 pub struct Types {
     pub kinds: Vec<Kind>
@@ -214,6 +225,8 @@ pub struct Types {
     /// By symbol: the type of an enum, once its members are known.
     pub enums: Map<u32, u32>
     pub interned: Map<str, u32>
+    /// By the type of an array literal: the type itself.
+    pub written: Map<u32, u32> = Map.new()
 }
 
 pub fn Types.new() -> Types {
@@ -241,6 +254,7 @@ pub fn Types.new() -> Types {
     let _ = t.param(MARKS + 2, "T", .None)
     t.kinds.push(.Never)
     t.kinds.push(.Never)
+    t.kinds.push(.Any)
     t.kinds.push(.Any)
     t
 }
@@ -302,6 +316,27 @@ pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this
 pub fn Types.rebound(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
     t.intern("p$sym:$limit", .Param { sym, name: name.clone(), bound })
+}
+
+/// The type parameter `sym` under another name, for a function that keeps two of one name.
+pub fn Types.renamed_param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+    let limit = if bound is .Some(b) { "$b" } else { "-" }
+    t.intern("p$sym:$limit:$name", .Param { sym, name: name.clone(), bound })
+}
+
+/// The type parameter `sym` as a call inside its own function has it.
+pub fn Types.inner_param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+    let limit = if bound is .Some(b) { "$b" } else { "-" }
+    t.intern("p$sym:$limit/", .Param { sym, name: name.clone(), bound })
+}
+
+/// The type of an array literal where it was written: the same as `id`, but told apart, for
+/// what is passed for one type parameter in several literals may differ.
+pub fn Types.as_written(mut t: Types, id: u32) -> u32 {
+    let kind = t.kinds[id].clone()
+    let twin = t.intern("w$id", move kind)
+    t.written.insert(twin, id)
+    twin
 }
 
 pub fn Types.unique_symbol(mut t: Types, decl: u32, name: str) -> u32 {
@@ -527,7 +562,7 @@ pub fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
 
 /// `seen` holds the functions already gone through: one may return or take itself.
 priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>) -> bool {
-    if params.contains(id) { return true }
+    if params.contains(id) || (params == [ANY_PARAM] && t.kinds[id] is .Param { .. }) { return true }
     // The items of a delayed reference may lead back to it.
     if t.delayed.get_view(id) is .Some(held) { return t.any_finds(held.1, params, mut seen) }
     match t.kinds[id] {
@@ -634,8 +669,9 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
                 if whole_bool && i == FALSE { continue }
                 if whole_bool && i == TRUE {
                     out.push("boolean")
-                } else if t.drawn_shape(i) is .Some(shape) && t.shapes[shape].calls.len() > 0 {
-                    out.push("(${t.show_at(i, next)})")
+                } else if t.drawn_shape(i) is .Some(shape) && t.shapes[shape].calls.len() + t.shapes[shape].news.len() > 0 {
+                    let text = t.show_at(i, next)
+                    out.push(if text.starts_with("{") { move text } else { "($text)" })
                 } else if i != UNDEFINED && i != NULL {
                     out.push(t.show_at(i, next))
                 }
@@ -808,7 +844,11 @@ priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
         let mark = if p.opt { "?" } else { "" }
         out.push("$dots${p.name}$mark: ${t.show_at(p.ty, depth)}")
     }
-    "(${std.text.join(out, ", ")})"
+    let own: Vec<str> = []
+    for p in t.sigs[sig].type_params {
+        if t.kinds[p] is .Param { name, bound, .. } { own.push(if bound is .Some(b) { "$name extends ${t.show_at(b, depth)}" } else { name.clone() }) }
+    }
+    "${if own.len() > 0 { "<${std.text.join(own, ", ")}>" } else { "" }}(${std.text.join(out, ", ")})"
 }
 
 test "unions flatten, absorb literals and keep one id" {

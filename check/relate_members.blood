@@ -131,7 +131,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
         if more { return NO }
     }
     if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params {
-        mine = c.sig_in_context(a, mine, want)
+        mine = c.sig_for(a, mine, want, .None)
     }
     let mine_n = c.param_count(mine)
     let mine_rest = c.odd_rest(a, mine)
@@ -200,6 +200,7 @@ pub fn Checker.lone_sig(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
 /// Whether two signatures are the same, or alike when `partial`.
 pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: bool, no_this: bool, no_ret: bool) -> u8 {
     if x == y { return YES }
+    let rel: Rel = if partial { .Sub } else { .Same }
     let n = c.param_count(x)
     let m = c.param_count(y)
     let alike = n == m && c.min_args(a, x) == c.min_args(a, y) && c.has_rest(x) == c.has_rest(y)
@@ -217,23 +218,23 @@ pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: 
     }
     let out = YES
     if !no_this && c.t.sigs[left].this_ty is .Some(s) && c.t.sigs[y].this_ty is .Some(t) {
-        out = c.relate(a, .Same, s, t, BOTH_SIDES, 0)
+        out = c.relate(a, rel, s, t, BOTH_SIDES, 0)
         if out == NO { return NO }
     }
     for i in 0..m {
-        out = std.num.min(out, c.relate(a, .Same, c.param_at(a, y, i) ?? ANY, c.param_at(a, left, i) ?? ANY, BOTH_SIDES, 0))
+        out = std.num.min(out, c.relate(a, rel, c.param_at(a, y, i) ?? ANY, c.param_at(a, left, i) ?? ANY, BOTH_SIDES, 0))
         if out == NO { return NO }
     }
     if no_ret { return out }
-    let guard = c.t.sigs[left].guard
-    let other = c.t.sigs[y].guard
+    let guard = c.guard_of(a, left)
+    let other = c.guard_of(a, y)
     if guard is .Some(g) {
         let .Some(h) = other else { return NO }
         if g.param != h.param { return NO }
-        return std.num.min(out, c.relate(a, .Same, g.ty, h.ty, BOTH_SIDES, 0))
+        return std.num.min(out, c.relate(a, rel, g.ty, h.ty, BOTH_SIDES, 0))
     }
     if other is .Some(_) { return NO }
-    std.num.min(out, c.relate(a, .Same, c.ret_or_any(a, left), c.ret_or_any(a, y), BOTH_SIDES, 0))
+    std.num.min(out, c.relate(a, rel, c.ret_or_any(a, left), c.ret_or_any(a, y), BOTH_SIDES, 0))
 }
 
 pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, primitive: bool, state: u8) -> u8 {
@@ -393,19 +394,4 @@ pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) 
     if sym == NO_SYM || (c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0) { return .None }
     let whole = c.t.reference(sym, "Function", [])
     if whole == ty { .None } else { c.prop(a, whole, name) }
-}
-
-/// The generic signature `sig` with the type arguments that make it take what `want` is given.
-pub fn Checker.sig_in_context(mut c: Checker, a: syntax.Ast, sig: u32, want: u32) -> u32 {
-    let formal = c.t.sigs[sig].type_params.clone()
-    let out: Vec<u32> = []
-    let found = c.match_function(a, want, sig, formal)
-    for p in formal { out.push(found.lookup(p) ?? UNKNOWN) }
-    for i in 0..formal.len() {
-        let kind = c.t.kinds[formal[i]].clone()
-        let .Param { bound: .Some(b), .. } = kind else { continue }
-        let limit = c.subst(a, b, formal, out)
-        if !c.assignable(a, out[i], limit) { out[i] = limit }
-    }
-    c.applied(a, sig, formal, out)
 }

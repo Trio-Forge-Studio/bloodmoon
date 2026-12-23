@@ -56,7 +56,7 @@ declare const n: number;
 { function f() { await pn; } }
 { pn.then(x => x + 1).then(x => x.size()); } // differs: the message or its place
 { const a: Promise<number> = pn.then(x => `${x}`); }
-{ const a: Promise<number> = pn.then(x => pn, () => "a"); } // wording: how a type is shown
+{ const a: Promise<number> = pn.then(x => pn, () => "a"); }
 { const a: Promise<number | string> = pn.catch(e => "a"); }
 { const a: Promise<number> = pn.finally(() => {}); }
 { const a: Promise<string> = Promise.resolve(1); }

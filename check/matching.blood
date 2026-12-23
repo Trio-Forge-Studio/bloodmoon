@@ -4,25 +4,34 @@ namespace check
 // TypeScript's `inferTypes` does.
 
 /// The candidates for one parameter.
-priv struct Found {
-    param: u32
+pub struct Found {
+    pub param: u32
     /// The lower, the better; `NONE` before the first candidate.
-    priority: i64
-    types: Vec<u32>
+    pub priority: i64 = NONE
+    pub types: Vec<u32> = []
     /// From places a value is passed to, like the parameters of a function.
-    contra: Vec<u32>
+    pub contra: Vec<u32> = []
+    /// Every candidate was matched with the parameter itself, not with a part of a type.
+    pub top: bool = true
+    /// Something took the type it had: it stays that.
+    pub fixed: bool = false
+    pub known: Option<u32> = .None
+    /// How many arguments a rest parameter of this type gets.
+    pub arity: Option<u64> = .None
 }
 
-priv struct Matching {
-    found: Vec<Found>
-    params: Vec<u32>
-    priority: i64
-    contra: bool
-    bivariant: bool
+pub struct Matching {
+    pub found: Vec<Found>
+    pub params: Vec<u32>
+    pub priority: i64 = 0
+    pub contra: bool = false
+    bivariant: bool = false
     /// The best priority given out since it was last reset.
-    best: i64
-    visited: Map<str, i64>
-    depth: u64
+    best: i64 = NONE
+    visited: Map<str, i64> = Map.new()
+    depth: u64 = 0
+    /// The target the matching started with.
+    pub whole: u32 = 0
 }
 
 const NONE: i64 = 1000000
@@ -31,15 +40,17 @@ const CIRCULAR: i64 = -1
 const NAKED: i64 = 1
 const SPECULATIVE: i64 = 2
 const HOMOMORPHIC: i64 = 8
+/// Part of the source was passed over.
+const PARTIAL: i64 = 16
 const KEYS: i64 = 32
 const CONTRA_COND: i64 = 64
-const RETURN_TYPE: i64 = 128
+pub const RETURN_TYPE: i64 = 128
 const LITERAL_KEYS: i64 = 256
 
 /// What each of `params` must be for `source` to be `target`.
 pub fn Checker.match_types(mut c: Checker, a: syntax.Ast, source: u32, target: u32, params: Vec<u32>) -> Map<u32, u32> {
-    let m = Matching { found: [], params: params.clone(), priority: 0, contra: false, bivariant: false, best: NONE, visited: Map.new(), depth: 0 }
-    for p in params { m.found.push(Found { param: p, priority: NONE, types: [], contra: [] }) }
+    let m = Matching { found: [], params: params.clone(), whole: target }
+    for p in params { m.found.push(Found { param: p }) }
     c.match_in(a, source, target, mut m)
     c.settled_matches(a, m)
 }
@@ -56,27 +67,6 @@ priv fn Checker.settled_matches(mut c: Checker, a: syntax.Ast, m: Matching) -> M
     out
 }
 
-/// What each of `params` must be for the function `wanted` to take what `mine` is given.
-pub fn Checker.match_function(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, params: Vec<u32>) -> Map<u32, u32> {
-    let m = Matching { found: [], params: params.clone(), priority: 0, contra: false, bivariant: false, best: NONE, visited: Map.new(), depth: 0 }
-    for p in params { m.found.push(Found { param: p, priority: NONE, types: [], contra: [] }) }
-    let give = c.param_list(a, mine)
-    let take = c.param_list(a, wanted)
-    let open = take.len() > 0 && take[take.len() - 1].rest
-    let count = if open { take.len() - 1 } else { take.len() }
-    if give.len() == 0 || !give[give.len() - 1].rest { count = std.num.min(count, give.len()) }
-    for i in 0..count {
-        let .Some(x) = c.listed_at(a, give, i) else { break }
-        let .Some(y) = c.listed_at(a, take, i) else { break }
-        c.match_in(a, x, y, mut m)
-    }
-    if open { c.match_in(a, c.rest_from(a, give, count), take[take.len() - 1].ty, mut m) }
-    let given = c.ret_or_any(a, mine)
-    let slot = c.ret_or_any(a, wanted)
-    c.match_with(a, given, slot, RETURN_TYPE, mut m)
-    c.settled_matches(a, m)
-}
-
 priv fn Checker.match_with(mut c: Checker, a: syntax.Ast, source: u32, target: u32, more: i64, mut m: Matching) {
     let saved = m.priority
     if m.priority / more % 2 == 0 { m.priority += more }
@@ -90,20 +80,69 @@ priv fn Checker.match_contra(mut c: Checker, a: syntax.Ast, source: u32, target:
     m.contra = !m.contra
 }
 
-priv fn note(mut m: Matching, at: u64, ty: u32) {
+/// Notes `ty` as what the parameter at `at` may be.
+priv fn Checker.note(mut c: Checker, a: syntax.Ast, mut m: Matching, at: u64, ty: u32) {
+    if c.is_stub(ty) || ty == PATTERN_ANY { return }
+    m.best = std.num.min(m.best, m.priority)
+    if m.found[at].fixed { return }
+    let changed = false
     if m.priority < m.found[at].priority {
         m.found[at].types = []
         m.found[at].contra = []
+        m.found[at].top = true
         m.found[at].priority = m.priority
     }
     if m.priority == m.found[at].priority {
         if m.contra && !m.bivariant {
-            if !m.found[at].contra.contains(ty) { m.found[at].contra.push(ty) }
+            if !m.found[at].contra.contains(ty) {
+                m.found[at].contra.push(ty)
+                changed = true
+            }
         } else if !m.found[at].types.contains(ty) {
             m.found[at].types.push(ty)
+            changed = true
         }
     }
-    m.best = std.num.min(m.best, m.priority)
+    if m.priority / RETURN_TYPE % 2 == 0 && m.found[at].top && !c.at_top(a, m.whole, m.found[at].param, 0) {
+        m.found[at].top = false
+        changed = true
+    }
+    if changed {
+        for f in mut m.found {
+            if !f.fixed { f.known = .None }
+        }
+    }
+}
+
+/// Whether `ty` stands for an expression that was passed over, or holds one that was.
+pub fn Checker.is_stub(c: Checker, ty: u32) -> bool {
+    if ty == ANY_FUNC || ty == SILENT { return true }
+    match c.t.kinds[ty] {
+        .Object(at) => c.t.shapes[at].stub || (c.t.shapes[at].literal != 0 && c.t.shapes[at].props.any({ p => c.is_stub(p.ty) }))
+        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } => items.any { i => c.is_stub(i) }
+        _ => false
+    }
+}
+
+/// Whether something in `ty` was not passed over.
+priv fn Checker.tells_some(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if !c.is_stub(ty) { return true }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Object(at) if c.t.shapes[at].literal != 0 => {
+            for p in c.t.shapes[at].props.clone() {
+                if c.tells_some(a, p.ty) { return true }
+            }
+            false
+        }
+        .Tuple { items, .. } => {
+            for i in items {
+                if c.tells_some(a, i) { return true }
+            }
+            false
+        }
+        _ => false
+    }
 }
 
 /// Whether the two are the same type, or a literal and its primitive.
@@ -138,15 +177,25 @@ priv fn Checker.match_pairs(mut c: Checker, a: syntax.Ast, mut sources: Vec<u32>
     targets = [t for t in targets if !met.contains(t)]
 }
 
-priv fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, mut m: Matching) {
-    if !c.t.mentions(wanted, m.params) { return }
+pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, mut m: Matching) {
+    if !c.t.mentions(wanted, m.params) || c.is_no_infer(wanted) { return }
+    if given == wanted {
+        let held: Vec<u32> = match c.t.kinds[given] {
+            .Union(items) | .Inter(items) => items.clone()
+            _ => []
+        }
+        if held.len() > 0 {
+            for t in held { c.match_in(a, t, t, mut m) }
+            return
+        }
+    }
     let source = given
     let target = wanted
     let first = c.t.kinds[target].clone()
     if first is .Union(items) {
         let targets = items.clone()
         let sources = c.t.parts(source)
-        if source == NEVER { sources = [NEVER] }
+        if c.t.kinds[source] is .Never { sources = [source] }
         c.match_pairs(a, mut sources, mut targets, false, mut m)
         c.match_pairs(a, mut sources, mut targets, true, mut m)
         if targets.len() == 0 { return }
@@ -167,7 +216,7 @@ priv fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32,
         target = c.t.intersection(open)
     }
     if m.params.find_index({ p => p == target }) is .Some(at) {
-        note(mut m, at, source)
+        c.note(a, mut m, at, source)
         return
     }
     let want = c.t.kinds[target].clone()
@@ -185,7 +234,11 @@ priv fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32,
     }
     if want is .Ref { sym, args, name } && have is .Ref { sym: other, args: mine, .. } {
         if sym == other || (name != "" && c.is_list(source) && c.is_list(target)) {
-            for i in 0..std.num.min(args.len(), mine.len()) { c.match_in(a, mine[i], args[i], mut m) }
+            let how: Vec<u8> = if sym == other { c.variances_of(a, sym) } else { [] }
+            for i in 0..std.num.min(args.len(), mine.len()) {
+                let turned = if how.get_cloned(i) is .Some(v) { v & INDEPENDENT == 0 && v & BIVARIANT == CONTRAVARIANT } else { false }
+                if turned { c.match_contra(a, mine[i], args[i], mut m) } else { c.match_in(a, mine[i], args[i], mut m) }
+            }
             return
         }
     }
@@ -285,7 +338,7 @@ priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
 priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets: Vec<u32>, mut m: Matching) {
     let bare = [t for t in targets if m.params.contains(t)]
     let sources = c.t.parts(source)
-    if source == NEVER { sources = [NEVER] }
+    if c.t.kinds[source] is .Never { sources = [source] }
     let matched: Vec<u32> = []
     let circular = false
     for t in targets {
@@ -513,7 +566,7 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
             done
         }
         .Keyof(of) => {
-            if m.params.contains(of) && c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, HOMOMORPHIC, mut m) }
+            if m.params.contains(of) && c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }, mut m) }
             true
         }
         .Param { bound, .. } => {
@@ -542,7 +595,10 @@ priv fn Checker.map_template(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 
 /// What `slot` must be for `held` to be `given`.
 priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
-    c.match_types(a, given, held, [slot]).lookup(slot) ?? UNKNOWN
+    // The key counts as one as well: `slot` may stand inside a type that only names its parts.
+    let params: Vec<u32> = [slot]
+    if c.t.kinds[slot] is .Access { index, .. } { params.push(index) }
+    c.match_types(a, given, held, params).lookup(slot) ?? UNKNOWN
 }
 
 /// The type whose mapping by `target` is `source`: what `T` is, given a `Partial<T>`.
@@ -571,6 +627,7 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, target: u32,
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
     if props.len() == 0 && indexes.len() == 0 { return .None }
+    if indexes.len() == 0 && !c.tells_some(a, source) { return .None }
     let out = Shape {}
     for p in props {
         let back = c.solve(a, p.ty, held, slot)
@@ -708,24 +765,10 @@ pub fn Checker.at_bounds(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
 priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
     let saved = m.bivariant
     m.bivariant = m.bivariant || a.nodes[a.parent(c.t.sigs[wanted].node)].data is .MMethod { .. }
-    let give = c.param_list(a, mine)
-    let take = c.param_list(a, wanted)
-    let give_rest = give.len() > 0 && give[give.len() - 1].rest
-    let take_rest = take.len() > 0 && take[take.len() - 1].rest
-    let plain = if take_rest { take.len() - 1 } else { take.len() }
-    let count = if give_rest { plain } else { std.num.min(give.len(), plain) }
-    let my_self = c.t.sigs[mine].this_ty
-    let their_self = c.t.sigs[wanted].this_ty
-    if my_self is .Some(x) && their_self is .Some(y) { c.match_contra(a, x, y, mut m) }
-    for i in 0..count {
-        let .Some(x) = c.listed_at(a, give, i) else { break }
-        let .Some(y) = c.listed_at(a, take, i) else { break }
-        c.match_contra(a, x, y, mut m)
-    }
-    if take_rest {
-        let rest = c.rest_from(a, give, count)
-        c.match_contra(a, rest, take[take.len() - 1].ty, mut m)
-    }
+    m.contra = !m.contra
+    // Nothing is known of what a function that was passed over takes.
+    if !c.t.sigs[mine].stub { c.each_param(a, mine, wanted, mut m) }
+    m.contra = !m.contra
     m.bivariant = saved
     if c.guard_of(a, wanted) is .Some(g) && c.guard_of(a, mine) is .Some(h) {
         c.match_in(a, h.ty, g.ty, mut m)
@@ -734,6 +777,36 @@ priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32,
     let mine_ret = c.ret_of(a, mine)
     let wanted_ret = c.ret_of(a, wanted)
     c.match_in(a, mine_ret, wanted_ret, mut m)
+}
+
+/// Matches the parameters of two signatures by position.
+pub fn Checker.each_param(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32, mut m: Matching) {
+    let give = c.param_list(a, mine)
+    let take = c.param_list(a, wanted)
+    let give_rest = give.len() > 0 && give[give.len() - 1].rest
+    let take_rest = take.len() > 0 && take[take.len() - 1].rest
+    let plain = if take_rest { take.len() - 1 } else { take.len() }
+    let count = if give_rest { plain } else { std.num.min(give.len(), plain) }
+    let my_self = c.t.sigs[mine].this_ty
+    let their_self = c.t.sigs[wanted].this_ty
+    if my_self is .Some(x) && their_self is .Some(y) { c.match_from(a, x, y, mut m) }
+    for i in 0..count {
+        let .Some(x) = c.listed_at(a, give, i) else { break }
+        let .Some(y) = c.listed_at(a, take, i) else { break }
+        c.match_from(a, x, y, mut m)
+    }
+    if take_rest {
+        let rest = c.rest_from(a, give, count)
+        c.match_from(a, rest, take[take.len() - 1].ty, mut m)
+    }
+}
+
+/// Matches a pair of its own, as if the matching started with it.
+priv fn Checker.match_from(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
+    let whole = m.whole
+    if m.depth == 0 { m.whole = target }
+    c.match_in(a, source, target, mut m)
+    m.whole = whole
 }
 
 /// The parameters of a signature, with a rest parameter that is a tuple spelled out.
@@ -747,7 +820,7 @@ pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigPar
     let fixed = c.tuple_fixed(items, form)
     for i in 0..fixed {
         let label = c.t.forms[form].names.get_cloned(i) ?? ""
-        out.push(SigParam { name: if label == "" { "${last.name}_$i" } else { label }, ty: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
+        out.push(SigParam { name: move label, ty: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
     }
     if fixed < items.len() { out.push(SigParam { name: last.name.clone(), ty: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
     out
@@ -770,25 +843,6 @@ pub fn Checker.listed_at(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, i: 
     }
     if i >= n { return .None }
     .Some(if list[i].opt { c.t.union([list[i].ty, UNDEFINED]) } else { list[i].ty })
-}
-
-/// Checks what is passed for `...values: [] | [string]` as one list.
-pub fn Checker.fits_lists(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, passed: Vec<Arg>) {
-    let list = c.param_list(a, sig)
-    let n = list.len()
-    if n == 0 || !list[n - 1].rest || !c.t.is_union(list[n - 1].ty) || passed.len() + 1 < n { return }
-    let types: Vec<u32> = []
-    let form = Form {}
-    for i in n - 1..passed.len() {
-        let ty = passed[i].ty ?? c.node_ty[passed[i].node]
-        types.push(ty)
-        form.flags.push(if passed[i].open { .Rest } else { .Req })
-        form.names.push("")
-    }
-    let whole = c.tuple_type(a, types, form)
-    if c.assignable(a, whole, list[n - 1].ty) { return }
-    let node = if passed.len() >= n { passed[n - 1].node } else { id }
-    c.report(node, 2345, "Argument of type '${c.t.show(whole)}' is not assignable to parameter of type '${c.t.show(list[n - 1].ty)}'.")
 }
 
 /// The parameters from `from` on, as the tuple or array a rest parameter would take.

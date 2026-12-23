@@ -21,17 +21,13 @@ pub fn is_numeric(name: str) -> bool {
 }
 
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let target: Option<u32> = .None
-    if wanted is .Some(w) && w != ANY {
-        let picked = c.pick_target(a, props, w)
-        if picked != NEVER { target = .Some(picked) }
-    }
+    let fixed = c.in_const(a, id, wanted)
+    let target = c.literal_target(a, props, wanted)
     if target is .Some(w) { c.f.literal_want.insert(id, w) } else { let _ = c.f.literal_want.remove(id) }
     let _ = c.f.literal_ty.remove(id)
     // Every shape the literal can take, once a union was spread into it.
     let forms: Vec<Shape> = [Shape { literal: id, fresh: true }]
     let whole: Vec<u32> = []
-    let constant = in_const(a, id)
     let any = false
     let run = Run {}
     // Where each name was last written.
@@ -60,7 +56,9 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 continue
             }
             .Spread(expr) => {
-                let ty = c.expr(a, expr, target)
+                let mode = std.mem.replace(mut c.i.mode, c.i.mode & INFERRING)
+                let ty = c.expr_in(a, expr, target)
+                c.i.mode = mode
                 c.node_ty[p] = ty
                 if target is .Some(w) { c.node_want.insert(p, w) }
                 c.join_run(mut forms, run)
@@ -78,12 +76,13 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         let want: Option<u32> = .None
         if name is .Some(n) { want = c.wanted_prop(a, target, n) } else if target is .Some(t) { want = c.wanted_index(a, t, by) }
         if want is .Some(w) { c.node_want.insert(p, w) }
-        let ty = c.expr(a, value, want)
-        if constant {
+        let ty = c.expr_in(a, value, want)
+        if fixed {
             ty = c.t.regular(ty)
         } else if !(a.nodes[p].data is .MethodDef { .. }) {
             ty = c.in_place(a, value, ty, want)
         }
+        c.add_site(a, value, ty, want)
         let .Some(n) = name else {
             if c.t.is_symbol(by) {
                 run.symbols.push(ty)
@@ -100,7 +99,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p, key: c.written_key(a, p) })
     }
     c.join_run(mut forms, run)
-    for f in mut forms { seal(mut f, constant) }
+    for f in mut forms { seal(mut f, fixed) }
     let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     ty

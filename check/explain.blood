@@ -169,6 +169,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     }
     if code == 2345 { return c.add_line(a, mut say, 2345, "Argument of type '$given' is not assignable to parameter of type '$wanted'.") }
     if code == 2344 { return c.add_line(a, mut say, 2344, "Type '$given' does not satisfy the constraint '$wanted'.") }
+    if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
     if code == 1360 { return c.add_line(a, mut say, 1360, "Type '$given' does not satisfy the expected type '$wanted'.") }
     // What only looks the same is named by where it is declared.
     if c.t.kinds[from] is .UniqueSym { name, .. } && c.t.kinds[to] is .UniqueSym { name: other, .. } { return c.add_line(a, mut say, 2322, "Type 'typeof $name' is not assignable to type 'typeof $other'.") }
@@ -197,6 +198,10 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
         }
         return
     }
+    if source is .Param { bound: .Some(b), .. } {
+        if !(target is .Param { .. }) { c.tell(a, mut say, b, to, 2322) }
+        return
+    }
     if target is .Union(_) {
         if c.closest(a, from, to) is .Some(part) { c.tell(a, mut say, from, part, 2322) }
         return
@@ -210,8 +215,8 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
         }
         return
     }
-    if source is .Param { bound: .Some(b), .. } {
-        if !(target is .Param { .. }) { c.tell(a, mut say, b, to, 2322) }
+    if from == NON_PRIMITIVE && c.t.is_structured(to) {
+        c.tell_structure(a, mut say, DEFINED, c.t.kinds[DEFINED].clone(), to, target)
         return
     }
     if target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } || !c.t.is_structured(to) || !c.t.is_structured(from) { return }
@@ -248,8 +253,8 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
         }
     }
     if target is .Tuple { .. } && (source is .Tuple { .. } || source is .Ref { name: "Array" | "ReadonlyArray", .. }) { return c.tell_tuple(a, mut say, from, to) }
-    if source is .Tuple { .. } && target is .Ref { name: "Array" | "ReadonlyArray", args, .. } {
-        if target is .Ref { name: "Array", .. } && c.is_readonly_list(from) { return }
+    if target is .Ref { args, .. } && c.is_list(to) && (source is .Tuple { .. } || c.array_takes(from, to)) {
+        if !c.array_takes(from, to) { return }
         if c.element_type(a, from) is .Some(given) && !c.assignable(a, given, args[0]) { c.tell(a, mut say, given, args[0], 2322) }
         return
     }
@@ -386,7 +391,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     let least = c.min_args(a, have)
     if !c.has_rest(want) && least > count { return c.add_line(a, mut say, 2849, "Target signature provides too few arguments. Expected $least or more, but got $count.") }
     let mine = have
-    if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params { mine = c.sig_in_context(a, mine, want) }
+    if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params { mine = c.sig_for(a, mine, want, .None) }
     let strict = !callback && !c.is_method_sig(a, want)
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
         if !c.assignable(a, other, this) && (strict || !c.assignable(a, this, other)) {
@@ -406,7 +411,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         if s == t { continue }
         let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
         let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
-        if inner is .Some(p) && outer is .Some(q) && c.t.sigs[p].guard is .None && c.t.sigs[q].guard is .None && c.is_nullish(s) == c.is_nullish(t) {
+        if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
         } else {
@@ -415,8 +420,8 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         }
         return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(mine, i)}' and '${c.param_name(want, i)}' are incompatible.")
     }
-    if c.t.sigs[want].guard is .Some(_) {
-        if c.t.sigs[mine].guard is .None { c.add_line(a, mut say, 1224, "Signature '${c.shown_sig(a, have, false)}' must be a type predicate.") }
+    if c.guard_of(a, want) is .Some(_) {
+        if c.guard_of(a, mine) is .None { c.add_line(a, mut say, 1224, "Signature '${c.shown_sig(a, have, false)}' must be a type predicate.") }
         return
     }
     let wanted = c.ret_of(a, want)
