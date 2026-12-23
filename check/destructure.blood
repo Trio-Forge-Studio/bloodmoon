@@ -1,0 +1,336 @@
+namespace check
+
+// Destructuring assignments: `[a, b] = x` and `({ a, b: c } = x)`, where the pattern is an
+// array or object literal whose items are places to write.
+
+const NO_REST: str = "roblox-ts does not support `...` in destructuring"
+
+/// The target of one item of a pattern, and its default: `a = 1` is `a` and `1`.
+pub fn split_default(a: syntax.Ast, item: u32) -> (u32, Option<u32>) {
+    if a.nodes[item].data is .Assign { op: .Set, left, right } { (left, .Some(right)) } else { (item, .None) }
+}
+
+/// The type a place takes, whatever flow knows of what it holds now.
+pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, target: u32) -> u32 {
+    let key = c.ref_key(a, target)
+    let known: Option<u32> = if key is .Some(k) { c.flow.facts.remove(k) } else { .None }
+    // Giving a variable its first value does not read it.
+    let first = a.nodes[target].data is .Ident(_) && c.flow.unset.remove(c.b.of[target])
+    let slot = c.expr(a, target, .None)
+    if first { let _ = c.flow.unset.insert(c.b.of[target]) }
+    if key is .Some(k) && known is .Some(ty) { c.flow.facts.insert(k.clone(), ty) }
+    c.writable(a, target)
+    slot
+}
+
+/// The type a pattern asks of the value assigned to it, so that a literal keeps the types
+/// of its items apart.
+pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 {
+    match a.nodes[pattern].data {
+        .Array(items) => {
+            let types: Vec<u32> = []
+            for i in items {
+                if a.nodes[i].data is .Hole | .Spread(_) { types.push(ANY) } else { types.push(c.pattern_want(a, split_default(a, i).0)) }
+            }
+            c.t.tuple(move types)
+        }
+        .Object(props) => {
+            let shape = Shape {}
+            for p in props {
+                match a.nodes[p].data {
+                    .Short(name) | .ShortInit { name, .. } => {
+                        if a.nodes[name].data is .Ident(text) { shape.props.push(Prop { name: text.clone(), ty: c.slot_type(a, name), opt: false, decl: p }) }
+                    }
+                    .Prop { key, value } => {
+                        if c.key_name(a, key) is .Some(text) { shape.props.push(Prop { name: text, ty: c.pattern_want(a, split_default(a, value).0), opt: false, decl: p }) }
+                    }
+                    _ => {}
+                }
+            }
+            c.t.object(move shape)
+        }
+        _ => if a.nodes[a.skip_down(pattern)].data is .Ident(_) | .Member { .. } | .Index { .. } { c.slot_type(a, a.skip_down(pattern)) } else { ANY }
+    }
+}
+
+/// Checks `right` for a pattern, and assigns its parts. Answers the type of `right`.
+pub fn Checker.assign_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, right: u32) -> u32 {
+    let want = c.pattern_want(a, pattern)
+    let given = c.expr(a, right, c.literal_want(a, right, want))
+    c.assign_parts(a, pattern, given, .Some(right))
+    given
+}
+
+/// `want` for a literal without spreads, which nothing here could place.
+pub fn Checker.literal_want(c: Checker, a: syntax.Ast, right: u32, want: u32) -> Option<u32> {
+    if a.nodes[a.skip_down(right)].data is .Array(items) {
+        for i in items {
+            if a.nodes[i].data is .Spread(_) { return .None }
+        }
+    }
+    .Some(want)
+}
+
+/// The part of the literal `source` that has the name or the position `name`.
+pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, name: str) -> Option<u32> {
+    let .Some(from) = source else { return .None }
+    let .Object(props) = a.nodes[a.skip_down(from)].data else { return .None }
+    for p in props {
+        if a.nodes[p].data is .Prop { key, value } && c.key_name(a, key) is .Some(text) && text == name { return .Some(value) }
+    }
+    .None
+}
+
+/// What the item called `name` of a pattern gets from `ty`. A literal in `source` may leave
+/// out a property the pattern has a default for.
+pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str, source: Option<u32>, has_default: bool) -> u32 {
+    let literal = source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)
+    if has_default && literal && c.prop(a, ty, name) is .None && c.string_index(a, ty) is .None { return UNDEFINED }
+    c.member_type(a, node, ty, name, .None)
+}
+
+/// What the item at `n` of an array pattern gets from `ty`.
+pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u64, has_default: bool) -> u32 {
+    if ty == ANY || ty == NEVER { return ANY }
+    let out: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        let kind = c.t.kinds[c.list_of(part)].clone()
+        if kind is .Tuple { items, .. } {
+            if n < items.len() {
+                out.push(items[n])
+            } else if has_default {
+                out.push(UNDEFINED)
+            } else {
+                c.report(node, 2493, "Tuple type '${c.t.show(part)}' of length '${items.len()}' has no element at index '$n'.")
+                return ANY
+            }
+        } else if c.iterated(a, part) is .Some(item) {
+            out.push(item)
+        } else {
+            c.report(node, 2488, "Type '${c.t.show(part)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+            return ANY
+        }
+    }
+    c.t.union(out)
+}
+
+/// The tuple or array in an intersection such as `LuaTuple<[number]>`, or `ty`.
+pub fn Checker.list_of(c: Checker, ty: u32) -> u32 {
+    if c.t.kinds[ty] is .Inter(items) {
+        for i in items {
+            if c.is_array(i) { return i }
+        }
+    }
+    ty
+}
+
+/// Assigns the parts of a value of type `given` to the places `pattern` holds. `source` is
+/// the expression it came from, when there is one.
+pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: u32, source: Option<u32>) {
+    c.node_ty[pattern] = given
+    match a.nodes[pattern].data {
+        .Array(items) => {
+            for n in 0..items.len() {
+                let item = items[n]
+                if a.nodes[item].data is .Hole { continue }
+                if a.nodes[item].data is .Spread(_) {
+                    c.report(item, 0, NO_REST.clone())
+                    continue
+                }
+                let pair = split_default(a, item)
+                let held = c.nth_part(a, item, given, n, pair.1 is .Some(_))
+                let from: Option<u32> = .None
+                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                c.assign_part(a, item, pair.0, pair.1, held, from)
+            }
+        }
+        .Object(props) => {
+            if c.is_nullish(given) && given != ANY { c.report(pattern, 2532, "Object is possibly 'undefined'.") }
+            let solid = c.non_null(given)
+            for p in props {
+                match a.nodes[p].data {
+                    .Short(name) | .ShortInit { name, .. } => {
+                        let .Ident(text) = a.nodes[name].data else { continue }
+                        let init: Option<u32> = if a.nodes[p].data is .ShortInit { init, .. } { .Some(init) } else { .None }
+                        let held = c.named_part(a, p, solid, text, source, init is .Some(_))
+                        c.assign_part(a, p, name, init, held, c.literal_part(a, source, text))
+                        c.node_ty[p] = c.node_ty[init ?? name]
+                    }
+                    .Prop { key, value } => {
+                        let pair = split_default(a, value)
+                        let held = c.keyed_part(a, p, solid, key, source, pair.1 is .Some(_))
+                        let from: Option<u32> = if c.key_name(a, key) is .Some(text) { c.literal_part(a, source, text) } else { .None }
+                        // The parser takes `{ "a": [b] = c }`; roblox-ts crashes on it.
+                        if a.nodes[pair.0].data is .Array(_) && !(a.nodes[key].data is .Ident(_)) { c.report(key, 0, "roblox-ts only takes a plain name before a nested `[...]`") }
+                        c.assign_part(a, p, pair.0, pair.1, held, from)
+                        // roblox-ts takes a key to have the type of what it is assigned to.
+                        c.node_ty[p] = if pair.1 is .None && a.nodes[pair.0].data is .Array(_) | .Object(_) { ANY } else { c.node_ty[pair.1 ?? pair.0] }
+                    }
+                    .Spread(_) => c.report(p, 0, NO_REST.clone())
+                    _ => c.report(p, 1180, "Property destructuring pattern expected.")
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What the item under `key` of an object pattern gets from `ty`.
+pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key: u32, source: Option<u32>, has_default: bool) -> u32 {
+    if ty == NEVER { return ANY }
+    match a.nodes[key].data {
+        .Computed(expr) => {
+            let by = c.expr(a, expr, .None)
+            c.index_type(a, node, ty, expr, by)
+        }
+        .Num(text) => c.index_type(a, node, ty, key, c.t.num_lit(text, false))
+        _ => if c.key_name(a, key) is .Some(text) { c.named_part(a, node, ty, text, source, has_default) } else { ANY }
+    }
+}
+
+/// Assigns `held` to one target, which may be a pattern itself.
+pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32, init: Option<u32>, held: u32, source: Option<u32>) {
+    let value = if init is .Some(_) { c.non_null(held) } else { held }
+    if a.nodes[target].data is .Array(_) | .Object(_) {
+        let own: Option<u32> = .None
+        if init is .Some(e) { own = .Some(c.assign_pattern(a, target, e)) }
+        c.assign_parts(a, target, value, source)
+        // roblox-ts asks for the type of the pattern and gets that of its default.
+        if own is .Some(ty) { c.node_ty[target] = ty }
+        return
+    }
+    let place = a.skip_down(target)
+    if !(a.nodes[place].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+        c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+        return
+    }
+    if a.nodes[place].data is .Member { opt: true, .. } | .Index { opt: true, .. } {
+        c.report(target, 2779, "The left-hand side of an assignment expression may not be an optional property access.")
+        return
+    }
+    // Upstream only looks through parentheses and casts when there is a default.
+    if place != target && init is .None { c.report(target, 0, "roblox-ts cannot destructure into an expression with parentheses or casts around it") }
+    let slot = c.slot_type(a, place)
+    c.node_ty[target] = slot
+    let whole = value
+    if init is .Some(e) {
+        let given = c.expr(a, e, .Some(slot))
+        c.expect_assignable(a, e, given, slot, 2322)
+        whole = c.t.union([value, given])
+    }
+    if !c.assignable(a, value, slot) { c.report(item, 2322, "Type '${c.t.show(value)}' is not assignable to type '${c.t.show(slot)}'.") }
+    if c.ref_key(a, place) is .Some(k) { c.assigned(a, k, slot, whole) }
+}
+
+/// Forgets what an assignment to `target`, plain or a pattern, writes.
+pub fn Checker.forget_target(mut c: Checker, a: syntax.Ast, target: u32) {
+    match a.nodes[target].data {
+        .Array(items) => {
+            for i in items { c.forget_target(a, split_default(a, i).0) }
+        }
+        .Object(props) => {
+            for p in props {
+                match a.nodes[p].data {
+                    .Prop { value, .. } => c.forget_target(a, split_default(a, value).0)
+                    .Short(name) | .ShortInit { name, .. } => c.forget_target(a, name)
+                    _ => {}
+                }
+            }
+        }
+        _ => {
+            if c.ref_key(a, target) is .Some(key) { c.forget(key) }
+        }
+    }
+}
+
+// ---- Binding patterns ----
+
+/// The type a declared pattern asks of its initializer: only which arrays are tuples matters.
+pub fn Checker.binding_want(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
+    match a.nodes[name].data {
+        .ArrPat(items) => {
+            let types: Vec<u32> = []
+            for i in items { types.push(if a.nodes[i].data is .PatItem { name: inner, .. } { c.binding_want(a, inner) } else { ANY }) }
+            c.t.tuple(move types)
+        }
+        .ObjPat(items) => {
+            let shape = Shape {}
+            for i in items {
+                let .PatItem { key, name: inner, .. } = a.nodes[i].data else { continue }
+                if c.key_name(a, key ?? inner) is .Some(text) { shape.props.push(Prop { name: text, ty: c.binding_want(a, inner), opt: false, decl: i }) }
+            }
+            c.t.object(move shape)
+        }
+        _ => ANY
+    }
+}
+
+/// Reports a literal that is shorter than the pattern taking it apart, as TypeScript does by
+/// comparing its type with the one written down.
+pub fn Checker.enough_items(mut c: Checker, a: syntax.Ast, name: u32, given: u32, declared: u32, init: u32) {
+    let .ArrPat(items) = a.nodes[name].data else { return }
+    if !(a.nodes[a.skip_down(init)].data is .Array(_)) { return }
+    if c.t.kinds[given] is .Tuple { items: held, .. } && held.len() < items.len() {
+        c.report(init, 2322, "Type '${c.t.show(given)}' is not assignable to type '${c.t.show(declared)}'.")
+    }
+}
+
+/// Gives `ty` to a name, or spreads it over a pattern.
+pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) { c.bind_from(a, name, ty, .None) }
+
+/// `bind_types` for a value that came from the expression `source`.
+pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, source: Option<u32>) {
+    c.node_ty[name] = ty
+    match a.nodes[name].data {
+        .Ident(_) => {
+            let sym = c.b.of[name]
+            if sym != NO_SYM { c.sym_ty.insert(sym, ty) }
+        }
+        .ObjPat(items) => {
+            for i in items {
+                let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
+                if rest {
+                    c.report(i, 0, NO_REST.clone())
+                    continue
+                }
+                let held = c.keyed_part(a, i, ty, key ?? inner, source, init is .Some(_))
+                let from: Option<u32> = if c.key_name(a, key ?? inner) is .Some(text) { c.literal_part(a, source, text) } else { .None }
+                c.bind_from(a, inner, c.with_default(a, held, init), from)
+            }
+        }
+        .ArrPat(items) => {
+            for n in 0..items.len() {
+                let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
+                if rest {
+                    c.report(items[n], 0, NO_REST.clone())
+                    continue
+                }
+                let held = c.nth_part(a, items[n], ty, n, init is .Some(_))
+                let from: Option<u32> = .None
+                if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
+                c.bind_from(a, inner, c.with_default(a, held, init), from)
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- What lowering asks ----
+
+/// Whether every member of `ty` is a `LuaTuple`: several values rather than a table.
+pub fn Checker.is_lua_tuple(c: Checker, ty: u32) -> bool {
+    let parts = c.t.parts(ty)
+    for part in parts {
+        let .Inter(items) = c.t.kinds[part] else { return false }
+        let marked = false
+        for i in items {
+            if c.t.kinds[i] is .Object(shape) {
+                for p in c.t.shapes[shape].props {
+                    if p.name == "_nominal_LuaTuple" { marked = true }
+                }
+            }
+        }
+        if !marked { return false }
+    }
+    parts.len() > 0
+}

@@ -276,7 +276,7 @@ const TAKEN: [str; 27] = [
     "tostring", "type", "typeof", "unpack", "game"
 ]
 
-const BARE_METHOD: str = "Cannot index a method without calling it!"
+pub const BARE_METHOD: str = "Cannot index a method without calling it!"
 const NO_ANY: str = "Using values of type `any` is not supported! Use `unknown` instead."
 
 /// Reports a value of type `any`, once for each variable.
@@ -497,7 +497,11 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             let sides = l.in_order(a, mut out, [left, right])
             l.operator(mut out, sides[0], l.type_of(a, left), op, sides[1], l.type_of(a, right))
         }
-        .Assign { op, left, right } => l.assign(a, mut out, op, left, right)
+        .Assign { op, left, right } => {
+            l.not_any(a, left)
+            l.not_any(a, right)
+            if is_pattern(a, left) { l.assign_pattern(a, mut out, id, left, right) } else { l.assign(a, mut out, op, left, right) }
+        }
         .Cond { cond, yes, no } => l.conditional(a, mut out, id, cond, yes, no)
         .Hole => .Nil
         // The last argument of a call; an array literal handles its own.
@@ -766,7 +770,7 @@ pub fn Lower.logical_assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
 pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
     let done: Vec<luau.Stmt> = []
     match a.nodes[id].data {
-        .Assign { op, left, right } => {
+        .Assign { op, left, right } if !is_pattern(a, left) => {
             if op is .And | .Or | .Nullish {
                 let _ = l.logical_assign(a, mut done, op, left, right)
             } else {
@@ -921,6 +925,11 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
+        if rest && a.nodes[name].data is .ArrPat(items) {
+            // `...[a, b]` are parameters like any other.
+            out.append_move(l.unpack_names(a, mut body, items, "param"))
+            continue
+        }
         let plain = a.nodes[name].data is .Ident(_)
         let id = if plain { l.declared(a, name) } else { l.temp("param") }
         if plain { l.check_name(a, name) }
