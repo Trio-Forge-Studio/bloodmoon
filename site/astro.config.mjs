@@ -71,10 +71,11 @@ export default defineConfig({
 				Sidebar: "./src/components/docs/Sidebar.astro",
 				ThemeSelect: "./src/components/ThemeToggle.astro",
 				Footer: "./src/components/docs/Footer.astro",
+				Head: "./src/components/docs/Head.astro",
 			},
 			sidebar: [
 				{
-					label: "Start",
+					label: "Getting started",
 					items: [
 						page("Introduction", "introduction"),
 						page("Installation", "installation"),

@@ -175,30 +175,52 @@ export function fixtureCount(): number {
 	return count("golden") + count("golden/flamework");
 }
 
-/** The one case of `golden/refused/NAME.ts` that contains `text`. */
+/** The one case of `golden/refused/NAME.ts` that contains `text` (with `⏎` read as a line break). */
 export function refusal(name: string, text: string): Refusal {
-	const found = refusals(name).filter((r) => r.program.includes(text));
+	const found = refusals(name).filter((r) => r.program.includes(text.replace(/⏎/g, "\n")));
 	if (found.length !== 1) {
 		throw new Error(`golden/refused/${name}.ts has ${found.length} refused cases with ${JSON.stringify(text)}, not 1`);
 	}
 	return found[0];
 }
 
+/** Where a problem of a refused case is: its line and column in the file the test compiles. */
+function place(r: Refusal, d: Diagnostic) {
+	const before = r.prelude.split("\n").length - 1;
+	const offset = d.column - 1;
+	const head = r.program.slice(0, offset).split("\n");
+	const endHead = r.program.slice(0, offset + d.length).split("\n");
+	return {
+		line: before + head.length,
+		column: head[head.length - 1].length + 1,
+		lastLine: before + endHead.length,
+		endColumn: endHead[endHead.length - 1].length + 1,
+		firstCaseLine: head.length - 1,
+		lastCaseLine: endHead.length - 1,
+	};
+}
+
 /**
- * What Bloodmoon prints for a refused one-line case compiled as its file, the way
- * report/report.blood writes it in a terminal without color.
+ * What Bloodmoon prints for a refused case compiled as its file, the way report/report.blood
+ * writes it in a terminal without color.
  */
 export function pretty(r: Refusal): string {
-	if (r.program.includes("\n")) throw new Error("pretty() only shows cases of one line");
-	const line = r.prelude.split("\n").length;
-	const text = r.program.trimEnd().replace(/\t/g, " ");
-	const width = String(line).length;
+	const lines = r.program.split("\n");
 	let out = "";
 	for (const d of r.diagnostics) {
-		const message = d.message.split("\n").join("\n");
-		out += `${r.file}:${line}:${d.column} - error ${d.code}: ${message}\n\n`;
-		out += `${line} ${text}\n`;
-		out += `${" ".repeat(width)} ${" ".repeat(d.column - 1)}${"~".repeat(Math.max(d.length, 1))}\n\n`;
+		const p = place(r, d);
+		if (p.lastLine - p.line >= 4) throw new Error("pretty() does not shorten problems of five lines or more");
+		out += `${r.file}:${p.line}:${p.column} - error ${d.code}: ${d.message}\n\n`;
+		const width = String(p.lastLine).length;
+		for (let i = p.firstCaseLine; i <= p.lastCaseLine; i++) {
+			const n = p.line + (i - p.firstCaseLine);
+			const text = lines[i].trimEnd().replace(/\t/g, " ");
+			const mark = i === p.firstCaseLine ? p.column - 1 : text.length - text.trimStart().length;
+			const stop = i === p.lastCaseLine ? Math.min(p.endColumn - 1, text.length) : text.length;
+			out += `${String(n).padStart(width)} ${text}\n`;
+			out += `${" ".repeat(width)} ${" ".repeat(mark)}${"~".repeat(Math.max(stop - mark, 1))}\n`;
+		}
+		out += "\n";
 	}
 	const n = r.diagnostics.length;
 	return out + `Found ${n} error${n === 1 ? "" : "s"}.`;
@@ -206,8 +228,11 @@ export function pretty(r: Refusal): string {
 
 /** The same, one line for each problem, as Bloodmoon prints it when its output is not a terminal. */
 export function plain(r: Refusal): string {
-	const line = r.prelude.split("\n").length;
 	return r.diagnostics
-		.map((d) => `${r.file}:${line}:${d.column}: error ${d.code}: ${d.message.split("\n").map((l) => l.trim()).join(" ")}`)
+		.map((d) => {
+			const p = place(r, d);
+			const text = d.message.split("\n").map((l) => l.trim()).join(" ");
+			return `${r.file}:${p.line}:${p.column}: error ${d.code}: ${text}`;
+		})
 		.join("\n");
 }

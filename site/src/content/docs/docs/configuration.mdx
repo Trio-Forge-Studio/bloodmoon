@@ -1,5 +1,138 @@
 ---
-title: configuration
+title: Configuration
+description: "What Bloodmoon reads in tsconfig.json and package.json, what it requires, and what it writes."
 ---
 
-To write.
+import { OptionList } from "../../../components/docs";
+
+Bloodmoon is configured the way roblox-ts is: with `tsconfig.json`, its `rbxts` section,
+`package.json`, and the [Rojo project](/docs/rojo/). It has no file of its own.
+
+## `tsconfig.json`
+
+Bloodmoon reads `tsconfig.json` as TypeScript does: comments and trailing commas are fine,
+`extends` takes a path, a list, or a package, and `files`, `include` and `exclude` choose the
+files with TypeScript's rules and errors. `paths`, `baseUrl` and `rootDirs` work for imports, and
+`resolveJsonModule` lets you import JSON files.
+
+### What it must say
+
+These are roblox-ts's rules. When one is broken, Bloodmoon lists every broken one, in roblox-ts's
+words:
+
+| Option | Must be |
+|---|---|
+| `noLib` | `true` |
+| `strict` | `true` |
+| `module` | `"commonjs"` |
+| `moduleDetection` | `"force"` |
+| `moduleResolution` | `"Node"` |
+| `allowSyntheticDefaultImports` | `true` |
+| `typeRoots` | a list with a `node_modules/@rbxts` folder |
+| `types` | names found in `typeRoots`, if given |
+| `rootDir` or `rootDirs` | set |
+| `outDir` | set |
+
+```txt
+Invalid "tsconfig.json" configuration!
+https://roblox-ts.com/docs/quick-start#project-folder-setup
+- "strict" must be true
+- "outDir" must be defined
+```
+
+### Options Bloodmoon does not follow yet
+
+Some options change what TypeScript accepts or writes in ways Bloodmoon does not follow yet.
+Rather than ignore them, it stops and names them.
+
+Turned on, these are refused with `Bloodmoon does not support the compiler option "…" yet`:
+
+<OptionList file="project/options.blood" name="NOT_ON" />
+
+Turned off, these are refused with `Bloodmoon does not support turning the compiler option "…" off`.
+Most of them are on by default or under `strict`, so a roblox-ts project rarely touches them:
+
+<OptionList file="project/options.blood" name="NOT_OFF" />
+
+Set at all, these are refused too:
+
+<OptionList file="project/options.blood" after="for name in [" />
+
+Project `references` are refused with `Bloodmoon does not support project references yet`.
+
+### Transformers
+
+`plugins` may list one transformer: Flamework's, `rbxts-transformer-flamework`. See
+[Flamework](/docs/flamework/). Any other is refused with
+`Bloodmoon does not support the transformer "…"`.
+
+### JSX
+
+`"jsx": "react"` works, with `jsxFactory`, `jsxFragmentFactory` and `reactNamespace`. See
+[JSX](/docs/jsx/).
+
+## The `rbxts` section
+
+roblox-ts reads its own options from an `rbxts` object in `tsconfig.json`, and so does Bloodmoon.
+The [command line](/docs/command-line/) wins over it. A section in a file that `extends` names is
+inherited.
+
+```jsonc
+{
+	"compilerOptions": { "…": "…" },
+	"rbxts": {
+		"type": "game",
+		"includePath": "include",
+		"rojo": "default.project.json",
+		"noInclude": false,
+		"luau": true
+	}
+}
+```
+
+| Key | Value |
+|---|---|
+| `type` | `"game"`, `"model"` or `"package"` |
+| `includePath`, `rojo` | A path from the folder of that `tsconfig.json`. `""` means none |
+| `noInclude`, `luau`, `writeOnlyChanged`, `writeTransformedFiles`, `allowCommentDirectives`, `optimizedLoops`, `logTruthyChanges` | `true` or `false` |
+
+`watch`, `verbose` and unknown keys are skipped with a note:
+`Ignoring unsupported "rbxts" option "…" in "…".` A value of the wrong kind stops the build with
+`error: Invalid "rbxts" configuration in "…": …`.
+
+## `package.json`
+
+Bloodmoon needs a `package.json` in the project's folder or above it. Its `name` decides whether
+the project is a package.
+
+## Project types
+
+The type changes where the runtime library is looked for, and what Rojo must provide. In order:
+
+1. `--type` or `rbxts.type`, when given.
+2. A **package**, when the `name` in `package.json` has a scope, as `@scope/name`.
+3. A **game**, when the root of the Rojo project is a `DataModel`.
+4. A **model** otherwise.
+
+A game or a model needs a Rojo project:
+`Non-package projects must have a Rojo project file!`
+
+## What is written
+
+| Where | What |
+|---|---|
+| `outDir` | One Luau file for each TypeScript file, at the same path below `rootDir`. `index` becomes `init`: `src/ui/index.client.ts` becomes `out/ui/init.client.luau` |
+| `outDir` | The other files of `rootDir`, such as `.lua`, JSON or text files, copied as they are |
+| `include/` | The runtime library, `RuntimeLib.luau` and `Promise.luau`, from roblox-ts. Not for packages, nor with `noInclude` |
+| `outDir` | Files that no source accounts for any more are removed, then empty folders |
+
+With `"luau": false`, the files end in `.lua`. When the code has errors, only the runtime library is
+written, and the rest of `outDir` stays as it was.
+
+A few layouts are refused before anything is built, as roblox-ts refuses them: two files that
+would write the same output, an output folder that holds a source folder, and source files named
+`init.ts`:
+
+```txt
+Incorrect file name: `init.ts`! Change `init.ts` to `index.ts`.
+```
