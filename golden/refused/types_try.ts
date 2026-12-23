@@ -1,6 +1,7 @@
 declare function num(): number;
 declare function load(): string | undefined;
 declare const b: boolean;
+declare const o: { a(): void } | undefined;
 // ---
 { try { print(1); } catch (e) { const s: string = e; } }
 { try { print(1); } catch (e) { print(e.message); } }
@@ -61,3 +62,29 @@ declare const b: boolean;
 { function f(o: { a?: string }) { o.a = "x"; delete o.a; } }
 { function f(o: { a: string | undefined }) { o.a = undefined; delete o.a; } }
 { function f(o: { a: string }) { o.a = "x"; delete o.a; } }
+{ function f(): number { try { error("a"); } finally { num(); } } }
+{ function f(): number { try { error("a"); } finally { if (b) num(); } } }
+{ function f(): number { let x = 1; try { error("a"); } finally { x = 2; } } }
+{ function f(): number { let x = 1; try { error("a"); } finally { x = 2; x = 3; } } }
+{ function f(): number { let x = 1; try { x = 3; error("a"); } finally { x = 2; } } }
+{ function f(): number { try { throw "a"; } finally { if (b) num(); } } }
+{ function f(): number { try { if (b) return 1; error("a"); } finally { if (b) num(); } } }
+{ function f(): number { try { if (b) return 1; error("a"); } finally { num(); } } }
+{ function f(): number { try { if (b) return 1; error("a"); } catch (e) { throw e; } finally { if (b) num(); } } }
+{ function f(): number { try { if (b) return 1; error("a"); } catch (e) { error("b"); } finally { b ? num() : num(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } } }
+{ function f(): number { try { return 1; } catch (e) { throw "b"; } finally { if (b) num(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { for (const i of [1]) num(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { num(); num(); print(b); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { const k = b && num(); } } }
+{ function f(k: "a" | "b"): number { try { switch (k) { case "a": return 1; case "b": return 2; } } finally { if (b) num(); } } }
+{ function f(k: "a" | "b"): number { try { switch (k) { case "a": return 1; case "b": return 2; } } finally { num(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { o?.a(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { num(); const g = () => b && num(); } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { try { num(); } catch {} } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); } finally { { if (b) return 1; } } } }
+{ function f(): number { try { return 1; } catch (e) { error("b"); return 2; } finally { if (b) num(); } } }
+{ function f(): number { while (true) { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } } } }
+{ const f = (): number => { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } }; }
+{ const f = () => { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } }; const x: number = f(); }
+{ const f = { m(): number { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } } }; }

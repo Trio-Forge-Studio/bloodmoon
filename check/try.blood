@@ -12,6 +12,48 @@ pub fn in_loop(a: syntax.Ast, id: u32) -> bool {
     false
 }
 
+/// Nothing reaches what follows.
+pub fn Checker.stop(mut c: Checker) {
+    c.flow.dead = true
+    c.flow.lost = false
+}
+
+/// Nothing reaches what follows, because of a call that never returns.
+pub fn Checker.lose(mut c: Checker) {
+    if !c.flow.dead { c.flow.lost = true }
+    c.flow.dead = true
+}
+
+/// Whether the code under `id` has two ways through some part of it.
+priv fn branches(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => { return false }
+        .If { .. } | .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Try { .. } | .Cond { .. } => { return true }
+        .Binary { op, .. } | .Assign { op, .. } => {
+            if op is .And | .Or | .Nullish { return true }
+        }
+        .Member { opt: true, .. } | .Index { opt: true, .. } | .Call { opt: true, .. } => { return true }
+        _ => {}
+    }
+    for child in a.children(id) {
+        if branches(a, child) { return true }
+    }
+    false
+}
+
+/// Whether TypeScript 5.5 takes the end of a `finally` for reachable though the end of the
+/// blocks before it is not. It remembers what it found reachable inside, where every way
+/// in counted, and only looks again when the block is one straight line. For a function
+/// that is a value, or has no written type, it asks before there is anything to remember.
+priv fn Checker.is_revived(c: Checker, a: syntax.Ast, last: u32, normal: Flow) -> bool {
+    if !normal.lost || !branches(a, last) { return false }
+    let top = c.funcs.len()
+    if top == 0 { return true }
+    let func = c.funcs[top - 1].func
+    let is_value = a.nodes[func].data is .Func { kind: .Expr | .Arrow, .. } || a.nodes[a.parent(func)].data is .MethodDef { .. }
+    !is_value && c.funcs[top - 1].declared is .Some(_)
+}
+
 /// Notes a write, which an exception right after it would show to the handler.
 pub fn Checker.mutated(mut c: Checker) {
     let .Some(thrown) = c.throws.clone() else { return }
@@ -64,6 +106,7 @@ pub fn Checker.try_statement(mut c: Checker, a: syntax.Ast, body: u32, handler: 
         let through = c.rehearse(a, f, thrown)
         c.throws = .Some(c.join(outer, through))
     }
+    if c.is_revived(a, f, normal) { normal = Flow { dead: false, facts: Map.new(), unset: Set.new() } }
     c.flow = c.rehearse(a, f, normal)
 }
 
@@ -77,6 +120,9 @@ priv fn Checker.rehearse(mut c: Checker, a: syntax.Ast, id: u32, start: Flow) ->
     let node_want = c.node_want.clone()
     let sym_ty = c.sym_ty.clone()
     let guards = c.guards.clone()
+    let sigs = c.f.sigs.clone()
+    let literal_want = c.f.literal_want.clone()
+    let literal_ty = c.f.literal_ty.clone()
     let loops = c.loops.clone()
     let funcs = c.funcs.clone()
     let throws = c.throws.clone()
@@ -91,6 +137,9 @@ priv fn Checker.rehearse(mut c: Checker, a: syntax.Ast, id: u32, start: Flow) ->
     c.node_want = move node_want
     c.sym_ty = move sym_ty
     c.guards = move guards
+    c.f.sigs = move sigs
+    c.f.literal_want = move literal_want
+    c.f.literal_ty = move literal_ty
     c.loops = move loops
     c.funcs = move funcs
     c.throws = move throws
