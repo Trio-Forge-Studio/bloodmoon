@@ -1,0 +1,73 @@
+namespace check
+
+// What a function still knows about the variables around it, by TypeScript's
+// `isPastLastAssignment`: a variable that nothing assigns any more is as good as a constant.
+
+/// `Symbol.settled` of a variable that may be assigned at any time.
+pub const NEVER_SETTLED: u32 = 4294967295
+
+/// Notes that `id` assigns `sym`. The variable is settled once the outermost statement
+/// around that, after its declaration, is over.
+pub fn Bound.wrote(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) {
+    b.syms[sym].assigned = true
+    let from = a.parent(a.skip_up(id))
+    if !(a.nodes[from].data is .Step { .. } || a.nodes[from].data is .Assign { op, .. } && changes(op)) { b.syms[sym].given = true }
+    let decl = b.syms[sym].decls[0]
+    if func_of(a, id) != func_of(a, decl) {
+        b.syms[sym].settled = NEVER_SETTLED
+        return
+    }
+    let start = a.nodes[decl].start
+    let end = a.nodes[id].start
+    let at = id
+    while !(a.nodes[at].data is .File(_)) && a.nodes[at].start > start {
+        if a.nodes[at].data is .Var { .. } | .Eval(_) | .If { .. } | .Do { .. } | .While { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Try { .. } | .Class { .. } { end = a.nodes[at].end }
+        at = a.parent(at)
+    }
+    b.syms[sym].settled = std.num.max(b.syms[sym].settled, end)
+}
+
+/// Whether `op=` needs the value there is.
+pub fn changes(op: syntax.Op) -> bool { !(op is .Set | .And | .Or | .Nullish) }
+
+/// Whether `sym` is a variable that nothing in the program gives a value.
+pub fn Checker.stays_empty(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if c.b.syms[sym].given || c.b.syms[sym].exported || !(c.b.syms[sym].kind is .Let) { return false }
+    let decl = c.b.syms[sym].decls[0]
+    c.starts_empty(a, a.parent(decl), decl, sym)
+}
+
+/// Whether the declaration `decl` in the statement `whole` leaves `sym` without a value its
+/// type asks for.
+pub fn Checker.starts_empty(mut c: Checker, a: syntax.Ast, whole: u32, decl: u32, sym: u32) -> bool {
+    let .Var { mods, .. } = a.nodes[whole].data else { return false }
+    let .Decl { name, init: .None, definite: false, .. } = a.nodes[decl].data else { return false }
+    if mods.declared || is_ambient(a, decl) || !(a.nodes[name].data is .Ident(_)) { return false }
+    let declared = c.symbol_type(a, sym)
+    declared != ANY && declared != UNKNOWN && !c.is_nullish(declared)
+}
+
+/// Whether what is known about `sym` where the function `func` is made still holds when
+/// that runs.
+pub fn Checker.outlasts(c: Checker, a: syntax.Ast, sym: u32, func: u32) -> bool {
+    match c.b.syms[sym].kind {
+        .Const => true
+        .Let => !c.b.syms[sym].exported && c.b.syms[sym].settled <= a.nodes[func].start
+        .Param | .Caught => c.b.syms[sym].settled <= a.nodes[func].start
+        _ => false
+    }
+}
+
+/// What is known at `flow` that still holds in the function `func` made there.
+pub fn Checker.captured(c: Checker, a: syntax.Ast, flow: Flow, func: u32) -> Flow {
+    let out = Flow { dead: false, facts: Map.new(), unset: Set.new() }
+    if flow.dead { return out }
+    for key in flow.facts.keys_view() {
+        let sym = symbol_of(key)
+        if sym != NO_SYM && c.outlasts(a, sym, func) { out.facts.insert(key.clone(), flow.facts.lookup(key) ?? ANY) }
+    }
+    for sym in flow.unset.items_view() {
+        if sym.to_u64() < c.b.syms.len() && c.outlasts(a, sym, func) { let _ = out.unset.insert(sym) }
+    }
+    out
+}

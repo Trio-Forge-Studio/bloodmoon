@@ -109,6 +109,8 @@ Destructuring takes apart all of those in declarations, parameters, assignments 
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
 crashes. Not yet: `...rest` over an object whose type is a type parameter.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
+What a loop knows about a variable holds after each of its turns, and a function keeps what is
+known about a variable that nothing assigns after it.
 
 `LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
 loops over iterable functions that give one. A generic call or a
