@@ -47,7 +47,7 @@ print(<A.B.></A.B.>); // differs: the message or its place
 print(<n.></n.>);
 print(<n.B-c></n.B-c>);
 print(<n.B></n.C>); // differs: the message or its place
-print(<1></1>); // differs: the message or its place
+print(<1></1>);
 print(<A:b />);
 print(<a:b.c />);
 print(<p x:y />);

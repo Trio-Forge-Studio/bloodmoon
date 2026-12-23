@@ -113,6 +113,7 @@ function tree(file) {
 		switch (kind) {
 			case K.TypeReference: return named(node.typeName, node.typeArguments);
 			case K.ExpressionWithTypeArguments:
+				if (!ts.isHeritageClause(node.parent)) { add("Applied"); return all(); }
 				if (node.parent.token === K.ExtendsKeyword && ts.isClassLike(node.parent.parent)) { add("Extends"); return all(); }
 				return named(node.expression, node.typeArguments);
 			case K.PropertyAccessExpression: add("Member"); return visit(node.expression);

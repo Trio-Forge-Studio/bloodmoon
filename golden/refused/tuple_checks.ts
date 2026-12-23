@@ -6,14 +6,14 @@ export {};
 // ---
 capture(pair());
 capture<Pair>(pair());
-const fn = capture<Pair>; // differs: Bloodmoon does not read `f<T>` without a call yet
+const fn = capture<Pair>;
 function hold<T extends number[]>(v: T) { return v; } hold(pair());
 type Maybe = LuaTuple<[] | Row>;⏎function read(): Maybe { return pair(); }⏎function run<T extends unknown[]>(fn: () => LuaTuple<T>, value: T) { return fn(); }⏎run(read, read());
 type Maybe = LuaTuple<[] | Row>;⏎function read(): Maybe { return pair(); }⏎function run<T extends unknown[]>(fn: () => LuaTuple<T>, other: () => T) { return fn(); }⏎run(read, read);
 type Read<T extends unknown[]> = (value: T) => LuaTuple<T>;⏎function run<T extends unknown[]>(fn: Read<T>) {}⏎run<Pair>(pair);
 interface Reader<T extends unknown[]> {⏎(): LuaTuple<T>;⏎send: (fn: () => T) => number;⏎}⏎declare const read: Reader<Pair>;⏎function run<T extends unknown[]>(fn: Reader<T> | (() => LuaTuple<T>)) {⏎const row: T = fn();⏎return "send" in fn ? fn.send(() => row) : 0;⏎}⏎run<Pair>(read);
 interface Reader<T extends unknown[], K> {⏎(): LuaTuple<T>;⏎kind: K;⏎get: () => T;⏎}⏎declare const read: Reader<Pair, "one">;⏎function run<T extends unknown[]>(fn: Reader<T, "one"> | Reader<T, "two">) {⏎return fn.get()[1];⏎}⏎run<Pair>(read);
-class Box<T> { constructor(public value: T) {} } export const C = Box<Pair>; // differs: Bloodmoon does not read `f<T>` without a call yet
+class Box<T> { constructor(public value: T) {} } export const C = Box<Pair>;
 type Read<T> = () => T;⏎type Get<T, K extends keyof T> = Read<T[K]>;⏎function make<T, K extends keyof T>(v: T, k: K): Get<T, K> { return () => v[k]; }⏎export const read = make({ p: pair() }, "p");
 interface Box<T> { read(): T }⏎declare function make<T>(value: T): LuaTuple<[Box<T>]>;⏎function bind<T, K extends keyof T>(v: T, k: K) { return make(v[k]); }⏎const [box] = bind({ p: pair() }, "p");
 function read<T, K extends keyof T>(v: T, k: K) { return () => v[k]; }⏎function make<T, A extends keyof T, B extends keyof T>(v: T, a: A, b: B) {⏎return { one: read(v, a), two: read(v, b) };⏎}⏎export const api = make({ p: pair(), n: 1 }, "n", "p");

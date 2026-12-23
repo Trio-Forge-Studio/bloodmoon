@@ -1,5 +1,6 @@
-import React from "@rbxts/react";
-export {};
+declare namespace React {
+	function createElement(tag: unknown, props?: object, ...children: Array<unknown>): object;
+}
 // ---
 const o = { get a() { return 1; }, set a(v: number) {} };
 const o = { get a() { return 1; }, a: 2 };

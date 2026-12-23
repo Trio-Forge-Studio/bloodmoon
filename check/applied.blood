@@ -1,0 +1,136 @@
+namespace check
+
+// `f<T>` without a call: TypeScript's `getInstantiationExpressionType`.
+
+/// What giving type arguments to a type found so far.
+struct Applying {
+    nodes: Vec<u32>
+    given: Vec<u32>
+    /// Whether some signature takes them.
+    fits: bool = false
+    /// The first member of a union that can be called, but not with them.
+    wrong: Option<u32> = .None
+    made: Vec<Generic> = []
+}
+
+/// Whether one member of a union has signatures, and one that takes the type arguments.
+struct Callable {
+    any: bool = false
+    fits: bool = false
+}
+
+/// The type of `expr<type_args>`: that of `expr`, with only the signatures that take them.
+pub fn Checker.applied(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, type_args: Vec<u32>) -> u32 {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
+    if a.nodes[a.parent(at)].data is .Binary { op: .InstanceOf, right, .. } && right == at {
+        c.report(id, 2848, "The right-hand side of an 'instanceof' expression must not be an instantiation expression.")
+    }
+    let ty = c.expr(a, expr, .None)
+    let given: Vec<u32> = []
+    for x in type_args { given.push(c.type_node(a, x)) }
+    if ty == ANY || given.len() == 0 { return ty }
+    let work = Applying { nodes: type_args.clone(), given: move given }
+    let out = c.apply_whole(a, ty, mut work)
+    let wrong = if work.fits { work.wrong } else { Option<u32>.Some(ty) }
+    if wrong is .Some(bad) {
+        let span = (a.nodes[type_args[0]].start, a.nodes[type_args[type_args.len() - 1]].end)
+        c.report_over(id, .Some(span), 2635, "Type '${c.t.show(bad)}' has no signatures for which the type argument list is applicable.")
+    }
+    // What may be `undefined` has no signatures as a whole.
+    c.node_applied.insert(id, if c.is_nullish(out) { [] } else { work.made.clone() })
+    out
+}
+
+priv fn Checker.apply_whole(mut c: Checker, a: syntax.Ast, ty: u32, mut work: Applying) -> u32 {
+    let seen = Callable {}
+    let out = c.apply_part(a, ty, mut work, mut seen)
+    if seen.fits { work.fits = true }
+    if seen.any && !seen.fits && work.wrong is .None { work.wrong = .Some(ty) }
+    out
+}
+
+priv fn Checker.apply_part(mut c: Checker, a: syntax.Ast, ty: u32, mut work: Applying, mut seen: Callable) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.apply_whole(a, i, mut work)) }
+            c.t.union(out)
+        }
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.apply_part(a, i, mut work, mut seen)) }
+            if out == items { ty } else { c.t.intersection(out) }
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let .Some(limit) = c.base_bound(a, ty) else { return ty }
+            let out = c.apply_part(a, limit, mut work, mut seen)
+            if out == limit { ty } else { out }
+        }
+        _ => {
+            let calls = c.calls_of(a, ty)
+            let news = c.news_of(a, ty)
+            if calls.len() == 0 && news.len() == 0 { return ty }
+            seen.any = true
+            let shape = Shape { props: c.all_props(a, ty) }
+            shape.calls = c.apply_sigs(a, calls, mut work)
+            shape.news = c.apply_sigs(a, news, mut work)
+            if shape.calls.len() > 0 || shape.news.len() > 0 { seen.fits = true }
+            for i in c.indexes_of(a, ty) {
+                if i.key == STR {
+                    shape.str_index = .Some(i.ty)
+                    shape.readonly_str = i.readonly
+                } else if i.key == NUM {
+                    shape.num_index = .Some(i.ty)
+                    shape.readonly_num = i.readonly
+                } else {
+                    shape.more_index.push(i)
+                }
+            }
+            c.t.object(move shape)
+        }
+    }
+}
+
+/// Those of `sigs` that take the type arguments, with them put in.
+priv fn Checker.apply_sigs(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>, mut work: Applying) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for sig in sigs {
+        let formal = c.t.sigs[sig].type_params.clone()
+        if formal.len() == 0 || work.given.len() > formal.len() { continue }
+        let args = work.given.clone()
+        let short = false
+        while args.len() < formal.len() {
+            let .Some(raw) = c.default_of(a, formal[args.len()]) else {
+                short = true
+                break
+            }
+            let known = args.clone()
+            args.push(c.subst(a, raw, formal[0..known.len()].to_vec(), known))
+        }
+        if short { continue }
+        if !c.args_fit(a, formal, args, work.nodes) {
+            out.push(sig)
+            continue
+        }
+        let _ = c.ret_of(a, sig)
+        out.push(c.subst_sig(a, sig, formal, args))
+        work.made.push(Generic { sig, args: move args })
+    }
+    out
+}
+
+/// Reports the type argument that does not fit its parameter's bound.
+priv fn Checker.args_fit(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args: Vec<u32>, nodes: Vec<u32>) -> bool {
+    for i in 0..nodes.len() {
+        let kind = c.t.kinds[formal[i]].clone()
+        let .Param { bound: .Some(b), .. } = kind else { continue }
+        let limit = c.subst(a, b, formal, args)
+        if !c.assignable(a, args[i], limit) {
+            c.report(nodes[i], 2344, "Type '${c.t.show(args[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
+            return false
+        }
+    }
+    true
+}

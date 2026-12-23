@@ -73,9 +73,19 @@ pub fn Bound.untyped_field(mut b: Bound, a: syntax.Ast, id: u32) {
     if a.nodes[id].data is .MField { key, ty: .None, .. } { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
 }
 
-/// Reports a property named `1n`. A method with such a name is for roblox-ts to refuse, and
-/// so is a pattern.
-pub fn Bound.no_bigint_key(mut b: Bound, a: syntax.Ast, key: u32) {
+/// Reports a property named `1n`, or `#name` in an object. A method named `1n` is
+/// for roblox-ts to refuse, and so is a pattern.
+pub fn Bound.check_key(mut b: Bound, a: syntax.Ast, key: u32) {
+    if a.is_private_name(key) {
+        let up = a.parent(key)
+        let held = match a.nodes[up].data {
+            .Prop { .. } => !takes_values(a, a.parent(up))
+            .MethodDef { .. } => true
+            _ => false
+        }
+        if held { b.report(key, 18016, "Private identifiers are not allowed outside class bodies.") }
+        return
+    }
     if !a.is_bigint(key) { return }
     let held = match a.nodes[a.parent(key)].data {
         .Prop { .. } => !takes_values(a, a.parent(a.parent(key)))
@@ -124,12 +134,12 @@ pub fn shown(a: syntax.Ast, name: u32) -> str {
 /// Reports two entries of an object literal with one name, unless they are its getter and its
 /// setter.
 pub fn Checker.named_twice(mut c: Checker, a: syntax.Ast, before: u32, now: u32) {
+    let key = a.children(now)[0]
     let first = a.is_getter(before)
     let second = a.is_getter(now)
-    if first is .None && second is .None { return c.report(now, 1117, "An object literal cannot have multiple properties with the same name.") }
-    let key = a.children(now)[0]
+    if first is .None && second is .None { return c.report(key, 1117, "An object literal cannot have multiple properties with the same name.") }
     if first is .Some(_) && second is .Some(_) && first != second { return }
-    let why = if first == second { (1118, "An object literal cannot have multiple get/set accessors with the same name.") } else { (1119, "An object literal cannot have property and accessor with the same name.") }
+    let why: (u32, str) = if first == second { (1118, "An object literal cannot have multiple get/set accessors with the same name.") } else { (1119, "An object literal cannot have property and accessor with the same name.") }
     c.report(key, why.0, why.1.clone())
     if second is .Some(_) {
         for id in [a.children(before)[0], key] { c.report(id, 2300, "Duplicate identifier '${a.text(key)}'.") }

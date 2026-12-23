@@ -1,0 +1,37 @@
+namespace syntax
+
+// `f<T>` without a call: TypeScript's instantiation expressions.
+
+/// Type arguments, when the `<` here opens them rather than being a comparison.
+pub fn Parser.value_type_args(mut p: Parser) -> Option<Vec<u32>> {
+    let start = p.mark()
+    let open = p.toks[p.pos].end
+    p.pos += 1
+    let outer = p.lists.len()
+    let parsed = try p.type_arg_list()
+    p.close_list(outer)
+    if parsed is .Ok(given) && p.at(.Gt) && !p.adjacent(1, .Gt) && !p.adjacent(1, .Eq) {
+        p.pos += 1
+        if p.after_type_args() {
+            if given.len() == 0 { p.late(open - 1, p.toks[p.pos - 1].end, 1099, "Type argument list cannot be empty.") }
+            return .Some(given.clone())
+        }
+    }
+    p.go_back(start)
+    .None
+}
+
+/// Whether what comes after the `>` leaves no other way to read it.
+priv fn Parser.after_type_args(p: Parser) -> bool {
+    if p.at(.LParen) || p.at(.TplWhole) || p.at(.TplHead) { return true }
+    if p.at(.Lt) || p.at(.Gt) || p.at(.Plus) || p.at(.Minus) { return false }
+    p.newline() || p.binary_op() is .Some(_) || p.at_word("as") || p.at_word("satisfies") || !p.starts_expression(0)
+}
+
+/// Reports `f<T>.name`.
+pub fn Parser.no_member(mut p: Parser, left: u32) {
+    let .Applied { type_args, .. } = p.ast.nodes[left].data else { return }
+    if type_args.len() == 0 { return }
+    let start = p.ast.nodes[type_args[0]].full - 1
+    p.error_at(start, p.ast.nodes[left].end, 1477, "An instantiation expression cannot be followed by a property access.")
+}
