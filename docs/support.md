@@ -50,7 +50,7 @@ declarations must agree, and properties must fit the index signatures beside the
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
-crashes. Not yet: `...rest` over an object whose type is a type parameter.
+crashes.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
