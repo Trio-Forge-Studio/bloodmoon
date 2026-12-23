@@ -1,0 +1,49 @@
+declare const m: Map<string, number>;
+declare const s: Set<number>;
+declare const o: { m?: Map<string, number>; s: Set<number> };
+declare const either: Map<string, number> | Set<[string, number]>;
+declare const both: Array<number> | Set<number>;
+declare const some: Iterable<number>;
+declare const p: Vector3;
+declare const xs: Array<number>;
+declare function many(...values: Array<unknown>): void;
+declare function gen(): Generator<number>;
+// ---
+{ for (const x of some) print(x); }
+{ for (const x of either) print(x); }
+{ for (const x of both) print(x); }
+{ for (const x of s) print(x); }
+{ for (const x of gen()) print(x); }
+{ const x = [...some]; }
+{ const x = [...either]; }
+{ const x = [1, ...both]; }
+{ many(...some); }
+{ many(...both); }
+{ many(...s); }
+{ many(...s, 1); }
+{ many(...m, ...m); }
+{ m.get?.("a"); }
+{ s.add?.(1); }
+{ o.m?.get("a"); }
+{ o.m?.get?.("a"); }
+{ o.s.has?.(1); }
+{ xs.push?.(1); }
+{ p.add?.(p); }
+{ p.Dot?.(p); }
+{ const x = m.get; }
+{ const x = s.size; }
+{ const x = p.add; }
+{ const x = p.Cross; }
+{ print(m.size); }
+{ const { get } = m; }
+{ const x = m["get"]("a"); }
+{ const x = m["get"]; }
+{ for (const end of s) print(1); }
+{ const x = $range(1, 2); }
+{ print($range(1, 2)); }
+{ print(...$range(1, 2)); }
+{ const x = [...$range(1, 2)]; }
+{ const x = $range; }
+{ for (const x of $range(1, 2)) print(x); }
+{ for (const x of ($range(1, 2))) print(x); }
+{ if (m.size() > 1) print(1); }
