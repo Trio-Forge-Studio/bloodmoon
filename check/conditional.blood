@@ -129,7 +129,10 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
                     if c.assignable(a, p, open_check) { either_way = true }
                 }
             }
-            if either_way { extra.push(c.subst(a, c.written(a, yes), params, actual)) }
+            if either_way {
+                let first = if check == ANY { c.written(a, yes) } else { c.known_yes(a, node) }
+                extra.push(c.subst(a, first, params, actual))
+            }
             next = c.written(a, no)
         } else {
             let shut_check = c.opened(a, check, false)
@@ -264,6 +267,39 @@ pub fn Checker.branches(mut c: Checker, a: syntax.Ast, ty: u32) -> (u32, u32) {
     (first, second)
 }
 
+/// The type of the branch taken, where what was compared is known to fit: in
+/// `T extends string ? T : never`, a `string` too.
+pub fn Checker.taken(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Cond { node, args } = kind else { return ANY }
+    let known = c.known_yes(a, node)
+    c.subst(a, known, c.cond_root(a, node).outer, args)
+}
+
+/// The first branch of the conditional type at `node` as it is written, with what its check
+/// says of the type parameters.
+priv fn Checker.known_yes(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    let .TCond { yes, .. } = a.nodes[node].data else { return ANY }
+    let root = c.cond_root(a, node)
+    let known = c.written(a, yes)
+    let check = root.check
+    let bound = root.bound
+    // `[T] extends [string]` says as much of `T`.
+    while c.only_item(check) is .Some(x) && c.only_item(bound) is .Some(y) {
+        check = x
+        bound = y
+    }
+    if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && bound != ANY {
+        known = c.subst(a, known, [check], [c.intersect(a, [check, bound])])
+    }
+    known
+}
+
+/// The element of a tuple that has only one.
+priv fn Checker.only_item(c: Checker, ty: u32) -> Option<u32> {
+    if c.t.kinds[ty] is .Tuple { items, form } && items.len() == 1 && c.t.elem(form, 0) is .Req { .Some(items[0]) } else { .None }
+}
+
 /// The two types it compares.
 pub fn Checker.compared(mut c: Checker, a: syntax.Ast, ty: u32) -> (u32, u32) {
     let kind = c.t.kinds[ty].clone()
@@ -277,10 +313,11 @@ pub fn Checker.compared(mut c: Checker, a: syntax.Ast, ty: u32) -> (u32, u32) {
 /// What a waiting conditional type is at the least.
 pub fn Checker.cond_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     if c.spread_bound(a, ty) is .Some(b) { return .Some(b) }
+    let yes = c.taken(a, ty)
     let ways = c.branches(a, ty)
     if ways.0 == ANY { return .Some(ways.1) }
-    if ways.1 == ANY { return .Some(ways.0) }
-    .Some(c.t.union([ways.0, ways.1]))
+    if ways.1 == ANY { return .Some(yes) }
+    .Some(c.t.union([yes, ways.1]))
 }
 
 /// What it comes to when the parameter it distributes over is its bound.

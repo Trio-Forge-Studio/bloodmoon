@@ -116,7 +116,8 @@ and the properties of what it gives, `import x = require()`, `import()`, JSON fi
 that change. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees.
 
-Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, mapped types,
+Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
+says of a branch, mapped types,
 indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
 types and guards, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer.
