@@ -41,6 +41,13 @@ pub struct Lower {
     pub containers: Map<u32, luau.Expr> = Map.new()
     /// By statement of a namespace: what to put after it.
     pub exporting: Map<u32, Vec<luau.Stmt>> = Map.new()
+    pub usage: Usage = Usage {}
+    /// What the functions that `luau.CALLED` facts are about do when called.
+    pub called: Vec<Effects> = first_called()
+    /// By variable that always holds one function: the fact of what calling it does.
+    pub calls_of_sym: Map<u32, u32> = Map.new()
+    /// By type: whether it is only strings, numbers, booleans and `undefined`.
+    pub primitive_types: Map<u32, bool> = Map.new()
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -79,7 +86,8 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) ->
 }
 
 pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Tree {
-    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new() }
+    let used = usage(c.b, a, at)
+    let l = Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: move place, uses_runtime: false, class_ids: Map.new(), usage: used }
     let root = a.files[at].root
     l.find_slots(a, at)
     let body = l.statements(a, root, a.children(root))
@@ -138,11 +146,11 @@ pub fn Lower.keep_unless_id(mut l: Lower, mut out: Vec<luau.Stmt>, move value: l
 /// The name a temporary for `e` takes from it, or "".
 pub fn name_of(e: luau.Expr) -> str {
     let found = match e {
-        .Name(name) => name.clone()
+        .Name { name, .. } => name.clone()
         .Prop { name, .. } => name.clone()
         .Call { callee, .. } => {
             // `X.new()` is an `x`.
-            if callee.view() is .Prop { base, name } && name == "new" { return name_of(base.view()) }
+            if callee.view() is .Prop { base, name, .. } && name == "new" { return name_of(base.view()) }
             ""
         }
         _ => ""
@@ -252,8 +260,8 @@ pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
 pub fn Lower.might_change(l: Lower, a: syntax.Ast, e: luau.Expr, node: Option<u32>) -> bool {
     match e {
         .Temp { .. } | .Nil | .True | .False | .Num(_) | .Str { .. } | .Func { .. } | .VarArgs => false
-        .Paren(inner) => l.might_change(a, inner.view(), .None)
-        .If { cond, yes, no } => l.might_change(a, cond.view(), .None) || l.might_change(a, yes.view(), .None) || l.might_change(a, no.view(), .None)
+        .Paren { expr: inner, .. } => l.might_change(a, inner.view(), .None)
+        .If { cond, yes, no, .. } => l.might_change(a, cond.view(), .None) || l.might_change(a, yes.view(), .None) || l.might_change(a, no.view(), .None)
         .Bin { left, right, .. } => l.might_change(a, left.view(), .None) || l.might_change(a, right.view(), .None)
         .Un { expr, .. } => l.might_change(a, expr.view(), .None)
         .Array(items) | .Set(items) => {
@@ -393,9 +401,15 @@ pub fn Lower.check_name(mut l: Lower, a: syntax.Ast, id: u32) {
 /// The variable a declaring name becomes.
 pub fn Lower.declared(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     let .Ident(name) = a.nodes[id].data else { return .None }
-    let sym = l.c.b.of[id]
-    if l.renamed.lookup(sym) is .Some(temp) { return temp }
-    luau.name(name)
+    // An imported name stands for itself, not for what it means in the other file.
+    let sym = l.c.b.uses.lookup(id) ?? l.c.b.of[id]
+    l.symbol_name(sym, name)
+}
+
+/// The variable that holds `sym`, written `name` unless it goes by another.
+pub fn Lower.symbol_name(l: Lower, sym: u32, name: str) -> luau.Expr {
+    if l.renamed.lookup(sym) is .Some(temp) && temp is .Temp { id: key, name: own, .. } { return .Temp { id: key, name: own.clone(), sym } }
+    .Name { name: name.clone(), sym, facts: l.calls_of_sym.lookup(sym) ?? 0 }
 }
 
 
@@ -417,7 +431,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
             let called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
             if !called { l.report(id, "`$name` can only be called") }
         }
-        return luau.name(name)
+        return l.symbol_name(sym, name)
     }
     if l.export_slot(sym) is .Some(slot) { return slot }
     l.hoist_use(a, id, sym)
@@ -457,34 +471,13 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
 
 // ---- Expressions ----
 
-/// Lowers several expressions so that they still run in order: when a later one needs
-/// statements first, the ones before it are kept in temporaries.
-pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids: Vec<u32>) -> Vec<luau.Expr> {
-    let exprs: Vec<luau.Expr> = Vec.with_capacity(ids.len())
-    if ids.len() == 0 { return exprs }
-    // Nothing comes before the first, so what it needs goes straight out.
-    exprs.push(l.expr(a, mut out, ids[0]))
-    let befores: Vec<Vec<luau.Stmt>> = [[]]
-    let last: u64 = 0
-    for i in 1..ids.len() {
-        let before: Vec<luau.Stmt> = []
-        exprs.push(l.expr(a, mut before, ids[i]))
-        if before.len() > 0 { last = i }
-        befores.push(move before)
-    }
-    for i in 0..last {
-        let e = exprs[i]
-        if !e.is_primitive() && !(e is .Temp { .. }) && !l.is_const_name(a, ids[i]) {
-            let whole = luau.take(mut exprs[i])
-            exprs[i] = l.keep(mut out, move whole, "exp")
-        }
-        out.append_move(std.mem.take(mut befores[i + 1]))
-    }
-    exprs
-}
-
 pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     l.check_value(a, id)
+    let value = l.expr_of(a, mut out, id)
+    if l.is_primitive_type(l.type_of(a, id)) { value.with(luau.PRIMITIVE) } else { value }
+}
+
+priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     match a.nodes[id].data {
         .Ident(_) => l.variable(a, id)
         .This => l.this_value(a, id)
@@ -502,13 +495,13 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             }
             .Interp(move parts)
         }
-        .Tagged { tag, tpl, .. } => l.tagged(a, mut out, tag, tpl)
+        .Tagged { tag, tpl, .. } => l.gathered(a, id, l.tagged(a, mut out, tag, tpl))
         .True => .True
         .False => .False
         .Null => .Nil
         .Paren(expr) => {
             let inner = l.expr(a, mut out, a.skip_down(expr))
-            if inner.is_simple() { inner } else { .Paren(Box.new(move inner)) }
+            if inner.is_simple() || inner is .Array(_) { inner } else { luau.paren(move inner) }
         }
         .As { expr, .. } => l.expr(a, mut out, expr)
         .Satisfies { expr, .. } => l.expr(a, mut out, expr)
@@ -539,10 +532,12 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
             if op is .And | .Or | .Nullish { return l.logical(a, mut out, id, op) }
             l.not_any(a, left)
             l.not_any(a, right)
+            if bitwise_name(op) != "" { return l.bitwise(a, mut out, op, left, right) }
             let sides = l.in_order(a, mut out, [left, right])
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
             if op is .InstanceOf { return l.instance_test(a, right, move x, move y) }
+            if op == syntax.Op.In { return luau.binary(luau.index(move y, move x), "~=", .Nil) }
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
@@ -590,20 +585,14 @@ pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
     }
 }
 
-/// The statement `e` leaves when its value is dropped, if any.
-pub fn Lower.drop_value(mut l: Lower, mut out: Vec<luau.Stmt>, move e: luau.Expr) {
-    if e is .Temp { .. } | .None { return }
-    if e.is_call() {
-        out.push(.Call(move e))
-        return
-    }
-    out.push(.Local { names: [l.temp("")], values: [move e] })
-}
-
 /// `left op right` on lowered operands.
 pub fn Lower.operator(mut l: Lower, mut out: Vec<luau.Stmt>, move left: luau.Expr, left_ty: u32, op: syntax.Op, move right: luau.Expr, right_ty: u32) -> luau.Expr {
     let x = move left
     let y = move right
+    // Luau can read a variable after it ran the other side.
+    if x.is_late_read() && !l.commute(l.effects(x), l.effects(y)) { x = l.keep(mut out, move x, "left") }
+    let bits = bitwise_name(op)
+    if bits != "" { return luau.lib_call("bit32", bits, [move x, move y]) }
     match op {
         .Lt => luau.binary(move x, "<", move y)
         .Gt => luau.binary(move x, ">", move y)
@@ -624,14 +613,8 @@ pub fn Lower.operator(mut l: Lower, mut out: Vec<luau.Stmt>, move left: luau.Exp
             if !right_str { y = luau.call(luau.name("tostring"), [move y]) }
             luau.binary(move x, "..", move y)
         }
-        .BitAnd => luau.lib_call("bit32", "band", [move x, move y])
-        .BitOr => luau.lib_call("bit32", "bor", [move x, move y])
-        .BitXor => luau.lib_call("bit32", "bxor", [move x, move y])
-        .Shl => luau.lib_call("bit32", "lshift", [move x, move y])
-        .UShr => luau.lib_call("bit32", "rshift", [move x, move y])
-        .Shr => luau.lib_call("bit32", "arshift", [move x, move y])
         .Comma => {
-            l.drop_value(mut out, move x)
+            out.append_move(l.dropped(move x))
             y
         }
         _ => .None
@@ -645,8 +628,8 @@ pub fn Lower.conditional(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     let second: Vec<luau.Stmt> = []
     let no_value = l.expr(a, mut second, no)
     if is_statement(a, id) {
-        l.drop_value(mut first, move yes_value)
-        l.drop_value(mut second, move no_value)
+        first.append_move(l.dropped(move yes_value))
+        second.append_move(l.dropped(move no_value))
         let holds = l.truthy(a, mut out, move test_value, cond)
         out.push(.If { cond: move holds, yes: move first, no: move second, chained: false })
         return .None
@@ -735,112 +718,6 @@ pub fn Lower.link(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut link
     out.push(.If { cond: move goes_on, yes: move body, no: [], chained: false })
 }
 
-// ---- Assignment ----
-
-/// The place an assignment writes. `reread` keeps its parts so it can be read back, but like
-/// roblox-ts not through parentheses, `!` or `as`.
-pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, reread: bool) -> luau.Expr {
-    match a.nodes[id].data {
-        .Member { object, name, .. } => {
-            let base = l.expr(a, mut out, object)
-            if reread { base = l.keep_unless_id(mut out, move base, "exp") }
-            luau.prop(move base, name)
-        }
-        .Index { object, index, .. } => {
-            let parts = l.in_order(a, mut out, [object, index])
-            let base = luau.take(mut parts[0])
-            let by = l.array_index(l.type_of(a, object), luau.take(mut parts[1]))
-            if reread {
-                base = l.keep_unless_id(mut out, move base, "exp")
-                by = l.keep_if_complex(mut out, move by, "index")
-            }
-            luau.index(move base, move by)
-        }
-        _ => l.expr(a, mut out, a.skip_down(id))
-    }
-}
-
-/// Luau's assigning operator for `op=`, or "" when it has none.
-pub fn Lower.assign_op(l: Lower, op: syntax.Op, left: u32, right: u32) -> str {
-    match op {
-        .Set => "="
-        .Add => if l.always(left, .Str, .None) || l.always(right, .Str, .None) { "..=" } else { "+=" }
-        .Sub => "-="
-        .Mul => "*="
-        .Div => "/="
-        .Pow => "^="
-        .Mod => "%="
-        _ => ""
-    }
-}
-
-/// Pushes the assignment and answers the place written.
-pub fn Lower.assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32) -> luau.Expr {
-    if op is .And | .Or | .Nullish { return l.logical_assign(a, mut out, op, left, right) }
-    l.write(a, mut out, op, left, right, true)
-}
-
-pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32, used: bool) -> luau.Expr {
-    let left_ty = l.type_of(a, left)
-    let right_ty = l.type_of(a, right)
-    let sign = l.assign_op(op, left_ty, right_ty)
-    let slot = l.slot(a, mut out, left, used || sign == "")
-    let before: Vec<luau.Stmt> = []
-    let value = l.expr(a, mut before, right)
-    if sign == "" {
-        let old = if before.len() > 0 { l.keep(mut out, slot.clone(), "readable") } else { slot.clone() }
-        out.append_move(move before)
-        let result = l.operator(mut out, move old, left_ty, op, move value, right_ty)
-        out.push(.Assign { target: slot.clone(), op: "=", value: move result })
-        return slot
-    }
-    out.append_move(move before)
-    if sign == "..=" && !l.always(right_ty, .Str, .None) { value = luau.call(luau.name("tostring"), [move value]) }
-    out.push(.Assign { target: slot.clone(), op: move sign, value: move value })
-    slot
-}
-
-pub fn Lower.logical_assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32) -> luau.Expr {
-    let slot = l.slot(a, mut out, left, true)
-    let body: Vec<luau.Stmt> = []
-    let value = l.expr(a, mut body, right)
-    if op == syntax.Op.Nullish {
-        body.push(.Assign { target: slot.clone(), op: "=", value: move value })
-        out.push(.If { cond: luau.binary(slot.clone(), "==", .Nil), yes: move body, no: [], chained: false })
-        return slot
-    }
-    let result = l.keep(mut out, slot.clone(), "condition")
-    body.push(.Assign { target: result.clone(), op: "=", value: move value })
-    let holds = l.truthy(a, mut out, slot.clone(), left)
-    if op == syntax.Op.Or { holds = luau.unary("not", move holds) }
-    out.push(.If { cond: move holds, yes: move body, no: [], chained: false })
-    out.push(.Assign { target: slot.clone(), op: "=", value: move result })
-    slot
-}
-
-/// Lowers an expression whose value is dropped.
-pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
-    let done: Vec<luau.Stmt> = []
-    match a.nodes[id].data {
-        .Assign { op, left, right } if !is_pattern(a, left) => {
-            if op is .And | .Or | .Nullish {
-                let _ = l.logical_assign(a, mut done, op, left, right)
-            } else {
-                let _ = l.write(a, mut out, op, left, right, false)
-            }
-        }
-        .Step { expr, up, .. } => {
-            let slot = l.slot(a, mut out, expr, false)
-            done.push(.Assign { target: move slot, op: if up { "+=" } else { "-=" }, value: luau.number(1) })
-        }
-        _ => {
-            let value = l.expr(a, mut out, id)
-            l.drop_value(mut done, move value)
-        }
-    }
-    done
-}
-
 // ---- Literals ----
 
 /// A property's key, `"a"` for `a: 1`.
@@ -867,8 +744,8 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
                     fields.push(luau.Field { key: move name, value: move value })
                     continue
                 }
-                if name is .Str { text, .. } && luau.is_name(text) && value is .Func { params, varargs, body } {
-                    let takes_self = params.len() > 0 && params[0] is .Name(first) && first == "self"
+                if name is .Str { text, .. } && luau.is_name(text) && value is .Func { params, varargs, body, .. } {
+                    let takes_self = params.len() > 0 && params[0] is .Name { name: first, .. } && first == "self"
                     let rest = if takes_self { params.slice(1, params.len()) } else { params.clone() }
                     let whole = if takes_self { target.clone() } else { luau.prop(target.clone(), text) }
                     let method: Option<str> = if takes_self { .Some(text.clone()) } else { .None }

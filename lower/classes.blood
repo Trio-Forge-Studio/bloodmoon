@@ -5,8 +5,11 @@ pub fn Lower.new_object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     if l.new_macro(a, mut out, id) is .Some(done) { return done }
     let .New { callee, args, .. } = a.nodes[id].data else { return .None }
     l.not_any(a, callee)
-    let base = l.expr(a, mut out, callee)
-    luau.call(luau.prop(luau.indexable(move base), "new"), l.args(a, mut out, args))
+    l.check_spreads(a, args)
+    let ids: Vec<u32> = [callee]
+    ids.append_copy(args)
+    let values = l.in_order(a, mut out, ids)
+    luau.call(luau.prop(luau.take(mut values[0]), "new"), values.slice(1, values.len()))
 }
 
 /// Names Luau looks up in a metatable.
@@ -71,7 +74,7 @@ priv fn Lower.class_table(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
         out.push(.Assign { target: own.clone(), op: "=", value: .Table([]) })
         return
     }
-    let shown = if own is .Name(text) { text.clone() } else { "Anonymous" }
+    let shown = if own is .Name { name: text, .. } { text.clone() } else { "Anonymous" }
     let fields: Vec<luau.Field> = [luau.Field {
         key: luau.string("__tostring"), value: .Func { params: [], varargs: false, body: [.Return([luau.string(shown)])] }
     }]
@@ -212,7 +215,7 @@ priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
         if !name.is_primitive() { name = l.keep(mut out, move name, "key") }
         keys.insert(m, name.clone())
     }
-    if name is .Str { text, .. } && luau.is_name(text) && made is .Func { params, varargs, body } {
+    if name is .Str { text, .. } && luau.is_name(text) && made is .Func { params, varargs, body, .. } {
         let takes_self = l.takes_self(a, func, l.c.node_ty[func])
         let rest = if takes_self { params.slice(1, params.len()) } else { params.clone() }
         let whole = if takes_self { own.clone() } else { luau.prop(own.clone(), text) }

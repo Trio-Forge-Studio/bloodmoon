@@ -1,0 +1,83 @@
+namespace lower
+
+/// Which variables of a file code outside the function that declares them can reach.
+pub struct Usage {
+    /// Another function reads or writes it.
+    pub captured: Set<u32> = Set.new()
+    /// Another function writes it.
+    pub written: Set<u32> = Set.new()
+    /// The nodes of the file are `first..=root`. All that is declared elsewhere counts as both.
+    pub first: u32 = 0
+    pub root: u32 = 0
+}
+
+/// The function `id` runs in, or the file.
+priv fn scope_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return at }
+        match a.nodes[up].data {
+            .Func { .. } => { return up }
+            // The constructor does it.
+            .CField { init: .Some(e), mods, .. } => { if e == at && !mods.is_static { return up } }
+            _ => {}
+        }
+        at = up
+    }
+}
+
+/// Whether `id` is what an assignment, `++` or a loop writes, as such or inside a pattern.
+pub fn is_target(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return false }
+        match a.nodes[up].data {
+            .Assign { left, .. } => { return left == at }
+            .Step { .. } => { return true }
+            .ForOf { init, .. } => { return init == at }
+            .Paren(_) | .Array(_) | .NonNull(_) | .As { .. } | .Satisfies { .. } | .Object(_) | .Spread(_) => {}
+            .ShortInit { name, .. } => { if name != at { return false } }
+            .Short(_) => {}
+            .Prop { key, .. } => { if key == at { return false } }
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// The node that declares `sym` as a value, unless it only names a type or an import.
+priv fn value_node(b: check.Bound, sym: u32) -> Option<u32> {
+    if b.syms[sym].kind is .Interface | .Alias | .TypeParam | .Import | .ImportAlias | .Module || b.syms[sym].decls.len() == 0 { return .None }
+    .Some(b.syms[sym].decls[0])
+}
+
+pub fn usage(b: check.Bound, a: syntax.Ast, file: u64) -> Usage {
+    let u = Usage { first: a.files[file].first, root: a.files[file].root }
+    for id in u.first..u.root {
+        let sym = b.of[id]
+        if sym == check.NO_SYM || u.written.contains(sym) { continue }
+        let .Some(decl) = value_node(b, sym) else { continue }
+        if decl < u.first || decl > u.root || scope_of(a, decl) == scope_of(a, id) { continue }
+        let _ = u.captured.insert(sym)
+        if is_target(a, a.skip_up(id)) { let _ = u.written.insert(sym) }
+    }
+    u
+}
+
+/// Whether nothing can give `sym` another value.
+pub fn Lower.is_constant(l: Lower, sym: u32) -> bool {
+    match l.c.b.syms[sym].kind {
+        .Const | .Func | .Import | .ImportAlias => true
+        .Namespace => l.is_library(sym)
+        _ => false
+    }
+}
+
+/// Whether code of the program that is not in view can read `sym`, or write it.
+pub fn Lower.is_exposed(l: Lower, sym: u32, writes: bool) -> bool {
+    let .Some(decl) = value_node(l.c.b, sym) else { return true }
+    if decl < l.usage.first || decl > l.usage.root { return true }
+    if writes { l.usage.written.contains(sym) } else { l.usage.captured.contains(sym) }
+}

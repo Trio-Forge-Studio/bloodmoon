@@ -1,0 +1,162 @@
+namespace lower
+
+
+/// The place an assignment writes. `reread` keeps its parts so it can be read back, but like
+/// roblox-ts not through parentheses, `!` or `as`.
+pub fn Lower.slot(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, reread: bool) -> luau.Expr {
+    match a.nodes[id].data {
+        .Member { object, name, .. } => {
+            let base = l.expr(a, mut out, object)
+            if reread { base = l.keep_unless_id(mut out, move base, "exp") }
+            luau.prop(move base, name)
+        }
+        .Index { object, index, .. } => {
+            let parts = l.in_order(a, mut out, [object, index])
+            let base = luau.take(mut parts[0])
+            if base.is_late_read() && !l.commute(l.effects(base), l.effects(parts[1])) { base = l.keep(mut out, move base, "exp") }
+            let by = l.array_index(l.type_of(a, object), luau.take(mut parts[1]))
+            if reread {
+                base = l.keep_unless_id(mut out, move base, "exp")
+                by = l.keep_if_complex(mut out, move by, "index")
+            }
+            luau.index(move base, move by)
+        }
+        _ => l.expr(a, mut out, a.skip_down(id))
+    }
+}
+
+/// Whether `part`, the base or the key of a place, has to be kept before a value is worked
+/// out. Luau reads a plain variable when it stores, and anything else before the value.
+priv fn Lower.must_keep(l: Lower, part: luau.Expr, before: Effects, value: Effects, extra: Effects, repeated: bool) -> bool {
+    if repeated && !part.is_simple() { return true }
+    let between = both(before, extra)
+    if part.is_late_read() { between.add(value) }
+    !l.commute(l.effects(part), between)
+}
+
+/// `place` with what the statements before a value, or the value itself, could change kept in
+/// variables. `repeated` when it is used more than once.
+pub fn Lower.steady_slot(mut l: Lower, mut out: Vec<luau.Stmt>, move place: luau.Expr, before: Effects, value: Effects, repeated: bool) -> luau.Expr {
+    match move place {
+        .Prop { base, name, .. } => {
+            let whole = move base
+            let from = whole.take()
+            if l.must_keep(from, before, value, Effects {}, repeated) { from = l.keep(mut out, move from, "exp") }
+            luau.prop(move from, name)
+        }
+        .Index { base, index, .. } => {
+            let whole = move base
+            let from = whole.take()
+            let key = move index
+            let by = key.take()
+            let keeps_key = l.must_keep(by, before, value, Effects {}, repeated)
+            let extra = if keeps_key { l.effects(by) } else { Effects {} }
+            if l.must_keep(from, before, value, extra, repeated) { from = l.keep(mut out, move from, "exp") }
+            if keeps_key { by = l.keep(mut out, move by, "index") }
+            luau.index(move from, move by)
+        }
+        other => move other
+    }
+}
+
+/// Luau's assigning operator for `op=`, or "" when it has none.
+pub fn Lower.assign_op(l: Lower, op: syntax.Op, left: u32, right: u32) -> str {
+    match op {
+        .Set => "="
+        .Add => if l.always(left, .Str, .None) || l.always(right, .Str, .None) { "..=" } else { "+=" }
+        .Sub => "-="
+        .Mul => "*="
+        .Div => "/="
+        .Pow => "^="
+        .Mod => "%="
+        _ => ""
+    }
+}
+
+/// Pushes the assignment and answers the value, or where it can be read.
+pub fn Lower.assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32) -> luau.Expr {
+    if op is .And | .Or | .Nullish { return l.logical_assign(a, mut out, op, left, right, true) }
+    l.write(a, mut out, op, left, right, true)
+}
+
+/// The same when `used`; otherwise only what a statement needs.
+pub fn Lower.write(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32, used: bool) -> luau.Expr {
+    let left_ty = l.type_of(a, left)
+    let right_ty = l.type_of(a, right)
+    let sign = l.assign_op(op, left_ty, right_ty)
+    let place = l.slot(a, mut out, left, false)
+    let before: Vec<luau.Stmt> = []
+    let value = l.expr(a, mut before, right)
+
+    let first = l.effects_of(before)
+    let valued = l.effects(value)
+    // Luau reads a member before a value written in place, and a variable after it.
+    let reading = if sign == "=" { Effects {} } else { l.own_effects(place) }
+    let keeps_old = !l.commute(reading, if place.is_id() { both(first, valued) } else { first })
+    place = l.steady_slot(mut out, move place, first, both(reading, valued), used || sign == "" || keeps_old)
+    let old = if keeps_old { l.keep(mut out, place.clone(), "readable") } else { place.clone() }
+    out.append_move(move before)
+
+    if sign == "..=" && !l.always(right_ty, .Str, .None) { value = luau.call(luau.name("tostring"), [move value]) }
+    if sign == "" {
+        value = l.operator(mut out, move old, left_ty, op, move value, right_ty)
+        sign = "="
+    } else if sign != "=" && (keeps_old || (used && !place.is_id())) {
+        value = luau.binary(move old, sign[..sign.len() - 1].clone(), move value)
+        sign = "="
+    }
+    // Reading a member again could run code, or find something else there.
+    if used && op != syntax.Op.Set && !place.is_id() {
+        let result = l.keep(mut out, move value, "result")
+        out.push(.Assign { target: move place, op: "=", value: result.clone() })
+        return result
+    }
+    out.push(.Assign { target: place.clone(), op: move sign, value: move value })
+    place
+}
+
+/// `a &&= b`, `a ||= b` and `a ??= b`.
+pub fn Lower.logical_assign(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, op: syntax.Op, left: u32, right: u32, used: bool) -> luau.Expr {
+    let place = l.slot(a, mut out, a.skip_down(left), true)
+    let body: Vec<luau.Stmt> = []
+    let value = l.expr(a, mut body, right)
+    let rebinds = match place {
+        .Prop { base, .. } => l.can_rebind(base.view())
+        .Index { base, index, .. } => l.can_rebind(base.view()) || l.can_rebind(index.view())
+        _ => false
+    }
+    if rebinds {
+        let first = both(l.own_effects(place), l.effects_of(body))
+        place = l.steady_slot(mut out, move place, first, l.effects(value), false)
+    }
+    let result = if used { l.keep_unless_id(mut out, place.clone(), "value") } else { place.clone() }
+    let holds = if op == syntax.Op.Nullish { luau.binary(result.clone(), "==", .Nil) } else { l.truthy(a, mut out, result.clone(), left) }
+    if op == syntax.Op.Or { holds = luau.unary("not", move holds) }
+    body.push(.Assign { target: result.clone(), op: "=", value: move value })
+    if used && !place.is_id() { body.push(.Assign { target: move place, op: "=", value: result.clone() }) }
+    out.push(.If { cond: move holds, yes: move body, no: [], chained: false })
+    result
+}
+
+/// Lowers an expression whose value is dropped.
+pub fn Lower.eval(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
+    let done: Vec<luau.Stmt> = []
+    match a.nodes[id].data {
+        .Assign { op, left, right } if !is_pattern(a, left) => {
+            if op is .And | .Or | .Nullish {
+                let _ = l.logical_assign(a, mut done, op, left, right, false)
+            } else {
+                let _ = l.write(a, mut out, op, left, right, false)
+            }
+        }
+        .Step { expr, up, .. } => {
+            let place = l.slot(a, mut out, expr, false)
+            done.push(.Assign { target: move place, op: if up { "+=" } else { "-=" }, value: luau.number(1) })
+        }
+        _ => {
+            let value = l.expr(a, mut out, id)
+            done = l.dropped(move value)
+        }
+    }
+    done
+}

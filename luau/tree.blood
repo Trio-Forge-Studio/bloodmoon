@@ -1,5 +1,19 @@
 namespace luau
 
+/// `sym` of a name or a temporary that stands for no variable of the program.
+pub const FREE: u32 = 4294967295
+
+/// Facts about the value of an expression, which `lower/effects.blood` reads. They have no
+/// part in what is printed, and a clone keeps them.
+///
+/// Comparing the value or taking its length runs no code of the program.
+pub const PRIMITIVE: u32 = 1
+/// Reading this member always gives the same function, and does nothing else.
+pub const STABLE: u32 = 2
+/// `facts / CALLED` tells what calling the value does: 0 when that is not known, or else its
+/// place in `Lower.called` plus one.
+pub const CALLED: u32 = 4
+
 /// A Luau expression. Trees are owned, so a part used twice is cloned.
 pub enum Expr {
     /// No value: what an expression used as a statement leaves once its work is done.
@@ -12,18 +26,19 @@ pub enum Expr {
     /// written with, or 0 to take what fits.
     Str { text: str, quote: u8 }
     VarArgs
-    Name { name: str }
+    /// `sym` is the program's variable it stands for.
+    Name { name: str, sym: u32 = FREE, facts: u32 = 0 }
     /// A variable the compiler introduced. `names.blood` gives it a free name.
-    Temp { id: u32, name: str }
-    Prop { base: Box<Expr>, name: str }
-    Index { base: Box<Expr>, index: Box<Expr> }
-    Call { callee: Box<Expr>, args: Vec<Expr> }
-    Method { base: Box<Expr>, name: str, args: Vec<Expr> }
-    Paren { expr: Box<Expr> }
-    Func { params: Vec<Expr>, varargs: bool, body: Vec<Stmt> }
-    Bin { op: str, left: Box<Expr>, right: Box<Expr> }
-    Un { op: str, expr: Box<Expr> }
-    If { cond: Box<Expr>, yes: Box<Expr>, no: Box<Expr> }
+    Temp { id: u32, name: str, sym: u32 = FREE, facts: u32 = 0 }
+    Prop { base: Box<Expr>, name: str, facts: u32 = 0 }
+    Index { base: Box<Expr>, index: Box<Expr>, facts: u32 = 0 }
+    Call { callee: Box<Expr>, args: Vec<Expr>, facts: u32 = 0 }
+    Method { base: Box<Expr>, name: str, args: Vec<Expr>, facts: u32 = 0 }
+    Paren { expr: Box<Expr>, facts: u32 = 0 }
+    Func { params: Vec<Expr>, varargs: bool, body: Vec<Stmt>, facts: u32 = 0 }
+    Bin { op: str, left: Box<Expr>, right: Box<Expr>, facts: u32 = 0 }
+    Un { op: str, expr: Box<Expr>, facts: u32 = 0 }
+    If { cond: Box<Expr>, yes: Box<Expr>, no: Box<Expr>, facts: u32 = 0 }
     Interp { parts: Vec<Part> }
     Array { items: Vec<Expr> }
     Table { fields: Vec<Field> }
@@ -82,7 +97,7 @@ pub fn is_name(name: str) -> bool {
     true
 }
 
-pub fn name(text: str) -> Expr { .Name(text.clone()) }
+pub fn name(text: str) -> Expr { .Name { name: text.clone() } }
 
 pub fn string(text: str) -> Expr { .Str { text: text.clone(), quote: 0 } }
 
@@ -115,10 +130,10 @@ pub fn lib_call(lib: str, func: str, move args: Vec<Expr>) -> Expr { call(prop(n
 
 /// What `.`, `[]` and `()` can follow without parentheses.
 pub fn indexable(move expr: Expr) -> Expr {
-    if expr is .Name(_) | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren(_) {
+    if expr is .Name { .. } | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren { .. } {
         expr
     } else {
-        .Paren(Box.new(move expr))
+        paren(move expr)
     }
 }
 
@@ -128,7 +143,7 @@ pub fn index(move base: Expr, move at: Expr) -> Expr { .Index { base: Box.new(in
 
 pub fn Expr.is_primitive(e: Expr) -> bool { e is .Nil | .True | .False | .Num(_) | .Str { .. } }
 
-pub fn Expr.is_id(e: Expr) -> bool { e is .Name(_) | .Temp { .. } }
+pub fn Expr.is_id(e: Expr) -> bool { e is .Name { .. } | .Temp { .. } }
 
 /// Cheap and free of effects, so it may be repeated.
 pub fn Expr.is_simple(e: Expr) -> bool { e.is_primitive() || e.is_id() }
@@ -143,9 +158,9 @@ pub fn float(value: f64) -> Expr {
 /// The number a literal spells.
 pub fn literal_value(e: Expr) -> Option<f64> {
     match e {
-        .Paren(inner) => literal_value(inner.view())
+        .Paren { expr, .. } => literal_value(expr.view())
         .Num(text) => syntax.number_value(text)
-        .Un { op, expr } => {
+        .Un { op, expr, .. } => {
             if op != "-" { return .None }
             let .Some(n) = literal_value(expr.view()) else { return .None }
             .Some(0.0 - n)
@@ -154,12 +169,14 @@ pub fn literal_value(e: Expr) -> Option<f64> {
     }
 }
 
+fn is_safe_integer(n: f64) -> bool { n >= -9007199254740991.0 && n <= 9007199254740991.0 && n.to_i64().to_f64() == n }
+
 /// `expr + by`, folded into a literal already there.
 pub fn offset(expr: Expr, by: i64) -> Expr {
     if by == 0 { return expr.clone() }
-    if expr is .Bin { op, left, right } && (op == "+" || op == "-") {
-        // A fraction would be rounded.
-        if literal_value(right.view()) is .Some(n) && n.to_i64().to_f64() == n {
+    if expr is .Bin { op, left, right, .. } && (op == "+" || op == "-") {
+        // Not into a fraction or a large number, which could be rounded.
+        if literal_value(right.view()) is .Some(n) && is_safe_integer(n) {
             let moved = if op == "-" { n - by.to_f64() } else { n + by.to_f64() }
             return if moved == 0.0 { left.get() } else { binary(left.get(), op, float(moved)) }
         }

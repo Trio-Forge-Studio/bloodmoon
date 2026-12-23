@@ -1,0 +1,136 @@
+namespace lower
+
+/// Luau's own libraries, whose members nothing can replace.
+const LIBRARIES: [str; 10] = ["math", "string", "table", "bit32", "utf8", "coroutine", "task", "os", "debug", "buffer"]
+
+/// The functions of `math` that do nothing but give a number.
+const PURE_MATH: [str; 29] = [
+    "abs", "acos", "asin", "atan", "atan2", "ceil", "cos", "cosh", "deg", "exp", "floor", "fmod", "frexp", "ldexp",
+    "log", "log10", "max", "min", "modf", "noise", "pow", "rad", "round", "sign", "sin", "sinh", "sqrt", "tan", "tanh"
+]
+
+priv fn any_is(list: [str], name: str) -> bool {
+    for item in list {
+        if item == name { return true }
+    }
+    false
+}
+
+/// Whether `sym` is one of Luau's libraries, and not a namespace of the program by that name.
+pub fn Lower.is_library(l: Lower, sym: u32) -> bool {
+    l.c.b.syms[sym].lib && l.c.b.syms[sym].kind == check.SymKind.Namespace && any_is(LIBRARIES, l.c.b.syms[sym].name)
+}
+
+priv fn Lower.library_at(l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
+    if !(a.nodes[id].data is .Ident(_)) { return .None }
+    let sym = l.c.b.of[id]
+    if sym != check.NO_SYM && l.is_library(sym) { .Some(l.c.b.syms[sym].name.clone()) } else { .None }
+}
+
+/// Whether every value of type `ty` is something Roblox declares.
+priv fn Lower.only_roblox(l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Union(items) => {
+            for i in items {
+                if !l.only_roblox(a, i) { return false }
+            }
+            true
+        }
+        .Inter(items) => {
+            for i in items {
+                if l.only_roblox(a, i) { return true }
+            }
+            false
+        }
+        .Param { bound: .Some(b), .. } => l.only_roblox(a, b)
+        .Ref { sym, .. } | .Space { sym, .. } => {
+            for d in l.c.b.syms[sym].decls {
+                if a.origin(d) == syntax.Origin.Roblox { return true }
+            }
+            for base in l.c.bases.lookup(sym) ?? [] {
+                if l.only_roblox(a, base) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether the access `id` belongs to an optional chain, which stops before it at `undefined`.
+pub fn is_chained(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Member { object, opt, .. } | .Index { object, opt, .. } => {
+                if opt { return true }
+                at = object
+            }
+            .Call { callee, opt, .. } => {
+                if opt { return true }
+                at = callee
+            }
+            .NonNull(expr) => { at = expr }
+            _ => { return false }
+        }
+    }
+}
+
+/// Whether the member `id` reads is a function of Luau or Roblox that nothing can replace.
+pub fn Lower.is_stable_member(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let object = a.children(id)[0]
+    if l.library_at(a, object) is .Some(_) { return true }
+    let ty = l.type_of(a, object)
+    if is_chained(a, id) { ty = l.c.non_null(ty) }
+    if !l.only_roblox(a, ty) { return false }
+    let .Some(decl) = l.c.node_prop.lookup(id) else { return false }
+    a.nodes[decl].data is .MMethod { .. } && a.origin(decl) == syntax.Origin.Roblox
+}
+
+/// `read`, the Luau of the access `id`, with what is known when it is a member of Luau's or
+/// Roblox's.
+pub fn Lower.mark_member(mut l: Lower, a: syntax.Ast, id: u32, move read: luau.Expr) -> luau.Expr {
+    if !l.is_stable_member(a, id) { return read }
+    let facts = luau.STABLE
+    let object = a.children(id)[0]
+    if l.library_at(a, object) is .Some(lib) && lib == "math" {
+        let name = match a.nodes[id].data {
+            .Member { name, .. } => name.clone()
+            .Index { index, .. } => if a.nodes[index].data is .Str(text) { text.clone() } else { "" }
+            _ => ""
+        }
+        let given = a.nodes[a.parent(id)].data is .Call { callee, args, .. } && callee == id && args.len() > 0 && !(a.nodes[args[0]].data is .Spread(_))
+        // `math.max()` is an error, and `math.clamp(1, 3, 2)` too.
+        if name == "clamp" || (name == "min" || name == "max") && !given {
+            facts = facts | CALLS_THROW
+        } else if any_is(PURE_MATH, name) {
+            facts = facts | CALLS_NOTHING
+        }
+    }
+    read.with(facts)
+}
+
+/// Whether values of type `ty` are only strings, numbers, booleans and `undefined`.
+pub fn Lower.is_primitive_type(mut l: Lower, ty: u32) -> bool {
+    if l.primitive_types.lookup(ty) is .Some(known) { return known }
+    let answer = l.only_primitives(l.bound(ty))
+    l.primitive_types.insert(ty, answer)
+    answer
+}
+
+priv fn Lower.only_primitives(l: Lower, ty: u32) -> bool {
+    match l.c.t.kinds[ty] {
+        .Union(items) => {
+            for i in items {
+                if !l.only_primitives(i) { return false }
+            }
+            true
+        }
+        .Inter(items) => {
+            for i in items {
+                if l.only_primitives(i) { return true }
+            }
+            false
+        }
+        _ => ty == check.UNDEFINED || ty == check.VOID || l.c.t.is_stringy(ty) || l.c.t.is_numeric(ty) || l.c.t.is_boolish(ty)
+    }
+}

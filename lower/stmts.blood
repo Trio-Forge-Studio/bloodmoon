@@ -68,6 +68,7 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
                 done.push(l.wrapped_statement(a, id, l.declared(a, name), is_local, move head, move code))
                 return done
             }
+            l.calls_of_sym.insert(l.c.b.of[name], l.calls_body(head.0, code))
             done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: std.mem.take(mut head.0), varargs: head.1, body: move code })
         }
         .Class { .. } => { return l.class_statement(a, id) }
@@ -147,6 +148,7 @@ pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u3
         return slot
     }
     let name = l.declared(a, id)
+    if value is .Some(v) && v.facts() >= luau.CALLED && l.is_constant(sym) { l.calls_of_sym.insert(sym, v.facts() - v.facts() % luau.CALLED) }
     l.hoist_case(a, id, sym)
     if l.hoisted.contains(sym) {
         if move value is .Some(v) { out.push(.Assign { target: name.clone(), op: "=", value: move v }) }
@@ -184,7 +186,7 @@ pub fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     }
     let .Some(whole) = value else { return }
     if a.children(name).len() == 0 {
-        if !(whole is .Array(items) && items.len() == 0) { l.drop_value(mut out, whole.clone()) }
+        if !(whole is .Array(items) && items.len() == 0) { out.append_move(l.dropped(whole.clone())) }
         return
     }
     if a.nodes[name].data is .ArrPat(targets) {
