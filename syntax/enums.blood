@@ -1,0 +1,28 @@
+namespace syntax
+
+/// `enum E { ... }` or `const enum E { ... }`, from its first word; `from` is where its
+/// modifiers began.
+pub fn Parser.enum_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    let is_const = p.eat_word("const")
+    p.expect_word("enum")?
+    let name = p.ident()?
+    p.expect(.LBrace, "`{`")?
+    let members: Vec<u32> = []
+    while !p.at(.RBrace) {
+        let at = p.pos
+        let key = p.prop_key()?
+        let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+        members.push(p.finish(at, .EnumMember { key, init }))
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.RBrace, "`}`")?
+    p.finish(from, .Enum { name, members: move members, is_const, mods })
+}
+
+test "enums keep their members and modifiers" {
+    let a = parse_file(Ast.new(), "t.ts", "export declare const enum E { A, 'b c' = 1 << 2, }")?
+    let .File(stmts) = a.nodes[a.files[0].root].data else { return }
+    assert stmts.len() == 1
+    assert a.nodes[stmts[0]].data is .Enum { is_const: true, mods, .. } && mods.exported && mods.declared
+    assert a.nodes[stmts[0]].data is .Enum { members, .. } && members.len() == 2
+}

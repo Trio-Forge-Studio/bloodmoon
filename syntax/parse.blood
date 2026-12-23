@@ -35,23 +35,23 @@ pub fn Parser.tok(p: Parser) -> Tok { p.toks[p.pos].tok }
 
 pub fn Parser.at(p: Parser, t: Tok) -> bool { p.toks[p.pos].tok == t }
 
-priv fn Parser.peek(p: Parser, n: u64) -> Tok {
+pub fn Parser.peek(p: Parser, n: u64) -> Tok {
     if p.pos + n < p.toks.len() { p.toks[p.pos + n].tok } else { Tok.Eof }
 }
 
-priv fn Parser.text_at(p: Parser, i: u64) -> str { p.src[p.toks[i].start..p.toks[i].end].clone() }
+pub fn Parser.text_at(p: Parser, i: u64) -> str { p.src[p.toks[i].start..p.toks[i].end].clone() }
 
 pub fn Parser.at_word(p: Parser, w: str) -> bool {
     p.at(.Word) && p.text_at(p.pos) == w
 }
 
-priv fn Parser.peek_word(p: Parser, n: u64, w: str) -> bool {
+pub fn Parser.peek_word(p: Parser, n: u64, w: str) -> bool {
     p.peek(n) == Tok.Word && p.text_at(p.pos + n) == w
 }
 
-priv fn Parser.newline(p: Parser) -> bool { p.toks[p.pos].newline }
+pub fn Parser.newline(p: Parser) -> bool { p.toks[p.pos].newline }
 
-priv fn Parser.eat(mut p: Parser, t: Tok) -> bool {
+pub fn Parser.eat(mut p: Parser, t: Tok) -> bool {
     if p.at(t) {
         p.pos += 1
         true
@@ -60,7 +60,7 @@ priv fn Parser.eat(mut p: Parser, t: Tok) -> bool {
     }
 }
 
-priv fn Parser.eat_word(mut p: Parser, w: str) -> bool {
+pub fn Parser.eat_word(mut p: Parser, w: str) -> bool {
     if p.at_word(w) {
         p.pos += 1
         true
@@ -81,16 +81,16 @@ priv fn Parser.refuse(p: Parser, text: str) -> Syntax {
 }
 
 /// The error for a token that is not `what`.
-priv fn Parser.wanted(p: Parser, what: str) -> Syntax {
+pub fn Parser.wanted(p: Parser, what: str) -> Syntax {
     let found = if p.at(.Eof) { "the end of the file" } else { "`${p.text_at(p.pos)}`" }
     p.refuse("expected $what, found $found")
 }
 
-priv fn Parser.expect(mut p: Parser, t: Tok, what: str) fails { Syntax } {
+pub fn Parser.expect(mut p: Parser, t: Tok, what: str) fails { Syntax } {
     if !p.eat(t) { fail p.wanted(what) }
 }
 
-priv fn Parser.expect_word(mut p: Parser, w: str) fails { Syntax } {
+pub fn Parser.expect_word(mut p: Parser, w: str) fails { Syntax } {
     if !p.eat_word(w) { fail p.wanted("`$w`") }
 }
 
@@ -101,27 +101,27 @@ priv fn Parser.finish_at(mut p: Parser, full: u32, start: u32, move data: Data) 
 }
 
 /// Closes a node that began at token `from`.
-priv fn Parser.finish(mut p: Parser, from: u64, move data: Data) -> u32 {
+pub fn Parser.finish(mut p: Parser, from: u64, move data: Data) -> u32 {
     let full: u32 = if from == 0 { 0 } else { p.toks[from - 1].end }
     let start = p.toks[from].start
     p.finish_at(full, start, move data)
 }
 
 /// Closes a node that began where `left` did.
-priv fn Parser.extend(mut p: Parser, left: u32, move data: Data) -> u32 {
+pub fn Parser.extend(mut p: Parser, left: u32, move data: Data) -> u32 {
     let full = p.ast.nodes[left].full
     let start = p.ast.nodes[left].start
     p.finish_at(full, start, move data)
 }
 
-priv fn Parser.end_statement(mut p: Parser) fails { Syntax } {
+pub fn Parser.end_statement(mut p: Parser) fails { Syntax } {
     if p.eat(.Semi) || p.at(.RBrace) || p.at(.Eof) || p.newline() { return }
     fail p.wanted("`;`")
 }
 
 // ---- Names ----
 
-priv fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
+pub fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
     if !p.at(.Word) { fail p.wanted("a name") }
     let name = p.text_at(p.pos)
     if one_of(RESERVED, name) { fail p.wanted("a name") }
@@ -131,7 +131,7 @@ priv fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
 }
 
 /// A property's name: a word (reserved or not), a string, a number or `[expr]`.
-priv fn Parser.prop_key(mut p: Parser) -> u32 fails { Syntax } {
+pub fn Parser.prop_key(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     match p.tok() {
         .Word => {
@@ -226,7 +226,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
             if p.at(.Semi) { p.pos += 1 }
             return p.finish(from, .Empty)
         }
-        if !p.at(.Word) || p.at_word("import") { fail unsupported(p, "this form of `export`") }
+        if !p.at(.Word) || (p.at_word("import") && !p.at_import_alias()) { fail unsupported(p, "this form of `export`") }
         return p.declaration(from, mods)?
     }
     if word == "if" {
@@ -292,14 +292,15 @@ priv fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
 priv fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
     if one_of(["const", "let", "var", "function", "class", "enum", "import"], word) { return true }
-    one_of(["interface", "type", "namespace", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
+    if word == "module" && p.peek(1) == Tok.Str && !p.toks[p.pos + 1].newline { return true }
+    one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
 }
 
 /// A declaration after its modifiers; `from` is where they began.
 priv fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     let word = p.text_at(p.pos)
     if word == "const" || word == "let" || word == "var" {
-        if p.peek_word(1, "enum") { fail unsupported(p, "`const enum`") }
+        if p.peek_word(1, "enum") { return p.enum_declaration(from, mods)? }
         let list = p.var_list(from, mods)?
         p.end_statement()?
         // The semicolon belongs to the statement.
@@ -333,6 +334,9 @@ priv fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { 
         p.end_statement()?
         return p.finish(from, .Alias { name, type_params: move type_params, ty, mods })
     }
+    if word == "enum" { return p.enum_declaration(from, mods)? }
+    if word == "namespace" || word == "module" { return p.namespace_declaration(from, mods)? }
+    if p.at_import_alias() { return p.import_alias(from, mods)? }
     fail unsupported(p, "`$word` declarations")
 }
 
@@ -352,7 +356,7 @@ priv fn Parser.var_list(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syn
     p.finish(from, .Var { kind, decls: move decls, mods })
 }
 
-priv fn Parser.block(mut p: Parser) -> u32 fails { Syntax } {
+pub fn Parser.block(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     p.expect(.LBrace, "`{`")?
     let stmts: Vec<u32> = []
@@ -788,7 +792,7 @@ priv fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
     left
 }
 
-priv fn Parser.literal(mut p: Parser) -> u32 {
+pub fn Parser.literal(mut p: Parser) -> u32 {
     let from = p.pos
     let text = p.text_at(p.pos)
     let is_num = p.at(.Num)
@@ -920,7 +924,7 @@ priv fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
 // ---- Types ----
 
 /// Steps over one `>`, which closes a type argument list.
-priv fn Parser.type_args(mut p: Parser) -> Vec<u32> fails { Syntax } {
+pub fn Parser.type_args(mut p: Parser) -> Vec<u32> fails { Syntax } {
     p.expect(.Lt, "`<`")?
     let out: Vec<u32> = [p.type_expr()?]
     while p.eat(.Comma) { out.push(p.type_expr()?) }
@@ -1066,8 +1070,8 @@ priv fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         fail unsupported(p, "`$word` types")
     }
     if one_of(RESERVED, word) && word != "void" && word != "this" { fail p.wanted("a type") }
+    if p.peek(1) == Tok.Dot { return p.qualified_type()? }
     p.pos += 1
-    if p.at(.Dot) { fail unsupported(p, "namespaced types") }
     let args = if p.at(.Lt) && !p.newline() { p.type_args()? } else { [] }
     p.finish(from, .TName { name: move word, args: move args })
 }
