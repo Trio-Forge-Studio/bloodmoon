@@ -1,0 +1,55 @@
+namespace check
+
+/// The type of `left in right`.
+pub fn Checker.in_test(mut c: Checker, a: syntax.Ast, left: u32, x: u32, right: u32, y: u32) -> u32 {
+    if c.is_there(a, left, x) && !c.assignable(a, x, STR) && !c.assignable(a, x, NUM) {
+        for part in c.t.parts(x) {
+            if c.assignable(a, part, STR) || c.assignable(a, part, NUM) { continue }
+            c.report(left, 2322, "Type '${c.t.show(c.t.widen(x))}' is not assignable to type 'string | number | symbol'.")
+            break
+        }
+    }
+    if c.is_there(a, right, y) && !c.assignable(a, y, NON_PRIMITIVE) {
+        c.report(right, 2322, "Type '${c.t.show(c.t.widen(y))}' is not assignable to type 'object'.")
+    }
+    BOOL
+}
+
+/// Records what `left in right` being true, or false, says of `right` and of that property.
+pub fn Checker.narrow_in(mut c: Checker, a: syntax.Ast, left: u32, right: u32, holds: bool) {
+    let name = match c.t.plain(c.node_ty[left]) {
+        .StrLit { value, .. } => value.clone()
+        .NumLit { text, .. } => text.clone()
+        _ => { return }
+    }
+    let at = a.skip_down(right)
+    let .Some(key) = c.ref_key(a, at) else { return }
+    let now = c.ref_type(a, at)
+    let then = c.with_member(a, now, name, holds)
+    if then != now { c.flow.facts.insert(key.clone(), then) }
+}
+
+/// `ty` once it is known to have the member `name`, or not to.
+priv fn Checker.with_member(mut c: Checker, a: syntax.Ast, ty: u32, name: str, holds: bool) -> u32 {
+    let known = false
+    let kept: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        let found = c.prop(a, part, name)
+        let may_have = found is .Some(_) || c.has_index(a, part, name)
+        if may_have { known = true }
+        let may_miss = if found is .Some(p) { p.opt } else { true }
+        if if holds { may_have } else { may_miss } { kept.push(part) }
+    }
+    if known { return c.t.union(kept) }
+    if !holds { return ty }
+    // `ty & Record<name, unknown>`
+    let member = c.t.object(Shape { props: [Prop { name: name.clone(), ty: UNKNOWN, opt: false, decl: c.site }] })
+    c.t.intersection([ty, member])
+}
+
+/// Whether an index signature of `ty` covers `name`.
+priv fn Checker.has_index(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    if c.string_index(a, ty) is .Some(_) { return true }
+    let number = try std.num.parse_f64(name)
+    number is .Ok(_) && c.element_type(a, ty) is .Some(_)
+}

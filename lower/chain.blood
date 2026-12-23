@@ -174,14 +174,14 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
     match a.nodes[item.node].data {
         .Member { object, name, .. } => {
             l.not_any(a, object)
-            l.not_method(a, item.node)
+            l.check_access(a, item.node)
             let whole = l.deleted(a, mut out, item.node, luau.prop(move base, name))
             l.mark_member(a, item.node, move whole)
         }
         .Index { object, index, .. } => {
             l.not_any(a, object)
             l.not_any(a, index)
-            l.not_method(a, item.node)
+            l.check_access(a, item.node)
             let before: Vec<luau.Stmt> = []
             let by = l.expr(a, mut before, index)
             let of = l.c.non_null(l.type_of(a, object))
@@ -258,7 +258,7 @@ pub fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Ve
 pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move base: luau.Expr, args: Vec<u32>) -> luau.Expr {
     let .Call { callee, .. } = a.nodes[id].data else { return .None }
     l.not_any(a, callee)
-    if a.nodes[callee].data is .Super { return l.super_call(a, mut out, callee, args) }
+    if a.nodes[callee].data is .Super { return l.super_call(a, mut out, id, callee, args) }
     let inner = a.skip_down(callee)
     if a.nodes[inner].data is .Ident(name) && l.c.b.syms[l.c.b.of[inner]].lib && is_call_macro(name) {
         return l.macro_call(a, mut out, id, callee, move base, args, .None)
@@ -330,7 +330,7 @@ pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     }
     let value = l.settle(mut out, move p, move body, move result)
     if name == "identity" || name == "assert" || value is .None { return value }
-    l.gathered(a, id, move value)
+    l.gathered_macro(a, id, move value)
 }
 
 /// `object.method(args)` and `object[key](args)`.
@@ -339,7 +339,7 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     l.not_any(a, object)
     if a.nodes[access].data is .Index { index, .. } { l.not_any(a, index) }
     l.not_any(a, access)
-    if a.nodes[object].data is .Super { return l.super_call(a, mut out, access, args) }
+    if a.nodes[object].data is .Super { return l.super_call(a, mut out, id, access, args) }
     if l.macro_of(a, access) is .Some(found) { return l.macro_call(a, mut out, id, access, move base, args, .Some(found)) }
     let from = move base
     let key: luau.Expr = .None

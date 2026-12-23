@@ -84,7 +84,7 @@ components, and `export`ed declarations.
 
 Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
 statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` type,
-decorators, `instanceof`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
+decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
@@ -122,7 +122,7 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
   The real `@rbxts/react` types wait for the type operators they use.
-- `in`, `as const`, and conditional, mapped and
+- `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.

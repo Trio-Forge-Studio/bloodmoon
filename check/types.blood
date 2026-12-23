@@ -351,17 +351,17 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
 
 /// Whether any of `params` occurs in `id`.
 pub fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    let seen: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
     t.finds(id, params, mut seen)
 }
 
 priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    let seen: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
     t.sig_finds(id, params, mut seen)
 }
 
-/// `seen` holds the functions already gone through: one may return itself.
-priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
+/// `seen` holds the functions already gone through: one may return or take itself.
+priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>) -> bool {
     if params.contains(id) { return true }
     match t.kinds[id] {
         .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } | .ClassOf { args: items, .. } => {
@@ -375,7 +375,7 @@ priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> 
                 if t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
-                if t.sig_mentions(c, params) { return true }
+                if t.sig_finds(c, params, mut seen) { return true }
             }
             for c in t.shapes[shape].calls {
                 if t.sig_finds(c, params, mut seen) { return true }
@@ -388,11 +388,8 @@ priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> 
     }
 }
 
-priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
-    if t.sigs[id].inferred {
-        if seen.contains(id) { return false }
-        seen.push(id)
-    }
+priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>) -> bool {
+    if !seen.insert(id) { return false }
     for p in t.sigs[id].params {
         if t.finds(p.ty, params, mut seen) { return true }
     }
@@ -529,7 +526,7 @@ priv fn Types.show_ret(t: Types, sig: u32) -> str {
 /// Whether what a function returns leads back to the function.
 priv fn Types.returns_itself(t: Types, sig: u32) -> bool {
     if !t.sigs[sig].inferred { return false }
-    let seen: Vec<u32> = []
+    let seen: Set<u32> = Set.new()
     let _ = t.finds(t.sigs[sig].ret, [], mut seen)
     seen.contains(sig)
 }

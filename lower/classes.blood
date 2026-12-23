@@ -9,7 +9,7 @@ pub fn Lower.new_object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     let ids: Vec<u32> = [callee]
     ids.append_copy(args)
     let values = l.in_order(a, mut out, ids)
-    luau.call(luau.prop(luau.take(mut values[0]), "new"), values.slice(1, values.len()))
+    l.gathered(a, id, luau.call(luau.prop(luau.take(mut values[0]), "new"), values.slice(1, values.len())))
 }
 
 /// Names Luau looks up in a metatable.
@@ -236,14 +236,17 @@ pub fn Lower.this_value(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 }
 
 /// `super(...)`, `super.name(...)` and `super[key](...)`, which pass `self` by hand.
-pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> luau.Expr {
+pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, args: Vec<u32>) -> luau.Expr {
     let from = luau.name("super")
     let func = match a.nodes[callee].data {
         .Member { name, .. } => luau.prop(move from, name)
         .Index { index, .. } => luau.index(move from, l.expr(a, mut out, index))
         _ => luau.prop(move from, "constructor")
     }
-    let all: Vec<luau.Expr> = [luau.name("self")]
+    let all: Vec<luau.Expr> = []
+    let is_member = !(a.nodes[callee].data is .Super)
+    if !is_member || l.takes_self(a, callee, l.c.node_ty[callee]) { all.push(luau.name("self")) }
     all.append_move(l.args(a, mut out, args))
-    luau.call(move func, move all)
+    let value = luau.call(move func, move all)
+    if is_member { l.gathered(a, id, move value) } else { value }
 }
