@@ -29,6 +29,10 @@ blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```
 
+To see where the checker's types or errors differ from TypeScript's, over every fixture or in
+one file: `blood build --dev -o tsluau.exe`, then `node oracle/types.mjs --compare [FILE.ts]`.
+Lowering reads those types, so a difference there is often wrong Luau elsewhere.
+
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
   area, rather than growing someone else's.
 - `golden/refused/NAME.ts` with `NAME.txt`: one case per line after `// ---`. Files whose
