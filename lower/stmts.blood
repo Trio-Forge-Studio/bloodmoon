@@ -34,7 +34,7 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
 }
 
 /// Declares the variables used before the statement that declares them.
-priv fn Lower.push_hoists(mut l: Lower, mut out: Vec<luau.Stmt>, id: u32) {
+pub fn Lower.push_hoists(mut l: Lower, mut out: Vec<luau.Stmt>, id: u32) {
     if l.hoists.lookup(id) is .Some(names) {
         let vars: Vec<luau.Expr> = []
         for n in names { vars.push(luau.name(n)) }
@@ -43,11 +43,11 @@ priv fn Lower.push_hoists(mut l: Lower, mut out: Vec<luau.Stmt>, id: u32) {
 }
 
 /// The body of an `if` or a loop, which may be a lone statement.
-priv fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+pub fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
     if a.nodes[id].data is .Block(stmts) { l.statements(a, id, stmts) } else { l.statements(a, a.parent(id), [id]) }
 }
 
-priv fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
+pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
     let done: Vec<luau.Stmt> = []
     match a.nodes[id].data {
         .Var { decls, mods, .. } => {
@@ -117,7 +117,7 @@ priv fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
 // ---- Variables ----
 
 /// Declares `id` as `value`, or assigns it when it was declared earlier.
-priv fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, value: Option<luau.Expr>) -> luau.Expr {
+pub fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, value: Option<luau.Expr>) -> luau.Expr {
     l.check_name(a, id)
     let sym = l.c.b.of[id]
     if l.export_slot(sym) is .Some(slot) {
@@ -135,7 +135,7 @@ priv fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
 }
 
 /// A `case` becomes a block of its own, so a variable another case uses is declared outside.
-priv fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
+pub fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) { return }
     let statement = id
     while !(a.nodes[statement].data is .Var { .. } | .File(_)) { statement = a.parent(statement) }
@@ -152,7 +152,7 @@ priv fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     }
 }
 
-priv fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) {
+pub fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) {
     let .Decl { name, init, .. } = a.nodes[id].data else { return }
     let value: Option<luau.Expr> = .None
     if init is .Some(e) { value = .Some(l.expr(a, mut out, e)) }
@@ -174,7 +174,7 @@ priv fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
 }
 
 /// `const [a, b] = [x, y]` as `local a, b = x, y`.
-priv fn Lower.unpack_literal(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, targets: Vec<u32>, values: Vec<luau.Expr>) {
+pub fn Lower.unpack_literal(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, targets: Vec<u32>, values: Vec<luau.Expr>) {
     let names: Vec<luau.Expr> = []
     let after: Vec<luau.Stmt> = []
     for t in targets {
@@ -229,7 +229,7 @@ pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patter
     }
 }
 
-priv fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: u32, init: Option<u32>, value: luau.Expr) {
+pub fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: u32, init: Option<u32>, value: luau.Expr) {
     let plain = a.nodes[name].data is .Ident(_)
     let id = if plain { l.define(a, mut out, name, .Some(value.clone())) } else { l.keep(mut out, value.clone(), "binding") }
     if init is .Some(e) { l.default(a, mut out, id, e) }
@@ -238,7 +238,7 @@ priv fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
 
 // ---- Branches ----
 
-priv fn Lower.if_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Stmt {
+pub fn Lower.if_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Stmt {
     let .If { cond, yes, no } = a.nodes[id].data else { return .Break }
     let value = l.expr(a, mut out, cond)
     let holds = l.truthy(a, mut out, move value, cond)
@@ -261,7 +261,7 @@ priv fn Lower.if_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
 }
 
 /// A `switch` becomes a loop that runs once, so `break` still works.
-priv fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
+pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
     let value = l.expr(a, mut out, expr)
     let subject = l.keep_if_complex(mut out, move value, "exp")
     let fell = l.temp("fallthrough")
@@ -308,7 +308,7 @@ priv fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.St
 
 // ---- Loops ----
 
-priv fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32) {
+pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32) {
     let list = l.expr(a, mut out, expr)
     let ty = l.type_of(a, expr)
     let code = l.nested(a, body)
@@ -340,13 +340,13 @@ priv fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init:
 }
 
 /// Every use of `sym` under `root`, leaving out where it is declared.
-priv fn Lower.uses(l: Lower, a: syntax.Ast, sym: u32, root: u32) -> Vec<u32> {
+pub fn Lower.uses(l: Lower, a: syntax.Ast, sym: u32, root: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     l.find_uses(a, sym, root, mut out)
     out
 }
 
-priv fn Lower.find_uses(l: Lower, a: syntax.Ast, sym: u32, at: u32, mut out: Vec<u32>) {
+pub fn Lower.find_uses(l: Lower, a: syntax.Ast, sym: u32, at: u32, mut out: Vec<u32>) {
     if a.nodes[at].data is .Ident(_) {
         if l.c.b.of[at] == sym {
             let declares = match a.nodes[a.parent(at)].data {
@@ -369,7 +369,7 @@ priv fn is_write(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-priv fn Lower.is_whole(l: Lower, a: syntax.Ast, id: u32) -> bool {
+pub fn Lower.is_whole(l: Lower, a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Num(text) => is_whole_text(text)
         .Binary { op, left, right } => op is .Add | .Sub | .Mul | .Pow && l.is_whole(a, left) && l.is_whole(a, right)
@@ -390,7 +390,7 @@ priv fn is_whole_text(text: str) -> bool {
 }
 
 /// How much `update` steps `sym` by, when it is a plain step.
-priv fn Lower.step_of(l: Lower, a: syntax.Ast, update: u32, sym: u32) -> i64 {
+pub fn Lower.step_of(l: Lower, a: syntax.Ast, update: u32, sym: u32) -> i64 {
     match a.nodes[update].data {
         .Assign { op, left, right } => {
             let .Num(text) = a.nodes[right].data else { return 0 }
@@ -404,7 +404,7 @@ priv fn Lower.step_of(l: Lower, a: syntax.Ast, update: u32, sym: u32) -> i64 {
 }
 
 /// `for (let i = a; i < b; i++)` as Luau's numeric `for`, when nothing tells them apart.
-priv fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<luau.Stmt>> {
+pub fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<luau.Stmt>> {
     let .For { init: .Some(init), cond: .Some(cond), update: .Some(update), body } = a.nodes[id].data else { return .None }
     let .Var { decls, .. } = a.nodes[init].data else { return .None }
     if decls.len() != 1 { return .None }
@@ -434,7 +434,7 @@ priv fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<lu
     .Some(out)
 }
 
-priv fn Lower.for_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+pub fn Lower.for_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
     if l.numeric_for(a, id) is .Some(done) { return done }
     let .For { init, cond, update, body } = a.nodes[id].data else { return [] }
     let out: Vec<luau.Stmt> = []

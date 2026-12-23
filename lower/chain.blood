@@ -59,7 +59,7 @@ pub fn Lower.chain(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
 }
 
 /// Stores `value` in the variable a chain works in, declaring it the first time.
-priv fn Lower.store(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut temp: Option<luau.Expr>, value: luau.Expr, last: u32) -> luau.Expr {
+pub fn Lower.store(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut temp: Option<luau.Expr>, value: luau.Expr, last: u32) -> luau.Expr {
     if temp is .Some(id) {
         if !same_temp(id, value) { out.push(.Assign { target: id.clone(), op: "=", value: value.clone() }) }
         return id.clone()
@@ -75,7 +75,7 @@ priv fn nil_check(id: luau.Expr, move body: Vec<luau.Stmt>) -> luau.Stmt {
     .If { cond: luau.binary(id.clone(), "~=", .Nil), yes: move body, no: [], chained: false }
 }
 
-priv fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<Item>, at: u64, start: luau.Expr, mut temp: Option<luau.Expr>) -> luau.Expr {
+pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<Item>, at: u64, start: luau.Expr, mut temp: Option<luau.Expr>) -> luau.Expr {
     if at >= items.len() { return start.clone() }
     let item = items[at]
     if !item.opt && !item.call_opt {
@@ -143,7 +143,7 @@ priv fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items:
 }
 
 /// Lowers one step on a base known to be there.
-priv fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: Item, base: luau.Expr) -> luau.Expr {
+pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: Item, base: luau.Expr) -> luau.Expr {
     match a.nodes[item.node].data {
         .Member { object, name, .. } => {
             l.not_any(a, object)
@@ -173,7 +173,7 @@ priv fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: I
 }
 
 /// Writes `nil` when the access is what `delete` deletes.
-priv fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, whole: luau.Expr) -> luau.Expr {
+pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, whole: luau.Expr) -> luau.Expr {
     if a.nodes[a.parent(a.skip_up(id))].data is .Unary { op: .Delete, .. } {
         out.push(.Assign { target: whole.clone(), op: "=", value: .Nil })
         return .None
@@ -182,7 +182,7 @@ priv fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32,
 }
 
 /// Whether `callee` is one of Roblox's own functions, rather than the program's.
-priv fn Lower.is_native(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
+pub fn Lower.is_native(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
     let ty = l.c.non_null(l.type_of(a, callee))
     for sig in l.c.calls_of(a, ty) {
         if a.origin(l.c.t.sigs[sig].node) == syntax.Origin.Roblox { return true }
@@ -191,7 +191,7 @@ priv fn Lower.is_native(mut l: Lower, a: syntax.Ast, callee: u32) -> bool {
 }
 
 /// Some C functions refuse a call that returned nothing; `(f())` turns it into `nil`.
-priv fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Vec<luau.Expr>, args: Vec<u32>) {
+pub fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Vec<luau.Expr>, args: Vec<u32>) {
     if !l.is_native(a, callee) { return }
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Call { .. } && l.maybe(l.type_of(a, args[i]), .Undefined) {
@@ -200,14 +200,14 @@ priv fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: V
     }
 }
 
-priv fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
+pub fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Spread(_) && i + 1 < args.len() { l.report(args[i], "Spread element must come last in a list of arguments!") }
     }
     l.in_order(a, mut out, args)
 }
 
-priv fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
+pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
     let .Call { callee, .. } = a.nodes[id].data else { return .None }
     l.not_any(a, callee)
     let inner = a.skip_down(callee)
@@ -225,7 +225,7 @@ priv fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
 }
 
 /// Arguments of a macro, which may use them more than once and in any order.
-priv fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
+pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
     if args.len() > 0 && a.nodes[args[args.len() - 1]].data is .Spread(_) {
         l.report(args[args.len() - 1], "Macros which use variadic arguments do not support spread expressions!")
     }
@@ -243,7 +243,7 @@ priv fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, a
 }
 
 /// `object.method(args)` and `object[key](args)`.
-priv fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
+pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, base: luau.Expr, args: Vec<u32>) -> luau.Expr {
     let from = base.clone()
     let object = a.children(access)[0]
     l.not_any(a, object)
