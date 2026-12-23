@@ -362,7 +362,7 @@ do
 			continue
 		end
 		repeat
-			if i == 3 then
+			if i == 99 then
 				continue
 			end
 		until true

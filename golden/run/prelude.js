@@ -10,6 +10,8 @@
 			return v.toExponential(10).replace(/e([+-])(\d)$/, "e$10$2");
 		}
 		if (typeof v === "string") return JSON.stringify(v).replace(/\bundefined\b/g, "nil");
+		if (v instanceof Promise) return "promise";
+		if (v === Promise) return "class";
 		// A class is a function here and a table in Luau.
 		if (typeof v === "function") return /^class\b/.test(Function.prototype.toString.call(v)) ? "class" : "function";
 		if (typeof v !== "object") return String(v);
@@ -19,12 +21,14 @@
 		if (Array.isArray(v)) entries = v.map((x, i) => [i + 1, x]);
 		else if (v instanceof Map) entries = [...v];
 		else if (v instanceof Set) entries = [...v].map(x => [x, true]);
-		else entries = Object.entries(v).map(([k, x]) => [/^\d+$/.test(k) ? Number(k) : k, x]);
+		// What an enum's numbers are called is behind its metatable in Luau.
+		else entries = Object.entries(v).filter(([k, x]) => typeof x !== "string" || typeof v[x] !== "number" || String(v[x]) !== k).map(([k, x]) => [String(Number(k)) === k ? Number(k) : k, x]);
 		const fields = entries.filter(([, x]) => x !== undefined).map(([k, x]) => `${show(k, inside)}: ${show(x, inside)}`);
 		return `{${fields.sort().join(", ")}}`;
 	};
 	const print = (...args) => __print(args.map(v => (typeof v === "string" ? v.replace(/\bundefined\b/g, "nil") : show(v))).join(" "));
 
+	const later = [];
 	const make = (v, name) => {
 		if (v === null || typeof v !== "object") return v ?? undefined;
 		if (v.$nil) return undefined;
@@ -32,14 +36,18 @@
 			const values = make(v.$iter ?? v.$gen, name);
 			return { [Symbol.iterator]: () => values[Symbol.iterator]() };
 		}
+		if ("$promise" in v) return Promise.resolve(make(v.$promise, name));
+		if (v.$later) return f => void later.push(f);
 		if (v.$throws) return () => fail(v.$throws);
 		if (v.$method) return make({ $fn: v.$method }, name);
 		if (v.$fn) {
 			let calls = 0;
-			return (...args) => {
+			const answer = (...args) => {
+				while (args.length > 0 && (args.at(-1) ?? undefined) === undefined) args.pop();
 				print(`${name}(${args.map(x => show(x)).join(", ")})`);
 				return v.$fn.length > 0 ? make(v.$fn[calls++ % v.$fn.length], name) : undefined;
 			};
+			return Object.assign(answer, v.with && make(v.with, name));
 		}
 		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
 		if (v.$several) return make(v.$several, name);
@@ -78,6 +86,14 @@
 			return Number.isNaN(n) ? undefined : n;
 		},
 		identity: v => v,
+		pcall: (f, ...args) => {
+			try {
+				return [true, f(...args)];
+			} catch (e) {
+				return [false, e];
+			}
+		},
+		$tuple: (...values) => values,
 		$range: function* (from, to, step = 1) {
 			for (let i = from; step > 0 ? i <= to : i >= to; i += step) yield i;
 		},
@@ -175,20 +191,26 @@
 		});
 	}
 
-	return code => {
-		const { given = {}, calls = [] } = JSON.parse(__run);
+	// What a call or an export of a promise says is what it gives.
+	return async code => {
+		const { given = {}, calls = [], differs = {}, whole } = JSON.parse(__run);
 		for (const [name, v] of Object.entries(given)) globalThis[name] = make(v, name);
-		const exports = {};
+		const module = { exports: {} };
 		try {
-			code(exports);
+			code(module.exports, module);
+			const { exports } = module;
+			for (const f of later) f();
 			for (const [name, ...args] of calls) {
 				try {
-					__print(`${name}: ${show(exports[name](...args.map(v => make(v, "given"))))}`);
+					__print(`${name}: ${show(await exports[name](...args.map(v => make(v, "given"))))}`);
 				} catch (e) {
 					__print(`${name} threw ${show(e?.message ?? e)}`);
 				}
 			}
-			for (const name of Object.keys(exports).sort()) __print(`export ${name}: ${show(exports[name])}`);
+			if (whole) return __print(`export =: ${show(exports)}`);
+			for (const name of Object.keys(exports).sort()) {
+				if (exports[name] !== undefined && !(name in differs)) __print(`export ${name}: ${show(exports[name])}`);
+			}
 		} catch (e) {
 			const own = e instanceof TypeError;
 			__print(own ? "error: a value of the wrong kind" : `error: ${e?.message ?? show(e)}`);
