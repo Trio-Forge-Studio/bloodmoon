@@ -31,6 +31,19 @@ priv fn tokens(text: str) -> Vec<str> fails { syntax.Syntax } {
     out
 }
 
+/// The comments of some TypeScript that stand before a token, in order.
+priv fn comments(text: str) -> Vec<str> fails { syntax.Syntax } {
+    let out: Vec<str> = []
+    let end: u32 = 0
+    for t in syntax.scan(text)? {
+        for c in syntax.leading_comments(text, end) {
+            for line in c.text.lines() { out.push(line.trim()) }
+        }
+        end = t.end
+    }
+    out
+}
+
 priv fn fixtures() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
     for entry in std.sys.Fs.list("golden/flamework")? {
@@ -67,6 +80,15 @@ test "Flamework rewrites modules as its transformer does" {
                 }
             }
             assert have == want
+            let said = comments(done.modules[0].text)?
+            let wanted = comments(std.sys.Fs.read_text("golden/flamework/$name.transformed.ts")?)?
+            for i in 0..std.num.min(said.len(), wanted.len()) {
+                if said[i] != wanted[i] {
+                    std.sys.Stdio.eprintln("$name: a comment says `${said[i]}`, not `${wanted[i]}`")
+                    break
+                }
+            }
+            assert said == wanted
             assert "${done.project.build.write()}\n" == std.sys.Fs.read_text("golden/flamework/$name.build")?
             // Compiling an import waits for modules.
             if !done.modules[0].text.contains("import ") {

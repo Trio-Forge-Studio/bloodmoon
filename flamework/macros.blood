@@ -18,27 +18,29 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
     let doc = doc_of(a, w.c.t.sigs[sig].node)
     if doc.links.len() > 0 { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `${doc.links[0].key}`" } }
     if doc.asks("intrinsic-arg-shift") { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `intrinsic-arg-shift`" } }
-    let made: Vec<Option<str>> = []
+    let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
     for i in 0..w.parameter_count(sig) {
         if i < args.len() && !(a.nodes[args[i]].data is .Ident("undefined")) {
-            made.push(.None)
+            asked.push(.None)
             continue
         }
         let ty = w.parameter(a, sig, i)
-        let found: Option<str> = .None
-        if w.wanted_of_union(a, ty)? is .Some(wanted) {
-            found = .Some("${w.build(a, id, wanted)?} as never")
-            last = i + 1
-        }
-        made.push(move found)
+        let found = w.wanted_of_union(a, ty)?
+        if found is .Some(_) { last = i + 1 }
+        asked.push(move found)
     }
     let added: Vec<str> = []
     for i in 0..last {
-        let .Some(text) = made[i] else {
-            if i >= args.len() { added.push("undefined") }
+        let .Some(wanted) = asked[i] else {
+            // Like the original, macros inside an argument are filled in, but not one that is
+            // the argument, and only up to the last that this macro makes.
+            if i >= args.len() { added.push("undefined") } else {
+                for child in a.children(args[i]) { w.visit(a, child) }
+            }
             continue
         }
+        let text = "${w.build(a, id, wanted)?} as never"
         if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
     }
     if added.len() > 0 {

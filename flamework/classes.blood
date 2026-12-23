@@ -1,41 +1,388 @@
 namespace flamework
 
+// Classes Flamework describes at run time: those with one of its decorators, or that ask for
+// it with `@metadata reflect`.
+
 /// Reads the classes under `id`, as Flamework does for the whole program before it changes
 /// anything: each takes an identifier, even one that Flamework has nothing to do with.
 pub fn Pass.view(mut w: Pass, a: syntax.Ast, id: u32) {
-    match a.nodes[id].data {
-        .Class { is_expr: false, .. } => {
-            let _ = w.p.declaration_id(a, id)
-            if w.needs_metadata(a, id) is .Some(why) {
-                w.diags.push(check.Diag { node: id, code: 0, text: "Bloodmoon does not support Flamework classes yet: this one has $why" })
-                return
+    if a.nodes[id].data is .Class { is_expr: false, name, decorators, .. } {
+        let internal = w.p.declaration_id(a, id)
+        if name is .Some(_) {
+            let found: Vec<BuildDecorator> = []
+            for d in decorators {
+                let .Call { callee, .. } = a.nodes[d].data else { continue }
+                let .Ident(text) = a.nodes[callee].data else { continue }
+                let decls = w.declarations(a, callee)
+                if decls.len() > 0 { found.push(BuildDecorator { name: text.clone(), internal: w.p.declaration_id(a, decls[0]) }) }
+            }
+            // Packages say which classes they have.
+            if w.p.name.starts_with("@") {
+                let known = false
+                for c in w.p.build.classes {
+                    if c.internal == internal { known = true }
+                }
+                let own = w.described(a, id)
+                if own && !known {
+                    let path = w.p.places[a.file_of(id)].path.clone()
+                    w.p.build.add_class(BuildClass { file: "$path.lua", internal: move internal, decorators: move found })
+                } else if known && !own {
+                    w.diags.push(check.Diag { node: id, code: 0, text: "Bloodmoon cannot tell what an earlier build knew of this class; delete flamework.build" })
+                }
             }
         }
-        _ => {}
     }
     for child in a.children(id) { w.view(a, child) }
 }
 
-/// What makes a class one that Flamework describes at run time.
-priv fn Pass.needs_metadata(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
-    let .Class { implements, members, decorators, .. } = a.nodes[id].data else { return .None }
-    // Their types would show which are Flamework's; until then all are taken to be.
-    if decorators.len() > 0 { return .Some("decorators") }
-    for m in members {
-        let own: u64 = match a.nodes[m].data {
-            .CField { decorators, .. } | .CMethod { decorators, .. } => decorators.len()
-            _ => 0
-        }
-        if own > 0 { return .Some("decorators") }
+priv fn decorators_of(a: syntax.Ast, id: u32) -> Vec<u32> {
+    match a.nodes[id].data {
+        .Class { decorators, .. } | .CField { decorators, .. } | .CMethod { decorators, .. } => decorators.clone()
+        _ => []
     }
-    let words = doc_of(a, id)
+}
+
+priv fn Pass.is_ours(mut w: Pass, a: syntax.Ast, decorator: u32) -> bool {
+    w.c.prop(a, w.c.node_ty[decorator], "_flamework_Decorator") is .Some(_)
+}
+
+/// Whether the class or one of its members has a decorator of Flamework.
+priv fn Pass.is_decorated(mut w: Pass, a: syntax.Ast, id: u32) -> bool {
+    let .Class { members, .. } = a.nodes[id].data else { return false }
+    let all = decorators_of(a, id)
+    for m in members { all.append_move(decorators_of(a, m)) }
+    for d in all {
+        if w.is_ours(a, d) { return true }
+    }
+    false
+}
+
+/// Whether Flamework has something to say about the class at run time.
+pub fn Pass.described(mut w: Pass, a: syntax.Ast, id: u32) -> bool {
+    let .Class { name: .Some(_), is_expr: false, .. } = a.nodes[id].data else { return false }
+    w.is_decorated(a, id) || w.metadata(a, id).asks("reflect")
+}
+
+priv fn callee_of(a: syntax.Ast, decorator: u32) -> u32 { if a.nodes[decorator].data is .Call { callee, .. } { callee } else { decorator } }
+
+/// The declarations of what a class implements, one list for each.
+priv fn Pass.implemented(w: Pass, a: syntax.Ast, class: u32) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    let .Class { implements, .. } = a.nodes[class].data else { return out }
     for i in implements {
-        let .TName { .. } = a.nodes[i].data else { continue }
         let sym = w.c.b.of[i]
-        if sym == check.NO_SYM { continue }
-        for word in doc_of(a, w.main_decl(sym)).words { words.words.push(word.clone()) }
+        if sym != check.NO_SYM { out.push(w.c.b.syms[sym].decls.clone()) }
     }
-    if words.asks("reflect") { .Some("`@metadata reflect`") } else { .None }
+    out
+}
+
+/// What the metadata of a declaration asks for, with that of its decorators and of what it
+/// implements.
+pub fn Pass.metadata(w: Pass, a: syntax.Ast, id: u32) -> Doc {
+    let out = doc_of(a, id)
+    for d in decorators_of(a, id) {
+        for decl in w.declarations(a, callee_of(a, d)) { out.take(w.metadata(a, decl)) }
+    }
+    match a.nodes[id].data {
+        .Class { .. } => {
+            for decls in w.implemented(a, id) { out.take(w.metadata(a, decls[0])) }
+        }
+        .CField { key, .. } | .CMethod { key, .. } => {
+            let .Some(name) = member_name(a, key) else { return out }
+            for decls in w.implemented(a, a.parent(id)) {
+                for decl in decls {
+                    for m in members_named(a, decl, name) { out.take(w.metadata(a, m)) }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// A member's name, when it is written out.
+priv fn member_name(a: syntax.Ast, key: u32) -> Option<str> {
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Str(raw) => .Some(raw.clone())
+        .Num(text) => number(text)
+        .Computed(inner) => if a.nodes[inner].data is .Str(raw) { .Some(raw.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn members_named(a: syntax.Ast, decl: u32, name: str) -> Vec<u32> {
+    let members: Vec<u32> = match a.nodes[decl].data {
+        .Interface { members, .. } | .Class { members, .. } => members.clone()
+        _ => []
+    }
+    let out: Vec<u32> = []
+    for m in members {
+        let key: Option<u32> = match a.nodes[m].data {
+            .MField { key, .. } | .MMethod { key, .. } => .Some(key)
+            .CField { key, mods, .. } | .CMethod { key, mods, .. } => if mods.is_static { .None } else { .Some(key) }
+            _ => .None
+        }
+        if key is .Some(k) && (member_name(a, k) ?? "") == name { out.push(m) }
+    }
+    out
+}
+
+/// One `Reflect.defineMetadata`: its key and its value as source.
+struct Entry {
+    key: str
+    value: str
+}
+
+/// What is being written for one class.
+struct Described {
+    name: str
+    reflect: str
+    /// The statements of its static block, and those after it.
+    inside: str = ""
+    after: str = ""
+}
+
+/// Moves what Flamework needs to know about a class into calls that say it at run time.
+pub fn Pass.class(mut w: Pass, a: syntax.Ast, id: u32) fails { Refused } {
+    let .Class { name: .Some(name), implements, members, .. } = a.nodes[id].data else { return }
+    let out = Described { name: a.text(name), reflect: w.imported("@flamework/core", "Reflect") }
+    let asked = w.metadata(a, id)
+    let entries: Vec<Entry> = []
+    if w.is_decorated(a, id) || asked.asks("identifier") { entries.push(Entry { key: "identifier", value: literal(w.p.declaration_id(a, id)) }) }
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } {
+            // Overloads come before the one with a body, and only the first is read.
+            w.function_entries(a, asked, func, mut entries)?
+            break
+        }
+    }
+    let kinds: Vec<str> = []
+    for i in implements {
+        w.blame = i
+        kinds.push(w.node_id(a, i)?)
+    }
+    if kinds.len() > 0 && asked.asks("flamework:implements") { entries.push(Entry { key: "flamework:implements", value: "[${std.text.join(kinds, ", ")}]" }) }
+    define(mut out, entries, .None)
+    w.decorate(a, id, asked, mut out, .None, false)?
+    let gone: Vec<Edit> = []
+    w.undecorate(a, id, mut gone)
+    for m in members {
+        let key = match a.nodes[m].data {
+            .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
+            _ => continue
+        }
+        let .Some(called) = member_name(a, key) else { continue }
+        let wanted = w.metadata(a, m)
+        let own: Vec<Entry> = []
+        let is_static = false
+        match a.nodes[m].data {
+            .CField { mods, .. } => {
+                is_static = mods.is_static
+                w.field_entries(a, id, m, wanted, mut own)?
+            }
+            .CMethod { func, mods, .. } => {
+                is_static = mods.is_static
+                w.function_entries(a, wanted, func, mut own)?
+            }
+            _ => {}
+        }
+        define(mut out, own, .Some(called.clone()))
+        w.decorate(a, m, wanted, mut out, .Some(called), is_static)?
+        w.undecorate(a, m, mut gone)
+    }
+    let first = w.edits.len()
+    for m in members { w.visit(a, m) }
+    // The arguments of the decorators that leave went to the calls.
+    let kept: Vec<Edit> = []
+    for i in 0..w.edits.len() {
+        let e = w.edits[i].clone()
+        let lost = false
+        for g in gone {
+            if i >= first && e.start >= g.start && e.end <= g.end { lost = true }
+        }
+        if !lost { kept.push(move e) }
+    }
+    kept.append_move(move gone)
+    w.edits = move kept
+    let text = a.files[a.file_of(id)].text.clone()
+    let end = a.nodes[id].end
+    let from = if members.len() > 0 { after_comment(text, a.nodes[members[members.len() - 1]].end) } else { body_start(a, text, id) }
+    w.edit(from, end - 1, "\nstatic {\n${out.inside}}\n")
+    if out.after != "" {
+        let at = after_comment(text, end)
+        w.edit(at, at, "\n${out.after}")
+    }
+}
+
+/// Where the text after `end` stops belonging to what ends there: a comment on the same line does.
+priv fn after_comment(text: str, end: u32) -> u32 {
+    let i = end.to_u64()
+    let last = i
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == ' ' || c == '\t' || c == ';' {
+            i += 1
+            if c == ';' { last = i }
+        } else if text[i..].starts_with("//") {
+            while i < text.len() && text.byte(i) != '\n' && text.byte(i) != '\r' { i += 1 }
+            return i.to_u32()
+        } else if text[i..].starts_with("/*") {
+            i = (text.find_from("*/", i + 2) ?? text.len() - 2) + 2
+            last = i
+        } else {
+            break
+        }
+    }
+    last.to_u32()
+}
+
+/// Just after the `{` of a class without members.
+priv fn body_start(a: syntax.Ast, text: str, id: u32) -> u32 {
+    let from = a.nodes[id].start
+    if a.nodes[id].data is .Class { name, type_params, base, implements, .. } {
+        for part in [name, base] {
+            if part is .Some(p) { from = std.num.max(from, a.nodes[p].end) }
+        }
+        for p in type_params { from = std.num.max(from, a.nodes[p].end) }
+        for p in implements { from = std.num.max(from, a.nodes[p].end) }
+    }
+    let i = from.to_u64()
+    loop {
+        let newline = false
+        i = syntax.skip_trivia(text, i, mut newline) catch { syntax.Syntax { .. } => { return a.nodes[id].end - 1 } }
+        if i >= text.len() || text.byte(i) == '{' { return i.to_u32() + 1 }
+        i += 1
+    }
+}
+
+priv fn define(mut out: Described, entries: Vec<Entry>, member: Option<str>) {
+    if entries.len() == 0 { return }
+    let place = ""
+    out.inside.push("// (Flamework) ${out.name}")
+    if member is .Some(name) {
+        out.inside.push(".$name")
+        place = ", ${requoted(name)}"
+    }
+    out.inside.push(" metadata\n")
+    for e in entries { out.inside.push("${out.reflect}[\"defineMetadata\"](${out.name}, \"${e.key}\", ${e.value}$place);\n") }
+}
+
+/// The calls that stand for Flamework's decorators of a class or a member, the last one first.
+priv fn Pass.decorate(mut w: Pass, a: syntax.Ast, id: u32, asked: Doc, mut out: Described, member: Option<str>, is_static: bool) fails { Refused } {
+    let first = true
+    let list = decorators_of(a, id)
+    for i in 0..list.len() {
+        let d = list[list.len() - 1 - i]
+        if !w.is_ours(a, d) { continue }
+        let callee = callee_of(a, d)
+        w.blame = d
+        let decls = w.declarations(a, callee)
+        if decls.len() == 0 { fail Refused { text: "Bloodmoon does not support this Flamework decorator yet: it has no declaration of its own" } }
+        if w.metadata(a, decls[0]).asks("intrinsic-component-decorator") { fail Refused { text: "Bloodmoon does not support Flamework components yet" } }
+        let args: Vec<str> = []
+        if a.nodes[d].data is .Call { args: given, .. } {
+            for x in given { args.push(w.rendered(a, x)) }
+        }
+        if first { out.after.push("// (Flamework) ${out.name}${if member is .Some(name) { ".$name" } else { "" }} decorators\n") }
+        first = false
+        let place = if member is .Some(name) { ", ${requoted(name)}, $is_static" } else { "" }
+        out.after.push("${out.reflect}[\"decorate\"](${out.name}, ${literal(w.p.declaration_id(a, decls[0]))}, ${a.text(callee)}, [${std.text.join(args, ", ")}]$place);\n")
+    }
+    for link in asked.links {
+        if link.key == "constraint" {
+            w.blame = id
+            fail Refused { text: "Bloodmoon does not support the Flamework metadata `constraint` yet" }
+        }
+    }
+}
+
+/// The text of a node with what Flamework makes of it, leaving the file as it was.
+priv fn Pass.rendered(mut w: Pass, a: syntax.Ast, id: u32) -> str {
+    let held = w.edits.clone()
+    w.edits = []
+    w.visit(a, id)
+    let made = w.edits.clone()
+    w.edits = move held
+    apply(a.files[a.file_of(id)].text, a.nodes[id].start, a.nodes[id].end, move made)
+}
+
+/// The edits that take Flamework's decorators away from a class or a member.
+priv fn Pass.undecorate(mut w: Pass, a: syntax.Ast, id: u32, mut gone: Vec<Edit>) {
+    let text = a.files[a.file_of(id)].text.clone()
+    let list = decorators_of(a, id)
+    let i: u64 = 0
+    while i < list.len() {
+        if !w.is_ours(a, list[i]) {
+            i += 1
+            continue
+        }
+        // Back over the `@`.
+        let start = a.nodes[list[i]].full.to_u64() - 1
+        while i + 1 < list.len() && w.is_ours(a, list[i + 1]) { i += 1 }
+        let end = a.nodes[list[i]].end
+        let newline = false
+        let next = syntax.skip_trivia(text, end.to_u64(), mut newline) catch { syntax.Syntax { .. } => end.to_u64() }
+        let rest = text[next..].clone()
+        let between = ""
+        // `class` and `*` are not nodes, and TypeScript prints comments before nodes.
+        if !starts_word(rest, "class") && !rest.starts_with("*") {
+            for c in syntax.leading_comments(text, end) { between.push(if c.block { "/*${c.text}*/\n" } else { "//${c.text}\n" }) }
+        }
+        gone.push(Edit { start: start.to_u32(), end: next.to_u32(), text: move between })
+        i += 1
+    }
+}
+
+priv fn starts_word(text: str, word: str) -> bool { text.starts_with(word) && (text.len() == word.len() || !syntax.is_word_part(text.byte(word.len()))) }
+
+priv fn Pass.field_entries(mut w: Pass, a: syntax.Ast, class: u32, id: u32, asked: Doc, mut out: Vec<Entry>) fails { Refused } {
+    let .CField { key, ty: written, mods, .. } = a.nodes[id].data else { return }
+    if !asked.asks("flamework:type") && !asked.asks("flamework:guard") { return }
+    let name = member_name(a, key) ?? ""
+    let sym = w.c.b.of[class]
+    let found = if mods.is_static { w.c.static_prop(a, sym, name) } else { w.c.prop(a, w.c.instance_of(a, sym), name) }
+    let .Some(p) = found else { fail Refused { text: "Bloodmoon cannot tell the type of this field" } }
+    let ty = w.c.read_type(p)
+    if asked.asks("flamework:type") {
+        w.blame = key
+        out.push(Entry { key: "flamework:type", value: if written is .Some(t) { w.node_id(a, t)? } else { w.type_id(a, ty)? } })
+    }
+    if asked.asks("flamework:guard") {
+        w.blame = written ?? id
+        out.push(Entry { key: "flamework:guard", value: w.guard(a, ty)? })
+    }
+}
+
+priv fn Pass.function_entries(mut w: Pass, a: syntax.Ast, asked: Doc, func: u32, mut out: Vec<Entry>) fails { Refused } {
+    let .Func { params, ret, .. } = a.nodes[func].data else { return }
+    let sig = w.c.signature(a, func)
+    if asked.asks("flamework:return_type") {
+        w.blame = func
+        out.push(Entry { key: "flamework:return_type", value: if ret is .Some(r) { w.node_id(a, r)? } else { w.type_id(a, w.c.ret_of(a, sig))? } })
+    }
+    if asked.asks("flamework:return_guard") {
+        w.blame = ret ?? func
+        out.push(Entry { key: "flamework:return_guard", value: w.guard(a, w.c.ret_of(a, sig))? })
+    }
+    let types: Vec<str> = []
+    let names: Vec<str> = []
+    let guards: Vec<str> = []
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, ty: written, init, opt, .. } = a.nodes[p].data else { continue }
+        w.blame = p
+        if a.nodes[name].data is .This { fail Refused { text: "Bloodmoon does not support a `this` parameter in Flamework metadata yet" } }
+        let ty = w.c.t.sigs[sig].params[at].ty
+        at += 1
+        if opt && init is .None { ty = w.c.t.union([ty, check.UNDEFINED]) }
+        if asked.asks("flamework:parameters") { types.push(if written is .Some(t) { w.node_id(a, t)? } else { w.type_id(a, ty)? }) }
+        if asked.asks("flamework:parameter_names") { names.push(if a.nodes[name].data is .Ident(text) { literal(text) } else { "\"_binding_\"" }) }
+        if asked.asks("flamework:parameter_guards") { guards.push(w.guard(a, ty)?) }
+    }
+    if types.len() > 0 { out.push(Entry { key: "flamework:parameters", value: "[${std.text.join(types, ", ")}]" }) }
+    if names.len() > 0 { out.push(Entry { key: "flamework:parameter_names", value: "[${std.text.join(names, ", ")}]" }) }
+    if guards.len() > 0 { out.push(Entry { key: "flamework:parameter_guards", value: "[${std.text.join(guards, ", ")}]" }) }
 }
 
 /// The class whose instances `ty` is.
