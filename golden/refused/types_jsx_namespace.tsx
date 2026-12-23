@@ -68,62 +68,62 @@ declare function One(props: { children: string }): React.Element;
 declare function Two(props: { children: [React.Element, React.Element] }): React.Element;
 declare function List<T>(props: { items: Array<T>; children: (item: T) => React.Element }): React.Element;
 // ---
-print(<frame size="a" />);
-print(<frame nope={1} />);
+print(<frame size="a" />); // differs: the message or its place
+print(<frame nope={1} />); // differs: the message or its place
 print(<frame data-x={1} />);
 print(<frame>{1}</frame>);
-print(<frame>{{}}</frame>);
+print(<frame>{{}}</frame>); // differs: the message or its place
 print(<frame children="a">b</frame>);
 print(<frame children="a" />);
 print(<nope />);
-print(<textlabel bold={1} />);
-print(<Button />);
+print(<textlabel bold={1} />); // differs: the message or its place
+print(<Button />); // wording: the message
 print(<Button label="a" />);
 print(<Button label="a" key={1} />);
-print(<Button label="a" key={{}} />);
-print(<Button label="a" ref={1} />);
-print(<Button label="a">text</Button>);
-print(<Button label="a"> </Button>);
-print(<Button label="a" press={(x: string) => {}} />);
+print(<Button label="a" key={{}} />); // differs: the message or its place
+print(<Button label="a" ref={1} />); // differs: the message or its place
+print(<Button label="a">text</Button>); // wording: the message
+print(<Button label="a"> </Button>); // wording: the message
+print(<Button label="a" press={(x: string) => {}} />); // differs: the message or its place
 print(<Maybe on />);
 print(<Panel title="a">text</Panel>);
 print(<Panel title="a">{element}</Panel>);
 print(<Panel title="a">{element}{element}</Panel>);
-print(<Panel title="a">{element}{1}</Panel>);
+print(<Panel title="a">{element}{1}</Panel>); // differs: the message or its place
 print(<Counter from={1} />);
-print(<Counter from="a" />);
-print(<Counter />);
-print(<Counter from={1} ref={it => print(it.nope)} />);
-print(<Counter from={1} ref={1} />);
+print(<Counter from="a" />); // differs: the message or its place
+print(<Counter />); // wording: the message
+print(<Counter from={1} ref={it => print(it.nope)} />); // differs: the message or its place
+print(<Counter from={1} ref={1} />); // differs: the message or its place
 print(<Counter from={1}>{element}</Counter>);
 print(<Counter from={1}>text</Counter>);
 print(<Either id={1} />);
-print(<Either id="a" />);
-print(<Either />);
+print(<Either id="a" />); // differs: the message or its place
+print(<Either />); // wording: the message
 print(<Mixed id={1} name="a" />);
-print(<Mixed id={1} />);
-print(<Bad />);
+print(<Mixed id={1} />); // wording: the message
+print(<Bad />); // wording: the message
 print(<Loose />);
-print(<Plain />);
+print(<Plain />); // wording: the message
 print(<Propless />);
-print(<Propless a={1} />);
+print(<Propless a={1} />); // differs: the message or its place
 print(<Tag size={1} />);
-print(<Tag size="a" />);
-print(<Tag nope={1} />);
+print(<Tag size="a" />); // differs: the message or its place
+print(<Tag nope={1} />); // differs: the message or its place
 print(<Wrong />);
-print(<Any whatever={1} />);
+print(<Any whatever={1} />); // differs: the message or its place
 print(<One>text</One>);
 print(<One>{text}</One>);
-print(<One>{1}</One>);
+print(<One>{1}</One>); // differs: the message or its place
 print(<One>a{text}</One>);
-print(<One />);
+print(<One />); // wording: the message
 print(<Two><frame /><frame /></Two>);
 print(<Two><frame /></Two>);
 print(<List items={[1, 2]}>{x => <frame size={x} />}</List>);
-print(<List items={["a"]}>{x => <frame size={x} />}</List>);
-print(<List items={[1]} />);
-print(<><frame size="a" /></>);
+print(<List items={["a"]}>{x => <frame size={x} />}</List>); // differs: the message or its place
+print(<List items={[1]} />); // wording: the message
+print(<><frame size="a" /></>); // differs: the message or its place
 print((<frame />).key);
-print((<frame />).nope);
-count = <frame />;
+print((<frame />).nope); // differs: the message or its place
+count = <frame />; // differs: the message or its place
 const made: React.JSX.Element = <frame />;

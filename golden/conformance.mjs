@@ -202,10 +202,10 @@ const compile = list => {
 	compile(left.slice(left.length >> 1));
 };
 
-/// Problems are `path:line:col: error[ TScode]: message`. Anything else is a crash.
+/// Problems are `path:line:col: error CODE: message`, `CODE` being `TS1234`, `roblox-ts` or `bloodmoon`. Anything else is a crash.
 const problems = text =>
 	text.split("\n").flatMap(l => {
-		const m = l.trimEnd().match(/^(.*?):(\d+):(\d+): error(?: TS(\d+))?: (.*)$/);
+		const m = l.trimEnd().match(/^(.*?):(\d+):(\d+): error (?:TS(\d+)|roblox-ts|bloodmoon): (.*)$/);
 		return m ? [{ path: m[1], line: +m[2], code: m[4], text: m[5] }] : [];
 	});
 const missing = p => /^Bloodmoon /.test(p.text);

@@ -1,0 +1,93 @@
+namespace syntax
+
+/// A comment that tells TypeScript to leave errors out.
+@derive(Copy)
+pub struct Directive {
+    pub start: u32
+    pub end: u32
+    pub kind: DirectiveKind
+}
+
+@derive(Copy, Eq)
+pub enum DirectiveKind {
+    /// `@ts-ignore`: no errors on the line below.
+    Ignore
+    /// `@ts-expect-error`: the same, and an error when there was none.
+    Expect
+    /// `@ts-nocheck`, before any code: no type errors in the file.
+    NoCheck
+}
+
+/// The directives of a file, given its tokens: only the comments between them count.
+pub fn directives(text: str, toks: Vec<Token>) -> Vec<Directive> {
+    let out: Vec<Directive> = []
+    let from: u64 = 0
+    for i in 0..toks.len() {
+        comments_between(text, from, toks[i].start.to_u64(), i == 0, mut out)
+        from = toks[i].end.to_u64()
+    }
+    out
+}
+
+priv fn comments_between(s: str, from: u64, to: u64, leading: bool, mut out: Vec<Directive>) {
+    let i = from
+    while i < to {
+        if s.byte(i) != '/' {
+            i += 1
+            continue
+        }
+        let start = i
+        let line = s.byte(i + 1) == '/'
+        if line {
+            while i < to && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+        } else {
+            i += 2
+            while i < to && !(s.byte(i) == '*' && i + 1 < to && s.byte(i + 1) == '/') { i += 1 }
+            i = std.num.min(i + 2, to)
+        }
+        if directive_in(s, start, i, line) is .Some(found) { out.push(Directive { start: found.0.to_u32(), end: i.to_u32(), kind: found.1 }) }
+        if leading && line && is_nocheck(s, start + 2, i) { out.push(Directive { start: start.to_u32(), end: i.to_u32(), kind: .NoCheck }) }
+    }
+}
+
+/// The directive a comment holds and where it starts: of a block comment only the last line counts.
+priv fn directive_in(s: str, start: u64, end: u64, line: bool) -> Option<(u64, DirectiveKind)> {
+    let from = start
+    let at = start
+    if line {
+        // `///@ts-ignore` counts too.
+        at += if start + 2 < end && s.byte(start + 2) == '/' { 3 } else { 2 }
+    } else {
+        for i in start..end {
+            if s.byte(i) == '\n' { from = i + 1 }
+        }
+        at = skip_blanks(s, from, end)
+        while at < end && (s.byte(at) is '*' | '/') { at += 1 }
+    }
+    let rest = s[skip_blanks(s, at, end)..end]
+    if rest.starts_with("@ts-expect-error") { return .Some((from, DirectiveKind.Expect)) }
+    if rest.starts_with("@ts-ignore") { return .Some((from, DirectiveKind.Ignore)) }
+    .None
+}
+
+priv fn skip_blanks(s: str, from: u64, end: u64) -> u64 {
+    let at = from
+    while at < end && is_blank(s.byte(at)) { at += 1 }
+    at
+}
+
+priv fn is_nocheck(s: str, from: u64, end: u64) -> bool {
+    let at = skip_blanks(s, if from < end && s.byte(from) == '/' { from + 1 } else { from }, end)
+    if !s[at..end].starts_with("@ts-nocheck") { return false }
+    at + 11 == end || s.byte(at + 11) == ':' || is_blank(s.byte(at + 11))
+}
+
+priv fn is_blank(c: u8) -> bool { c is ' ' | '\t' | '\r' }
+
+priv fn kinds_in(s: str) -> Vec<DirectiveKind> fails { Syntax } { [d.kind for d in directives(s, scan(s)?)] }
+
+test "directives are read from comments only" {
+    let found = kinds_in("//@ts-nocheck\nf('// @ts-ignore'); // @ts-ignore why\n/* a\n * @ts-expect-error */ // no @ts-ignore\n// @ts-nocheck\n")?
+    assert found.len() == 3
+    assert found[0] == DirectiveKind.NoCheck && found[1] == DirectiveKind.Ignore && found[2] == DirectiveKind.Expect
+}

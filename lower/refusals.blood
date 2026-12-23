@@ -1,0 +1,39 @@
+namespace lower
+
+/// Reports `var`, at the declaration without its modifiers and semicolon.
+pub fn Lower.not_var(mut l: Lower, a: syntax.Ast, id: u32) {
+    let .Var { kind: .Var, decls, .. } = a.nodes[id].data else { return }
+    let text = a.files[a.file_of(id)].text
+    let start = a.nodes[decls[0]].start.to_u64()
+    while start > 0 && !text[0..start].ends_with("var") { start = text.floor_char_boundary(start - 1) }
+    l.diags.push(check.Diag { node: id, code: syntax.RBXTS, text: rbxts.NO_VAR.clone(), span: .Some((start.to_u32() - 3, a.nodes[decls[decls.len() - 1]].end)) })
+}
+
+/// Reports a comparison roblox-ts refuses. Answers whether it goes no further with it.
+pub fn Lower.not_compared(mut l: Lower, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> bool {
+    if op == syntax.Op.LooseEq {
+        l.refuse(id, rbxts.NO_EQUALS_EQUALS)
+        return true
+    }
+    if op == syntax.Op.LooseNe {
+        l.refuse(id, rbxts.NO_EXCLAMATION_EQUALS)
+        return true
+    }
+    if op is .Lt | .Gt | .Le | .Ge {
+        let x = l.type_of(a, left)
+        let y = l.type_of(a, right)
+        // roblox-ts asks for a number on the left both times.
+        let number = l.always(x, .Num, .None)
+        if (!l.always(x, .Str, .None) && !number) || (!l.always(y, .Str, .None) && !number) {
+            l.refuse(id, rbxts.NO_NON_NUMBER_STRING_RELATION_OPERATOR)
+        }
+    }
+    false
+}
+
+/// Whether the item of a pattern is `...rest`, which is reported.
+pub fn Lower.is_rest(mut l: Lower, a: syntax.Ast, item: u32) -> bool {
+    if !(a.nodes[item].data is .PatItem { rest: true, .. } | .Spread(_)) { return false }
+    l.refuse(item, rbxts.NO_SPREAD_DESTRUCTURING)
+    true
+}

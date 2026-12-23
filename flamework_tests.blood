@@ -14,7 +14,15 @@ priv fn rewritten(name: str) -> Result<Prepared, str> needs { std.sys.Fs } fails
     let .Ok(lib) = shared else { return .Err("the library does not parse") }
     for _ in lib.files { project.places.push(flamework.Place { package: "@rbxts/compiler-types", path: "types/lib", own: false }) }
     project.places.push(flamework.Place { package: "game", path: "out/$name" })
-    prepare(lib.clone(), [Source { path: "$name.ts", text: std.sys.Fs.read_text("golden/flamework/$name.ts")? }], move project)
+    prepared(lib.clone(), [Source { path: "$name.ts", text: std.sys.Fs.read_text("golden/flamework/$name.ts")? }], move project)
+}
+
+/// What Flamework makes of a program, or its problems as lines.
+priv fn prepared(move shared: syntax.Ast, modules: Vec<Source>, move project: flamework.Project) -> Result<Prepared, str> {
+    match prepare(move shared, modules, move project) {
+        .Ok(done) => .Ok(move done)
+        .Err(refusal) => .Err(report.plain(refusal.files, refusal.problems))
+    }
 }
 
 /// The tokens of some TypeScript that do not depend on how it was laid out.
@@ -170,7 +178,7 @@ test "a global that is a type and a value is identified by its value" {
         shared = syntax.parse_as(move shared, "second.d.ts", "declare const Both: number;", .Global)?
         for path in ["first", "second", "out/m"] { project.places.push(flamework.Place { package: "@x/lib", path: path.clone(), own: path == "out/m" }) }
         let text = "interface Generic { _flamework_macro_generic: [Both, 'id'] }\n/** @metadata macro */\ndeclare function id(meta?: Generic): string;\nid();"
-        let made = prepare(move shared, [Source { path: "m.ts", text: move text }], move project)
+        let made = prepared(move shared, [Source { path: "m.ts", text: move text }], move project)
         assert made is .Ok(done) && done.modules[0].text.ends_with("id(\"@x/lib:second@Both\" as never);")
     }
 }

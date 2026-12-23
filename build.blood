@@ -1,0 +1,83 @@
+namespace bloodmoon
+
+/// One module of a program.
+pub struct Source {
+    pub path: str
+    pub text: str
+}
+
+/// Why a program was refused, and the files it is about.
+pub struct Refusal {
+    pub files: Vec<syntax.SourceFile>
+    pub problems: Vec<syntax.Problem>
+}
+
+/// The Luau for each module, in order, or what roblox-ts would say against them.
+pub fn build(move shared: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, Refusal> {
+    let a = match read(move shared, modules) {
+        .Ok(tree) => move tree
+        .Err(refusal) => { return .Err(move refusal) }
+    }
+    let c = check.check(a)
+    let found: Vec<syntax.Problem> = []
+    let made: Vec<str> = []
+    for i in 0..a.files.len() {
+        if a.files[i].origin != syntax.Origin.Module { continue }
+        found.append_move(report.before_lowering(a, i, c.diags, false))
+        // roblox-ts reads the types of every file, but looks no further once one is wrong.
+        if found.len() > 0 { continue }
+        let done = lower.file(move c, a, i, lower.Place.standard())
+        for d in done.diags { found.push(d.locate(a)) }
+        made.push(done.code.clone())
+        c = move done.checker
+    }
+    if found.len() == 0 { return .Ok(move made) }
+    .Err(refused(move a, move found))
+}
+
+/// The tree of a program, or why a file of it cannot be read.
+pub fn read(move shared: syntax.Ast, modules: Vec<Source>) -> Result<syntax.Ast, Refusal> {
+    let a = move shared
+    for s in modules {
+        a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
+            syntax.Syntax { at, text: why } => { return .Err(unread(s, at, why)) }
+        }
+    }
+    .Ok(move a)
+}
+
+/// What Bloodmoon says of a file it cannot read.
+pub fn unread(s: Source, at: u32, why: str) -> Refusal {
+    let file = syntax.SourceFile { path: s.path.clone(), text: s.text.clone(), root: 0, first: 0, origin: .Module }
+    Refusal { files: [move file], problems: [syntax.Problem { file: 0, start: at, end: at, code: syntax.OWN, text: why.clone() }] }
+}
+
+/// The problems found in `a`, in the order roblox-ts gives them.
+pub fn refused(move a: syntax.Ast, move found: Vec<syntax.Problem>) -> Refusal {
+    let all = move found
+    syntax.tidy(mut all)
+    Refusal { files: std.mem.take(mut a.files), problems: move all }
+}
+
+/// The type of everything in `text`, for `oracle/types.mjs` to compare with TypeScript's.
+pub fn types_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
+    let a = try { syntax.parse_file(move shared, path, text)? } catch {
+        syntax.Syntax { at, text: why } => { return .Err(at_place(path, text, at, why)) }
+    }
+    let c = check.check(a)
+    .Ok(c.dump(a, a.files.len() - 1))
+}
+
+/// The tree of `text`, for `oracle/tree.mjs` to compare with TypeScript's.
+pub fn tree_of(path: str, text: str) -> Result<str, str> {
+    let a = try { syntax.parse_file(syntax.Ast.new(), path, text)? } catch {
+        syntax.Syntax { at, text: why } => { return .Err(at_place(path, text, at, why)) }
+    }
+    .Ok(a.dump(0))
+}
+
+/// A line about what does not parse.
+pub fn at_place(path: str, text: str, at: u32, why: str) -> str {
+    let place = syntax.line_col(text, at)
+    "$path:${place.0}:${place.1}: error bloodmoon: $why"
+}

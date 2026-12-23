@@ -172,10 +172,6 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
 
     for i in p.order {
         let f = p.ast.files[i].clone()
-        if !site.options.comment_directives { wrong.push(silencers(f.path, f.text)) }
-        if site.options.comment_directives && silencers(f.path, f.text) != "" {
-            wrong.push(problem(f.path, f.text, 0, 0, "Bloodmoon does not support comments that silence TypeScript"))
-        }
         if c.text("rootDir") != "" && !rojo.is_under(f.path, c.text("rootDir")) {
             let why = "File '${f.path}' is not under 'rootDir' '${c.text("rootDir")}'. 'rootDir' is expected to contain all source files."
             if p.asked.lookup(f.path) is .Some(spec) {
@@ -188,12 +184,16 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         if c.text("jsx") != "react" { wrong.push(needs_jsx(p.ast, i, c.text("jsx"))) }
     }
     let checker = check.check(p.ast)
-    wrong.push(problems(p.ast, checker.diags))
+    // Only the files being compiled may not silence TypeScript.
+    for i in 0..p.ast.files.len() {
+        let silencing = site.options.comment_directives || !p.order.contains(i)
+        wrong.push(report.lines(p.ast, report.before_lowering(p.ast, i, checker.diags, silencing)))
+    }
     if wrong != "" { fail Refused { text: wrong.trim() } }
     let made: Vec<(str, str)> = []
     for i in p.order {
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
-        wrong.push(problems(p.ast, done.diags))
+        wrong.push(report.lines(p.ast, [d.locate(p.ast) for d in done.diags]))
         made.push((translator.output(p.ast.files[i].path), done.code.clone()))
         checker = move done.checker
     }

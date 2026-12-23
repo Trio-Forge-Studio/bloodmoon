@@ -1,29 +1,7 @@
 namespace bloodmoon
 
-/// One module of a program.
-pub struct Source {
-    pub path: str
-    pub text: str
-}
-
-/// The Luau for `text`, or its problems as `path:line:col: message` lines.
-priv fn compile(path: str, text: str) -> Result<str, str> {
-    match stand_in() {
-        .Ok(shared) => compile_with(shared.clone(), path, text)
-        .Err(why) => .Err(why.clone())
-    }
-}
-
-/// The Luau for `text`, given the declarations every module sees.
-pub fn compile_with(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
-    match compile_all(move shared, [Source { path: path.clone(), text: text.clone() }]) {
-        .Ok(files) => .Ok(files[0].clone())
-        .Err(found) => .Err(found.clone())
-    }
-}
-
 /// The small library used until the real one checks.
-priv fn stand_in() -> Result<syntax.Ast, str> {
+pub fn stand_in() -> Result<syntax.Ast, str> {
     .Ok(check.libraries() catch {
         syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
     })
@@ -41,97 +19,7 @@ pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
     }
 }
 
-/// The Luau for each module, in order, or the problems of all of them.
-pub fn compile_all(move shared: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, str> {
-    let a = move shared
-    for s in modules {
-        a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
-            syntax.Syntax { at, text: why } => { return .Err(project.problem(s.path, s.text, at, 0, why)) }
-        }
-    }
-    let c = check.check(a)
-    let found = project.problems(a, c.diags)
-    if found != "" { return .Err(move found) }
-    let made: Vec<str> = []
-    let refused = ""
-    for i in 0..a.files.len() {
-        if a.files[i].origin != syntax.Origin.Module { continue }
-        let done = lower.file(move c, a, i, lower.Place.standard())
-        refused.push(project.problems(a, done.diags))
-        made.push(done.code.clone())
-        c = move done.checker
-    }
-    if refused == "" { .Ok(move made) } else { .Err(move refused) }
-}
-
-/// A program after Flamework, before it is compiled.
-pub struct Prepared {
-    pub project: flamework.Project
-    /// The modules, those Flamework changed as it left them.
-    pub modules: Vec<Source>
-}
-
-/// Runs Flamework over a program that `setup` describes, or gives the problems of both.
-pub fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move setup: flamework.Project) -> Result<Prepared, str> {
-    let a = move shared
-    let first = a.files.len()
-    for s in modules {
-        a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
-            syntax.Syntax { at, text: why } => { return .Err(project.problem(s.path, s.text, at, 0, why)) }
-        }
-    }
-    let c = check.check(a)
-    let found = project.problems(a, c.diags)
-    if found != "" { return .Err(move found) }
-    let done = flamework.rewrite(move c, a, move setup)
-    let refused = project.problems(a, done.diags)
-    if refused != "" { return .Err(move refused) }
-    let out: Vec<Source> = []
-    for i in 0..modules.len() {
-        let text = if done.texts[first + i] is .Some(new) { new.clone() } else { modules[i].text.clone() }
-        out.push(Source { path: modules[i].path.clone(), text: move text })
-    }
-    .Ok(Prepared { project: move done.project, modules: move out })
-}
-
-/// The Luau for a file of the project in `dir`, by way of Flamework when the project uses it.
-/// With `only_text`, the TypeScript Flamework leaves is the answer.
-priv fn compile_in(dir: str, move shared: syntax.Ast, path: str, text: str, only_text: bool) -> Result<str, str> needs { std.sys.Fs, std.sys.Random } {
-    try {
-        let .Some(setup) = flamework.setup(dir)? else { return compile_with(move shared, path, text) }
-        let project = setup.project(shared, path)?
-        let done = match prepare(shared.clone(), [Source { path: path.clone(), text: text.clone() }], move project) {
-            .Ok(all) => all.clone()
-            .Err(found) => { return .Err(found.clone()) }
-        }
-        if only_text { return .Ok(done.modules[0].text.clone()) }
-        let made = compile_with(move shared, path, done.modules[0].text)
-        if made is .Ok(_) { std.sys.write_text(setup.build_path(), done.project.build.write())? }
-        move made
-    } catch {
-        flamework.Refused { text: why } => .Err("error: $why")
-        std.sys.IoError { .. } => .Err("error: cannot write flamework.build")
-    }
-}
-
-/// The type of everything in `text`, for `oracle/types.mjs` to compare with TypeScript's.
-pub fn types_of(move shared: syntax.Ast, path: str, text: str) -> Result<str, str> {
-    let a = try { syntax.parse_file(move shared, path, text)? } catch {
-        syntax.Syntax { at, text: why } => { return .Err(project.problem(path, text, at, 0, why)) }
-    }
-    let c = check.check(a)
-    .Ok(c.dump(a, a.files.len() - 1))
-}
-
-/// The tree of `text`, for `oracle/tree.mjs` to compare with TypeScript's.
-pub fn tree_of(path: str, text: str) -> Result<str, str> {
-    let a = try { syntax.parse_file(syntax.Ast.new(), path, text)? } catch {
-        syntax.Syntax { at, text: why } => { return .Err(project.problem(path, text, at, 0, why)) }
-    }
-    .Ok(a.dump(0))
-}
-
-const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau]\n       bloodmoon FILE.ts [-o FILE.luau]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n\n--project DIR, first, uses the real declarations of the packages in DIR/node_modules,\nand Flamework's transformer when DIR/tsconfig.json lists it.\nThen --transformed FILE.ts prints the TypeScript that transformer leaves.\n"
+const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --batch DIR\n\n  --json         print the problems as a JSON array\n  --types        print the type of everything in the file\n  --tree         print the tree of the file\n  --project DIR  with one file: use the real declarations of the packages in\n                 DIR/node_modules, and Flamework's transformer when DIR/tsconfig.json lists it\n  --transformed  with --project and one file: print the TypeScript that transformer leaves\n"
 
 /// Whether the command line asks for a whole project rather than for one file.
 priv fn wants_project(args: Vec<str>) -> bool {
@@ -161,30 +49,45 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--each" { return compile_each(args.slice(1, args.len())) }
     if wants_project(args) { return compile_project(args) }
-    let made = stand_in()
-    let dir: Option<str> = .None
-    if args.len() > 2 && args[0] == "--project" {
-        made = real_library(args[1])
-        dir = .Some(args[1].clone())
-        args = args.slice(2, args.len())
+    let style: report.Style = if !std.sys.Stdio.is_tty(2) { .Plain } else if std.sys.Env.var("NO_COLOR") is .Some(_) { .Pretty } else { .Color }
+    let path = ""
+    let to = ""
+    let project = ""
+    let dump = ""
+    let folder = ""
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--json" {
+            style = .Json
+        } else if args[i] == "--types" || args[i] == "--tree" || args[i] == "--transformed" {
+            dump = args[i].clone()
+        } else if args[i] == "--batch" && i + 1 < args.len() {
+            folder = args[i + 1].clone()
+            i += 1
+        } else if args[i] == "-o" && i + 1 < args.len() && to == "" {
+            to = args[i + 1].clone()
+            i += 1
+        } else if args[i] == "--project" && i + 1 < args.len() {
+            project = args[i + 1].clone()
+            i += 1
+        } else if !args[i].starts_with("-") && path == "" {
+            path = args[i].clone()
+        } else {
+            path = ""
+            break
+        }
+        i += 1
     }
-    if args.len() == 2 && args[0] == "--batch" && made is .Ok(tree) { return batch(tree, args[1]) }
-    let dumps = args.len() == 2 && (args[0] == "--types" || args[0] == "--tree" || (args[0] == "--transformed" && dir is .Some(_)))
-    if args.len() != 1 && !dumps && !(args.len() == 3 && args[1] == "-o") {
+    if (path == "") == (folder == "") || (dump == "--transformed" && project == "") {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
-    let path = args[if dumps { 1 } else { 0 }].clone()
-    let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("bloodmoon: cannot read $path")
-            return 1
-        }
-        std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("bloodmoon: $path is not UTF-8")
-            return 1
-        }
+    let text = ""
+    if folder == "" {
+        let .Some(read) = source(path) else { return 1 }
+        text = read.clone()
     }
+    let made = if project == "" { stand_in() } else { real_library(project) }
     let shared = match move made {
         .Ok(tree) => tree
         .Err(why) => {
@@ -192,14 +95,28 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
             return 1
         }
     }
-    match if dumps && args[0] == "--tree" { tree_of(path, text) } else if dumps && args[0] == "--types" { types_of(move shared, path, text) } else if dir is .Some(project) { compile_in(project, move shared, path, text, dumps) } else { compile_with(move shared, path, text) } {
-        .Err(found) => {
-            std.sys.Stdio.eprintln(found.trim())
+    if folder != "" { return batch(shared, folder) }
+    if dump == "--types" || dump == "--tree" {
+        match if dump == "--tree" { tree_of(path, text) } else { types_of(move shared, path, text) } {
+            .Err(why) => {
+                std.sys.Stdio.eprintln(why.trim())
+                return 1
+            }
+            .Ok(shown) => {
+                let _ = try { std.sys.Stdio.write_out(shown)? } catch { std.sys.IoError { .. } => { return 1 } }
+                return 0
+            }
+        }
+    }
+    let source = Source { path: path.clone(), text: move text }
+    match if project == "" { build(move shared, [move source]) } else { build_in(project, move shared, source, dump != "") } {
+        .Err(refusal) => {
+            std.sys.Stdio.eprintln(report.write(refusal.files, refusal.problems, style).trim_end())
             1
         }
-        .Ok(code) => {
+        .Ok(files) => {
             try {
-                if args.len() == 3 { std.sys.write_text(args[2], code)? } else { std.sys.Stdio.write_out(code)? }
+                if to != "" { std.sys.write_text(to, files[0])? } else { std.sys.Stdio.write_out(files[0])? }
                 0
             } catch {
                 std.sys.IoError { .. } => {
@@ -211,22 +128,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Rand
     }
 }
 
-test "a file compiles end to end" {
-    assert compile("t.ts", "export const x = 1 + 2;") == Result<str, str>.Ok("-- Compiled with roblox-ts v3.0.0-dev-d850993\nlocal x = 1 + 2\nreturn {\n\tx = x,\n}\n")
-}
-
-test "modules see global names and not each other's" {
-    let first = Source { path: "a.ts", text: "const mine = shared;" }
-    let base = stand_in()
-    assert base is .Ok(_)
-    let .Ok(lib) = base else { return }
-    let shared = syntax.parse_as(lib.clone(), "g.d.ts", "declare const shared: number;", .Global)?
-    let made = compile_all(shared.clone(), [first.clone(), Source { path: "b.ts", text: "const mine = 'x' + shared;" }])
-    assert made is .Ok(files) && files.len() == 2 && files[1].contains("'x'")
-    let refused = compile_all(move shared, [move first, Source { path: "b.ts", text: "print(mine);" }])
-    assert refused == Result<Vec<str>, str>.Err("b.ts:1:7: error TS2304: Cannot find name 'mine'.\n")
-}
-
-test "a problem is reported where it is" {
-    assert compile("t.ts", "let a = 1;\nlet b: string = a;") == Result<str, str>.Err("t.ts:2:17: error TS2322: Type 'number' is not assignable to type 'string'.\n")
+priv fn source(path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloodmoon: cannot read $path")
+            .None
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bloodmoon: $path is not UTF-8")
+            .None
+        }
+    }
 }

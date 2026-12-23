@@ -47,29 +47,91 @@ test "output matches roblox-ts byte for byte" {
     }
 }
 
-/// `golden/refused/NAME.ts` holds declarations, then one case per line after `// ---`.
-/// The same line of `NAME.txt` is `ok`, or what roblox-ts says against it.
-test "the same lines are refused" {
+/// `golden/refused/NAME.ts` holds declarations, then one case per line after `// ---`, with
+/// `⏎` for a line break inside it. Each case is compiled on its own after the declarations.
+/// The same line of `NAME.txt` is `ok`, or everything roblox-ts says against it, separated
+/// by tabs: `COLUMN+LENGTH CODE MESSAGE`, or `crash MESSAGE` where roblox-ts itself fails.
+///
+/// A case that Bloodmoon gets wrong says so in a comment at its end, which must be true:
+/// `// missed: why` when only one of the two refuses it, `// differs: why` when both do but
+/// for different reasons or places, and `// wording: why` when only a message differs.
+test "the same cases are refused, for the same reasons" {
     provide { std.sys.Host } {
         let waiting = pending()?
         let wrong: u64 = 0
         for entry in std.sys.Fs.list("golden/refused")? {
             let .Some(name) = source_stem(entry.name) else { continue }
             let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
-            let verdicts = std.sys.Fs.read_text("golden/refused/$name.txt")?
+            let wanted = std.sys.Fs.read_text("golden/refused/$name.txt")?.lines()
             let start = source.find("// ---\n")?
             let shared = source[0..start].clone()
             let cases = source[start + 7..].lines()
-            let wanted = verdicts.lines()
             assert cases.len() == wanted.len()
             for i in 0..cases.len() {
-                let made = compile(entry.name, "$shared${cases[i]}\n")
-                let same = made.is_ok() == (wanted[i] == "ok")
-                if !as_listed(same, "refused/${entry.name}: ${cases[i]}", waiting, "; roblox-ts says ${wanted[i]}") { wrong += 1 }
+                let marked = split_mark(cases[i])
+                let said = verdict(entry.name, shared, marked.0.replace("⏎", "\n"))
+                let key = "refused/${entry.name}: ${marked.0}"
+                if waiting.contains(key) {
+                    // Until it is ported, what Bloodmoon says against it is not held to anything.
+                    if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
+                    continue
+                }
+                let found = compare(said, wanted[i])
+                if found == marked.1 { continue }
+                std.sys.Stdio.eprintln("golden/refused/${entry.name}: ${marked.0}\n  marked: ${marked.1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
+                wrong += 1
             }
         }
         assert wrong == 0
     }
+}
+
+/// A case and what its comment says of it: `same` without one.
+priv fn split_mark(line: str) -> (str, str) {
+    for mark in ["missed", "differs", "wording"] {
+        let at = line.find(" // $mark: ") ?? line.len()
+        if at < line.len() { return (line[0..at].clone(), mark.clone()) }
+    }
+    (line.clone(), "same")
+}
+
+/// How two verdicts relate.
+priv fn compare(ours: str, theirs: str) -> str {
+    if ours == theirs { return "same" }
+    if (ours == "ok") != (theirs == "ok") { return "missed" }
+    if places(ours) == places(theirs) { "wording" } else { "differs" }
+}
+
+/// A verdict without its messages.
+priv fn places(verdict: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in verdict.split("\t") {
+        let words = part.split(" ")
+        out.push("${words[0]} ${if words.len() > 1 { words[1].clone() } else { "" }}")
+    }
+    out
+}
+
+/// What Bloodmoon says of a case, as `NAME.txt` would.
+priv fn verdict(path: str, shared: str, case: str) -> str {
+    let .Ok(shared_names) = stand_in() else { return "no library" }
+    let made = build(shared_names.clone(), [Source { path: path.clone(), text: "$shared$case\n" }])
+    let .Err(refusal) = made else { return "ok" }
+    let out: Vec<str> = []
+    for p in refusal.problems {
+        if p.start.to_u64() < shared.len() || refusal.files[p.file].path != path { return "a problem outside the case: ${p.text}" }
+        let text = refusal.files[p.file].text
+        let at = units(text, shared.len(), p.start.to_u64())
+        out.push("${at + 1}+${units(text, p.start.to_u64(), p.end.to_u64())} ${report.code_name(p.code)} ${p.text.replace("\n", "\\n")}")
+    }
+    std.text.join(out, "\t")
+}
+
+/// The UTF-16 units between two bytes.
+priv fn units(text: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to { n += syntax.utf16_units(text.byte(i)) }
+    n
 }
 
 test "what roblox-ts turns into Luau that does not load is refused" {

@@ -1275,7 +1275,6 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.is_lib(id) { c.site = id }
     match a.nodes[id].data {
         .Var { kind, decls, mods } => {
-            if kind is .Var { c.report(id, 0, "roblox-ts does not support `var`; use `let` or `const`") }
             for d in decls {
                 let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
                 if definite { c.check_definite(a, d, mods.declared) }
@@ -1532,10 +1531,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .True => FRESH_TRUE
         .False => FRESH_FALSE
-        .Null => {
-            c.report(id, 0, "roblox-ts does not support `null`; use `undefined`")
-            ANY
-        }
+        .Null => NULL
         .Paren(expr) => c.expr(a, expr, wanted)
         .As { expr, ty } => {
             let to = c.type_node(a, ty)
@@ -1838,22 +1834,19 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             BOOL
         }
         .Minus => {
-            if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`-` needs a number, not '${c.t.show(ty)}'") }
+            let _ = c.is_there(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
             if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
         }
         .Plus => {
-            c.report(id, 0, "roblox-ts does not support unary `+`; use `tonumber()`")
+            let _ = c.is_there(a, expr, ty)
             NUM
         }
         .BitNot => {
-            if !c.assignable(a, ty, NUM) { c.report(expr, 0, "`~` needs a number, not '${c.t.show(ty)}'") }
+            let _ = c.is_there(a, expr, ty)
             NUM
         }
-        .Typeof => {
-            c.report(id, 0, "roblox-ts does not support `typeof` on values; use `typeIs()`")
-            STR
-        }
+        .Typeof => STR
         .Void => UNDEFINED
         .Delete => {
             if a.nodes[a.skip_down(expr)].data is .Member { object, name, .. } {
@@ -1967,7 +1960,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         .Add => {
             if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
             if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
-            c.report(id, 2365, "Operator '+' cannot be applied to types '${c.t.show(x)}' and '${c.t.show(y)}'.")
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(c.t.widen(x))}' and '${c.t.show(c.t.widen(y))}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
@@ -1975,24 +1968,20 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if !c.assignable(a, y, NUM) { c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
             NUM
         }
-        .Eq | .Ne => {
+        .Eq | .Ne | .LooseEq | .LooseNe => {
             if !c.comparable(a, x, y) {
                 c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(c.t.regular(x))}' and '${c.t.show(c.t.regular(y))}' have no overlap.")
             }
             BOOL
         }
-        .LooseEq => {
-            c.report(id, 0, "roblox-ts does not support `==`; use `===`")
-            BOOL
-        }
-        .LooseNe => {
-            c.report(id, 0, "roblox-ts does not support `!=`; use `!==`")
-            BOOL
-        }
         .Lt | .Gt | .Le | .Ge => {
-            let numbers = c.assignable(a, x, NUM) && c.assignable(a, y, NUM)
-            let strings = c.assignable(a, x, STR) && c.assignable(a, y, STR)
-            if !numbers && !strings { c.report(id, 2365, "Only two numbers or two strings can be ordered, not '${c.t.show(x)}' and '${c.t.show(y)}'.") }
+            let from = c.t.widen(x)
+            let to = c.t.widen(y)
+            let left_num = c.assignable(a, from, NUM)
+            let right_num = c.assignable(a, to, NUM)
+            if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(from)}' and '${c.t.show(to)}'.")
+            }
             BOOL
         }
         .Comma => {
