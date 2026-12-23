@@ -1,14 +1,14 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Comments and odd places
--- before 
+-- before
 TS.try(function()
 	print("in")
 	-- last of the block
 end, function(e)
 	-- only a comment
 end, function()
-	-- first 
+	-- first
 	print("fin")
 end)
 local hits = 0
@@ -54,24 +54,24 @@ local function hoisted(n)
 	local value, helper
 	local later = function()
 		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, { value + helper() }
+			return TS.TRY_RETURN, table.pack(value + helper())
 		end, function()
-			return TS.TRY_RETURN, { -1 }
+			return TS.TRY_RETURN, table.pack(-1)
 		end)
 		if _exitType then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		end
 	end
 	value = n
 	local deep
 	function helper()
 		local _exitType, _returns = TS.try(function()
-			return TS.TRY_RETURN, { deep }
+			return TS.TRY_RETURN, table.pack(deep)
 		end, nil, function()
 			bump()
 		end)
 		if _exitType then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		end
 	end
 	deep = 10
@@ -104,12 +104,12 @@ local function cases(n)
 		end
 		if _fallthrough or n == 3 then
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { "three" }
+				return TS.TRY_RETURN, table.pack("three")
 			end, nil, function()
 				print("leaving")
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		local _exitType, _returns = TS.try(function()
@@ -132,13 +132,13 @@ local counter = {
 				error("negative")
 			end
 			self.n += by
-			return TS.TRY_RETURN, { self.n }
+			return TS.TRY_RETURN, table.pack(self.n)
 		end, function(e)
 			print(e)
-			return TS.TRY_RETURN, { self.n }
+			return TS.TRY_RETURN, table.pack(self.n)
 		end)
 		if _exitType then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		end
 	end,
 	read = function(self)
@@ -146,12 +146,12 @@ local counter = {
 			local inner = function()
 				return self.n
 			end
-			return TS.TRY_RETURN, { inner() }
+			return TS.TRY_RETURN, table.pack(inner())
 		end, nil, function()
 			self.n = 0
 		end)
 		if _exitType then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		end
 	end,
 }
@@ -161,10 +161,9 @@ local function needs(o, xs)
 	local i = 0
 	while true do
 		local _exitType, _returns = TS.try(function()
-			local _exp = xs
 			local _original = i
 			i += 1
-			if _exp[_original + 1] == nil then
+			if xs[_original + 1] == nil then
 				local _result = o.a
 				if _result ~= nil then
 					_result = _result.b
@@ -173,7 +172,7 @@ local function needs(o, xs)
 				if _condition == nil then
 					_condition = i
 				end
-				return TS.TRY_RETURN, { _condition }
+				return TS.TRY_RETURN, table.pack(_condition)
 			end
 			if i > 2 then
 				local _original_1 = i
@@ -193,10 +192,10 @@ local function needs(o, xs)
 			else
 				_result = i
 			end
-			return TS.TRY_RETURN, { _result }
+			return TS.TRY_RETURN, table.pack(_result)
 		end)
 		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		elseif _exitType then
 			continue
 		end
@@ -205,29 +204,29 @@ end
 -- The value of an expression, dropped or kept
 local function voids(f)
 	local _exitType, _returns = TS.try(function()
-		return TS.TRY_RETURN, { f() }
+		return TS.TRY_RETURN, table.pack(f())
 	end, function()
 		local _ = 0
-		return TS.TRY_RETURN, { nil }
+		return TS.TRY_RETURN, table.pack(nil)
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 local function nothingLeft(b)
 	local _exitType, _returns = TS.try(function()
 		if b then
-			return TS.TRY_RETURN, {}
+			return TS.TRY_RETURN, table.pack(nil)
 		end
 	end, function(e)
 		error(e)
 	end, function()
 		if not b then
-			return TS.TRY_RETURN, {}
+			return TS.TRY_RETURN, table.pack(nil)
 		end
 	end)
 	if _exitType then
-		return unpack(_returns)
+		return unpack(_returns, 1, _returns.n)
 	end
 end
 -- Three deep, leaving by all of them
@@ -237,10 +236,9 @@ local function deep(way)
 		local _exitType, _returns = TS.try(function()
 			local _exitType_1, _returns_1 = TS.try(function()
 				local _exitType_2, _returns_2 = TS.try(function()
-					local _i = i
-					table.insert(seen, _i)
+					table.insert(seen, i)
 					if way == 1 then
-						return TS.TRY_RETURN, { #seen }
+						return TS.TRY_RETURN, table.pack(#seen)
 					end
 					if way == 2 then
 						return TS.TRY_BREAK
@@ -274,7 +272,7 @@ local function deep(way)
 			table.insert(seen, 60)
 		end)
 		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		elseif _exitType == TS.TRY_BREAK then
 			break
 		elseif _exitType then
@@ -287,12 +285,12 @@ local function finallyWins(way)
 	for _, x in { 1, 2, 3 } do
 		local _exitType, _returns = TS.try(function()
 			if way == 1 then
-				return TS.TRY_RETURN, { "try" }
+				return TS.TRY_RETURN, table.pack("try")
 			end
 			error("bad")
 		end, function()
 			if way == 2 then
-				return TS.TRY_RETURN, { "catch" }
+				return TS.TRY_RETURN, table.pack("catch")
 			end
 			error("again")
 		end, function()
@@ -304,7 +302,7 @@ local function finallyWins(way)
 			end
 		end)
 		if _exitType == TS.TRY_RETURN then
-			return unpack(_returns)
+			return unpack(_returns, 1, _returns.n)
 		elseif _exitType == TS.TRY_BREAK then
 			break
 		elseif _exitType then
