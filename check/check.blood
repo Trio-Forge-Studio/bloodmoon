@@ -670,7 +670,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
     let widened = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
     if a.nodes[name].data is .Ident(_) { widened = c.without_empty(widened) }
     c.t.settle_literal(widened)
-    c.bind_from(a, name, widened, .Some(e))
+    c.bind_from(a, name, c.t.any_symbol(widened), .Some(e))
     .Some(given)
 }
 
@@ -910,54 +910,22 @@ pub fn Checker.expect_assignable(mut c: Checker, a: syntax.Ast, node: u32, given
         let shown = if c.t.is_unit(wanted) || c.has_literal(wanted) { c.t.show(given) } else { c.t.show(c.t.widen(given)) }
         let what = if code == 2345 { "Argument of type" } else { "Type" }
         let slot = if code == 2345 { "parameter of type" } else { "type" }
+        let up = a.parent(node)
+        if code == 1360 && a.nodes[up].data is .Satisfies { .. } {
+            c.report(up, code, "Type '$shown' does not satisfy the expected type '${c.t.show(wanted)}'.")
+            return
+        }
         c.report(node, code, "$what '$shown' is not assignable to $slot '${c.t.show(wanted)}'.")
         return
     }
     c.excess_props(a, node, wanted)
 }
 
-/// Reports properties of a literal that its target does not have.
-pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
-    // A cast gives another type, that has nothing to report. `as const` would not.
-    let at = node
-    loop {
-        match a.nodes[at].data {
-            .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => { at = expr }
-            _ => { break }
-        }
-    }
-    let .Object(props) = a.nodes[at].data else { return }
-    let targets: Vec<u32> = []
-    // Whether some target takes any number.
-    let listed = false
-    for part in c.t.parts(wanted) {
-        if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
-        if c.string_index(a, part) is .Some(_) { return }
-        if !c.t.is_stringy(part) && c.element_type(a, part) is .Some(_) { listed = true }
-        targets.push(part)
-    }
-    for p in props {
-        let key = match a.nodes[p].data {
-            .Prop { key, .. } | .MethodDef { key, .. } => key
-            .Short(name) => name
-            _ => { continue }
-        }
-        let .Some(name) = c.key_name(a, key) else { continue }
-        let known = listed && is_numeric(name)
-        for part in targets {
-            if c.prop(a, part, name) is .Some(_) { known = true }
-        }
-        if !known {
-            c.report(key, 2353, "Object literal may only specify known properties, and '$name' does not exist in type '${c.t.show(wanted)}'.")
-        }
-    }
-}
-
 /// Whether `ty` contains a literal type, so that literals meant for it stay literal.
 pub fn Checker.has_literal(c: Checker, ty: u32) -> bool {
     for part in c.t.parts(ty) {
         match c.t.kinds[part] {
-            .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } => { return true }
+            .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } | .UniqueSym { .. } => { return true }
             .Param { bound: .Some(b), .. } => {
                 for x in c.t.parts(b) {
                     if c.t.kinds[x] is .Keyof(_) | .Tpl { .. } | .Casing { .. } | .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .EnumLit { .. } { return true }
@@ -1255,14 +1223,12 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
         .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
         .TplText(raw) => c.t.str_lit(cooked(raw), true)
-        .Tpl { exprs, .. } => {
-            for e in exprs { let _ = c.expr(a, e, .None) }
-            if c.constant(a, id, .Some(id)) is .Text(whole) { c.t.str_lit(whole, true) } else { STR }
-        }
+        .Tpl { .. } => c.template_value(a, id, wanted)
         .True => FRESH_TRUE
         .False => FRESH_FALSE
         .Null => NULL
         .Paren(expr) => c.expr(a, expr, wanted)
+        .As { ty, .. } if is_const_word(a, ty) => c.const_cast(a, id, wanted)
         .As { expr, ty } => {
             let to = c.type_node(a, ty)
             let from = c.expr(a, expr, .Some(to))
@@ -1282,7 +1248,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let from = c.expr(a, expr, wanted)
             c.non_null(from)
         }
-        .Array(items) => c.array_literal(a, items, wanted)
+        .Array(items) => c.array_literal(a, id, items, wanted)
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
@@ -1467,6 +1433,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
     }
     if kind is .UniqueSym { .. } && c.key_from(by) is .Some(k) && c.prop(a, base, k.0) is .Some(p) { return c.read_type(p) }
+    if c.t.is_symbol(by) && c.index_for(a, base, by) is .Some(i) { return i.ty }
     if c.assignable(a, by, NUM) && c.element_type(a, base) is .Some(ty) { return ty }
     if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.string_index(a, base) is .Some(ty) { return ty }
     if c.t.is_union(by) {
@@ -1478,7 +1445,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     ANY
 }
 
-pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wanted: Option<u32>) -> u32 {
+pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<u32>, wanted: Option<u32>) -> u32 {
     let tuple: Vec<u32> = []
     let elem_wanted: Option<u32> = .None
     let is_tuple = false
@@ -1494,10 +1461,13 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         }
     }
     let types: Vec<u32> = []
+    let constant = in_const(a, id)
     for i in 0..items.len() {
         let want = if is_tuple { tuple.get_cloned(i) } else { elem_wanted }
         let ty = c.expr(a, items[i], want)
-        if a.nodes[items[i]].data is .Spread(_) {
+        if constant && (c.iterated(a, ty) is .Some(_) || !(a.nodes[items[i]].data is .Spread(_))) {
+            // `const_array` makes the tuple.
+        } else if a.nodes[items[i]].data is .Spread(_) {
             if is_tuple { c.report(items[i], 0, "Bloodmoon does not support spreading into a tuple yet") }
             if ty == NEVER {
                 // It counts as an array of nothing.
@@ -1508,10 +1478,11 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
                 c.report(items[i], 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
         } else if want is .None || (want is .Some(w) && !c.has_literal(w)) {
-            ty = c.t.widen(ty)
+            ty = c.t.any_symbol(c.t.widen(ty))
         }
         types.push(ty)
     }
+    if constant { return c.const_array(a, items, types) }
     if is_tuple { return c.t.tuple(move types) }
     let elem = c.t.union(types)
     c.array_of(elem)
@@ -1554,6 +1525,8 @@ pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, n
     for part in c.t.parts(t) {
         if c.prop(a, part, name) is .Some(p) {
             types.push(c.read_type(p))
+        } else if c.symbol_index(a, part, name) is .Some(ty) {
+            types.push(ty)
         } else if c.string_index(a, part) is .Some(ty) {
             types.push(ty)
         }
@@ -1569,6 +1542,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             BOOL
         }
         .Minus => {
+            if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
             let _ = c.is_there(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
             if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
@@ -1578,6 +1552,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             NUM
         }
         .BitNot => {
+            if c.symbol_operand("~", expr, ty, expr, ty) { return NUM }
             let _ = c.is_there(a, expr, ty)
             NUM
         }
@@ -1693,6 +1668,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
     }
     match op {
         .Add => {
+            if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
             if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
             if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
             c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(c.t.widen(x))}' and '${c.t.show(c.t.widen(y))}'.")
@@ -1713,6 +1689,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             BOOL
         }
         .Lt | .Gt | .Le | .Ge => {
+            if c.symbol_operand(a.operator_text(id), left, x, right, y) { return BOOL }
             let from = c.t.widen(x)
             let to = c.t.widen(y)
             let left_num = c.assignable(a, from, NUM)
@@ -1824,6 +1801,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Index { object, .. } && c.t.kinds[c.node_ty[object]] is .Space { .. } {
         c.report(target, 2540, "Cannot assign to '${a.text(target)}' because it is a read-only property.")
     }
+    c.index_writable(a, target)
     if a.nodes[target].data is .Index { object, .. } {
         if c.t.kinds[c.node_ty[object]] is .Ref { name, .. } && (name == "ReadonlyArray" || name == "ArrayLike") {
             c.report(target, 2542, "Index signature in type '${c.t.show(c.node_ty[object])}' only permits reading.")

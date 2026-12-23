@@ -5,7 +5,8 @@ namespace check
 /// What stands for a class in an error: its name.
 priv fn class_label(a: syntax.Ast, id: u32) -> u32 { if a.nodes[id].data is .Class { name: .Some(name), .. } { name } else { id } }
 
-priv fn key_of(a: syntax.Ast, m: u32) -> Option<u32> {
+/// The name a member of a class is declared by.
+pub fn key_of(a: syntax.Ast, m: u32) -> Option<u32> {
     match a.nodes[m].data {
         .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(key)
         _ => .None
@@ -17,7 +18,8 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let .Class { base: from, implements, members, mods, .. } = a.nodes[id].data else { return }
     let base = c.class_base(a, sym)
     for m in members { c.member_marks(a, id, m) }
-    c.duplicates(a, members, mods.declared)
+    c.duplicates(a, members, is_ambient(a, id))
+    c.shared_names(a, sym, members)
     if base is .Some(b) {
         c.check_mixin(a, class_label(a, id), sym)
         c.closed_base(a, id, from ?? id, b)
@@ -36,7 +38,7 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
             c.report(i, 2422, "A class can only implement an object type or intersection of object types with statically known members.")
         }
     }
-    if mods.declared { return }
+    if is_ambient(a, id) { return }
     let has_ctor = false
     for m in members {
         if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(body), .. } {
@@ -353,7 +355,7 @@ priv fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ba
                 if was_method || is_abstract(a, old.decl) { continue }
                 if was_accessor {
                     c.report(key, 2611, "'$name' is defined as an accessor in class '$theirs', but is overridden here in '$mine' as an instance property.")
-                } else if init is .None && !mods.declared && !mods.is_abstract && !whole.declared && c.overwrites(a, members, m) {
+                } else if init is .None && !mods.declared && !mods.is_abstract && !is_ambient(a, m) && c.overwrites(a, members, m) {
                     c.report(key, 2612, "Property '$name' will overwrite the base property in '$theirs'. If this is intentional, add an initializer. Otherwise, add a 'declare' modifier or remove the redundant declaration.")
                 }
             }

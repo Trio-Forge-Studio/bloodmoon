@@ -110,8 +110,8 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         let real = is_value(a, id)
         sym = b.held(text, .Space) ?? NO_SYM
         let value = b.held(text, .Value)
-        if sym == NO_SYM && real && value is .Some(func) && b.syms[func].kind is .Func {
-            // What a function holds is its own.
+        if sym == NO_SYM && real && value is .Some(func) && (b.syms[func].kind is .Func || (b.syms[func].kind is .Class && (ambient || !has_values(a, id)))) {
+            // What a function or class holds is its own.
             sym = func
             b.put(text, .Space, sym)
             b.members.insert(sym, Scope.new())
@@ -119,8 +119,8 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
             sym = b.symbol(text, .Namespace, id, mods.exported)
             b.put(text, .Space, sym)
             b.members.insert(sym, Scope.new())
-        } else if b.syms[sym].kind is .Func {
-            // Its own declarations are the calls it takes.
+        } else if b.syms[sym].kind is .Func | .Class {
+            // Its own declarations are the calls it takes, or what its instances have.
         } else if real && value is .None {
             // The declaration with values is the one the others go by.
             let first = b.syms[sym].decls[0]
@@ -132,7 +132,8 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         if b.syms[sym].kind is .ImportAlias { b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.") }
         if real {
             if value is .Some(old) {
-                if has_values(a, id) || !(b.syms[old].kind is .Namespace | .Func) { b.no_merging(a, name, old, ambient) }
+                let joined = b.syms[old].kind is .Class && sym == old && (ambient || !has_values(a, id))
+                if !joined && (has_values(a, id) || !(b.syms[old].kind is .Namespace | .Func)) { b.no_merging(a, name, old, ambient) }
             } else {
                 b.put(text, .Value, sym)
             }
@@ -157,7 +158,7 @@ pub fn Bound.after_namespace(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, 
 }
 
 /// Whether a declaration leaves a value of its own at run time.
-priv fn leaves_value(a: syntax.Ast, decl: u32) -> bool {
+pub fn leaves_value(a: syntax.Ast, decl: u32) -> bool {
     if is_ambient(a, decl) { return false }
     match a.nodes[decl].data {
         .Namespace { .. } => has_values(a, decl)
@@ -174,18 +175,33 @@ priv fn Bound.no_merging(mut b: Bound, a: syntax.Ast, name: u32, old: u32, ambie
             if ambient { return }
             for d in b.syms[old].decls {
                 if d != a.parent(name) && leaves_value(a, d) {
-                    b.report(name, 0, "Namespace merging is not supported!")
+                    b.refuse_merging(a, name, old)
                     return
                 }
             }
         }
         .Class => {
-            let text = if ambient || !has_values(a, a.parent(name)) { "Bloodmoon does not support a namespace merged with a class" } else { "Namespace merging is not supported!" }
-            b.report(name, 0, move text)
+            if ambient || !has_values(a, a.parent(name)) { b.report(name, 0, "Bloodmoon does not support a namespace merged with a class") } else { b.refuse_merging(a, name, old) }
         }
-        .Enum | .ConstEnum => b.report(name, 0, "Bloodmoon does not support a namespace merged with an enum")
+        .Enum | .ConstEnum => {
+            let counted = !ambient && has_values(a, a.parent(name)) && [d for d in b.syms[old].decls if leaves_value(a, d)].len() > 0
+            if counted { b.refuse_merging(a, name, old) } else { b.report(name, 0, "Bloodmoon does not support a namespace merged with an enum") }
+        }
         _ => b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
     }
+}
+
+/// Refuses the first namespace with values of those `name` and `sym` declare, as roblox-ts does.
+pub fn Bound.refuse_merging(mut b: Bound, a: syntax.Ast, name: u32, sym: u32) {
+    let first = a.parent(name)
+    for d in b.syms[sym].decls {
+        let earlier = !(a.nodes[first].data is .Namespace { .. }) || a.nodes[d].start < a.nodes[first].start
+        if a.nodes[d].data is .Namespace { .. } && leaves_value(a, d) && earlier { first = d }
+    }
+    for d in b.diags {
+        if d.node == first && d.code == syntax.RBXTS { return }
+    }
+    b.report(first, syntax.RBXTS, rbxts.NO_NAMESPACE_MERGING.clone())
 }
 
 /// Resolves what a namespace holds.
@@ -344,6 +360,19 @@ pub fn Checker.merge_space(mut c: Checker, a: syntax.Ast, sym: u32) {
     let shape = c.t.shapes[at].clone()
     for p in props { shape.props.push(p.clone()) }
     c.sym_ty.insert(sym, c.t.object(move shape))
+}
+
+/// Reports the static members of a class that the namespace merged with it declares again.
+pub fn Checker.shared_names(mut c: Checker, a: syntax.Ast, sym: u32, members: Vec<u32>) {
+    for m in members {
+        if !is_static(a, m) { continue }
+        let .Some(key) = key_of(a, m) else { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        if c.b.member_of(sym, name, .Value) is .Some(other) {
+            c.report(key, 2300, "Duplicate identifier '$name'.")
+            c.report(c.b.syms[other].decls[0], 2300, "Duplicate identifier '$name'.")
+        }
+    }
 }
 
 /// Checks a namespace and the statements in it.

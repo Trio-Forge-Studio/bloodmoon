@@ -8,6 +8,8 @@ priv struct Run {
     /// Some name is only known to be a string, or a number.
     by_str: bool = false
     by_num: bool = false
+    /// What the properties whose name is some symbol hold.
+    symbols: Vec<u32> = []
 }
 
 /// Whether TypeScript takes a property's name for a number: `"1.50"` is not one.
@@ -29,6 +31,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
     // Every shape the literal can take, once a union was spread into it.
     let forms: Vec<Shape> = [Shape {}]
     let whole: Vec<u32> = []
+    let constant = in_const(a, id)
     let any = false
     let spreads = false
     let run = Run {}
@@ -78,8 +81,16 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if want is .Some(w) { c.node_want.insert(p, w) }
         let ty = c.expr(a, value, want)
         let is_method = a.nodes[p].data is .MethodDef { .. }
-        if !is_method && (want is .None || (want is .Some(w) && !c.has_literal(w))) { ty = c.t.widen(ty) }
+        if constant {
+            ty = c.t.regular(ty)
+        } else if !is_method && (want is .None || (want is .Some(w) && !c.has_literal(w))) {
+            ty = c.t.any_symbol(c.t.widen(ty))
+        }
         let .Some(n) = name else {
+            if c.t.is_symbol(by) {
+                run.symbols.push(ty)
+                continue
+            }
             let numeric = !c.t.is_stringy(by) && by != ANY
             if numeric { run.by_num = true } else { run.by_str = true }
             run.held.push((ty, numeric))
@@ -88,10 +99,11 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if named.contains(n) { c.report(p, 1117, "An object literal cannot have multiple properties with the same name.") }
         named.insert(n.clone(), p)
         run.held.push((ty, is_numeric(n)))
-        put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p })
+        put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p, key: c.written_key(a, p) })
     }
     c.join_run(mut forms, run)
     if !spreads { forms[0].literal = true }
+    for f in mut forms { seal(mut f, constant) }
     let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     ty
@@ -139,15 +151,17 @@ priv fn Checker.wanted_index(mut c: Checker, a: syntax.Ast, target: u32, by: u32
 
 /// Puts what was written since the last spread over each form.
 priv fn Checker.join_run(mut c: Checker, mut forms: Vec<Shape>, run: Run) {
-    if run.held.len() == 0 { return }
+    if run.held.len() == 0 && run.symbols.len() == 0 { return }
     let next = run.shape.clone()
     if run.by_str { next.str_index = .Some(c.t.union([h.0 for h in run.held])) }
     if run.by_num { next.num_index = .Some(c.t.union([h.0 for h in run.held if h.1])) }
+    if run.symbols.len() > 0 { add_index(mut next, Index { key: SYMBOL, ty: c.t.union(run.symbols), readonly: false }) }
     for f in mut forms { c.join_shape(mut f, next) }
 }
 
 priv fn Checker.join_shape(mut c: Checker, mut shape: Shape, over: Shape) {
-    let empty = shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None
+    let empty = shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None && shape.more_index.len() == 0
+    shape.more_index = if empty { over.more_index.clone() } else { [] }
     // Only an index both sides have is still sure.
     shape.num_index = if empty { over.num_index } else { c.both_ways(shape.num_index, over.num_index) }
     shape.str_index = if empty { over.str_index } else { c.both_ways(shape.str_index, over.str_index) }

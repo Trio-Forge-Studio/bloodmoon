@@ -1,0 +1,126 @@
+namespace check
+
+/// Whether a type node is the `const` of `x as const`.
+pub fn is_const_word(a: syntax.Ast, ty: u32) -> bool { a.nodes[ty].data is .TName { name: "const", args } && args.len() == 0 }
+
+/// Whether `id` is written inside `as const`, where literals keep their types and nothing
+/// can be written. Only literals, parentheses and spreads lead there.
+pub fn in_const(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .As { ty, .. } => is_const_word(a, ty)
+        .Paren(_) | .Array(_) | .Tpl { .. } => in_const(a, up)
+        .Spread(_) => a.nodes[a.parent(up)].data is .Array(_) && in_const(a, up)
+        .Prop { value, .. } => value == id && in_const(a, a.parent(up))
+        .Short(_) => in_const(a, a.parent(up))
+        .Object(_) => a.nodes[id].data is .Spread(_) && in_const(a, up)
+        _ => false
+    }
+}
+
+/// Whether TypeScript lets `as const` stand after an expression.
+priv fn Checker.takes_const(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Str(_) | .Num(_) | .True | .False | .Array(_) | .Object(_) | .Tpl { .. } | .TplText(_) => true
+        .Paren(inner) => c.takes_const(a, inner)
+        .Unary { op: .Minus | .Plus, expr } => a.nodes[expr].data is .Num(_)
+        .Member { object, .. } | .Index { object, .. } => {
+            let sym = c.b.entity(a, a.skip_down(object))
+            sym != NO_SYM && c.b.syms[sym].kind is .Enum | .ConstEnum
+        }
+        _ => false
+    }
+}
+
+/// The type of `x as const`.
+pub fn Checker.const_cast(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
+    let .As { expr, .. } = a.nodes[id].data else { return ANY }
+    if !c.takes_const(a, expr) {
+        c.report(expr, 1355, "A 'const' assertions can only be applied to references to enum members, or string, number, boolean, array, or object literals.")
+    }
+    let ty = c.expr(a, expr, wanted)
+    c.t.regular(ty)
+}
+
+/// The type of the array literal `id` inside `as const`: a tuple nothing can write to. `types`
+/// holds that of each item, or of what it spreads.
+pub fn Checker.const_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, types: Vec<u32>) -> u32 {
+    let parts: Vec<u32> = []
+    let form = Form { readonly: true }
+    for i in 0..items.len() {
+        if !(a.nodes[items[i]].data is .Spread(_)) {
+            parts.push(c.t.regular(types[i]))
+            form.flags.push(.Req)
+        } else if c.t.kinds[types[i]] is .Tuple { .. } | .Param { .. } {
+            parts.push(types[i])
+            form.flags.push(.Variadic)
+        } else {
+            parts.push(c.iterated(a, types[i]) ?? ANY)
+            form.flags.push(.Rest)
+        }
+    }
+    c.tuple_type(a, parts, form)
+}
+
+/// Makes every member of an object literal read-only inside `as const`, and none elsewhere,
+/// whatever it spreads.
+pub fn seal(mut shape: Shape, constant: bool) {
+    for p in mut shape.props { p.readonly = constant }
+    for i in mut shape.more_index { i.readonly = constant }
+    shape.readonly_num = constant
+    shape.readonly_str = constant
+}
+
+/// The type of the key a property is written with, when that is a number or a symbol.
+pub fn Checker.written_key(mut c: Checker, a: syntax.Ast, prop: u32) -> u32 {
+    let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[prop].data else { return 0 }
+    let .Computed(by) = a.nodes[key].data else { return 0 }
+    if c.key_from(c.node_ty[by]) is .Some(named) { named.1 } else { 0 }
+}
+
+/// The type of a template: its text when all of it is known, a template type where a
+/// constant or a literal is wanted, and otherwise `string`.
+pub fn Checker.template_value(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
+    let .Tpl { texts, exprs } = a.nodes[id].data else { return STR }
+    let types: Vec<u32> = []
+    for e in exprs {
+        let ty = c.t.regular(c.expr(a, e, .None))
+        for p in c.t.parts(ty) {
+            if c.t.is_symbol(p) {
+                c.report(e, 2731, "Implicit conversion of a 'symbol' to a 'string' will fail at runtime. Consider wrapping this expression in 'String(...)'.")
+                break
+            }
+        }
+        types.push(if c.is_primitive(ty) { ty } else { STR })
+    }
+    let up = a.parent(a.skip_up(id))
+    if a.nodes[a.parent(id)].data is .Tagged { .. } { return STR }
+    if c.constant(a, id, .Some(id)) is .Text(whole) && whole != "" { return c.t.str_lit(whole, true) }
+    let texts = [cooked(text) for text in texts]
+    if in_const(a, id) || (a.nodes[up].data is .Index { index, .. } && a.skip_down(index) == id) { return c.template_type(texts, types) }
+    if wanted is .Some(w) {
+        for p in c.t.parts(w) {
+            if c.t.kinds[p] is .StrLit { .. } | .Tpl { .. } { return c.template_type(texts, types) }
+            if c.t.kinds[p] is .Param { .. } | .Access { .. } | .Keyof(_) | .Cond { .. } && c.base_bound(a, p) is .Some(b) && [x for x in c.t.parts(b) if c.t.is_stringy(x)].len() > 0 { return c.template_type(texts, types) }
+        }
+    }
+    STR
+}
+
+/// Whether a template keeps the type of what it holds.
+priv fn Checker.is_primitive(c: Checker, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if !(p == STR || p == NUM || p == UNDEFINED || c.t.is_unit(p) || c.t.is_stringy(p)) || c.t.kinds[p] is .UniqueSym { .. } { return false }
+    }
+    true
+}
+
+/// Reports a write to `x[key]` when that names a property that is read-only.
+pub fn Checker.index_writable(mut c: Checker, a: syntax.Ast, target: u32) {
+    let .Index { object, index, .. } = a.nodes[target].data else { return }
+    let base = c.non_null(c.node_ty[object])
+    if base == ANY || c.t.kinds[base] is .Space { .. } { return }
+    if c.key_from(c.node_ty[index]) is .Some(key) && c.prop(a, base, key.0) is .Some(p) && p.readonly {
+        c.report(target, 2540, "Cannot assign to '${key.0}' because it is a read-only property.")
+    }
+}
