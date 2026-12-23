@@ -1,52 +1,5 @@
 namespace check
 
-// What is known on each side of `&&`, `||` and `??`, as TypeScript's binder has it.
-
-/// Whether `id` decides between paths itself: TypeScript's `isLogicalExpression`.
-fn decides(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[id].data {
-        .Paren(expr) => decides(a, expr)
-        .Unary { op: .Not, expr } => decides(a, expr)
-        .Binary { op, .. } => op is .And | .Or | .Nullish
-        _ => false
-    }
-}
-
-/// The reference an expression stands for: TypeScript's `isMatchingReference`. A cast is a
-/// value of its own.
-pub fn referred(a: syntax.Ast, id: u32) -> u32 {
-    match a.nodes[id].data {
-        .Paren(expr) | .NonNull(expr) => referred(a, expr)
-        .Assign { left, .. } => referred(a, left)
-        .Binary { op: .Comma, right, .. } => referred(a, right)
-        _ => id
-    }
-}
-
-/// The expression whose test a condition is, for `Checker.narrow`.
-pub fn tested(a: syntax.Ast, id: u32) -> u32 {
-    match a.nodes[id].data {
-        .Paren(expr) | .NonNull(expr) | .Satisfies { expr, .. } => tested(a, expr)
-        _ => id
-    }
-}
-
-/// Whether a reference names what no flow narrows: a function, a class, an enum or a member
-/// of one, or a method.
-pub fn Checker.is_steady(c: Checker, a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[id].data {
-        .Ident(_) => {
-            let sym = c.b.of[id]
-            sym != NO_SYM && c.b.syms[sym].kind is .Func | .Class | .Enum | .Namespace | .Module
-        }
-        .Member { .. } | .Index { .. } => {
-            let .Some(decl) = c.node_prop.lookup(id) else { return false }
-            a.nodes[decl].data is .EnumMember { .. } | .Func { .. } | .Class { .. } | .Enum { .. } | .MMethod { opt: false, .. } | .CMethod { .. }
-        }
-        _ => false
-    }
-}
-
 /// Whether `id` writes an object out, which equals no other.
 pub fn is_new_object(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Object(_) | .Array(_) | .Func { kind: .Expr, .. } | .Class { .. } }
 
@@ -55,33 +8,4 @@ pub fn Checker.has_symbol(c: Checker, a: syntax.Ast, id: u32) -> bool {
     let .Index { object, index, .. } = a.nodes[id].data else { return true }
     if c.node_prop.contains(id) { return true }
     c.t.kinds[c.node_ty[object]] is .Tuple { .. } && c.t.plain(c.node_ty[index]) is .NumLit { .. }
-}
-
-/// Notes that the left side of `op` was truthy, or for `??` that it was there. `holds` is
-/// false for the opposite.
-pub fn Checker.narrow_left(mut c: Checker, a: syntax.Ast, op: syntax.Op, left: u32, holds: bool) {
-    if op == syntax.Op.Nullish && !decides(a, left) {
-        c.narrow_ref(a, left, if holds { Test.Present } else { Test.Nullish })
-    } else {
-        c.narrow(a, left, holds)
-    }
-}
-
-/// Notes that `left op right` was truthy, or falsy.
-pub fn Checker.narrow_logical(mut c: Checker, a: syntax.Ast, op: syntax.Op, left: u32, right: u32, holds: bool) {
-    // What the left side is when the right one is read.
-    let goes_on = op == syntax.Op.And
-    if goes_on == holds {
-        c.narrow_left(a, op, left, goes_on)
-        c.narrow(a, right, holds)
-        return
-    }
-    let start = c.flow.clone()
-    c.narrow_left(a, op, left, holds)
-    let first = c.flow.clone()
-    c.flow = start
-    c.narrow_left(a, op, left, goes_on)
-    c.narrow(a, right, holds)
-    let second = c.flow.clone()
-    c.flow = c.join(first, second)
 }

@@ -33,7 +33,7 @@ declare const arr: Array<number | undefined>;
 { const f = () => { u += 1; }; }
 { const f = () => { u! += 1; }; }
 { const f = () => { u!++; }; }
-{ const f = () => { u++; }; } // differs: the message or its place
+{ const f = () => { u++; }; }
 { const f = () => { arr[0] += 1; }; }
 { const f = () => { arr[0]! += 1; }; }
 { const f = () => { o.a! |= 1; }; }

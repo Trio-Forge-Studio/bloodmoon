@@ -179,7 +179,7 @@ class C93 { private x = 1; } class D93 extends C93 { x = 1; } // wording: the me
 class C94 {} class C94 {} // differs: the message or its place
 const C95 = class Inner {}; Inner;
 class C96 { get(): this { return new C96(); } }
-class C97 { a() { return this.b(); } b() { return this.a(); } } // differs: the message or its place
+class C97 { a() { return this.b(); } b() { return this.a(); } }
 class C98 { a = this.b; b = this.a; } // differs: the message or its place
 class C99 { a() { this.b(); } b() { this.a(); } }
 class Later {}

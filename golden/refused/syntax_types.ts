@@ -124,4 +124,4 @@ declare function f() { return 1; }
 declare 1;
 declare;
 declare f();
-abstract let a; // differs: the message or its place
+abstract let a;

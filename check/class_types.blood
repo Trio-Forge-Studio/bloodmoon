@@ -98,18 +98,27 @@ pub fn Checker.outer(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     out
 }
 
-/// Types an initializer away from the code around it, with nothing known.
-priv fn Checker.aside(mut c: Checker, a: syntax.Ast, e: u32) -> u32 {
-    let flow = std.mem.replace(mut c.flow, Flow { dead: false, facts: Map.new(), unset: Set.new() })
-    let loops = std.mem.take(mut c.loops)
-    let throws = std.mem.replace(mut c.throws, .None)
-    let leaves = std.mem.replace(mut c.leaves, .None)
-    let ty = c.expr(a, e, .None)
-    c.loops = move loops
-    c.throws = move throws
-    c.leaves = move leaves
-    c.flow = move flow
-    ty
+/// What to go back to once something that is typed only once has its type.
+@derive(Copy)
+pub struct Once {
+    start: u64
+    aside: u64
+    told: u64
+}
+
+/// Begins to type something once for all, whoever asks first: nothing half known of a loop
+/// may show in it, and its problems are reported for good.
+pub fn Checker.begin_once(mut c: Checker) -> Once {
+    let out = Once { start: c.fl.loop_start, aside: c.fl.aside, told: c.diags.len() }
+    c.fl.loop_start = c.fl.loops.len()
+    c.fl.aside = 0
+    out
+}
+
+pub fn Checker.end_once(mut c: Checker, a: syntax.Ast, root: u32, before: Once) {
+    c.keep_told(a, root, before.told)
+    c.fl.aside = before.aside
+    c.fl.loop_start = before.start
 }
 
 // ---- What a class extends ----
@@ -143,10 +152,12 @@ pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Bas
         c.report(decl, 2506, "'${c.b.syms[sym].name}' is referenced directly or indirectly in its own base expression.")
         return .None
     }
-    let ctor = c.aside(a, expr)
+    let before = c.begin_once()
+    let ctor = c.expr(a, expr, .None)
     let given: Vec<u32> = []
     for x in type_args { given.push(c.type_node(a, x)) }
     let instance = c.extended(a, from, ctor, given)
+    c.end_once(a, from, before)
     let found = Base { ctor, instance }
     c.class_bases.insert(sym, found)
     if instance == NEVER { .None } else { .Some(found) }
@@ -319,24 +330,15 @@ pub fn Checker.settled(mut c: Checker, a: syntax.Ast, shape: u32, i: u64) -> Pro
     let p = c.t.shapes[shape].props[i].clone()
     if !p.lazy { return p }
     p.lazy = false
-    if c.is_asked(p.decl) {
-        c.leads_back(p.decl)
-        return p
-    }
-    let before = std.mem.replace(mut c.f.unsure, NOWHERE)
-    c.f.asks.push(Ask { node: p.decl, circular: false })
+    if !c.ask(p.decl) { return p }
+    let before = c.begin_once()
     p.ty = c.member_decl_type(a, p.decl, p.name)
-    let at = c.f.asks.len() - 1
-    let circular = c.f.asks[at].circular
-    c.f.asks.truncate(at)
-    let waits = c.f.unsure < at
-    c.f.unsure = if waits { std.num.min(c.f.unsure, before) } else { before }
-    if circular {
-        c.f.circles.push(Diag { node: p.decl, code: 7022, text: "'${p.name}' implicitly has type 'any' because its initializer refers to it; write its type down." })
+    c.end_once(a, p.decl, before)
+    if !c.answered() {
+        c.f.circles.push(Diag { node: p.decl, code: 7022, text: "'${p.name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer." })
         p.ty = ANY
     }
-    // What still waits for a function is worked out again later.
-    if circular || !waits { c.t.shapes[shape].props[i] = p.clone() }
+    c.t.shapes[shape].props[i] = p.clone()
     p
 }
 
@@ -344,7 +346,7 @@ priv fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name:
     match a.nodes[decl].data {
         .CField { ty: .Some(ty), .. } => c.type_node(a, ty)
         .CField { init: .Some(e), mods, .. } => {
-            let given = c.aside(a, e)
+            let given = c.expr(a, e, .None)
             if mods.readonly { given } else { c.t.widen(given) }
         }
         .CField { key, .. } => {
@@ -357,7 +359,7 @@ priv fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name:
         }
         .Param { ty: .Some(ty), .. } => c.type_node(a, ty)
         .Param { init: .Some(e), .. } => {
-            let given = c.aside(a, e)
+            let given = c.expr(a, e, .None)
             c.t.widen(given)
         }
         .CMethod { .. } => c.method_type(a, decl, name)
@@ -409,10 +411,12 @@ priv fn Checker.accessor_type(mut c: Checker, a: syntax.Ast, decl: u32, func: u3
 }
 
 /// Reads the return types a property's type still waits for, before its parameters are replaced.
-priv fn Checker.finish(mut c: Checker, a: syntax.Ast, ty: u32) {
+pub fn Checker.finish(mut c: Checker, a: syntax.Ast, ty: u32) {
     let .Object(shape) = c.t.kinds[ty] else { return }
     for sig in c.t.shapes[shape].calls.clone() {
-        if c.t.sigs[sig].pending { let _ = c.ret_of(a, sig) }
+        if !c.t.sigs[sig].pending { continue }
+        let ret = c.ret_of(a, sig)
+        c.finish(a, ret)
     }
 }
 

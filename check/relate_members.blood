@@ -91,10 +91,15 @@ pub fn Checker.erased(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
 
 /// A generic signature with its type parameters given.
 pub fn Checker.applied(mut c: Checker, a: syntax.Ast, sig: u32, formal: Vec<u32>, actual: Vec<u32>) -> u32 {
-    let _ = c.ret_of(a, sig)
+    // The body only has to be read once for all of them.
+    let ret = c.ret_of(a, sig)
+    c.finish(a, ret)
+    let _ = c.guard_of(a, sig)
     let made = c.t.sigs[c.subst_sig(a, sig, formal, actual)].clone()
     made.type_params = []
-    c.t.sig(move made)
+    let out = c.t.sig(move made)
+    let _ = c.fl.implied.insert(out)
+    out
 }
 
 /// `(...args: any[]) => any`, which every function fits.
@@ -149,7 +154,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
         let one = NO
         let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
         let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
-        if inner is .Some(p) && outer is .Some(q) && c.t.sigs[p].guard is .None && c.t.sigs[q].guard is .None && c.is_nullish(s) == c.is_nullish(t) {
+        if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
             one = c.compare_sigs(a, rel, q, p, true, !strict, arity, false, state)
         } else {
             if !callback && !strict { one = c.relate(a, rel, s, t, BOTH_SIDES, state) }
@@ -161,8 +166,8 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
     }
     let wanted = c.ret_or_any(a, want)
     if wanted == VOID || wanted == ANY { return out }
-    if c.t.sigs[want].guard is .Some(g) {
-        let .Some(h) = c.t.sigs[mine].guard else { return NO }
+    if c.guard_of(a, want) is .Some(g) {
+        let .Some(h) = c.guard_of(a, mine) else { return NO }
         if h.param != g.param { return NO }
         return std.num.min(out, c.relate(a, rel, h.ty, g.ty, BOTH_SIDES, state))
     }

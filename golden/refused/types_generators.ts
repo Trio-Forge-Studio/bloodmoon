@@ -102,12 +102,12 @@ interface Node { value: number; left?: Node }
 { const [b] = free(); }
 { let c = 1; [c] = sent(); } // differs: the message or its place
 { let c = 1; [c] = free(); }
-{ function* walk(n: Node) { yield n.value; if (n.left) yield* walk(n.left); } } // wording: the message
+{ function* walk(n: Node) { yield n.value; if (n.left) yield* walk(n.left); } }
 { function* walk(n: Node): Generator<number> { yield n.value; if (n.left) yield* walk(n.left); } }
-{ function* f() { yield f(); } } // wording: the message
+{ function* f() { yield f(); } }
 { function* f() { yield 1; f(); } }
 { function* f() { const x = f(); yield 1; } }
-{ function* f() { const x: number = yield x; } } // differs: the message or its place
+{ function* f() { const x: number = yield x; } }
 { const it = free(); const r = it.next(); if (r.done) { const s: string = r.value; } else { const n: number = r.value; } }
 { const it = free(); const r = it.next(); const s: string = r.value; }
 { const x: Iterable<number> = free(); } // wording: the lines that say why

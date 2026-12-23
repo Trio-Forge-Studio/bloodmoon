@@ -2,14 +2,7 @@ namespace check
 
 // A type parameter whose bound is a union, read as that bound where TypeScript does, so
 // that it narrows: `if (x.kind === "a")` for an `x: T extends A | B`.
-//
-// Flow then knows two things of `x`: what `T` has become, under its own key, and which
-// part of the bound is left, under the key `bound_key` gives.
-
-pub fn bound_key(key: str) -> str { "$key.^" }
-
-/// The key of the reference whose bound `key` is about, or `key`.
-pub fn plain_key(key: str) -> str { if key.ends_with(".^") { key[0..key.len() - 2].clone() } else { key.clone() } }
+// Flow starts from what it is read as.
 
 /// Whether `ty` waits for a type parameter and is one of several types.
 priv fn Checker.is_open_union(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
@@ -29,41 +22,21 @@ priv fn Checker.is_open_union(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     }
 }
 
-/// Whether the reference `id`, of type `ty`, may be read as its bound.
-pub fn Checker.has_bound(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool {
-    if c.ref_key(a, id) is .Some(key) && c.fact(bound_key(key)) is .Some(_) { return true }
-    for p in c.t.parts(ty) {
-        if c.is_open_union(a, p) { return true }
-    }
-    false
-}
-
-/// The bound of the reference `id`, or what flow has left of it. `ty` is its type without.
-pub fn Checker.bound_of_ref(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> u32 {
-    if c.ref_key(a, id) is .Some(key) && c.known(a, referred(a, id), bound_key(key)) is .Some(left) { return left }
-    let out: Vec<u32> = []
-    for p in c.t.parts(ty) { out.push(c.base_bound(a, p) ?? p) }
-    c.t.union(out)
-}
-
-/// The type of `id`, read with members: its bound when it has one.
-pub fn Checker.ref_whole(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
-    let ty = c.ref_type(a, id)
-    if c.has_bound(a, id, ty) { c.bound_of_ref(a, id, ty) } else { ty }
-}
-
-/// Records what is left of the bound of the reference under `key`.
-pub fn Checker.bound_left(mut c: Checker, key: str, was: u32, left: u32) {
-    if left != was { c.flow.facts.insert(bound_key(key), left) }
-}
-
 /// What the variable, property or element `id` of type `ty` counts as where it stands, as
 /// TypeScript's `getNarrowableTypeForReference` has it.
 pub fn Checker.read_as(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, wanted: Option<u32>) -> u32 {
-    if !(a.nodes[id].data is .Ident(_) | .Member { .. } | .Index { .. }) { return ty }
+    let parts = c.t.parts(ty)
+    let bound = for p in parts {
+        if c.is_open_union(a, p) { break true }
+    } else {
+        false
+    }
+    if !bound { return ty }
     let asked = wanted is .Some(w) && !c.is_generic(a, w)
     if !asked && !c.needs_members(a, id, ty) { return ty }
-    if c.has_bound(a, id, ty) { c.bound_of_ref(a, id, ty) } else { ty }
+    let out: Vec<u32> = []
+    for p in parts { out.push(c.base_bound(a, p) ?? p) }
+    c.t.union(out)
 }
 
 /// Whether what is around `id` reads a member of it, or calls it.
@@ -75,7 +48,7 @@ priv fn Checker.needs_members(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -
             if object != id { return false }
             // `x[k]` for a `k: keyof T` stays `T[K]`.
             for p in c.t.parts(ty) {
-                if c.is_open(p) && !c.is_nullish(c.base_bound(a, p) ?? UNKNOWN) { return !c.names_generic(a, index) }
+                if c.is_open_part(p) && !c.is_nullish(c.base_bound(a, p) ?? UNKNOWN) { return !c.names_generic(a, index) }
             }
             true
         }
@@ -83,10 +56,10 @@ priv fn Checker.needs_members(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -
     }
 }
 
-priv fn Checker.is_open(c: Checker, ty: u32) -> bool {
+priv fn Checker.is_open_part(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
         .Param { .. } | .Access { .. } | .Cond { .. } => true
-        .Inter(items) => items.any { i => c.is_open(i) }
+        .Inter(items) => items.any { i => c.is_open_part(i) }
         _ => false
     }
 }

@@ -2,10 +2,6 @@ namespace check
 
 // Whether a class member may be used where it is.
 
-/// Added to a declaration's node in `Flow.unset`: a field that has no value yet, or a
-/// constructor that has not called `super(...)`.
-const MARK: u32 = 2147483648
-
 /// The classes around `id`, from the inside out.
 priv fn Checker.classes_around(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -114,17 +110,6 @@ pub fn Checker.static_owner(mut c: Checker, a: syntax.Ast, base: u32, name: str)
 
 // ---- Before there is a value ----
 
-/// The first use of a constructor: its fields have no value, and `super(...)` has not run.
-pub fn Checker.enter_ctor(mut c: Checker, a: syntax.Ast, func: u32) {
-    let ctor = a.parent(func)
-    if !(a.nodes[ctor].data is .Ctor { .. }) { return }
-    let .Class { base, members, .. } = a.nodes[a.parent(ctor)].data else { return }
-    if base is .Some(_) { let _ = c.flow.unset.insert(ctor + MARK) }
-    for m in members {
-        if c.lacks_value(a, m) { let _ = c.flow.unset.insert(m + MARK) }
-    }
-}
-
 /// Whether a field must be given a value by the constructor.
 pub fn Checker.lacks_value(mut c: Checker, a: syntax.Ast, m: u32) -> bool {
     let .CField { opt: false, init: .None, mods, definite: false, .. } = a.nodes[m].data else { return false }
@@ -136,13 +121,21 @@ pub fn Checker.lacks_value(mut c: Checker, a: syntax.Ast, m: u32) -> bool {
 /// The type a field declares.
 pub fn Checker.field_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 { if a.nodes[m].data is .CField { ty: .Some(ty), .. } { c.type_node(a, ty) } else { ANY } }
 
+/// Whether the constructor `func` may end without giving the field `m` a value.
+pub fn Checker.is_left_out(mut c: Checker, a: syntax.Ast, func: u32, m: u32) -> bool {
+    let .Some(at) = c.fl.g.exits.lookup(func) else { return false }
+    let ty = c.field_type(a, m)
+    let left = c.flow_type(a, m, ty, c.t.union([ty, UNDEFINED]), NO_NODE, at)
+    c.t.parts(left).contains(UNDEFINED)
+}
+
 /// Reports the fields a constructor leaves without a value where it ends.
 pub fn Checker.leave_ctor(mut c: Checker, a: syntax.Ast, func: u32) {
     let ctor = a.parent(func)
-    if c.flow.dead || !(a.nodes[ctor].data is .Ctor { .. }) { return }
+    if !(a.nodes[ctor].data is .Ctor { .. }) { return }
     let .Class { members, .. } = a.nodes[a.parent(ctor)].data else { return }
     for m in members {
-        if c.flow.unset.contains(m + MARK) { c.no_value(a, m) }
+        if c.lacks_value(a, m) && c.is_left_out(a, func, m) { c.no_value(a, m) }
     }
 }
 
@@ -151,26 +144,12 @@ pub fn Checker.no_value(mut c: Checker, a: syntax.Ast, m: u32) {
     c.report(key, 2564, "Property '${a.text(key)}' has no initializer and is not definitely assigned in the constructor.")
 }
 
-/// Notes that `key`, `this.name` or anything else, now has a value.
-pub fn Checker.field_set(mut c: Checker, a: syntax.Ast, key: str) {
-    if !key.starts_with("this.") { return }
-    let marks: Vec<u32> = [mark for mark in c.flow.unset.items_view() if mark >= MARK]
-    for mark in marks {
-        let .CField { key: field, .. } = a.nodes[mark - MARK].data else { continue }
-        if c.key_name(a, field) is .Some(name) && key == "this.$name" {
-            let _ = c.flow.unset.remove(mark)
-            return
-        }
-    }
-}
-
-pub fn Checker.super_ran(mut c: Checker, ctor: u32) { let _ = c.flow.unset.remove(ctor + MARK) }
-
 /// Reports `this` in a constructor that has yet to call `super(...)`.
 pub fn Checker.check_super_ran(mut c: Checker, a: syntax.Ast, id: u32) {
-    if c.flow.dead { return }
     let ctor = a.parent(func_of(a, id))
-    if a.nodes[ctor].data is .Ctor { .. } && c.flow.unset.contains(ctor + MARK) {
+    if !(a.nodes[ctor].data is .Ctor { .. }) || !(a.nodes[a.parent(ctor)].data is .Class { base: .Some(_), .. }) { return }
+    let at = c.fl.g.at[id]
+    if at != NO_FLOW && !c.is_past_super(a, at) {
         if a.nodes[id].data is .Super {
             c.report(id, 17011, "'super' must be called before accessing a property of 'super' in the constructor of a derived class.")
         } else {
@@ -179,10 +158,12 @@ pub fn Checker.check_super_ran(mut c: Checker, a: syntax.Ast, id: u32) {
     }
 }
 
-/// Whether `id` is what a plain `=` writes.
-priv fn is_set(a: syntax.Ast, id: u32) -> bool {
-    let top = a.skip_up(id)
-    a.nodes[a.parent(top)].data is .Assign { op: .Set, left, .. } && left == top
+/// Whether `id` reads a field through `this` in the constructor that must give it its value.
+pub fn Checker.awaits_value(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[id].data else { return false }
+    let .Some(decl) = c.node_prop.lookup(id) else { return false }
+    let ctor = a.parent(home_of(a, id))
+    a.nodes[object].data is .This && a.nodes[ctor].data is .Ctor { .. } && a.parent(ctor) == a.parent(decl) && c.lacks_value(a, decl)
 }
 
 /// Reports `object.name` read before the property has a value.
@@ -190,10 +171,6 @@ pub fn Checker.check_ready(mut c: Checker, a: syntax.Ast, id: u32, name: str) {
     let .Some(decl) = c.node_prop.lookup(id) else { return }
     let .Member { object, .. } = a.nodes[id].data else { return }
     let own = a.nodes[object].data is .This
-    if own && !c.flow.dead && !is_set(a, id) && c.flow.unset.contains(decl + MARK) {
-        c.report(id, 2565, "Property '$name' is used before being assigned.")
-        return
-    }
     if a.nodes[object].data is .Member { .. } | .Index { .. } || !read_early(a, id, decl, own) { return }
     c.report(id, 2729, "Property '$name' is used before its initialization.")
 }

@@ -1,0 +1,909 @@
+namespace check
+
+// The type a reference has where it stands, read backwards from there over the graph.
+// This follows `getFlowTypeOfReference` in TypeScript 5.5.3's checker, one function each.
+
+/// What working out narrowed types keeps between questions.
+pub struct FlowState {
+    pub g: Graph
+    /// Answers at shared points, for the question being asked only.
+    priv shared: Vec<Seen>
+    /// Loops being worked out now, with what is known of each so far.
+    priv loops: Vec<LoopState>
+    /// Loops before this one do not count: the type being worked out is one to keep.
+    pub loop_start: u64
+    /// By loop: what references were found to be there.
+    priv loop_types: Map<u32, Vec<Kept>>
+    /// Types of expressions asked for by flow, once they can no longer change.
+    pub settled: Map<u32, u32>
+    pub reached: Map<u32, bool>
+    pub covered: Map<u32, bool>
+    /// By shared point: whether `super(...)` has run there.
+    pub past_super: Map<u32, bool>
+    pub covering: Set<u32>
+    pub clause_types: Map<u32, Vec<u32>>
+    pub effects: Map<u32, u32>
+    /// Signatures that were looked at for a guard they do not say they are.
+    pub implied: Set<u32>
+    /// Above zero while something is read on the side, before or after its statement is checked.
+    pub aside: u64
+    /// By node: its statement was checked, so its type is known for good.
+    pub seen: Vec<bool>
+    /// Problems of declarations, which are typed once, whoever asks first.
+    pub kept: Vec<Diag>
+    priv depth: u64
+    priv inlined: u64
+}
+
+priv struct Kept {
+    key: str
+    ty: u32
+}
+
+@derive(Copy)
+priv struct Seen {
+    at: u32
+    is: Answer
+}
+
+priv struct LoopState {
+    at: u32
+    key: str
+    types: Vec<u32>
+}
+
+/// A type, or as much of one as is known while a loop is being worked out.
+@derive(Copy)
+pub struct Answer {
+    pub ty: u32
+    pub partial: bool
+}
+
+/// One question: what `reference` is, declared as `declared`.
+pub struct Query {
+    pub reference: u32
+    pub declared: u32
+    pub initial: u32
+    /// The function around which `reference` is still known, or `NO_NODE`.
+    pub container: u32
+    priv key: Option<str>
+    priv shared_from: u64
+}
+
+pub fn FlowState.new(move g: Graph, nodes: u64) -> FlowState {
+    FlowState {
+        g: move g, shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), covered: Map.new(), past_super: Map.new(),
+        covering: Set.new(), clause_types: Map.new(), effects: Map.new(), implied: Set.new(), aside: 0, seen: Vec.filled(nodes, false), kept: [], depth: 0, inlined: 0
+    }
+}
+
+/// Whether what is worked out now may still change, because a loop around it is not done.
+/// Nothing learnt meanwhile may be kept.
+pub fn Checker.unsure(c: Checker) -> bool { c.fl.loops.len() > c.fl.loop_start }
+
+pub fn Checker.is_never(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Never }
+
+priv fn Checker.answer(c: Checker, ty: u32, partial: bool) -> Answer {
+    Answer { ty: if partial && c.is_never(ty) { SILENT } else { ty }, partial }
+}
+
+/// The type of `reference` at `at`, from the type it is declared with and the one it has at
+/// the start of `container`.
+pub fn Checker.flow_type(mut c: Checker, a: syntax.Ast, reference: u32, declared: u32, initial: u32, container: u32, at: u32) -> u32 {
+    if at == NO_FLOW { return declared }
+    let q = Query {
+        reference, declared, initial, container, key: c.path_key(a, reference), shared_from: c.fl.shared.len()
+    }
+    let depth = c.fl.depth
+    let inlined = c.fl.inlined
+    c.fl.depth = 0
+    c.fl.inlined = 0
+    let found = c.type_at(q, a, at)
+    c.fl.depth = depth
+    c.fl.inlined = inlined
+    c.fl.shared.truncate(q.shared_from)
+    let ty = if c.t.kinds[found.ty] is .Evolving(_) && c.grows_array(a, reference) { c.auto_array } else { c.final_array(a, found.ty) }
+    if ty == UNREACHED { return declared }
+    let kept = a.nodes[a.parent(reference)].data is .NonNull(_) && !c.is_never(ty)
+    if kept && c.is_never(c.with_fact(a, ty, NOT_NULLISH)) { return declared }
+    ty
+}
+
+/// What names `reference` among the questions asked of a loop.
+priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Ident(_) => if c.b.of[id] == NO_SYM { .None } else { .Some("${c.b.of[id]}") }
+        .This => .Some("this")
+        // A field stands for `this` and its name.
+        .CField { key, .. } => if c.key_name(a, key) is .Some(name) { .Some("this.$name") } else { .None }
+        .Paren(e) | .NonNull(e) => c.path_key(a, e)
+        .Member { .. } | .Index { .. } => {
+            let .Some(base) = c.path_key(a, chain_object(a, id)) else { return .None }
+            if c.accessed_name(a, id) is .Some(name) { return .Some("$base.$name") }
+            if c.fixed_index(a, id) is .Some(sym) { return .Some("$base.@$sym") }
+            .None
+        }
+        .ObjPat(_) | .ArrPat(_) | .Func { .. } => .Some("#$id")
+        _ => .None
+    }
+}
+
+/// The variable `x[i]` is indexed by, when nothing assigns it.
+priv fn Checker.fixed_index(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Index { index, .. } = a.nodes[id].data else { return .None }
+    if !(a.nodes[index].data is .Ident(_)) || c.b.of[index] == NO_SYM { return .None }
+    let sym = c.b.of[index]
+    if c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)) { .Some(sym) } else { .None }
+}
+
+/// The property an access reads, a pattern's item takes or a parameter stands for.
+pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Member { name, .. } => .Some(name.clone())
+        .Index { index, .. } => match a.nodes[index].data {
+            .Str(raw) | .TplText(raw) => .Some(raw.clone())
+            .Num(text) => .Some(syntax.plain_number(text))
+            .Member { .. } => c.member_key_name(a, index)
+            _ => c.constant_name(a, index)
+        }
+        .PatItem { key, name, .. } => {
+            if a.nodes[a.parent(id)].data is .ArrPat(items) {
+                for i in 0..items.len() {
+                    if items[i] == id { return .Some("$i") }
+                }
+            }
+            c.key_name(a, key ?? name)
+        }
+        _ => .None
+    }
+}
+
+/// The key `E.A` is: TypeScript takes the member's name when no value is written.
+priv fn Checker.member_key_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    let sym = c.b.entity(a, id)
+    if sym == NO_SYM || !(c.b.syms[sym].kind is .EnumMember) { return .None }
+    let .EnumMember { key, init } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    let .Some(e) = init else { return member_name(a, key) }
+    let held = c.value_type(a, e, .None)
+    c.literal_name(held)
+}
+
+priv fn Checker.literal_name(c: Checker, ty: u32) -> Option<str> {
+    match c.t.plain(ty) {
+        .StrLit { value, .. } => .Some(value.clone())
+        .NumLit { text, .. } => .Some(text.clone())
+        _ => .None
+    }
+}
+
+/// The text a constant always has: `k` of `const k = "a"`.
+priv fn Checker.constant_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    if !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == NO_SYM || !c.is_const(c.b.of[id]) { return .None }
+    let sym = c.b.of[id]
+    let .Decl { name, ty, init, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    if !(a.nodes[name].data is .Ident(_)) { return .None }
+    let held: u32 = ANY
+    if ty is .Some(t) {
+        held = c.type_node(a, t)
+    } else if init is .Some(e) && a.nodes[id].full >= a.nodes[e].end {
+        held = c.value_type(a, e, .None)
+    }
+    c.literal_name(held)
+}
+
+// ---- Variables ----
+
+/// Whether `id` is the value `undefined`, or `null`.
+pub fn Checker.is_undefined(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = skip_parens(a, id)
+    a.nodes[at].data is .Null || c.b.of[at] == c.b.undefined
+}
+
+pub fn Checker.is_const(c: Checker, sym: u32) -> bool { c.b.syms[sym].kind is .Const }
+
+/// The declaration or parameter that `sym` is, or whose pattern it is in.
+pub fn root_of(a: syntax.Ast, decl: u32) -> u32 {
+    let at = decl
+    while (a.nodes[at].data is .PatItem { .. }) { at = a.parent(a.parent(at)) }
+    at
+}
+
+/// Whether `sym` is a parameter, or a `let` no other module sees.
+pub fn Checker.is_mutable(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if c.b.syms[sym].kind is .Param | .Caught { return true }
+    c.b.syms[sym].kind is .Let && !c.b.syms[sym].exported && a.nodes[root_of(a, c.b.syms[sym].decls[0])].data is .Decl { .. }
+}
+
+pub fn Checker.is_assigned(c: Checker, sym: u32) -> bool { c.fl.g.last_write.contains(sym) }
+
+/// Whether nothing assigns `sym` after `at`.
+pub fn Checker.is_settled(c: Checker, a: syntax.Ast, sym: u32, at: u32) -> bool {
+    let .Some(last) = c.fl.g.last_write.lookup(sym) else { return true }
+    last < a.nodes[at].full
+}
+
+/// Whether `id` can only ever mean one value, so that a test kept in a constant still holds.
+pub fn Checker.is_constant_reference(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .This => true
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            sym != NO_SYM && (c.is_const(sym) || (c.is_mutable(a, sym) && !c.is_assigned(sym)))
+        }
+        .Member { object, .. } | .Index { object, .. } => c.is_constant_reference(a, object) && c.is_readonly_access(a, id)
+        .ObjPat(items) | .ArrPat(items) => {
+            let root = root_of(a, a.parent(id))
+            if a.nodes[root].data is .Param { .. } { return !c.assigns_any(a, items) }
+            a.nodes[a.parent(root)].data is .Var { kind: .Const, .. }
+        }
+        _ => false
+    }
+}
+
+pub fn Checker.is_readonly_access(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Some(decl) = c.node_prop.lookup(id) else { return false }
+    match a.nodes[decl].data {
+        .MField { readonly: true, .. } | .EnumMember { .. } => true
+        .CField { mods, .. } | .Param { mods, .. } => mods.readonly
+        .Accessor { .. } => !has_setter(a, decl)
+        _ => only_reads(a, decl) || is_fixed(a, decl)
+    }
+}
+
+pub fn Checker.assigns_any(c: Checker, a: syntax.Ast, items: Vec<u32>) -> bool {
+    for i in items {
+        let .PatItem { name, .. } = a.nodes[i].data else { continue }
+        match a.nodes[name].data {
+            .ObjPat(inner) | .ArrPat(inner) => {
+                if c.assigns_any(a, inner) { return true }
+            }
+            _ => {
+                if c.b.of[name] != NO_SYM && c.is_assigned(c.b.of[name]) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether `target` is the same reference as `source`. `target` may also be a declaration.
+pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
+    match a.nodes[target].data {
+        .Paren(e) | .NonNull(e) => { return c.matches(a, source, e) }
+        .Assign { left, .. } => { return c.matches(a, source, left) }
+        .Binary { op, right, .. } => { return op == syntax.Op.Comma && c.matches(a, source, right) }
+        _ => {}
+    }
+    match a.nodes[source].data {
+        .Ident(_) => {
+            let sym = c.b.of[source]
+            if sym == NO_SYM { return false }
+            match a.nodes[target].data {
+                .Ident(_) => c.b.of[target] == sym
+                .Decl { name, .. } => c.b.of[name] == sym
+                .PatItem { name, .. } => c.b.of[name] == sym
+                _ => false
+            }
+        }
+        .This => a.nodes[target].data is .This
+        .CField { key, .. } => {
+            if !(a.nodes[target].data is .Member { .. } | .Index { .. }) || !(a.nodes[chain_object(a, target)].data is .This) { return false }
+            let mine = c.key_name(a, key)
+            mine is .Some(_) && mine == c.accessed_name(a, target)
+        }
+        .Paren(e) | .NonNull(e) => c.matches(a, e, target)
+        .Member { .. } | .Index { .. } => {
+            if !(a.nodes[target].data is .Member { .. } | .Index { .. }) { return false }
+            let mine = c.accessed_name(a, source)
+            if mine is .Some(name) {
+                if c.accessed_name(a, target) is .Some(other) { return name == other && c.matches(a, chain_object(a, source), chain_object(a, target)) }
+            }
+            let .Some(index) = c.fixed_index(a, source) else { return false }
+            c.fixed_index(a, target) == .Some(index) && c.matches(a, chain_object(a, source), chain_object(a, target))
+        }
+        .Binary { op: .Comma, right, .. } => c.matches(a, right, target)
+        _ => false
+    }
+}
+
+/// Whether `source` is a path from `target`: assigning `a` changes `a.b`.
+pub fn Checker.is_under(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
+    let at = source
+    while (a.nodes[at].data is .Member { .. } | .Index { .. }) {
+        at = chain_object(a, at)
+        if c.matches(a, at, target) { return true }
+    }
+    false
+}
+
+/// Whether the optional chain `chain` stops when `target` is undefined.
+pub fn Checker.chain_holds(mut c: Checker, a: syntax.Ast, chain: u32, target: u32) -> bool {
+    let at = chain
+    while is_chain(a, at) {
+        at = chain_object(a, at)
+        if c.matches(a, at, target) { return true }
+    }
+    false
+}
+
+/// `id` without parentheses, assignments and commas: the reference whose value it has.
+pub fn candidate(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Paren(e) => candidate(a, e)
+        .Assign { op, left, .. } => if op is .Set | .And | .Or | .Nullish { candidate(a, left) } else { id }
+        .Binary { op: .Comma, right, .. } => candidate(a, right)
+        _ => id
+    }
+}
+
+// ---- The walk ----
+
+pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> Answer {
+    if c.fl.depth >= 2000 {
+        c.report(q.reference, 2563, "The containing function or module body is too large for control flow analysis.")
+        return Answer { ty: ANY, partial: false }
+    }
+    c.fl.depth += 1
+    let at = from
+    let shared: u32 = NO_FLOW
+    let out: Answer = Answer { ty: ANY, partial: false }
+    loop {
+        if c.fl.g.nodes[at].shared {
+            let known: Option<Answer> = .None
+            for i in q.shared_from..c.fl.shared.len() {
+                if c.fl.shared[i].at == at { known = .Some(c.fl.shared[i].is) }
+            }
+            if known is .Some(found) {
+                c.fl.depth -= 1
+                return found
+            }
+            shared = at
+        }
+        let kind = c.fl.g.nodes[at].kind
+        let node = c.fl.g.nodes[at].node
+        let prev = c.fl.g.nodes[at].prev
+        let made: Option<Answer> = match kind {
+            .Assign => c.at_assignment(q, a, at, node, prev)
+            .Call => c.at_call(q, a, node, prev)
+            .Mutation => c.at_mutation(q, a, node, prev)
+            .Yes => .Some(c.at_condition(q, a, node, prev, true))
+            .No => .Some(c.at_condition(q, a, node, prev, false))
+            .Switch => .Some(c.at_clause(q, a, at, node, prev))
+            .Branch | .Loop => {
+                if c.fl.g.nodes[at].before.len() == 1 {
+                    prev = c.fl.g.nodes[at].before[0]
+                    .None
+                } else if kind == FlowKind.Branch {
+                    .Some(c.at_branch(q, a, at))
+                } else {
+                    .Some(c.at_loop(q, a, at))
+                }
+            }
+            .Reduce => {
+                let target = c.fl.g.nodes[at].from
+                let ways = c.fl.g.nodes[at].before.clone()
+                let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
+                let found = c.type_at(q, a, prev)
+                c.fl.g.nodes[target].before = move old
+                .Some(found)
+            }
+            .Start => {
+                let bare = !(a.nodes[q.reference].data is .Member { .. } | .Index { .. } | .CField { .. })
+                let own_this = a.nodes[q.reference].data is .This && node != NO_NODE && !(a.nodes[node].data is .Func { kind: .Arrow, .. })
+                if node != NO_NODE && node != q.container && bare && !own_this {
+                    prev = c.fl.g.at[node]
+                    .None
+                } else {
+                    .Some(Answer { ty: q.initial, partial: false })
+                }
+            }
+            .Unreachable => .Some(Answer { ty: plain_auto(q.declared), partial: false })
+        }
+        if made is .Some(found) {
+            out = found
+            break
+        }
+        at = prev
+    }
+    if shared != NO_FLOW { c.fl.shared.push(Seen { at: shared, is: out }) }
+    c.fl.depth -= 1
+    out
+}
+
+/// `any` for the types of variables whose type was not written.
+pub fn plain_auto(ty: u32) -> u32 { if ty == AUTO { ANY } else { ty } }
+
+priv fn Checker.at_assignment(mut c: Checker, q: Query, a: syntax.Ast, at: u32, node: u32, prev: u32) -> Option<Answer> {
+    let sure = false
+    if c.matches(a, q.reference, node) {
+        if !c.reaches(a, at) { return .Some(Answer { ty: UNREACHED, partial: sure }) }
+        if is_updated(a, node) {
+            let was = c.type_at(q, a, prev)
+            return .Some(c.answer(c.base_literal(was.ty), was.partial))
+        }
+        if q.declared == AUTO || q.declared == c.auto_array {
+            if c.gives_empty_array(a, node) { return .Some(Answer { ty: c.t.evolving(NEVER), partial: sure }) }
+            let given = c.t.widen(c.given_type(a, node, .None))
+            let fits = q.declared == AUTO || c.is_array(given) || given == ANY || c.is_never(given)
+            return .Some(Answer { ty: if fits { given } else { c.array_of(ANY) }, partial: sure })
+        }
+        let ty = if is_like_update(a, node) { c.base_literal(q.declared) } else { q.declared }
+        if !c.t.is_union(ty) { return .Some(Answer { ty, partial: sure }) }
+        let given = c.given_type(a, node, .Some(q.declared))
+        return .Some(Answer { ty: c.assigned_part(a, ty, given), partial: sure })
+    }
+    if c.is_under(a, q.reference, node) {
+        if !c.reaches(a, at) { return .Some(Answer { ty: UNREACHED, partial: sure }) }
+        return .Some(Answer { ty: q.declared, partial: sure })
+    }
+    .None
+}
+
+/// What is left of `declared` after something of type `given` is assigned.
+priv fn Checker.assigned_part(mut c: Checker, a: syntax.Ast, declared: u32, given: u32) -> u32 {
+    if declared == given || c.is_never(given) { return given }
+    let kept: Vec<u32> = []
+    let fresh = c.t.kinds[given] is .BoolLit { fresh: true, .. }
+    for p in c.t.parts(declared) {
+        for g in c.t.parts(given) {
+            if c.assignable(a, g, p) {
+                kept.push(if fresh && p == TRUE { FRESH_TRUE } else if fresh && p == FALSE { FRESH_FALSE } else { p })
+                break
+            }
+        }
+        if given == ANY || given == UNKNOWN { break }
+    }
+    if given == ANY || given == UNKNOWN { return declared }
+    let left = c.t.union(kept)
+    if c.assignable(a, given, left) { left } else { declared }
+}
+
+priv fn Checker.at_call(mut c: Checker, q: Query, a: syntax.Ast, node: u32, prev: u32) -> Option<Answer> {
+    let .Some(sig) = c.effect_of(a, node) else { return .None }
+    let .Call { args, .. } = a.nodes[node].data else { return .None }
+    if c.predicate_of(a, sig) is .Some(p) && p.asserts {
+        let was = c.type_at(q, a, prev)
+        let ty = c.final_array(a, was.ty)
+        let now = if p.ty is .Some(_) {
+            c.by_predicate(q, a, ty, p, node, true)
+        } else if p.param < args.len() {
+            c.by_assertion(q, a, ty, args[p.param])
+        } else {
+            ty
+        }
+        return .Some(if now == ty { was } else { c.answer(now, was.partial) })
+    }
+    if c.is_never(c.ret_of(a, sig)) { return .Some(Answer { ty: UNREACHED, partial: false }) }
+    .None
+}
+
+priv fn Checker.by_assertion(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, id: u32) -> u32 {
+    let expr = skip_parens(a, id)
+    match a.nodes[expr].data {
+        .False => UNREACHED
+        .Binary { op: .And, left, right } => {
+            let first = c.by_assertion(q, a, ty, left)
+            c.by_assertion(q, a, first, right)
+        }
+        .Binary { op: .Or, left, right } => {
+            let first = c.by_assertion(q, a, ty, left)
+            let second = c.by_assertion(q, a, ty, right)
+            c.t.union([first, second])
+        }
+        _ => c.narrow(q, a, ty, expr, true)
+    }
+}
+
+priv fn Checker.at_condition(mut c: Checker, q: Query, a: syntax.Ast, node: u32, prev: u32, holds: bool) -> Answer {
+    let was = c.type_at(q, a, prev)
+    if c.is_never(was.ty) { return was }
+    let ty = c.final_array(a, was.ty)
+    let now = c.narrow(q, a, ty, node, holds)
+    if now == ty { was } else { c.answer(now, was.partial) }
+}
+
+priv fn Checker.at_clause(mut c: Checker, q: Query, a: syntax.Ast, at: u32, node: u32, prev: u32) -> Answer {
+    let was = c.type_at(q, a, prev)
+    let from = c.fl.g.nodes[at].from.to_u64()
+    let to = c.fl.g.nodes[at].to.to_u64()
+    c.answer(c.by_clause(q, a, was.ty, node, from, to), was.partial)
+}
+
+priv fn Checker.at_branch(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> Answer {
+    let types: Vec<u32> = []
+    let reduce = false
+    let partial = false
+    let past: Option<u32> = .None
+    for from in c.fl.g.nodes[at].before.clone() {
+        let around = c.fl.g.nodes[from].kind == FlowKind.Switch && c.fl.g.nodes[from].from == c.fl.g.nodes[from].to
+        if past is .None && around {
+            past = .Some(from)
+            continue
+        }
+        let found = c.type_at(q, a, from)
+        if found.ty == q.declared && q.declared == q.initial { return Answer { ty: found.ty, partial: false } }
+        if !types.contains(found.ty) { types.push(found.ty) }
+        reduce = reduce || !c.is_subset(found.ty, q.initial)
+        partial = partial || found.partial
+    }
+    if past is .Some(from) {
+        let found = c.type_at(q, a, from)
+        if !c.is_never(found.ty) && !types.contains(found.ty) && !c.is_covered(a, c.fl.g.nodes[from].node) {
+            if found.ty == q.declared && q.declared == q.initial { return Answer { ty: found.ty, partial: false } }
+            types.push(found.ty)
+            reduce = reduce || !c.is_subset(found.ty, q.initial)
+            partial = partial || found.partial
+        }
+    }
+    c.answer(c.union_at(q, a, types, reduce), partial)
+}
+
+priv fn Checker.at_loop(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> Answer {
+    let .Some(path) = q.key else { return Answer { ty: q.declared, partial: false } }
+    let key = "${q.container}|${q.declared}|${q.initial}|$path"
+    if c.fl.loop_type(at, key) is .Some(ty) { return Answer { ty, partial: false } }
+    for i in c.fl.loop_start..c.fl.loops.len() {
+        if c.fl.loops[i].at == at && c.fl.loops[i].key == key && c.fl.loops[i].types.len() > 0 {
+            let known = c.fl.loops[i].types.clone()
+            return c.answer(c.union_at(q, a, known, false), true)
+        }
+    }
+    let types: Vec<u32> = []
+    let reduce = false
+    let partial = false
+    let ways = c.fl.g.nodes[at].before.clone()
+    for i in 0..ways.len() {
+        let found: Answer = Answer { ty: ANY, partial: false }
+        if i == 0 {
+            found = c.type_at(q, a, ways[i])
+            partial = found.partial
+        } else {
+            // What comes back round may ask for this loop again: it gets what is known so far.
+            c.fl.loops.push(LoopState { at, key: key.clone(), types: types.clone() })
+            found = c.type_at(q, a, ways[i])
+            c.fl.loops.truncate(c.fl.loops.len() - 1)
+            if c.fl.loop_type(at, key) is .Some(ty) { return Answer { ty, partial: false } }
+        }
+        if !types.contains(found.ty) { types.push(found.ty) }
+        reduce = reduce || !c.is_subset(found.ty, q.initial)
+        if found.ty == q.declared { break }
+    }
+    let ty = c.union_at(q, a, types, reduce)
+    if partial { return c.answer(ty, true) }
+    let kept = c.fl.loop_types.remove(at) ?? []
+    kept.push(Kept { key: move key, ty })
+    c.fl.loop_types.insert(at, move kept)
+    Answer { ty, partial: false }
+}
+
+priv fn FlowState.loop_type(f: FlowState, at: u32, key: str) -> Option<u32> {
+    let .Some(kept) = f.loop_types.get_view(at) else { return .None }
+    for i in 0..kept.len() {
+        let k = kept[i].clone()
+        if k.key == key { return .Some(k.ty) }
+    }
+    .None
+}
+
+/// The types that meet at one point, as one.
+priv fn Checker.union_at(mut c: Checker, q: Query, a: syntax.Ast, types: Vec<u32>, reduce: bool) -> u32 {
+    let elems: Vec<u32> = []
+    let grows = false
+    let all = true
+    for t in types {
+        if c.is_never(t) { continue }
+        if c.t.kinds[t] is .Evolving(elem) {
+            grows = true
+            elems.push(elem)
+        } else {
+            all = false
+        }
+    }
+    if grows && all { return c.t.evolving(c.t.union(elems)) }
+    let plain: Vec<u32> = []
+    for t in types { plain.push(c.final_array(a, t)) }
+    // Keep the difference between a point never reached and a reference of no type.
+    if plain.len() == 1 { return plain[0] }
+    c.rejoin_unknown(if reduce { c.narrow_union(a, plain) } else { c.t.union(plain) })
+}
+
+// ---- Arrays that take their type from what is put in them ----
+
+/// The array type an evolving one stands for.
+pub fn Checker.final_array(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let .Evolving(elem) = c.t.kinds[ty] else { return ty }
+    if elem == NEVER { return c.auto_array }
+    let parts = c.t.parts(elem)
+    c.array_of(c.narrow_union(a, parts))
+}
+
+priv fn Checker.at_mutation(mut c: Checker, q: Query, a: syntax.Ast, node: u32, prev: u32) -> Option<Answer> {
+    if q.declared != AUTO && q.declared != c.auto_array { return .None }
+    let added: Vec<u32> = []
+    let target: u32 = node
+    let index: Option<u32> = .None
+    match a.nodes[node].data {
+        .Call { callee, args, .. } => {
+            target = chain_object(a, callee)
+            added = args.clone()
+        }
+        .Assign { left, right, .. } => {
+            target = chain_object(a, left)
+            added = [right]
+            if a.nodes[left].data is .Index { index: by, .. } { index = .Some(by) }
+        }
+        _ => {}
+    }
+    if !c.matches(a, q.reference, candidate(a, target)) { return .None }
+    let was = c.type_at(q, a, prev)
+    let .Evolving(elem) = c.t.kinds[was.ty] else { return .Some(was) }
+    if index is .Some(by) {
+        let ty = c.value_type(a, by, .None)
+        if !c.assignable(a, ty, NUM) { return .Some(was) }
+    }
+    let now = elem
+    for x in added {
+        let ty = c.base_literal(c.value_type(a, x, .None))
+        if !c.is_subset(ty, now) { now = c.t.union([now, ty]) }
+    }
+    .Some(if now == elem { was } else { c.answer(c.t.evolving(now), was.partial) })
+}
+
+/// Whether `node` is written `x = []`.
+priv fn Checker.gives_empty_array(c: Checker, a: syntax.Ast, node: u32) -> bool {
+    let given: Option<u32> = match a.nodes[node].data {
+        .Decl { init, .. } => init
+        .PatItem { .. } => .None
+        _ => if a.nodes[a.parent(node)].data is .Assign { right, .. } { .Some(right) } else { .None }
+    }
+    if given is .Some(e) { is_empty_array(a, e) } else { false }
+}
+
+pub fn is_empty_array(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[skip_parens(a, id)].data is .Array(items) { items.len() == 0 } else { false }
+}
+
+/// Whether `id` stands where an array may still grow: `x.push(v)`, `x[i] = v`.
+pub fn Checker.grows_array(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[a.parent(at)].data {
+            .Paren(_) => { at = a.parent(at) }
+            .Assign { op: .Set, left, .. } => {
+                if left != at { break }
+                at = a.parent(at)
+            }
+            .Binary { op: .Comma, right, .. } => {
+                if right != at { break }
+                at = a.parent(at)
+            }
+            _ => { break }
+        }
+    }
+    let up = a.parent(at)
+    match a.nodes[up].data {
+        .Member { name, .. } => a.nodes[a.parent(up)].data is .Call { .. } && (name == "push" || name == "unshift")
+        .Index { object, index, .. } => {
+            if object != at || !(a.nodes[a.parent(up)].data is .Assign { op: .Set, left, .. } && left == up) { return false }
+            if assignment_of(a, a.parent(up)) is .Some(_) { return false }
+            let by = c.value_type(a, index, .None)
+            c.assignable(a, by, NUM)
+        }
+        _ => false
+    }
+}
+
+// ---- What assignments give ----
+
+/// The type of `id` as flow needs it: worked out on the side, and kept once it is final.
+pub fn Checker.value_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
+    if c.fl.seen[id] { return c.node_ty[id] }
+    if c.quick_type(a, id) is .Some(ty) { return ty }
+    if c.fl.settled.lookup(id) is .Some(ty) { return ty }
+    // The statement holding `id` reports its problems.
+    let told = c.diags.len()
+    c.fl.aside += 1
+    let ty = c.expr(a, id, wanted)
+    c.fl.aside -= 1
+    if !c.unsure() { c.fl.settled.insert(id, ty) }
+    c.take_back(a, id, told)
+    ty
+}
+
+/// Forgets the problems reported since there were `told`, if they are under `id`.
+pub fn Checker.take_back(mut c: Checker, a: syntax.Ast, id: u32, told: u64) {
+    if c.diags.len() == told { return }
+    let first = first_node(a, id)
+    let kept: Vec<Diag> = []
+    for i in 0..c.diags.len() {
+        if i < told || c.diags[i].node < first || c.diags[i].node > id { kept.push(c.diags[i].clone()) }
+    }
+    c.diags = move kept
+}
+
+/// Keeps the problems under `root` reported since there were `told`, whatever is taken back.
+pub fn Checker.keep_told(mut c: Checker, a: syntax.Ast, root: u32, told: u64) {
+    if c.diags.len() == told { return }
+    let first = first_node(a, root)
+    for i in told..c.diags.len() {
+        if c.diags[i].node >= first && c.diags[i].node <= root { c.fl.kept.push(c.diags[i].clone()) }
+    }
+    c.take_back(a, root, told)
+}
+
+/// How many problems under `id` were reported since there were `told`.
+pub fn Checker.told_under(c: Checker, a: syntax.Ast, id: u32, told: u64) -> u64 {
+    if c.diags.len() == told { return 0 }
+    let first = first_node(a, id)
+    let n: u64 = 0
+    for i in told..c.diags.len() {
+        if c.diags[i].node >= first && c.diags[i].node <= id { n += 1 }
+    }
+    n
+}
+
+/// Forgets what was learnt inside `func`, whose parameters may have other types now.
+pub fn Checker.forget_inside(mut c: Checker, a: syntax.Ast, func: u32) {
+    let first = first_node(a, func)
+    for i in first..func + 1 {
+        let _ = c.fl.settled.remove(i)
+        let _ = c.fl.covered.remove(i)
+        let _ = c.fl.clause_types.remove(i)
+        let _ = c.fl.effects.remove(i)
+        let _ = c.declared.remove(i)
+        c.fl.seen[i] = false
+        if i != func && a.nodes[i].data is .Func { body: .Some(_), .. } {
+            let _ = c.entered.remove(i)
+            let _ = c.f.written.remove(i)
+        }
+        let sym = c.b.of[i]
+        if sym == NO_SYM || c.b.syms[sym].kind is .Interface | .Alias | .TypeParam { continue }
+        let decl = c.b.syms[sym].decls[0]
+        if decl < first || decl >= func { continue }
+        let _ = c.sym_ty.remove(sym)
+        if c.b.syms[sym].kind is .Class { c.forget_class(sym) }
+    }
+    c.fl.kept = [d.clone() for d in c.fl.kept if d.node < first || d.node > func]
+    let .Some(span) = c.fl.g.spans.lookup(func) else { return }
+    for at in span.0..span.1 {
+        let _ = c.fl.reached.remove(at)
+        let _ = c.fl.loop_types.remove(at)
+    }
+}
+
+/// The lowest id under `id`: a tree's nodes come just before it.
+pub fn first_node(a: syntax.Ast, id: u32) -> u32 {
+    let low = id
+    for child in a.children(id) {
+        let one = first_node(a, child)
+        if one < low { low = one }
+    }
+    low
+}
+
+/// The type of an expression that can be told without reading all of it.
+priv fn Checker.quick_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = skip_parens(a, id)
+    match a.nodes[at].data {
+        .As { ty, .. } => {
+            if a.nodes[ty].data is .TName { name: "const", .. } { .None } else { .Some(c.type_node(a, ty)) }
+        }
+        .Call { callee, .. } => {
+            if is_chain(a, at) { return .None }
+            let ty = c.non_null(c.value_type(a, callee, .None))
+            let sigs = c.calls_of(a, ty)
+            if sigs.len() != 1 || c.t.sigs[sigs[0]].type_params.len() > 0 { return .None }
+            .Some(c.ret_of(a, sigs[0]))
+        }
+        _ => .None
+    }
+}
+
+/// The type assigned to `node`: a declaration, an item of a pattern, or an assigned expression.
+priv fn Checker.given_type(mut c: Checker, a: syntax.Ast, node: u32, wanted: Option<u32>) -> u32 {
+    match a.nodes[node].data {
+        .Decl { init, .. } => {
+            if init is .Some(e) { return c.value_type(a, e, if wanted is .Some(_) { wanted } else { c.source_want(a, a.children(node)[0], e) }) }
+            if a.nodes[a.parent(a.parent(node))].data is .ForOf { expr, .. } { return c.looped(a, expr) }
+            ANY
+        }
+        .PatItem { init, .. } => {
+            let pattern = a.parent(node)
+            let whole = c.given_type(a, a.parent(pattern), .None)
+            let ty = if c.accessed_name(a, node) is .Some(name) {
+                if a.nodes[pattern].data is .ArrPat(_) { c.item_type(a, whole, name) } else { c.held_type(a, whole, name) }
+            } else {
+                ANY
+            }
+            c.or_default(a, ty, init)
+        }
+        _ => c.assigned_type(a, node, wanted)
+    }
+}
+
+priv fn Checker.assigned_type(mut c: Checker, a: syntax.Ast, node: u32, wanted: Option<u32>) -> u32 {
+    let up = a.parent(node)
+    match a.nodes[up].data {
+        .Assign { left, right, .. } => {
+            // `[a = 1] = xs`: the default stands in for undefined.
+            let in_pattern = a.nodes[a.parent(up)].data is .Array(_) | .Prop { .. } && assignment_of(a, up) is .Some(_)
+            if !in_pattern {
+                if a.nodes[left].data is .Array(_) | .Object(_) && !c.fl.seen[right] {
+                    let want = c.pattern_want(a, left)
+                    return c.value_type(a, right, c.literal_want(a, right, want))
+                }
+                return c.value_type(a, right, wanted)
+            }
+            let ty = c.assigned_type(a, up, .None)
+            c.or_default(a, ty, .Some(right))
+        }
+        .ForOf { expr, .. } => c.looped(a, expr)
+        .Unary { op: .Delete, .. } => UNDEFINED
+        .Array(items) => {
+            let whole = c.assigned_type(a, up, .None)
+            for i in 0..items.len() {
+                if items[i] == node { return c.item_type(a, whole, "$i") }
+            }
+            ANY
+        }
+        .Prop { key, .. } => {
+            let whole = c.assigned_type(a, a.parent(up), .None)
+            if c.key_name(a, key) is .Some(name) { c.held_type(a, whole, name) } else { ANY }
+        }
+        .Short(name) | .ShortInit { name, .. } => {
+            let whole = c.assigned_type(a, a.parent(up), .None)
+            let held = c.held_type(a, whole, a.text(name))
+            if a.nodes[up].data is .ShortInit { init, .. } { c.or_default(a, held, .Some(init)) } else { held }
+        }
+        .Paren(_) => c.assigned_type(a, up, wanted)
+        _ => ANY
+    }
+}
+
+priv fn Checker.or_default(mut c: Checker, a: syntax.Ast, ty: u32, init: Option<u32>) -> u32 {
+    let .Some(e) = init else { return ty }
+    let given = c.value_type(a, e, .Some(ty))
+    let there = c.with_fact(a, ty, NOT_UNDEFINED)
+    c.t.union([there, given])
+}
+
+/// What looping over `expr` gives each time.
+pub fn Checker.looped(mut c: Checker, a: syntax.Ast, expr: u32) -> u32 {
+    let list = c.value_type(a, expr, .None)
+    c.iterated(a, list) ?? ANY
+}
+
+/// The type of the property `name`, or what an index signature gives for it.
+pub fn Checker.held_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u32 {
+    if c.prop(a, ty, name) is .Some(p) { return c.read_type(p) }
+    c.string_index(a, ty) ?? ANY
+}
+
+pub fn Checker.item_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Union(items) {
+        let out: Vec<u32> = []
+        for i in items { out.push(c.item_type(a, i, name)) }
+        return c.t.union(out)
+    }
+    if c.t.kinds[c.list_of(ty)] is .Tuple { items, .. } {
+        let i = std.num.parse_u64(name) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
+        return if i < items.len() { items[i] } else { UNDEFINED }
+    }
+    c.element_type(a, ty) ?? ANY
+}
+
+/// Whether every member of `ty` is a tuple with an item at `name`.
+pub fn Checker.all_hold(c: Checker, ty: u32, name: str) -> bool {
+    let at = std.num.parse_u64(name) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
+    for part in c.t.parts(ty) {
+        let .Tuple { items, .. } = c.t.kinds[c.list_of(part)] else { return false }
+        if at >= items.len() { return false }
+    }
+    c.t.parts(ty).len() > 0
+}
+
+/// The type of the property `name` of `ty`, or of the item at `name` of a tuple.
+pub fn Checker.holds(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    if c.prop(a, ty, name) is .Some(p) { return .Some(c.read_type(p)) }
+    if c.all_hold(ty, name) { .Some(c.item_type(a, ty, name)) } else { .None }
+}

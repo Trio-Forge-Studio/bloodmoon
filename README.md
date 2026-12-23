@@ -131,6 +131,13 @@ After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 
+Types follow control flow through TypeScript's own flow graph (`check/graph.blood`, `check/flow.blood`):
+loops, `switch` (also over `true` and `typeof`), discriminants, equality, `typeof`, `instanceof`,
+optional chains, conditions kept in a `const`, type predicates, also those a function is without
+saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
+the types of what is put in them. Uses before assignment and functions that end without a value are
+reported.
+
 `LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
 loops over iterable functions that give one. A generic call or a
 callback that would change how many values a function returns is refused, also
@@ -161,7 +168,6 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
 - `import("x")` types, `const` type parameters, and a getter and setter of different types.
-- Loops drop what was known about the variables they write instead of working it out.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 

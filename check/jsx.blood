@@ -31,15 +31,13 @@ pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let sym = c.b.of[id]
     if sym != NO_SYM { c.too_early(a, id, sym) }
     let element = c.jsx_type(a, id, "Element", [])
-    // Its type does not depend on what is in it.
-    let asks = c.f.asks.len()
-    if asks > 0 { c.f.asks.push(Ask { node: WALL, circular: false }) }
+    // Its type does not depend on what is in it, which is checked with the statement.
+    if c.fl.aside > 0 { return element ?? ANY }
     match a.nodes[id].data {
         .JsxFragment(children) => c.jsx_fragment(a, id, children)
         .Jsx { tag, type_args, attrs, children } => c.jsx_element(a, id, tag, a.list(type_args), attrs, children)
         _ => {}
     }
-    c.f.asks.truncate(asks)
     element ?? ANY
 }
 
@@ -167,19 +165,14 @@ priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
         return
     }
     let before = c.diags.len()
-    let start = c.flow.clone()
     for i in 0..sigs.len() {
         let ret = c.try_jsx(a, id, tag, ty, sigs[i], is_class, given, attrs, children)
-        if c.diags.len() == before || sigs.len() == 1 {
+        if sigs.len() == 1 || c.told_under(a, id, before) == 0 {
             if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, ret, if is_class { Maker.Class } else { Maker.Function }) }
             return
         }
-        if i + 1 < sigs.len() {
-            c.diags.truncate(before)
-            c.flow = start.clone()
-        }
+        c.take_back(a, id, before)
     }
-    c.diags.truncate(before)
     c.report(tag, 2769, "No overload matches this call.")
 }
 
@@ -373,7 +366,7 @@ priv fn Checker.infer_jsx(mut c: Checker, a: syntax.Ast, id: u32, slot: u32, for
         let made = c.jsx_attributes(a, id, attrs, children, .Some(context), round == 0)
         c.infer(a, slot, made.ty, formal, mut found)
     }
-    c.diags.truncate(quiet)
+    c.take_back(a, id, quiet)
     c.settle(a, formal, found)
 }
 

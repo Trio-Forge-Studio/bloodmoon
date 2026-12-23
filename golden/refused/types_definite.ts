@@ -9,7 +9,7 @@ declare function run(f: () => void): void;
 { let x!: string; const n: number = x; }
 { let x! = "a"; }
 { let x!: string = "a"; }
-{ let x!; } // differs: the message or its place
+{ let x!; }
 { const x!: string = "a"; }
 declare let x!: string;
 { let x!: string; { print(x); } switch (1 as number) { case 1: let y!: string; print(y); } }

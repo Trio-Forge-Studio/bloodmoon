@@ -56,9 +56,9 @@ declare const ros: readonly number[];
 { for ({ id: str } of [o]) print(str); }
 { for (str of xs) print(str); }
 { const [p, q = p] = xs; }
-{ const [p = q, q] = xs; } // differs: the message or its place
-{ const [p = p] = xs; } // wording: the message
-{ const { p = q, q } = { p: 1, q: 2 }; } // differs: the message or its place
+{ const [p = q, q] = xs; }
+{ const [p = p] = xs; }
+{ const { p = q, q } = { p: 1, q: 2 }; }
 { const [p]: [number] = [1]; }
 { const [p, q]: [number] = [1]; } // differs: the message or its place
 { const [p, q = 1]: [number] = [1]; } // differs: the message or its place

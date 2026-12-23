@@ -49,16 +49,15 @@ pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>,
         return if sigs.len() == 1 && typed.len() == 1 { c.ret_of(a, sigs[0]) } else { ANY }
     }
     let before = c.diags.len()
-    let start = c.flow.clone()
     let failed: Vec<Tried> = []
     for sig in counted {
         let tried = c.try_call(a, id, sig, given, args, wanted)
         if tried.fits { return tried.ret }
         if counted.len() == 1 { return if sigs.len() == 1 { tried.ret } else { ANY } }
-        c.diags.truncate(before)
-        c.flow = start.clone()
+        c.take_back(a, id, before)
         failed.push(move tried)
     }
+    let _ = c.node_sig.remove(id)
     c.no_overload(a, id, failed, sigs.len())
     ANY
 }
@@ -196,8 +195,7 @@ priv fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given
             c.check_bounds(a, id, formal, actual)
             fits = c.diags.len() == from
         }
-        let _ = c.ret_of(a, sig)
-        chosen = c.subst_sig(a, sig, formal, actual)
+        chosen = c.applied(a, sig, formal, actual)
     }
     if fits {
         c.check_this(a, id, chosen)
@@ -223,13 +221,6 @@ priv fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given
     }
     c.node_sig.insert(id, chosen)
     if formal.len() > 0 { c.node_generic.insert(id, Generic { sig, args: actual.clone() }) } else { let _ = c.node_generic.remove(id) }
-    if c.t.sigs[chosen].guard is .Some(g) && guard_target(a, id, args, g) is .Some(target) {
-        c.guards.insert(id, (target, g.ty))
-        if asserts_this(a, c.t.sigs[chosen].node) { c.narrow_ref(a, target, .Guard(g.ty)) }
-    }
-    if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
-        if c.t.sigs[chosen].guard is .Some(g) { c.narrow_ref(a, args[i], .Guard(g.ty)) } else { c.narrow(a, args[i], true) }
-    }
     Tried { ret: c.ret_of(a, chosen), chosen, fits, wrong: move wrong }
 }
 
@@ -316,7 +307,7 @@ pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
 }
 
 /// Whether an expression is a name, or names behind dots.
-priv fn is_entity(a: syntax.Ast, id: u32) -> bool {
+pub fn is_entity(a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Ident(_) => true
         .Member { object, .. } => is_entity(a, object)

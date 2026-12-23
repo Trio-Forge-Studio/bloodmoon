@@ -1,0 +1,244 @@
+namespace check
+
+// What a name or a property is where it stands: `checkIdentifier` and
+// `getFlowTypeOfAccessExpression` in TypeScript 5.9.3's checker.
+
+@derive(Copy, Eq)
+pub enum Assigned {
+    /// It is only read.
+    No
+    /// It is given a value without being read: `x = 1`, and also `x ??= 1`.
+    Definite
+    /// It is read, then written: `x += 1`, `x++`.
+    Compound
+}
+
+/// How the expression `id` is assigned, if it is.
+pub fn target_of(a: syntax.Ast, id: u32) -> Assigned {
+    let .Some(by) = assignment_of(a, id) else { return .No }
+    if a.nodes[by].data is .Step { .. } || is_updated(a, id) { .Compound } else { .Definite }
+}
+
+/// Whether `sym` is a variable of this file that nothing ever gives a value.
+priv fn Checker.stays_empty(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    a.nodes[c.b.syms[sym].decls[0]].data is .Decl { init: .None, definite: false, .. } && c.is_mutable(a, sym) && !c.fl.g.given.contains(sym)
+}
+
+/// The type of the identifier `id` where it stands.
+pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
+    let sym = c.b.of[id]
+    if sym == NO_SYM { return ANY }
+    if sym == c.b.undefined { return UNDEFINED }
+    let decl = c.b.syms[sym].decls[0]
+    let kind = c.b.syms[sym].kind
+    let lib = c.b.syms[sym].lib
+    let name = c.b.syms[sym].name.clone()
+    c.too_early(a, id, sym)
+    let raw = c.symbol_type(a, sym)
+    if kind is .Func | .Class | .Namespace | .Module | .Enum | .ConstEnum | .EnumMember || c.meets_later(raw) { return raw }
+    if c.pattern_part(a, sym, id) is .Some(part) { raw = part }
+    let use_ = target_of(a, id)
+    // The binder reports the assignment.
+    if use_ != Assigned.No && kind is .Const { return ANY }
+    if use_ == Assigned.Definite { return c.settled_auto(raw) }
+    let ty = c.read_as(a, id, raw, wanted)
+    let root = root_of(a, decl)
+    let is_param = a.nodes[root].data is .Param { .. }
+    let home = home_of(a, decl)
+    let around = home_of(a, id)
+    let outer = around != home
+    // A function still knows what was known of a variable that no longer changes.
+    let fixed = a.file_of(id) == a.file_of(decl) && ((c.is_const(sym) && ty != c.auto_array) || (c.is_mutable(a, sym) && c.is_settled(a, sym, id)))
+    while around != home && fixed && sees_out(a, around) { around = home_of(a, around) }
+    let auto = raw == AUTO || raw == c.auto_array
+    let forced = a.nodes[a.parent(id)].data is .NonNull(_)
+    let has_value = is_param || (outer && !c.stays_empty(a, sym)) || forced || lib || a.nodes[decl].data is .PatItem { .. } | .ImportAlias { .. } || is_ambient(a, root) || is_definite(a, decl)
+    if !auto && !has_value { has_value = ty == VOID || ty == UNKNOWN || c.t.kinds[ty] is .Any || in_type_query(a, id) }
+    let initial = if auto && forced {
+        UNDEFINED
+    } else if is_param {
+        c.without_default(a, ty, decl)
+    } else if has_value {
+        ty
+    } else if auto {
+        UNDEFINED
+    } else {
+        c.t.union([ty, UNDEFINED])
+    }
+    let at = c.fl.g.at[id]
+    let found = c.flow_type(a, id, ty, initial, around, at)
+    if auto && forced { found = c.narrowed_to(a, found, NOT_NULLISH) }
+    let grows = auto && c.grows_array(a, id)
+    if auto && !grows {
+        if found == AUTO || found == c.auto_array {
+            let whole = c.t.show(found)
+            if !c.unsure() {
+                if a.nodes[decl].data is .Decl { name: declared, .. } {
+                    c.report(declared, 7034, "Variable '$name' implicitly has type '$whole' in some locations where its type cannot be determined.")
+                }
+                c.report(id, 7005, "Variable '$name' implicitly has an '$whole' type.")
+            }
+            return c.settled_auto(found)
+        }
+    } else if !has_value && !c.t.parts(ty).contains(UNDEFINED) && c.t.parts(found).contains(UNDEFINED) {
+        c.report(id, 2454, "Variable '$name' is used before being assigned.")
+        return c.settled_auto(ty)
+    }
+    // roblox-ts refuses arrays of `any`, but not one that is still growing.
+    if grows { return found }
+    if use_ == Assigned.Compound { c.base_literal(found) } else { c.settled_auto(found) }
+}
+
+/// `any` and `any[]` for the types that follow assignments.
+pub fn Checker.settled_auto(mut c: Checker, ty: u32) -> u32 {
+    if ty == AUTO { return ANY }
+    if ty == c.auto_array { c.array_of(ANY) } else { ty }
+}
+
+/// The type of `x: T = init` inside its function, where the default has replaced `undefined`.
+priv fn Checker.without_default(mut c: Checker, a: syntax.Ast, ty: u32, decl: u32) -> u32 {
+    let .Param { init: .Some(e), .. } = a.nodes[decl].data else { return ty }
+    if !c.has_fact(a, ty, IS_UNDEFINED) { return ty }
+    let given = c.value_type(a, e, .Some(ty))
+    if c.has_fact(a, given, IS_UNDEFINED) { return ty }
+    c.with_fact(a, ty, NOT_UNDEFINED)
+}
+
+/// `const { kind, value } = x`: the type of `value` once `kind` has been tested.
+priv fn Checker.pattern_part(mut c: Checker, a: syntax.Ast, sym: u32, id: u32) -> Option<u32> {
+    let decl = c.b.syms[sym].decls[0]
+    let .PatItem { init: .None, rest: false, .. } = a.nodes[decl].data else { return .None }
+    let pattern = a.parent(decl)
+    if a.children(pattern).len() < 2 { return .None }
+    let root = root_of(a, decl)
+    if a.nodes[root].data is .Param { name, .. } {
+        if c.assigns_any(a, a.children(name)) { return .None }
+    } else if !c.is_const(sym) {
+        return .None
+    }
+    let whole = c.constraint(a, c.node_ty[pattern])
+    if !c.t.is_union(whole) { return .None }
+    let at = c.fl.g.at[id]
+    let left = c.flow_type(a, pattern, whole, whole, NO_NODE, at)
+    if c.is_never(left) { return .Some(NEVER) }
+    let .Some(name) = c.accessed_name(a, decl) else { return .None }
+    .Some(if a.nodes[pattern].data is .ArrPat(_) { c.item_type(a, left, name) } else { c.held_type(a, left, name) })
+}
+
+/// The type of the property access `id`, declared as `declared`, where it stands.
+pub fn Checker.property(mut c: Checker, a: syntax.Ast, id: u32, declared: u32, wanted: Option<u32>) -> u32 {
+    let use_ = target_of(a, id)
+    if use_ == Assigned.Definite { return declared }
+    if c.node_prop.lookup(id) is .Some(decl) && a.nodes[decl].data is .MMethod { .. } | .MethodDef { .. } | .CMethod { .. } | .Class { .. } | .Func { .. } && !c.t.is_union(declared) { return declared }
+    if c.node_prop.lookup(id) is .Some(member) && a.nodes[member].data is .EnumMember { .. } | .Enum { .. } | .Namespace { .. } { return declared }
+    let ty = c.read_as(a, id, declared, wanted)
+    if !is_reference(a, id) { return ty }
+    let at = c.fl.g.at[id]
+    let unset = c.awaits_value(a, id)
+    let found = c.flow_type(a, id, ty, if unset { c.t.union([ty, UNDEFINED]) } else { ty }, NO_NODE, at)
+    if unset && c.t.parts(found).contains(UNDEFINED) {
+        c.report(id, 2565, "Property '${c.accessed_name(a, id) ?? ""}' is used before being assigned.")
+        return ty
+    }
+    if use_ == Assigned.Compound { c.base_literal(found) } else { found }
+}
+
+// ---- Optional chains ----
+
+/// What a link of a chain is read from.
+@derive(Copy)
+pub struct Link {
+    pub ty: u32
+    /// The chain may have stopped before it.
+    pub stops: bool
+}
+
+/// The type `inner` has for the link after it, given its type `ty` as an expression.
+pub fn Checker.link(mut c: Checker, a: syntax.Ast, inner: u32, ty: u32, opt: bool) -> Link {
+    if opt {
+        let there = c.narrowed_to(a, ty, NOT_NULLISH)
+        return Link { ty: there, stops: there != ty }
+    }
+    // `a?.b.c`: that `a?.b` may be undefined does not matter here, since `c` is then not read.
+    if c.chained.lookup(inner) is .Some(own) { Link { ty: own, stops: true } } else { Link { ty, stops: false } }
+}
+
+/// The type of the link `id`, with the `undefined` its chain gives when it stops.
+pub fn Checker.linked(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, stops: bool) -> u32 {
+    let _ = c.chained.remove(id)
+    if !stops { return ty }
+    if !ends_chain(a, id) { c.chained.insert(id, ty) }
+    c.t.union([ty, UNDEFINED])
+}
+
+// ---- Where a name may be used ----
+
+/// The function, field or namespace whose run `id` is part of, or its file: TypeScript's
+/// `getControlFlowContainer`.
+pub fn home_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .File(_)) && !starts_anew(a, at) { at = a.parent(at) }
+    at
+}
+
+/// Reports a name used before the declaration that gives it its value.
+pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let kind = c.b.syms[sym].kind
+    if kind is .Class { c.class_too_early(a, id, sym) }
+    if c.b.syms[sym].lib || !(kind is .Const | .Let) || is_declared_before(a, c.b.syms[sym].decls[0], id) { return }
+    c.report(id, 2448, "Block-scoped variable '${c.b.syms[sym].name}' used before its declaration.")
+}
+
+/// Whether `decl` is `let x!: T`.
+priv fn is_definite(a: syntax.Ast, decl: u32) -> bool { a.nodes[decl].data is .Decl { definite: true, .. } }
+
+/// The block, loop, function or file whose names `decl` is one of.
+priv fn block_of(a: syntax.Ast, decl: u32) -> u32 {
+    let at = a.parent(decl)
+    loop {
+        match a.nodes[at].data {
+            .File(_) | .Func { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Catch { .. } => { return at }
+            .Block(_) => {
+                if !(a.nodes[a.parent(at)].data is .Func { .. }) { return at }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+/// Whether the variable declared at `decl` has its value when `id` runs, as far as the order
+/// they are written in can tell.
+priv fn is_declared_before(a: syntax.Ast, decl: u32, id: u32) -> bool {
+    if a.file_of(decl) != a.file_of(id) || in_type_query(a, id) { return true }
+    let block = block_of(a, decl)
+    if a.nodes[decl].full <= a.nodes[id].full {
+        let whole = decl
+        if a.nodes[decl].data is .PatItem { .. } {
+            let at = id
+            while !(a.nodes[at].data is .PatItem { .. } | .File(_)) { at = a.parent(at) }
+            if a.nodes[at].data is .PatItem { .. } { return at != decl }
+            whole = root_of(a, decl)
+        }
+        if runs_within(a, id, whole, block) { return false }
+        if a.nodes[a.parent(a.parent(whole))].data is .ForOf { expr, .. } { return !runs_within(a, id, expr, block) }
+        return true
+    }
+    let at = id
+    while at != block && a.parent(at) != at {
+        if a.nodes[at].data is .Func { .. } || is_field_value(a, a.parent(at), at) { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether `id` is under `top` and runs along with it.
+priv fn runs_within(a: syntax.Ast, id: u32, top: u32, block: u32) -> bool {
+    let at = id
+    loop {
+        if at == top { return true }
+        if at == block || a.parent(at) == at { return false }
+        if (a.nodes[at].data is .Func { .. } && !called_at_once(a, at)) || is_field_value(a, a.parent(at), at) { return false }
+        at = a.parent(at)
+    }
+}

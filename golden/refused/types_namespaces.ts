@@ -28,7 +28,7 @@ namespace A28 { export interface I { a28: number } } const i28: A28.I = { b28: 1
 namespace A29 { return; }
 namespace A30 { export const x = 1; } print(A30.toString()); // differs: the message or its place
 namespace A31 { let y = 1; export const f31 = () => y; } print(A31.y, A31.f31()); // differs: the message or its place
-namespace A32 { print(x); export const x = 1; } // differs: the message or its place
+namespace A32 { print(x); export const x = 1; }
 namespace A33 { export let x: number; print(x); }
 namespace A34 { export const enum K { A34 } } print(A34.K);
 namespace A35 { export const x = 1; } type T35 = A35; print(1 as T35);
