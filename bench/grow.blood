@@ -1,0 +1,117 @@
+namespace bench
+
+/// A program with one thing repeated in it, to find what costs more than its share.
+priv struct Case {
+    name: str
+    /// How often `each` is repeated in the smallest program.
+    n: u64
+    head: str
+    /// `$` is the number of the repetition.
+    each: str
+    /// Follows once, or as often as `each` when it closes what `each` opens.
+    tail: str
+    nests: bool
+}
+
+priv fn flat(name: str, n: u64, head: str, each: str, tail: str) -> Case {
+    Case { name: name.clone(), n, head: head.clone(), each: each.clone(), tail: tail.clone(), nests: false }
+}
+
+priv fn deep(name: str, n: u64, head: str, each: str, tail: str) -> Case {
+    Case { name: name.clone(), n, head: head.clone(), each: each.clone(), tail: tail.clone(), nests: true }
+}
+
+const MAYBE: str = "declare function get(): number | undefined;\n"
+
+priv fn cases() -> Vec<Case> {
+    [
+        flat("consts", 500, "", "const c$ = $;\n", ""),
+        flat("functions", 500, "", "function f$() { return $; }\n", ""),
+        flat("exports", 500, "", "export const c$ = $;\n", ""),
+        flat("exported-lets", 500, "", "export let c$ = $;\n", ""),
+        flat("interfaces", 250, "", "interface I$ { a: number }\ndeclare const v$: I$;\nprint(v$.a);\n", ""),
+        flat("narrowed-consts", 250, MAYBE, "const v$ = get();\nif (v$ === undefined) error();\nprint(v$ + 1);\n", ""),
+        flat("narrowed-lets", 250, MAYBE, "let v$: number | undefined = get();\nv$ = 1;\nif (v$ > 0) print(v$);\n", ""),
+        flat("narrowed-closures", 250, MAYBE, "const v$ = get();\nif (v$ === undefined) error();\nconst f$ = () => v$ + 1;\n", ""),
+        flat("branches", 250, "declare const b: boolean;\n", "if (b) print($); else print(b);\n", ""),
+        flat("early-returns", 250, "function f(n: number | string) {\n", "if (n === $) return;\n", "}\n"),
+        flat("else-ifs", 100, "function f(n: number) {\nif (n === 0) print(n);\n", "else if (n === $) print($);\n", "}\n"),
+        flat("switch-cases", 250, "function f(n: number) {\nswitch (n) {\n", "case $: print($); break;\n", "}\n}\n"),
+        flat("switch-lets", 250, "function f(n: number) {\nswitch (n) {\n", "case $: { const x$ = n; print(x$); break; }\n", "}\n}\n"),
+        flat("case-consts", 250, "function f(n: number) {\nswitch (n) {\n", "case $: const x$ = n; print(x$); break;\n", "}\n}\n"),
+        flat("temporaries", 250, "let i = 0;\n", "print(i, i++);\n", ""),
+        flat("temporaries-inside", 250, "let i = 0;\n", "print(i, i++);\n{ print(i, i++); }\n", ""),
+        flat("numeric-loops", 250, "", "for (let i = 0; i < $; i++) print(i);\n", ""),
+        flat("while-loops", 250, "", "for (let i = 0; i < $; i += 0.5) { print(i); }\n", ""),
+        flat("loop-body", 250, "for (let i = 0; i < 10; i++) {\n", "print(i, $);\n", "}\n"),
+        flat("comments", 500, "", "// comment $\nprint($);\n", ""),
+        flat("numbers", 500, "const xs = [\n", "$,\n", "];\n"),
+        flat("typed-objects", 250, "interface P { a: number; b: string }\nconst xs: P[] = [\n", "{ a: $, b: \"$\" },\n", "];\n"),
+        flat("bare-objects", 250, "const xs = [\n", "{ a: $, b: \"$\" },\n", "];\n"),
+        flat("object-fields", 250, "const o = {\n", "a$: $,\n", "};\n"),
+        flat("interface-fields", 250, "interface I {\n", "a$: number;\n", "}\ndeclare const o: I;\nprint(o.a1);\n"),
+        flat("overloads", 100, "", "declare function f(a: \"$\"): void;\n", "f(\"99\");\n"),
+        flat("literal-union", 250, "type U =\n", "| \"a$\"\n", ";\nconst u: U = \"a1\";\n"),
+        flat("arguments", 250, "print(\n", "$,\n", "0);\n"),
+        flat("holes", 250, "const n = 1;\nconst s = `", "a$${n}", "`;\n"),
+        flat("strings", 500, "", "print(\"text $\");\n", ""),
+        flat("sum", 50, "const n = 1;\nconst s = 0\n", "+ n\n", ";\n"),
+        flat("ands", 50, "declare const n: number | undefined;\nif (true\n", "&& n\n", ") print(1);\n"),
+        flat("ors", 50, "declare const n: number;\nif (false\n", "|| n === $\n", ") print(1);\n"),
+        flat("members", 50, "interface I { a: I }\ndeclare const o: I;\nprint(o\n", ".a\n", ");\n"),
+        flat("optional-members", 25, "interface I { a?: I }\ndeclare const o: I;\nprint(o\n", "?.a\n", ");\n"),
+        flat("closures", 25, "const f = \n", "() =>\n", "1;\n"),
+        flat("chain", 10, "const xs = [1];\nconst s = xs\n", ".filter(x => x > $)\n", ";\n"),
+        deep("blocks", 25, "", "{\nprint($);\n", "}\n"),
+        deep("ifs", 25, "declare const b: boolean;\n", "if (b) {\nprint($);\n", "}\n"),
+        deep("callbacks", 1, "const xs = [1];\nconst s = \n", "xs.map(x$ =>\n", "1)\n"),
+        deep("overloaded-callbacks", 1, "const xs = [1];\nconst s = \n", "xs.filter(x$ => undefined !==\n", "1)\n")
+    ]
+}
+
+/// The program of `c` with `n` repetitions.
+priv fn grown(c: Case, n: u64) -> str {
+    let out = c.head.clone()
+    for i in 0..n { out.push(numbered(c.each, i)) }
+    // The innermost level holds the only `1`.
+    if c.nests && c.tail.starts_with("1") {
+        out.push("1")
+        for _ in 0..n { out.push(c.tail[1..]) }
+    } else {
+        for _ in 0..if c.nests { n } else { 1 } { out.push(c.tail) }
+    }
+    out
+}
+
+/// What each stage allocates and how long it takes, for programs of `n`, `2n`, `4n` and `8n`
+/// repetitions, stopping when one takes a second. In a linear stage each column is about twice the one before.
+priv fn grow(only: str) needs { std.sys.Stdio } {
+    for c in cases() {
+        if only != "all" && c.name != only { continue }
+        let rows: Vec<Vec<Stage>> = []
+        for size in 0..4 {
+            let n = c.n << size
+            let text = grown(c, n)
+            let best = stages(stand_in(), c.name, text, true)
+            let slow = false
+            for s in best {
+                if s.us > 1000000 { slow = true }
+            }
+            let more: u64 = if slow { 0 } else { 2 }
+            for _ in 0..more {
+                let again = stages(stand_in(), c.name, text, true)
+                for i in 0..std.num.min(best.len(), again.len()) { best[i].us = std.num.min(best[i].us, again[i].us) }
+            }
+            rows.push(move best)
+            // Twice as much of this would take too long to wait for.
+            if slow { break }
+        }
+        for i in 0..rows[0].len() {
+            let line = "${c.name} ${rows[0][i].name}"
+            for r in rows {
+                if i < r.len() { line.push(" ${r[i].us} ${r[i].allocs} ${r[i].bytes}") }
+            }
+            std.sys.Stdio.eprintln(line)
+        }
+    }
+}
