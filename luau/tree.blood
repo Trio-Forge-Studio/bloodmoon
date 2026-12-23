@@ -125,20 +125,19 @@ pub fn Expr.is_simple(e: Expr) -> bool { e.is_primitive() || e.is_id() }
 
 pub fn Expr.is_call(e: Expr) -> bool { e is .Call { .. } | .Method { .. } }
 
-/// The number a literal spells, when it is whole.
-pub fn literal_value(e: Expr) -> Option<i64> {
+/// A number literal, negated when it is below zero.
+pub fn float(value: f64) -> Expr {
+    if value >= 0.0 { .Num(syntax.number_text(value)) } else { unary("-", .Num(syntax.number_text(0.0 - value))) }
+}
+
+/// The number a literal spells.
+pub fn literal_value(e: Expr) -> Option<f64> {
     match e {
-        .Num(text) => {
-            let n = std.num.parse_i64(text) catch {
-                std.Malformed { .. } => { return .None }
-                std.Overflow { .. } => { return .None }
-            }
-            .Some(n)
-        }
+        .Num(text) => syntax.number_value(text)
         .Un { op, expr } => {
             if op != "-" { return .None }
             let .Some(n) = literal_value(expr.view()) else { return .None }
-            .Some(0 - n)
+            .Some(0.0 - n)
         }
         _ => .None
     }
@@ -149,10 +148,10 @@ pub fn offset(expr: Expr, by: i64) -> Expr {
     if by == 0 { return expr.clone() }
     if expr is .Bin { op, left, right } && (op == "+" || op == "-") {
         if literal_value(right.view()) is .Some(n) {
-            let moved = if op == "-" { n - by } else { n + by }
-            return if moved == 0 { left.get() } else { binary(left.get(), op, number(moved)) }
+            let moved = if op == "-" { n - by.to_f64() } else { n + by.to_f64() }
+            return if moved == 0.0 { left.get() } else { binary(left.get(), op, float(moved)) }
         }
     }
-    if literal_value(expr) is .Some(n) { return number(n + by) }
+    if literal_value(expr) is .Some(n) { return float(n + by.to_f64()) }
     if by > 0 { binary(expr.clone(), "+", number(by)) } else { binary(expr.clone(), "-", number(0 - by)) }
 }

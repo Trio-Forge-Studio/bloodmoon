@@ -46,8 +46,9 @@ node, name it in `syntax/dump.blood` and there.
 
 - `golden/run/NAME.json` gives a fixture the names it declares and calls what it exports, so
   that `golden/run.mjs` can run it. The top of that script says how.
-- `golden/conformance.txt` is written with `--save`. On a conflict there, take either side
-  and run it again. `golden/conformance/` is what roblox-ts makes of its tests.
+- Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after
+  each batch of merges, and in every pull request it would conflict with the others.
+  `golden/conformance/` is what roblox-ts makes of its tests.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.

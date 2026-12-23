@@ -43,7 +43,7 @@ Both must print the same.
 
 One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring, templates, the array, string, `Map`,
+array literals with spreads, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
 constructors, `throw`, `try`, JSX with function and class components, and `export`ed
