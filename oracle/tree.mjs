@@ -42,7 +42,7 @@ const PLAIN = {
 	ArrayBindingPattern: "ArrayPattern", BindingElement: "BindingElement", VariableStatement: "Variables",
 	VariableDeclaration: "Variable", ExpressionStatement: "Expression", IfStatement: "If", WhileStatement: "While",
 	DoStatement: "Do", ForStatement: "For", ForOfStatement: "ForOf", ReturnStatement: "Return", ThrowStatement: "Throw",
-	BreakStatement: "Break", ContinueStatement: "Continue", Block: "Block", ModuleBlock: "Block",
+	TryStatement: "Try", BreakStatement: "Break", ContinueStatement: "Continue", Block: "Block", ModuleBlock: "Block",
 	SwitchStatement: "Switch", CaseClause: "Case", DefaultClause: "Case", InterfaceDeclaration: "Interface",
 	TypeAliasDeclaration: "Alias", EnumDeclaration: "Enum", EnumMember: "EnumMember", ImportEqualsDeclaration: "ImportAlias",
 	NamespaceExportDeclaration: "ExportAs", EmptyStatement: "Empty", TypeParameter: "TypeParameter",
@@ -63,6 +63,7 @@ const KEYWORDS = new Set([
 const HOLLOW = new Set([
 	K.SourceFile, K.HeritageClause, K.TemplateSpan, K.TemplateLiteralTypeSpan, K.TemplateHead, K.TemplateMiddle,
 	K.TemplateTail, K.CaseBlock, K.VariableDeclarationList, K.OmittedExpression, K.Decorator,
+	K.CatchClause,
 ]);
 
 function tree(file) {
