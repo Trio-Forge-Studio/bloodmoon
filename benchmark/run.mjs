@@ -91,9 +91,11 @@ function problemFiles(text) {
 	return [...files].sort();
 }
 
+/** The lines that say what went wrong, with paths from the project folder (no home folder in results). */
 function problems(text) {
 	return text
 		.replace(/\x1b\[[0-9;]*m/g, "")
+		.replaceAll(`${WORK}/`, "work/")
 		.split("\n")
 		.filter(line => /error|refuse|not support|cannot/i.test(line))
 		.slice(0, 20);

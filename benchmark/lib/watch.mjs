@@ -23,9 +23,19 @@ async function until(test, timeout) {
 	return Number(process.hrtime.bigint() - start) / 1e9;
 }
 
+// Whether `file` holds `text`. It is read only when its size or time changed: a read raises an
+// inotify event in a watched folder, and rbxts-rs restarts its debounce on every event, reads
+// included, so reading the output every few milliseconds would hold its rebuild back.
+const lastStat = new Map();
 const has = (file, text) => {
 	try {
-		return fs.readFileSync(file, "utf8").includes(text);
+		const { mtimeMs, size } = fs.statSync(file);
+		const stamp = `${mtimeMs}:${size}`;
+		const last = lastStat.get(`${file}|${text}`);
+		if (last && last.stamp === stamp) return last.found;
+		const found = fs.readFileSync(file, "utf8").includes(text);
+		lastStat.set(`${file}|${text}`, { stamp, found });
+		return found;
 	} catch {
 		return false;
 	}

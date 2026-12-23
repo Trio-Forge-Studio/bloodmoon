@@ -63,10 +63,16 @@ every biome reaches the rest of the game. The same seed gives the same files.
 | Id | What | Stack | Variants | Its Luau must match |
 |---|---|---|---|---|
 | `roblox-ts-dev` | roblox-ts 3.0.0-dev-d850993 on TypeScript 5.9.3 | `ts5-dev` | plain, flamework-v1 | (reference) |
-| `roblox-ts-3.0.0` | roblox-ts 3.0.0 on TypeScript 5.5.3 | `ts5-300` | plain, flamework-v1, flamework-v2 | (reference) |
+| `roblox-ts-68648b0` | roblox-ts master at 68648b0, published as 3.0.0-dev-68648b0, on TypeScript 5.9.3 | `ts5-68648b0` | all three | (reference) |
 | `bloodmoon` | this repository, `blood build --release` | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
-| `rbxts-rs` | rbxts-rs 0.1.7, `rbxtsc`, built from the tag with `cargo install --locked` | `ts7` | plain | `roblox-ts-3.0.0` |
-| `flamework-rs` | flamework-rs 0.1.5, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-3.0.0` |
+| `rbxts-rs` | rbxts-rs 0.1.7, `rbxtsc`, built from the tag with `cargo install --locked` | `ts7` | plain | `roblox-ts-68648b0` |
+| `flamework-rs` | flamework-rs 0.1.5, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-68648b0` |
+| `roblox-ts-3.0.0` | the 3.0.0 release on TypeScript 5.5.3; only when named in `--compilers` | `ts5-300` | all three | (reference) |
+
+rbxts-rs's README says it follows "stock roblox-ts (3.0.0, master 68648b0)". That commit is 128
+commits past the 3.0.0 release and 43 before Bloodmoon's pin, and its Luau is not the release's: it
+writes fewer temporaries, and `include/` holds `.luau` files. Against the npm 3.0.0 release, rbxts-rs
+differs in 144 files of 195; against 68648b0, only in the ways it documents. 68648b0 is its reference.
 
 To add a compiler, add an entry to `lib/compilers.mjs`: how to install it, its stack, its variants,
 its reference, and its build and watch command lines.
@@ -84,6 +90,9 @@ The source is the same. These are the only differences, and all of them are conf
   `AsyncIterableIterator` take three type parameters, as TypeScript 7 looks them up.
 - Every stack has the same `@rbxts` runtime packages at the same versions, and the same checks:
   `strict`, and the rest of roblox-ts's template. Every project builds with `incremental: true`.
+- Every project has the same `package.json` name and starts from the same `flamework.build`, with a
+  fixed salt. Flamework derives its remote ids from both, and would otherwise make a random salt for
+  each project, so that no two builds had the same ids.
 
 ## What is measured
 
@@ -104,11 +113,29 @@ A cold build of each comes first and is not timed.
 
 **A time counts only if the build is complete and right.** After every timed build, its whole
 output (`out/` and `include/`) is compared, file by file, with the output of its reference for the
-same source, and the table gives the number of identical, different and missing files. A build that
-fails is not given a time: the table says how far it got instead.
+same source. Only the first line, which names the compiler's version, is left out. The table gives
+the number of identical, different and missing files. A build that fails, or whose output differs
+from its reference in any other way than below, is not given a time: the table says how far it got
+instead.
+
+A compiler may document differences from stock as deliberate. `lib/divergences.mjs` recognizes two,
+and a file that differs only by them counts as right; the table counts them apart:
+
+- `jsx-order` (rbxts-rs and flamework-rs): when a later attribute or child of a JSX element has
+  statements of its own, the attribute table or the tag is stored in a local first, so that it is
+  evaluated in order. rbxts-rs lists it under "Deliberate differences from stock".
+- `ts7-order` (flamework-rs): TypeScript 7 orders the members of a union, and the properties a
+  plugin is given, differently. Flamework's generated guards and id lists then name the same items
+  in another order.
+
+Each check undoes only its own difference in both texts and compares what is left, ignoring
+whitespace. A difference of whitespace alone is not explained.
 
 Watch mode (`--watch`) is timed apart, for the compilers that have one: from saving the file to its
-Luau being written.
+Luau being written. The runner looks at the output with `stat` and reads it only when it changed.
+rbxts-rs's watcher restarts its 100 ms debounce on every inotify event in the folders it watches,
+reads included, so reading the output every few milliseconds held its rebuild back by 5 to 35
+seconds. Anything that keeps reading files under `out/` (a tool polling it) would do the same.
 
 `--lune` runs each build's startup in Lune 0.11.2 with stand-ins for Roblox (`lune/startup.luau`):
 the server's Scripts, then a client's LocalScripts, each loading every module they import and running
