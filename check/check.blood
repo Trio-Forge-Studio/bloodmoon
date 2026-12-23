@@ -1480,6 +1480,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.report(id, 0, "Bloodmoon does not support classes yet")
             ANY
         }
+        .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
         _ => ANY
     }
 }
@@ -1726,7 +1727,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
 }
 
 /// Adds a property, or replaces the one of that name.
-priv fn put_prop(mut shape: Shape, p: Prop) {
+pub fn put_prop(mut shape: Shape, p: Prop) {
     for i in 0..shape.props.len() {
         if shape.props[i].name == p.name {
             shape.props[i] = p.clone()
@@ -2053,15 +2054,7 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
             c.report(id, 2558, "Expected ${formal.len()} type arguments, but got ${actual.len()}.")
             return ANY
         }
-        for i in 0..formal.len() {
-            let kind = c.t.kinds[formal[i]].clone()
-            if kind is .Param { bound: .Some(b), .. } {
-                let limit = c.t.subst(b, formal, actual)
-                if !c.assignable(a, actual[i], limit) {
-                    c.report(id, 2344, "Type '${c.t.show(actual[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
-                }
-            }
-        }
+        c.check_bounds(a, id, formal, actual)
         let _ = c.ret_of(a, sig)
         chosen = c.t.subst_sig(sig, formal, actual)
     }
@@ -2104,7 +2097,7 @@ priv fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
 }
 
 /// Whether an argument needs the parameter's type before it can be typed.
-priv fn is_deferred(a: syntax.Ast, id: u32) -> bool {
+pub fn is_deferred(a: syntax.Ast, id: u32) -> bool {
     let .Func { params, .. } = a.nodes[a.skip_down(id)].data else { return false }
     for p in params {
         if a.nodes[p].data is .Param { ty: .None, init: .None, .. } { return true }
@@ -2138,6 +2131,24 @@ pub fn Checker.infer_args(mut c: Checker, a: syntax.Ast, call: u32, sig: u32, fo
             if !found.contains(f) && hints.lookup(f) is .Some(ty) { found.insert(f, ty) }
         }
     }
+    c.settle(formal, found)
+}
+
+/// Reports type arguments that do not fit their parameters' bounds.
+pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<u32>, actual: Vec<u32>) {
+    for i in 0..formal.len() {
+        let kind = c.t.kinds[formal[i]].clone()
+        if kind is .Param { bound: .Some(b), .. } {
+            let limit = c.t.subst(b, formal, actual)
+            if !c.assignable(a, actual[i], limit) {
+                c.report(id, 2344, "Type '${c.t.show(actual[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
+            }
+        }
+    }
+}
+
+/// The type argument for each of `formal`, from what inference found.
+pub fn Checker.settle(mut c: Checker, formal: Vec<u32>, found: Map<u32, u32>) -> Vec<u32> {
     let out: Vec<u32> = []
     for f in formal {
         let ty = found.lookup(f) ?? UNKNOWN
