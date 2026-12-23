@@ -108,6 +108,18 @@ pub enum Data {
     Satisfies { expr: u32, ty: u32 }
     NonNull { expr: u32 }
 
+    // JSX
+    /// `tag` is an expression or a `JsxName`. `attrs` holds `JsxAttr`s and `Spread`s.
+    Jsx { tag: u32, type_args: Vec<u32>, attrs: Vec<u32>, children: Vec<u32> }
+    JsxFragment { children: Vec<u32> }
+    /// A tag that names an intrinsic element: `frame`, `a-b` or `ns:name`.
+    JsxName { name: str }
+    JsxAttr { name: str, value: Option<u32> }
+    /// `{expr}`, `{...expr}` or the empty `{}` between tags or as an attribute.
+    JsxExpr { expr: Option<u32>, spread: bool }
+    /// `blank` text is only white space with a line break in it, and stands for nothing.
+    JsxText { text: str, blank: bool }
+
     // Binding patterns
     ObjPat { items: Vec<u32> }
     ArrPat { items: Vec<u32> }
@@ -223,6 +235,9 @@ pub struct SourceFile {
     /// Its nodes are `first..=root`.
     pub first: u32
     pub origin: Origin
+    /// What makes elements, and what stands for a fragment: dotted names.
+    pub jsx_factory: str = "React.createElement"
+    pub jsx_fragment: str = "React.Fragment"
 }
 
 pub struct Ast {
@@ -296,7 +311,7 @@ priv fn add(mut out: Vec<u32>, id: Option<u32>) {
 pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     match a.nodes[id].data {
-        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis => {}
+        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis | .JsxName(_) | .JsxText { .. } => {}
         .Tpl { exprs, .. } => out.append_copy(exprs)
         .Array(items) => out.append_copy(items)
         .Object(props) => out.append_copy(props)
@@ -347,6 +362,15 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         .Satisfies { expr, ty } => { out.push(expr)
             out.push(ty) }
         .NonNull(expr) => out.push(expr)
+        .Jsx { tag, type_args, attrs, children } => {
+            out.push(tag)
+            out.append_copy(type_args)
+            out.append_copy(attrs)
+            out.append_copy(children)
+        }
+        .JsxFragment(children) => out.append_copy(children)
+        .JsxAttr { value, .. } => add(mut out, value)
+        .JsxExpr { expr, .. } => add(mut out, expr)
         .ObjPat(items) => out.append_copy(items)
         .ArrPat(items) => out.append_copy(items)
         .PatItem { key, name, init, .. } => {

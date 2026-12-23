@@ -1,0 +1,401 @@
+namespace syntax
+
+// JSX has words and strings of its own, and text that is no token at all, so only the
+// parser can tell how to scan it. Tokens past the one being read are dropped and scanned
+// again whenever that changes.
+
+/// Drops the tokens from `pos` on and scans them again, as TypeScript, from offset `at`.
+pub fn Parser.rescan(mut p: Parser, at: u32) {
+    p.toks.truncate(p.pos)
+    p.broken = .None
+    // The braces and templates open here, from the innermost `{` between tags.
+    let open: Vec<bool> = []
+    for i in p.jsx_brace ?? 0..p.pos {
+        match p.toks[i].tok {
+            .LBrace => open.push(false)
+            .TplHead => open.push(true)
+            .RBrace | .TplTail => {
+                if open.len() > 0 { open.truncate(open.len() - 1) }
+            }
+            _ => {}
+        }
+    }
+    try { scan_from(p.src, at.to_u64(), open, p.jsx_brace is .Some(_), mut p.toks)? } catch {
+        Syntax { at: stop, text } => {
+            p.toks.push(Token { tok: .Eof, start: stop, end: stop, newline: false })
+            p.broken = .Some(Syntax { at: stop, text })
+        }
+    }
+    close_brackets(p.toks, p.pos, mut p.closes)
+}
+
+/// The first of two problems: the one at `at`, or the one that stopped the scanner.
+pub fn Parser.blame(p: Parser, at: u32, why: str) -> Syntax {
+    if p.broken is .Some(b) && b.at <= at { return b.clone() }
+    Syntax { at, text: why.clone() }
+}
+
+/// Whether the `<` here opens an arrow function's type parameters, in a file with JSX.
+pub fn Parser.generic_arrow(p: Parser) -> bool {
+    let at: u64 = if p.word_ahead(1) == "const" { 2 } else { 1 }
+    if p.word_ahead(at) == "" { return false }
+    if p.word_ahead(at + 1) == "extends" { return !(p.peek(at + 2) is .Eq | .Gt | .Slash) }
+    p.peek(at + 1) is .Comma | .Eq
+}
+
+/// The word `n` tokens ahead, or "" when it is not a word.
+priv fn Parser.word_ahead(p: Parser, n: u64) -> str { if p.peek(n) is .Word { p.text_at(p.pos + n) } else { "" } }
+
+/// Scans the token after the last one read as part of a tag.
+priv fn Parser.tag_token(mut p: Parser) fails { Syntax } {
+    p.toks.truncate(p.pos)
+    p.broken = .None
+    let newline = false
+    let start = skip_trivia(p.src, p.toks[p.pos - 1].end.to_u64(), mut newline)?
+    let c = byte_at(p.src, start)
+    let end = start + 1
+    let tok: Tok = match c {
+        '<' => .Lt
+        '>' => .Gt
+        '/' => .Slash
+        '{' => .LBrace
+        ':' => .Colon
+        '.' => .Dot
+        '=' => .Eq
+        '"' | '\'' => {
+            // No escapes, and line breaks are part of it.
+            while end < p.src.len() && p.src.byte(end) != c { end += 1 }
+            if end >= p.src.len() { fail Syntax { at: start.to_u32(), text: "this string is never closed" } }
+            end += 1
+            .Str
+        }
+        _ => {
+            if start >= p.src.len() {
+                end = start
+                .Eof
+            } else {
+                if !is_word_start(c) { fail Syntax { at: start.to_u32(), text: "this does not belong in a JSX tag" } }
+                while is_word_part(byte_at(p.src, end)) || byte_at(p.src, end) == '-' { end += 1 }
+                .Word
+            }
+        }
+    }
+    p.toks.push(Token { tok, start: start.to_u32(), end: end.to_u32(), newline })
+}
+
+/// Steps over one token of a tag.
+priv fn Parser.tag_step(mut p: Parser) fails { Syntax } {
+    p.pos += 1
+    p.tag_token()?
+}
+
+/// Steps over the last token of a tag or of braces, leaving what follows unscanned.
+priv fn Parser.step_out(mut p: Parser) {
+    p.pos += 1
+    p.toks.truncate(p.pos)
+    p.broken = .None
+}
+
+/// Scans what comes between tags: `<`, `{` or the text before them.
+priv fn Parser.child_token(mut p: Parser) fails { Syntax } {
+    p.toks.truncate(p.pos)
+    let start = p.toks[p.pos - 1].end.to_u64()
+    let first = byte_at(p.src, start)
+    let end = start + 1
+    let tok: Tok = if start >= p.src.len() {
+        end = start
+        .Eof
+    } else if first == '<' {
+        .Lt
+    } else if first == '{' {
+        .LBrace
+    } else {
+        end = start
+        let blank = true
+        let lines: u64 = 0
+        let white = true
+        let at = start
+        for c in p.src[start..].chars() {
+            if c == '<' || c == '{' { break }
+            if c == '>' { fail Syntax { at: at.to_u32(), text: "a `>` in JSX text must be written `{'>'}`" } }
+            if c == '}' { fail Syntax { at: at.to_u32(), text: "a `}` in JSX text must be written `{'}'}`" } }
+            if is_line_break(c) {
+                lines += 1
+            } else if !is_white(c) {
+                white = false
+            }
+            at += utf8_len(c)
+        }
+        end = at
+        blank = white && lines > 0
+        if blank { Tok.JsxBlank } else { Tok.JsxText }
+    }
+    p.toks.push(Token { tok, start: start.to_u32(), end: end.to_u32(), newline: false })
+}
+
+/// What TypeScript takes for a line break.
+pub fn is_line_break(c: u32) -> bool { c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029 }
+
+/// What TypeScript takes for white space within a line.
+pub fn is_white(c: u32) -> bool {
+    c == ' ' || c == '\t' || c == 0x0B || c == 0x0C || c == 0xA0 || c == 0x85 || c == 0x1680 || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+pub fn utf8_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// Whether TypeScript looks a tag up in `JSX.IntrinsicElements` rather than as a variable.
+pub fn is_intrinsic_tag(name: str) -> bool { (name.byte(0) >= 'a' && name.byte(0) <= 'z') || name.contains("-") }
+
+/// An element or a fragment where an expression goes. The current token is its `<`.
+pub fn Parser.jsx(mut p: Parser) -> u32 fails { Syntax } {
+    let id = p.jsx_element()?
+    p.rescan(p.toks[p.pos - 1].end)
+    if p.at(.Lt) { fail p.refuse("JSX expressions must have one parent element") }
+    id
+}
+
+/// An element or a fragment, leaving what follows its last `>` unscanned.
+priv fn Parser.jsx_element(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.tag_step()?
+    if p.at(.Gt) {
+        p.step_out()
+        let children = p.jsx_children(from, "")?
+        p.tag_step()?
+        p.tag_step()?
+        if !p.at(.Gt) { fail p.wanted("`</>`") }
+        p.step_out()
+        return p.finish(from, .JsxFragment(move children))
+    }
+    let tag = p.jsx_tag()?
+    let type_args: Vec<u32> = []
+    if p.at(.Lt) {
+        p.rescan(p.toks[p.pos].start)
+        type_args = p.type_args()?
+        p.tag_token()?
+    }
+    let attrs: Vec<u32> = []
+    while p.at(.Word) || p.at(.LBrace) { attrs.push(p.jsx_attr()?) }
+    if p.at(.Slash) {
+        p.tag_step()?
+        if !p.at(.Gt) { fail p.wanted("`>`") }
+        p.step_out()
+        return p.finish(from, .Jsx { tag, type_args: move type_args, attrs: move attrs, children: [] })
+    }
+    if !p.at(.Gt) { fail p.wanted("`>` or an attribute") }
+    p.step_out()
+    let name = p.tag_name(tag)
+    let children = p.jsx_children(from, name)?
+    p.tag_step()?
+    p.tag_step()?
+    let closing = p.pos
+    if !p.at(.Word) { fail p.wanted("`</$name>`") }
+    let nodes = p.ast.nodes.len()
+    let other = p.jsx_tag()?
+    if p.tag_name(other) != name {
+        fail Syntax { at: p.toks[closing].start, text: "expected the closing tag of `$name`, found `${p.tag_name(other)}`" }
+    }
+    p.ast.nodes.truncate(nodes)
+    if !p.at(.Gt) { fail p.wanted("`>`") }
+    p.step_out()
+    p.finish(from, .Jsx { tag, type_args: move type_args, attrs: move attrs, children: move children })
+}
+
+/// A tag's name as one text.
+priv fn Parser.tag_name(p: Parser, tag: u32) -> str {
+    match p.ast.nodes[tag].data {
+        .Ident(name) | .JsxName(name) => name.clone()
+        .Member { object, name, .. } => "${p.tag_name(object)}.$name"
+        _ => "this"
+    }
+}
+
+priv fn Parser.jsx_tag(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if !p.at(.Word) { fail p.wanted("a tag name") }
+    let name = p.text_at(p.pos)
+    p.tag_step()?
+    if p.at(.Colon) {
+        if !is_intrinsic_tag(name) { fail p.refuse("React components cannot include JSX namespace names") }
+        p.tag_step()?
+        if !p.at(.Word) { fail p.wanted("a name") }
+        let whole = "$name:${p.text_at(p.pos)}"
+        p.tag_step()?
+        if p.at(.Dot) { fail p.refuse("a JSX namespace name has no properties") }
+        return p.finish(from, .JsxName(move whole))
+    }
+    let left = if name == "this" {
+        p.finish(from, .This)
+    } else if is_intrinsic_tag(name) && !p.at(.Dot) {
+        p.finish(from, .JsxName(move name))
+    } else {
+        p.finish(from, .Ident(move name))
+    }
+    while p.at(.Dot) {
+        p.tag_step()?
+        if !p.at(.Word) || p.text_at(p.pos).contains("-") { fail p.wanted("a property name") }
+        let field = p.text_at(p.pos)
+        p.tag_step()?
+        left = p.extend(left, .Member { object: left, name: move field, opt: false })
+    }
+    left
+}
+
+priv fn Parser.jsx_attr(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if p.at(.LBrace) {
+        let outer = p.open_braces()
+        p.expect(.Ellipsis, "`...`")?
+        let expr = p.expression()?
+        p.close_braces(outer)?
+        let spread = p.finish(from, .Spread(expr))
+        p.tag_token()?
+        return spread
+    }
+    let name = p.text_at(p.pos)
+    p.tag_step()?
+    if p.at(.Colon) {
+        p.tag_step()?
+        if !p.at(.Word) { fail p.wanted("a name") }
+        name = "$name:${p.text_at(p.pos)}"
+        p.tag_step()?
+    }
+    let value: Option<u32> = .None
+    if p.at(.Eq) {
+        p.tag_step()?
+        match p.tok() {
+            .Str => { value = .Some(p.literal()) }
+            .Lt => { value = .Some(p.jsx_element()?) }
+            .LBrace => {
+                let held = p.jsx_braces(false)?
+                if p.ast.nodes[held].data is .JsxExpr { expr: .None, .. } {
+                    fail Syntax { at: p.ast.nodes[held].start, text: "JSX attributes must only be assigned a non-empty expression" }
+                }
+                value = .Some(held)
+            }
+            _ => fail p.wanted("`{` or a string")
+        }
+        p.tag_token()?
+    }
+    p.finish(from, .JsxAttr { name: move name, value })
+}
+
+/// Everything up to the closing tag, whose `<` becomes the current token.
+priv fn Parser.jsx_children(mut p: Parser, open: u64, name: str) -> Vec<u32> fails { Syntax } {
+    let out: Vec<u32> = []
+    loop {
+        p.child_token()?
+        let from = p.pos
+        match p.tok() {
+            .JsxText | .JsxBlank => {
+                let blank = p.at(.JsxBlank)
+                let text = p.text_at(p.pos)
+                p.pos += 1
+                out.push(p.finish(from, .JsxText { text: move text, blank }))
+            }
+            .LBrace => out.push(p.jsx_braces(true)?)
+            .Lt => {
+                if byte_at(p.src, p.toks[p.pos].end.to_u64()) == '/' { return out }
+                out.push(p.jsx_element()?)
+            }
+            _ => fail Syntax { at: p.toks[open].start, text: "`<$name>` has no closing tag" }
+        }
+    }
+}
+
+/// `{expr}`, `{}` or, among children, `{...expr}`.
+priv fn Parser.jsx_braces(mut p: Parser, child: bool) -> u32 fails { Syntax } {
+    let from = p.pos
+    let outer = p.open_braces()
+    let spread = false
+    let expr: Option<u32> = .None
+    if !p.at(.RBrace) {
+        spread = child && p.eat(.Ellipsis)
+        let held = p.expression()?
+        if p.ast.nodes[held].data is .Binary { op: .Comma, .. } { fail Syntax { at: p.ast.nodes[held].start, text: "JSX expressions may not use the comma operator" } }
+        expr = .Some(held)
+    }
+    p.close_braces(outer)?
+    p.finish(from, .JsxExpr { expr, spread })
+}
+
+/// Steps into the `{` here, scanning up to its `}`. Answers what `close_braces` restores.
+priv fn Parser.open_braces(mut p: Parser) -> Option<u64> {
+    let outer = p.jsx_brace
+    p.jsx_brace = .Some(p.pos)
+    p.pos += 1
+    p.rescan(p.toks[p.pos - 1].end)
+    outer
+}
+
+priv fn Parser.close_braces(mut p: Parser, outer: Option<u64>) fails { Syntax } {
+    if !p.at(.RBrace) { fail p.wanted("`}`") }
+    p.step_out()
+    p.jsx_brace = outer
+}
+
+/// The shape of the one expression statement in `text`.
+priv fn jsx_shape(text: str) -> str fails { Syntax } {
+    let a = parse_file(Ast.new(), "t.tsx", text)?
+    let out = ""
+    for s in a.children(a.files[0].root) { jsx_sketch(a, s, mut out) }
+    out
+}
+
+priv fn jsx_sketch(a: Ast, id: u32, mut out: str) {
+    match a.nodes[id].data {
+        .Ident(name) => out.push(name)
+        .JsxName(name) => out.push("'$name'")
+        .Str(raw) => out.push("\"$raw\"")
+        .JsxText { text, blank } => {
+            if blank { out.push("_") } else { out.push("`$text`") }
+        }
+        .JsxAttr { name, .. } => {
+            out.push(" $name=")
+            for c in a.children(id) { jsx_sketch(a, c, mut out) }
+        }
+        .Jsx { .. } | .JsxFragment(_) => {
+            out.push("<")
+            for c in a.children(id) { jsx_sketch(a, c, mut out) }
+            out.push(">")
+        }
+        .JsxExpr { spread, .. } => {
+            out.push(if spread { "{..." } else { "{" })
+            for c in a.children(id) { jsx_sketch(a, c, mut out) }
+            out.push("}")
+        }
+        .Member { object, name, .. } => {
+            jsx_sketch(a, object, mut out)
+            out.push(".$name")
+        }
+        .Func { kind: .Arrow, .. } => out.push("arrow")
+        _ => {
+            for c in a.children(id) { jsx_sketch(a, c, mut out) }
+        }
+    }
+}
+
+test "tags, attributes and children" {
+    assert jsx_shape("<frame a-b=\"it's\\\" c d={x} {...y}/>;")? == "<'frame' a-b=\"it's\\\" c= d={x}y>"
+    assert jsx_shape("<A.B>don't {x} <b/>{/* no */}{...z}</A.B>;")? == "<A.B`don't `{x}` `<'b'>{}{...z}>"
+    assert jsx_shape("<>\n\t<a:b c:d='1'></a:b>\n</>;")? == "<_<'a:b' c:d=\"1\">_>"
+    assert jsx_shape("<A x=<B/>/>;")? == "<A x=<B>>"
+}
+
+test "text that looks broken as TypeScript is only text" {
+    assert jsx_shape("x = <p>it's # /* ( #{<b>'</b>}# </p>;")? == "x<'p'`it's # /* ( #`{<'b'`'`>}`# `>"
+    assert jsx_shape("f(<p>it's</p>, a);")? == "f<'p'`it's`>a"
+}
+
+test "generic arrow functions are told apart from elements" {
+    assert jsx_shape("x = <T,>(a: T) => a;")? == "xarrow"
+    assert jsx_shape("x = <T extends A>(a: T) => a;")? == "xarrow"
+    assert jsx_shape("x = <T extends>a</T>;")? == "x<T extends=`a`>"
+}
+
+test "a closing tag must match, and braces must be written out in text" {
+    let caught = try { jsx_shape("<a><b></a>;")? } catch { Syntax { at, text } => "$at $text" }
+    assert caught == "8 expected the closing tag of `b`, found `a`"
+    let brace = try { jsx_shape("<a> } </a>;")? } catch { Syntax { at, text } => "$at $text" }
+    assert brace == "4 a `}` in JSX text must be written `{'}'}`"
+}

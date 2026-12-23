@@ -10,6 +10,12 @@ pub struct Parser {
     pub closes: Vec<u32>
     /// Reading what follows a conditional type's `extends`, where another one needs parentheses.
     pub no_cond: bool
+    /// The file is `.tsx`: `<` can open an element.
+    pub tsx: bool = false
+    /// The token of the `{` between tags being read, if any: scanning stops at its `}`.
+    pub jsx_brace: Option<u64> = .None
+    /// Why the scanner stopped at the last token. JSX text can look broken until it is reached.
+    pub broken: Option<Syntax> = .None
 }
 
 /// Words TypeScript never accepts as a name.
@@ -24,12 +30,17 @@ pub const RESERVED: [str; 36] = [
 pub fn parse_file(move ast: Ast, path: str, text: str) -> Ast fails { Syntax } { parse_as(move ast, path, text, .Module)? }
 
 pub fn parse_as(move ast: Ast, path: str, text: str, origin: Origin) -> Ast fails { Syntax } {
-    let toks = scan(text)?
-    let closes = closers(toks)
-    let p = Parser { src: text.clone(), toks: move toks, pos: 0, ast: move ast, closes: move closes, no_cond: false }
+    let tsx = path.ends_with(".tsx")
+    let toks = if tsx { [] } else { scan(text)? }
+    let p = Parser { src: text.clone(), toks: move toks, pos: 0, ast: move ast, closes: [], no_cond: false, tsx }
+    if tsx { p.rescan(0) } else { close_brackets(p.toks, 0, mut p.closes) }
     let first = p.ast.nodes.len().to_u32()
     let stmts: Vec<u32> = []
-    while !p.at(.Eof) { stmts.push(p.statement()?) }
+    while !p.at(.Eof) {
+        let next = try { p.statement()? } catch { Syntax { at, text: why } => fail p.blame(at, why) }
+        stmts.push(next)
+    }
+    if p.broken is .Some(why) { fail why.clone() }
     let root = p.finish_at(0, 0, .File(move stmts))
     p.ast.nodes[root].end = text.len().to_u32()
     p.ast.link(first, root)
@@ -468,12 +479,13 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
-/// By token: where the bracket it opens is closed, or the last token.
-priv fn closers(toks: Vec<Token>) -> Vec<u32> {
-    let last = (toks.len() - 1).to_u32()
-    let out: Vec<u32> = [last for _ in toks]
+/// Notes, for each token from `from` on, where the bracket it opens is closed, or the last
+/// token.
+pub fn close_brackets(toks: Vec<Token>, from: u64, mut out: Vec<u32>) {
+    out.truncate(from)
+    while out.len() < toks.len() { out.push((toks.len() - 1).to_u32()) }
     let open: Vec<u64> = []
-    for i in 0..toks.len() {
+    for i in from..toks.len() {
         if toks[i].tok is .LParen | .LBracket | .LBrace | .TplHead {
             open.push(i)
         } else if toks[i].tok is .RParen | .RBracket | .RBrace | .TplTail && open.len() > 0 {
@@ -481,13 +493,12 @@ priv fn closers(toks: Vec<Token>) -> Vec<u32> {
             open.truncate(open.len() - 1)
         }
     }
-    out
 }
 
 /// Whether the `(` or `<` here opens an arrow function.
 pub fn Parser.at_arrow(p: Parser) -> bool {
-    if p.at(.Lt) { return true }
-    if !p.at(.LParen) { return false }
+    if p.at(.Lt) { return !p.tsx || p.generic_arrow() }
+    if !p.at(.LParen) || !(p.peek(1) is .Word | .RParen | .Ellipsis | .LBrace | .LBracket | .At) { return false }
     let close = p.closes[p.pos].to_u64()
     if close + 1 >= p.toks.len() { return false }
     let after = p.toks[close + 1].tok
@@ -675,6 +686,7 @@ pub fn Parser.binary(mut p: Parser, min: u64) -> u32 fails { Syntax } {
 }
 
 pub fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
+    if p.tsx && p.at(.Lt) { return p.jsx()? }
     let from = p.pos
     let op: Option<UnaryOp> = match p.tok() {
         .Bang => .Some(UnaryOp.Not)
