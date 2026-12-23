@@ -156,7 +156,7 @@ pub fn Checker.ref_key(c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
             let .Some(base) = c.ref_key(a, object) else { return .None }
             match a.nodes[a.skip_down(index)].data {
                 .Str(raw) => .Some("$base.$raw")
-                .Num(text) => .Some("$base.$text")
+                .Num(text) => .Some("$base.${syntax.plain_number(text)}")
                 _ => .None
             }
         }
@@ -552,7 +552,7 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
     match a.nodes[key].data {
         .Ident(name) => .Some(name.clone())
         .Str(raw) => .Some(raw.clone())
-        .Num(text) => .Some(text.clone())
+        .Num(text) => .Some(syntax.plain_number(text))
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
             match c.t.plain(ty) {
@@ -904,7 +904,7 @@ pub fn Checker.string_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
 
 /// Whether `ty` is an array or a tuple.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
-    c.t.kinds[ty] is .Tuple(_) || (c.t.kinds[ty] is .Ref { name, sym, .. } && c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "ArrayLike"))
+    c.t.kinds[ty] is .Tuple(_) || (c.t.kinds[ty] is .Ref { name, sym, .. } && c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "ArrayLike" || name == "TemplateStringsArray" || name == "ReadVoxelsArray"))
 }
 
 // ---- Assignability ----
@@ -1394,6 +1394,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .Num(text) => c.t.num_lit(text, true)
         .Str(raw) => c.t.str_lit(raw, true)
+        .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
+        .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
         .TplText(raw) => c.t.str_lit(raw, true)
         .Tpl { exprs, .. } => {
             for e in exprs { let _ = c.expr(a, e, .None) }

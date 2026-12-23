@@ -1,0 +1,104 @@
+namespace syntax
+
+priv fn digit_of(c: u8) -> u64 {
+    if is_digit(c) { return (c - '0').to_u64() }
+    let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    if low >= 'a' && low <= 'f' { (low - 'a').to_u64() + 10 } else { 99 }
+}
+
+/// The number a literal such as `0x1F`, `1_000` or `.5e-3` spells.
+pub fn number_value(text: str) -> Option<f64> {
+    let plain = text.replace("_", "")
+    if plain.len() > 2 && plain.byte(0) == '0' {
+        let mark = plain.byte(1)
+        let radix: u64 = if mark == 'x' || mark == 'X' { 16 } else if mark == 'o' || mark == 'O' { 8 } else if mark == 'b' || mark == 'B' { 2 } else { 0 }
+        if radix > 0 {
+            let value: f64 = 0.0
+            for i in 2..plain.len() {
+                let digit = digit_of(plain.byte(i))
+                if digit >= radix { return .None }
+                value = value * radix.to_f64() + digit.to_f64()
+            }
+            return .Some(value)
+        }
+    }
+    // Blood wants digits on both sides of the point.
+    if plain.starts_with(".") { plain = "0$plain" }
+    if plain.ends_with(".") { plain.push("0") }
+    let shown = plain.replace(".e", ".0e").replace(".E", ".0e")
+    let value = std.num.parse_f64(shown) catch { std.Malformed { .. } => { return .None } }
+    .Some(value)
+}
+
+/// `value` as JavaScript's `String` writes it.
+pub fn number_text(value: f64) -> str {
+    if value != value { return "NaN" }
+    if value == 0.0 { return "0" }
+    if value < 0.0 { return "-${number_text(0.0 - value)}" }
+    if value > std.f64.MAX { return "Infinity" }
+    // Blood shows the same digits, with the point and the exponent elsewhere.
+    let shown = "$value"
+    let mantissa = shown.clone()
+    let exponent: i64 = 0
+    if shown.split("e").len() == 2 {
+        let halves = shown.split("e")
+        mantissa = halves[0].clone()
+        exponent = std.num.parse_i64(halves[1]) ?? 0
+    }
+    let sides = mantissa.split(".")
+    let digits = sides[0].clone()
+    if sides.len() == 2 { digits.push(sides[1]) }
+    // The value is `0.DIGITS` times ten to the `point`.
+    let point = sides[0].len().to_i64() + exponent
+    let zeros: u64 = 0
+    while zeros < digits.len() && digits.byte(zeros) == '0' { zeros += 1 }
+    let last = digits.len()
+    while last > zeros && digits.byte(last - 1) == '0' { last -= 1 }
+    digits = digits[zeros..last].clone()
+    point -= zeros.to_i64()
+    let count = digits.len().to_i64()
+    if point > 21 || point < 0 - 5 {
+        let out = digits[0..1].clone()
+        if count > 1 { out.push(".${digits[1..]}") }
+        let power = point - 1
+        out.push(if power < 0 { "e$power" } else { "e+$power" })
+        return out
+    }
+    if point <= 0 { return "0.${zeros_of(0 - point)}$digits" }
+    if count <= point { return "$digits${zeros_of(point - count)}" }
+    "${digits[0..point.to_u64()]}.${digits[point.to_u64()..]}"
+}
+
+/// A number literal, perhaps negated, as JavaScript prints its value: `16` for `0x10`.
+pub fn plain_number(text: str) -> str {
+    let whole = text.len() < 16 && (text.len() == 1 || text.byte(0) != '0')
+    for i in 0..text.len() {
+        if !is_digit(text.byte(i)) { whole = false }
+    }
+    if whole { return text.clone() }
+    if text.starts_with("-") { return "-${plain_number(text[1..].clone())}" }
+    let .Some(value) = number_value(text) else { return text.clone() }
+    number_text(value)
+}
+
+priv fn zeros_of(count: i64) -> str {
+    let out = ""
+    for _ in 0..count { out.push("0") }
+    out
+}
+
+test "numbers read as JavaScript reads them" {
+    assert number_value("0o7_44") == Option<f64>.Some(484.0)
+    assert number_value("0XfF") == Option<f64>.Some(255.0)
+    assert number_value("0b1_01") == Option<f64>.Some(5.0)
+    assert number_value("1_0.") == Option<f64>.Some(10.0)
+    assert number_value(".5e1") == Option<f64>.Some(5.0)
+    assert number_value("5.e1") == Option<f64>.Some(50.0)
+}
+
+test "numbers print as JavaScript prints them" {
+    let out = ""
+    let xs: [f64; 11] = [0.1, 1.0, 0.0 - 0.9, 1e21, 1e20, 1.5e-7, 1e-6, 123456789012345680000.0, 1.25e300, 100.5, 0.00012]
+    for x in xs { out.push("${number_text(x)} ") }
+    assert out == "0.1 1 -0.9 1e+21 100000000000000000000 1.5e-7 0.000001 123456789012345680000 1.25e+300 100.5 0.00012 "
+}

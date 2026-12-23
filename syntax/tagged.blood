@@ -1,0 +1,107 @@
+namespace syntax
+
+/// The template after `tag`.
+pub fn Parser.tagged(mut p: Parser, tag: u32, type_args: Vec<u32>) -> u32 fails { Syntax } {
+    let from = p.pos
+    let tpl: u32 = 0
+    if p.at(.TplHead) {
+        tpl = p.template()?
+    } else {
+        let text = p.text_at(p.pos)
+        p.pos += 1
+        tpl = p.finish(from, .TplText(text[1..text.len() - 1].clone()))
+    }
+    p.extend(tag, .Tagged { tag, type_args: type_args.clone(), tpl })
+}
+
+/// The text `raw` stands for, its escapes replaced.
+pub fn cooked(raw: str) -> str {
+    if !raw.contains("\\") && !raw.contains("\r") { return raw.clone() }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        let c = raw.byte(i)
+        i += 1
+        if c == '\r' {
+            // A line break is `\n` however the file spells it.
+            if byte_at(raw, i) == '\n' { i += 1 }
+            out.push_byte('\n')
+            continue
+        }
+        if c != '\\' || i >= raw.len() {
+            out.push_byte(c)
+            continue
+        }
+        let e = raw.byte(i)
+        i += 1
+        match e {
+            'n' => out.push_byte('\n')
+            't' => out.push_byte('\t')
+            'r' => out.push_byte('\r')
+            'b' => out.push_byte(8)
+            'v' => out.push_byte(11)
+            'f' => out.push_byte(12)
+            '0' => out.push_byte(0)
+            '\n' => {}
+            '\r' => {
+                if byte_at(raw, i) == '\n' { i += 1 }
+            }
+            'x' => {
+                push_char(mut out, hex_of(raw, i, i + 2))
+                i += 2
+            }
+            'u' => {
+                if byte_at(raw, i) == '{' {
+                    let from = i + 1
+                    while i < raw.len() && raw.byte(i) != '}' { i += 1 }
+                    push_char(mut out, hex_of(raw, from, i))
+                    i += 1
+                } else {
+                    let code = hex_of(raw, i, i + 4)
+                    i += 4
+                    // A pair of surrogates is one character.
+                    if code >= 0xD800 && code < 0xDC00 && byte_at(raw, i) == '\\' && byte_at(raw, i + 1) == 'u' {
+                        let low = hex_of(raw, i + 2, i + 6)
+                        code = 0x10000 + (code - 0xD800) * 1024 + low - 0xDC00
+                        i += 6
+                    }
+                    push_char(mut out, code)
+                }
+            }
+            _ => out.push_byte(e)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => raw.clone() }
+}
+
+priv fn hex_of(s: str, from: u64, to: u64) -> u32 {
+    let value: u32 = 0
+    for i in from..to {
+        if i < s.len() && digit_of(s.byte(i)) < 16 && value < 0x110000 { value = value * 16 + digit_of(s.byte(i)).to_u32() }
+    }
+    value
+}
+
+priv fn push_char(mut out: std.bytes.Bytes, code: u32) {
+    let last = (code % 64 + 128).to_u8()
+    if code < 0x80 {
+        out.push_byte(code.to_u8())
+    } else if code < 0x800 {
+        out.push_byte((code / 64 + 192).to_u8())
+        out.push_byte(last)
+    } else if code < 0x10000 {
+        out.push_byte((code / 4096 + 224).to_u8())
+        out.push_byte((code / 64 % 64 + 128).to_u8())
+        out.push_byte(last)
+    } else {
+        out.push_byte((code / 262144 % 8 + 240).to_u8())
+        out.push_byte((code / 4096 % 64 + 128).to_u8())
+        out.push_byte((code / 64 % 64 + 128).to_u8())
+        out.push_byte(last)
+    }
+}
+
+test "escapes stand for their characters" {
+    assert cooked("a\\n\\x41\\u0042\\u{1F600}\\\\\\`") == "a\nAB\u{1F600}\\`"
+    assert cooked("\\uD83D\\uDE00") == "\u{1F600}"
+}

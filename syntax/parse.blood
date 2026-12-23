@@ -774,7 +774,7 @@ pub fn Parser.call_type_args(mut p: Parser) -> Option<Vec<u32>> {
     let start = p.pos
     let nodes = p.ast.nodes.len()
     let parsed: Vec<u32> = try { p.type_args()? } catch { Syntax { .. } => [] }
-    if parsed.len() > 0 && p.at(.LParen) { return .Some(parsed) }
+    if parsed.len() > 0 && (p.at(.LParen) || p.at(.TplWhole) || p.at(.TplHead)) { return .Some(parsed) }
     p.pos = start
     p.ast.nodes.truncate(nodes)
     .None
@@ -820,6 +820,10 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
             .Lt => {
                 let given = p.call_type_args()
                 let .Some(type_args) = given else { break }
+                if p.at(.TplWhole) || p.at(.TplHead) {
+                    left = p.tagged(left, type_args)?
+                    continue
+                }
                 let args = p.args()?
                 left = p.extend(left, .Call { callee: left, type_args: type_args.clone(), args: move args, opt: false })
             }
@@ -828,7 +832,7 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
                 p.pos += 1
                 left = p.extend(left, .NonNull(left))
             }
-            .TplWhole | .TplHead => fail p.refuse("roblox-ts does not support tagged templates here")
+            .TplWhole | .TplHead => left = p.tagged(left, [])?
             _ => break
         }
     }
