@@ -1,0 +1,133 @@
+namespace lower
+
+/// How the code of a `try` leaves it, other than by its end.
+pub struct TryUses {
+    returns: bool = false
+    breaks: bool = false
+    continues: bool = false
+}
+
+/// Whether a `return` at `id` sits in a `try`, which is a function in Luau.
+priv fn return_blocked(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) {
+        if a.nodes[at].data is .Try { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether a `try` lies between `id` and the loop or `switch` it would leave.
+priv fn break_blocked(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .File(_)) {
+        if a.nodes[at].data is .Try { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Adds `uses` to those of the innermost `try` being lowered.
+priv fn Lower.mark(mut l: Lower, uses: TryUses) {
+    if l.tries.len() == 0 { return }
+    let top = l.tries.len() - 1
+    if uses.returns { l.tries[top].returns = true }
+    if uses.breaks { l.tries[top].breaks = true }
+    if uses.continues { l.tries[top].continues = true }
+}
+
+/// The `return` of statement `id`. In a `try` it tells `TS.try` to return from outside.
+pub fn Lower.return_values(mut l: Lower, a: syntax.Ast, id: u32, move values: Vec<luau.Expr>) -> luau.Stmt {
+    if !return_blocked(a, id) { return .Return(move values) }
+    l.mark(TryUses { returns: true })
+    .Return([l.ts("TRY_RETURN"), .Array(move values)])
+}
+
+/// A `return` without a value.
+pub fn Lower.return_nothing(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Stmt {
+    if return_blocked(a, id) { l.return_values(a, id, []) } else { .Return([.Nil]) }
+}
+
+pub fn Lower.break_statement(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Stmt {
+    if !break_blocked(a, id) { return .Break }
+    l.mark(TryUses { breaks: true })
+    .Return([l.ts("TRY_BREAK")])
+}
+
+pub fn Lower.continue_statement(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Stmt {
+    if !break_blocked(a, id) { return .Continue }
+    l.mark(TryUses { continues: true })
+    .Return([l.ts("TRY_CONTINUE")])
+}
+
+priv fn Lower.try_block(mut l: Lower, a: syntax.Ast, block: u32) -> luau.Expr {
+    .Func { params: [], varargs: false, body: l.statements(a, block, a.children(block)) }
+}
+
+priv fn Lower.catch_function(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
+    let .Catch { decl, body } = a.nodes[id].data else { return .Nil }
+    let params: Vec<luau.Expr> = []
+    let code: Vec<luau.Stmt> = []
+    if decl is .Some(d) && a.nodes[d].data is .Decl { name, .. } {
+        if a.nodes[name].data is .Ident(_) {
+            // roblox-ts takes any name here, even one Luau refuses.
+            params.push(l.declared(a, name))
+        } else {
+            let whole = l.temp("binding")
+            params.push(whole.clone())
+            l.unpack(a, mut code, name, whole)
+        }
+    }
+    code.append_move(l.statements(a, body, a.children(body)))
+    .Func { params: move params, varargs: false, body: move code }
+}
+
+/// `try` as a call of `TS.try`, then what its blocks asked for: `return`, `break`, `continue`.
+pub fn Lower.try_statement(mut l: Lower, a: syntax.Ast, mut done: Vec<luau.Stmt>, id: u32) {
+    let .Try { body, handler, last } = a.nodes[id].data else { return }
+    let exit = l.temp("exitType")
+    let returns = l.temp("returns")
+    l.tries.push(TryUses {})
+    let args: Vec<luau.Expr> = [l.try_block(a, body)]
+    args.push(if handler is .Some(h) { l.catch_function(a, h) } else { .Nil })
+    if last is .Some(f) { args.push(l.try_block(a, f)) }
+    let top = l.tries.len() - 1
+    let uses = l.tries[top].clone()
+    l.tries.truncate(top)
+    let call = luau.call(l.ts("try"), move args)
+    if !uses.returns && !uses.breaks && !uses.continues {
+        done.push(.Call(move call))
+        return
+    }
+    done.push(.Local { names: [exit.clone(), returns.clone()], values: [move call] })
+    done.push(l.after_try(a, a.parent(id), uses, exit, returns))
+}
+
+/// The `if` that leaves for real. `up` is what holds the `try`; another `try` around it
+/// passes the request on.
+priv fn Lower.after_try(mut l: Lower, a: syntax.Ast, up: u32, uses: TryUses, exit: luau.Expr, returns: luau.Expr) -> luau.Stmt {
+    let from_return = return_blocked(a, up)
+    let from_break = break_blocked(a, up)
+    l.mark(TryUses { returns: uses.returns && from_return, breaks: uses.breaks && from_break, continues: uses.continues && from_break })
+    // What `exit` equals in each case, and the statement for it.
+    let cases: Vec<(luau.Expr, luau.Stmt)> = []
+    if uses.returns {
+        let values: Vec<luau.Expr> = if from_return { [exit.clone(), returns.clone()] } else { [luau.call(luau.name("unpack"), [returns.clone()])] }
+        cases.push((l.ts("TRY_RETURN"), .Return(move values)))
+    }
+    if from_break {
+        // Passing on `exit` and `returns` covers these too.
+        if (uses.breaks || uses.continues) && !(uses.returns && from_return) { cases.push((.Nil, .Return([exit.clone()]))) }
+    } else {
+        if uses.breaks { cases.push((l.ts("TRY_BREAK"), .Break)) }
+        if uses.continues { cases.push((l.ts("TRY_CONTINUE"), .Continue)) }
+    }
+    // The last case is whatever is left.
+    let at = cases.len() - 1
+    let whole: luau.Stmt = .If { cond: exit.clone(), yes: [cases[at].1.clone()], no: [], chained: false }
+    while at > 0 {
+        at -= 1
+        whole = .If { cond: luau.binary(exit.clone(), "==", cases[at].0.clone()), yes: [cases[at].1.clone()], no: [move whole], chained: true }
+    }
+    whole
+}
