@@ -67,7 +67,7 @@ local cast = same
 local list = { same, many }
 local holder = {
 	key = same,
-	other = same or 1,
+	other = either or 1,
 }
 local function give()
 	return same

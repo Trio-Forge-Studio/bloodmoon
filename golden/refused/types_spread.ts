@@ -24,8 +24,8 @@ declare const c: C;
 { const o = { ...p, a: "x" }; const x: string = o.a; }
 { const o = { ...pq }; o.a; } // differs: the message or its place
 { const o = { ...pq }; const x: P | Q = o; }
-{ const o = { a: 1, a: 2 }; } // differs: the message or its place
-{ const o = { a: 1, ...mp, a: 2 }; } // differs: the message or its place
+{ const o = { a: 1, a: 2 }; }
+{ const o = { a: 1, ...mp, a: 2 }; }
 { const o = { ...p, ...{ c: 1 } }; const x: { a: number; c: number } = o; }
 { function g<T extends object>(t: T) { const o = { ...t }; const x: T = o; } }
 { function g<T extends object>(t: T) { const o = { ...t, z: 1 }; const x: T = o; const y: number = o.z; } }
