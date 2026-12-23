@@ -1,0 +1,139 @@
+namespace check
+
+// Comparing types that grow each time one looks inside them, as `next` of
+// `interface Grow<T> { next: Grow<T[]> }` does: they never come back to the same pair.
+
+/// Two types being compared, and whether each keeps growing.
+@derive(Copy)
+pub struct Nest {
+    pub from: u32
+    pub to: u32
+    pub from_grows: bool = false
+    pub to_grows: bool = false
+    /// One of them waits for a type parameter, and what it may be is compared next. A side
+    /// that stays as it was is then not met again: `again` says which.
+    pub waits: bool = false
+    pub from_again: bool = false
+    pub to_again: bool = false
+    /// Where its pair is in `Ops.held`, and whether what is around it had guessed before.
+    pub mark: u64 = 0
+    pub guessed: bool = false
+}
+
+/// How many times TypeScript meets a declaration inside itself before it calls that growing:
+/// when it compares, and when it infers.
+const MAX_MET: u64 = 3
+const MAX_INFERRED: u64 = 2
+
+/// Begins comparing two types, `pair` being its name. False when they count as fitting
+/// without a look: they are known to, they are being compared already, or both keep growing.
+pub fn Checker.begin(mut c: Checker, from: u32, to: u32, pair: str) -> bool {
+    if !c.assumed.insert(pair.clone()) {
+        if c.ops.maybe.contains(pair) { c.ops.guessed = true }
+        return false
+    }
+    if !c.nest(from, to, MAX_MET) {
+        let _ = c.assumed.remove(pair)
+        c.ops.guessed = true
+        return false
+    }
+    let at = c.ops.nests.len() - 1
+    c.ops.nests[at].mark = c.ops.held.len()
+    c.ops.nests[at].guessed = c.ops.guessed
+    c.ops.guessed = false
+    let _ = c.ops.maybe.insert(pair.clone())
+    c.ops.held.push(pair.clone())
+    true
+}
+
+/// Says that the pair just begun waits for a type parameter.
+pub fn Checker.nest_waits(mut c: Checker) { c.ops.nests[c.ops.nests.len() - 1].waits = true }
+
+/// Ends what `begin` began. What only fits because the pairs around it might is forgotten
+/// when they do not.
+pub fn Checker.end(mut c: Checker, fits: bool) {
+    let depth = c.ops.nests.len() - 1
+    let nest = c.ops.nests[depth]
+    c.ops.nests.truncate(depth)
+    if fits && c.ops.guessed && depth > 0 { return }
+    for i in nest.mark..c.ops.held.len() {
+        let pair = c.ops.held[i].clone()
+        let _ = c.ops.maybe.remove(pair)
+        if !fits { let _ = c.assumed.remove(pair) }
+    }
+    c.ops.held.truncate(nest.mark)
+    c.ops.guessed = nest.guessed
+}
+
+/// Begins inferring from the members of `from` for those of `to`, unless both keep growing.
+/// `infer_ends` ends it.
+pub fn Checker.infer_begins(mut c: Checker, from: u32, to: u32) -> bool {
+    let comparing = std.mem.replace(mut c.ops.nests, std.mem.take(mut c.ops.infers))
+    let begins = c.nest(from, to, MAX_INFERRED)
+    c.ops.infers = std.mem.replace(mut c.ops.nests, move comparing)
+    begins
+}
+
+pub fn Checker.infer_ends(mut c: Checker) { c.ops.infers.truncate(c.ops.infers.len() - 1) }
+
+/// Puts two types inside those being compared, unless both keep growing.
+priv fn Checker.nest(mut c: Checker, from: u32, to: u32, most: u64) -> bool {
+    let next = Nest { from, to }
+    let depth = c.ops.nests.len()
+    if depth > 0 {
+        next.from_grows = c.ops.nests[depth - 1].from_grows
+        next.to_grows = c.ops.nests[depth - 1].to_grows
+        if c.ops.nests[depth - 1].waits {
+            next.from_again = from == c.ops.nests[depth - 1].from
+            next.to_again = to == c.ops.nests[depth - 1].to
+        }
+    }
+    c.ops.nests.push(next)
+    if !next.from_grows && !next.from_again { next.from_grows = c.grows(from, true, most) }
+    if !next.to_grows && !next.to_again { next.to_grows = c.grows(to, false, most) }
+    if next.from_grows && next.to_grows {
+        c.ops.nests.truncate(depth)
+        return false
+    }
+    c.ops.nests[depth] = next
+    true
+}
+
+/// Whether the declaration of `id` was met too often on its side, each time with a newer type.
+priv fn Checker.grows(c: Checker, id: u32, source: bool, most: u64) -> bool {
+    if c.ops.nests.len() < most { return false }
+    if c.t.kinds[id] is .Inter(items) { return items.any { i => c.grows(i, source, most) } }
+    let mine = c.declared_as(id)
+    // A delayed type is made after what it holds, where TypeScript makes it before.
+    let delayed = c.ops.written_as.contains(id)
+    let met: u64 = 0
+    let last: u32 = 0
+    for n in c.ops.nests {
+        if if source { n.from_again } else { n.to_again } { continue }
+        let other = if source { n.from } else { n.to }
+        let alike = if c.t.kinds[other] is .Inter(items) { items.any { i => c.declared_as(i) == mine } } else { c.declared_as(other) == mine }
+        if !alike { continue }
+        if delayed || other >= last { met += 1 }
+        if met >= most { return true }
+        last = other
+    }
+    false
+}
+
+/// What a type was declared by, whatever its arguments. An object literal is only itself.
+priv fn Checker.declared_as(c: Checker, id: u32) -> str {
+    if c.t.delayed.get_view(id) is .Some(held) { return "n${held.0}" }
+    if c.ops.written_as.lookup(id) is .Some(node) { return "n$node" }
+    match c.t.kinds[id] {
+        .Ref { sym, .. } => "r$sym"
+        .Mapped { node, .. } | .Cond { node, .. } => "n$node"
+        .Tuple { form, .. } => "t$form"
+        .Param { sym, .. } => "p$sym"
+        .Access { object, .. } => if c.t.kinds[object] is .Access { .. } { c.declared_as(object) } else { "a$object" }
+        .Object(shape) => {
+            let made = c.t.shapes[shape].props.len() == 0 && c.t.shapes[shape].calls.len() > 0
+            if made { "n${c.t.sigs[c.t.shapes[shape].calls[0]].node}" } else { "o$id" }
+        }
+        _ => "o$id"
+    }
+}
