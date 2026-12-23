@@ -1,0 +1,682 @@
+namespace check
+
+// Functions: their signatures, what their bodies return, and `this`. A function's body is
+// checked at the end of its file. What it returns is worked out when something asks, from
+// its `return` expressions alone, so that a function may call itself anywhere else.
+
+/// What the place a function was written in says about its body.
+pub struct Making {
+    /// The return type its context asks for.
+    pub wanted: Option<u32>
+    pub flow: Flow
+    /// The signature of the function around it.
+    pub around: u32
+}
+
+/// One return type or variable type being worked out, or a stretch of code that is only
+/// read on the way to one.
+@derive(Copy)
+pub struct Ask {
+    /// The function, or the variable's declaration. `WALL` for code on the way.
+    pub node: u32
+    /// Working it out led back to it.
+    pub circular: bool
+}
+
+/// In place of a node: what is asked below this does not depend on what is asked above.
+const WALL: u32 = 4294967295
+const NOWHERE: u64 = 18446744073709551615
+
+/// What `this` file keeps in the checker.
+pub struct Functions {
+    /// By function node: the signature it was last given.
+    pub sigs: Map<u32, u32> = Map.new()
+    /// By function node: the signature its own text declares.
+    pub written: Map<u32, u32> = Map.new()
+    /// By signature.
+    pub made: Map<u32, Making> = Map.new()
+    /// Functions whose bodies are still to be checked, in the order they came up.
+    pub waiting: Vec<u32> = []
+    pub asks: Vec<Ask> = []
+    /// The outermost ask that something could not wait for, by its place in `asks`.
+    pub unsure: u64 = NOWHERE
+    /// Variables whose type could not be worked out yet, and the function they wait for.
+    pub unknown: Map<u32, u32> = Map.new()
+    /// Errors that hold however often the code around them is read.
+    pub circles: Vec<Diag> = []
+    /// By object literal: the type its context wants, and its own.
+    pub literal_want: Map<u32, u32> = Map.new()
+    pub literal_ty: Map<u32, u32> = Map.new()
+}
+
+// ---- Circular definitions ----
+
+/// Notes that the type of `node` is asked for while it is being worked out.
+priv fn Checker.leads_back(mut c: Checker, node: u32) {
+    let at = c.f.asks.len()
+    while at > 0 && c.f.asks[at - 1].node != node {
+        at -= 1
+        if c.f.asks[at].node == WALL {
+            // The answer does not depend on this. Whoever wants it here has to wait.
+            while at > 0 && c.f.asks[at].node != node { at -= 1 }
+            c.f.unsure = std.num.min(c.f.unsure, at)
+            return
+        }
+    }
+    if at == 0 { return }
+    for i in (at - 1)..c.f.asks.len() { c.f.asks[i].circular = true }
+}
+
+pub fn Checker.is_asked(c: Checker, node: u32) -> bool {
+    for ask in c.f.asks {
+        if ask.node == node { return true }
+    }
+    false
+}
+
+/// The variable `id` names, when its type waits for a function being worked out.
+pub fn Checker.waits(mut c: Checker, sym: u32) -> bool {
+    let .Some(func) = c.f.unknown.lookup(sym) else { return false }
+    if !c.is_asked(func) { return false }
+    let before = c.f.unsure
+    c.f.unsure = NOWHERE
+    c.leads_back(func)
+    if c.f.unsure == NOWHERE { c.self_typed(sym) }
+    c.f.unsure = std.num.min(c.f.unsure, before)
+    true
+}
+
+/// Reports a variable whose type depends on itself.
+pub fn Checker.self_typed(mut c: Checker, sym: u32) {
+    let name = c.b.syms[sym].name.clone()
+    c.f.circles.push(Diag { node: c.b.syms[sym].decls[0], code: 7022, text: "'$name' implicitly has type 'any' because its initializer refers to it; write its type down." })
+}
+
+/// The type of a variable's initializer. `.None` when it depends on the variable.
+pub fn Checker.initial(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> Option<u32> {
+    let decl = a.parent(name)
+    if c.is_asked(decl) {
+        c.leads_back(decl)
+        return .None
+    }
+    let before = std.mem.replace(mut c.f.unsure, NOWHERE)
+    c.f.asks.push(Ask { node: decl, circular: false })
+    let want = c.literal_want(a, init, c.binding_want(a, name))
+    let ty = c.expr(a, init, want)
+    let at = c.f.asks.len() - 1
+    let circular = c.f.asks[at].circular
+    c.f.asks.truncate(at)
+    let waits = c.f.unsure < at
+    for sym in c.names_of(a, name) {
+        if circular { c.self_typed(sym) }
+        if waits { c.f.unknown.insert(sym, c.f.asks[c.f.unsure].node) } else { let _ = c.f.unknown.remove(sym) }
+    }
+    c.f.unsure = if waits { std.num.min(c.f.unsure, before) } else { before }
+    if circular { .None } else { .Some(ty) }
+}
+
+/// The variables a name or pattern declares.
+priv fn Checker.names_of(c: Checker, a: syntax.Ast, name: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match a.nodes[name].data {
+        .Ident(_) => {
+            if c.b.of[name] != NO_SYM { out.push(c.b.of[name]) }
+        }
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { out.append_copy(c.names_of(a, inner)) }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+// ---- Signatures ----
+
+/// The signature a function's text declares. A missing return type is left pending.
+pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
+    if c.f.written.lookup(func) is .Some(sig) { return sig }
+    let .Func { kind, type_params, params, ret, body, .. } = a.nodes[func].data else { return 0 }
+    let formal = c.type_param_types(a, type_params)
+    let is_method = kind is .Method
+    let this_ty: Option<u32> = .None
+    let out: Vec<SigParam> = []
+    let guard: Option<Guard> = .None
+    let guarded = ""
+    let to: Option<u32> = .None
+    if ret is .Some(r) {
+        match a.nodes[r].data {
+            .TPred { name, ty } | .TAsserts { name, ty: .Some(ty) } => {
+                guarded = name.clone()
+                to = .Some(ty)
+            }
+            _ => {}
+        }
+    }
+    for p in params {
+        let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This {
+            if ty is .Some(t) { this_ty = .Some(c.type_node(a, t)) }
+            is_method = this_ty != Option<u32>.Some(VOID)
+            continue
+        }
+        let declared: u32 = ANY
+        if ty is .Some(t) {
+            declared = c.type_node(a, t)
+        } else if init is .Some(e) {
+            let given = c.expr(a, e, .None)
+            declared = c.t.widen(given)
+        }
+        let text = if a.nodes[name].data is .Ident(n) { n.clone() } else { "param" }
+        if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
+        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest })
+    }
+    let answer = if ret is .Some(r) { c.type_node(a, r) } else { ANY }
+    let inferred = ret is .None && body is .Some(_)
+    let sig = c.t.sig(Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method })
+    // Working the types out may have led here already.
+    if c.f.written.lookup(func) is .Some(first) { return first }
+    c.f.written.insert(func, sig)
+    sig
+}
+
+/// The signatures a function's declarations give it. An implementation is not one of them
+/// when overloads stand before it.
+pub fn Checker.declared_calls(mut c: Checker, a: syntax.Ast, decls: Vec<u32>) -> Vec<u32> {
+    let overloaded = false
+    for d in decls {
+        if a.nodes[d].data is .Func { body: .None, .. } { overloaded = true }
+    }
+    let calls: Vec<u32> = []
+    for d in decls {
+        if !(a.nodes[d].data is .Func { .. }) { continue }
+        if overloaded && a.nodes[d].data is .Func { body: .Some(_), .. } { continue }
+        calls.push(c.signature(a, d))
+    }
+    calls
+}
+
+/// The signature `wanted` asks of the function `func`: the only one of each member of a
+/// union that takes as many parameters.
+pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    let takes: u64 = 0
+    for p in params {
+        let .Param { name, init, opt, rest, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if init is .Some(_) || opt || rest { break }
+        takes += 1
+    }
+    let found: Vec<u32> = []
+    for part in c.t.parts(c.non_null(wanted)) {
+        let calls: Vec<u32> = []
+        for sig in c.calls_of(a, part) {
+            let n = c.t.sigs[sig].params.len()
+            if n >= takes || (n > 0 && c.t.sigs[sig].params[n - 1].rest) { calls.push(sig) }
+        }
+        if calls.len() == 1 { found.push(calls[0]) } else if calls.len() > 1 { found.push(c.either_sig(a, calls)) }
+    }
+    if found.len() == 0 { return .None }
+    let first = found[0]
+    let rets: Vec<u32> = []
+    for sig in found {
+        if c.t.sigs[sig].params.len() != c.t.sigs[first].params.len() { return .None }
+        for i in 0..c.t.sigs[sig].params.len() {
+            let x = c.t.sigs[sig].params[i].ty
+            let y = c.t.sigs[first].params[i].ty
+            if x != y && !(c.assignable(a, x, y) && c.assignable(a, y, x)) { return .None }
+        }
+        rets.push(c.ret_of(a, sig))
+    }
+    if found.len() == 1 { return .Some(first) }
+    let both = c.t.sigs[first].clone()
+    both.ret = c.t.union(rets)
+    .Some(c.t.sig(move both))
+}
+
+/// One signature for a function that must do for all of `sigs`: each parameter takes what
+/// any of them passes.
+priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> u32 {
+    let longest = sigs[0]
+    for sig in sigs {
+        if c.t.sigs[sig].params.len() > c.t.sigs[longest].params.len() { longest = sig }
+    }
+    let out = c.t.sigs[longest].clone()
+    let rets: Vec<u32> = []
+    for sig in sigs { rets.push(c.ret_of(a, sig)) }
+    for i in 0..out.params.len() {
+        if out.params[i].rest { continue }
+        let types: Vec<u32> = []
+        for sig in sigs { types.push(c.param_at(a, sig, i) ?? UNKNOWN) }
+        out.params[i].ty = c.t.union(types)
+    }
+    out.ret = c.t.intersection(rets)
+    out.guard = .None
+    c.t.sig(move out)
+}
+
+/// The type of a function expression. Its bare parameters take their types from the
+/// function its context wants.
+pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> u32 {
+    let .Func { kind, params, type_params, .. } = a.nodes[id].data else { return ANY }
+    let own = c.signature(a, id)
+    // `function` in an object literal is a method, as it is for roblox-ts.
+    if kind is .Expr && a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } { c.t.sigs[own].is_method = true }
+    let model: Option<u32> = if wanted is .Some(w) { c.asked_sig(a, id, w) } else { .None }
+    let next = c.t.sigs[own].clone()
+    let sensitive = is_sensitive(a, id)
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, ty, init, rest, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if ty is .None {
+            let given: Option<u32> = .None
+            if model is .Some(m) && sensitive && type_params.len() == 0 { given = if rest { c.rest_at(a, m, at) } else { c.param_at(a, m, at) } }
+            if given is .Some(g) {
+                next.params[at].ty = g
+            } else if init is .None {
+                c.report(p, 7006, "Parameter '${a.text(name)}' implicitly has an 'any' type.")
+            }
+        }
+        at += 1
+    }
+    if model is .Some(m) && sensitive {
+        if next.this_ty is .None && c.t.sigs[m].this_ty is .Some(this) {
+            next.this_ty = .Some(this)
+            next.is_method = this != VOID
+        }
+        if next.type_params.len() == 0 { next.type_params = c.t.sigs[m].type_params.clone() }
+    }
+    let want: Option<u32> = .None
+    if next.pending && model is .Some(m) { want = .Some(c.ret_of(a, m)) }
+    let around = c.f.sigs.lookup(func_of(a, id)) ?? 0
+    let sig = c.same_making(id, next, want, around) ?? c.t.sig(move next)
+    c.f.sigs.insert(id, sig)
+    c.f.made.insert(sig, Making { wanted: want, flow: c.flow.clone(), around })
+    c.wait(id)
+    let ty = c.t.callable([sig])
+    if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
+    ty
+}
+
+/// Whether an expression holds a function that takes a type from its context: TypeScript's
+/// `isContextSensitive`.
+pub fn is_sensitive(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { kind, type_params, params, ret, body, .. } => {
+            if type_params.len() > 0 { return false }
+            let has_this = false
+            for p in params {
+                let .Param { name, ty, .. } = a.nodes[p].data else { continue }
+                if ty is .None { return true }
+                if a.nodes[name].data is .This { has_this = true }
+            }
+            if !(kind is .Arrow) && !has_this { return true }
+            let .Some(b) = body else { return false }
+            if ret is .Some(_) { return false }
+            if a.nodes[b].data is .Block(_) { returns_sensitive(a, b) } else { is_sensitive(a, b) }
+        }
+        .Object(items) | .Array(items) => {
+            for i in items {
+                if is_sensitive(a, i) { return true }
+            }
+            false
+        }
+        .Prop { value, .. } => is_sensitive(a, value)
+        .MethodDef { func, .. } => is_sensitive(a, func)
+        .Paren(expr) => is_sensitive(a, expr)
+        .Cond { yes, no, .. } => is_sensitive(a, yes) || is_sensitive(a, no)
+        .Binary { op, left, right } => (op is .Or | .Nullish) && (is_sensitive(a, left) || is_sensitive(a, right))
+        _ => false
+    }
+}
+
+/// Whether some `return` under `id`, outside other functions, gives such an expression.
+priv fn returns_sensitive(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => { return false }
+        .Return(expr) => { return if expr is .Some(e) { is_sensitive(a, e) } else { false } }
+        _ => {}
+    }
+    for child in a.children(id) {
+        if returns_sensitive(a, child) { return true }
+    }
+    false
+}
+
+/// The signature `id` had, when nothing about it has changed since.
+priv fn Checker.same_making(c: Checker, id: u32, next: Sig, want: Option<u32>, around: u32) -> Option<u32> {
+    let .Some(old) = c.f.sigs.lookup(id) else { return .None }
+    let .Some(made) = c.f.made.get_view(old) else { return .None }
+    if made.around != around || made.wanted != want || c.t.sigs[old].this_ty != next.this_ty { return .None }
+    if c.t.sigs[old].type_params != next.type_params { return .None }
+    for i in 0..next.params.len() {
+        if c.t.sigs[old].params[i].ty != next.params[i].ty { return .None }
+    }
+    .Some(old)
+}
+
+/// What a signature takes from position `at` on, as an array or a tuple.
+priv fn Checker.rest_at(mut c: Checker, a: syntax.Ast, sig: u32, at: u64) -> Option<u32> {
+    let n = c.t.sigs[sig].params.len()
+    if at < n && c.t.sigs[sig].params[at].rest { return .Some(c.t.sigs[sig].params[at].ty) }
+    let items: Vec<u32> = []
+    for i in at..std.num.max(at, n) {
+        if c.t.sigs[sig].params[i].rest || c.t.sigs[sig].params[i].opt {
+            c.report(c.site, 0, "Bloodmoon cannot type this rest parameter yet; write its type down")
+            return .Some(ANY)
+        }
+        items.push(c.param_at(a, sig, i) ?? ANY)
+    }
+    .Some(c.t.tuple(move items))
+}
+
+/// Has the body of `func` checked once its file is.
+pub fn Checker.wait(mut c: Checker, func: u32) {
+    if !c.f.waiting.contains(func) { c.f.waiting.push(func) }
+}
+
+/// Has the body of a function declaration checked, as its context stands here.
+pub fn Checker.declare_function(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let sig = c.signature(a, id)
+    c.node_ty[id] = c.symbol_type(a, sym)
+    let around = c.f.sigs.lookup(func_of(a, id)) ?? 0
+    c.f.sigs.insert(id, sig)
+    c.f.made.insert(sig, Making { wanted: .None, flow: c.flow.clone(), around })
+    c.wait(id)
+}
+
+/// Checks the bodies that wait, and those inside them.
+pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
+    while c.f.waiting.len() > 0 {
+        for func in std.mem.take(mut c.f.waiting) {
+            let .Some(sig) = c.f.sigs.lookup(func) else { continue }
+            let _ = c.ret_of(a, sig)
+            let _ = c.body(a, sig, false)
+        }
+    }
+}
+
+/// The return type of a signature, reading the body when it was not written down.
+pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
+    let func = c.t.sigs[sig].node
+    if c.is_asked(func) {
+        c.leads_back(func)
+        return ANY
+    }
+    let before = std.mem.replace(mut c.f.unsure, NOWHERE)
+    c.f.asks.push(Ask { node: func, circular: false })
+    // The body is checked for good later.
+    let quiet = c.diags.len()
+    let site = c.site
+    let ret = c.body(a, sig, true)
+    c.site = site
+    c.diags.truncate(quiet)
+    let at = c.f.asks.len() - 1
+    let circular = c.f.asks[at].circular
+    c.f.asks.truncate(at)
+    if circular {
+        ret = ANY
+        if is_named(a, func) {
+            c.f.circles.push(Diag { node: func, code: 7023, text: "The return type is implicitly 'any' because the function calls itself; write it down." })
+        } else {
+            c.f.circles.push(Diag { node: func, code: 7024, text: "Function implicitly has return type 'any' because it calls itself; write it down." })
+        }
+    }
+    let waits = c.f.unsure < at
+    c.f.unsure = if waits { std.num.min(c.f.unsure, before) } else { before }
+    if waits && !circular { return ret }
+    c.t.sigs[sig].ret = ret
+    c.t.sigs[sig].pending = false
+    ret
+}
+
+/// Whether a function has a name, its own or that of what it is assigned to.
+priv fn is_named(a: syntax.Ast, func: u32) -> bool {
+    if a.nodes[func].data is .Func { name: .Some(_), .. } { return true }
+    match a.nodes[a.parent(func)].data {
+        .Prop { .. } | .PatItem { .. } | .MethodDef { .. } => true
+        .Decl { name, .. } => a.nodes[name].data is .Ident(_)
+        .Assign { left, .. } => a.nodes[left].data is .Ident(_) | .Member { .. } | .Index { .. }
+        _ => false
+    }
+}
+
+/// The function a node belongs to, or its file.
+pub fn func_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+    at
+}
+
+// ---- Bodies ----
+
+/// Reads a function's body and answers the type it returns. When only that is asked for,
+/// the statements around the `return`s are read for what they do to flow.
+priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u32 {
+    let func = c.t.sigs[sig].node
+    let .Func { params, ret, body: .Some(body), .. } = a.nodes[func].data else { return ANY }
+    let outer = c.flow.clone()
+    let wanted: Option<u32> = .None
+    // Inside a function, only what can never change is still known.
+    let kept: Map<str, u32> = Map.new()
+    if c.f.made.get_view(sig) is .Some(made) {
+        wanted = made.wanted
+        for key in made.flow.facts.keys_view() {
+            let dot = key.find(".") ?? key.len()
+            let root = key[0..dot].clone()
+            let sym = symbol_of(root)
+            if sym != NO_SYM && !c.b.syms[sym].assigned && root == key { kept.insert(key.clone(), made.flow.facts.lookup(key) ?? ANY) }
+        }
+    }
+    c.flow = Flow { dead: false, facts: move kept, unset: Set.new() }
+    let loops = std.mem.take(mut c.loops)
+    let throws = std.mem.replace(mut c.throws, .None)
+    let leaves = std.mem.replace(mut c.leaves, .None)
+    if asking { c.f.asks.push(Ask { node: WALL, circular: false }) }
+    c.bind_params(a, sig, params)
+    let declared: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { .None }
+    let answer: u32 = VOID
+    if a.nodes[body].data is .Block(stmts) {
+        c.funcs.push(FuncFrame { func, declared, wanted, returns: [], bare: false, never: false, asking })
+        c.statements(a, stmts)
+        let top = c.funcs.len() - 1
+        let returns = c.funcs[top].returns.clone()
+        let bare = c.funcs[top].bare
+        let never = c.funcs[top].never
+        c.funcs.truncate(top)
+        let falls = !c.flow.dead
+        if returns.len() > 0 {
+            if falls || bare { returns.push(UNDEFINED) }
+            answer = c.returned(c.t.union(returns), wanted)
+        } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. })) {
+            answer = NEVER
+        } else if wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
+            answer = UNDEFINED
+        }
+        if declared is .Some(to) && falls && to != VOID && to != ANY && !c.assignable(a, UNDEFINED, to) {
+            if ret is .Some(r) {
+                if returns.len() == 0 && !bare {
+                    c.report(r, 2355, "A function whose declared type is neither 'undefined', 'void', nor 'any' must return a value.")
+                } else {
+                    c.report(r, 2366, "Function lacks ending return statement and return type does not include 'undefined'.")
+                }
+            }
+        }
+        if asking { c.f.asks.truncate(c.f.asks.len() - 1) }
+    } else {
+        if asking { c.f.asks.truncate(c.f.asks.len() - 1) }
+        let given = c.expr(a, body, if declared is .Some(_) { declared } else { wanted })
+        if declared is .Some(to) { c.expect_assignable(a, body, given, to, 2322) }
+        answer = c.returned(given, wanted)
+    }
+    c.loops = move loops
+    c.throws = move throws
+    c.leaves = move leaves
+    c.flow = move outer
+    declared ?? answer
+}
+
+/// Gives a function's parameters the types its signature has for them.
+priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32, params: Vec<u32>) {
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This {
+            c.node_ty[name] = c.t.sigs[sig].this_ty ?? ANY
+            continue
+        }
+        let held = c.t.sigs[sig].params[at].ty
+        at += 1
+        if init is .Some(e) {
+            let given = c.expr(a, e, .Some(held))
+            if ty is .Some(_) { c.expect_assignable(a, e, given, held, 2322) }
+            if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
+        } else if opt {
+            held = c.t.union([held, UNDEFINED])
+        }
+        if rest && !c.is_array(held) && held != ANY { c.report(p, 2370, "A rest parameter must be of an array type.") }
+        c.node_ty[p] = held
+        c.bind_types(a, name, held)
+    }
+}
+
+/// `return`, with or without a value.
+pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>) {
+    let top = c.funcs.len()
+    if top == 0 {
+        c.report(id, 1108, "A 'return' statement can only be used within a function body.")
+        c.flow.dead = true
+        return
+    }
+    top -= 1
+    let func = c.funcs[top].func
+    let declared = c.funcs[top].declared
+    if expr is .Some(e) {
+        // What it returns is what the function returns: nothing stands between.
+        let asking = c.funcs[top].asking
+        if asking { c.f.asks.truncate(c.f.asks.len() - 1) }
+        if asking && c.calls_itself(a, func, e) {
+            c.funcs[top].never = true
+        } else {
+            let given = c.expr(a, e, if declared is .Some(_) { declared } else { c.funcs[top].wanted })
+            if declared is .Some(to) { c.expect_assignable(a, e, given, to, 2322) }
+            if given == NEVER { c.funcs[top].never = true }
+            c.funcs[top].returns.push(given)
+        }
+        if asking { c.f.asks.push(Ask { node: WALL, circular: false }) }
+    } else {
+        if declared is .Some(to) && !c.assignable(a, UNDEFINED, to) {
+            c.report(id, 2322, "Type 'undefined' is not assignable to type '${c.t.show(to)}'.")
+        }
+        c.funcs[top].bare = true
+    }
+    c.leaves_by_return()
+    c.flow.dead = true
+}
+
+/// Whether `expr` is a call of `func` by its name, which adds nothing to what it returns.
+priv fn Checker.calls_itself(mut c: Checker, a: syntax.Ast, func: u32, expr: u32) -> bool {
+    let at = expr
+    while a.nodes[at].data is .Paren(inner) { at = inner }
+    let .Call { callee, .. } = a.nodes[at].data else { return false }
+    if !(a.nodes[callee].data is .Ident(_)) || c.b.of[callee] == NO_SYM { return false }
+    let sym = c.b.of[callee]
+    if c.waits(sym) { return false }
+    let ty = c.symbol_type(a, sym)
+    if !(c.t.kinds[ty] is .Object(_)) { return false }
+    if !(a.nodes[func].data is .Func { kind: .Decl, .. }) && c.b.syms[sym].assigned { return false }
+    for sig in c.calls_of(a, ty) {
+        if c.t.sigs[sig].node == func { return true }
+    }
+    // The implementation behind overloads.
+    c.b.syms[sym].decls.contains(func)
+}
+
+/// An inferred return type: a lone literal widens unless its context wants literals.
+pub fn Checker.returned(mut c: Checker, ty: u32, wanted: Option<u32>) -> u32 {
+    if wanted is .Some(to) && c.has_literal(to) { return ty }
+    if c.t.is_unit(ty) || ty == BOOL { c.t.widen(ty) } else { ty }
+}
+
+// ---- `this` ----
+
+/// The type of `this` at `id`.
+pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let func = func_of(a, id)
+    while a.nodes[func].data is .Func { kind: .Arrow, .. } { func = func_of(a, func) }
+    if !(a.nodes[func].data is .File(_)) {
+        let sig = c.f.sigs.lookup(func) ?? c.signature(a, func)
+        if c.t.sigs[sig].this_ty is .Some(ty) { return ty }
+        if c.written_this(a, func) is .Some(ty) { return ty }
+    }
+    c.report(id, 2683, "'this' implicitly has type 'any' because it does not have a type annotation.")
+    ANY
+}
+
+/// What `this` is in a function by where it is written: the object literal it is a
+/// property of, or the object it is assigned to a property of.
+priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
+    let up = a.parent(func)
+    if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } {
+        let literal = a.parent(up)
+        // `ThisType<T>`, here or around.
+        let at = literal
+        loop {
+            if c.f.literal_want.lookup(at) is .Some(want) && c.this_type_of(want) is .Some(ty) { return .Some(ty) }
+            let prop = a.parent(at)
+            if !(a.nodes[prop].data is .Prop { .. }) { break }
+            at = a.parent(prop)
+        }
+        if c.f.literal_want.lookup(literal) is .Some(want) { return .Some(c.non_null(want)) }
+        if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(ty) }
+        c.later.push(Diag { node: c.site, code: 0, text: "Bloodmoon cannot work out `this` while the object holding it is still being typed; write the return type down" })
+        return .Some(ANY)
+    }
+    while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
+    let .Assign { left, .. } = a.nodes[up].data else { return .None }
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[left].data else { return .None }
+    .Some(c.t.widen(c.node_ty[object]))
+}
+
+/// The argument of the `ThisType` in `ty`.
+priv fn Checker.this_type_of(mut c: Checker, ty: u32) -> Option<u32> {
+    let found: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        let items: Vec<u32> = if c.t.kinds[part] is .Inter(held) { held.clone() } else { [part] }
+        for i in items {
+            if c.t.kinds[i] is .Ref { sym, name, args } && name == "ThisType" && c.b.syms[sym].lib && args.len() == 1 {
+                found.push(args[0])
+                break
+            }
+        }
+    }
+    if found.len() == 0 { .None } else { .Some(c.t.union(found)) }
+}
+
+/// What a call passes as `this`: the object the function is read from.
+pub fn Checker.this_argument(mut c: Checker, a: syntax.Ast, call: u32) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[call].data else { return .None }
+    let at = callee
+    loop {
+        at = match a.nodes[at].data {
+            .Paren(inner) | .NonNull(inner) => inner
+            _ => { break }
+        }
+    }
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[at].data else { return .Some(VOID) }
+    let ty = c.node_ty[object]
+    .Some(if c.is_nullish(ty) { c.non_null(ty) } else { ty })
+}
+
+/// Reports a call whose `this` is not what the function asks for.
+pub fn Checker.check_this(mut c: Checker, a: syntax.Ast, call: u32, sig: u32) {
+    let .Some(wanted) = c.t.sigs[sig].this_ty else { return }
+    if wanted == VOID { return }
+    let .Some(given) = c.this_argument(a, call) else { return }
+    if !c.assignable(a, given, wanted) {
+        c.report(call, 2684, "The 'this' context of type '${c.t.show(given)}' is not assignable to method's 'this' of type '${c.t.show(wanted)}'.")
+    }
+}

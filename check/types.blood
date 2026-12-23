@@ -70,10 +70,14 @@ pub struct Guard {
 
 pub struct Sig {
     pub type_params: Vec<u32>
+    /// What `this` must be, when it says so.
+    pub this_ty: Option<u32> = .None
     pub params: Vec<SigParam>
     pub ret: u32
     /// Its return type is still to be read from its body.
     pub pending: bool
+    /// Its return type comes from its body, even once it is known.
+    pub inferred: bool = false
     pub guard: Option<Guard>
     pub node: u32
     /// Called with `:`, so it takes `self`.
@@ -298,38 +302,54 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
 
 /// Whether any of `params` occurs in `id`.
 priv fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Vec<u32> = []
+    t.finds(id, params, mut seen)
+}
+
+priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
+    let seen: Vec<u32> = []
+    t.sig_finds(id, params, mut seen)
+}
+
+/// `seen` holds the functions already gone through: one may return itself.
+priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
     if params.contains(id) { return true }
     match t.kinds[id] {
         .Union(items) | .Inter(items) | .Tuple(items) | .Ref { args: items, .. } => {
             for i in items {
-                if t.mentions(i, params) { return true }
+                if t.finds(i, params, mut seen) { return true }
             }
             false
         }
         .Object(shape) => {
             for p in t.shapes[shape].props {
-                if t.mentions(p.ty, params) { return true }
+                if t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
                 if t.sig_mentions(c, params) { return true }
             }
             for c in t.shapes[shape].calls {
-                if t.sig_mentions(c, params) { return true }
+                if t.sig_finds(c, params, mut seen) { return true }
             }
-            if t.shapes[shape].num_index is .Some(ty) && t.mentions(ty, params) { return true }
-            if t.shapes[shape].str_index is .Some(ty) && t.mentions(ty, params) { return true }
+            if t.shapes[shape].num_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
+            if t.shapes[shape].str_index is .Some(ty) && t.finds(ty, params, mut seen) { return true }
             false
         }
         _ => false
     }
 }
 
-priv fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
-    for p in t.sigs[id].params {
-        if t.mentions(p.ty, params) { return true }
+priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Vec<u32>) -> bool {
+    if t.sigs[id].inferred {
+        if seen.contains(id) { return false }
+        seen.push(id)
     }
-    if t.sigs[id].guard is .Some(g) && t.mentions(g.ty, params) { return true }
-    !t.sigs[id].pending && t.mentions(t.sigs[id].ret, params)
+    for p in t.sigs[id].params {
+        if t.finds(p.ty, params, mut seen) { return true }
+    }
+    if t.sigs[id].this_ty is .Some(ty) && t.finds(ty, params, mut seen) { return true }
+    if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
+    !t.sigs[id].pending && t.finds(t.sigs[id].ret, params, mut seen)
 }
 
 /// `id` with each of `params` replaced by the argument beside it.
@@ -368,6 +388,7 @@ pub fn Types.subst_sig(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) 
     let sig = t.sigs[id].clone()
     for i in 0..sig.params.len() { sig.params[i].ty = t.subst(sig.params[i].ty, params, args) }
     if !sig.pending { sig.ret = t.subst(sig.ret, params, args) }
+    if sig.this_ty is .Some(ty) { sig.this_ty = .Some(t.subst(ty, params, args)) }
     if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: t.subst(g.ty, params, args) }) }
     t.sig(move sig)
 }
@@ -445,10 +466,22 @@ priv fn Types.show_shape(t: Types, at: u32) -> str {
     if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, " ")} }" }
 }
 
-priv fn Types.show_ret(t: Types, sig: u32) -> str { if t.sigs[sig].pending { "..." } else { t.show(t.sigs[sig].ret) } }
+priv fn Types.show_ret(t: Types, sig: u32) -> str {
+    if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
+    t.show(t.sigs[sig].ret)
+}
+
+/// Whether what a function returns leads back to the function.
+priv fn Types.returns_itself(t: Types, sig: u32) -> bool {
+    if !t.sigs[sig].inferred { return false }
+    let seen: Vec<u32> = []
+    let _ = t.finds(t.sigs[sig].ret, [], mut seen)
+    seen.contains(sig)
+}
 
 priv fn Types.show_params(t: Types, sig: u32) -> str {
     let out: Vec<str> = []
+    if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show(ty)}") }
     for p in t.sigs[sig].params {
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
