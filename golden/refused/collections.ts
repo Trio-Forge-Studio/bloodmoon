@@ -71,3 +71,6 @@ declare function gen(): Generator<number>;
 { type T = string & { readonly [n: number]: string }; const v = undefined! as T | string[] | undefined; print(v?.[0]); }
 { type T = string & { readonly [n: number]: string }; const v = undefined! as T | undefined; print(v?.[0]); }
 { function f<T extends string[] | (string & { readonly [n: number]: string })>(v: T) { return v[0]; } }
+{ print($getModuleTree("./nothing")); }
+{ const name = "./nothing"; print($getModuleTree(name)); }
+{ print($getModuleTree); }
