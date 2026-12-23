@@ -1,0 +1,39 @@
+namespace syntax
+
+/// Whether `global { ... }` starts here.
+pub fn Parser.at_global(p: Parser) -> bool { p.at_word("global") && p.peek(1) == Tok.LBrace }
+
+/// `declare global { ... }`, from its `global`.
+pub fn Parser.global_declaration(mut p: Parser, from: u64) -> u32 fails { Syntax } {
+    p.pos += 1
+    let body = p.block()?
+    p.finish(from, .Global(body))
+}
+
+/// The `export` forms that only declaration files and CommonJS modules use, if one is here.
+pub fn Parser.export_form(mut p: Parser) -> Option<u32> fails { Syntax } {
+    let from = p.pos
+    if p.peek(1) == Tok.Eq {
+        p.pos += 2
+        let expr = p.expression()?
+        p.end_statement()?
+        return .Some(p.finish(from, .ExportEquals(expr)))
+    }
+    if p.peek_word(1, "as") && p.peek_word(2, "namespace") {
+        p.pos += 3
+        let name = p.ident()?
+        p.end_statement()?
+        return .Some(p.finish(from, .ExportAs(name)))
+    }
+    .None
+}
+
+test "global blocks, export forms and modules without a body parse" {
+    let text = "declare global { interface A {} }\nexport = a.b;\nexport as namespace N;\ndeclare module 'x';\ndeclare module \"y\" { global { const g: 1; } }\nglobal;"
+    let a = parse_file(Ast.new(), "t.d.ts", text)?
+    let .File(stmts) = a.nodes[a.files[0].root].data else { return }
+    assert stmts.len() == 6
+    assert a.nodes[stmts[0]].data is .Global(_) && a.nodes[stmts[1]].data is .ExportEquals(_) && a.nodes[stmts[2]].data is .ExportAs(_)
+    assert a.nodes[stmts[3]].data is .Namespace { body, .. } && a.nodes[body].start == a.nodes[body].end
+    assert a.nodes[stmts[5]].data is .Eval(_)
+}

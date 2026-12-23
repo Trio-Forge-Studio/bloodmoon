@@ -1,0 +1,36 @@
+namespace bloodmoon
+
+/// The declaration files of roblox-ts's own libraries, which `node oracle/setup.mjs` installs.
+const LIBRARIES: [str; 4] = [
+    "oracle/node_modules/@rbxts/compiler-types/types",
+    "oracle/node_modules/@rbxts/types",
+    "oracle/node_modules/@rbxts/types/include",
+    "oracle/node_modules/@rbxts/types/include/generated"
+]
+
+/// Skipped, with a word about it, in a checkout where they are not installed.
+/// `oracle/tree.mjs --compare` checks that the trees are TypeScript's too.
+test "every declaration file of the real libraries parses" {
+    provide { std.sys.Host } {
+        let bad: u64 = 0
+        for dir in LIBRARIES {
+            if !std.sys.Fs.exists(dir)? {
+                std.sys.Stdio.eprintln("$dir is missing: run `node oracle/setup.mjs`")
+                continue
+            }
+            for entry in std.sys.Fs.list(dir)? {
+                if !entry.name.ends_with(".d.ts") { continue }
+                let path = "$dir/${entry.name}"
+                let text = std.sys.Fs.read_text(path)?
+                try { let _ = syntax.parse_as(syntax.Ast.new(), path, text, .Roblox)? } catch {
+                    syntax.Syntax { at, text: why } => {
+                        let place = syntax.line_col(text, at)
+                        std.sys.Stdio.eprintln("$path:${place.0}:${place.1}: $why")
+                        bad += 1
+                    }
+                }
+            }
+        }
+        assert bad == 0
+    }
+}

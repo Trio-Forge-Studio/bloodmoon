@@ -52,7 +52,8 @@ constructors, `throw`, and `export`ed declarations.
 - Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library
   lacks, and TS2774, a function tested without being called.
 
-Every type TypeScript can write is read. One the checker cannot work out is an error where the
+Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
+TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
 roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken

@@ -26,11 +26,16 @@ pub fn Parser.type_params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     if !p.eat(.Lt) { return out }
     while !p.at(.Gt) {
         let from = p.pos
-        if (p.at_word("const") || p.at_word("in") || p.at_word("out")) && p.peek(1) == Tok.Word { fail unsupported(p, "modifiers on type parameters") }
+        let is_const = false
+        // `in` and `out` only state what TypeScript finds out by itself.
+        while (p.at_word("const") || p.at_word("in") || p.at_word("out")) && p.peek(1) == Tok.Word && !p.peek_word(1, "extends") {
+            is_const = is_const || p.at_word("const")
+            p.pos += 1
+        }
         let name = p.ident()?
         let bound: Option<u32> = if p.eat_word("extends") { .Some(p.type_expr()?) } else { .None }
         let fallback: Option<u32> = if p.eat(.Eq) { .Some(p.type_expr()?) } else { .None }
-        out.push(p.finish(from, .TypeParam { name, bound, fallback }))
+        out.push(p.finish(from, .TypeParam { name, bound, fallback, is_const }))
         if !p.eat(.Comma) { break }
     }
     p.expect(.Gt, "`>`")?
@@ -155,7 +160,7 @@ priv fn Parser.type_operator(mut p: Parser) -> u32 fails { Syntax } {
         let at = p.pos
         let name = p.ident()?
         let bound = p.infer_bound()
-        let param = p.finish(at, .TypeParam { name, bound, fallback: .None })
+        let param = p.finish(at, .TypeParam { name, bound, fallback: .None, is_const: false })
         return p.finish(from, .TInfer(param))
     }
     // Brackets of any kind lift the ban on conditional types.
@@ -367,7 +372,7 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     let name = p.ident()?
     p.expect_word("in")?
     let bound = p.type_expr()?
-    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None })
+    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None, is_const: false })
     let renamed: Option<u32> = if p.eat_word("as") { .Some(p.type_expr()?) } else { .None }
     p.expect(.RBracket, "`]`")?
     let opt = p.change(.Question, "?")?

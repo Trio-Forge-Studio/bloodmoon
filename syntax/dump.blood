@@ -1,0 +1,148 @@
+namespace syntax
+
+/// Every node of a file with what it is and where, for `oracle/tree.mjs` to compare with
+/// TypeScript's tree.
+pub fn Ast.dump(a: Ast, file: u64) -> str {
+    let out = ""
+    a.dump_node(a.files[file].root, mut out)
+    out
+}
+
+priv fn Ast.dump_node(a: Ast, id: u32, mut out: str) {
+    let kind = a.kind_name(id)
+    if kind != "" { out.push("$kind ${a.nodes[id].start} ${a.nodes[id].end}\n") }
+    for c in a.children(id) { a.dump_node(c, mut out) }
+}
+
+/// What TypeScript has at this node, or nothing where it has no node of its own.
+priv fn Ast.kind_name(a: Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .Ident(_) => "Identifier"
+        // A `this` parameter is an identifier to TypeScript.
+        .This => if a.nodes[a.parent(id)].data is .Param { .. } { "Identifier" } else { "This" }
+        .Super => "Super"
+        .Num(_) => "Number"
+        .Str(_) => "String"
+        .TplText(_) => "TemplateText"
+        .Tpl { .. } => "Template"
+        .True => "True"
+        .False => "False"
+        .Null => "Null"
+        .Array(_) => "Array"
+        .Object(_) => "Object"
+        .Prop { .. } => "Property"
+        .Short(_) => "Shorthand"
+        .MethodDef { .. } => "Method"
+        .Spread(_) => "Spread"
+        .Computed(_) => "Computed"
+        .Member { .. } => "Member"
+        .Index { .. } => "Index"
+        .Call { .. } => "Call"
+        .New { .. } => "New"
+        .Func { kind, .. } => match kind {
+            .Decl | .Expr | .Arrow => "Function"
+            // The node around it stands for both.
+            .Method | .Type | .Ctor => ""
+        }
+        .Param { .. } => "Parameter"
+        .Unary { .. } => "Unary"
+        .Step { .. } => "Step"
+        .Binary { .. } | .Assign { .. } => "Binary"
+        .Cond { .. } => "Conditional"
+        .Paren(_) => "Parentheses"
+        .As { .. } => "As"
+        .Satisfies { .. } => "Satisfies"
+        .NonNull(_) => "NonNull"
+        .ObjPat(_) => "ObjectPattern"
+        .ArrPat(_) => "ArrayPattern"
+        .PatItem { .. } => "BindingElement"
+        .Var { .. } => "Variables"
+        .Decl { .. } => "Variable"
+        .Eval(_) => "Expression"
+        .If { .. } => "If"
+        .While { .. } => "While"
+        .Do { .. } => "Do"
+        .For { .. } => "For"
+        .ForOf { .. } => "ForOf"
+        .Return(_) => "Return"
+        .Throw(_) => "Throw"
+        .Break => "Break"
+        .Continue => "Continue"
+        .Block(_) => "Block"
+        .Switch { .. } => "Switch"
+        .Case { .. } => "Case"
+        .Interface { .. } => "Interface"
+        .Alias { .. } => "Alias"
+        .Enum { .. } => "Enum"
+        .EnumMember { .. } => "EnumMember"
+        .Namespace { .. } => "Namespace"
+        .ImportAlias { .. } => "ImportAlias"
+        .Global(_) => "Global"
+        .ExportEquals(_) => "ExportEquals"
+        .ExportAs(_) => "ExportAs"
+        .Empty => "Empty"
+        .TypeParam { .. } => "TypeParameter"
+        .TName { name, .. } => "TypeName($name)"
+        .TQualified { name, .. } => "TypeName($name)"
+        .TArray(_) => "ArrayType"
+        .TTuple(_) => "TupleType"
+        .TElem { name, opt, rest, .. } => "Element($name${if opt { "?" } else { "" }}${if rest { "..." } else { "" }})"
+        .TUnion(_) => "Union"
+        .TInter(_) => "Intersection"
+        .TFunc(_) => "FunctionType"
+        .TNew { is_abstract, .. } => if is_abstract { "AbstractConstructorType" } else { "ConstructorType" }
+        .TObject(_) => "ObjectType"
+        .TLit(_) => "LiteralType"
+        .TKeyof(_) => "Keyof"
+        .TReadonly(_) => "Readonly"
+        .TUnique(_) => "Unique"
+        .TTypeof { .. } => "Typeof"
+        .TThis => "ThisType"
+        .TIndex { .. } => "IndexedAccess"
+        .TCond { .. } => "ConditionalType"
+        .TInfer(_) => "Infer"
+        .TMapped { readonly, opt, .. } => "Mapped(${changed(readonly)},${changed(opt)})"
+        .TTpl { .. } => "TemplateType"
+        .TImport { names, .. } => "ImportType(${std.text.join(names, ".")})"
+        .TPred { name, .. } => "Predicate($name)"
+        .TAsserts { name, .. } => "Asserts($name)"
+        .TParen(_) => "ParenthesizedType"
+        .MField { opt, readonly, .. } => "Field(${if readonly { "readonly" } else { "" }}${if opt { "?" } else { "" }})"
+        .MMethod { opt, .. } => "MethodSignature(${if opt { "?" } else { "" }})"
+        .MCall(_) => "CallSignature"
+        .MNew(_) => "ConstructSignature"
+        .MAccessor { is_get, .. } => if is_get { "Getter" } else { "Setter" }
+        .MIndex { .. } => "IndexSignature"
+        .Class { .. } => "Class"
+        .Extends { .. } => "Extends"
+        .CField { opt, mods, .. } => "ClassField(${mods_text(mods)}${if opt { "?" } else { "" }})"
+        .CMethod { opt, mods, .. } => "ClassMethod(${mods_text(mods)}${if opt { "?" } else { "" }})"
+        .Ctor { mods, .. } => "Constructor(${mods_text(mods)})"
+        .Accessor { is_get, mods, .. } => "${if is_get { "ClassGetter" } else { "ClassSetter" }}(${mods_text(mods)})"
+        .StaticBlock(_) => "StaticBlock"
+        _ => ""
+    }
+}
+
+priv fn mods_text(m: MemberMods) -> str {
+    let out = match m.access {
+        .Public => ""
+        .Protected => "protected "
+        .Private => "private "
+    }
+    if m.is_static { out.push("static ") }
+    if m.is_abstract { out.push("abstract ") }
+    if m.is_override { out.push("override ") }
+    if m.readonly { out.push("readonly ") }
+    if m.declared { out.push("declare ") }
+    if m.accessor { out.push("accessor ") }
+    out
+}
+
+priv fn changed(c: Change) -> str {
+    match c {
+        .Keep => ""
+        .Add => "+"
+        .Remove => "-"
+    }
+}
