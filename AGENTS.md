@@ -25,6 +25,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 ```sh
 node oracle/setup.mjs         # once per checkout: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files
+node golden/conformance.mjs   # roblox-ts's own tests; fails when a file got worse
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```
@@ -39,6 +40,9 @@ Lowering reads those types, so a difference there is often wrong Luau elsewhere.
   name starts with `types` hold type errors; every other file must have none, because a type
   error stops roblox-ts before its own checks.
 - After a refresh, read the diff of the expected files. A change you did not mean is a bug.
+
+- `golden/conformance.txt` is written with `--save`. On a conflict there, take either side
+  and run it again. `golden/conformance/` is what roblox-ts makes of its tests.
 
 Many agents share this machine and its memory. Run one `blood` command at a time, stop what
 you start, and use `blood test -k TEXT` while working.

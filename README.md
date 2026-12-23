@@ -23,6 +23,12 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 
+## How far it is
+
+`node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
+come out as roblox-ts has them. `golden/conformance.txt` keeps the numbers and what stops
+each other file. A TEXT argument shows the first difference of the files whose path has it.
+
 ## What works
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
