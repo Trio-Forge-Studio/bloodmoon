@@ -1,0 +1,231 @@
+namespace library
+
+/// The options of `tsconfig.json` that decide which declarations every file sees.
+pub struct Options {
+    /// The project's folder, which holds `tsconfig.json`.
+    pub dir: str
+    /// Folders of packages whose declarations are included.
+    pub type_roots: Vec<str>
+    /// Only these packages, or all of `type_roots`.
+    pub types: Option<Vec<str>>
+}
+
+/// The options of a project that says nothing of its own.
+pub fn Options.standard(dir: str) -> Options {
+    Options { dir: dir.clone(), type_roots: [std.path.join(dir, "node_modules/@rbxts")], types: .None }
+}
+
+/// Declarations that cannot be loaded, and TypeScript's number for why.
+pub struct Missing {
+    pub code: u32
+    pub text: str
+}
+
+/// A declaration file whose names are global.
+pub struct File {
+    pub path: str
+    pub text: str
+    pub origin: syntax.Origin
+}
+
+/// Finds declaration files the way TypeScript does, each once, in its order: a file comes
+/// after those it refers to.
+pub struct Loader {
+    pub files: Vec<File>
+    options: Options
+    seen: Set<str>
+}
+
+pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new() } }
+
+/// Every global declaration file of a project, beyond those its modules refer to.
+pub fn Loader.packages(mut l: Loader) needs { std.sys.Fs } fails { Missing } {
+    for name in l.package_names() {
+        let .Some(path) = l.find_types(name, l.options.dir.clone()) else {
+            fail Missing { code: 2688, text: "Cannot find type definition file for '$name'." }
+        }
+        l.add(path)?
+    }
+}
+
+/// The packages included without being asked for.
+priv fn Loader.package_names(l: Loader) -> Vec<str> needs { std.sys.Fs } {
+    if l.options.types is .Some(names) { return names.clone() }
+    let out: Vec<str> = []
+    for root in l.options.type_roots {
+        let entries = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => [] }
+        let names: Vec<str> = []
+        for e in entries {
+            if !e.name.starts_with(".") && is_dir(std.path.join(root, e.name)) { names.push(e.name.clone()) }
+        }
+        names.sort()
+        for n in names {
+            // `"typings": null` marks a package that has nothing to declare.
+            let about = read(std.path.join(std.path.join(root, n), "package.json")) ?? "{}"
+            if !has_null_typings(about) { out.push(n.clone()) }
+        }
+    }
+    out
+}
+
+/// Adds the files a module's `/// <reference>` comments name.
+pub fn Loader.refs_of(mut l: Loader, path: str, text: str) needs { std.sys.Fs } fails { Missing } {
+    let dir = std.path.parent(path) ?? "."
+    for r in refs(text) {
+        match r.kind {
+            .Path => {
+                let to = std.path.normalize(std.path.join(dir, r.name))
+                if !is_file(to) { fail Missing { code: 6053, text: "File '$to' not found." } }
+                l.add(to)?
+            }
+            .Types => {
+                let .Some(to) = l.find_types(r.name, dir) else {
+                    fail Missing { code: 2688, text: "Cannot find type definition file for '${r.name}'." }
+                }
+                l.add(to)?
+            }
+        }
+    }
+}
+
+/// Adds one file, after those it refers to.
+priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missing } {
+    // Package managers link packages to each other; a file is one file by any path.
+    let real = real_path(path)
+    if !l.seen.insert(real.clone()) { return }
+    let .Some(text) = read(real) else { fail Missing { code: 6053, text: "File '$path' not found." } }
+    l.refs_of(real, text)?
+    // The names of a module are its own: whoever imports it loads it.
+    if is_module(text) { return }
+    let origin = if in_roblox_types(real) { syntax.Origin.Roblox } else { syntax.Origin.Global }
+    l.files.push(File { path: move real, text: move text, origin })
+}
+
+/// Parses what was found, as the first files of a program.
+pub fn Loader.parse(l: Loader) -> syntax.Ast fails { Broken } {
+    let a = syntax.Ast.new()
+    for f in l.files {
+        a = try { syntax.parse_as(move a, f.path, f.text, f.origin)? } catch {
+            syntax.Syntax { at, text } => { fail Broken { path: f.path.clone(), at: syntax.line_col(f.text, at), text } }
+        }
+    }
+    a
+}
+
+/// A declaration file Bloodmoon cannot read.
+pub struct Broken {
+    pub path: str
+    pub at: (u64, u64)
+    pub text: str
+}
+
+// ---- Finding packages ----
+
+/// The declaration file `/// <reference types="name" />` means in a file of `from`.
+priv fn Loader.find_types(l: Loader, name: str, from: str) -> Option<str> needs { std.sys.Fs } {
+    for root in l.options.type_roots {
+        if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
+    }
+    if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
+    let dir = real_path(from)
+    loop {
+        let modules = std.path.join(dir, "node_modules")
+        if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
+        if file_or_dir(std.path.join(modules, "@types/${mangled(name)}")) is .Some(found) { return .Some(found) }
+        let up = std.path.parent(dir) ?? dir.clone()
+        if up == dir { return .None }
+        dir = move up
+    }
+}
+
+/// `@a/b` is `a__b` under `@types`.
+priv fn mangled(name: str) -> str { if name.starts_with("@") { name[1..].clone().replace("/", "__") } else { name.clone() } }
+
+/// The declarations of `path`, a file without its extension or a package.
+priv fn file_or_dir(path: str) -> Option<str> needs { std.sys.Fs } {
+    if with_extension(path) is .Some(found) { return .Some(found) }
+    if !is_dir(path) { return .None }
+    if read(std.path.join(path, "package.json")) is .Some(about) && types_field(about) is .Some(entry) {
+        let to = std.path.normalize(std.path.join(path, entry))
+        if entry.ends_with(".d.ts") && is_file(to) { return .Some(to) }
+        if with_extension(without_script_extension(to)) is .Some(found) { return .Some(found) }
+        if with_extension(std.path.join(to, "index")) is .Some(found) { return .Some(found) }
+    }
+    with_extension(std.path.join(path, "index"))
+}
+
+priv fn with_extension(path: str) -> Option<str> needs { std.sys.Fs } {
+    let whole = "$path.d.ts"
+    if is_file(whole) { .Some(whole) } else { .None }
+}
+
+/// `main` may name the script beside the declarations.
+priv fn without_script_extension(path: str) -> str {
+    for ending in [".js", ".jsx", ".ts", ".tsx"] {
+        if path.ends_with(ending) { return path[0..path.len() - ending.len()].clone() }
+    }
+    path.clone()
+}
+
+/// Where a `package.json` says its declarations are.
+priv fn types_field(about: str) -> Option<str> {
+    let c = std.json.Cursor.new(about)
+    for key in ["typings", "types", "main"] {
+        let found = c.opt_str(key) catch { std.json.Bad { .. } => .None }
+        if found is .Some(text) { return .Some(text) }
+    }
+    .None
+}
+
+priv fn has_null_typings(about: str) -> bool {
+    let field = std.json.Cursor.new(about).get_field("typings") catch { std.json.Bad { .. } => .None }
+    let .Some(c) = field else { return false }
+    let kind = try { c.kind()? } catch { std.json.Bad { .. } => { return false } }
+    kind == std.json.Kind.Null
+}
+
+/// Whether `path` is part of the `@rbxts/types` package.
+priv fn in_roblox_types(path: str) -> bool { path.contains("/node_modules/@rbxts/types/") }
+
+/// Whether a declaration file imports or exports, so that its names are its own.
+priv fn is_module(text: str) -> bool {
+    let hint = text.starts_with("export") || text.starts_with("import") || text.contains("\nexport") || text.contains("\nimport")
+    if !hint { return false }
+    let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return false } }
+    let depth: u64 = 0
+    for i in 0..toks.len() {
+        match toks[i].tok {
+            .LBrace => { depth += 1 }
+            .RBrace => {
+                if depth > 0 { depth -= 1 }
+            }
+            .Word => {
+                let word = text[toks[i].start..toks[i].end]
+                let starts = i == 0 || toks[i - 1].tok is .Semi | .RBrace || toks[i].newline
+                if depth == 0 && starts && (word == "export" || word == "import") { return true }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `path` from the root, through links, with `/` between folders on Windows too.
+priv fn real_path(path: str) -> str needs { std.sys.Fs } {
+    let whole = std.path.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+    if whole.len() > 2 && whole.byte(1) == ':' { whole.replace("\\", "/") } else { whole }
+}
+
+priv fn read(path: str) -> Option<str> needs { std.sys.Fs } {
+    .Some(std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } => { return .None }, std.Malformed { .. } => { return .None } })
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return false } }
+    st.kind is .File
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return false } }
+    st.kind is .Dir
+}

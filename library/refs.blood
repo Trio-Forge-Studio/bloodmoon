@@ -1,0 +1,51 @@
+namespace library
+
+/// What a `/// <reference ... />` comment asks for.
+@derive(Copy, Eq)
+pub enum RefKind {
+    /// `path="..."`: a file, relative to this one.
+    Path
+    /// `types="..."`: a package, found the way an import is.
+    Types
+}
+
+pub struct Ref {
+    pub kind: RefKind
+    pub name: str
+}
+
+/// The references among the comments before the first token of `text`.
+pub fn refs(text: str) -> Vec<Ref> {
+    let out: Vec<Ref> = []
+    for c in syntax.leading_comments(text, 0) {
+        // The scanner answers what follows `//`.
+        if !c.text.starts_with("/") { continue }
+        let body = c.text[1..].trim()
+        if !body.starts_with("<reference") { continue }
+        if attribute(body, "path") is .Some(name) {
+            out.push(Ref { kind: .Path, name })
+        } else if attribute(body, "types") is .Some(name) {
+            out.push(Ref { kind: .Types, name })
+        }
+    }
+    out
+}
+
+/// The value of `key="..."` in a tag, quoted either way.
+priv fn attribute(tag: str, key: str) -> Option<str> {
+    for quote in ["\"", "'"] {
+        let found = tag.find(" $key=$quote") ?? tag.len()
+        if found == tag.len() { continue }
+        let from = found + key.len() + 3
+        let end = tag.find_from(quote, from) ?? tag.len()
+        if end < tag.len() { return .Some(tag[from..end].clone()) }
+    }
+    .None
+}
+
+test "references are read from the comments at the top" {
+    let found = refs("// hi\n/// <reference no-default-lib=\"true\"/>\n/// <reference path='a.d.ts' />\n/// <reference types=\"@rbxts/types\"/>\nlet x;\n/// <reference path=\"b.d.ts\" />\n")
+    assert found.len() == 2
+    assert found[0].kind == RefKind.Path && found[0].name == "a.d.ts"
+    assert found[1].kind == RefKind.Types && found[1].name == "@rbxts/types"
+}

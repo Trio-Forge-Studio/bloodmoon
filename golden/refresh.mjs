@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 const project = path.join(import.meta.dirname, "../oracle");
 const here = import.meta.dirname;
@@ -16,6 +17,14 @@ const compile = () => {
 
 fs.mkdirSync(`${project}/src`, { recursive: true });
 for (const f of fs.readdirSync(`${project}/src`)) if (f.endsWith(".ts")) fs.unlinkSync(`${project}/src/${f}`);
+
+// The declaration files of the packages alone, in TypeScript's order.
+const ts = createRequire(path.join(project, "node_modules/roblox-ts/package.json"))("typescript");
+fs.writeFileSync(`${project}/src/empty.ts`, "");
+const config = ts.getParsedCommandLineOfConfigFile(`${project}/tsconfig.json`, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw new Error(d.messageText); } });
+const library = ts.createProgram(config.fileNames, config.options).getSourceFiles().map(f => f.fileName).filter(f => f.includes("/@rbxts/"));
+fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
+fs.unlinkSync(`${project}/src/empty.ts`);
 
 const names = fs.readdirSync(here).filter(f => f.endsWith(".ts")).map(f => f.slice(0, -3));
 for (const name of names) fs.copyFileSync(`${here}/${name}.ts`, `${project}/src/${name}.ts`);
