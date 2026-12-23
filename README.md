@@ -118,7 +118,9 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.
-- `jsxFactory` and `jsxFragmentFactory` of `tsconfig.json`; `@jsx` and `@jsxFrag` comments work.
+- `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
+  `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
+  none of them names is made from a variable `Fragment`.
   The real `@rbxts/react` types wait for the type operators they use.
 - `in`, `as const`, and conditional, mapped and
   indexed access types.

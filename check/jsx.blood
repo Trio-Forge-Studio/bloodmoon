@@ -78,6 +78,11 @@ priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty
 
 /// Checks a fragment, which is an element of the component its factory names.
 priv fn Checker.jsx_fragment(mut c: Checker, a: syntax.Ast, id: u32, children: Vec<u32>) {
+    match a.files[a.file_of(id)].jsx_missing {
+        17016 => c.report(id, 17016, "The 'jsxFragmentFactory' compiler option must be provided to use JSX fragments with the 'jsxFactory' compiler option.")
+        17017 => c.report(id, 17017, "An @jsxFrag pragma is required when using an @jsx pragma with JSX fragments.")
+        _ => {}
+    }
     let ty = ANY
     let root = if c.b.jsx.lookup(id) is .Some(names) { names.group_value } else { NO_SYM }
     if root != NO_SYM {
@@ -644,7 +649,8 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     let file = a.file_of(id)
     let names: Vec<str> = [a.files[file].jsx_factory.clone()]
     let is_group = a.nodes[id].data is .JsxFragment(_)
-    if is_group { names.push(a.files[file].jsx_fragment.clone()) }
+    let is_named = a.files[file].jsx_fragment != ""
+    if is_group { names.push(if is_named { a.files[file].jsx_fragment.clone() } else { a.files[file].jsx_space.clone() }) }
     let known = JsxNames {}
     for i in 0..names.len() {
         let path = names[i].clone()
@@ -656,7 +662,7 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
                 b.of[id] = made
                 known.root = sym
             } else {
-                known.group = sym
+                known.group = if is_named { sym } else { b.find("Fragment", .Value) ?? NO_SYM }
                 known.group_value = made
             }
         } else if i == 0 {
