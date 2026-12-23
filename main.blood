@@ -58,26 +58,40 @@ priv fn problems(a: syntax.Ast, diags: Vec<check.Diag>) -> str {
     out
 }
 
-const USAGE: str = "usage: tsluau FILE.ts [-o FILE.luau]\n"
+/// The type of everything in `text`, for `oracle/types.mjs` to compare with TypeScript's.
+pub fn types_of(path: str, text: str) -> Result<str, str> {
+    let library = try { syntax.parse_file(syntax.Ast.new(), "lib.d.ts", check.LIB)? } catch {
+        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
+    }
+    let a = try { syntax.parse_file(move library, path, text)? } catch {
+        syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
+    }
+    let c = check.check(a)
+    .Ok(c.dump(a, 1))
+}
+
+const USAGE: str = "usage: tsluau FILE.ts [-o FILE.luau]\n       tsluau --types FILE.ts\n"
 
 /// Compiles one TypeScript file, printing the Luau or writing it to `-o`.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
-    if args.len() != 1 && !(args.len() == 3 && args[1] == "-o") {
+    let dumps = args.len() == 2 && args[0] == "--types"
+    if args.len() != 1 && !dumps && !(args.len() == 3 && args[1] == "-o") {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
-    let text = try { std.sys.Fs.read_text(args[0])? } catch {
+    let path = args[if dumps { 1 } else { 0 }].clone()
+    let text = try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => {
-            std.sys.Stdio.eprintln("tsluau: cannot read ${args[0]}")
+            std.sys.Stdio.eprintln("tsluau: cannot read $path")
             return 1
         }
         std.Malformed { .. } => {
-            std.sys.Stdio.eprintln("tsluau: ${args[0]} is not UTF-8")
+            std.sys.Stdio.eprintln("tsluau: $path is not UTF-8")
             return 1
         }
     }
-    match compile(args[0], text) {
+    match if dumps { types_of(path, text) } else { compile(path, text) } {
         .Err(found) => {
             std.sys.Stdio.eprintln(found.trim())
             1

@@ -1,0 +1,155 @@
+namespace check
+
+/// What the checker made of file `file`, one line each: `line:col text: type` for every
+/// variable, member access and call, and `line:col error TS1234` for every problem. It
+/// matches what `oracle/types.mjs` prints for stock TypeScript.
+pub fn Checker.dump(mut c: Checker, a: syntax.Ast, file: u64) -> str {
+    let out: Vec<Line> = []
+    for d in c.diags {
+        if a.file_of(d.node) != file { continue }
+        // The comparison leaves out what only roblox-ts or tsluau refuses.
+        let text = if d.code == 0 { "refused: ${d.text}" } else { "error TS${d.code}" }
+        out.push(Line { start: a.nodes[d.node].start, end: a.nodes[d.node].end, text })
+    }
+    dump_node(mut c, a, a.files[file].root, mut out)
+    out.sort_by { x, y => if x.start == y.start { x.end.cmp(y.end) } else { x.start.cmp(y.start) } }
+    let text = ""
+    for l in out {
+        let at = syntax.line_col(a.files[file].text, l.start)
+        text.push("${at.0}:${at.1} ${l.text}\n")
+    }
+    text
+}
+
+priv struct Line {
+    start: u32
+    end: u32
+    text: str
+}
+
+priv fn dump_node(mut c: Checker, a: syntax.Ast, id: u32, mut out: Vec<Line>) {
+    match a.nodes[id].data {
+        .Interface { .. } | .Alias { .. } | .Func { body: .None, .. } | .TName { .. } | .TArray(_) | .TTuple(_) | .TUnion(_) |
+        .TInter(_) | .TFunc(_) | .TObject(_) | .TLit(_) | .TKeyof(_) | .TTypeof(_) | .TPred { .. } | .TAsserts(_) | .TParen(_) | .TypeParam { .. } => { return }
+        .Ident(_) => {
+            if !is_read(a, id) { return }
+            let ty = c.node_ty[id]
+            dump_line(mut c, a, id, ty, mut out)
+        }
+        .Member { .. } | .Index { .. } | .Call { .. } => {
+            let ty = c.node_ty[id]
+            dump_line(mut c, a, id, ty, mut out)
+        }
+        _ => {}
+    }
+    for child in a.children(id) { dump_node(mut c, a, child, mut out) }
+}
+
+priv fn dump_line(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, mut out: Vec<Line>) {
+    let words: Vec<str> = []
+    for w in a.text(id).replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+        if w != "" { words.push(w.clone()) }
+    }
+    out.push(Line { start: a.nodes[id].start, end: a.nodes[id].end, text: "${std.text.join(words, " ")}: ${same_type(mut c, a, ty, 0)}" })
+}
+
+/// Whether an identifier stands for a variable, not for the name of a property or function.
+priv fn is_read(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => key != id
+        .PatItem { key, .. } => key != .Some(id)
+        .Func { name, .. } => name != .Some(id)
+        .Short(_) => false
+        _ => true
+    }
+}
+
+/// A type, written so that two equal types are always written the same: `oracle/types.mjs`
+/// has the other half.
+priv fn same_type(mut c: Checker, a: syntax.Ast, ty: u32, depth: u64) -> str {
+    if depth > 4 { return "…" }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            let parts: Vec<str> = []
+            for i in items {
+                let text = same_type(mut c, a, i, depth)
+                if text.contains("=>") && !text.starts_with("{") { text = "($text)" }
+                if !parts.contains(text) { parts.push(move text) }
+            }
+            if parts.contains("true") && parts.contains("false") {
+                let rest: Vec<str> = ["boolean"]
+                for p in parts {
+                    if p != "true" && p != "false" { rest.push(p.clone()) }
+                }
+                parts = move rest
+            }
+            parts.sort()
+            std.text.join(parts, " | ")
+        }
+        .Inter(items) => {
+            let parts: Vec<str> = []
+            for i in items { parts.push(same_type(mut c, a, i, depth)) }
+            parts.sort()
+            std.text.join(parts, " & ")
+        }
+        .Tuple(items) => {
+            let parts: Vec<str> = []
+            for i in items { parts.push(same_type(mut c, a, i, depth + 1)) }
+            "[${std.text.join(parts, ", ")}]"
+        }
+        .Ref { name, args, .. } => {
+            if args.len() == 0 { return name.clone() }
+            let parts: Vec<str> = []
+            for i in args { parts.push(same_type(mut c, a, i, depth + 1)) }
+            "$name<${std.text.join(parts, ", ")}>"
+        }
+        .Object(at) => {
+            let shape = c.t.shapes[at].clone()
+            if shape.calls.len() == 1 && shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None {
+                return same_sig(mut c, a, shape.calls[0], " => ", depth)
+            }
+            let parts: Vec<str> = []
+            for s in shape.calls { parts.push(same_sig(mut c, a, s, ": ", depth)) }
+            if shape.num_index is .Some(i) { parts.push("[number]: ${same_type(mut c, a, i, depth + 1)}") }
+            if shape.str_index is .Some(i) { parts.push("[string]: ${same_type(mut c, a, i, depth + 1)}") }
+            for p in shape.props { parts.push("${p.name}${same_slot(mut c, a, p.ty, p.opt, depth)}") }
+            if parts.len() == 0 { return "{}" }
+            parts.sort()
+            "{ ${std.text.join(parts, "; ")} }"
+        }
+        _ => c.t.show(ty).replace("\n", "\\n")
+    }
+}
+
+/// `: type`, leaving out the `undefined` that `?` adds.
+priv fn same_slot(mut c: Checker, a: syntax.Ast, ty: u32, opt: bool, depth: u64) -> str {
+    if !opt { return ": ${same_type(mut c, a, ty, depth + 1)}" }
+    let kept: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        if p != UNDEFINED || ty == UNDEFINED { kept.push(p) }
+    }
+    "?: ${same_type(mut c, a, c.t.union(kept), depth + 1)}"
+}
+
+priv fn same_sig(mut c: Checker, a: syntax.Ast, sig: u32, arrow: str, depth: u64) -> str {
+    let parts: Vec<str> = []
+    let guard = ""
+    for i in 0..c.t.sigs[sig].params.len() {
+        let p = c.t.sigs[sig].params[i].clone()
+        parts.push("${if p.rest { "..." } else { "" }}${p.name}${same_slot(mut c, a, p.ty, p.opt, depth)}")
+        if c.t.sigs[sig].guard is .Some(g) && g.param == i { guard = "${p.name} is ${same_type(mut c, a, g.ty, depth + 1)}" }
+    }
+    let node = c.t.sigs[sig].node
+    if a.nodes[node].data is .Func { ret: .Some(r), .. } && a.nodes[r].data is .TAsserts(name) { guard = "asserts $name" }
+    let ret = if guard != "" { move guard } else { same_type(mut c, a, c.ret_of(a, sig), depth + 1) }
+    "(${std.text.join(parts, ", ")})$arrow$ret"
+}
+
+test "types are written alike whatever their order" {
+    let src = "let x: undefined | string | false | true;\nfunction f(a?: 'b' | 'a') { return a; }\nf();"
+    let a = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib.d.ts", LIB)?, "t.ts", src)?
+    let c = check(a)
+    assert c.dump(a, 1) == "1:5 x: boolean | string | undefined\n2:12 a: \"a\" | \"b\" | undefined\n2:36 a: \"a\" | \"b\" | undefined\n3:1 f: (a?: \"a\" | \"b\") => \"a\" | \"b\" | undefined\n3:1 f(): \"a\" | \"b\" | undefined\n"
+}
