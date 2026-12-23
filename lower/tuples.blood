@@ -3,7 +3,7 @@ namespace lower
 /// The value of the call `id`: `{ f() }` when it gives several. Whoever can use them as they
 /// are takes the call out again.
 pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
-    if value is .None { return value }
+    if value is .None || !l.check_count(a, id) { return value }
     let given = l.bound(l.given_by(a, id))
     if l.c.is_lua_tuple(given) {
         if !value.is_call() { l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT) }
@@ -17,7 +17,7 @@ pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Exp
 pub fn Lower.gathered_macro(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
     // `identity` and `assert` give back the one value they take.
     let one_value = a.nodes[id].data is .Call { callee: named, .. } && a.nodes[a.skip_down(named)].data is .Ident(name) && (name == "identity" || name == "assert") && l.is_global(a, a.skip_down(named))
-    if value is .None || one_value { return value }
+    if value is .None || one_value || !l.check_count(a, id) { return value }
     let given = l.bound(l.given_by(a, id))
     if l.c.is_lua_tuple(given) {
         if !value.is_call() { l.refuse(id, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT) }
@@ -46,6 +46,7 @@ pub fn Lower.pick(l: Lower, move from: luau.Expr, move by: luau.Expr) -> luau.Ex
 /// The values a `return` of `expr` gives. Those before it go to `out`. Whether they are one
 /// value or several is for the function to say, not for `expr`.
 pub fn Lower.returned(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, expr: u32) -> Vec<luau.Expr> {
+    l.check_returned(a, expr)
     let inner = a.skip_down(expr)
     let several = l.answers_tuple(a, expr)
     if a.nodes[inner].data is .Call { callee, args, .. } && l.is_tuple_macro(a, callee) {
@@ -75,11 +76,7 @@ priv fn Lower.answers_tuple(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// What calling the function `func` gives.
-pub fn Lower.returned_type(mut l: Lower, a: syntax.Ast, func: u32) -> u32 {
-    // Asking for the signature again would type the body of an arrow without its context.
-    let sig = l.c.f.sigs.lookup(func) ?? l.c.signature(a, func)
-    l.c.ret_of(a, sig)
-}
+pub fn Lower.returned_type(mut l: Lower, a: syntax.Ast, func: u32) -> u32 { l.c.ret_of(a, l.own_sig(a, func)) }
 
 priv fn Lower.is_tuple_macro(l: Lower, a: syntax.Ast, callee: u32) -> bool {
     let at = a.skip_down(callee)

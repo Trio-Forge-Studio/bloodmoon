@@ -107,8 +107,9 @@ crashes. Not yet: `...rest` over an object whose type is a type parameter.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 
 `LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
-loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, and the
-refusal of a generic call or a callback that mixes a `LuaTuple` with a single value.
+loops over iterable functions that give one. A generic call or a
+callback that would change how many values a function returns is refused. Not yet:
+`$tuple(1, ...list)` with an array, and `f<T>` without a call.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
 `import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or
