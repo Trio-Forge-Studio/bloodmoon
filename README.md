@@ -58,6 +58,8 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, and the `th
 checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value.
 
+Files export in every form: lists, `export default`, `export =` and variables that change.
+
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
@@ -75,8 +77,8 @@ Also `async` functions, `await`, and `Promise`.
 
 ## What does not yet
 
-- `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
-- Projects, `tsconfig.json` and Rojo.
+- Projects, `tsconfig.json` and Rojo. Names are followed from file to file
+  (`check/bind_modules.blood`), but nothing finds the files yet, so every import is refused.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - In classes: decorators and a class inside a generic function.

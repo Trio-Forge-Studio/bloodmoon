@@ -1,14 +1,72 @@
 namespace check
 
-/// Reports what a file asks of other files, which are not joined to it yet.
+/// Checks a statement that imports or exports. `bind_modules.blood` has reported the names.
 pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
-    let what = match a.nodes[id].data {
-        .Import { .. } | .ImportRequire { .. } => "`import`"
-        .ExportDefault(_) => "`export default`"
-        .ExportList { items, .. } => if items.len() > 0 { "`export` lists" } else { "" }
-        .ExportAll { .. } => "`export *`"
-        .Func { mods, .. } | .Class { mods, .. } | .Interface { mods, .. } => if mods.is_default { "`export default`" } else { "" }
-        _ => ""
+    match a.nodes[id].data {
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            // The name of a type alone is no value to check.
+            let names_type = a.nodes[expr].data is .Ident(_) && c.b.of[expr] == NO_SYM
+            if names_type { return }
+            let ty = c.expr(a, expr, .None)
+            if c.b.of[id] != NO_SYM { c.sym_ty.insert(c.b.of[id], ty) }
+        }
+        .Func { name: .None, kind: .Decl, body, .. } => {
+            let _ = c.symbol_type(a, c.b.of[id])
+            if body is .Some(_) { c.declare_function(a, id, c.b.of[id]) }
+        }
+        _ => {}
     }
-    if what != "" { c.report(id, 0, "Bloodmoon does not support $what yet") }
 }
+
+/// The type of what a file exports as a whole, or of what `export default` works out.
+pub fn Checker.module_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .File(_) => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            if !c.busy.insert(decl) {
+                c.self_typed(sym)
+                return true
+            }
+            // Read from another file: nothing here has narrowed what it uses.
+            let flow = c.flow.clone()
+            c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
+            let ty = c.expr(a, expr, .None)
+            c.sym_ty.insert(sym, ty)
+            c.flow = move flow
+            let _ = c.busy.remove(decl)
+        }
+        _ => { return false }
+    }
+    true
+}
+
+/// The type of `import("x")`: a promise of all the file exports.
+pub fn Checker.import_call(mut c: Checker, a: syntax.Ast, id: u32, args: Vec<u32>) -> u32 {
+    let given = ANY
+    for x in args { let _ = c.expr(a, x, .None) }
+    if args.len() == 1 && a.nodes[args[0]].data is .Str(_) {
+        let file = linked(a, args[0])
+        if file == NO_SYM { return ANY }
+        let seen: Vec<(u32, str)> = []
+        let t = c.b.remote(Remote { file, name: EQUALS.clone(), type_only: false }, mut seen)
+        if t.value != NO_SYM { given = c.symbol_type(a, t.value) }
+    } else if args.len() == 1 && !c.assignable(a, c.node_ty[args[0]], STR) {
+        c.report(args[0], 7036, "Dynamic import's specifier must be of type 'string', but here has type '${c.t.show(c.node_ty[args[0]])}'.")
+    } else if args.len() != 1 {
+        c.report(id, 1450, "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments")
+    }
+    let promise = c.b.lib_type("Promise")
+    if promise == NO_SYM {
+        c.report(id, 2711, "A dynamic import call returns a 'Promise'. Make sure you have a declaration for 'Promise' or include 'ES2015' in your '--lib' option.")
+        return ANY
+    }
+    c.t.reference(promise, "Promise", [given])
+}
+
+/// Whether `target` is a member of an imported module.
+pub fn Checker.writes_module(c: Checker, a: syntax.Ast, target: u32) -> bool {
+    a.nodes[target].data is .Member { object, .. } && c.is_module_space(c.node_ty[a.skip_down(object)])
+}
+
+/// Whether a member of `ty` belongs to another file, which alone can change it.
+pub fn Checker.is_module_space(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Space { sym, .. } && c.b.syms[sym].kind is .Module }

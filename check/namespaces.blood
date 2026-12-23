@@ -277,6 +277,9 @@ priv fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
             to.value = b.find(name, .Value)
             to.ty = b.find(name, .Type)
             to.space = b.find(name, .Space)
+            if to.value is .Some(s) && b.targets.lookup(s) is .Some(t) { to.value = known(t.value) }
+            if to.ty is .Some(s) && b.targets.lookup(s) is .Some(t) { to.ty = known(t.ty) }
+            if to.space is .Some(s) && b.targets.lookup(s) is .Some(t) { to.space = known(t.space) }
         }
         .Member { object, name, .. } => {
             let .Some(owner) = b.alias_target(a, object) else { return .None }
@@ -297,13 +300,20 @@ priv fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     .Some(to)
 }
 
+priv fn known(sym: u32) -> Option<u32> { if sym == NO_SYM { .None } else { .Some(sym) } }
+
 /// Resolves the names on the right of an alias, which the Luau reads.
 pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     let .ImportAlias { name, target, .. } = a.nodes[id].data else { return }
     let first = target
     while a.nodes[first].data is .Member { object, .. } { first = object }
     let .Ident(text) = a.nodes[first].data else { return }
-    b.of[first] = b.find(text, .Value) ?? NO_SYM
+    b.of[first] = NO_SYM
+    if b.find(text, .Value) is .Some(found) {
+        b.of[first] = b.follow(a, first, found, .Value)
+        // A module that is not there is reported where it is imported.
+        if b.targets.lookup(found) is .Some(t) && t.lost { return }
+    }
     let sym = b.of[name]
     if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { return }
     if b.find(text, .Space) is .None {

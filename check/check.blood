@@ -634,6 +634,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let decl = c.b.syms[sym].decls[0]
     let is_const = c.b.syms[sym].kind is .Const
     match a.nodes[decl].data {
+        .File(_) | .ExportDefault(_) | .ExportEquals(_) => { let _ = c.module_type(a, sym, decl) }
         .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
         .ImportAlias { .. } => {
             let to = c.b.value_of(sym)
@@ -1330,7 +1331,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Class { .. } => { let _ = c.class(a, id) }
         .Namespace { .. } => c.check_namespace(a, id)
         .ImportAlias { .. } => c.check_alias(a, id)
-        .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Global(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
 }
@@ -1531,10 +1532,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .Spread(expr) => c.expr(a, expr, .None)
         .Hole => UNDEFINED
-        .ImportCall(_) => {
-            c.report(id, 0, "Bloodmoon does not support `import()` yet")
-            ANY
-        }
+        .ImportCall(args) => c.import_call(a, id, args)
         .Class { .. } => c.class(a, id)
         .Super => c.super_value(a, id)
         .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
@@ -2046,7 +2044,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// Reports a write to a property that is read-only.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl) {
+        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl) || c.writes_module(a, target) {
             c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
         }
     }
