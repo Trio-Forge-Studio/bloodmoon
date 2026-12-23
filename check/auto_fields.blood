@@ -1,0 +1,73 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Fields without a type or a value: the constructor gives them one, or a static block. Their
+// type is what they hold where it ends: `getFlowTypeInConstructor`.
+
+/// Whether `m` is a field that only an assignment types.
+priv fn is_auto(a: syntax.Ast, m: u32) -> bool {
+    a.nodes[m].data is .CField { ty: .None, init: .None, mods, .. } && !mods.declared && !mods.is_abstract
+}
+
+/// The body of the constructor of the class `id`, as its function.
+priv fn ctor_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Class { members, .. } = a.nodes[id].data else { return .None }
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { return .Some(func) }
+    }
+    .None
+}
+
+/// What the constructor, or a static block, leaves in the field `decl`. `.None` when nothing
+/// gives it more than `undefined`.
+pub fn Checker.auto_field(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+    if !is_auto(a, decl) { return .None }
+    let .CField { key, .. } = a.nodes[decl].data else { return .None }
+    let homes: Vec<u32> = []
+    if is_static(a, decl) {
+        for m in a.children(a.parent(decl)) {
+            if a.nodes[m].data is .StaticBlock(_) { homes.push(m) }
+        }
+    } else if ctor_of(a, a.parent(decl)) is .Some(func) {
+        homes.push(func)
+    }
+    for home in homes {
+        let .Some(at) = c.fl.g.exits.lookup(home) else { continue }
+        let found = c.flow_type(a, decl, AUTO, UNDEFINED, NO_NODE, at)
+        if found == AUTO || found == c.auto_array {
+            c.report(decl, 7008, "Member '${shown(a, key)}' implicitly has an '${c.t.show(found)}' type.")
+            return .Some(c.settled_auto(found))
+        }
+        if c.is_never(found) || c.t.parts(found).any({ p => p != UNDEFINED && p != NULL }) { return .Some(found) }
+    }
+    .None
+}
+
+/// The field that `id` reads as `this.name` in the constructor that types it.
+pub fn Checker.auto_slot(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> { if target_of(a, id) == Assigned.Definite { .None } else { c.own_auto(a, id) } }
+
+/// The field that `id` names as `this.name` in the constructor that types it.
+pub fn Checker.own_auto(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[id].data else { return .None }
+    if !(a.nodes[object].data is .This) { return .None }
+    let ctor = a.parent(home_of(a, id))
+    if !(a.nodes[ctor].data is .Ctor { .. }) { return .None }
+    let .Some(name) = c.accessed_name(a, id) else { return .None }
+    for m in a.children(a.parent(ctor)) {
+        if is_auto(a, m) && !is_static(a, m) && a.nodes[m].data is .CField { key, .. } && c.key_name(a, key) == Option<str>.Some(name.clone()) { return .Some(m) }
+    }
+    .None
+}
+
+/// What such a field holds at `id`.
+pub fn Checker.auto_read(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) -> u32 {
+    c.node_prop.insert(id, decl)
+    let found = c.flow_type(a, id, AUTO, UNDEFINED, NO_NODE, c.fl.g.at[id])
+    if c.t.parts(found).contains(UNDEFINED) {
+        c.report_name(a, id, 2565, "Property '${c.accessed_name(a, id) ?? ""}' is used before being assigned.")
+        return ANY
+    }
+    // roblox-ts refuses arrays of `any`, but not one that is still growing.
+    if c.grows_array(a, id) { return found }
+    if target_of(a, id) == Assigned.Compound { c.base_literal(c.settled_auto(found)) } else { c.settled_auto(found) }
+}

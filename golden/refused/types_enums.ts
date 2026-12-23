@@ -28,16 +28,16 @@ const b7: One = 0;
 const b8: One = 1;
 const b9: DE = 77;
 const c1: DE.B = 77;
-Num.A = 1; // differs: the message or its place
-Num.A++; // differs: the message or its place
+Num.A = 1;
+Num.A++;
 Num["A"] = 1; // differs: the message or its place
 Num = Num;
 print(CE);
 const c2 = CE; print(c2);
 print(CE[n]);
 print(CE["X"]);
-print(CE.Z); // differs: the message or its place
-print(Num.Z); // differs: the message or its place
+print(CE.Z);
+print(Num.Z);
 print(Num["Z"]); // differs: the message or its place
 print(Num[n], Num[num]);
 print(Str[n]); // wording: the message
@@ -63,7 +63,7 @@ declare enum G1 { A = "x".size() }
 enum G2 { A } const enum G2 { B = 1 }
 enum G3 { A } enum G3 { B }
 const G4 = 1; enum G4 { A }
-enum G5 { A } interface G5 { a: number } // differs: the message or its place
+enum G5 { A } interface G5 { a: number }
 enum number { A }
 print(G6.A); enum G6 { A }
 print(G7.A); const enum G7 { A }
@@ -97,7 +97,7 @@ const j1 = { x: Other.A }; j1.x = Other.B;
 const j2: { k: Other.A; v: number } | { k: Other.B; w: string } = { k: Other.B, w: "" };
 const j3: { k: Other.A; v: number } | { k: Other.B; w: string } = { k: Other.B, v: 1 };
 function j4(x: { k: Other.A; v: number } | { k: Other.B; w: string }) { return x.k === Other.A ? x.v : x.w.size(); }
-function j5(x: { k: Other.A; v: number } | { k: Other.B; w: string }) { return x.k === Other.A ? x.w : 1; } // differs: the message or its place
+function j5(x: { k: Other.A; v: number } | { k: Other.B; w: string }) { return x.k === Other.A ? x.w : 1; }
 function j6(x: number | Str) { if (typeIs(x, "string")) { const y: Str = x; print(y); } }
 const j7: Record1 = Num; interface Record1 { A: number; B: number }
 const j8: { [k: string]: string | number } = Other;
@@ -112,7 +112,7 @@ delete Num.A; // differs: the message or its place
 const enum L { A } declare namespace L { const v: number; } print(L.A);
 declare namespace L { const v: number; } const enum L { A } print(L.v);
 namespace M1 { export const x = 1; } namespace M1 { export const y = 1; } const s1: string = 1;
-enum M2 { A } namespace M2 { export const A = 1; } print(M2.A); // differs: the message or its place
-enum M3 { A } declare namespace M3 { const v: number; } M3.v = 1; // differs: the message or its place
-enum M4 { A } declare namespace M4 { const v: number; } print(M4.w); // differs: the message or its place
+enum M2 { A } namespace M2 { export const A = 1; } print(M2.A);
+enum M3 { A } declare namespace M3 { const v: number; } M3.v = 1;
+enum M4 { A } declare namespace M4 { const v: number; } print(M4.w);
 enum M5 { A } declare namespace M5 { const v: number; } const m5: M5 = M5.v; const m6: M5.v = 1;

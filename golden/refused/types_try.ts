@@ -31,24 +31,24 @@ declare const o: { a(): void } | undefined;
 { function f(): number { try { error("a"); } finally { num(); } } }
 { function f(): string { try { return 1; } catch { return "a"; } } }
 { let s = load(); try { if (s === undefined) throw 1; } catch { s = ""; } print(s.size()); }
-{ let s = load(); try { if (s === undefined) throw 1; } catch {} print(s.size()); } // differs: the message or its place
+{ let s = load(); try { if (s === undefined) throw 1; } catch {} print(s.size()); }
 { let s = load(); try { if (s === undefined) throw 1; } finally {} print(s.size()); }
-{ let s = load(); try { if (s === undefined) throw 1; } finally { print(s.size()); } } // differs: the message or its place
-{ let s: string | undefined = "a"; try { s = undefined; s = "b"; } catch { print(s.size()); } } // differs: the message or its place
+{ let s = load(); try { if (s === undefined) throw 1; } finally { print(s.size()); } }
+{ let s: string | undefined = "a"; try { s = undefined; s = "b"; } catch { print(s.size()); } }
 { let s: string | undefined = "a"; try { print(s); } catch { print(s.size()); } }
 { let s: string | undefined = "a"; try { s = load(); s = "b"; } finally { s = "c"; } print(s.size()); }
-{ let s: string | undefined = "a"; try { print(1); } catch { s = undefined; } print(s.size()); } // differs: the message or its place
+{ let s: string | undefined = "a"; try { print(1); } catch { s = undefined; } print(s.size()); }
 { let s: string | undefined = "a"; try { print(1); } catch { s = undefined; return; } print(s.size()); }
 { function f() { let s: string | undefined = "a"; try { print(1); } catch { s = undefined; return; } print(s.size()); } }
 { function f() { let s: string | undefined = "a"; try { s = undefined; if (b) return; s = "b"; } finally { num(); } print(s.size()); } }
-{ function f() { let s: string | undefined = "a"; try { try { s = undefined; if (b) return; s = "b"; } finally { num(); } } finally { print(s.size()); } } } // differs: the message or its place
-{ function f() { let s: string | undefined = "a"; try { try { s = undefined; s = "b"; } finally { num(); } } catch { print(s.size()); } } } // differs: the message or its place
+{ function f() { let s: string | undefined = "a"; try { try { s = undefined; if (b) return; s = "b"; } finally { num(); } } finally { print(s.size()); } } }
+{ function f() { let s: string | undefined = "a"; try { try { s = undefined; s = "b"; } finally { num(); } } catch { print(s.size()); } } }
 { function f() { let s: string | undefined = "a"; try { try { s = undefined; s = "b"; } finally { s = "c"; } } catch { print(s.size()); } } }
 { function f() { let s: string | undefined = "a"; try { try { print(1); } catch { s = undefined; s = "b"; } } catch { print(s.size()); } } }
 { function f() { let s: string | undefined = "a"; try { const g = () => { s = undefined; }; } catch { print(s.size()); } } }
 { function f() { const s = load(); try { if (!s) return; } finally { num(); } print(s.size()); } }
-{ function f() { const s = load(); try { if (!s) return; print(s.size()); } finally { print(s.size()); } } } // differs: the message or its place
-{ function f(o: { a?: string }) { o.a = "x"; try { delete o.a; } catch { print(o.a.size()); } } } // differs: the message or its place
+{ function f() { const s = load(); try { if (!s) return; print(s.size()); } finally { print(s.size()); } } }
+{ function f(o: { a?: string }) { o.a = "x"; try { delete o.a; } catch { print(o.a.size()); } } }
 { function f(o: { a?: string }) { o.a = "x"; try { num(); } catch { print(o.a.size()); } } }
 { function f(o: { a?: string }) { try { num(); } catch { return; } finally { o.a = "x"; } print(o.a.size()); } }
 { try { break; } catch {} }
@@ -89,9 +89,9 @@ declare const o: { a(): void } | undefined;
 { const f = () => { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } }; const x: number = f(); }
 { const f = { m(): number { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } } }; }
 { function f(s: string | undefined) { s = "a"; if (s === undefined) { s ??= "d"; } print(s.size()); } }
-{ function f(s: string | undefined) { return 1; print(s.size()); } } // differs: the message or its place
-{ function f(s: string | undefined) { if (!s) return; print(s.size()); return; print(s.size()); } } // differs: the message or its place
-{ function f(s: string | undefined) { s = "a"; if (s === undefined) print(s.size()); } } // differs: the message or its place
+{ function f(s: string | undefined) { return 1; print(s.size()); } }
+{ function f(s: string | undefined) { if (!s) return; print(s.size()); return; print(s.size()); } }
+{ function f(s: string | undefined) { s = "a"; if (s === undefined) print(s.size()); } }
 { function f(o: { a?: string }) { o.a = "a"; delete o.a; print(o.a.size()); } }
 { const no: false = false; const x: false = no && num(); }
 { const yes: true = true; const x: true = yes || num(); }
@@ -100,7 +100,7 @@ declare const o: { a(): void } | undefined;
 { const f = (o: { a?: string }) => { o.a = "a"; delete (o.a); print(o.a.size()); }; }
 { const f = (o: { a?: string }) => { delete o.a; print(o.a!.size()); }; }
 { const f = (s: string | undefined) => { s = undefined; print(s!.size()); }; }
-{ const f = (s: string | undefined) => { s = undefined; print((s)!.size()); }; } // differs: the message or its place
+{ const f = (s: string | undefined) => { s = undefined; print((s)!.size()); }; }
 { const f = (o: { a?: { b?: string } }) => { delete o.a!.b; const n: undefined = o.a!.b; return n; }; }
 { const f = (o: { a: string }) => { delete (o.a); }; } // differs: the message or its place
 { const f = (o: { a: string }) => { delete o["a"]; }; }

@@ -6,12 +6,12 @@ declare const value: unknown;
 type Kind = `plain`;
 // ---
 { gauge.level = 1; }
-{ gauge.top = 1; } // differs: the message or its place
+{ gauge.top = 1; }
 { gauge.level = "a"; }
 { list[0] = "a"; }
 { const k: Kind = "plain"; }
 { const k: Kind = "other"; }
 { value + 1; }
 { isNumber(value); value + 1; }
-{ isNumber(value); value.size(); } // differs: the message or its place
+{ isNumber(value); value.size(); }
 { let a: readonly number; }

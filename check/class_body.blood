@@ -143,8 +143,8 @@ pub fn this_home(a: syntax.Ast, id: u32) -> u32 {
         let up = a.parent(at)
         if up == at { return at }
         match a.nodes[up].data {
-            .CField { init, .. } => {
-                if init == .Some(at) { return up }
+            .CField { init, ty, .. } => {
+                if init == .Some(at) || ty == .Some(at) { return up }
             }
             .StaticBlock(_) => { return up }
             .Func { kind, .. } => {
@@ -164,12 +164,35 @@ pub fn spreads(a: syntax.Ast, decl: u32) -> bool {
 
 // ---- `super` ----
 
+/// Whether `id` is in the computed name of a member of a class.
+priv fn in_member_name(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .File(_) | .Func { .. } | .Class { .. }) {
+        if a.nodes[at].data is .Computed(_) && a.nodes[a.parent(a.parent(at))].data is .Class { .. } | .Object(_) { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether `id` is in the default of a constructor's parameter.
+priv fn in_ctor_default(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .File(_) | .Func { .. } | .Class { .. } | .Param { .. }) { at = a.parent(at) }
+    a.nodes[at].data is .Param { .. } && a.nodes[a.parent(a.parent(at))].data is .Ctor { .. }
+}
+
 /// The class around the member that holds `id`, when it extends something.
 priv fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base> {
     let home = this_home(a, id)
     let class_node = a.parent(home)
+    if in_member_name(a, id) {
+        c.report(id, 2466, "'super' cannot be referenced in a computed property name.")
+        return .None
+    }
+    // In a method of an object literal it is `any`, which roblox-ts refuses.
+    if a.nodes[class_node].data is .MethodDef { .. } | .Object(_) { return .None }
     if !(a.nodes[class_node].data is .Class { .. }) {
-        c.report(id, 2338, "'super' property access is permitted only in a constructor, member function, or member accessor of a derived class.")
+        c.report(id, 2660, "'super' can only be referenced in members of derived classes or object literal expressions.")
         return .None
     }
     if a.nodes[class_node].data is .Class { base: .None, .. } {
@@ -182,6 +205,10 @@ priv fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Bas
 /// The type of `super` before `.` or `[`.
 pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     c.check_super_ran(a, id)
+    if in_ctor_default(a, id) {
+        c.report(id, 2336, "'super' cannot be referenced in constructor arguments.")
+        return ANY
+    }
     let .Some(base) = c.super_base(a, id) else { return ANY }
     if is_static(a, this_home(a, id)) { base.ctor } else { base.instance }
 }
@@ -197,15 +224,15 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         c.prop(a, base, name)
     }
     let .Some(p) = found else {
-        c.report(id, 2339, "Property '$name' does not exist on type '${c.t.show(base)}'.")
+        c.report_name(a, id, 2339, "Property '$name' does not exist on type '${c.shown(a, base)}'.")
         return ANY
     }
     c.node_prop.insert(id, p.decl)
     let is_method = a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. }
-    if kind is .Ref { .. } && !is_method {
-        c.report(id, 2855, "Class field '$name' defined by the parent class is not accessible in the child class via super.")
-    } else if is_abstract(a, p.decl) {
-        c.report(id, 2513, "Abstract method '$name' in class '${c.t.show(base)}' cannot be accessed via super expression.")
+    if is_abstract(a, p.decl) {
+        c.report_name(a, id, 2513, "Abstract method '$name' in class '${c.t.show(base)}' cannot be accessed via super expression.")
+    } else if kind is .Ref { .. } && !is_method {
+        c.report_name(a, id, 2855, "Class field '$name' defined by the parent class is not accessible in the child class via super.")
     } else if access_of(a, p.decl) is .Private {
         c.check_access(a, id, base, name)
     }
@@ -217,8 +244,9 @@ pub fn Checker.super_call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, a
     let home = this_home(a, id)
     let whole = a.parent(home)
     let ready = false
-    if !(a.nodes[home].data is .Ctor { .. }) {
-        c.report(id, 2337, "Super calls are not permitted outside constructors or in nested functions inside constructors.")
+    let nested = a.nodes[home].data is .Ctor { func, .. } && func_of(a, id) != func
+    if nested || !(a.nodes[home].data is .Ctor { .. }) {
+        c.report(callee, 2337, "Super calls are not permitted outside constructors or in nested functions inside constructors.")
     } else if a.nodes[whole].data is .Class { base: .Some(from), .. } {
         if c.class_base(a, c.b.of[whole]) is .Some(base) {
             c.node_ty[callee] = base.ctor

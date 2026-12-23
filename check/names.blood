@@ -47,13 +47,13 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let is_param = a.nodes[root].data is .Param { .. }
     let home = home_of(a, decl)
     let around = home_of(a, id)
-    let outer = around != home
+    let outer = around != home || in_method_name(a, id)
     // A function still knows what was known of a variable that no longer changes.
     let fixed = a.file_of(id) == a.file_of(decl) && ((c.is_const(sym) && ty != c.auto_array) || (c.is_mutable(a, sym) && c.is_settled(a, sym, id)))
     while around != home && fixed && sees_out(a, around) { around = home_of(a, around) }
     let auto = raw == AUTO || raw == c.auto_array
     let forced = a.nodes[a.parent(id)].data is .NonNull(_)
-    let has_value = is_param || (outer && !c.stays_empty(a, sym)) || forced || lib || a.nodes[decl].data is .PatItem { .. } | .ImportAlias { .. } || is_ambient(a, root) || is_definite(a, decl)
+    let has_value = is_param || (outer && !c.stays_empty(a, sym)) || forced || lib || in_same_pattern(a, id, root) || a.nodes[decl].data is .ImportAlias { .. } || is_ambient(a, root) || is_definite(a, decl)
     if !auto && !has_value { has_value = ty == VOID || ty == UNKNOWN || c.t.kinds[ty] is .Any || in_type_query(a, id) }
     let initial = if auto && forced {
         UNDEFINED
@@ -138,7 +138,7 @@ pub fn Checker.property(mut c: Checker, a: syntax.Ast, id: u32, declared: u32, w
     let unset = c.awaits_value(a, id)
     let found = c.flow_type(a, id, ty, if unset { c.t.union([ty, UNDEFINED]) } else { ty }, NO_NODE, at)
     if unset && c.t.parts(found).contains(UNDEFINED) {
-        c.report(id, 2565, "Property '${c.accessed_name(a, id) ?? ""}' is used before being assigned.")
+        c.report_name(a, id, 2565, "Property '${c.accessed_name(a, id) ?? ""}' is used before being assigned.")
         return ty
     }
     if use_ == Assigned.Compound { c.base_literal(found) } else { found }
@@ -186,8 +186,15 @@ pub fn home_of(a: syntax.Ast, id: u32) -> u32 {
 pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let kind = c.b.syms[sym].kind
     if kind is .Class { c.class_too_early(a, id, sym) }
-    if c.b.syms[sym].lib || !(kind is .Const | .Let) || is_declared_before(a, c.b.syms[sym].decls[0], id) { return }
+    if c.b.syms[sym].lib || !(kind is .Const | .Let) || is_declared_before(a, c.b.syms[sym].decls[0], id) || in_method_name(a, id) { return }
     c.report(id, 2448, "Block-scoped variable '${c.b.syms[sym].name}' used before its declaration.")
+}
+
+/// Whether `id` is in a pattern of the declaration `root`, whose names it may read.
+priv fn in_same_pattern(a: syntax.Ast, id: u32, root: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .File(_) | .PatItem { .. }) { at = a.parent(at) }
+    a.nodes[at].data is .PatItem { .. } && root_of(a, at) == root
 }
 
 /// Whether `decl` is `let x!: T`.

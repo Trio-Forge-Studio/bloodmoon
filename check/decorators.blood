@@ -8,7 +8,7 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
     let decorators = a.list(held)
     if decorators.len() == 0 { return }
     if is_expr {
-        c.no_decorator(decorators[0])
+        c.no_decorator(a, decorators[0])
         return
     }
     let own = c.class_value(a, c.b.of[id])
@@ -16,7 +16,11 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
     for d in decorators { c.decorator(a, d, 1238, "class", [own], want) }
 }
 
-priv fn Checker.no_decorator(mut c: Checker, node: u32) { c.report(node, 1206, "Decorators are not valid here.") }
+/// Reports a decorator that does not belong, at its `@`.
+priv fn Checker.no_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
+    let at = a.at_sign(node)
+    c.report_over(node, .Some((at, at + 1)), 1206, "Decorators are not valid here.")
+}
 
 /// Checks the decorators of a field or a method.
 pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
@@ -28,7 +32,7 @@ pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
     if decorators.len() == 0 { return }
     let whole = a.parent(m)
     if a.nodes[whole].data is .Class { is_expr: true, .. } {
-        c.no_decorator(decorators[0])
+        c.no_decorator(a, decorators[0])
         return
     }
     let args = c.decorated(a, m, key)
@@ -37,7 +41,8 @@ pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
         return
     }
     if a.nodes[f].data is .Func { body: .None, .. } {
-        c.report(decorators[0], 1249, "A decorator can only decorate a method implementation, not an overload.")
+        let at = a.at_sign(decorators[0])
+        c.report_over(decorators[0], .Some((at, at + 1)), 1249, "A decorator can only decorate a method implementation, not an overload.")
         return
     }
     let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
@@ -75,20 +80,55 @@ priv fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what
         if c.required(sig) > 0 || (n > 0 && c.t.sigs[sig].params[n - 1].rest) || n >= c.passes(sig, args) { uncalled = false }
     }
     if uncalled {
-        c.report(d, 1329, "This expression accepts too few arguments to be used as a decorator here. Did you mean to call it first?")
+        let text = a.text(d)
+        c.report_over(d, .Some((a.at_sign(d), a.nodes[d].end)), 1329, "'$text' accepts too few arguments to be used as a decorator here. Did you mean to call it first and write '@$text()'?")
         return
     }
-    let .Some(chosen) = c.decorates(a, d, sigs, args) else {
-        c.report(d, code, "Unable to resolve signature of $what decorator when called as an expression.")
-        return
+    let found = c.decorates(a, d, sigs, args)
+    if found is .None {
+        c.no_decorator_call(a, d, sigs, code, what, args, ty)
+        if sigs.len() != 1 { return }
     }
-    let ret = c.ret_of(a, chosen)
+    // TypeScript goes on with the only signature there is, even when it does not fit.
+    let ret = c.ret_of(a, found ?? sigs[0])
     if ret == ANY || c.assignable(a, ret, want) { return }
     if want == VOID {
         c.report(d, 1271, "Decorator function return type is '${c.t.show(ret)}' but is expected to be 'void' or 'any'.")
     } else {
         c.report(d, 1270, "Decorator function return type '${c.t.show(ret)}' is not assignable to type '${c.t.show(want)}'.")
     }
+}
+
+/// Reports a decorator that cannot be called with `args`, and why.
+priv fn Checker.no_decorator_call(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, code: u32, what: str, args: Vec<u32>, ty: u32) {
+    let head = "Unable to resolve signature of $what decorator when called as an expression."
+    if sigs.len() == 0 {
+        c.report(d, code, "$head\n  This expression is not callable.\n    Type '${c.t.show(c.apparent(a, ty))}' has no call signatures.")
+        return
+    }
+    if sigs.len() > 1 {
+        c.report(d, code, head)
+        return
+    }
+    let count = c.passes(sigs[0], args)
+    let least = c.required(sigs[0])
+    let most = c.t.sigs[sigs[0]].params.len()
+    let has_rest = most > 0 && c.t.sigs[sigs[0]].params[most - 1].rest
+    if count < least || (count > most && !has_rest) {
+        let range = if has_rest { "at least $least" } else if least < most { "$least-$most" } else { "$least" }
+        // What is missing is missed by the decorator, and what is too much by its expression.
+        let span: Option<(u32, u32)> = if count < least { .Some((a.at_sign(d), a.nodes[d].end)) } else { .None }
+        c.report_over(d, span, code, "$head\n  The runtime will invoke the decorator with ${args.len()} arguments, but the decorator expects $range.")
+        return
+    }
+    for i in 0..count {
+        let slot = c.param_at(a, sigs[0], i) ?? ANY
+        if !c.assignable(a, args[i], slot) {
+            c.report(d, code, "$head\n  Argument of type '${c.shown(a, args[i])}' is not assignable to parameter of type '${c.shown(a, slot)}'.")
+            return
+        }
+    }
+    c.report(d, code, head)
 }
 
 /// How many of `args` a signature is given: the descriptor is left out for one that takes two.

@@ -93,7 +93,7 @@ print(<Panel title="a">{element}{1}</Panel>);
 print(<Counter from={1} />);
 print(<Counter from="a" />);
 print(<Counter />);
-print(<Counter from={1} ref={it => print(it.nope)} />); // differs: the message or its place
+print(<Counter from={1} ref={it => print(it.nope)} />);
 print(<Counter from={1} ref={1} />);
 print(<Counter from={1}>{element}</Counter>);
 print(<Counter from={1}>text</Counter>);
@@ -124,7 +124,7 @@ print(<List items={["a"]}>{x => <frame size={x} />}</List>);
 print(<List items={[1]} />);
 print(<><frame size="a" /></>);
 print((<frame />).key);
-print((<frame />).nope); // differs: the message or its place
+print((<frame />).nope);
 count = <frame />;
 const made: React.JSX.Element = <frame />;
 print(<nope></nope>);
@@ -147,7 +147,7 @@ print(<Counter from={1}><frame size="a"></frame></Counter>);
 print(<Counter {...{ from: "a" }} />);
 print(<Mixed id="a" name={1} />);
 print(<frame event={{ click: 1 }} />);
-print(<frame event={{ click: at => at.nope }} />); // differs: the message or its place
+print(<frame event={{ click: at => at.nope }} />);
 print(<frame event={{ press: 1 }} />);
 print(<frame>{...items}{...rows}</frame>);
 print(<frame>{...count}</frame>);

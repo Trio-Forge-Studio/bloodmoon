@@ -54,7 +54,7 @@ declare const n: number;
 { interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k2: W = { async m() { return 1; }, f: async x => `${x}` }; }
 { interface W { m(): Promise<number>; f: (x: number) => Promise<string> } const k3: W = { async m() { return "a"; }, f: async x => "a" }; }
 { function f() { await pn; } }
-{ pn.then(x => x + 1).then(x => x.size()); } // differs: the message or its place
+{ pn.then(x => x + 1).then(x => x.size()); }
 { const a: Promise<number> = pn.then(x => `${x}`); }
 { const a: Promise<number> = pn.then(x => pn, () => "a"); }
 { const a: Promise<number | string> = pn.catch(e => "a"); }

@@ -71,7 +71,7 @@ interface Node { value: number; left?: Node }
 { const f: () => Generator<"a"> = function* () { yield "b"; }; } // wording: the lines that say why
 { const f: () => Generator<number, "a"> = function* () { return "a"; }; }
 { const f: () => Generator<number, void, string> = function* () { const x = yield 1; x.size(); }; }
-{ const f: () => Generator<number, void, string> = function* () { const x = yield 1; x.push(); }; } // differs: the message or its place
+{ const f: () => Generator<number, void, string> = function* () { const x = yield 1; x.push(); }; }
 { const f: () => Generator<(n: number) => number> = function* () { yield n => n; }; }
 { const f: () => Iterable<number> = function* () { yield 1; }; }
 { const f: () => Iterable<number> = function* () { yield "a"; }; } // wording: the lines that say why

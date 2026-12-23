@@ -69,7 +69,7 @@ print(<Frame size={1} size={2} />);
 print(<Frame size={1} on text="b" on />);
 print(<count />);
 print(<Missing />);
-print(<ui.Missing />); // differs: the message or its place
+print(<ui.Missing />);
 print(<ui />);
 print(<ui.deep />);
 print(<frame />);
@@ -98,7 +98,7 @@ print(<Over size={1} />);
 print(<Over text="a" />);
 print(<Over />); // wording: the message
 print(<Over size={1} text="a" />); // wording: the message
-print(<Frame click={x => print(x.nope)} />); // differs: the message or its place
+print(<Frame click={x => print(x.nope)} />);
 print(<Frame click={(x: string) => print(x)} />);
 print(<Frame click={() => {}} />);
 print(<Frame child=<Bare /> />);
@@ -112,7 +112,7 @@ print(<Made size={1} />);
 print(<Made size="a" />);
 print(<Made nope={1} />);
 print(<Held item={1} draw={x => print(x + 1)} />);
-print(<Held item={["a"]} draw={x => print(x.nope)} />); // differs: the message or its place
+print(<Held item={["a"]} draw={x => print(x.nope)} />);
 print(<Held item={1} />);
 print(<Held size="a" />);
 print(<Frame click={x => "a"} />);

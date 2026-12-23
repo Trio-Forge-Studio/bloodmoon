@@ -10,7 +10,7 @@ declare function takesLua(callback: () => LuaTuple<[number, string]>): void;
 // ---
 print(pair.length);
 print(pair["length"]);
-print(maybePair.length); // differs: the message or its place
+print(maybePair.length);
 { const { length } = pair; print(length); }
 { const { length: n } = pair; print(n); }
 { const { ["length"]: n } = pair; print(n); }

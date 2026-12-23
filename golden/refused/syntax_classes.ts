@@ -18,8 +18,8 @@ class A { b(c d) { return 1; } }
 class A { b(): { return 1; } }
 class A { constructor( { } }
 class A { constructor() }
-class A { constructor(): number { } } // differs: the message or its place
-class A { constructor<T>() { } } // missed: not looked at yet
+class A { constructor(): number { } }
+class A { constructor<T>() { } }
 class A { constructor(private) { } }
 class A { constructor(private a b) { } }
 class A { function b() { } }
@@ -36,7 +36,7 @@ class A { + }
 class A { = 1 }
 class A { ( }
 class A { } }
-class A { [b } // differs: the message or its place
+class A { [b }
 class A { [1 = 2; }
 class A { static }
 class A { static static b = 1; }

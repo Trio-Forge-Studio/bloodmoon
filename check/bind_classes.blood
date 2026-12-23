@@ -7,10 +7,8 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
     if b.held(text, .Value) is .Some(old) {
         if b.after_namespace(a, name, decl, old) {
             // It is reported.
-        } else if b.syms[old].kind is .Class {
-            b.report(name, 2300, "Duplicate identifier '$text'.")
         } else {
-            b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
+            b.clash(a, name, decl, old)
         }
         b.of[name] = old
         b.of[decl] = old
@@ -19,7 +17,7 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
     let sym = NO_SYM
     if b.held(text, .Type) is .Some(old) {
         if !(b.syms[old].kind is .Interface) {
-            b.report(name, 2300, "Duplicate identifier '$text'.")
+            b.clash(a, name, decl, old)
             return
         }
         // The class comes first among the declarations.
@@ -40,6 +38,21 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
 
 
 
+/// What messages call a class without a name: by the variable or property it is the value of.
+priv fn class_said(a: syntax.Ast, id: u32) -> str {
+    let named = match a.nodes[a.parent(id)].data {
+        .Decl { name, .. } => name
+        .Prop { key, .. } => key
+        .Assign { op, left, right } if op == .Set && right == id => left
+        _ => id
+    }
+    match a.nodes[named].data {
+        .Ident(text) => text.clone()
+        .Member { name, .. } => name.clone()
+        _ => "(Anonymous class)"
+    }
+}
+
 /// Resolves a class, or one of its members.
 pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
@@ -47,7 +60,7 @@ pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit_all(a, a.list(decorators))
             b.push()
             if is_expr {
-                if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.symbol("(Anonymous class)", .Class, id, false) }
+                if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.symbol(class_said(a, id), .Class, id, false) }
             }
             b.shared_params(a, if name is .Some(n) { b.of[n] } else { NO_SYM }, id, a.list(type_params))
             b.visit_opt(a, base)

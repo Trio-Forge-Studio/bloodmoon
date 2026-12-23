@@ -13,6 +13,6 @@ declare const o: { a?: string };
 { let s: string | number = 1; for (; num() > 1; s = text()) s + 1; }
 { let a: string | undefined = "a", b: string | undefined = "b"; while (num() > 1) { take(a); a = b; b = undefined; } }
 { o.a = "a"; while (num() > 1) { take(o.a); delete o.a; } }
-{ v = 1; v++; v.size(); } // differs: the message or its place
+{ v = 1; v++; v.size(); }
 { v = "a"; v += 1; v = v - 1; }
-{ v = "a"; while (num() > 1) { while (num() > 2) v = 1; v.size(); } } // differs: the message or its place
+{ v = "a"; while (num() > 1) { while (num() > 2) v = 1; v.size(); } }
