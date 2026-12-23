@@ -47,3 +47,12 @@ declare function gen(): Generator<number>;
 { for (const x of $range(1, 2)) print(x); }
 { for (const x of ($range(1, 2))) print(x); }
 { if (m.size() > 1) print(1); }
+{ const M = Map; }
+{ print(Set); }
+{ const x = [Array, 1]; }
+{ const x = new Map<string, number>(); }
+{ const x = new (Map)<string, number>(); }
+{ const M = Map as unknown; }
+{ const V = Vector3; print(new V(1)); }
+{ const x = Vector3.zero; }
+{ const x = WeakMap; }

@@ -46,8 +46,8 @@ narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `s
 array literals with spreads, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
-constructors, `throw`, `try`, JSX with function and class components, and `export`ed
-declarations.
+constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
+components, and `export`ed declarations.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.

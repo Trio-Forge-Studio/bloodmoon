@@ -902,9 +902,16 @@ pub fn Checker.string_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     }
 }
 
-/// Whether `ty` is an array or a tuple.
+/// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
+/// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
-    c.t.kinds[ty] is .Tuple(_) || (c.t.kinds[ty] is .Ref { name, sym, .. } && c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "ArrayLike" || name == "TemplateStringsArray" || name == "ReadVoxelsArray"))
+    if c.t.kinds[ty] is .Tuple(_) { return true }
+    let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
+    if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
+    for base in c.bases.lookup(sym) ?? [] {
+        if c.is_array(base) { return true }
+    }
+    false
 }
 
 // ---- Assignability ----
@@ -983,6 +990,12 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
             if !c.assignable(a, args[i], wanted[i]) { return false }
         }
         return true
+    }
+    // What an interface extends, it fits.
+    if source is .Ref { sym, args, .. } && target is .Ref { .. } {
+        for base in c.bases_of(a, sym, args) {
+            if c.assignable(a, base, to) { return true }
+        }
     }
     if target is .Tuple(wanted) {
         let .Tuple(items) = source else { return false }
