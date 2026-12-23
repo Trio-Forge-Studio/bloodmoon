@@ -194,3 +194,24 @@ pub fn Checker.tuple_slice(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form:
     }
     c.tuple_type(a, types, out)
 }
+
+/// Compares `[...T]` with what a `T` alone compares with: the two are the same list.
+pub fn Checker.relate_lone(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<u8> {
+    if c.lone_spread(x) is .Some(of) && !c.is_readonly_list(x) {
+        let out = c.relate(a, rel, of, y, FROM_SIDE, 0)
+        if out != NO { return .Some(out) }
+    }
+    let .Some(of) = c.lone_spread(y) else { return .None }
+    if !c.is_readonly_list(y) {
+        let limit = c.base_bound(a, x) ?? x
+        if !(c.is_array(limit) || c.t.kinds[limit] is .Tuple { .. }) || c.is_readonly_list(limit) { return .None }
+    }
+    let out = c.relate(a, rel, x, of, TO_SIDE, 0)
+    if out == NO { .None } else { .Some(out) }
+}
+
+/// The type parameter that is all there is in the tuple `ty`, as in `[...T]`.
+priv fn Checker.lone_spread(c: Checker, ty: u32) -> Option<u32> {
+    let .Tuple { items, form } = c.t.kinds[ty] else { return .None }
+    if items.len() == 1 && c.t.elem(form, 0) is .Variadic { .Some(items[0]) } else { .None }
+}
