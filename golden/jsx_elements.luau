@@ -181,6 +181,12 @@ local generic = function(value)
 	})
 end
 React.createElement(Bare)
+local _attributes_10 = table.clone(props)
+setmetatable(_attributes_10, nil)
+local _original_5 = count
+count += 1
+_attributes_10.size = _original_5
+local made = React.createElement(Made, _attributes_10)
 return {
 	plain = plain,
 	empty = empty,
@@ -216,4 +222,5 @@ return {
 	wrapped = wrapped,
 	explicit = explicit,
 	generic = generic,
+	made = made,
 }
