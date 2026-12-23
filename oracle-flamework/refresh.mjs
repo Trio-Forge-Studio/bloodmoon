@@ -33,7 +33,7 @@ const compilerOptions = {
 	outDir: "out",
 };
 // The default salt is random.
-const defaults = { transform: "rbxts-transformer-flamework", salt: "tsluau" };
+const defaults = { transform: "rbxts-transformer-flamework", salt: "bloodmoon" };
 
 const put = (file, text) => (text === undefined ? fs.rmSync(file, { force: true }) : fs.writeFileSync(file, text));
 const read = file => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);

@@ -1,0 +1,284 @@
+namespace flamework
+
+/// What a macro's parameter asks for.
+priv enum Wanted {
+    Generic { target: u32, what: str }
+    Caller { what: str }
+    List { items: Vec<Wanted> }
+    Fields { names: Vec<str>, items: Vec<Wanted> }
+    /// A value, already written as source.
+    Value { source: str }
+    Nil
+    Intrinsic { name: str, inputs: Vec<u32> }
+}
+
+/// Fills in the arguments a macro call leaves out.
+pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>) fails { Refused } {
+    let .Some(sig) = w.c.node_sig.lookup(id) else { fail Refused { text: "Bloodmoon cannot tell which signature this Flamework macro uses" } }
+    let doc = doc_of(a, w.c.t.sigs[sig].node)
+    if doc.links.len() > 0 { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `${doc.links[0].key}`" } }
+    if doc.asks("intrinsic-arg-shift") { fail Refused { text: "Bloodmoon does not support this Flamework macro yet: it has `intrinsic-arg-shift`" } }
+    let made: Vec<Option<str>> = []
+    let last: u64 = 0
+    for i in 0..w.parameter_count(sig) {
+        if i < args.len() && !(a.nodes[args[i]].data is .Ident("undefined")) {
+            made.push(.None)
+            continue
+        }
+        let ty = w.parameter(a, sig, i)
+        let found: Option<str> = .None
+        if w.wanted_of_union(a, ty)? is .Some(wanted) {
+            found = .Some("${w.build(a, id, wanted)?} as never")
+            last = i + 1
+        }
+        made.push(move found)
+    }
+    let added: Vec<str> = []
+    for i in 0..last {
+        let .Some(text) = made[i] else {
+            if i >= args.len() { added.push("undefined") }
+            continue
+        }
+        if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
+    }
+    if added.len() > 0 {
+        let all = std.text.join(added, ", ")
+        if args.len() > 0 {
+            let at = a.nodes[args[args.len() - 1]].end
+            w.edit(at, at, ", $all")
+        } else {
+            let end = a.nodes[id].end
+            if !a.text(id).ends_with(")") { fail Refused { text: "Bloodmoon does not support a Flamework macro called without parentheses yet" } }
+            w.edit(end - 1, end - 1, move all)
+        }
+    }
+    let _ = type_args
+    w.visit(a, callee)
+}
+
+/// How many parameters a signature has, those of a rest tuple counted one by one.
+pub fn Pass.parameter_count(w: Pass, sig: u32) -> u64 {
+    let n = w.c.t.sigs[sig].params.len()
+    if n == 0 || !w.c.t.sigs[sig].params[n - 1].rest { return n }
+    if w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple(items) { n - 1 + items.len() } else { n }
+}
+
+/// The type of parameter `i`, without `undefined`.
+pub fn Pass.parameter(mut w: Pass, a: syntax.Ast, sig: u32, i: u64) -> u32 {
+    let n = w.c.t.sigs[sig].params.len()
+    if i + 1 >= n && w.c.t.sigs[sig].params[n - 1].rest && w.c.t.kinds[w.c.t.sigs[sig].params[n - 1].ty] is .Tuple(items) {
+        return w.c.non_null(items[i + 1 - n])
+    }
+    let ty = w.c.param_at(a, sig, i) ?? check.ANY
+    w.c.non_null(ty)
+}
+
+/// The type of the property that marks `ty` as asking for something.
+pub fn Pass.mark(mut w: Pass, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    if ty == check.ANY || ty == check.NEVER { return .None }
+    let .Some(p) = w.c.prop(a, ty, name) else { return .None }
+    .Some(w.c.read_type(p))
+}
+
+pub fn Pass.string_of(w: Pass, ty: u32) -> Option<str> { if w.c.t.kinds[ty] is .StrLit { value, .. } { .Some(value.clone()) } else { .None } }
+
+pub fn Pass.items_of(w: Pass, ty: u32) -> Vec<u32> { if w.c.t.kinds[ty] is .Tuple(items) { items.clone() } else { [] } }
+
+pub fn Pass.wanted_of_union(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> fails { Refused } {
+    for part in w.members(ty) {
+        let found = if w.mark(a, part, "_flamework_macro_many") is .Some(inner) { w.wanted_many(a, inner)? } else { w.wanted_basic(a, part)? }
+        if found is .Some(_) { return move found }
+    }
+    .None
+}
+
+pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> fails { Refused } {
+    if w.mark(a, ty, "_flamework_macro_generic") is .Some(given) {
+        let pair = w.items_of(given)
+        if pair.len() != 2 { return .None }
+        let what = w.string_of(pair[1]) ?? fail Refused { text: "Flamework encountered invalid metadata: '${w.c.t.show(pair[1])}'" }
+        return .Some(.Generic { target: pair[0], what })
+    }
+    if w.mark(a, ty, "_flamework_macro_caller") is .Some(given) {
+        let .Some(what) = w.string_of(given) else { return .None }
+        return .Some(.Caller(what))
+    }
+    if w.mark(a, ty, "_flamework_macro_hash") is .Some(given) {
+        let parts = w.items_of(given)
+        if parts.len() < 2 { return .None }
+        let .Some(text) = w.string_of(parts[0]) else { return .None }
+        let context = w.string_of(parts[1]) ?? "@"
+        let made = if parts.len() > 2 { w.p.obfuscated(text, context) } else { w.p.build.hashed(text, context, mut w.p.dice) }
+        return .Some(.Value(requoted(made)))
+    }
+    let solid = w.c.non_null(ty)
+    if w.mark(a, solid, "_flamework_macro_tuple_labels") is .Some(_) { fail Refused { text: "Bloodmoon does not support Flamework's `TupleLabels` yet" } }
+    if w.mark(a, solid, "_flamework_intrinsic") is .Some(given) {
+        let parts = w.items_of(given)
+        if parts.len() == 0 { return .None }
+        let .Some(name) = w.string_of(parts[0]) else { return .None }
+        return .Some(.Intrinsic { name, inputs: parts.slice(1, parts.len()) })
+    }
+    .None
+}
+
+pub fn Pass.is_object(w: Pass, ty: u32) -> bool {
+    match w.c.t.kinds[ty] {
+        .Ref { .. } | .Object(_) | .Tuple(_) => true
+        .Inter(items) => {
+            for i in items {
+                if !w.is_object(i) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// What a type under `_flamework_macro_many` asks for: whatever has its shape.
+pub fn Pass.wanted_many(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> fails { Refused } {
+    if w.wanted_basic(a, ty)? is .Some(basic) { return .Some(move basic) }
+    if w.mark(a, ty, "_flamework_macro_many") is .Some(inner) { return w.wanted_many(a, inner)? }
+    let kind = w.c.t.kinds[ty].clone()
+    let lib = w.lib_name(ty) ?? ""
+    let listed = lib == "Array" || lib == "ReadonlyArray"
+    match kind {
+        .Tuple(items) => { return w.wanted_list(a, items)? }
+        .Ref { args, .. } if listed => {
+            let items = w.members(args[0])
+            return w.wanted_list(a, items)?
+        }
+        .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } => { return .Some(.Value(w.value_of(ty)? ?? "")) }
+        .Undefined => { return .Some(.Nil) }
+        .Later(why) => fail Refused { text: why.clone() }
+        _ => {}
+    }
+    if !w.is_object(ty) { fail Refused { text: "Unknown type '${w.c.t.show(ty)}' encountered" } }
+    let names: Vec<str> = []
+    let items: Vec<Wanted> = []
+    for p in w.c.all_props(a, ty) {
+        if names.contains(p.name) { continue }
+        let inner = w.mark(a, ty, p.name) ?? check.ANY
+        let .Some(item) = w.wanted_many(a, inner)? else { return .None }
+        names.push(p.name.clone())
+        items.push(item.clone())
+    }
+    .Some(.Fields { names: move names, items: move items })
+}
+
+pub fn Pass.wanted_list(mut w: Pass, a: syntax.Ast, types: Vec<u32>) -> Option<Wanted> fails { Refused } {
+    let out: Vec<Wanted> = []
+    for ty in types {
+        let .Some(item) = w.wanted_many(a, ty)? else { return .None }
+        out.push(item.clone())
+    }
+    .Some(.List(move out))
+}
+
+/// The source of what is wanted, before its `as never`.
+pub fn Pass.build(mut w: Pass, a: syntax.Ast, node: u32, wanted: Wanted) -> str fails { Refused } {
+    match wanted {
+        .Value(source) => source.clone()
+        .Nil => "undefined"
+        .Generic { target, what } => match what {
+            "id" => w.type_id(a, target)?
+            "guard" => w.guard(a, target)?
+            "text" => literal(w.type_text(a, target)?)
+            _ => "undefined"
+        }
+        .Caller(what) => w.caller(a, node, what)
+        .List(items) => {
+            let out: Vec<str> = []
+            for i in items { out.push("${w.build(a, node, i)?} as never") }
+            "[${std.text.join(out, ", ")}]"
+        }
+        .Fields { names, items } => {
+            let out: Vec<str> = []
+            for i in 0..names.len() {
+                let value = w.build(a, node, items[i])?
+                if value != "undefined" { out.push("${requoted(names[i])}: $value as never") }
+            }
+            "{ ${std.text.join(out, ", ")} }"
+        }
+        .Intrinsic { name, inputs } => w.intrinsic(a, node, name, inputs)?
+    }
+}
+
+pub fn Pass.caller(mut w: Pass, a: syntax.Ast, node: u32, what: str) -> str {
+    let text = a.files[a.file_of(node)].text.clone()
+    let start = a.nodes[node].start.to_u64()
+    let line: u64 = 1
+    let from: u64 = 0
+    for i in 0..start {
+        if text.byte(i) == '\n' {
+            line += 1
+            from = i + 1
+        }
+    }
+    match what {
+        "line" => "$line"
+        "character" => "${js_len(text[from..start]) + 1}"
+        "width" => "${js_len(a.text(node))}"
+        "text" => literal(a.text(node))
+        "uuid" => literal(w.p.dice.uuid())
+        _ => "undefined"
+    }
+}
+
+pub fn Pass.intrinsic(mut w: Pass, a: syntax.Ast, node: u32, name: str, inputs: Vec<u32>) -> str fails { Refused } {
+    if name == "tuple-guards" && inputs.len() == 1 { return w.tuple_guards(a, inputs[0])? }
+    if name == "declaration-uid" {
+        let at = node
+        while name_node(a, at) is .None {
+            let up = a.parent(at)
+            if up == at { fail Refused { text: "This function must be under a variable declaration." } }
+            at = up
+        }
+        return literal(w.p.declaration_id(a, at))
+    }
+    if name == "symbol-id" && inputs.len() == 1 {
+        if a.nodes[node].data is .Call { type_args, .. } && type_args.len() > 0 { return w.node_id(a, type_args[0])? }
+        return w.type_id(a, inputs[0])?
+    }
+    if (name == "obfuscate-obj" && inputs.len() == 2) || (name == "shuffle-array" && inputs.len() == 1) {
+        let .Some(inner) = w.wanted_many(a, inputs[0])? else { fail Refused { text: "Intrinsic obfuscate-obj received no inner macro." } }
+        let context = if inputs.len() == 2 { w.string_of(inputs[1]) ?? "@" } else { "@" }
+        let mixed = w.mixed(move inner, context)
+        return "${w.build(a, node, mixed)?} as never"
+    }
+    fail Refused { text: "Bloodmoon does not support Flamework's `$name` macro yet" }
+}
+
+/// With obfuscation on, an object under other names or a list, in a random order.
+pub fn Pass.mixed(mut w: Pass, move wanted: Wanted, context: str) -> Wanted {
+    if !w.p.options.obfuscation { return move wanted }
+    match wanted {
+        .List(items) => .List([items[i].clone() for i in w.p.dice.order(items.len())])
+        .Fields { names, items } => {
+            let keys: Vec<str> = []
+            let values: Vec<Wanted> = []
+            for i in w.p.dice.order(names.len()) {
+                keys.push(w.p.obfuscated(names[i], context))
+                values.push(items[i].clone())
+            }
+            .Fields { names: move keys, items: move values }
+        }
+        _ => wanted.clone()
+    }
+}
+
+/// `[[guards], rest guard]` for the parameters of a function.
+pub fn Pass.tuple_guards(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let kind = w.c.t.kinds[ty].clone()
+    let listed = (w.lib_name(ty) ?? "") == "Array"
+    match kind {
+        .Tuple(items) => {
+            let out: Vec<str> = []
+            for i in items { out.push(w.guard(a, i)?) }
+            "[[${std.text.join(out, ", ")}], undefined]"
+        }
+        .Ref { args, .. } if listed => "[[], ${w.guard(a, args[0])?}]"
+        .Later(why) => fail Refused { text: why.clone() }
+        _ => fail Refused { text: "Intrinsic encountered non-tuple type: ${w.c.t.show(ty)}" }
+    }
+}

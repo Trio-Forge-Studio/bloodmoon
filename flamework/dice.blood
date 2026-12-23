@@ -1,0 +1,76 @@
+namespace flamework
+
+/// Random values that all follow from one seed, so a build can be repeated in a test.
+pub struct Dice {
+    priv seed: Vec<u8>
+    priv used: u64 = 0
+}
+
+/// `seed` should be 32 random bytes or more.
+pub fn Dice.new(move seed: Vec<u8>) -> Dice { Dice { seed: move seed } }
+
+priv fn Dice.roll(mut d: Dice) -> [u8; 32] {
+    let hash = std.hash.Blake3.new()
+    hash.update(d.seed)
+    let at = std.bytes.Bytes.new()
+    at.push_u64_le(d.used)
+    hash.update(at.view_of())
+    d.used += 1
+    hash.finish()
+}
+
+priv fn push_hex(mut out: str, byte: u8) {
+    let digits = "0123456789abcdef"
+    let high = byte.to_u64() / 16
+    let low = byte.to_u64() % 16
+    out.push(digits[high..high + 1])
+    out.push(digits[low..low + 1])
+}
+
+/// The 64 random bytes in hexadecimal that Flamework salts identifiers with.
+pub fn Dice.salt(mut d: Dice) -> str {
+    let out = ""
+    for _ in 0..2 {
+        let bytes = d.roll()
+        for i in 0..32 { push_hex(mut out, bytes[i]) }
+    }
+    out
+}
+
+/// A version 4 UUID.
+pub fn Dice.uuid(mut d: Dice) -> str {
+    let bytes = d.roll()
+    let out = ""
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { out.push("-") }
+        push_hex(mut out, if i == 6 { bytes[i] % 16 + 64 } else if i == 8 { bytes[i] % 64 + 128 } else { bytes[i] })
+    }
+    out
+}
+
+/// A random order of `count` things.
+pub fn Dice.order(mut d: Dice, count: u64) -> Vec<u64> {
+    let out: Vec<u64> = [i for i in 0..count]
+    let i = count
+    while i > 1 {
+        let bytes = d.roll()
+        let pick: u64 = 0
+        for b in 0..7 { pick = pick * 256 + bytes[b].to_u64() }
+        i -= 1
+        let j = pick % (i + 1)
+        let held = out[i]
+        out[i] = out[j]
+        out[j] = held
+    }
+    out
+}
+
+test "random values have the right shape and differ" {
+    let d = Dice.new([1, 2, 3])
+    let id = d.uuid()
+    assert id.len() == 36 && id[14..15] == "4" && "89ab".contains(id[19..20]) && d.uuid() != id
+    assert d.salt().len() == 128
+    let order = d.order(9)
+    order.sort()
+    assert order == [i for i in 0..9]
+}

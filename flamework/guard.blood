@@ -1,0 +1,282 @@
+namespace flamework
+
+/// Types Roblox declares that `t` checks by name.
+const DATA_TYPES: [str; 34] = [
+    "UDim", "UDim2", "BrickColor", "Color3", "Vector2", "Vector3", "NumberSequence", "NumberSequenceKeypoint",
+    "ColorSequence", "ColorSequenceKeypoint", "NumberRange", "Rect", "DockWidgetPluginGuiInfo", "CFrame", "Axes", "Faces",
+    "Font", "Instance", "Ray", "Random", "Region3", "Region3int16", "Enum", "TweenInfo", "PhysicalProperties",
+    "Vector3int16", "Vector2int16", "PathWaypoint", "EnumItem", "RBXScriptSignal", "RBXScriptConnection", "FloatCurveKey",
+    "OverlapParams", "thread"
+]
+
+/// Where in the order of its types TypeScript has each literal, which it made with the first
+/// mention of its value.
+pub struct Order {
+    priv first: Map<str, u32>
+    priv seen: u64 = 0
+}
+
+/// Literals TypeScript makes before it reads a program.
+const EARLY: [str; 9] = ["s", "sstring", "snumber", "sbigint", "sboolean", "ssymbol", "sundefined", "sobject", "sfunction"]
+
+pub fn Order.new() -> Order {
+    let first: Map<str, u32> = Map.new()
+    first.insert("n0", 0)
+    for name in EARLY { first.insert(name.clone(), 0) }
+    Order { first: move first }
+}
+
+priv fn literal_key(kind: check.Kind) -> Option<str> {
+    match kind {
+        .StrLit { value, .. } => .Some("s$value")
+        .NumLit { text, .. } => .Some("n$text")
+        _ => .None
+    }
+}
+
+priv fn Order.rank(mut o: Order, t: check.Types, ty: u32) -> u32 {
+    while o.seen < t.kinds.len() {
+        let at = o.seen.to_u32()
+        let key = match t.kinds[o.seen] {
+            // A tuple's `length` is a literal type too.
+            .Tuple(items) => Option<str>.Some("n${items.len()}")
+            _ => literal_key(t.kinds[o.seen])
+        }
+        if key is .Some(k) && !o.first.contains(k) { o.first.insert(k.clone(), at) }
+        o.seen += 1
+    }
+    if literal_key(t.kinds[ty]) is .Some(key) { o.first.lookup(key) ?? ty } else { ty }
+}
+
+/// The members of a union in TypeScript's order.
+pub fn Pass.members(mut w: Pass, ty: u32) -> Vec<u32> {
+    let parts = w.c.t.parts(ty)
+    let ranked: Vec<(u32, u32)> = []
+    for p in parts { ranked.push((w.order.rank(w.c.t, p), p)) }
+    ranked.sort_by { x, y => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
+    [r.1 for r in ranked]
+}
+
+/// `t.NAME(a, b)`, or `t.NAMEList([a, b, c])` past two.
+pub fn Pass.listed(mut w: Pass, name: str, items: Vec<str>) -> str {
+    let t = w.guards()
+    let all = std.text.join(items, ", ")
+    if items.len() <= 2 { "$t[\"$name\"]($all)" } else { "$t[\"${name}List\"]([$all])" }
+}
+
+/// The value of a literal type, as source.
+pub fn Pass.value_of(w: Pass, ty: u32) -> Option<str> fails { Refused } {
+    match w.c.t.kinds[ty] {
+        .StrLit { value, .. } => .Some(requoted(value))
+        .NumLit { text, .. } => .Some(number(text) ?? fail Refused { text: "Bloodmoon does not support the number $text in a Flamework type yet; write it in plain decimal" })
+        .BoolLit { value, .. } => .Some("$value")
+        _ => .None
+    }
+}
+
+pub fn Pass.unknown(w: Pass, ty: u32) -> Refused { Refused { text: "An unknown type was encountered with no symbol: ${w.c.t.show(ty)}" } }
+
+pub fn Pass.no_enum(w: Pass, ty: u32) -> Refused { Refused { text: "Bloodmoon does not support enums in Flamework's macros yet: ${w.c.t.show(ty)}" } }
+
+/// The name of the library type `ty` is, when it is one.
+pub fn Pass.lib_name(w: Pass, ty: u32) -> Option<str> {
+    let .Ref { sym, name, .. } = w.c.t.kinds[ty] else { return .None }
+    if w.c.b.syms[sym].lib { .Some(name.clone()) } else { .None }
+}
+
+/// A `t` guard for `ty`.
+pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let t = w.guards()
+    if w.busy.contains(ty) { fail Refused { text: "Bloodmoon cannot make a guard for a type that contains itself: ${w.c.t.show(ty)}" } }
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Union(_) => { return w.union_guard(a, ty)? }
+        .Any => { return "$t[\"any\"]" }
+        .Unknown => { return w.listed("union", ["$t[\"any\"]", "$t[\"none\"]"]) }
+        .Undefined | .Void => { return "$t[\"none\"]" }
+        .Str => { return "$t[\"string\"]" }
+        .Num => { return "$t[\"number\"]" }
+        .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } => { return w.listed("literal", [w.value_of(ty)? ?? ""]) }
+        .Never | .Null | .NonPrimitive => fail w.unknown(ty)
+        .Later(why) => fail Refused { text: why.clone() }
+        .ClassOf { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
+        .EnumLit { .. } | .Space { .. } => fail w.no_enum(ty)
+        .Param { bound, .. } => {
+            let .Some(limit) = bound else { fail Refused { text: "could not find constraint of type parameter" } }
+            return w.guard(a, limit)?
+        }
+        .Tuple(items) => {
+            let made: Vec<str> = []
+            for i in items { made.push(w.guard(a, i)?) }
+            return "$t[\"strictArray\"](${std.text.join(made, ", ")})"
+        }
+        .Inter(_) | .Ref { .. } | .Object(_) => {}
+    }
+    if w.c.prop(a, ty, "_nominal_Instance") is .Some(_) { return w.instance_guard(a, ty)? }
+    if kind is .Inter(items) { return w.intersection_guard(a, ty, items)? }
+    let lib = w.lib_name(ty) ?? ""
+    let args: Vec<u32> = if kind is .Ref { args: given, .. } { given.clone() } else { [] }
+    if (lib == "Array" || lib == "ReadonlyArray") && args.len() == 1 { return "$t[\"array\"](${w.guard(a, args[0])?})" }
+    if w.c.calls_of(a, ty).len() > 0 { return "$t[\"callback\"]" }
+    if (lib == "Map" || lib == "ReadonlyMap" || lib == "WeakMap") && args.len() == 2 {
+        let key = w.guard(a, args[0])?
+        return "$t[\"map\"]($key, ${w.guard(a, args[1])?})"
+    }
+    if (lib == "Set" || lib == "ReadonlySet") && args.len() == 1 { return "$t[\"set\"](${w.guard(a, args[0])?})" }
+    if lib == "Promise" { return "Promise[\"is\"]" }
+    if lib == "buffer" { return "$t[\"typeof\"](\"buffer\")" }
+    for name in DATA_TYPES {
+        if lib == name { return "$t[\"$name\"]" }
+    }
+    if w.class_named(a, ty) is .Some(_) {
+        if args.len() > 0 { fail Refused { text: "Bloodmoon does not support a guard for the generic class ${w.c.t.show(ty)} yet" } }
+        fail Refused { text: "Class \"${w.c.t.show(ty)}\" was encountered. Flamework does not support generating guards for classes." }
+    }
+    let _ = w.busy.insert(ty)
+    let made = w.object_guard(a, ty)?
+    let _ = w.busy.remove(ty)
+    made
+}
+
+pub fn Pass.object_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let t = w.guards()
+    let props = w.c.all_props(a, ty)
+    let indexes = w.indexes(a, ty)
+    if props.len() == 0 && indexes.len() == 0 { return "$t[\"any\"]" }
+    let made: Vec<str> = []
+    if props.len() > 0 { made.push("$t[\"interface\"]({${w.fields(a, props, true)?}})") }
+    if indexes.len() > 1 { fail Refused { text: "Flamework cannot generate types with multiple index signatures." } }
+    if indexes.len() == 1 {
+        let key = w.guard(a, indexes[0].0)?
+        made.push("$t[\"map\"]($key, ${w.guard(a, indexes[0].1)?})")
+    }
+    if made.len() > 1 { w.listed("intersection", made) } else { made[0].clone() }
+}
+
+/// The index signatures of an object type: their keys and values.
+pub fn Pass.indexes(mut w: Pass, a: syntax.Ast, ty: u32) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Object(shape) => {
+            if w.c.t.shapes[shape].str_index is .Some(value) { out.push((check.STR, value)) }
+            if w.c.t.shapes[shape].num_index is .Some(value) { out.push((check.NUM, value)) }
+        }
+        .Ref { sym, args, .. } => {
+            let own = w.c.own_shape(a, sym)
+            let formal = w.c.formal(a, sym)
+            if w.c.t.shapes[own].str_index is .Some(value) { out.push((check.STR, w.c.t.subst(value, formal, args))) }
+            if w.c.t.shapes[own].num_index is .Some(value) { out.push((check.NUM, w.c.t.subst(value, formal, args))) }
+            for base in w.c.bases_of(a, sym, args) { w.add_indexes(a, base, mut out) }
+        }
+        .Inter(items) => {
+            for i in items { w.add_indexes(a, i, mut out) }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Adds those of `from` whose keys are not there yet.
+pub fn Pass.add_indexes(mut w: Pass, a: syntax.Ast, from: u32, mut out: Vec<(u32, u32)>) {
+    for more in w.indexes(a, from) {
+        let known = false
+        for have in out {
+            if have.0 == more.0 { known = true }
+        }
+        if !known { out.push(more) }
+    }
+}
+
+/// `"name": guard` for each property. An interface leaves out what nothing can be checked of.
+pub fn Pass.fields(mut w: Pass, a: syntax.Ast, props: Vec<check.Prop>, is_interface: bool) -> str fails { Refused } {
+    let out: Vec<str> = []
+    for p in props {
+        let ty = w.c.read_type(p)
+        if is_interface && (ty == check.UNKNOWN || ty == check.NEVER) { continue }
+        out.push("${requoted(p.name)}: ${w.guard(a, ty)?}")
+    }
+    std.text.join(out, ", ")
+}
+
+pub fn Pass.union_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let t = w.guards()
+    let made: Vec<str> = []
+    let literals: Vec<str> = []
+    let optional = false
+    let parts = w.members(ty)
+    let whole = parts.contains(check.TRUE) && parts.contains(check.FALSE)
+    if whole { made.push("$t[\"boolean\"]") }
+    for p in parts {
+        if whole && w.c.t.kinds[p] is .BoolLit { .. } { continue }
+        if p == check.UNDEFINED || p == check.VOID {
+            optional = true
+        } else if w.value_of(p)? is .Some(value) {
+            literals.push(value.clone())
+        } else {
+            made.push(w.guard(a, p)?)
+        }
+    }
+    if literals.len() > 0 { made.push(w.listed("literal", literals)) }
+    if made.len() == 0 { return "$t[\"none\"]" }
+    let all = if made.len() > 1 { w.listed("union", made) } else { made[0].clone() }
+    if optional { "$t[\"optional\"]($all)" } else { move all }
+}
+
+pub fn Pass.intersection_guard(mut w: Pass, a: syntax.Ast, ty: u32, items: Vec<u32>) -> str fails { Refused } {
+    if w.indexes(a, ty).len() > 1 { fail Refused { text: "Flamework cannot generate intersections with multiple index signatures." } }
+    for i in items {
+        if w.c.t.is_union(i) { fail Refused { text: "Bloodmoon does not support a guard for an intersection with a union yet" } }
+    }
+    for i in items {
+        // Nothing is two primitives at once: the rest only brands it.
+        if w.c.t.kinds[i] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Void | .Undefined | .Null | .NonPrimitive { return w.guard(a, i)? }
+    }
+    let made: Vec<str> = []
+    for i in items { made.push(w.guard(a, i)?) }
+    w.listed("intersection", made)
+}
+
+/// How many classes of instance `ty` is, each marked by a property.
+pub fn Pass.nominal(mut w: Pass, a: syntax.Ast, ty: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in w.c.all_props(a, ty) {
+        if p.name.starts_with("_nominal_") && !out.contains(p.name) { out.push(p.name.clone()) }
+    }
+    out
+}
+
+/// A guard for a Roblox instance, and for the children an intersection says it has.
+pub fn Pass.instance_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
+    let t = w.guards()
+    let marks = w.nominal(a, ty)
+    let class = ty
+    let class_name = w.lib_name(ty) ?? ""
+    let most: u64 = 0
+    for mark in marks {
+        let name = mark["_nominal_".len()..].clone()
+        let sym = w.c.b.lib_type(name)
+        if sym == check.NO_SYM { continue }
+        let found = w.c.t.reference(sym, name, [])
+        let count = w.nominal(a, found).len()
+        if count > most {
+            most = count
+            class = found
+            class_name = move name
+        }
+    }
+    let known = w.nominal(a, class)
+    for mark in marks {
+        if !known.contains(mark) { fail Refused { text: "Intersection between nominal types is forbidden." } }
+    }
+    let children: Vec<check.Prop> = []
+    let names: Set<str> = Set.new()
+    for p in w.c.all_props(a, ty) {
+        if !names.insert(p.name.clone()) || w.c.prop(a, class, p.name) is .Some(_) { continue }
+        // Two parts of an intersection may both say something about it.
+        if w.c.prop(a, ty, p.name) is .Some(whole) { children.push(whole.clone()) }
+    }
+    let base = "$t[\"instanceIsA\"](\"$class_name\")"
+    if children.len() == 0 { return move base }
+    w.listed("intersection", [move base, "$t[\"children\"]({${w.fields(a, children, false)?}})"])
+}

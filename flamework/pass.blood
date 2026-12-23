@@ -1,0 +1,166 @@
+namespace flamework
+
+/// Text to put in place of `start..end`.
+priv struct Edit {
+    start: u32
+    end: u32
+    text: str
+}
+
+/// A name brought in for Flamework's own code.
+priv struct Import {
+    path: str
+    name: str
+    local: str
+}
+
+/// Rewrites one program. See `docs/flamework.md`.
+pub struct Pass {
+    pub c: check.Checker
+    pub p: Project
+    pub diags: Vec<check.Diag> = []
+    order: Order
+    /// The object types whose guard is being made.
+    busy: Set<u32>
+    /// Of the file being read.
+    edits: Vec<Edit> = []
+    imports: Vec<Import> = []
+    names: Set<str>
+}
+
+pub struct Rewritten {
+    pub checker: check.Checker
+    pub project: Project
+    /// By file: its new text, when it changed.
+    pub texts: Vec<Option<str>>
+    pub diags: Vec<check.Diag>
+}
+
+/// What Flamework makes of every module of `a`, which has passed the checker.
+pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project) -> Rewritten {
+    let w = Pass { c: move c, p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
+    let texts: Vec<Option<str>> = []
+    for f in a.files {
+        if f.origin == syntax.Origin.Module { w.view(a, f.root) }
+    }
+    for i in 0..a.files.len() {
+        texts.push(if a.files[i].origin == syntax.Origin.Module { w.file(a, i) } else { Option<str>.None })
+    }
+    Rewritten { checker: move w.c, project: move w.p, texts: move texts, diags: move w.diags }
+}
+
+pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
+    let root = a.files[at].root
+    w.edits = []
+    w.imports = []
+    w.names = names_in(a, at)
+    w.visit(a, root)
+    if w.edits.len() == 0 && w.imports.len() == 0 { return .None }
+    let text = a.files[at].text.clone()
+    let out = ""
+    let from: u32 = 0
+    if w.imports.len() > 0 {
+        // The comments of the first statement stay before everything.
+        from = a.nodes[a.children(root)[0]].start
+        out.push(text[0..from])
+        out.push(w.import_lines())
+    }
+    w.edits.sort_by { x, y => x.start.cmp(y.start) }
+    for e in w.edits {
+        out.push(text[from..e.start])
+        out.push(e.text)
+        from = e.end
+    }
+    out.push(text[from..])
+    .Some(out)
+}
+
+pub fn Pass.import_lines(w: Pass) -> str {
+    let paths: Vec<str> = []
+    for i in w.imports {
+        if !paths.contains(i.path) { paths.push(i.path.clone()) }
+    }
+    let out = ""
+    for path in paths {
+        let names = std.text.join(["${i.name} as ${i.local}" for i in w.imports if i.path == path], ", ")
+        out.push("import { $names } from \"$path\";\n")
+    }
+    out
+}
+
+/// Every name the file writes, which a new one must not repeat.
+priv fn names_in(a: syntax.Ast, at: u64) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for id in a.files[at].first..a.files[at].root + 1 {
+        match a.nodes[id].data {
+            .Ident(name) | .TName { name, .. } | .TQualified { name, .. } | .Member { name, .. } | .TElem { name, .. } | .TPred { name, .. } | .TAsserts { name, .. } => { let _ = out.insert(name.clone()) }
+            .Str(raw) => { let _ = out.insert(raw.clone()) }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The name that `name` from `path` has in this file, importing it if needed.
+pub fn Pass.imported(mut w: Pass, path: str, name: str) -> str {
+    for i in w.imports {
+        if i.path == path && i.name == name { return i.local.clone() }
+    }
+    let local = name.clone()
+    let tries: u64 = 1
+    while w.names.contains(local) {
+        local = "${name}_$tries"
+        tries += 1
+    }
+    let _ = w.names.insert(local.clone())
+    w.imports.push(Import { path: path.clone(), name: name.clone(), local: local.clone() })
+    local
+}
+
+/// `t`, as this file calls it.
+pub fn Pass.guards(mut w: Pass) -> str { w.imported(w.p.guard_library.clone(), "t") }
+
+pub fn Pass.edit(mut w: Pass, start: u32, end: u32, move text: str) { w.edits.push(Edit { start, end, text: move text }) }
+
+pub fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) {
+    if a.is_type(id) { return }
+    match a.nodes[id].data {
+        .Interface { .. } | .Alias { .. } => { return }
+        .Call { callee, type_args, args, .. } | .New { callee, type_args, args } => {
+            if w.is_macro(a, id, callee) {
+                // Like the original, one problem costs the whole call.
+                w.busy = Set.new()
+                let held = w.imports.len()
+                try { w.macro_call(a, id, callee, type_args, args)? } catch {
+                    Refused { text } => {
+                        w.imports.truncate(held)
+                        w.diags.push(check.Diag { node: id, code: 0, text: move text })
+                    }
+                }
+                return
+            }
+        }
+        _ => {}
+    }
+    for child in a.children(id) { w.visit(a, child) }
+}
+
+/// Everything that declares what `callee` names.
+pub fn Pass.declarations(w: Pass, a: syntax.Ast, callee: u32) -> Vec<u32> {
+    let at = a.skip_down(callee)
+    match a.nodes[at].data {
+        .Ident(_) => {
+            let sym = w.c.b.of[at]
+            if sym == check.NO_SYM { [] } else { w.c.b.syms[sym].decls.clone() }
+        }
+        .Member { .. } => if w.c.node_prop.lookup(at) is .Some(decl) { [decl] } else { [] }
+        _ => []
+    }
+}
+
+pub fn Pass.is_macro(w: Pass, a: syntax.Ast, id: u32, callee: u32) -> bool {
+    for d in w.declarations(a, callee) {
+        if doc_of(a, d).asks("macro") { return true }
+    }
+    if w.c.node_sig.lookup(id) is .Some(sig) { doc_of(a, w.c.t.sigs[sig].node).asks("macro") } else { false }
+}

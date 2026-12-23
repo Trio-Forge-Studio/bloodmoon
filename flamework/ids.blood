@@ -1,0 +1,145 @@
+namespace flamework
+
+/// Which package a file belongs to, and what it is called in it.
+pub struct Place {
+    pub package: str
+    /// Without its extension: `out/shop` for a file of the program, by where its Luau goes,
+    /// and `types/Array` for a declaration file of a package. `index` is `init`.
+    pub path: str
+    /// Part of the program being compiled.
+    pub own: bool = true
+    /// The build of the package it is in, among `Project.deps`.
+    pub dep: Option<u64> = .None
+}
+
+/// What Flamework knows about a program besides its code.
+pub struct Project {
+    pub name: str
+    pub options: Options
+    pub build: Build
+    /// The builds of the packages the program uses.
+    pub deps: Vec<Build> = []
+    /// One for each file of the tree.
+    pub places: Vec<Place>
+    /// The module that has the `t` which `@flamework/core` uses.
+    pub guard_library: str = "@rbxts/t"
+    pub dice: Dice
+}
+
+/// A program whose package is called `name`.
+pub fn Project.new(name: str, move options: Options, move build: Build, move seed: Vec<u8>) -> Project {
+    let p = Project { name: name.clone(), options: move options, build: move build, places: [], dice: Dice.new(move seed) }
+    if p.options.hash_prefix is .None && name.starts_with("@") { p.options.hash_prefix = .Some(name.clone()) }
+    let prefix = p.options.hash_prefix.clone()
+    p.build.set_prefix(prefix)
+    p
+}
+
+/// The node that names a declaration.
+priv fn name_node(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Func { name, .. } | .Class { name, .. } => name
+        .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. } | .Namespace { name, .. } | .ImportAlias { name, .. } => .Some(name)
+        .Decl { name, .. } | .Param { name, .. } | .TypeParam { name, .. } | .PatItem { name, .. } => .Some(name)
+        .EnumMember { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(key)
+        .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
+        .Short(name) => .Some(name)
+        _ => .None
+    }
+}
+
+/// What stands for the name of something that has none.
+const NAMELESS: str = "$$p:error"
+
+/// A declaration's name after the names of what encloses it, as in `Outer.inner`.
+priv fn full_name(a: syntax.Ast, decl: u32) -> str {
+    let .Some(own) = name_node(a, decl) else { return NAMELESS.clone() }
+    let .Ident(first) = a.nodes[own].data else { return NAMELESS.clone() }
+    let name = first.clone()
+    let at = decl
+    loop {
+        let up = a.parent(at)
+        if up == at { return move name }
+        at = up
+        if name_node(a, at) is .Some(outer) { name = "${a.text(outer)}.$name" }
+    }
+}
+
+/// `PACKAGE:PATH@NAME` without its package and its first folder, after the prefix.
+priv fn shortened(internal: str, prefix: Option<str>) -> str {
+    let marker: u64 = 0
+    for i in 0..internal.len() {
+        if internal.byte(i) == '@' { marker = i }
+    }
+    let colon: Option<u64> = .None
+    for i in 0..marker {
+        if internal.byte(i) == ':' { colon = .Some(i) }
+    }
+    let .Some(start) = colon else { return internal.clone() }
+    let from = start + 1
+    for i in from..marker {
+        if internal.byte(i) == '/' {
+            from = i + 1
+            break
+        }
+    }
+    let rest = internal[from..].clone()
+    if prefix is .Some(p) { "$p:$rest" } else { move rest }
+}
+
+priv fn Project.salt(mut p: Project) -> str {
+    if p.options.salt is .Some(salt) { return salt.clone() }
+    p.build.salted(mut p.dice)
+}
+
+/// The identifier of what `decl` declares, making it if this is the first time.
+pub fn Project.declaration_id(mut p: Project, a: syntax.Ast, decl: u32) -> str {
+    let place = p.places[a.file_of(decl)].clone()
+    let name = full_name(a, decl)
+    let internal = "${place.package}:${place.path}@$name"
+    if p.build.ids.lookup(internal) is .Some(id) { return id }
+    for dep in p.deps {
+        if dep.ids.lookup(internal) is .Some(id) { return id }
+    }
+    if !place.own {
+        // A package that did not name it: the internal identifier is the same for everyone.
+        if place.dep is .Some(at) && p.deps[at].prefix is .Some(prefix) && prefix != "" { return shortened(internal, .Some(prefix.clone())) }
+        return move internal
+    }
+    let prefix = p.options.hash_prefix.clone()
+    if prefix == Option<str>.Some("") { prefix = .None }
+    let id = if p.options.mode == IdMode.Full {
+        shortened(internal, prefix)
+    } else {
+        let hash = hashid(p.salt(), p.build.next_id())
+        let bare = match p.options.mode {
+            .Short => "${last_part(place.path)}@$name{$hash}"
+            .Tiny => "$name{$hash}"
+            .Full | .Obfuscated => move hash
+        }
+        if prefix is .Some(before) { "$before:$bare" } else { move bare }
+    }
+    p.build.ids.insert(move internal, id.clone())
+    id
+}
+
+/// The file name in a path.
+priv fn last_part(path: str) -> str {
+    let from: u64 = 0
+    for i in 0..path.len() {
+        if path.byte(i) == '/' { from = i + 1 }
+    }
+    path[from..].clone()
+}
+
+/// `text` under another name when obfuscation is on.
+pub fn Project.obfuscated(mut p: Project, text: str, context: str) -> str {
+    if p.options.obfuscation { p.build.hashed(text, context, mut p.dice) } else { text.clone() }
+}
+
+test "internal identifiers lose their package and first folder" {
+    assert shortened("game:out/shop/till@Till", .None) == "shop/till@Till"
+    assert shortened("@me/pkg:out/a@B.c", .Some("p")) == "p:a@B.c"
+    assert shortened("game:out/a@$$p:error", .None) == "a@$$p:error"
+    assert shortened("game:a@B", .None) == "a@B"
+}

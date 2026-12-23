@@ -1,0 +1,83 @@
+namespace flamework
+
+// A port of Hashids 2.3.0's `encode` for one number, which is all Flamework asks of it.
+// See LICENSE.
+
+/// The default alphabet without the separators `cfhistuCFHISTU`.
+const ALPHABET: str = "abdegjklmnopqrvwxyzABDEGJKLMNOPQRVWXYZ1234567890"
+
+/// How many letters the alphabet gives up as guards, which short outputs never need.
+const GUARDS: u64 = 4
+
+/// Reorders `letters` by `key`, the same way every time.
+priv fn shuffled(letters: Vec<u32>, key: Vec<u32>) -> Vec<u32> {
+    let out = letters.clone()
+    if key.len() == 0 { return out }
+    let at: u64 = 0
+    let sum: u64 = 0
+    let i = out.len() - 1
+    while i > 0 {
+        at = at % key.len()
+        let code = key[at].to_u64()
+        sum += code
+        let j = (code + at + sum) % i
+        let held = out[i]
+        out[i] = out[j]
+        out[j] = held
+        i -= 1
+        at += 1
+    }
+    out
+}
+
+priv fn codes(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+/// `new Hashids(salt, 2).encode(id)`.
+pub fn hashid(salt: str, id: u64) -> str {
+    let key = codes(salt)
+    let letters = shuffled(codes(ALPHABET), key)
+    let rest: Vec<u32> = []
+    for i in GUARDS..letters.len() { rest.push(letters[i]) }
+    let first = rest[id % 100 % rest.len()]
+    let mix: Vec<u32> = [first]
+    mix.append_copy(key)
+    mix.append_copy(rest)
+    let digits = shuffled(rest, mix)
+    let made: Vec<u32> = []
+    let left = id
+    loop {
+        made.push(digits[left % digits.len()])
+        left = left / digits.len()
+        if left == 0 { break }
+    }
+    made.push(first)
+    let out = ""
+    let i = made.len()
+    while i > 0 {
+        i -= 1
+        for k in 0..ALPHABET.len() {
+            if ALPHABET.byte(k).to_u32() == made[i] { out.push(ALPHABET[k..k + 1]) }
+        }
+    }
+    out
+}
+
+priv fn hashed(salt: str) -> str {
+    let ids: [u64; 8] = [1, 2, 3, 43, 44, 100, 1000, 123456]
+    std.text.join([hashid(salt, i) for i in ids], " ")
+}
+
+/// Against what the npm package prints.
+test "hashes match hashids.js" {
+    assert hashed("bloodmoon") == "7R q3 ax ma jPk jeL jpR GJoO7"
+    assert hashed("") == "jR k5 l5 0v gJY g56 gN3 xkNDJ"
+    let long = "a much longer salt than the alphabet itself, which has fifty characters or so, é☃"
+    assert hashed(long) == "30 gM Mx kJ 1v7 1J0 1L3 bXRJG"
+}
