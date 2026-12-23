@@ -1,82 +1,37 @@
 namespace bloodmoon
 
-/// Compiles many files as one program, but answers for each on its own, as roblox-ts's own
-/// tests do: what `golden/conformance.mjs` runs. `args` is the project's folder, then a file
-/// with the path of a source on each line.
+/// Compiles many files of a project as one program, but answers for each on its own, as
+/// roblox-ts's own tests do: what `golden/conformance.mjs` runs. `args` is the project's folder,
+/// then a file with the path of a source on each line, from that folder.
 ///
 /// For each one it prints `@@ N ok SIZE` or `@@ N no SIZE`, where N counts from 0, then SIZE
 /// bytes of Luau or of problems, and a line break.
 pub fn compile_each(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() != 2 { return fault("--each takes a folder and a list") }
-    match suite_library(args[0]) {
-        .Err(why) => fault(why)
-        .Ok(shared) => each(shared, args[1])
+    let paths = try { std.sys.Fs.read_text(args[1])?.lines() } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => { return fault("cannot read ${args[1]}") }
     }
-}
-
-priv fn each(shared: syntax.Ast, list: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
-    let paths: Vec<str> = []
-    let texts: Vec<str> = []
-    try {
-        paths = std.sys.Fs.read_text(list)?.lines()
-        for path in paths { texts.push(std.sys.Fs.read_text(path)?) }
-    } catch {
-        std.sys.IoError { .. } => { return fault("cannot read a file") }
-        std.Malformed { .. } => { return fault("a file is not UTF-8") }
-    }
-    // The answers, and where each file is in the program.
-    let refused: Vec<str> = []
-    let places: Vec<u64> = []
-    let a = shared.clone()
-    for i in 0..paths.len() {
-        // A file that does not parse leaves nothing behind.
-        let alone = syntax.parse_file(syntax.Ast.new(), paths[i], texts[i]) catch {
-            syntax.Syntax { at, text: why } => {
-                refused.push("${at_place(paths[i], texts[i], at, why)}\n")
-                places.push(0)
-                continue
-            }
-        }
-        let _ = alone.files.len()
-        places.push(a.files.len())
-        refused.push("")
-        a = syntax.parse_file(move a, paths[i], texts[i]) catch { syntax.Syntax { .. } => { return fault("${paths[i]} parses only alone") } }
-    }
+    let s = project.survey(args[0], paths) catch { project.Refused { text } => { return fault(text) } }
+    let a = s.program.ast.clone()
     let c = check.check(a)
     for i in 0..paths.len() {
         let code = ""
-        if refused[i] == "" {
-            refused[i] = report.lines(a, report.before_lowering(a, places[i], c.diags, false))
-            if refused[i] == "" {
-                let done = lower.file(move c, a, places[i], lower.Place.standard())
-                refused[i] = report.lines(a, [d.locate(a) for d in done.diags])
+        let refused = ""
+        if s.place_of(paths[i]) is .Some(at) {
+            refused = report.lines(a, report.before_lowering(a, at, c.diags, true))
+            if refused == "" {
+                let done = lower.file(move c, a, at, s.lower_place(at))
+                refused = report.lines(a, [d.locate(a) for d in done.diags])
                 code = done.code.clone()
                 c = move done.checker
             }
+        } else {
+            refused = s.unread(paths[i])
         }
-        let answer = if refused[i] == "" { "@@ $i ok ${code.len()}\n$code\n" } else { "@@ $i no ${refused[i].len()}\n${refused[i]}\n" }
+        let answer = if refused == "" { "@@ $i ok ${code.len()}\n$code\n" } else { "@@ $i no ${refused.len()}\n$refused\n" }
         std.sys.Stdio.write_out(answer) catch { std.sys.IoError { .. } => { return 1 } }
     }
     0
-}
-
-/// What every file of the project sees: its packages, what its entry refers to and its own
-/// global declarations.
-priv fn suite_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
-    let l = library.Loader.new(library.Options.standard(dir))
-    try {
-        l.packages()?
-        let entry = "$dir/src/main.server.ts"
-        l.refs_of(entry, std.sys.Fs.read_text(entry)?)?
-        let own = "$dir/src/services.d.ts"
-        l.refs_of(own, "/// <reference path=\"services.d.ts\" />")?
-        .Ok(l.parse()?)
-    } catch {
-        library.Missing { text, .. } => .Err(text.clone())
-        std.sys.IoError { .. } => .Err("cannot read src/main.server.ts")
-        std.Malformed { .. } => .Err("src/main.server.ts is not UTF-8")
-        library.Broken { path, at, text } => .Err("$path:${at.0}:${at.1}: $text")
-    }
 }
 
 priv fn fault(why: str) -> u8 needs { std.sys.Stdio } {

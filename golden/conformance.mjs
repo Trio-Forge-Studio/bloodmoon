@@ -238,8 +238,7 @@ const judge = f => {
 	}
 	if (!ok) return { f, is: "refused", why: reason(found[0]), detail: text };
 	const wanted = right.text.split("\n");
-	// Bloodmoon does not read `default.project.json` yet, and the suite's keeps the library elsewhere.
-	const made = text.replace('WaitForChild("rbxts_include")', 'WaitForChild("include")').split("\n");
+	const made = text.split("\n");
 	const at = wanted.findIndex((l, i) => l !== made[i]);
 	if (at < 0 && wanted.length === made.length) return { f, is: "same" };
 	const line = at < 0 ? wanted.length : at;

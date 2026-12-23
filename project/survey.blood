@@ -1,0 +1,43 @@
+namespace project
+
+/// A project read to say of each file on its own whether it compiles, where a build stops at
+/// the first problem. Nothing is written.
+pub struct Survey {
+    pub program: Program
+    router: Router
+}
+
+/// Reads `files` of the project in `dir`, its declarations and its entry, which can refer to more.
+pub fn survey(dir: str, files: Vec<str>) -> Survey needs { std.sys.Fs } fails { Refused } {
+    let cmd = Command { dir: dir.clone(), is_survey: true }
+    let notes = ""
+    try {
+        let site = open_site(cmd, mut notes)?
+        let translator = site.translator()
+        let wanted: Set<str> = Set.new()
+        for f in files { let _ = wanted.insert(rojo.join(site.config.dir, f)) }
+        site.config.files = site.config.files.filter { f => source_ext(f) == ".d.ts" || f.ends_with("/main.server.ts") || wanted.contains(f) }
+        let known = library_of(site.config, .None)?
+        let program = read_program(site.config, Finder.new(site.config), move known.0, move known.1, Map.new(), true)?
+        let router = routes_of(site, translator, program.shown, mut notes)?
+        Survey { program: move program, router: move router }
+    } catch {
+        Refused { text } => fail Refused { text }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
+    }
+}
+
+/// Where the file `path`, from the project's folder, is among those of the program.
+pub fn Survey.place_of(s: Survey, path: str) -> Option<u64> {
+    let whole = rojo.join(s.router.dir, path)
+    for i in s.program.order {
+        if s.program.ast.files[i].path == whole { return .Some(i) }
+    }
+    .None
+}
+
+/// Why `path` could not be read.
+pub fn Survey.unread(s: Survey, path: str) -> str { s.program.unread.lookup(rojo.join(s.router.dir, path)) ?? "$path:1:1: error bloodmoon: not in the project\n" }
+
+/// What the lowerer needs to know of the file at `i`.
+pub fn Survey.lower_place(s: Survey, i: u64) -> lower.Place { s.router.place(s.program.ast, i) }

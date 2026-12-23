@@ -11,6 +11,8 @@ pub struct Program {
     pub shown: Map<str, str> = Map.new()
     /// By file: the string that asks for it first.
     pub asked: Map<str, u32> = Map.new()
+    /// By file that was left out: why it cannot be read.
+    pub unread: Map<str, str> = Map.new()
 }
 
 priv struct Reader {
@@ -30,6 +32,9 @@ priv struct Reader {
     problems: str = ""
     /// By file: what a transformer made of it, to read instead.
     changed: Map<str, str> = Map.new()
+    /// Whether a file that cannot be read is left out, instead of ending it all.
+    lenient: bool = false
+    unread: Map<str, str> = Map.new()
 }
 
 priv struct Link {
@@ -39,9 +44,9 @@ priv struct Link {
 }
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
-/// `changed` has what stands for the text of some.
-pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>) -> Program needs { std.sys.Fs } fails { Refused } {
-    let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader, changed: move changed }
+/// `changed` has what stands for the text of some. `lenient` leaves out those that do not parse.
+pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool) -> Program needs { std.sys.Fs } fails { Refused } {
+    let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader, changed: move changed, lenient }
     let given = r.loader.files.len()
     for f in c.files { r.visit(f)? }
     // Declarations can import others.
@@ -80,7 +85,7 @@ pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loa
         r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
         jsx_makers(c, mut r.ast.files[i])
     }
-    Program { ast: move r.ast, order: move r.order, problems: move r.problems, shown: move shown, asked: move asked }
+    Program { ast: move r.ast, order: move r.order, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -125,6 +130,15 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         return
     }
     if path.contains("/node_modules/") { fail Refused { text: "$path: error: Bloodmoon does not support a package whose types are its source" } }
+    if r.lenient {
+        let alone = syntax.parse_file(syntax.Ast.new(), path, text) catch {
+            syntax.Syntax { at, text: why } => {
+                r.unread.insert(path.clone(), problem(path, text, at, 0, why))
+                return
+            }
+        }
+        let _ = alone.files.len()
+    }
     let at = r.parse(path, text, .Module)?
     r.follow(path, [r.ast.spec_text(s) for s in r.ast.specs(at)])?
     r.order.push(at)
