@@ -23,7 +23,7 @@ do
 	function Emitter:fire(...)
 		local args = { ... }
 		for l in self.listeners do
-			l(unpack(args))
+			task.spawn(l, unpack(args))
 		end
 	end
 end
