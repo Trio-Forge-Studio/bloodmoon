@@ -1,0 +1,50 @@
+namespace check
+
+/// Whether working out `id` does nothing but give a value, as TypeScript judges it for the
+/// left of a comma.
+pub fn is_idle(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(expr) => is_idle(a, expr)
+        .Ident(_) | .Str(_) | .Num(_) | .Tpl { .. } | .TplText(_) | .Tagged { .. } | .True | .False | .Null => true
+        .Array(_) | .Object(_) | .NonNull(_) | .Jsx { .. } => true
+        .Func { kind, .. } => !(kind is .Decl)
+        .Class { is_expr, .. } => is_expr
+        .Cond { yes, no, .. } => is_idle(a, yes) && is_idle(a, no)
+        .Binary { left, right, .. } => is_idle(a, left) && is_idle(a, right)
+        .Unary { op, .. } => !(op is .Void | .Delete | .Await)
+        .Step { .. } => false
+        _ => false
+    }
+}
+
+/// Reports the left of a comma when it is there for nothing. `(0, o.f)()` is a known idiom.
+pub fn Checker.comma(mut c: Checker, a: syntax.Ast, id: u32, left: u32, right: u32) {
+    if !is_idle(a, left) { return }
+    let up = a.parent(id)
+    let called = a.nodes[up].data is .Paren(_) && a.nodes[a.parent(up)].data is .Call { callee, .. } && callee == up
+    let detached = a.nodes[right].data is .Member { .. } | .Index { .. }
+    if called && detached && a.nodes[left].data is .Num(text) && text == "0" { return }
+    c.report(left, 2695, "Left side of comma operator is unused and has no side effects.")
+}
+
+/// What reading the target of a compound assignment gives, through the `!` and `as` around it.
+pub fn Checker.reread(mut c: Checker, a: syntax.Ast, id: u32, held: u32) -> u32 {
+    match a.nodes[id].data {
+        .Paren(expr) => c.reread(a, expr, held)
+        .NonNull(expr) => {
+            let inner = c.reread(a, expr, held)
+            c.non_null(inner)
+        }
+        .As { ty, .. } | .Satisfies { ty, .. } => c.type_node(a, ty)
+        _ => held
+    }
+}
+
+/// Reports `delete` of a property that is only for reading.
+pub fn Checker.deletable(mut c: Checker, a: syntax.Ast, target: u32) {
+    let before = c.diags.len()
+    c.writable(a, target)
+    if c.diags.len() == before { return }
+    c.diags.truncate(before)
+    c.report(target, 2704, "The operand of a 'delete' operator cannot be a read-only property.")
+}

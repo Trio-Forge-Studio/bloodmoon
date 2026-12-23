@@ -221,7 +221,10 @@ pub fn Checker.narrow_ref(mut c: Checker, a: syntax.Ast, id: u32, how: Test) {
     let .Some(key) = c.ref_key(a, at) else { return }
     let now = c.ref_type(a, at)
     let then = c.apply(a, now, how)
-    if then != now { c.flow.facts.insert(key.clone(), then) }
+    if then != now {
+        c.flow.facts.insert(key.clone(), then)
+        c.narrow_dependents(a, at, how)
+    }
     if a.nodes[at].data is .Member { object, name, opt } {
         // `x.kind === "a"` narrows the union `x` too.
         let owner = c.ref_type(a, object)
@@ -656,7 +659,8 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
                 return ANY
             }
             let at = decl
-            while !(a.nodes[at].data is .Decl { .. } | .File(_)) { at = a.parent(at) }
+            while !(a.nodes[at].data is .Decl { .. } | .Param { .. } | .File(_)) { at = a.parent(at) }
+            if a.nodes[at].data is .Param { .. } { c.early_param(a, at) }
             if a.nodes[at].data is .Decl { name, ty, init } { c.declare(a, name, ty, init, is_const) }
             let _ = c.busy.remove(decl)
         }
@@ -1844,6 +1848,8 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
                 c.report(expr, 2703, "The operand of a 'delete' operator must be a property reference.")
             } else if !c.is_nullish(ty) && c.string_index(a, c.node_ty[a.children(a.skip_down(expr))[0]]) is .None {
                 c.report(expr, 2790, "The operand of a 'delete' operator must be optional.")
+            } else {
+                c.deletable(a, a.skip_down(expr))
             }
             BOOL
         }
@@ -1946,7 +1952,10 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if !numbers && !strings { c.report(id, 2365, "Only two numbers or two strings can be ordered, not '${c.t.show(x)}' and '${c.t.show(y)}'.") }
             BOOL
         }
-        .Comma => y
+        .Comma => {
+            c.comma(a, id, left, right)
+            y
+        }
         .In | .InstanceOf => {
             c.report(id, 0, "Bloodmoon does not support `in` and `instanceof` yet")
             BOOL
@@ -2002,6 +2011,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     }
     let now = known ?? slot
     c.node_ty[target] = now
+    now = c.reread(a, left, now)
     c.node_ty[left] = now
     if op is .And | .Or | .Nullish {
         let start = c.flow.clone()
