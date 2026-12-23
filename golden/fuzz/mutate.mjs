@@ -13,8 +13,9 @@ export function mutate(ts, seed) {
 	const pick = list => list[Math.floor(rand() * list.length)];
 	let text = pick(fixtures);
 	for (let i = 1 + Math.floor(rand() * 6); i > 0; i--) {
-		if (rand() < 0.4) {
-			const [from, to, by] = pick(edits(ts, text));
+		const smaller = rand() < 0.4 ? edits(ts, text) : [];
+		if (smaller.length > 0) {
+			const [from, to, by] = pick(smaller);
 			text = text.slice(0, from) + by + text.slice(to);
 			continue;
 		}
