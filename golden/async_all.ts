@@ -9,6 +9,7 @@ export async function pair(a: Promise<number>, b: Promise<string>) {
 	return `${name} ${count + 1}`;
 }
 
+// The types take values that are not promises; the runtime library then throws, so this is not run.
 export async function mixed(a: Promise<number>) {
 	const [first, second, third] = await Promise.all([a, "plain", true]);
 	return third ? `${first} ${second}` : second;
@@ -54,7 +55,7 @@ export async function pick<T, K extends keyof T>(from: T, key: K) {
 
 
 export async function use() {
-	const all = await together(Promise.resolve(1), "a");
+	const all = await together(Promise.resolve(1), Promise.resolve("a"));
 	const one = await identity(Promise.resolve(2));
 	const picked = await pick({ at: Promise.resolve(3) }, "at");
 	const list = await both({ load: async () => "x", cached: "y" });
