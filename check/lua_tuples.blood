@@ -1,0 +1,163 @@
+namespace check
+
+/// Several values at once, from `core.d.ts` and `callMacros.d.ts`. The brand is a literal
+/// here, for want of `unique symbol`.
+const LIB_TUPLES: str = r##"
+type LuaTuple<T extends Array<any>> = T & {
+	readonly _nominal_LuaTuple: "@@LuaTuple";
+};
+declare function $tuple<T extends Array<any>>(...values: T): LuaTuple<T>;
+declare function select(index: number, ...args: Array<unknown>): LuaTuple<Array<unknown>>;
+declare function select(cmd: "#", ...args: Array<unknown>): number;
+declare function pcall<T extends Array<any>, U extends Array<any>>(
+	func: (...args: T) => LuaTuple<U>,
+	...args: T
+): LuaTuple<[true, ...U] | [false, ...{ [K in keyof U]: K extends "0" ? unknown : undefined }]>;
+declare function pcall<T extends Array<any>, U>(
+	func: (...args: T) => U,
+	...args: T
+): LuaTuple<[true, U] | [false, unknown]>;
+interface String {
+	byte(this: string, i?: number, j?: number): LuaTuple<Array<number>>;
+	find(this: string, pattern: string, init?: number, plain?: boolean): LuaTuple<[number, number, ...Array<string | number>] | Array<undefined>>;
+	gmatch(this: string, pattern: string): IterableFunction<LuaTuple<Array<string | number>>>;
+	gsub(this: string, pattern: string, repl: string, n?: number): LuaTuple<[string, number]>;
+	gsub(this: string, pattern: string, repl: number, n?: number): LuaTuple<[string, number]>;
+	gsub(this: string, pattern: string, repl: (...value: Array<string>) => string | number | undefined, n?: number): LuaTuple<[string, number]>;
+	gsub(this: string, pattern: string, repl: Map<string, string | number>, n?: number): LuaTuple<[string, number]>;
+	gsub(this: string, pattern: string, repl: { [index: string]: string | number }, n?: number): LuaTuple<[string, number]>;
+	match(this: string, pattern: string, init?: number): LuaTuple<Array<string | number> | Array<undefined>>;
+}
+interface CFrame {
+	ToEulerAnglesXYZ(this: CFrame): LuaTuple<[number, number, number]>;
+	ToOrientation(this: CFrame): LuaTuple<[number, number, number]>;
+	ToAxisAngle(this: CFrame): LuaTuple<[Vector3, number]>;
+}
+"##
+
+/// Whether every member of `ty` is a `LuaTuple`: several values rather than a table.
+pub fn Checker.is_lua_tuple(c: Checker, ty: u32) -> bool {
+    let parts = c.t.parts(ty)
+    for part in parts {
+        if c.t.branded(part) is .None { return false }
+    }
+    parts.len() > 0
+}
+
+/// The `T` of `LuaTuple<T>`.
+pub fn Types.branded(t: Types, ty: u32) -> Option<u32> {
+    let .Inter(items) = t.kinds[ty] else { return .None }
+    let marked = false
+    let rest: Option<u32> = .None
+    for i in items {
+        if t.kinds[i] is .Object(shape) && t.shapes[shape].props.len() == 1 && t.shapes[shape].props[0].name == "_nominal_LuaTuple" { marked = true } else { rest = .Some(i) }
+    }
+    if marked { rest } else { .None }
+}
+
+/// An argument as a signature sees it: a spread tuple passes one for each of its items.
+pub struct Arg {
+    pub node: u32
+    /// What a spread passes here; `None` for an ordinary argument.
+    pub ty: Option<u32>
+    /// A spread of any length, whose items have type `ty`.
+    pub open: bool
+}
+
+/// The arguments of a call, with its spreads taken apart.
+pub fn Checker.passed(mut c: Checker, a: syntax.Ast, args: Vec<u32>) -> Vec<Arg> {
+    let out: Vec<Arg> = []
+    for x in args {
+        let .Spread(expr) = a.nodes[x].data else {
+            out.push(Arg { node: x, ty: .None, open: false })
+            continue
+        }
+        // A literal here is a tuple, which cannot be told yet when it spreads something itself.
+        let hint: Option<u32> = .None
+        if a.nodes[a.skip_down(expr)].data is .Array(items) {
+            let whole = for i in items {
+                if a.nodes[i].data is .Spread(_) { break false }
+            } else {
+                true
+            }
+            if whole { hint = .Some(c.t.tuple([])) }
+        }
+        let list = c.expr(a, expr, hint)
+        c.node_ty[x] = list
+        if c.t.kinds[list] is .Tuple { items, .. } {
+            for i in items.clone() { out.push(Arg { node: x, ty: .Some(i), open: false }) }
+        } else if c.iterated(a, list) is .Some(elem) {
+            out.push(Arg { node: x, ty: .Some(elem), open: true })
+        } else {
+            c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+            out.push(Arg { node: x, ty: .Some(ANY), open: true })
+        }
+    }
+    out
+}
+
+/// Reports a number of arguments the signature cannot take.
+pub fn Checker.arity_fits(mut c: Checker, id: u32, sig: u32, given: Vec<Arg>) -> bool {
+    let n = c.t.sigs[sig].params.len()
+    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
+    let least = c.required(sig)
+    for i in 0..given.len() {
+        if !given[i].open { continue }
+        if i >= least && (has_rest || i < n) { return true }
+        c.report(given[i].node, 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.")
+        return false
+    }
+    if given.len() >= least && (given.len() <= n || has_rest) { return true }
+    let count = if has_rest { "at least $least" } else if least == n { "$n" } else { "$least-$n" }
+    c.report(id, 2554, "Expected $count arguments, but got ${given.len()}.")
+    false
+}
+
+/// Works out the `T` of `...values: T` from everything passed there.
+pub fn Checker.infer_rest(mut c: Checker, a: syntax.Ast, sig: u32, formal: Vec<u32>, given: Vec<Arg>, wanted: Option<u32>, mut found: Map<u32, u32>) {
+    let n = c.t.sigs[sig].params.len()
+    if n == 0 || !c.t.sigs[sig].params[n - 1].rest { return }
+    let whole = c.t.sigs[sig].params[n - 1].ty
+    if !formal.contains(whole) || found.contains(whole) { return }
+    if given.len() == n && given[n - 1].open {
+        found.insert(whole, c.array_of(given[n - 1].ty ?? ANY))
+        return
+    }
+    let hint: Option<u32> = .None
+    if wanted is .Some(w) {
+        let hints: Map<u32, u32> = Map.new()
+        let ret = c.ret_of(a, sig)
+        c.infer(a, ret, w, formal, mut hints)
+        hint = hints.lookup(whole)
+    }
+    let kind = c.t.kinds[whole].clone()
+    let each: Option<u32> = .None
+    if kind is .Param { bound: .Some(b), .. } { each = c.element_type(a, b) }
+    if each is .Some(ANY) { each = .None }
+    let items: Vec<u32> = []
+    for i in n - 1..std.num.max(given.len(), n - 1) {
+        if given[i].ty is .Some(ty) {
+            items.push(ty)
+            continue
+        }
+        let want = each
+        if hint is .Some(h) {
+            let held = c.t.kinds[h].clone()
+            // TypeScript finds nothing to go by in a choice of tuples.
+            want = if held is .Tuple { items: hinted, .. } { hinted.get_cloned(i + 1 - n) } else if held is .Union(_) { .None } else { c.element_type(a, h) }
+        }
+        let ty = c.expr(a, given[i].node, want)
+        let literal = want is .Some(w) && (c.has_literal(w) || (each is .Some(_) && w == (each ?? ANY)))
+        items.push(if literal { c.t.regular(ty) } else { c.t.widen(ty) })
+    }
+    found.insert(whole, c.t.tuple(move items))
+}
+
+/// Reports an array spread among other values of `...values: T`, whose `T` no type here can say.
+pub fn Checker.open_among(mut c: Checker, sig: u32, given: Vec<Arg>) {
+    let n = c.t.sigs[sig].params.len()
+    if n == 0 || !c.t.sigs[sig].params[n - 1].rest || !(c.t.kinds[c.t.sigs[sig].params[n - 1].ty] is .Param { .. }) || given.len() == n { return }
+    for x in given {
+        if x.open { c.report(x.node, 0, "Bloodmoon does not support spreading an array among other values of a tuple yet") }
+    }
+}

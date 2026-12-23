@@ -58,6 +58,8 @@ pub struct Checker {
     pub class_made: Map<u32, Vec<u32>>
     /// By class or interface: its `this` type, once something has used it.
     pub this_types: Map<u32, u32>
+    /// What each type alias says, for its own parameters.
+    priv aliases: Map<u32, u32> = Map.new()
     /// In a `try`: what holds if something throws, and where its `return`s leave from.
     pub throws: Option<Flow> = .None
     pub leaves: Option<Flow> = .None
@@ -517,9 +519,13 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
             c.report(id, 2456, "Type alias '$name' circularly references itself.")
             return ANY
         }
-        let _ = c.busy.insert(sym)
-        let body = c.type_node(a, ty)
-        let _ = c.busy.remove(sym)
+        if !c.aliases.contains(sym) {
+            let _ = c.busy.insert(sym)
+            let read = c.type_node(a, ty)
+            let _ = c.busy.remove(sym)
+            c.aliases.insert(sym, read)
+        }
+        let body = c.aliases.lookup(sym) ?? ANY
         let formal = c.type_param_types(a, params)
         return c.t.subst(body, formal, given)
     }
@@ -850,6 +856,12 @@ pub fn Checker.element_type(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             .Some(c.t.union(out))
         }
         .Tuple(items) => .Some(c.t.union(items))
+        .Inter(items) => {
+            for i in items {
+                if c.element_type(a, i) is .Some(elem) { return .Some(elem) }
+            }
+            .None
+        }
         .Space { sym, .. } => c.space_element(a, sym)
         .Object(shape) => c.t.shapes[shape].num_index
         .Param { bound: .Some(b), .. } => c.element_type(a, b)
@@ -1577,6 +1589,11 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             c.report(index, 2493, "Tuple type '${c.t.show(base)}' of length '${items.len()}' has no element at index '$text'.")
             return ANY
         }
+        if c.t.kinds[c.list_of(base)] is .Tuple { items, .. } {
+            // An intersection has the tuple's items, and past them only its number index.
+            let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
+            if at < items.len() { return items[at] }
+        }
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
     }
     if c.assignable(a, by, NUM) && c.element_type(a, base) is .Some(ty) { return ty }
@@ -1596,7 +1613,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
     let is_tuple = false
     if wanted is .Some(w) {
         for part in c.t.parts(w) {
-            let kind = c.t.kinds[part].clone()
+            let kind = c.t.kinds[c.list_of(part)].clone()
             if kind is .Tuple(parts) {
                 tuple = parts.clone()
                 is_tuple = true
@@ -2034,16 +2051,8 @@ pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>,
 
 /// Calls one signature, reporting what does not fit.
 pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let n = c.t.sigs[sig].params.len()
-    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
-    let spreads = false
-    for x in args {
-        if a.nodes[x].data is .Spread(_) { spreads = true }
-    }
-    let least = c.required(sig)
-    if !spreads && (args.len() < least || (args.len() > n && !has_rest)) {
-        let count = if has_rest { "at least $least" } else if least == n { "$n" } else { "$least-$n" }
-        c.report(id, 2554, "Expected $count arguments, but got ${args.len()}.")
+    let passed = c.passed(a, args)
+    if !c.arity_fits(id, sig, passed) {
         for x in args { let _ = c.expr(a, x, .None) }
         return c.ret_of(a, sig)
     }
@@ -2062,21 +2071,16 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
         chosen = c.t.subst_sig(sig, formal, actual)
     }
     c.check_this(a, id, chosen)
-    for i in 0..args.len() {
-        if a.nodes[args[i]].data is .Spread(_) {
-            let list = c.expr(a, args[i], .None)
-            if !c.is_array(list) && c.iterated(a, list) is .Some(elem) { list = c.array_of(elem) }
-            if !has_rest || i + 1 < n {
-                c.report(args[i], 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.")
-            } else if !c.assignable(a, list, c.t.sigs[chosen].params[n - 1].ty) {
-                c.report(args[i], 2345, "Argument of type '${c.t.show(list)}' is not assignable to parameter of type '${c.t.show(c.t.sigs[chosen].params[n - 1].ty)}'.")
-            }
+    c.open_among(sig, passed)
+    for i in 0..passed.len() {
+        let slot = c.param_at(a, chosen, i) ?? ANY
+        if passed[i].ty is .Some(item) {
+            if !c.assignable(a, item, slot) { c.report(passed[i].node, 2345, "Argument of type '${c.t.show(item)}' is not assignable to parameter of type '${c.t.show(slot)}'.") }
             continue
         }
-        let slot = c.param_at(a, chosen, i) ?? ANY
-        let ty = c.expr(a, args[i], .Some(slot))
+        let ty = c.expr(a, passed[i].node, .Some(slot))
         // The message names the parameter's own type, without the `undefined` of `?`.
-        c.expect_assignable(a, args[i], ty, slot, 2345)
+        c.expect_assignable(a, passed[i].node, ty, slot, 2345)
     }
     if c.t.sigs[chosen].guard is .Some(g) && g.param < args.len() { c.guards.insert(id, (args[g.param], g.ty)) }
     if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
@@ -2113,17 +2117,23 @@ pub fn Checker.infer_args(mut c: Checker, a: syntax.Ast, call: u32, sig: u32, fo
     let found: Map<u32, u32> = Map.new()
     let quiet = c.diags.len()
     if c.t.sigs[sig].this_ty is .Some(slot) && c.this_argument(a, call) is .Some(ty) { c.infer(a, slot, ty, formal, mut found) }
+    let passed = c.passed(a, args)
     for round in 0..2 {
-        for i in 0..args.len() {
-            if is_deferred(a, args[i]) != (round == 1) || a.nodes[args[i]].data is .Spread(_) { continue }
+        for i in 0..passed.len() {
+            if is_deferred(a, passed[i].node) != (round == 1) { continue }
             let .Some(slot) = c.param_at(a, sig, i) else { continue }
+            if passed[i].ty is .Some(ty) {
+                c.infer(a, slot, ty, formal, mut found)
+                continue
+            }
             // What later arguments see: the parameters found so far, the rest unknown.
             let partial: Vec<u32> = []
             for f in formal { partial.push(found.lookup(f) ?? (if round == 1 { UNKNOWN } else { f })) }
             let context = c.t.subst(slot, formal, partial)
-            let ty = c.expr(a, args[i], .Some(context))
+            let ty = c.expr(a, passed[i].node, .Some(context))
             c.infer(a, slot, ty, formal, mut found)
         }
+        if round == 0 { c.infer_rest(a, sig, formal, passed, wanted, mut found) }
     }
     c.diags.truncate(quiet)
     if wanted is .Some(w) {
@@ -2201,6 +2211,17 @@ pub fn Checker.infer(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, forma
             if have is .Tuple(mine) {
                 for i in 0..std.num.min(items.len(), mine.len()) { c.infer(a, items[i], mine[i], formal, mut found) }
             }
+        }
+        .Inter(items) => {
+            // `T & Brand` against `X & Brand` leaves `T` against `X`.
+            let left = [i for i in items if i != given]
+            let right: Vec<u32> = [given]
+            if have is .Inter(mine) {
+                left = [i for i in items if !mine.contains(i)]
+                right = [i for i in mine if !items.contains(i)]
+            }
+            let rest = c.t.intersection(right)
+            for i in left { c.infer(a, i, rest, formal, mut found) }
         }
         .Object(_) => {
             let wants = c.calls_of(a, slot)

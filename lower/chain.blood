@@ -122,7 +122,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             all.append_move(move given)
             given = move all
         }
-        next = luau.call(id.clone(), move given)
+        next = l.gathered(a, item.node, luau.call(id.clone(), move given))
     } else {
         next = l.step(a, mut inside, item, id)
     }
@@ -158,10 +158,13 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             let before: Vec<luau.Stmt> = []
             let by = l.expr(a, mut before, index)
             let from = base.clone()
+            let several = l.c.is_lua_tuple(l.bound(l.c.non_null(l.type_of(a, object))))
             if before.len() > 0 {
+                if several { from = .Array([move from]) }
                 from = l.keep(mut out, move from, "exp")
                 out.append_move(move before)
             }
+            if several && from.is_call() { return l.pick(move from, move by) }
             let whole = luau.index(move from, l.array_index(l.type_of(a, object), move by))
             l.deleted(a, mut out, item.node, whole)
         }
@@ -213,8 +216,8 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     if a.nodes[callee].data is .Super { return l.super_call(a, mut out, callee, args) }
     let inner = a.skip_down(callee)
     if a.nodes[inner].data is .Ident(name) && l.c.b.syms[l.c.b.of[inner]].lib && is_call_macro(name) {
-        let values = l.macro_args(a, mut out, args)
-        return l.call_macro(a, mut out, name, values, args, id)
+        let values = l.macro_args(a, mut out, callee, args)
+        return l.gathered(a, id, l.call_macro(a, mut out, name, values, args, id))
     }
     let before: Vec<luau.Stmt> = []
     let values = l.args(a, mut before, args)
@@ -222,19 +225,17 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     let func = base.clone()
     if before.len() > 0 && l.might_change(a, func, .Some(callee)) { func = l.keep(mut out, move func, "fn") }
     out.append_move(move before)
-    luau.call(luau.indexable(move func), move values)
+    l.gathered(a, id, luau.call(luau.indexable(move func), move values))
 }
 
 /// Arguments of a macro, which may use them more than once and in any order.
-pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
-    if args.len() > 0 && a.nodes[args[args.len() - 1]].data is .Spread(_) {
-        l.report(args[args.len() - 1], "Macros which use variadic arguments do not support spread expressions!")
-    }
-    let values = l.args(a, mut out, args)
+pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> Vec<luau.Expr> {
+    let spreads = args.len() > 0 && a.nodes[args[args.len() - 1]].data is .Spread(_)
+    let values = if spreads { l.spread_across(a, mut out, callee, args) } else { l.args(a, mut out, args) }
     let kept: Vec<luau.Expr> = []
     for i in 0..values.len() {
         let value = values[i].clone()
-        if l.might_change(a, value, .Some(args[i])) {
+        if l.might_change(a, value, if i < args.len() { .Some(args[i]) } else { .None }) {
             let name = name_or(value, "arg$i")
             value = l.keep(mut out, move value, name)
         }
@@ -252,13 +253,13 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     if a.nodes[object].data is .Super { return l.super_call(a, mut out, access, args) }
     if l.macro_of(a, access) is .Some(found) {
         let before: Vec<luau.Stmt> = []
-        let values = l.macro_args(a, mut before, args)
+        let values = l.macro_args(a, mut before, access, args)
         if before.len() > 0 && l.might_change(a, from, .Some(object)) {
             let name = name_or(from, "exp")
             from = l.keep(mut out, move from, name)
         }
         out.append_move(move before)
-        return l.run_macro(a, mut out, id, found, from, values)
+        return l.gathered(a, id, l.run_macro(a, mut out, id, found, from, values))
     }
     let takes_self = l.c.takes_self(a, l.type_of(a, access))
     let before: Vec<luau.Stmt> = []
@@ -281,7 +282,7 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
             with_self.append_move(move rest)
             rest = move with_self
         }
-        return luau.call(luau.index(move from, l.array_index(l.type_of(a, object), move by)), move rest)
+        return l.gathered(a, id, luau.call(luau.index(move from, l.array_index(l.type_of(a, object), move by)), move rest))
     }
     let .Member { name, .. } = a.nodes[access].data else { return .None }
     let values = l.args(a, mut before, args)
@@ -291,12 +292,12 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
         from = l.keep(mut out, move from, kept_name)
     }
     out.append_move(move before)
-    if !takes_self { return luau.call(luau.prop(move from, name), move values) }
-    if luau.is_name(name) { return .Method { base: Box.new(luau.indexable(move from)), name: name.clone(), args: move values } }
+    if !takes_self { return l.gathered(a, id, luau.call(luau.prop(move from, name), move values)) }
+    if luau.is_name(name) { return l.gathered(a, id, .Method { base: Box.new(luau.indexable(move from)), name: name.clone(), args: move values }) }
     // `t:end()` is not Luau, so pass `self` by hand.
     let kept_name = name_of(from)
     from = l.keep_if_complex(mut out, move from, kept_name)
     let with_self: Vec<luau.Expr> = [from.clone()]
     with_self.append_move(move values)
-    luau.call(luau.prop(move from, name), move with_self)
+    l.gathered(a, id, luau.call(luau.prop(move from, name), move with_self))
 }
