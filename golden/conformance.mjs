@@ -1,9 +1,9 @@
 // node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
-// Compiles every file of roblox-ts's own test suite with tsluau and says how many come out as
+// Compiles every file of roblox-ts's own test suite with Bloodmoon and says how many come out as
 // stock roblox-ts 3.0.0 has them. Exits with 1 when a file that `conformance.txt` counts as
 // the same no longer is.
 //   --save      write the numbers to `conformance.txt`
-//   --no-build  use the `tsluau.exe` that is there
+//   --no-build  use the `bloodmoon.exe` that is there
 //   --refresh   compile the roblox-ts side again; it is otherwise done only when its input changed
 //   TEXT        only the files whose path contains TEXT, with the first difference of each
 import crypto from "node:crypto";
@@ -17,7 +17,7 @@ const root = path.dirname(here);
 const suite = path.join(root, "oracle/roblox-ts/tests");
 const wantedDir = path.join(here, "conformance");
 const board = path.join(here, "conformance.txt");
-const exe = path.join(root, process.platform === "win32" ? "tsluau.exe" : "tsluau");
+const exe = path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 
 const args = process.argv.slice(2);
 const flag = name => args.includes(name);
@@ -109,10 +109,10 @@ const problems = text =>
 		const m = l.trimEnd().match(/^(.*?):(\d+):(\d+): error(?: TS(\d+))?: (.*)$/);
 		return m ? [{ path: m[1], line: +m[2], code: m[4], text: m[5] }] : [];
 	});
-const missing = p => /^tsluau /.test(p.text);
+const missing = p => /^Bloodmoon /.test(p.text);
 /// The reason without what is particular to one file, so that equal gaps count together.
 const reason = p => {
-	if (missing(p)) return p.text.replace(/^tsluau (does not support|cannot|can only) /, (_, how) => (how === "does not support" ? "" : `${how} `));
+	if (missing(p)) return p.text.replace(/^Bloodmoon (does not support|cannot|can only) /, (_, how) => (how === "does not support" ? "" : `${how} `));
 	return p.code ? `TS${p.code}: ${p.text.replace(/'[^']*'/g, "'…'")}` : p.text;
 };
 
@@ -142,7 +142,7 @@ const judge = async f => {
 		f,
 		is: "different",
 		why: `at line ${line + 1}`,
-		detail: `line ${line + 1}\n  roblox-ts: ${wanted.slice(line, line + 3).join("\n             ")}\n  tsluau:    ${made.slice(line, line + 3).join("\n             ")}\n`,
+		detail: `line ${line + 1}\n  roblox-ts: ${wanted.slice(line, line + 3).join("\n             ")}\n  bloodmoon: ${made.slice(line, line + 3).join("\n             ")}\n`,
 	};
 };
 
