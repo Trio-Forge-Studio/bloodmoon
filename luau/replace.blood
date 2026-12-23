@@ -1,0 +1,87 @@
+namespace luau
+
+/// `e` with each temporary that `values` names, by its `id`, written as the value given.
+pub fn replaced(move e: Expr, values: Map<u32, Expr>) -> Expr {
+    match move e {
+        .Temp { id, name, sym, facts } => {
+            if values.lookup(id) is .Some(value) { value } else { .Temp { id, name: move name, sym, facts } }
+        }
+        .Bin { op, left, right, facts } => {
+            // The index of an array starts at 1: `i - 1` is only seen to be `i` now.
+            if op == "+" && left.view() is .Temp { id, .. } && literal_value(right.view()) == .Some(1.0) && values.lookup(id) is .Some(value) { return offset(value, 1) }
+            .Bin { op: move op, left: replaced_box(move left, values), right: replaced_box(move right, values), facts }
+        }
+        .Prop { base, name, facts } => .Prop { base: Box.new(indexable(replaced(unboxed(move base), values))), name: move name, facts }
+        .Index { base, index, facts } => .Index { base: Box.new(indexable(replaced(unboxed(move base), values))), index: replaced_box(move index, values), facts }
+        .Call { callee, args, facts } => .Call { callee: Box.new(indexable(replaced(unboxed(move callee), values))), args: replaced_all(move args, values), facts }
+        .Method { base, name, args, facts } => .Method { base: Box.new(indexable(replaced(unboxed(move base), values))), name: move name, args: replaced_all(move args, values), facts }
+        .Paren { expr, facts } => .Paren { expr: replaced_box(move expr, values), facts }
+        .Un { op, expr, facts } => .Un { op: move op, expr: replaced_box(move expr, values), facts }
+        .If { cond, yes, no, facts } => .If { cond: replaced_box(move cond, values), yes: replaced_box(move yes, values), no: replaced_box(move no, values), facts }
+        .Func { params, varargs, body, facts } => .Func { params: replaced_all(move params, values), varargs, body: replaced_body(move body, values), facts }
+        .Array(items) => .Array(replaced_all(move items, values))
+        .Set(items) => .Set(replaced_all(move items, values))
+        .Table(fields) => {
+            let out: Vec<Field> = Vec.with_capacity(fields.len())
+            for f in move fields {
+                let Field { key, value } = move f
+                out.push(Field { key: replaced(move key, values), value: replaced(move value, values) })
+            }
+            .Table(move out)
+        }
+        .Interp(parts) => {
+            let out: Vec<Part> = Vec.with_capacity(parts.len())
+            for p in move parts {
+                match move p {
+                    .Value(expr) => out.push(.Value(replaced(move expr, values)))
+                    .Text(text) => out.push(.Text(move text))
+                }
+            }
+            .Interp(move out)
+        }
+        other => move other
+    }
+}
+
+priv fn unboxed(move e: Box<Expr>) -> Expr {
+    let whole = move e
+    whole.take()
+}
+
+priv fn replaced_box(move e: Box<Expr>, values: Map<u32, Expr>) -> Box<Expr> { Box.new(replaced(unboxed(move e), values)) }
+
+pub fn replaced_all(move list: Vec<Expr>, values: Map<u32, Expr>) -> Vec<Expr> {
+    let out: Vec<Expr> = Vec.with_capacity(list.len())
+    for e in move list { out.push(replaced(move e, values)) }
+    out
+}
+
+pub fn replaced_body(move body: Vec<Stmt>, values: Map<u32, Expr>) -> Vec<Stmt> {
+    let out: Vec<Stmt> = Vec.with_capacity(body.len())
+    for s in move body { out.push(replaced_in(move s, values)) }
+    out
+}
+
+/// The same in a statement.
+pub fn replaced_in(move s: Stmt, values: Map<u32, Expr>) -> Stmt {
+    match move s {
+        .Local { names, values: held } => .Local { names: replaced_all(move names, values), values: replaced_all(move held, values) }
+        .Assign { target, op, value } => .Assign { target: replaced(move target, values), op: move op, value: replaced(move value, values) }
+        .AssignAll { targets, values: held } => .AssignAll { targets: replaced_all(move targets, values), values: replaced_all(move held, values) }
+        .Call(expr) => .Call(replaced(move expr, values))
+        .Return(held) => .Return(replaced_all(move held, values))
+        .Do(body) => .Do(replaced_body(move body, values))
+        .While { cond, body } => .While { cond: replaced(move cond, values), body: replaced_body(move body, values) }
+        .Repeat { body, cond } => .Repeat { body: replaced_body(move body, values), cond: replaced(move cond, values) }
+        .If { cond, yes, no, chained } => .If { cond: replaced(move cond, values), yes: replaced_body(move yes, values), no: replaced_body(move no, values), chained }
+        .NumFor { range, body } => {
+            let whole = move range
+            let Range { name, from, to, step } = whole.take()
+            let by: Option<Expr> = if move step is .Some(e) { .Some(replaced(move e, values)) } else { .None }
+            .NumFor { range: Box.new(Range { name: move name, from: replaced(move from, values), to: replaced(move to, values), step: move by }), body: replaced_body(move body, values) }
+        }
+        .For { names, expr, body } => .For { names: replaced_all(move names, values), expr: replaced(move expr, values), body: replaced_body(move body, values) }
+        .Func { name, method, is_local, params, varargs, body } => .Func { name: replaced(move name, values), method: move method, is_local, params: move params, varargs, body: replaced_body(move body, values) }
+        other => move other
+    }
+}

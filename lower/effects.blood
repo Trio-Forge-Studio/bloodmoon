@@ -1,0 +1,423 @@
+namespace lower
+
+/// What running a piece of Luau may do, as roblox-ts counts it. Two pieces whose effects
+/// commute can run in either order. A variable is a key that `key_of` gives.
+///
+/// To be asked of the Luau that is made, not of the program's text: `l.effects(expr)` and
+/// `l.effects_of(statements)`.
+pub struct Effects {
+    /// Variables it reads.
+    pub reads: Vec<u32> = []
+    /// Variables it gives another value. Changing what a table holds is `writes_heap`.
+    pub writes: Vec<u32> = []
+    /// It runs code of the program, which reads or writes any variable it can reach.
+    pub reads_any: bool = false
+    pub writes_any: bool = false
+    /// It may read what a table or an instance holds, or change it.
+    pub reads_heap: bool = false
+    pub writes_heap: bool = false
+    /// It may raise an error or never end, so nothing after it runs.
+    pub throws: bool = false
+    /// It makes a table or a function, which would differ from a second one.
+    pub allocates: bool = false
+}
+
+/// The facts of a function whose call does nothing, and of one that can only raise an error.
+pub const CALLS_NOTHING: u32 = 4
+pub const CALLS_THROW: u32 = 8
+
+/// The effects that `CALLS_NOTHING` and `CALLS_THROW` stand for.
+pub fn first_called() -> Vec<Effects> { [Effects {}, throwing()] }
+
+pub fn throwing() -> Effects { Effects { throws: true } }
+
+/// The effects of code nothing is known about.
+pub fn unknown() -> Effects {
+    Effects { reads_any: true, writes_any: true, reads_heap: true, writes_heap: true, throws: true, allocates: true }
+}
+
+priv fn read_heap() -> Effects { Effects { throws: true, reads_heap: true } }
+
+priv fn write_heap() -> Effects { Effects { throws: true, reads_heap: true, writes_heap: true } }
+
+priv fn add_keys(mut to: Vec<u32>, from: Vec<u32>) {
+    for key in from {
+        if !to.contains(key) { to.push(key) }
+    }
+}
+
+/// Counts what `other` does in `e` too.
+pub fn Effects.add(mut e: Effects, other: Effects) {
+    add_keys(mut e.reads, other.reads)
+    add_keys(mut e.writes, other.writes)
+    e.reads_any = e.reads_any || other.reads_any
+    e.writes_any = e.writes_any || other.writes_any
+    e.reads_heap = e.reads_heap || other.reads_heap
+    e.writes_heap = e.writes_heap || other.writes_heap
+    e.throws = e.throws || other.throws
+    e.allocates = e.allocates || other.allocates
+}
+
+/// The effects of doing both.
+pub fn both(x: Effects, y: Effects) -> Effects {
+    let out = x.clone()
+    out.add(y)
+    out
+}
+
+// ---- Keys of variables ----
+
+const TEMP_KEY: u32 = 1 << 30
+const NAME_KEY: u32 = 1 << 31
+
+/// The variable that the name or temporary `e` stands for. The three kinds of key are the
+/// program's variables, temporaries, and names only the compiler knows.
+priv fn key_of(e: luau.Expr) -> u32 {
+    match e {
+        .Name { name, sym, .. } => if sym != luau.FREE { sym } else { NAME_KEY + hashed(name) }
+        .Temp { id, sym, .. } => if sym != luau.FREE { sym } else { TEMP_KEY + id }
+        _ => NAME_KEY
+    }
+}
+
+/// Two names with one hash only cost a variable that was not needed.
+priv fn hashed(name: str) -> u32 {
+    let h: u64 = 5381
+    for i in 0..name.len() { h = (h * 33 + name.byte(i).to_u64()) % 1073741824 }
+    h.to_u32()
+}
+
+/// Whether `e` is a temporary, which code of the program cannot name.
+priv fn is_temp_key(key: u32) -> bool { key >= TEMP_KEY && key < NAME_KEY }
+
+priv fn Lower.key_exposed(l: Lower, key: u32, writes: bool) -> bool {
+    if key >= TEMP_KEY { !is_temp_key(key) } else { l.is_exposed(key, writes) }
+}
+
+/// Whether a function other than the one that declares the variable `e` uses it.
+pub fn Lower.is_captured(l: Lower, e: luau.Expr) -> bool { l.key_exposed(key_of(e), false) }
+
+/// Whether `e` is a variable of the program that something may give another value.
+pub fn Lower.can_rebind(l: Lower, e: luau.Expr) -> bool { e.is_id() && !l.is_fixed(e) && !is_temp_key(key_of(e)) }
+
+// ---- Questions about effects ----
+
+priv fn Lower.any_exposed(l: Lower, keys: Vec<u32>, writes: bool) -> bool {
+    for key in keys {
+        if l.key_exposed(key, writes) { return true }
+    }
+    false
+}
+
+/// Whether something reads a variable the other writes.
+priv fn Lower.read_meets_write(l: Lower, reader: Effects, writer: Effects) -> bool {
+    if reader.reads_any && (writer.writes_any || l.any_exposed(writer.writes, false)) || writer.writes_any && l.any_exposed(reader.reads, true) { return true }
+    for key in reader.reads {
+        if writer.writes.contains(key) { return true }
+    }
+    false
+}
+
+priv fn Lower.writes_meet(l: Lower, x: Effects, y: Effects) -> bool {
+    if x.writes_any && y.writes_any || x.writes_any && l.any_exposed(y.writes, true) || y.writes_any && l.any_exposed(x.writes, true) { return true }
+    for key in x.writes {
+        if y.writes.contains(key) { return true }
+    }
+    false
+}
+
+priv fn writes_something(e: Effects) -> bool {
+    if e.writes_heap || e.writes_any { return true }
+    for key in e.writes {
+        if !is_temp_key(key) { return true }
+    }
+    false
+}
+
+/// Whether running `x` and `y` in either order does the same.
+pub fn Lower.commute(l: Lower, x: Effects, y: Effects) -> bool {
+    !(l.read_meets_write(x, y) || l.read_meets_write(y, x) || l.writes_meet(x, y)
+        || x.reads_heap && y.writes_heap || x.writes_heap && (y.reads_heap || y.writes_heap)
+        // An error must not come after what it should have prevented.
+        || x.throws && (y.throws || writes_something(y)) || y.throws && writes_something(x))
+}
+
+/// Whether nobody would notice if it did not run.
+pub fn Effects.can_discard(e: Effects) -> bool { !e.throws && !writes_something(e) }
+
+/// Whether running it twice gives what running it once does.
+pub fn Effects.can_repeat(e: Effects) -> bool { e.can_discard() && !e.allocates }
+
+// ---- What the compiler's own names do ----
+
+/// What a call of `name` or `lib.name` does when the compiler wrote it. Nothing for a
+/// function that may do anything; `is_builtin` says whether it can at least not be replaced.
+priv fn contract(lib: str, name: str) -> Option<Effects> {
+    if lib == "table" {
+        return match name {
+            "unpack" | "concat" => .Some(read_heap())
+            "insert" | "remove" | "clear" | "move" => .Some(write_heap())
+            "create" | "pack" => .Some(Effects { throws: true, allocates: true })
+            _ => .None
+        }
+    }
+    if lib == "string" {
+        return match name {
+            "split" => .Some(Effects { throws: true, allocates: true })
+            "byte" | "find" | "lower" | "match" | "rep" | "reverse" | "sub" | "upper" => .Some(throwing())
+            _ => .None
+        }
+    }
+    if lib != "" { return .None }
+    match name {
+        "type" | "typeof" => .Some(Effects {})
+        "assert" | "error" | "select" => .Some(throwing())
+        "next" | "unpack" => .Some(read_heap())
+        _ => .None
+    }
+}
+
+priv fn is_builtin(lib: str, name: str) -> bool {
+    if lib == "string" || lib == "table" && name == "find" || lib == "" && name == "self" { return true }
+    contract(lib, name) is .Some(_)
+}
+
+/// `lib` and `name` of a name the compiler wrote.
+priv fn builtin_name(e: luau.Expr) -> Option<(str, str)> {
+    match e {
+        .Name { name, sym, .. } => if sym == luau.FREE { .Some(("", name.clone())) } else { .None }
+        .Prop { base, name, .. } => {
+            if base.view() is .Name { name: lib, sym, .. } && sym == luau.FREE { return .Some((lib.clone(), name.clone())) }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Whether reading `e` always gives the same value.
+pub fn Lower.is_fixed(l: Lower, e: luau.Expr) -> bool {
+    let sym = match e {
+        .Name { sym, .. } | .Temp { sym, .. } => sym
+        .Prop { .. } => luau.FREE
+        _ => { return false }
+    }
+    if sym != luau.FREE { return l.is_constant(sym) }
+    if builtin_name(e) is .Some(parts) { is_builtin(parts.0, parts.1) } else { false }
+}
+
+// ---- Effects of Luau ----
+
+/// Marks what calling a function does, for `Expr.with`.
+pub fn Lower.calling(mut l: Lower, move e: Effects) -> u32 {
+    l.called.push(move e)
+    l.called.len().to_u32() * luau.CALLED
+}
+
+/// What `call` does itself, once its parts are there.
+priv fn Lower.call_effects(l: Lower, callee: luau.Expr) -> Effects {
+    if builtin_name(callee) is .Some(parts) && contract(parts.0, parts.1) is .Some(known) { return known }
+    let at = callee.facts() / luau.CALLED
+    if at > 0 { l.called[at - 1].clone() } else { unknown() }
+}
+
+/// What writing `target` does.
+pub fn Lower.write_effects(l: Lower, target: luau.Expr) -> Effects {
+    // Writing a member can run `__newindex`, or what an instance's signals call.
+    if target.is_id() { Effects { writes: [key_of(target)] } } else { unknown() }
+}
+
+/// What `e` does itself, leaving out its parts.
+pub fn Lower.own_effects(l: Lower, e: luau.Expr) -> Effects {
+    match e {
+        .Name { .. } | .Temp { .. } => Effects { reads: [key_of(e)] }
+        .Call { callee, .. } => l.call_effects(callee.view())
+        .Method { .. } => unknown()
+        .Array(_) | .Table(_) | .Func { .. } => Effects { allocates: true }
+        .Set(_) => Effects { allocates: true, throws: true }
+        .Prop { facts, .. } | .Index { facts, .. } => if facts & luau.STABLE != 0 { Effects {} } else { unknown() }
+        .Interp(parts) => {
+            for p in parts {
+                if p is .Value(value) && !value.holds_primitive() { return unknown() }
+            }
+            Effects {}
+        }
+        .Un { op, expr, .. } => if op == "#" && !expr.view().holds_primitive() { unknown() } else { Effects {} }
+        .Bin { op, left, right, .. } => {
+            // Two tables can have an `__eq`.
+            if (op == "==" || op == "~=") && !left.view().holds_primitive() && !right.view().holds_primitive() { unknown() } else { Effects {} }
+        }
+        _ => Effects {}
+    }
+}
+
+/// What a key of a table does: a `nil` or a NaN is an error.
+pub fn key_effects(key: luau.Expr) -> Effects {
+    if key is .Str { .. } || key is .Num(text) && is_finite(syntax.number_value(text) ?? 0.0) { Effects {} } else { throwing() }
+}
+
+priv fn is_finite(n: f64) -> bool { n - n == 0.0 }
+
+/// What evaluating `e` does.
+pub fn Lower.effects(l: Lower, e: luau.Expr) -> Effects {
+    let out = Effects {}
+    l.count(mut out, e)
+    out
+}
+
+/// What running `body` does.
+pub fn Lower.effects_of(l: Lower, body: Vec<luau.Stmt>) -> Effects {
+    let out = Effects {}
+    l.count_all(mut out, body)
+    out
+}
+
+pub fn Lower.count_each(l: Lower, mut out: Effects, list: Vec<luau.Expr>) {
+    for e in list { l.count(mut out, e) }
+}
+
+pub fn Lower.count(l: Lower, mut out: Effects, e: luau.Expr) {
+    if l.is_fixed(e) { return }
+    out.add(l.own_effects(e))
+    match e {
+        .Prop { base, .. } => l.count(mut out, base.view())
+        .Index { base, index, .. } => {
+            l.count(mut out, base.view())
+            l.count(mut out, index.view())
+        }
+        .Call { callee, args, .. } => {
+            l.count(mut out, callee.view())
+            l.count_each(mut out, args)
+        }
+        .Method { base, args, .. } => {
+            l.count(mut out, base.view())
+            l.count_each(mut out, args)
+        }
+        .Paren { expr, .. } | .Un { expr, .. } => l.count(mut out, expr.view())
+        .Bin { left, right, .. } => {
+            l.count(mut out, left.view())
+            l.count(mut out, right.view())
+        }
+        .If { cond, yes, no, .. } => {
+            l.count(mut out, cond.view())
+            l.count(mut out, yes.view())
+            l.count(mut out, no.view())
+        }
+        .Interp(parts) => {
+            for p in parts {
+                if p is .Value(value) { l.count(mut out, value) }
+            }
+        }
+        .Array(items) | .Set(items) => l.count_each(mut out, items)
+        .Table(fields) => {
+            for f in fields {
+                out.add(key_effects(f.key))
+                l.count(mut out, f.key)
+                l.count(mut out, f.value)
+            }
+        }
+        // Making a function does not run its body.
+        .Func { .. } | .None | .Nil | .True | .False | .Num(_) | .Str { .. } | .VarArgs | .Name { .. } | .Temp { .. } => {}
+    }
+}
+
+pub fn Lower.count_all(l: Lower, mut out: Effects, body: Vec<luau.Stmt>) {
+    for s in body { l.count_statement(mut out, s) }
+}
+
+priv fn Lower.count_writes(l: Lower, mut out: Effects, targets: Vec<luau.Expr>) {
+    for t in targets { out.add(l.write_effects(t)) }
+    l.count_each(mut out, targets)
+}
+
+pub fn Lower.count_statement(l: Lower, mut out: Effects, s: luau.Stmt) {
+    match s {
+        .Local { names, values } => {
+            l.count_writes(mut out, names)
+            l.count_each(mut out, values)
+        }
+        .AssignAll { targets, values } => {
+            l.count_writes(mut out, targets)
+            l.count_each(mut out, values)
+        }
+        .Assign { target, value, .. } => {
+            out.add(l.write_effects(target))
+            l.count(mut out, target)
+            l.count(mut out, value)
+        }
+        .Call(expr) => l.count(mut out, expr)
+        .Return(values) => l.count_each(mut out, values)
+        .Do(body) => l.count_all(mut out, body)
+        // It may never end.
+        .While { cond, body } | .Repeat { cond, body } => {
+            out.add(unknown())
+            l.count(mut out, cond)
+            l.count_all(mut out, body)
+        }
+        .If { cond, yes, no, .. } => {
+            l.count(mut out, cond)
+            l.count_all(mut out, yes)
+            l.count_all(mut out, no)
+        }
+        .NumFor { range, body } => {
+            out.add(throwing())
+            l.count(mut out, range.view().name)
+            l.count(mut out, range.view().from)
+            l.count(mut out, range.view().to)
+            if range.view().step is .Some(step) { l.count(mut out, step) }
+            l.count_all(mut out, body)
+        }
+        // Going over a table can run its `__iter`.
+        .For { names, expr, body } => {
+            out.add(unknown())
+            l.count_each(mut out, names)
+            l.count(mut out, expr)
+            l.count_all(mut out, body)
+        }
+        .Func { name, params, body, .. } => {
+            out.add(unknown())
+            l.count(mut out, name)
+            l.count_each(mut out, params)
+            l.count_all(mut out, body)
+        }
+        .Break | .Continue | .Comment(_) => {}
+    }
+}
+
+// ---- Effects of calling a function ----
+
+priv fn add_locals(mut out: Vec<u32>, body: Vec<luau.Stmt>) {
+    for s in body {
+        match s {
+            .Local { names, .. } => {
+                for n in names { out.push(key_of(n)) }
+            }
+            .Do(inner) => add_locals(mut out, inner)
+            .While { body: inner, .. } | .Repeat { body: inner, .. } => add_locals(mut out, inner)
+            .If { yes, no, .. } => {
+                add_locals(mut out, yes)
+                add_locals(mut out, no)
+            }
+            .NumFor { range, body: inner } => {
+                out.push(key_of(range.view().name))
+                add_locals(mut out, inner)
+            }
+            .For { names, body: inner, .. } => {
+                for n in names { out.push(key_of(n)) }
+                add_locals(mut out, inner)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The fact that calling a function with these parameters and this body does what the body
+/// does. What belongs to the call itself is left out.
+pub fn Lower.calls_body(mut l: Lower, params: Vec<luau.Expr>, body: Vec<luau.Stmt>) -> u32 {
+    let locals: Vec<u32> = []
+    for p in params { locals.push(key_of(p)) }
+    add_locals(mut locals, body)
+    let all = l.effects_of(body)
+    all.reads = [key for key in all.reads if !is_temp_key(key) && !locals.contains(key)]
+    all.writes = [key for key in all.writes if !is_temp_key(key) && !locals.contains(key)]
+    l.calling(move all)
+}

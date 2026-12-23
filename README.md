@@ -30,6 +30,24 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 
+### The order of evaluation
+
+roblox-ts keeps a value in a variable only when what runs before its use could change it. To
+know that, lowering asks what a piece of Luau does: `l.effects(expr)` and
+`l.effects_of(statements)` in `lower/effects.blood`, then `l.commute(x, y)`.
+
+| To lower | Call |
+|---|---|
+| Several expressions that run in order | `l.in_order(a, mut out, ids)`, or `l.ordered` when they are lowered already |
+| The arguments of a call | `l.args_in_order(a, mut out, ids)`, which also says what they do |
+| A macro, or anything that uses its operands in its own order | `l.plan(operands)`, then `l.settle(...)` |
+| A place that is written after a value is worked out | `l.slot(...)`, then `l.steady_slot(...)` |
+| An expression whose value is dropped | `l.dropped(expr)` |
+
+What the effects depend on is marked on the Luau tree: which variable a name stands for, and
+the facts at the top of `luau/tree.blood`. `l.expr` and `l.declared` mark what they make. A
+variable of the program must come from one of them: `luau.name` is for names of the compiler.
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that
@@ -71,8 +89,9 @@ Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong.
 
-Files import and export in every form: lists, names that are strings, `export default`, `export =`,
-`import x = require()`, `import()`, and variables that change.
+Files import and export in every form: lists, names that are strings, `export default`, `export =`
+and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
+that change.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
@@ -92,8 +111,7 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
 ## What does not yet
 
 - In projects: declaration files (`declaration`, `composite`), project references, transformers,
-  watch mode, JSON modules, `verbatimModuleSyntax` and the other options `project/options.blood` lists,
-  and importing a property of an `export =` value by its name.
+  watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - `declare module`, and an exported `let` in a namespace written `module A`.

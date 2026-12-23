@@ -87,27 +87,33 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let base = move start
     let takes_self = false
     let self_arg: luau.Expr = .None
+    // What runs once the object is there: a computed key, then the test of the member.
+    let body: Vec<luau.Stmt> = []
     if compound {
         takes_self = l.takes_self(a, item.access, l.c.node_ty[item.access])
+        let is_super = a.nodes[a.children(item.access)[0]].data is .Super
         if item.call_opt && takes_self {
-            self_arg = l.keep(mut out, move base, "self")
-            base = self_arg.clone()
+            if is_super {
+                self_arg = luau.name("self")
+            } else {
+                self_arg = l.keep(mut out, move base, "self")
+                base = self_arg.clone()
+            }
         }
         if item.opt { base = l.store(a, mut out, mut temp, base, last) }
         if item.call_opt {
             match a.nodes[item.access].data {
                 .Member { name, .. } => { base = luau.prop(move base, name) }
-                .Index { object, index, .. } => {
-                    let by = l.expr(a, mut out, index)
-                    base = luau.index(move base, l.array_index(l.type_of(a, object), move by))
+                .Index { .. } => {
+                    let parts = l.keyed(a, mut body, item.access, move base)
+                    base = luau.index(luau.take(mut parts.0), luau.take(mut parts.1))
                 }
                 _ => {}
             }
         }
     }
-    // Everything past this point only runs when the value is there.
-    let body: Vec<luau.Stmt> = []
     let id = l.store(a, mut body, mut temp, base, last)
+    // Everything past this point only runs when the value is there.
     let inside: Vec<luau.Stmt> = []
     let next: luau.Expr = .None
     if compound && item.call_opt {
@@ -116,7 +122,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             return .None
         }
         let .Call { args, .. } = a.nodes[item.node].data else { return .None }
-        let given = l.in_order(a, mut inside, args)
+        let given = l.args(a, mut inside, args)
         if takes_self {
             let all: Vec<luau.Expr> = [move self_arg]
             all.append_move(move given)
@@ -130,8 +136,8 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let used = !(value is .None) && !is_statement(a, item.node)
     if used && !same_temp(id, value) {
         inside.push(.Assign { target: id.clone(), op: "=", value: move value })
-    } else if value.is_call() {
-        inside.push(.Call(move value))
+    } else if !l.effects(value).can_discard() {
+        inside.append_move(l.dropped(move value))
     }
     body.push(nil_check(id, move inside))
     if compound && item.opt && item.call_opt {
@@ -142,14 +148,33 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     if used { id } else { .None }
 }
 
+/// Whether statements made of `before`, or the reading of `next`, could change `value` when
+/// they go between it and its use.
+priv fn Lower.is_disturbed(l: Lower, value: luau.Expr, before: Vec<luau.Stmt>, next: luau.Expr) -> bool {
+    let between = l.effects_of(before)
+    if value.is_late_read() { l.count(mut between, next) }
+    !l.commute(l.effects(value), between)
+}
+
+/// The object and the key of the access `id`, to be called or tested.
+pub fn Lower.keyed(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move base: luau.Expr) -> (luau.Expr, luau.Expr) {
+    let .Index { object, index, .. } = a.nodes[id].data else { return (move base, .None) }
+    let before: Vec<luau.Stmt> = []
+    let key = l.expr(a, mut before, index)
+    let from = move base
+    if l.is_disturbed(from, before, key) { from = l.keep(mut out, move from, "exp") }
+    out.append_move(move before)
+    (move from, l.array_index(l.type_of(a, object), move key))
+}
+
 /// Lowers one step on a base known to be there.
 pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: Item, move base: luau.Expr) -> luau.Expr {
     match a.nodes[item.node].data {
         .Member { object, name, .. } => {
             l.not_any(a, object)
             l.not_method(a, item.node)
-            let whole = luau.prop(move base, name)
-            l.deleted(a, mut out, item.node, move whole)
+            let whole = l.deleted(a, mut out, item.node, luau.prop(move base, name))
+            l.mark_member(a, item.node, move whole)
         }
         .Index { object, index, .. } => {
             l.not_any(a, object)
@@ -159,14 +184,12 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
             let by = l.expr(a, mut before, index)
             let from = move base
             let several = l.c.is_lua_tuple(l.bound(l.c.non_null(l.type_of(a, object))))
-            if before.len() > 0 {
-                if several { from = .Array([move from]) }
-                from = l.keep(mut out, move from, "exp")
-                out.append_move(move before)
-            }
-            if several && from.is_call() { return l.pick(move from, move by) }
-            let whole = luau.index(move from, l.array_index(l.type_of(a, object), move by))
-            l.deleted(a, mut out, item.node, move whole)
+            if several && from.is_call() { from = .Array([move from]) }
+            if l.is_disturbed(from, before, by) { from = l.keep(mut out, move from, "exp") }
+            out.append_move(move before)
+            if several && from.tuple_call() is .Some(call) && is_position(by) && !is_deleted(a, item.node) { return l.pick(move call, move by) }
+            let whole = l.deleted(a, mut out, item.node, luau.index(move from, l.array_index(l.type_of(a, object), move by)))
+            l.mark_member(a, item.node, move whole)
         }
         .Call { args, .. } => {
             if item.access == item.node { l.plain_call(a, mut out, item.node, move base, args) } else { l.member_call(a, mut out, item.node, item.access, move base, args) }
@@ -175,9 +198,17 @@ pub fn Lower.step(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, item: It
     }
 }
 
+/// Whether `select` can take the value at `index`, which counts from 0.
+priv fn is_position(index: luau.Expr) -> bool {
+    let .Some(n) = luau.literal_value(index) else { return false }
+    n >= 0.0 && n < 2147483647.0 && n.to_i64().to_f64() == n
+}
+
+priv fn is_deleted(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(a.skip_up(id))].data is .Unary { op: .Delete, .. } }
+
 /// Writes `nil` when the access is what `delete` deletes.
 pub fn Lower.deleted(l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move whole: luau.Expr) -> luau.Expr {
-    if a.nodes[a.parent(a.skip_up(id))].data is .Unary { op: .Delete, .. } {
+    if is_deleted(a, id) {
         out.push(.Assign { target: move whole, op: "=", value: .Nil })
         return .None
     }
@@ -198,16 +229,22 @@ pub fn Lower.solid_args(mut l: Lower, a: syntax.Ast, callee: u32, mut values: Ve
     if !l.is_native(a, callee) { return }
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Call { .. } && l.maybe(l.type_of(a, args[i]), .Undefined) {
-            values[i] = .Paren(Box.new(luau.take(mut values[i])))
+            values[i] = luau.paren(luau.take(mut values[i]))
         }
     }
 }
 
-pub fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
+/// Reports a `...` with an argument after it.
+pub fn Lower.check_spreads(mut l: Lower, a: syntax.Ast, args: Vec<u32>) {
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Spread(_) && i + 1 < args.len() { l.report(args[i], "Spread element must come last in a list of arguments!") }
     }
-    l.in_order(a, mut out, args)
+}
+
+/// The arguments of a call whose function cannot be affected by them.
+pub fn Lower.args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> Vec<luau.Expr> {
+    l.check_spreads(a, args)
+    l.args_in_order(a, mut out, args).0
 }
 
 pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, move base: luau.Expr, args: Vec<u32>) -> luau.Expr {
@@ -216,88 +253,137 @@ pub fn Lower.plain_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id
     if a.nodes[callee].data is .Super { return l.super_call(a, mut out, callee, args) }
     let inner = a.skip_down(callee)
     if a.nodes[inner].data is .Ident(name) && l.c.b.syms[l.c.b.of[inner]].lib && is_call_macro(name) {
-        let values = l.macro_args(a, mut out, callee, args)
-        return l.gathered(a, id, l.call_macro(a, mut out, name, values, args, id))
+        return l.macro_call(a, mut out, id, callee, move base, args, .None)
     }
     let before: Vec<luau.Stmt> = []
     let values = l.args(a, mut before, args)
     l.solid_args(a, callee, mut values, args)
     let func = move base
-    if before.len() > 0 && l.might_change(a, func, .Some(callee)) { func = l.keep(mut out, move func, "fn") }
+    if before.len() > 0 && !l.commute(l.effects(func), l.effects_of(before)) { func = l.keep(mut out, move func, "fn") }
     out.append_move(move before)
+    // Nothing goes before the `.`, but the function still expects it.
+    if l.takes_self(a, callee, l.c.non_null(l.type_of(a, callee))) {
+        let all: Vec<luau.Expr> = [.Nil]
+        all.append_move(move values)
+        values = move all
+    }
     l.gathered(a, id, luau.call(luau.indexable(move func), move values))
 }
 
-/// Arguments of a macro, which may use them more than once and in any order.
-pub fn Lower.macro_args(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> Vec<luau.Expr> {
-    let spreads = args.len() > 0 && a.nodes[args[args.len() - 1]].data is .Spread(_)
-    let values = if spreads { l.spread_across(a, mut out, callee, args) } else { l.args(a, mut out, args) }
-    let kept: Vec<luau.Expr> = []
-    for i in 0..values.len() {
-        let value = luau.take(mut values[i])
-        if l.might_change(a, value, if i < args.len() { .Some(args[i]) } else { .None }) {
-            let name = name_or(value, "arg$i")
-            value = l.keep(mut out, move value, name)
+const NO_VARARG_SPREAD: str = "Macros which use variadic arguments do not support spread expressions!"
+
+/// A call of a macro: the method `found`, or one of `CALL_MACROS`. `callee` is what is
+/// called and `base` its object, or the macro itself.
+pub fn Lower.macro_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, callee: u32, move base: luau.Expr, args: Vec<u32>, move found: Option<Macro>) -> luau.Expr {
+    l.check_spreads(a, args)
+    let items: Vec<Operand> = [Operand { expr: move base }]
+    for arg in args {
+        let before: Vec<luau.Stmt> = []
+        let value = l.expr(a, mut before, arg)
+        let .Spread(expr) = a.nodes[arg].data else {
+            // A call that gives nothing would give the macro one argument less.
+            if value.is_call() && l.maybe(l.type_of(a, arg), .Undefined) { value = luau.paren(move value) }
+            items.push(Operand { expr: move value, before: move before })
+            continue
         }
-        kept.push(move value)
+        let sigs = l.c.calls_of(a, l.c.non_null(l.type_of(a, callee)))
+        if sigs.len() > 0 {
+            let params = l.c.t.sigs[sigs[0]].params.clone()
+            if params.len() > 0 && params[params.len() - 1].rest {
+                l.report(arg, NO_VARARG_SPREAD)
+                return .None
+            }
+        }
+        let .Tuple { items: types, .. } = l.c.t.kinds[l.type_of(a, expr)] else {
+            l.report(arg, "roblox-ts can only spread a plain tuple into a macro")
+            return .None
+        }
+        if types.len() == 0 {
+            before.push(.Local { names: [l.temp("")], values: [move value] })
+            items.push(Operand { expr: .None, before: move before })
+            continue
+        }
+        let names: Vec<luau.Expr> = []
+        for i in 0..types.len() { names.push(l.temp("spread$i")) }
+        before.push(.Local { names: names.clone(), values: [move value] })
+        for name in names { items.push(Operand { expr: name.clone(), before: std.mem.take(mut before) }) }
     }
-    kept
+    let p = l.plan(move items)
+    let given: Vec<luau.Expr> = []
+    for i in 1..p.refs.len() {
+        if !(p.refs[i] is .None) { given.push(p.refs[i].clone()) }
+    }
+    let body: Vec<luau.Stmt> = []
+    let name = ""
+    let result: luau.Expr = .None
+    if found is .Some(method) {
+        result = l.run_macro(a, mut body, id, Macro { owner: method.owner.clone(), name: method.name.clone() }, p.refs[0].clone(), move given)
+    } else if a.nodes[a.skip_down(callee)].data is .Ident(text) {
+        name = text.clone()
+        result = l.call_macro(a, mut body, name, given, args, id)
+    }
+    let value = l.settle(mut out, move p, move body, move result)
+    if name == "identity" || name == "assert" || value is .None { return value }
+    l.gathered(a, id, move value)
 }
 
 /// `object.method(args)` and `object[key](args)`.
 pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, access: u32, move base: luau.Expr, args: Vec<u32>) -> luau.Expr {
-    let from = move base
     let object = a.children(access)[0]
     l.not_any(a, object)
+    if a.nodes[access].data is .Index { index, .. } { l.not_any(a, index) }
     l.not_any(a, access)
     if a.nodes[object].data is .Super { return l.super_call(a, mut out, access, args) }
-    if l.macro_of(a, access) is .Some(found) {
-        let before: Vec<luau.Stmt> = []
-        let values = l.macro_args(a, mut before, access, args)
-        if before.len() > 0 && l.might_change(a, from, .Some(object)) {
-            let name = name_or(from, "exp")
-            from = l.keep(mut out, move from, name)
-        }
-        out.append_move(move before)
-        return l.gathered(a, id, l.run_macro(a, mut out, id, found, move from, move values))
+    if l.macro_of(a, access) is .Some(found) { return l.macro_call(a, mut out, id, access, move base, args, .Some(found)) }
+    let from = move base
+    let key: luau.Expr = .None
+    if a.nodes[access].data is .Member { name, .. } {
+        key = luau.string(name)
+    } else {
+        let parts = l.keyed(a, mut out, access, move from)
+        from = luau.take(mut parts.0)
+        key = luau.take(mut parts.1)
     }
-    let takes_self = l.takes_self(a, access, l.type_of(a, access))
+    l.gathered(a, id, l.ordered_call(a, mut out, access, move from, key, args))
+}
+
+/// `from[key]`, or `from.key` when that is how the program says it.
+priv fn Lower.member(mut l: Lower, a: syntax.Ast, access: u32, from: luau.Expr, key: luau.Expr) -> luau.Expr {
+    let read = if a.nodes[access].data is .Member { name, .. } { luau.prop(from.clone(), name) } else { luau.index(from.clone(), key.clone()) }
+    l.mark_member(a, access, move read)
+}
+
+/// Calls the member `key` of `base`, which is read before the arguments run.
+priv fn Lower.ordered_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, access: u32, move base: luau.Expr, key: luau.Expr, args: Vec<u32>) -> luau.Expr {
+    let from = move base
+    l.check_spreads(a, args)
     let before: Vec<luau.Stmt> = []
-    if a.nodes[access].data is .Index { index, .. } {
-        let all: Vec<u32> = [index]
-        all.append_copy(args)
-        let values = l.args(a, mut before, all)
-        let by = luau.take(mut values[0])
-        let rest = values.slice(1, values.len())
-        l.solid_args(a, access, mut rest, args)
-        if before.len() > 0 && l.might_change(a, from, .Some(object)) {
-            let name = name_of(from)
-            from = l.keep(mut out, move from, name)
-        }
-        out.append_move(move before)
-        if takes_self {
-            let name = name_of(from)
-            from = l.keep_if_complex(mut out, move from, name)
-            let with_self: Vec<luau.Expr> = [from.clone()]
-            with_self.append_move(move rest)
-            rest = move with_self
-        }
-        return l.gathered(a, id, luau.call(luau.index(move from, l.array_index(l.type_of(a, object), move by)), move rest))
-    }
-    let .Member { name, .. } = a.nodes[access].data else { return .None }
-    let values = l.args(a, mut before, args)
+    let given = l.args_in_order(a, mut before, args)
+    let values = std.mem.take(mut given.0)
     l.solid_args(a, access, mut values, args)
-    if before.len() > 0 && l.might_change(a, from, .Some(object)) {
-        let kept_name = name_of(from)
-        from = l.keep(mut out, move from, kept_name)
+    let first = l.effects_of(before)
+    let takes_self = l.takes_self(a, access, l.type_of(a, access))
+    let callee = l.member(a, access, from, key)
+    let reading = l.effects(callee)
+    let keeps_callee = !l.commute(reading, first)
+    if takes_self && key is .Str { text: name, .. } && luau.is_name(name) {
+        let written = a.nodes[access].data is .Member { .. }
+        if l.is_stable_member(a, access) || (!keeps_callee && written) {
+            // `a:b(c)` can read `a` after it ran `c`.
+            if !l.commute(l.effects(from), if from.is_late_read() { given.1 } else { first }) { from = l.keep(mut out, move from, "self") }
+            out.append_move(move before)
+            return .Method { base: Box.new(luau.indexable(move from)), name: name.clone(), args: move values }
+        }
     }
+    // The `self` passed by hand is the object from before its member was read.
+    if takes_self && (!from.is_simple() || !l.commute(l.effects(from), both(reading, first))) {
+        from = l.keep(mut out, move from, "self")
+        callee = l.member(a, access, from, key)
+    }
+    if keeps_callee { callee = l.keep(mut out, move callee, "fn") }
     out.append_move(move before)
-    if !takes_self { return l.gathered(a, id, luau.call(luau.prop(move from, name), move values)) }
-    if luau.is_name(name) { return l.gathered(a, id, .Method { base: Box.new(luau.indexable(move from)), name: name.clone(), args: move values }) }
-    // `t:end()` is not Luau, so pass `self` by hand.
-    let kept_name = name_of(from)
-    from = l.keep_if_complex(mut out, move from, kept_name)
-    let with_self: Vec<luau.Expr> = [from.clone()]
-    with_self.append_move(move values)
-    l.gathered(a, id, luau.call(luau.prop(move from, name), move with_self))
+    if !takes_self { return luau.call(move callee, move values) }
+    let all: Vec<luau.Expr> = [move from]
+    all.append_move(move values)
+    luau.call(move callee, move all)
 }

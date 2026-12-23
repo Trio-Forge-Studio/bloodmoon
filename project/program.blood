@@ -66,6 +66,7 @@ pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loa
         }
     }
     for i in r.order {
+        r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
         // A comment in the file goes before the project's option.
         let own = r.ast.files[i].text.contains("@jsx")
         if own { continue }
@@ -95,6 +96,12 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
     let text = read_file(path)?
+    if path.ends_with(".json") {
+        let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
+        // To its importers it is a module whose whole is that value.
+        let _ = r.parse(path, "export = ($text);", .Package)?
+        return
+    }
     let declares = source_ext(path) == ".d.ts"
     for ref in library.refs(text) {
         r.loader.follow(path, ref) catch {

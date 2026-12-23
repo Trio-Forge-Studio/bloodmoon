@@ -56,7 +56,7 @@ priv fn Printer.stmts(mut p: Printer, body: Vec<Stmt>) {
 
 priv fn open_right(e: Expr) -> bool {
     match e {
-        .Name(_) | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren(_) => true
+        .Name { .. } | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren { .. } => true
         .Bin { right, .. } => open_right(right.view())
         .Un { expr, .. } => open_right(expr.view())
         .If { no, .. } => open_right(no.view())
@@ -76,7 +76,7 @@ priv fn ends_open(s: Stmt) -> bool {
 
 priv fn paren_left(e: Expr) -> bool {
     match e {
-        .Paren(_) => true
+        .Paren { .. } => true
         .Call { callee, .. } => paren_left(callee.view())
         .Method { base, .. } => paren_left(base.view())
         .Prop { base, .. } => paren_left(base.view())
@@ -245,7 +245,7 @@ priv fn Printer.comment(mut p: Printer, text: str) {
     let from: u64 = 0
     for i in 0..text.len() + 1 {
         if i == text.len() || text.byte(i) == '\n' {
-            p.line(text[from..i])
+            if text[from..i].trim().is_empty() { p.out.push("\n") } else { p.line(text[from..i]) }
             from = i + 1
         }
     }
@@ -297,32 +297,32 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         .True => p.out.push("true")
         .False => p.out.push("false")
         .Num(text) => p.out.push(if text.starts_with("0o") || text.starts_with("0O") { syntax.plain_number(text) } else { text.clone() })
-        .Str(text) => p.string(text, false)
+        .Str { text, quote } => p.string(text, quote, false)
         .VarArgs => p.out.push("...")
-        .Name(name) => p.out.push(name)
+        .Name { name, .. } => p.out.push(name)
         .Temp { id, .. } => p.out.push(p.names.of[id])
-        .Prop { base, name } => {
+        .Prop { base, name, .. } => {
             p.expr(base.view())
             if is_name(name) {
                 p.out.push(".")
                 p.out.push(name)
             } else {
                 p.out.push("[")
-                p.string(name, true)
+                p.string(name, 0, true)
                 p.out.push("]")
             }
         }
-        .Index { base, index } => {
+        .Index { base, index, .. } => {
             p.expr(base.view())
             p.key(index.view(), ".")
         }
-        .Call { callee, args } => {
+        .Call { callee, args, .. } => {
             p.expr(callee.view())
             p.out.push("(")
             p.list(args)
             p.out.push(")")
         }
-        .Method { base, name, args } => {
+        .Method { base, name, args, .. } => {
             p.expr(base.view())
             p.out.push(":")
             p.out.push(name)
@@ -330,7 +330,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             p.list(args)
             p.out.push(")")
         }
-        .Paren(expr) => {
+        .Paren { expr, .. } => {
             if innermost(expr.view()) {
                 p.expr(expr.view())
             } else {
@@ -339,7 +339,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push(")")
             }
         }
-        .Func { params, varargs, body } => {
+        .Func { params, varargs, body, .. } => {
             p.head("function", params, varargs)
             if body.len() == 0 {
                 p.out.push(" end")
@@ -350,19 +350,19 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push("end")
             }
         }
-        .Bin { op, left, right } => {
+        .Bin { op, left, right, .. } => {
             let mine = precedence(e)
             p.operand(left.view(), mine, false)
             p.sign(op)
             p.operand(right.view(), mine, true)
         }
-        .Un { op, expr } => {
+        .Un { op, expr, .. } => {
             p.out.push(op)
             // `--` would open a comment.
             if op == "not" || (op == "-" && expr.view() is .Un { op: inner, .. } && inner == "-") { p.out.push(" ") }
             p.operand(expr.view(), 7, false)
         }
-        .If { cond, yes, no } => {
+        .If { cond, yes, no, .. } => {
             p.out.push("if ")
             p.operand(cond.view(), 1, false)
             p.out.push(" then ")
@@ -403,13 +403,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             p.depth += 1
             for i in items {
                 p.indent()
-                if i is .Str(text) && is_name(text) {
-                    p.out.push(text)
-                } else {
-                    p.out.push("[")
-                    if i is .Str(text) { p.string(text, true) } else { p.expr(i) }
-                    p.out.push("]")
-                }
+                p.key(i, "")
                 p.out.push(" = true,\n")
             }
             p.depth -= 1
@@ -439,13 +433,13 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
 
 /// `a` after `dot` when the key is a name, else `[key]`.
 priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
-    if key is .Str(text) {
+    if key is .Str { text, quote } {
         if is_name(text) {
             p.out.push(dot)
             p.out.push(text)
         } else {
             p.out.push("[")
-            p.string(text, true)
+            p.string(text, quote, true)
             p.out.push("]")
         }
         return
@@ -458,7 +452,7 @@ priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
 /// Whether parentheses around `e` would hold nothing but a simple expression.
 priv fn innermost(e: Expr) -> bool {
     match e {
-        .Paren(inner) => innermost(inner.view())
+        .Paren { expr: inner, .. } => innermost(inner.view())
         _ => e.is_simple()
     }
 }
@@ -469,7 +463,11 @@ priv fn Printer.quoted(mut p: Printer, text: str, quote: str) {
     p.out.push(quote)
 }
 
-priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
+priv fn Printer.string(mut p: Printer, text: str, quote: u8, in_brackets: bool) {
+    if quote != 0 {
+        p.quoted(text, if quote == '\'' { "'" } else { "\"" })
+        return
+    }
     if !text.contains("\n") {
         if !text.contains("\"") {
             p.quoted(text, "\"")
@@ -486,15 +484,19 @@ priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
     p.out.push("$space[$eq[$text]$eq]$space")
 }
 
-/// Escapes braces, but for those of `\u{...}`, and line breaks.
+/// Escapes braces and line breaks. What is escaped already stays, as do the braces of `\u{...}`.
 priv fn Printer.interp_text(mut p: Printer, text: str) {
     let i: u64 = 0
     let from: u64 = 0
     while i < text.len() {
         let c = text.byte(i)
-        if c == '\\' && text[i..].starts_with("\\u{") {
-            while i < text.len() && text.byte(i) != '}' { i += 1 }
-            i += 1
+        if c == '\\' {
+            if text[i..].starts_with("\\u{") {
+                while i < text.len() && text.byte(i) != '}' { i += 1 }
+                i += 1
+            } else {
+                i += 2
+            }
             continue
         }
         if c == '{' || c == '}' || c == '\n' || c == '\r' {
@@ -523,7 +525,7 @@ test "operators keep their grouping" {
 test "temporaries avoid the names around them" {
     let body: Vec<Stmt> = [
         .Local { names: [.Temp { id: 1, name: "v" }], values: [number(1)] },
-        .Local { names: [.Name("_v")], values: [] },
+        .Local { names: [name("_v")], values: [] },
         .Do([.Local { names: [.Temp { id: 2, name: "v" }], values: [.Temp { id: 1, name: "v" }] }]),
         .Local { names: [.Temp { id: 3, name: "" }], values: [] }
     ]

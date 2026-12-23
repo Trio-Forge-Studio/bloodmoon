@@ -1,0 +1,72 @@
+namespace lower
+
+priv fn blank() -> Lower fails { syntax.Syntax } {
+    let a = syntax.parse_file(check.libraries()?, "t.ts", "let n = 0;\nconst f = () => n++;\nlet own = 0;\nown = n;\n")?
+    let c = check.check(a)
+    let used = usage(c.b, a, a.files.len() - 1)
+    Lower { c: move c, diags: [], next_temp: 1, renamed: Map.new(), hoisted: Set.new(), hoists: Map.new(), any_seen: Set.new(), place: Place.standard(), uses_runtime: false, class_ids: Map.new(), usage: move used }
+}
+
+/// The variable `name` of the test program.
+priv fn var(l: Lower, name: str) -> luau.Expr {
+    for i in 0..l.c.b.syms.len() {
+        if l.c.b.syms[i].name == name && !l.c.b.syms[i].lib { return l.symbol_name(i.to_u32(), name) }
+    }
+    .None
+}
+
+priv fn called(name: str) -> luau.Expr { luau.call(luau.name(name), []) }
+
+test "a call only disturbs the variables a closure writes" {
+    let l = blank()?
+    let work = l.effects(called("work"))
+    assert !l.commute(l.effects(var(l, "n")), work)
+    assert l.commute(l.effects(var(l, "own")), work)
+    // Nothing gives a constant another value, but reading a member can run code.
+    assert l.commute(l.effects(var(l, "f")), work)
+    assert !l.commute(l.effects(luau.prop(var(l, "own"), "x")), work)
+    assert l.effects(var(l, "n")).can_repeat() && !work.can_discard()
+}
+
+test "calling a function does what its body does" {
+    let l = blank()?
+    let own = var(l, "own")
+    let made = l.temp("x")
+    let body: Vec<luau.Stmt> = [
+        .Local { names: [made.clone()], values: [luau.number(1)] },
+        .Assign { target: own.clone(), op: "=", value: move made }
+    ]
+    let facts = l.calls_body([], body)
+    let does = l.effects(luau.call(luau.name("f").with(facts), []))
+    assert !l.commute(does, l.effects(own)) && l.commute(does, l.effects(var(l, "n")))
+    assert does.writes.len() == 1 && !does.throws
+}
+
+/// What `settle` makes of the operands `x` and `y` in `result`, as text.
+priv fn Lower.settled(mut l: Lower, move x: luau.Expr, move y: luau.Expr, once: bool) -> str {
+    let p = l.plan([Operand { expr: move x }, Operand { expr: move y }])
+    let first = p.refs[0].clone()
+    let second = p.refs[1].clone()
+    let out: Vec<luau.Stmt> = []
+    let value = if once { luau.lib_call("table", "find", [move first, move second]) } else { luau.binary(first.clone(), "and", luau.binary(move second, "or", first)) }
+    let result = l.settle(mut out, move p, [], move value)
+    out.push(.Return([move result]))
+    luau.print(out)
+}
+
+test "an operand is kept only when it would run twice or too late" {
+    let l = blank()?
+    assert l.settled(called("a"), called("b"), true) == "return table.find(a(), b())\n"
+    assert l.settled(called("a"), luau.number(2), false) == "local _exp = a()\nreturn _exp and (2 or _exp)\n"
+    assert l.settled(var(l, "own"), called("b"), false) == "local _arg0 = b()\nreturn own and (_arg0 or own)\n"
+    // `n` is read by `find` after `b` ran, and `b` can change it.
+    assert l.settled(var(l, "n"), called("b"), true) == "local _exp = n\nreturn table.find(_exp, b())\n"
+}
+
+test "an operand nothing uses still runs" {
+    let l = blank()?
+    let p = l.plan([Operand { expr: called("a") }, Operand { expr: var(l, "n") }])
+    let out: Vec<luau.Stmt> = []
+    let _ = l.settle(mut out, move p, [], .None)
+    assert luau.print(out) == "a()\n"
+}

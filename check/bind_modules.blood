@@ -339,7 +339,17 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
         b.members.insert(b.modules[i], move held)
     }
     let all: Vec<u32> = []
-    for sym in b.imports.keys_view() { all.push(sym) }
+    let named: Vec<Remote> = []
+    for sym in b.imports.keys_view() {
+        all.push(sym)
+        if b.imports.lookup(sym) is .Some(from) { named.push(from.clone()) }
+    }
+    for x in b.exports {
+        for e in x.list {
+            if e.from is .Some(from) { named.push(from.clone()) }
+        }
+    }
+    for from in named { b.add_prop(from) }
     for sym in all {
         let seen: Vec<(u32, str)> = []
         let t = b.imported(sym, mut seen)
@@ -349,6 +359,22 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
         let t = b.targets.lookup(clash.sym) ?? Meant {}
         if t.means(clash.what) { b.diags.push(Diag { node: clash.name, code: 2440, text: "Import declaration conflicts with local declaration of '${b.syms[clash.sym].name}'." }) }
     }
+}
+
+/// Gives a symbol to a name taken from a file whose `export =` is a value. Only the checker can
+/// say whether that value has such a property.
+priv fn Bound.add_prop(mut b: Bound, from: Remote) {
+    if from.file == NO_SYM || from.name == EQUALS || from.name == EVERYTHING || from.name == "default" { return }
+    let .Some(at) = b.exports[from.file].at(EQUALS) else { return }
+    let key = "${from.file}\n${from.name}"
+    if b.props.contains(key) { return }
+    let seen: Vec<(u32, str)> = []
+    let whole = b.exported(from.file, EQUALS, mut seen)
+    if whole.value == NO_SYM || !(b.syms[whole.value].kind is .Const | .Let | .Func | .Class) { return }
+    let sym = b.syms.len().to_u32()
+    b.syms.push(Symbol { name: from.name.clone(), kind: .Const, decls: [b.exports[from.file].list[at].node], exported: false, home: NO_SYM, assigned: false, lib: false })
+    b.props.insert(move key, sym)
+    b.part_of.insert(sym, whole.value)
 }
 
 pub fn without_ext(path: str) -> str {
@@ -460,6 +486,7 @@ pub fn Bound.remote(b: Bound, from: Remote, mut seen: Vec<(u32, str)>) -> Meant 
             t.ty = held.types.lookup(from.name) ?? NO_SYM
             t.space = held.spaces.lookup(from.name) ?? NO_SYM
         }
+        if t.value == NO_SYM { t.value = b.props.lookup("${from.file}\n${from.name}") ?? NO_SYM }
         t.lost = t.value == NO_SYM && t.ty == NO_SYM && t.space == NO_SYM
         return t
     }
@@ -616,7 +643,11 @@ priv fn Bound.has_module(mut b: Bound, a: syntax.Ast, spec: u32) -> bool {
     let file = linked(a, spec)
     let name = a.spec_text(spec)
     if file == NO_SYM {
-        b.report(spec, 2307, "Cannot find module '$name' or its corresponding type declarations.")
+        if name.ends_with(".json") && !a.files[a.file_of(spec)].json_modules {
+            b.report(spec, 2732, "Cannot find module '$name'. Consider using '--resolveJsonModule' to import module with '.json' extension.")
+        } else {
+            b.report(spec, 2307, "Cannot find module '$name' or its corresponding type declarations.")
+        }
         return false
     }
     if !has_own_names(a, file.to_u64()) {
@@ -634,8 +665,11 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
     let t = b.remote(from, mut seen)
     let shown = "Module '\"${a.spec_text(spec)}\"'"
     if b.exports[file].at(EQUALS) is .Some(_) {
-        let is_plain = t.value != NO_SYM && !(b.syms[t.value].kind is .Const | .Let | .Module | .Enum) && t.space == NO_SYM
-        if name == EVERYTHING && is_plain {
+        let seen: Vec<(u32, str)> = []
+        let whole = b.exported(file, EQUALS, mut seen)
+        let is_enum = whole.value != NO_SYM && b.syms[whole.value].kind is .Enum | .ConstEnum
+        let is_plain = is_enum || (whole.value != NO_SYM && !(b.syms[whole.value].kind is .Const | .Let | .Module) && whole.space == NO_SYM)
+        if name != "default" && is_plain {
             b.report(spec, 2497, "This module can only be referenced with ECMAScript imports/exports by turning on the 'esModuleInterop' flag and referencing its default export.")
         } else if t.lost && name != EVERYTHING && name != "default" {
             b.report(id, 0, "Bloodmoon does not support importing a property of an `export =` value yet")

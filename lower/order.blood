@@ -1,0 +1,73 @@
+namespace lower
+
+/// One of several expressions to put together, with the statements it needs first.
+pub struct Operand {
+    pub expr: luau.Expr
+    pub before: Vec<luau.Stmt> = []
+}
+
+/// Puts `items` together so that they still run in order. The statements each needs go to
+/// `out`, and a value those could change is kept in a variable. The caller has to consider
+/// that Luau reads a plain variable only when it uses it (`is_late_read`).
+pub fn Lower.ordered(mut l: Lower, mut out: Vec<luau.Stmt>, move items: Vec<Operand>) -> Vec<luau.Expr> {
+    let ignored = Effects {}
+    l.put_together(mut out, move items, false, mut ignored)
+}
+
+/// The same for the arguments of one call, where Luau reads plain variables after running
+/// the rest. The answer comes with what all of them do.
+pub fn Lower.ordered_args(mut l: Lower, mut out: Vec<luau.Stmt>, move items: Vec<Operand>) -> (Vec<luau.Expr>, Effects) {
+    let all = Effects {}
+    let values = l.put_together(mut out, move items, true, mut all)
+    (move values, move all)
+}
+
+priv fn Lower.put_together(mut l: Lower, mut out: Vec<luau.Stmt>, move items: Vec<Operand>, args: bool, mut all: Effects) -> Vec<luau.Expr> {
+    // What runs ahead of every earlier item.
+    let hoisted = Effects {}
+    let captured: Vec<bool> = Vec.filled(items.len(), false)
+    let i = items.len()
+    while i > 0 {
+        i -= 1
+        let mine = l.effects(items[i].expr)
+        captured[i] = !l.commute(mine, if args && items[i].expr.is_late_read() { all } else { hoisted })
+        if captured[i] { hoisted.add(mine) }
+        let before = l.effects_of(items[i].before)
+        hoisted.add(before)
+        if args {
+            all.add(before)
+            all.add(mine)
+        }
+    }
+    let values: Vec<luau.Expr> = Vec.with_capacity(items.len())
+    let at: u64 = 0
+    for item in move items {
+        let Operand { expr, before } = move item
+        out.append_move(move before)
+        values.push(if captured[at] { l.keep(mut out, move expr, "exp") } else { move expr })
+        at += 1
+    }
+    values
+}
+
+priv fn Lower.operands(mut l: Lower, a: syntax.Ast, ids: Vec<u32>) -> Vec<Operand> {
+    let items: Vec<Operand> = Vec.with_capacity(ids.len())
+    for id in ids {
+        let before: Vec<luau.Stmt> = []
+        let expr = l.expr(a, mut before, id)
+        items.push(Operand { expr: move expr, before: move before })
+    }
+    items
+}
+
+/// Lowers several expressions so that they still run in order.
+pub fn Lower.in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids: Vec<u32>) -> Vec<luau.Expr> {
+    let items = l.operands(a, ids)
+    l.ordered(mut out, move items)
+}
+
+/// Lowers the arguments of one call, and tells what they do.
+pub fn Lower.args_in_order(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, ids: Vec<u32>) -> (Vec<luau.Expr>, Effects) {
+    let items = l.operands(a, ids)
+    l.ordered_args(mut out, move items)
+}
