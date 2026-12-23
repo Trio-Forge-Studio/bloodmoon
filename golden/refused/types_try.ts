@@ -88,3 +88,11 @@ declare const o: { a(): void } | undefined;
 { const f = (): number => { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } }; }
 { const f = () => { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } }; const x: number = f(); }
 { const f = { m(): number { try { return 1; } catch (e) { error("b"); } finally { if (b) num(); } } }; }
+{ function f(s: string | undefined) { s = "a"; if (s === undefined) { s ??= "d"; } print(s.size()); } }
+{ function f(s: string | undefined) { return 1; print(s.size()); } }
+{ function f(s: string | undefined) { if (!s) return; print(s.size()); return; print(s.size()); } }
+{ function f(s: string | undefined) { s = "a"; if (s === undefined) print(s.size()); } }
+{ function f(o: { a?: string }) { o.a = "a"; delete o.a; print(o.a.size()); } }
+{ const no: false = false; const x: false = no && num(); }
+{ const yes: true = true; const x: true = yes || num(); }
+{ const n: number = 1; const x: number = n ?? "a"; }
