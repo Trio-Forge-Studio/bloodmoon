@@ -54,5 +54,6 @@ for (const f of refused) {
 	fs.writeFileSync(`${here}/refused/${name}.txt`, `${verdicts.join("\n")}\n`);
 }
 
-// The whole projects.
-await import("./projects.mjs");
+// The whole projects, which are built in a folder of their own.
+const projects = spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
+if (projects.status !== 0) throw new Error("golden/projects.mjs failed");
