@@ -15,9 +15,9 @@ pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Opt
     let texts = target is .Tpl { .. } | .Casing { .. } || source is .Tpl { .. } | .Casing { .. }
     if waits || starts || texts {
         let pair = "$from>$to"
-        if !c.assumed.insert(pair.clone()) { return .Some(true) }
+        if !c.begin(from, to, pair) { return .Some(true) }
         let fits = c.waiting_fits(a, from, source, to, target)
-        if !fits { let _ = c.assumed.remove(pair) }
+        c.end(fits)
         return .Some(fits)
     }
     // One of its parts must fit, which `assignable` looks into.
@@ -25,14 +25,22 @@ pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Opt
     if target is .Symbol { return .Some(source is .UniqueSym { .. }) }
     if target is .UniqueSym { .. } { return .Some(false) }
     if source is .Symbol | .UniqueSym { .. } { return .Some(to == DEFINED) }
-    if target is .Tuple { .. } { return .Some(c.tuple_fits(a, from, to)) }
-    if c.is_list(from) && c.is_list(to) {
-        if c.array_rank(from) < c.array_rank(to) { return .Some(false) }
-        let given = c.element_type(a, from) ?? ANY
-        let wanted = c.element_type(a, to) ?? ANY
-        return .Some(c.assignable(a, given, wanted))
+    let lists = c.is_list(from) && c.is_list(to)
+    if target is .Tuple { .. } || lists {
+        let pair = "$from>$to"
+        if !c.begin(from, to, pair) { return .Some(true) }
+        let fits = if target is .Tuple { .. } { c.tuple_fits(a, from, to) } else { c.list_fits(a, from, to) }
+        c.end(fits)
+        return .Some(fits)
     }
     .None
+}
+
+priv fn Checker.list_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if c.array_rank(from) < c.array_rank(to) { return false }
+    let given = c.element_type(a, from) ?? ANY
+    let wanted = c.element_type(a, to) ?? ANY
+    c.assignable(a, given, wanted)
 }
 
 /// How much an array can do: written to, read as an array, or only indexed.
@@ -338,9 +346,9 @@ pub fn Checker.same(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
         .Object(_) | .Ref { .. } | .Mapped { .. } => {
             if !(two is .Object(_) | .Ref { .. } | .Mapped { .. }) { return false }
             let pair = "$x=$y"
-            if !c.assumed.insert(pair.clone()) { return true }
+            if !c.begin(x, y, pair) { return true }
             let alike = c.same_members(a, x, y)
-            if !alike { let _ = c.assumed.remove(pair) }
+            c.end(alike)
             alike
         }
         _ => false

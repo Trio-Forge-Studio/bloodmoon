@@ -29,6 +29,18 @@ pub struct Ops {
     /// By delayed reference: the type it turned out to be, unless it leads back to itself.
     pub known: Map<u32, u32> = Map.new()
     pub again: Set<u32> = Set.new()
+    /// By what a delayed reference turned out to be: the node it was written as.
+    pub written_as: Map<u32, u32> = Map.new()
+    /// By signature, type parameters and arguments: the signature whose return type waits.
+    pub puts: Map<str, u32> = Map.new()
+    /// The types being compared, each inside the one before.
+    pub nests: Vec<Nest> = []
+    pub infers: Vec<Nest> = []
+    /// The pairs that fit if those around them do, in order, and whether the last answer
+    /// rests on one.
+    pub held: Vec<str> = []
+    pub maybe: Set<str> = Set.new()
+    pub guessed: bool = false
     /// How many of them are being worked out inside one another, and how many since the
     /// outermost began.
     pub nested: u64 = 0
@@ -110,6 +122,13 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let sig = c.t.sigs[id].clone()
     let from = params.clone()
     let to = args.clone()
+    // What leads back to itself may grow each time, so it only goes as far as it is asked to.
+    let waits = sig.pending || c.t.returns_itself(id)
+    let key = "$id"
+    if waits {
+        for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
+        if c.ops.puts.lookup(key) is .Some(made) { return made }
+    }
     // Its own type parameters get the new bounds: `<K extends keyof T>` inside `Box<T>`.
     for i in 0..sig.type_params.len() {
         let own = sig.type_params[i]
@@ -129,12 +148,14 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         sig.this_ty = .Some(this)
         sig.is_method = this != VOID
     }
-    let waits = sig.pending
     if !waits { sig.ret = c.subst(a, sig.ret, from, to) }
     if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: c.subst(a, g.ty, from, to) }) }
-    let out = c.t.sig(move sig)
-    if waits { c.f.put.insert(out, Put { sig: id, params: from, args: to }) }
-    out
+    if !waits { return c.t.sig(move sig) }
+    sig.pending = true
+    sig.put = .Some(Put { sig: id, params: move from, args: move to })
+    let made = c.t.sig(move sig)
+    c.ops.puts.insert(move key, made)
+    made
 }
 
 // ---- Type nodes that keep the type parameters around them ----
@@ -350,6 +371,7 @@ priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
         c.ops.depth = depth
         c.t.kinds[id] = c.t.kinds[ty].clone()
         if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
+        c.ops.written_as.insert(ty, held.0)
     }
 }
 

@@ -33,13 +33,6 @@ const WALL: u32 = 4294967295
 const OPEN: u32 = 4294967294
 const NOWHERE: u64 = 18446744073709551615
 
-/// `sig` with `args` in the place of `params`.
-pub struct Put {
-    pub sig: u32
-    pub params: Vec<u32>
-    pub args: Vec<u32>
-}
-
 /// What `this` file keeps in the checker.
 pub struct Functions {
     /// By function node: the signature it was last given.
@@ -48,8 +41,6 @@ pub struct Functions {
     pub written: Map<u32, u32> = Map.new()
     /// By signature.
     pub made: Map<u32, Making> = Map.new()
-    /// By signature made before its return type was known: what it was made from.
-    pub put: Map<u32, Put> = Map.new()
     /// Functions whose bodies are still to be checked, in the order they came up.
     pub waiting: Vec<u32> = []
     pub asks: Vec<Ask> = []
@@ -495,8 +486,9 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
 /// The return type of a signature, reading the body when it was not written down.
 pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
-    if c.f.put.lookup(sig) is .Some(put) {
-        let ret = c.subst(a, c.ret_of(a, put.sig), put.params, put.args)
+    if c.t.sigs[sig].put.clone() is .Some(put) {
+        let raw = c.ret_of(a, put.sig)
+        let ret = c.subst(a, raw, put.params, put.args)
         if !c.t.sigs[put.sig].pending {
             c.t.sigs[sig].ret = ret
             c.t.sigs[sig].pending = false
@@ -513,7 +505,15 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     // The body is checked for good later.
     let quiet = c.diags.len()
     let site = c.site
+    let nests = std.mem.take(mut c.ops.nests)
+    let infers = std.mem.take(mut c.ops.infers)
+    let held = std.mem.take(mut c.ops.held)
+    let guessed = std.mem.replace(mut c.ops.guessed, false)
     let ret = c.body(a, sig, true)
+    c.ops.nests = move nests
+    c.ops.infers = move infers
+    c.ops.held = move held
+    c.ops.guessed = guessed
     c.site = site
     c.diags.truncate(quiet)
     let at = c.f.asks.len() - 1

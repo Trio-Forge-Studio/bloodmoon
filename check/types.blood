@@ -145,6 +145,15 @@ pub struct Sig {
     pub is_method: bool
     /// Constructs an abstract class, which only `super` may do.
     pub is_abstract: bool = false
+    /// Where its return type comes from, when that waits until something asks for it.
+    pub put: Option<Put> = .None
+}
+
+/// The return type of `sig`, with `args` in the place of `params`.
+pub struct Put {
+    pub sig: u32
+    pub params: Vec<u32>
+    pub args: Vec<u32>
 }
 
 pub const ANY: u32 = 0
@@ -518,6 +527,9 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>)
         if t.kinds[p] is .Param { bound: .Some(b), .. } && t.finds(b, params, mut seen) { return true }
     }
     if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
+    if t.sigs[id].put is .Some(put) && t.sigs[id].pending {
+        return t.any_finds(put.args, params, mut seen) || t.sig_finds(put.sig, params.filter { p => !put.params.contains(p) }, mut seen)
+    }
     // What it returns is not known yet, so it may.
     t.sigs[id].pending || t.finds(t.sigs[id].ret, params, mut seen)
 }
@@ -681,7 +693,7 @@ priv fn Types.show_ret(t: Types, sig: u32, depth: u64) -> str {
 }
 
 /// Whether what a function returns leads back to the function.
-priv fn Types.returns_itself(t: Types, sig: u32) -> bool {
+pub fn Types.returns_itself(t: Types, sig: u32) -> bool {
     if !t.sigs[sig].inferred { return false }
     let seen: Set<u32> = Set.new()
     let _ = t.finds(t.sigs[sig].ret, [], mut seen)
