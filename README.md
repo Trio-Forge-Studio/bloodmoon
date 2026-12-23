@@ -55,6 +55,10 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, and the `th
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
 
+`LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
+loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, which needs
+rest elements in tuple types.
+
 ## What does not yet
 
 - `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
