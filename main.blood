@@ -1,20 +1,46 @@
 namespace tsluau
 
+/// One module of a program.
+pub struct Source {
+    pub path: str
+    pub text: str
+}
+
 /// The Luau for `text`, or its problems as `path:line:col: message` lines.
 pub fn compile(path: str, text: str) -> Result<str, str> {
-    let library = try { syntax.parse_file(syntax.Ast.new(), "lib.d.ts", check.LIB)? } catch {
+    let made = try { compile_all(library()?, [Source { path: path.clone(), text: text.clone() }]) } catch {
         syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
     }
-    let a = try { syntax.parse_file(move library, path, text)? } catch {
-        syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
+    match made {
+        .Ok(files) => .Ok(files[0].clone())
+        .Err(found) => .Err(found.clone())
+    }
+}
+
+/// The declarations every module sees, which come first in the tree.
+priv fn library() -> syntax.Ast fails { syntax.Syntax } { syntax.parse_as(syntax.Ast.new(), "lib.d.ts", check.LIB, .Roblox)? }
+
+/// The Luau for each module, in order, or the problems of all of them.
+pub fn compile_all(move library: syntax.Ast, modules: Vec<Source>) -> Result<Vec<str>, str> {
+    let a = move library
+    for s in modules {
+        a = try { syntax.parse_file(move a, s.path, s.text)? } catch {
+            syntax.Syntax { at, text: why } => { return .Err(problem(s.path, s.text, at, 0, why)) }
+        }
     }
     let c = check.check(a)
     let found = problems(a, c.diags)
     if found != "" { return .Err(move found) }
-    let done = lower.file(move c, a, 1)
-    let refused = problems(a, done.1)
-    if refused != "" { return .Err(move refused) }
-    .Ok(done.0.clone())
+    let made: Vec<str> = []
+    let refused = ""
+    for i in 0..a.files.len() {
+        if a.files[i].origin != syntax.Origin.Module { continue }
+        let done = lower.file(move c, a, i)
+        refused.push(problems(a, done.diags))
+        made.push(done.code.clone())
+        c = move done.checker
+    }
+    if refused == "" { .Ok(move made) } else { .Err(move refused) }
 }
 
 priv fn problem(path: str, text: str, at: u32, code: u32, why: str) -> str {
@@ -72,6 +98,15 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
 
 test "a file compiles end to end" {
     assert compile("t.ts", "export const x = 1 + 2;") == Result<str, str>.Ok("-- Compiled with roblox-ts v3.0.0\nlocal x = 1 + 2\nreturn {\n\tx = x,\n}\n")
+}
+
+test "modules see global names and not each other's" {
+    let first = Source { path: "a.ts", text: "const mine = shared;" }
+    let shared = syntax.parse_as(library()?, "g.d.ts", "declare const shared: number;", .Global)?
+    let made = compile_all(shared.clone(), [first.clone(), Source { path: "b.ts", text: "const mine = 'x' + shared;" }])
+    assert made is .Ok(files) && files.len() == 2 && files[1].contains("\"x\"")
+    let refused = compile_all(move shared, [move first, Source { path: "b.ts", text: "print(mine);" }])
+    assert refused == Result<Vec<str>, str>.Err("b.ts:1:7: error TS2304: Cannot find name 'mine'.\n")
 }
 
 test "a problem is reported where it is" {

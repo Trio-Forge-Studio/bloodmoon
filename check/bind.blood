@@ -32,6 +32,9 @@ pub struct Bound {
     /// By node id: what an identifier or a type name refers to.
     pub of: Vec<u32>
     pub diags: Vec<Diag>
+    /// By file: the names a module declares. Those of a global file are in `globals`.
+    pub files: Vec<Scope>
+    pub globals: Scope
     priv scopes: Vec<Scope>
     priv lib: bool
 }
@@ -44,9 +47,9 @@ pub struct Diag {
     pub text: str
 }
 
-priv struct Scope {
-    values: Map<str, u32>
-    types: Map<str, u32>
+pub struct Scope {
+    pub values: Map<str, u32>
+    pub types: Map<str, u32>
 }
 
 /// Type names the checker knows without a declaration.
@@ -62,20 +65,39 @@ pub fn is_intrinsic(name: str) -> bool {
     false
 }
 
-/// Binds every file of `a`. File 0 is the library: its names are global.
+/// Binds every file of `a`. All files declare their names before any is read, so a file
+/// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: [], diags: [], scopes: [], lib: true }
+    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), scopes: [], lib: true }
     for _ in 0..a.nodes.len() { b.of.push(NO_SYM) }
     b.push()
     for i in 0..a.files.len() {
-        b.lib = i == 0
-        if i > 0 { b.push() }
-        let body = a.children(a.files[i].root)
-        b.hoist(a, body)
-        for s in body { b.visit(a, s) }
-        if i > 0 { b.pop() }
+        b.enter(a, i)
+        b.hoist(a, a.children(a.files[i].root))
+        b.leave(a, i)
     }
+    for i in 0..a.files.len() {
+        b.enter(a, i)
+        b.visit_all(a, a.children(a.files[i].root))
+        b.leave(a, i)
+    }
+    b.globals = b.scopes[0].clone()
     b
+}
+
+/// Opens the scope of file `i`, with what it declared the last time.
+priv fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
+    b.lib = a.files[i].origin != syntax.Origin.Module
+    if b.lib { return }
+    b.scopes.push(if i < b.files.len() { std.mem.replace(mut b.files[i], Scope.new()) } else { Scope.new() })
+}
+
+/// Closes the scope of file `i` and keeps it in `files`.
+priv fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
+    while b.files.len() <= i { b.files.push(Scope.new()) }
+    if a.files[i].origin != syntax.Origin.Module { return }
+    b.files[i] = b.scopes[b.scopes.len() - 1].clone()
+    b.pop()
 }
 
 /// The symbol of the library type called `name`.
@@ -86,7 +108,9 @@ pub fn Bound.lib_type(b: Bound, name: str) -> u32 {
     NO_SYM
 }
 
-priv fn Bound.push(mut b: Bound) { b.scopes.push(Scope { values: Map.new(), types: Map.new() }) }
+pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new() } }
+
+priv fn Bound.push(mut b: Bound) { b.scopes.push(Scope.new()) }
 
 priv fn Bound.pop(mut b: Bound) { b.scopes.truncate(b.scopes.len() - 1) }
 
@@ -360,7 +384,7 @@ priv fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
 
 test "names resolve through scopes, hoisting and shadowing" {
     let src = "const a = g(); function g() { const a = 1; return a; } { let b = a; b = 2; }"
-    let ast = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib", "")?, "t", src)?
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?
     let b = bind(ast)
     assert b.diags.len() == 0
     assert b.syms.len() == 4
@@ -371,7 +395,7 @@ test "names resolve through scopes, hoisting and shadowing" {
 }
 
 test "unknown names and writes to constants are reported" {
-    let ast = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib", "")?, "t", "const a = b; a = 1;")?
+    let ast = syntax.parse_file(syntax.Ast.new(), "t", "const a = b; a = 1;")?
     let b = bind(ast)
     assert b.diags.len() == 2
     assert b.diags[0].code == 2304 && b.diags[1].code == 2588
