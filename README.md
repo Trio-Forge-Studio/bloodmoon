@@ -47,4 +47,7 @@ macros, `throw`, and `export`ed declarations.
 - Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library
   lacks, and TS2774, a function tested without being called.
 
+Every type TypeScript can write is read. One the checker cannot work out is an error where the
+program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
+
 Anything unsupported is an error with its place in the source, never wrong Luau.

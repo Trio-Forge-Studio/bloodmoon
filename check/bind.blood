@@ -35,6 +35,8 @@ pub struct Bound {
     /// By file: the names a module declares. Those of a global file are in `globals`.
     pub files: Vec<Scope>
     pub globals: Scope
+    /// The first node of the program's own files. The library's come before it.
+    pub user: u32
     priv scopes: Vec<Scope>
     priv lib: bool
 }
@@ -53,9 +55,9 @@ pub struct Scope {
 }
 
 /// Type names the checker knows without a declaration.
-const INTRINSIC: [str; 12] = [
+const INTRINSIC: [str; 11] = [
     "any", "unknown", "never", "undefined", "void", "string", "number", "boolean", "object", "defined",
-    "NonNullable", "this"
+    "NonNullable"
 ]
 
 pub fn is_intrinsic(name: str) -> bool {
@@ -68,7 +70,10 @@ pub fn is_intrinsic(name: str) -> bool {
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), scopes: [], lib: true }
+    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), user: a.nodes.len().to_u32(), scopes: [], lib: true }
+    for f in a.files {
+        if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
+    }
     for _ in 0..a.nodes.len() { b.of.push(NO_SYM) }
     b.push()
     for i in 0..a.files.len() {
@@ -113,6 +118,15 @@ pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new() } }
 pub fn Bound.push(mut b: Bound) { b.scopes.push(Scope.new()) }
 
 pub fn Bound.pop(mut b: Bound) { b.scopes.truncate(b.scopes.len() - 1) }
+
+/// The types declared in the innermost scope.
+pub fn Bound.innermost_types(b: Bound) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in b.scopes[b.scopes.len() - 1].types.keys_view() {
+        if b.scopes[b.scopes.len() - 1].types.lookup(name) is .Some(sym) { out.push(sym) }
+    }
+    out
+}
 
 pub fn Bound.report(mut b: Bound, node: u32, code: u32, move text: str) {
     b.diags.push(Diag { node, code, text: move text })
@@ -377,6 +391,15 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Step { expr, .. } => {
             b.visit(a, expr)
             b.write(a, expr)
+        }
+        .TCond { check, bound, yes, no } => b.visit_conditional(a, check, bound, yes, no)
+        .TMapped { param, renamed, ty, .. } => b.visit_mapped(a, param, renamed, ty)
+        .TInfer(param) => b.visit_infer(a, param)
+        // Its namespace is not resolved yet.
+        .TQualified { args, .. } => b.visit_all(a, args)
+        .MAccessor { key, func, .. } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
         }
         _ => b.visit_all(a, a.children(id))
     }

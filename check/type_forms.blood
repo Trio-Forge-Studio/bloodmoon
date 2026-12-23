@@ -1,0 +1,85 @@
+namespace check
+
+/// Whether a node belongs to the library rather than to the program.
+pub fn Checker.is_lib(c: Checker, node: u32) -> bool { node < c.b.user }
+
+/// The type of a form tsluau reads but cannot work out yet. In the program it is an error
+/// where it stands. In the library it is one only for the program that uses it.
+pub fn Checker.unsupported_type(mut c: Checker, id: u32, what: str) -> u32 {
+    let why = "tsluau does not support $what yet"
+    if c.is_lib(id) { return c.t.later(why) }
+    c.report(id, 0, move why)
+    ANY
+}
+
+/// Whether `ty` is one the library writes and tsluau cannot work out, reporting it against
+/// the part of the program being checked.
+pub fn Checker.meets_later(mut c: Checker, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if c.t.kinds[p] is .Later(why) {
+            let node = c.site
+            for d in c.later {
+                if d.node == node && d.text == why { return true }
+            }
+            c.later.push(Diag { node, code: 0, text: why.clone() })
+            return true
+        }
+    }
+    false
+}
+
+/// The types of declaration files: those that are not worked out yet are named here.
+pub fn Checker.type_form(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .TReadonly(ty) => {
+            if a.nodes[ty].data is .TArray(elem) {
+                let item = c.type_node(a, elem)
+                return c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [item])
+            }
+            if a.nodes[ty].data is .TTuple(_) { return c.unsupported_type(id, "`readonly` on a tuple") }
+            if !c.is_lib(id) { c.report(id, 1354, "'readonly' type modifier is only permitted on array and tuple literal types.") }
+            ANY
+        }
+        .TElem { ty, opt: false, rest: false, .. } => c.type_node(a, ty)
+        .TElem { rest, .. } => c.unsupported_type(id, if rest { "rest elements in tuple types" } else { "optional elements in tuple types" })
+        .TThis => c.unsupported_type(id, "the `this` type")
+        .TQualified { .. } => c.unsupported_type(id, "namespaced types")
+        .TNew { .. } => c.unsupported_type(id, "constructor types")
+        .TUnique(_) => c.unsupported_type(id, "`unique symbol`")
+        .TIndex { .. } => c.unsupported_type(id, "indexed access types")
+        .TCond { .. } => c.unsupported_type(id, "conditional types")
+        .TInfer(_) => c.unsupported_type(id, "`infer`")
+        .TMapped { .. } => c.unsupported_type(id, "mapped types")
+        .TTpl { .. } => c.unsupported_type(id, "template literal types")
+        .TImport { .. } => c.unsupported_type(id, "`import` types")
+        _ => ANY
+    }
+}
+
+/// Adds the property a getter or setter in an interface declares.
+pub fn Checker.accessor(mut c: Checker, a: syntax.Ast, id: u32, key: u32, func: u32, is_get: bool, mut shape: Shape) {
+    let .Some(name) = c.key_name(a, key) else { return }
+    let .Func { params, ret, .. } = a.nodes[func].data else { return }
+    let written: Option<u32> = ret
+    if !is_get {
+        written = .None
+        if params.len() > 0 && a.nodes[params[0]].data is .Param { ty, .. } { written = ty }
+    }
+    let ty = if written is .Some(t) { c.type_node(a, t) } else { ANY }
+    for i in 0..shape.props.len() {
+        if shape.props[i].name == name {
+            if ty != shape.props[i].ty { shape.props[i].ty = c.unsupported_type(id, "a getter and a setter of different types") }
+            return
+        }
+    }
+    shape.props.push(Prop { name, ty, opt: false, decl: id })
+}
+
+/// Whether `decl` is a getter without its setter.
+pub fn only_reads(a: syntax.Ast, decl: u32) -> bool {
+    let .MAccessor { key, is_get: true, .. } = a.nodes[decl].data else { return false }
+    for m in a.children(a.parent(decl)) {
+        if a.nodes[m].data is .MAccessor { key: other, is_get: false, .. } && a.text(other) == a.text(key) { return false }
+    }
+    true
+}

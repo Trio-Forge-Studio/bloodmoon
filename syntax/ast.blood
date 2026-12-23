@@ -59,6 +59,10 @@ pub enum FuncKind {
 @derive(Copy, Eq)
 pub enum VarKind { Const, Let, Var }
 
+/// What a mapped type does to a modifier: nothing, `readonly` or `+readonly`, `-readonly`.
+@derive(Copy, Eq)
+pub enum Change { Keep, Add, Remove }
+
 @derive(Copy)
 pub struct Mods {
     pub exported: bool = false
@@ -144,24 +148,51 @@ pub enum Data {
     /// `N.T<...>`, where `space` is an `Ident` or a `Member`.
     TQualified { space: u32, name: str, args: Vec<u32> }
     TArray { elem: u32 }
+    /// An item is a type, or a `TElem` when anything more is written.
     TTuple { items: Vec<u32> }
+    /// `name?: ty`, `...name: ty`, `ty?` or `...ty` in a tuple. `name` may be empty.
+    TElem { name: str, ty: u32, opt: bool, rest: bool }
     TUnion { items: Vec<u32> }
     TInter { items: Vec<u32> }
     TFunc { func: u32 }
+    /// `new () => T`; `func` holds the signature.
+    TNew { func: u32, is_abstract: bool }
     TObject { members: Vec<u32> }
+    /// The type of one string, number, boolean or `null`. A template without `${` is one.
     TLit { expr: u32 }
     TKeyof { ty: u32 }
-    TTypeof { expr: u32 }
-    /// `name is ty`, only as a return type.
+    /// `readonly` before an array or tuple type.
+    TReadonly { ty: u32 }
+    /// `unique symbol`.
+    TUnique { ty: u32 }
+    TTypeof { expr: u32, args: Vec<u32> }
+    TThis
+    /// `object[index]`.
+    TIndex { object: u32, index: u32 }
+    /// `check extends bound ? yes : no`. What `bound` infers is in scope in `yes`.
+    TCond { check: u32, bound: u32, yes: u32, no: u32 }
+    /// `infer U`; `param` is a `TypeParam`.
+    TInfer { param: u32 }
+    /// `{ readonly [P in K as N]?: T }`. `param` is a `TypeParam` whose bound is `K`.
+    TMapped { param: u32, renamed: Option<u32>, ty: Option<u32>, readonly: Change, opt: Change }
+    /// `texts` holds one more entry than `items`.
+    TTpl { texts: Vec<str>, items: Vec<u32> }
+    /// `import("path").names<args>`; `path` is a `Str`.
+    TImport { path: u32, names: Vec<str>, args: Vec<u32>, is_typeof: bool }
+    /// `name is ty`, only as a return type. `name` may be `this`.
     TPred { name: str, ty: u32 }
-    /// `asserts x`: the call only returns when the argument is truthy.
-    TAsserts { name: str }
+    /// `asserts x`, the call only returns when the argument is truthy, or `asserts x is ty`.
+    TAsserts { name: str, ty: Option<u32> }
     TParen { ty: u32 }
 
     // Members of interfaces and object types
     MField { key: u32, opt: bool, readonly: bool, ty: Option<u32> }
     MMethod { key: u32, opt: bool, func: u32 }
     MCall { func: u32 }
+    /// `new (): T`.
+    MNew { func: u32 }
+    /// `get key(): T`, or `set key(value: T)`.
+    MAccessor { key: u32, func: u32, is_get: bool }
     MIndex { key: u32, value: u32 }
 }
 
@@ -265,7 +296,7 @@ priv fn add(mut out: Vec<u32>, id: Option<u32>) {
 pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     match a.nodes[id].data {
-        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TAsserts(_) => {}
+        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TThis => {}
         .Tpl { exprs, .. } => out.append_copy(exprs)
         .Array(items) => out.append_copy(items)
         .Object(props) => out.append_copy(props)
@@ -397,12 +428,39 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         .TTuple(items) => out.append_copy(items)
         .TUnion(items) => out.append_copy(items)
         .TInter(items) => out.append_copy(items)
+        .TElem { ty, .. } => out.push(ty)
         .TFunc(func) => out.push(func)
+        .TNew { func, .. } => out.push(func)
         .TObject(members) => out.append_copy(members)
         .TLit(expr) => out.push(expr)
         .TKeyof(ty) => out.push(ty)
-        .TTypeof(expr) => out.push(expr)
+        .TReadonly(ty) => out.push(ty)
+        .TUnique(ty) => out.push(ty)
+        .TTypeof { expr, args } => {
+            out.push(expr)
+            out.append_copy(args)
+        }
+        .TIndex { object, index } => { out.push(object)
+            out.push(index) }
+        .TCond { check, bound, yes, no } => {
+            out.push(check)
+            out.push(bound)
+            out.push(yes)
+            out.push(no)
+        }
+        .TInfer(param) => out.push(param)
+        .TMapped { param, renamed, ty, .. } => {
+            out.push(param)
+            add(mut out, renamed)
+            add(mut out, ty)
+        }
+        .TTpl { items, .. } => out.append_copy(items)
+        .TImport { path, args, .. } => {
+            out.push(path)
+            out.append_copy(args)
+        }
         .TPred { ty, .. } => out.push(ty)
+        .TAsserts { ty, .. } => add(mut out, ty)
         .TParen(ty) => out.push(ty)
         .MField { key, ty, .. } => {
             out.push(key)
@@ -411,6 +469,9 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         .MMethod { key, func, .. } => { out.push(key)
             out.push(func) }
         .MCall(func) => out.push(func)
+        .MNew(func) => out.push(func)
+        .MAccessor { key, func, .. } => { out.push(key)
+            out.push(func) }
         .MIndex { key, value } => { out.push(key)
             out.push(value) }
     }
