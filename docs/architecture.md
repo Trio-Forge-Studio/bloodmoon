@@ -31,6 +31,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `check/` | Symbols, types, flow narrowing and inference |
 | `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
 | `luau/` | The Luau tree, temporary names and the printer |
+| `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
@@ -95,3 +96,5 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 `node golden/projects.mjs [NAME]` writes what roblox-ts makes of the whole projects in
 `golden/projects`, which `projects_tests.blood` compares with. `node oracle/include.mjs` writes
 `project/include.blood`, the runtime library that goes into every project.
+`node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
+`golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.

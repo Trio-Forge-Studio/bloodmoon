@@ -1,0 +1,170 @@
+// Translated from TypeScript's declarations.ts and expressionToTypeNode.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Comments. Of those in a source file, declarations keep `/** */` and `/*! */`.
+
+/// A comment and where it is.
+@derive(Copy)
+priv struct Comment {
+    from: u32
+    to: u32
+    /// A line break follows it.
+    ends_line: bool
+}
+
+/// The comments from `from` up to the next token: those after the first line break, or with
+/// `trailing` those before it.
+priv fn comments(s: str, from: u32, trailing: bool) -> Vec<Comment> {
+    let out: Vec<Comment> = []
+    let past = from == 0
+    let i = from.to_u64()
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\n' {
+            if out.len() > 0 { out[out.len() - 1].ends_line = true }
+            if trailing { return out }
+            past = true
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' || c >= 128 {
+            i += 1
+        } else if c == '/' && i + 1 < s.len() && (s.byte(i + 1) == '/' || s.byte(i + 1) == '*') {
+            let start = i
+            if s.byte(i + 1) == '/' {
+                while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+            } else {
+                i += 2
+                while i + 1 < s.len() && !(s.byte(i) == '*' && s.byte(i + 1) == '/') { i += 1 }
+                i = std.num.min(i + 2, s.len())
+            }
+            if past != trailing { out.push(Comment { from: start.to_u32(), to: i.to_u32(), ends_line: false }) }
+        } else {
+            break
+        }
+    }
+    out
+}
+
+/// Whether declarations keep a comment.
+priv fn is_doc(s: str, c: Comment) -> bool {
+    let text = s[c.from..c.to]
+    text.starts_with("/*!") || (text.starts_with("/**") && text.len() > 4)
+}
+
+/// Writes the comments before what starts at `start`, on lines of their own where they were.
+pub fn Writer.lead(mut w: Writer, full: u32, start: u32) {
+    if full >= start { return }
+    for c in comments(w.src, full, false) {
+        if c.from >= start || !is_doc(w.src, c) { continue }
+        w.comment(c)
+        if c.ends_line { w.end_line() } else { w.put(" ") }
+    }
+}
+
+/// The end of a statement or a member with the mark after it.
+priv fn Writer.past(w: Writer, end: u32) -> u32 {
+    let at = end.to_u64()
+    if at < w.src.len() && at > 0 && (w.src.byte(at) == ';' || w.src.byte(at) == ',') { end + 1 } else { end }
+}
+
+/// Writes the comments before a parameter that are on its line.
+pub fn Writer.inline_doc(mut w: Writer, full: u32, start: u32) {
+    if w.src[full..start].contains("\n") { w.refuse("it has comments on lines of their own between its parameters") }
+    for c in comments(w.src, full, true) {
+        if c.from >= start || !is_doc(w.src, c) { continue }
+        w.comment(c)
+        w.put(" ")
+    }
+}
+
+/// Writes the comments that follow `end` on its line.
+pub fn Writer.trail(mut w: Writer, end: u32) {
+    for c in comments(w.src, w.past(end), true) {
+        if !is_doc(w.src, c) { continue }
+        w.put(" ")
+        w.comment(c)
+    }
+}
+
+/// Whether there is something for `trail` to write.
+pub fn Writer.is_followed(w: Writer, end: u32) -> bool {
+    for from in [end, w.past(end)] {
+        for c in comments(w.src, from, true) {
+            if is_doc(w.src, c) { return true }
+        }
+    }
+    false
+}
+
+/// Writes the comments at the end of the file, after its last statement.
+pub fn Writer.last_comments(mut w: Writer, end: u32) {
+    for c in comments(w.src, w.past(end), false) {
+        if !is_doc(w.src, c) { continue }
+        w.comment(c)
+        w.end_line()
+    }
+}
+
+/// Whether a comment that declarations keep lies between two places.
+pub fn Writer.has_doc(w: Writer, from: u32, to: u32) -> bool {
+    if from >= to { return false }
+    let gap = w.src[from..to]
+    gap.contains("/**") || gap.contains("/*!")
+}
+
+/// The lines of `s` that a comment is on are set in or out as far as its first one is.
+priv fn Writer.comment(mut w: Writer, c: Comment) {
+    let text = w.src[c.from..c.to].clone()
+    let lines = text.split("\n")
+    w.put(lines[0].trim_end())
+    if lines.len() == 1 { return }
+    let line = c.from.to_u64()
+    while line > 0 && w.src.byte(line - 1) != '\n' { line -= 1 }
+    let first = indent(w.src[line..c.from])
+    for i in 1..lines.len() {
+        w.out.push("\n")
+        let column = w.depth * 4 + indent(lines[i])
+        if column > first {
+            for _ in 0..column - first { w.out.push(" ") }
+        }
+        w.out.push(lines[i].trim())
+    }
+}
+
+/// How far a line is set in.
+priv fn indent(line: str) -> u64 {
+    let at: u64 = 0
+    for i in 0..line.len() {
+        match line.byte(i) {
+            ' ' => { at += 1 }
+            '\t' => { at += 4 - at % 4 }
+            _ => { return at }
+        }
+    }
+    at
+}
+
+/// Writes the comments at the top of the file that a blank line keeps apart from its first
+/// statement, which stay whatever becomes of that. Answers where the others start.
+pub fn Writer.header(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>) -> u32 {
+    let all = comments(w.src, 0, false)
+    if all.len() == 0 { return 0 }
+    let count: u64 = 1
+    while count < all.len() && w.lines_between(all[count - 1].to, all[count].from) < 2 { count += 1 }
+    let last = all[count - 1].to
+    let next = if stmts.len() > 0 { a.nodes[stmts[0]].start } else { w.src.len().to_u32() }
+    if w.lines_between(last, next) < 2 { return 0 }
+    for i in 0..count {
+        if !is_doc(w.src, all[i]) { continue }
+        w.comment(all[i])
+        w.end_line()
+    }
+    last
+}
+
+priv fn Writer.lines_between(w: Writer, from: u32, to: u32) -> u64 {
+    let n: u64 = 0
+    for i in from.to_u64()..to.to_u64() {
+        if w.src.byte(i) == '\n' { n += 1 }
+    }
+    n
+}

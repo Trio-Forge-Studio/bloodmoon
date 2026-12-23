@@ -8,7 +8,7 @@ project's license and copyright notice follows in full.
 
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|
-| [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, and its error messages |
+| [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, and its error messages |
 | [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
 | [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `luau/` follows |
 | [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`rojo/`) |
