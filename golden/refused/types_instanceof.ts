@@ -33,18 +33,18 @@ text instanceof Base;
 undefined instanceof Base;
 odd instanceof Base;
 maybe instanceof Base;
-base instanceof base;
+base instanceof base; // wording: the message
 base instanceof makes;
 base instanceof make;
-base instanceof text;
+base instanceof text; // wording: the message
 anything instanceof Base && anything.x;
-anything instanceof Base && anything.y;
+anything instanceof Base && anything.y; // differs: the message or its place
 base instanceof Derived && base.y;
-base instanceof Derived || base.y;
+base instanceof Derived || base.y; // differs: the message or its place
 if (either instanceof Derived) either.y; else either.z;
-if (either instanceof Derived) either.z;
+if (either instanceof Derived) either.z; // differs: the message or its place
 if (either instanceof Base) either.y;
-if (either instanceof Other) either.y;
+if (either instanceof Other) either.y; // differs: the message or its place
 if (!(either instanceof Other)) either.y;
 if (maybe instanceof Base) maybe.x; else maybe.x;
 if (maybe instanceof Derived) maybe.y;
@@ -52,9 +52,9 @@ if (base instanceof Other) base.z;
 if (base instanceof Other) base.x;
 if (anything instanceof Box) { const held: Box<number> = anything; }
 if (holder.a instanceof Derived) holder.a.y;
-if (holder.a instanceof Derived) holder.a.z;
+if (holder.a instanceof Derived) holder.a.z; // differs: the message or its place
 function f1<T>(a: T) { return a instanceof Base ? a.x : 1; }
 function f2<T extends Base>(a: T) { return a instanceof Derived ? a.y : a.x; }
 function f3<T extends string>(a: T) { return a instanceof Base; }
-const r1: number = base instanceof Base;
+const r1: number = base instanceof Base; // differs: the message or its place
 const r2: boolean = base instanceof Base;

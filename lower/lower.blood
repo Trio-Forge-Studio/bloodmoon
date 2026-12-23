@@ -92,7 +92,7 @@ pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) ->
     l.find_slots(a, at)
     let body = l.statements(a, root, a.children(root))
     l.exports(a, at, mut body)
-    if l.uses_runtime && l.place.no_runtime != "" { l.report(root, l.place.no_runtime.clone()) }
+    if l.uses_runtime && l.place.no_runtime != "" { l.refuse(root, l.place.no_runtime.clone()) }
     // Directives such as `--!strict` only count at the very top.
     let out: Vec<luau.Stmt> = []
     let first: u64 = 0
@@ -112,11 +112,17 @@ priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
     if l.uses_runtime { out.push(runtime_import(l.place.runtime)) }
 }
 
-pub fn Lower.report(mut l: Lower, node: u32, text: str) {
+/// Reports something Bloodmoon cannot lower yet.
+pub fn Lower.report(mut l: Lower, node: u32, text: str) { l.note(node, syntax.OWN, text) }
+
+/// Reports something roblox-ts refuses, by its text in `rbxts`.
+pub fn Lower.refuse(mut l: Lower, node: u32, text: str) { l.note(node, syntax.RBXTS, text) }
+
+priv fn Lower.note(mut l: Lower, node: u32, code: u32, text: str) {
     for d in l.diags {
         if d.node == node && d.text == text { return }
     }
-    l.diags.push(check.Diag { node, code: 0, text: text.clone() })
+    l.diags.push(check.Diag { node, code, text: text.clone() })
 }
 
 // ---- Temporaries ----
@@ -335,9 +341,6 @@ const TAKEN: [str; 27] = [
     "tostring", "type", "typeof", "unpack", "game"
 ]
 
-pub const BARE_METHOD: str = "Cannot index a method without calling it!"
-const NO_ANY: str = "Using values of type `any` is not supported! Use `unknown` instead."
-
 /// Reports a value of type `any`, once for each variable.
 pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     let ty = l.type_of(a, id)
@@ -345,7 +348,7 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     if ty != check.ANY { return }
     let at = a.skip_down(id)
     if a.nodes[at].data is .Ident(_) && !l.any_seen.insert(l.c.b.of[at]) { return }
-    l.report(id, NO_ANY)
+    l.refuse(id, rbxts.NO_ANY)
 }
 
 /// Whether a method may be named at `id` without being called: it is only tested there.
@@ -364,7 +367,7 @@ pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
 
 /// Reports a method read as a value, which would lose its `self`.
 pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
-    if l.macro_of(a, id) is .Some(_) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
+    if l.macro_of(a, id) is .Some(_) || (!l.may_name_method(a, id) && l.takes_self(a, id, l.c.node_ty[id])) { l.refuse(id, rbxts.NO_INDEX_WITHOUT_CALL) }
 }
 
 pub fn Lower.has_calls(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
@@ -403,11 +406,11 @@ pub fn is_taken(name: str) -> bool {
 pub fn Lower.check_name(mut l: Lower, a: syntax.Ast, id: u32) {
     let .Ident(name) = a.nodes[id].data else { return }
     if !luau.is_name(name) {
-        l.report(id, "Invalid Luau identifier: `$name`")
+        l.refuse(id, rbxts.NO_INVALID_IDENTIFIER)
         return
     }
     for t in TAKEN {
-        if t == name { l.report(id, "`$name` is a reserved identifier in roblox-ts") }
+        if t == name { l.refuse(id, rbxts.NO_RESERVED_IDENTIFIER) }
     }
 }
 
@@ -437,12 +440,12 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     l.not_constructor(a, id)
     if l.c.b.syms[sym].lib {
         if name == "undefined" { return .Nil }
-        if sym == l.c.b.global_this { l.report(id, "`globalThis` is not supported!") }
+        if sym == l.c.b.global_this { l.refuse(id, rbxts.NO_GLOBAL_THIS) }
         if name == "Promise" { return l.ts("Promise") }
         if is_call_macro(name) {
             let up = a.parent(a.skip_up(id))
             let called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
-            if !called { l.report(id, "`$name` can only be called") }
+            if !called { l.refuse(id, rbxts.NO_INDEX_WITHOUT_CALL) }
         }
         return l.symbol_name(sym, name)
     }
@@ -516,7 +519,10 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         .Tagged { tag, tpl, .. } => l.gathered(a, id, l.tagged(a, mut out, tag, tpl))
         .True => .True
         .False => .False
-        .Null => .Nil
+        .Null => {
+            l.refuse(id, rbxts.NO_NULL_LITERAL)
+            .Nil
+        }
         .Paren(expr) => {
             let inner = l.expr(a, mut out, a.skip_down(expr))
             if inner.is_simple() || inner is .Array(_) { inner } else { luau.paren(move inner) }
@@ -550,6 +556,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             if op is .And | .Or | .Nullish { return l.logical(a, mut out, id, op) }
             l.not_any(a, left)
             l.not_any(a, right)
+            if l.not_compared(a, id, op, left, right) { return .None }
             if bitwise_name(op) != "" { return l.bitwise(a, mut out, op, left, right) }
             let sides = l.in_order(a, mut out, [left, right])
             let x = luau.take(mut sides[0])
@@ -584,7 +591,18 @@ pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
             let value = l.expr(a, mut out, expr)
             luau.unary("not", l.truthy(a, mut out, move value, expr))
         }
-        .Minus => luau.unary("-", l.expr(a, mut out, expr))
+        .Minus => {
+            if !l.always(l.type_of(a, expr), .Num, .None) { l.refuse(id, rbxts.NO_NON_NUMBER_UNARY_MINUS) }
+            luau.unary("-", l.expr(a, mut out, expr))
+        }
+        .Plus => {
+            l.refuse(id, rbxts.NO_UNARY_PLUS)
+            l.expr(a, mut out, expr)
+        }
+        .Typeof => {
+            l.refuse(id, rbxts.NO_TYPE_OF_EXPRESSION)
+            .None
+        }
         .BitNot => luau.lib_call("bit32", "bnot", [l.expr(a, mut out, expr)])
         .Void => {
             let done = l.eval(a, mut out, a.skip_down(expr))
@@ -595,10 +613,6 @@ pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32
             // The access writes `nil` itself.
             let _ = l.expr(a, mut out, expr)
             if is_statement(a, id) { .None } else { .True }
-        }
-        _ => {
-            l.report(id, "Bloodmoon cannot lower this operator yet")
-            .None
         }
     }
 }

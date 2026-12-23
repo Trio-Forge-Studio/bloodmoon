@@ -3,8 +3,6 @@ namespace check
 // Destructuring assignments: `[a, b] = x` and `({ a, b: c } = x)`, where the pattern is an
 // array or object literal whose items are places to write.
 
-const NO_REST: str = "roblox-ts does not support `...` in destructuring"
-
 /// The target of one item of a pattern, and its default: `a = 1` is `a` and `1`.
 pub fn split_default(a: syntax.Ast, item: u32) -> (u32, Option<u32>) {
     if a.nodes[item].data is .Assign { op: .Set, left, right } { (left, .Some(right)) } else { (item, .None) }
@@ -166,8 +164,9 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
             for n in 0..items.len() {
                 let item = items[n]
                 if a.nodes[item].data is .Hole { continue }
-                if a.nodes[item].data is .Spread(_) {
-                    c.report(item, 0, NO_REST.clone())
+                if a.nodes[item].data is .Spread(to) {
+                    let left = c.array_of(c.element_type(a, given) ?? ANY)
+                    c.assign_part(a, item, to, .None, left, .None)
                     continue
                 }
                 let pair = split_default(a, item)
@@ -199,7 +198,10 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                         // roblox-ts takes a key to have the type of what it is assigned to.
                         c.node_ty[p] = if pair.1 is .None && a.nodes[pair.0].data is .Array(_) | .Object(_) { ANY } else { c.node_ty[pair.1 ?? pair.0] }
                     }
-                    .Spread(_) => c.report(p, 0, NO_REST.clone())
+                    .Spread(to) => {
+                        let left = c.left_over(a, props, solid)
+                        c.assign_part(a, p, to, .None, left, .None)
+                    }
                     _ => c.report(p, 1180, "Property destructuring pattern expected.")
                 }
             }
@@ -311,6 +313,25 @@ pub fn Checker.enough_items(mut c: Checker, a: syntax.Ast, name: u32, given: u32
 /// Gives `ty` to a name, or spreads it over a pattern.
 pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) { c.bind_from(a, name, ty, .None) }
 
+/// What `...rest` takes of an object: the properties the other items of the pattern leave.
+priv fn Checker.left_over(mut c: Checker, a: syntax.Ast, items: Vec<u32>, ty: u32) -> u32 {
+    let taken: Set<str> = Set.new()
+    for i in items {
+        let key = match a.nodes[i].data {
+            .PatItem { key, name, rest: false, .. } => key ?? name
+            .Prop { key, .. } => key
+            .Short(name) | .ShortInit { name, .. } => name
+            _ => { continue }
+        }
+        if c.key_name(a, key) is .Some(text) { let _ = taken.insert(text.clone()) }
+    }
+    let shape = Shape {}
+    for p in c.all_props(a, ty) {
+        if !taken.contains(p.name) { shape.props.push(p.clone()) }
+    }
+    c.t.object(move shape)
+}
+
 /// `bind_types` for a value that came from the expression `source`.
 pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, source: Option<u32>) {
     c.node_ty[name] = ty
@@ -323,7 +344,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             for i in items {
                 let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
                 if rest {
-                    c.report(i, 0, NO_REST.clone())
+                    c.bind_from(a, inner, c.left_over(a, items, ty), .None)
                     continue
                 }
                 let held = c.keyed_part(a, i, ty, key ?? inner, source, init is .Some(_))
@@ -335,7 +356,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             for n in 0..items.len() {
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
                 if rest {
-                    c.report(items[n], 0, NO_REST.clone())
+                    c.bind_from(a, inner, c.array_of(c.element_type(a, ty) ?? ANY), .None)
                     continue
                 }
                 let held = c.nth_part(a, items[n], ty, n, init is .Some(_))

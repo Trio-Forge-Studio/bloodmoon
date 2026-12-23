@@ -1,0 +1,165 @@
+namespace report
+
+/// How problems are written out.
+@derive(Copy, Eq)
+pub enum Style {
+    /// One line each, for logs and other programs.
+    Plain
+    /// With the source line and what is wrong underlined.
+    Pretty
+    /// The same in color.
+    Color
+    /// One JSON array.
+    Json
+}
+
+const RED: str = "\x1b[91m"
+const CYAN: str = "\x1b[96m"
+const YELLOW: str = "\x1b[93m"
+const GREY: str = "\x1b[90m"
+const INVERSE: str = "\x1b[7m"
+const RESET: str = "\x1b[0m"
+
+pub fn write(files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>, style: Style) -> str {
+    match style {
+        .Plain => plain(files, problems)
+        .Pretty => pretty(files, problems, false)
+        .Color => pretty(files, problems, true)
+        .Json => json(files, problems)
+    }
+}
+
+/// `TS2322`, `roblox-ts`, or `bloodmoon` for what only Bloodmoon cannot do.
+pub fn code_name(code: u32) -> str {
+    if code == syntax.OWN { "bloodmoon" } else if code == syntax.RBXTS { "roblox-ts" } else { "TS$code" }
+}
+
+/// `path:line:col: error CODE: message`, one line each.
+pub fn plain(files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>) -> str {
+    let out = ""
+    for p in problems {
+        let place = syntax.line_col(files[p.file].text, p.start)
+        let parts: Vec<str> = [line.trim().clone() for line in p.text.lines()]
+        out.push("${files[p.file].path}:${place.0}:${place.1}: error ${code_name(p.code)}: ${std.text.join(parts, " ")}\n")
+    }
+    out
+}
+
+priv fn paint(color: bool, how: str, text: str) -> str { if color { "$how$text$RESET" } else { text.clone() } }
+
+/// Every problem the way `tsc --pretty` shows it, then how many there are.
+priv fn pretty(files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>, color: bool) -> str {
+    let out = ""
+    for p in problems {
+        let text = files[p.file].text
+        let place = syntax.line_col(text, p.start)
+        out.push("${paint(color, CYAN, files[p.file].path)}:${paint(color, YELLOW, "${place.0}")}:${paint(color, YELLOW, "${place.1}")} - ")
+        out.push("${paint(color, RED, "error")} ${paint(color, GREY, "${code_name(p.code)}:")} ")
+        let first = true
+        for line in p.text.lines() {
+            if !first { out.push("\n") }
+            first = false
+            if line.starts_with("Suggestion: ") {
+                out.push("Suggestion: ${paint(color, YELLOW, line[12..].clone())}")
+            } else {
+                out.push(line)
+            }
+        }
+        out.push("\n\n")
+        excerpt(mut out, text, p, color)
+        out.push("\n")
+    }
+    out.push("Found ${problems.len()} error${if problems.len() == 1 { "" } else { "s" }}.\n")
+    out
+}
+
+/// The lines a problem covers, four at most, each underlined.
+priv fn excerpt(mut out: str, text: str, p: syntax.Problem, color: bool) {
+    let first = syntax.line_col(text, p.start).0
+    let last = std.num.max(first, syntax.line_col(text, p.end).0)
+    let long = last - first >= 4
+    let width = std.num.max("$last".len(), if long { 3 } else { 1 })
+    let starts = line_starts(text)
+    for n in first..last + 1 {
+        let gap = long && n > first + 1 && n < last - 1
+        if gap && n != first + 2 { continue }
+        let label = if gap { "..." } else { "$n" }
+        while label.len() < width { label = " $label" }
+        out.push("${paint(color, INVERSE, label)} ")
+        if gap {
+            out.push("\n")
+            continue
+        }
+        let from = starts[n - 1]
+        let to = if n < starts.len() { starts[n] } else { text.len() }
+        let line = text[from..to].trim_end().replace("\t", " ").clone()
+        out.push("$line\n")
+        let blank = ""
+        while blank.len() < width { blank.push(" ") }
+        out.push("${paint(color, INVERSE, blank)} ")
+        // The marks sit under the characters from `mark` to `stop`, one at least.
+        let mark = if n == first { p.start.to_u64() - from } else { line.len() - line.trim_start().len() }
+        let stop = if n == last { std.num.min(p.end.to_u64() - from, line.len()) } else { line.len() }
+        let under = ""
+        for _ in 0..columns(line, 0, mark) { under.push(" ") }
+        let marks = ""
+        for _ in 0..std.num.max(columns(line, mark, stop), 1) { marks.push("~") }
+        under.push(paint(color, RED, marks))
+        out.push("$under\n")
+    }
+}
+
+/// How many characters of `line` lie between two bytes.
+priv fn columns(line: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..std.num.max(from, to) {
+        if i >= line.len() || line.byte(i) < 128 || line.byte(i) >= 192 { n += 1 }
+    }
+    n
+}
+
+priv fn line_starts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { out.push(i + 1) }
+    }
+    out
+}
+
+@derive(Copy, std.Json)
+priv struct Place { line: u64, column: u64, offset: u64 }
+
+@derive(std.Json)
+priv struct Entry { path: str, start: Place, end: Place, code: str, message: str }
+
+/// Lines and columns from 1, columns in UTF-16 units; offsets in bytes from 0.
+priv fn json(files: Vec<syntax.SourceFile>, problems: Vec<syntax.Problem>) -> str {
+    let out: Vec<Entry> = []
+    for p in problems {
+        let text = files[p.file].text
+        out.push(Entry { path: files[p.file].path.clone(), start: place_at(text, p.start), end: place_at(text, p.end), code: code_name(p.code), message: p.text.clone() })
+    }
+    "${std.json.encode(out)}\n"
+}
+
+priv fn place_at(text: str, at: u32) -> Place {
+    let place = syntax.line_col(text, at)
+    Place { line: place.0, column: place.1, offset: at.to_u64() }
+}
+
+priv fn sample(text: str, start: u32, end: u32) -> (Vec<syntax.SourceFile>, Vec<syntax.Problem>) {
+    let file = syntax.SourceFile { path: "a.ts", text: text.clone(), root: 0, first: 0, origin: .Module }
+    ([move file], [syntax.Problem { file: 0, start, end, code: syntax.RBXTS, text: "No!\nSuggestion: Yes." }])
+}
+
+test "each style shows the place and the whole message" {
+    let s = sample("let a;\n\tvar é = 1;\n", 8, 19)
+    assert write(s.0, s.1, .Plain) == "a.ts:2:2: error roblox-ts: No! Suggestion: Yes.\n"
+    assert write(s.0, s.1, .Pretty) == "a.ts:2:2 - error roblox-ts: No!\nSuggestion: Yes.\n\n2  var é = 1;\n   ~~~~~~~~~~\n\nFound 1 error.\n"
+    assert write(s.0, s.1, .Json) == "[{\"path\":\"a.ts\",\"start\":{\"line\":2,\"column\":2,\"offset\":8},\"end\":{\"line\":2,\"column\":12,\"offset\":19},\"code\":\"roblox-ts\",\"message\":\"No!\\nSuggestion: Yes.\"}]\n"
+}
+
+test "a long problem shows its first and last lines" {
+    let s = sample("f(\n1,\n2,\n3,\n4);", 0, 14)
+    assert write(s.0, s.1, .Pretty).contains("  1 f(\n    ~~\n  2 1,\n    ~~\n... \n  4 3,\n    ~~\n  5 4);\n    ~~\n")
+}

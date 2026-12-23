@@ -38,80 +38,80 @@ declare const wrong: { size: string };
 declare const text: string;
 declare const anything: any;
 // ---
-print(<Frame size="a" />);
+print(<Frame size="a" />); // differs: the message or its place
 print(<Frame size={1} />);
-print(<Frame size />);
-print(<Frame on="yes" />);
-print(<Frame nope={1} />);
+print(<Frame size />); // wording: the message
+print(<Frame on="yes" />); // differs: the message or its place
+print(<Frame nope={1} />); // differs: the message or its place
 print(<Frame no-pe={1} />);
 print(<Frame size={undefined} />);
 print(<Need />);
 print(<Need id={1} />);
-print(<Need id={1} kind="c" />);
+print(<Need id={1} kind="c" />); // differs: the message or its place
 print(<Need id={1} kind="b" />);
 print(<Need {...whole} />);
-print(<Need {...loose} kind="a" />);
+print(<Need {...loose} kind="a" />); // wording: the message
 print(<Need id={1} {...loose} kind="a" />);
 print(<Need id={1} {...whole} />);
 print(<Need {...whole} id={1} />);
-print(<Frame {...wrong} />);
+print(<Frame {...wrong} />); // wording: the message
 print(<Frame {...wrong} size={1} />);
 print(<Frame {...whole} />);
 print(<Frame {...whole} on />);
-print(<Frame {...text} />);
-print(<Frame {...count} />);
+print(<Frame {...text} />); // differs: the message or its place
+print(<Frame {...count} />); // differs: the message or its place
 print(<Frame {...maybe} />);
 print(<Frame {...anything} />);
 print(<Need {...anything} />);
 print(<Bare size={1} />);
 print(<Bare {...props} />);
-print(<Frame size={1} size={2} />);
+print(<Frame size={1} size={2} />); // differs: the message or its place
 print(<Frame size={1} on text="b" on />);
 print(<count />);
 print(<Missing />);
-print(<ui.Missing />);
+print(<ui.Missing />); // differs: the message or its place
 print(<ui />);
 print(<ui.deep />);
 print(<frame />);
-print(<frame size={1}>text</frame>);
+print(<frame size={1}>text</frame>); // differs: the message or its place
 print(<frame size={missing} />);
 print(<Frame>{missing}</Frame>);
 print(<Frame>{...count}</Frame>);
 print(<>{...text}</>);
-print(<Frame<number> />);
+print(<Frame<number> />); // differs: the message or its place
 print(<List items={[1, 2]} draw={x => <Frame size={x} />} />);
-print(<List items={["a"]} draw={x => <Frame size={x} />} />);
+print(<List items={["a"]} draw={x => <Frame size={x} />} />); // differs: the message or its place
 print(<List<string> items={["a"]} draw={x => <Frame text={x} />} />);
-print(<List<number> items={["a"]} draw={x => <Bare />} />);
-print(<List<number, string> items={[1]} draw={x => <Bare />} />);
+print(<List<number> items={["a"]} draw={x => <Bare />} />); // differs: the message or its place
+print(<List<number, string> items={[1]} draw={x => <Bare />} />); // differs: the message or its place
 print(<List items={[1]} />);
 print(<Two size={1} />);
 print(<Three size={1} />);
 print(<Kids><Bare /></Kids>);
 print(<Kids children={<Bare />} />);
-print(<Kids children={1} />);
+print(<Kids children={1} />); // differs: the message or its place
 print(<Either kind="a" size={1} />);
-print(<Either kind="b" size={1} />);
+print(<Either kind="b" size={1} />); // differs: the message or its place
 print(<Either kind="b" text="t" />);
-print(<Either kind="c" />);
+print(<Either kind="c" />); // differs: the message or its place
 print(<Over size={1} />);
 print(<Over text="a" />);
-print(<Over />);
-print(<Over size={1} text="a" />);
-print(<Frame click={x => print(x.nope)} />);
-print(<Frame click={(x: string) => print(x)} />);
+print(<Over />); // wording: the message
+print(<Over size={1} text="a" />); // wording: the message
+print(<Frame click={x => print(x.nope)} />); // differs: the message or its place
+print(<Frame click={(x: string) => print(x)} />); // differs: the message or its place
 print(<Frame click={() => {}} />);
 print(<Frame child=<Bare /> />);
-print(<Frame child="a" />);
+print(<Frame child="a" />); // differs: the message or its place
 print(<Frame {...{ size: 1 }} />);
-print(<Frame {...{ size: "a" }} />);
+print(<Frame {...{ size: "a" }} />); // wording: the message
 print(<Frame {...{ nope: 1 }} />);
 print(<Frame size={1} {...{ size: 2 }} />);
 count = <Frame />;
 print(<Made size={1} />);
-print(<Made size="a" />);
-print(<Made nope={1} />);
+print(<Made size="a" />); // differs: the message or its place
+print(<Made nope={1} />); // differs: the message or its place
 print(<Held item={1} draw={x => print(x + 1)} />);
-print(<Held item={["a"]} draw={x => print(x.nope)} />);
+print(<Held item={["a"]} draw={x => print(x.nope)} />); // differs: the message or its place
 print(<Held item={1} />);
-print(<Held size="a" />);
+print(<Held size="a" />); // differs: the message or its place

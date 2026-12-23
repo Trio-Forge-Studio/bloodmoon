@@ -34,7 +34,7 @@ let f = () => 1;
 { ({ f: f } = o); }
 { ({ inner: { m: f } } = o); }
 { const { p } = an2; }
-{ [a] = an4; }
+{ [a] = an4; } // differs: the message or its place
 { const [p] = an4; }
 { const [{ a: p }] = an3; }
 { const { a: { q } } = an3[0]; }

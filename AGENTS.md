@@ -40,9 +40,11 @@ node, name it in `syntax/dump.blood` and there.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
   area, rather than growing someone else's.
-- `golden/refused/NAME.ts` with `NAME.txt`: one case per line after `// ---`. Files whose
-  name starts with `types` hold type errors; every other file must have none, because a type
-  error stops roblox-ts before its own checks.
+- `golden/refused/NAME.ts` with `NAME.txt`: one case per line after `// ---`, with `⏎` for a
+  line break inside it. Each is compiled on its own, and must give the code, place and text
+  roblox-ts gives. One that does not says why at its end, and the test fails once that stops
+  being true: `// missed: why` when only one of the two refuses it, `// differs: why` when
+  the code or place differs, `// wording: why` when only the text does.
 - After a refresh, read the diff of the expected files. A change you did not mean is a bug.
 
 - `golden/pending.txt` lists the fixtures and cases that still come out as roblox-ts 3.0.0 had
@@ -65,6 +67,16 @@ you start, and use `blood test -k TEXT` while working.
 - Merge only your own. Never force-push `main`, and never merge with a failing check.
 - On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
 - Say in the description what is supported, what is still refused, and what you ran.
+
+## Reporting problems
+
+- A type error: `c.report(node, 2322, "…")`, with TypeScript's own text. It lands where
+  TypeScript points for that node (`Ast.error_span`).
+- What roblox-ts refuses: `l.refuse(node, rbxts.NO_VAR)`, never in `check/`. Every text of
+  its `diagnostics.ts` is in `rbxts/`. These only show in a program without type errors.
+- What Bloodmoon cannot do yet: `c.report(node, 0, "Bloodmoon does not support … yet")`, or
+  `l.report(node, "…")`.
+- `node oracle/diagnose.mjs FILE.ts...` prints what roblox-ts says of files of your own.
 
 ## Blood notes
 

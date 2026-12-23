@@ -7,7 +7,7 @@ follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
 ```sh
 blood build -o bloodmoon.exe
 ./bloodmoon.exe [-p DIR]                 # a project, as `rbxtsc` does
-./bloodmoon.exe FILE.ts [-o FILE.luau]   # one file
+./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
 ```
 
 ## How it works
@@ -25,6 +25,8 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
+| `rbxts/` | What roblox-ts says when it refuses a program |
+| `report/` | Problems for a terminal, one per line, or as JSON |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
@@ -122,6 +124,8 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
+- Some refusals carry another message or place than roblox-ts's. Each such case of
+  `golden/refused` ends with a comment that says so.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the
@@ -134,3 +138,10 @@ defined to be its own: `CE.A.method()` on a `const enum` reads a table that is n
 does the bare name of a member in a computed initializer.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
+
+## Problems
+
+In a terminal, problems show with the source line, underlined; anywhere else, one per line.
+`--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
+only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
+`@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.

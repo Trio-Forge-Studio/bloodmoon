@@ -1,0 +1,123 @@
+namespace syntax
+
+/// The code of something Bloodmoon itself cannot compile yet.
+pub const OWN: u32 = 0
+
+/// The code of everything roblox-ts refuses in valid TypeScript. The texts are in `rbxts`.
+pub const RBXTS: u32 = 1
+
+/// Something wrong with a file, from byte `start` to byte `end`.
+@derive(Eq)
+pub struct Problem {
+    /// Its index in `Ast.files`.
+    pub file: u64
+    pub start: u32
+    pub end: u32
+    /// TypeScript's number for it, `RBXTS` or `OWN`.
+    pub code: u32
+    /// Lines after the first explain it further.
+    pub text: str
+}
+
+/// Sorts by place and drops repetitions, as TypeScript does.
+pub fn tidy(mut found: Vec<Problem>) {
+    found.sort_by { x, y => order(x, y) }
+    let kept: Vec<Problem> = []
+    for p in found {
+        if kept.len() == 0 || kept[kept.len() - 1] != p { kept.push(p.clone()) }
+    }
+    found = kept
+}
+
+priv fn order(x: Problem, y: Problem) -> Ordering {
+    if x.file != y.file { return x.file.cmp(y.file) }
+    if x.start != y.start { return x.start.cmp(y.start) }
+    if x.end != y.end { return x.end.cmp(y.end) }
+    // roblox-ts speaks after TypeScript.
+    if x.code != y.code { return if x.code == RBXTS { .Greater } else if y.code == RBXTS { .Less } else { x.code.cmp(y.code) } }
+    x.text.cmp(y.text)
+}
+
+/// Leaves out the type errors of file `file` its directives ask to, and reports each
+/// `@ts-expect-error` that had none. `found` holds the type errors of that file alone.
+pub fn Ast.obey_directives(a: Ast, file: u64, mut found: Vec<Problem>) {
+    let given = a.files[file].directives
+    if given.len() == 0 { return }
+    let text = a.files[file].text
+    for d in given {
+        if d.kind == DirectiveKind.NoCheck {
+            found.clear()
+            return
+        }
+    }
+    // The line each directive ends on; of two on one line the last counts.
+    let by_line: Map<u64, Directive> = Map.new()
+    for d in given { by_line.insert(line_col(text, d.end).0, d) }
+    let used: Set<u64> = Set.new()
+    let lines = text.lines()
+    let kept: Vec<Problem> = []
+    for p in found {
+        let line = line_col(text, p.start).0 - 1
+        let silenced = false
+        while line > 0 {
+            if by_line.contains(line) {
+                let _ = used.insert(line)
+                silenced = true
+                break
+            }
+            let above = lines[line - 1].trim()
+            if above != "" && !above.starts_with("//") { break }
+            line -= 1
+        }
+        if !silenced { kept.push(p.clone()) }
+    }
+    by_line.for_each { line, d =>
+        if d.kind == DirectiveKind.Expect && !used.contains(line) {
+            kept.push(Problem { file, start: d.start, end: d.end, code: 2578, text: "Unused '@ts-expect-error' directive." })
+        }
+    }
+    found = kept
+}
+
+/// Where TypeScript points when it complains about a node: at the name of a declaration,
+/// say, rather than all of it. roblox-ts always points at the whole node.
+pub fn Ast.error_span(a: Ast, id: u32) -> (u32, u32) {
+    let whole = (a.nodes[id].start, a.nodes[id].end)
+    let text = a.files[a.file_of(id)].text
+    match a.nodes[id].data {
+        .Func { name: .Some(name), .. } | .Decl { name, .. } | .PatItem { name, .. } | .Interface { name, .. } | .Alias { name, .. } => a.error_span(name)
+        .MField { key, .. } | .MethodDef { key, .. } => a.error_span(key)
+        .Func { kind: .Method, .. } => if a.nodes[a.parent(id)].data is .MethodDef { .. } { a.error_span(a.parent(id)) } else { whole }
+        .Func { kind: .Expr, .. } => (whole.0, whole.0 + 8)
+        .Func { kind: .Arrow, body: .Some(body), .. } => {
+            if !(a.nodes[body].data is .Block(_)) { return whole }
+            let line = line_end(text, whole.0)
+            if line < whole.1 { (whole.0, line) } else { whole }
+        }
+        .Return(_) => (whole.0, whole.0 + 6)
+        .Case { stmts, .. } => if stmts.len() > 0 { (whole.0, a.nodes[stmts[0]].full) } else { whole }
+        .Satisfies { expr, .. } => {
+            let at = skip_space(text, a.nodes[expr].end)
+            (at, at + 9)
+        }
+        _ => whole
+    }
+}
+
+priv fn line_end(text: str, from: u32) -> u32 {
+    let i = from.to_u64()
+    while i < text.len() && text.byte(i) != '\n' { i += 1 }
+    i.to_u32()
+}
+
+priv fn skip_space(text: str, from: u32) -> u32 {
+    let i = from.to_u64()
+    while i < text.len() && (text.byte(i) is ' ' | '\t' | '\r' | '\n') { i += 1 }
+    i.to_u32()
+}
+
+/// The operator of a binary expression or an assignment, as it is written.
+pub fn Ast.operator_text(a: Ast, id: u32) -> str {
+    let .Binary { left, right, .. } | .Assign { left, right, .. } = a.nodes[id].data else { return "" }
+    a.files[a.file_of(id)].text[a.nodes[left].end..a.nodes[right].full].trim().clone()
+}

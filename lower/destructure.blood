@@ -25,7 +25,7 @@ pub fn Lower.reader(mut l: Lower, node: u32, given: u32, from: luau.Expr) -> Rea
     }
     let iter = how == Source.Unknown && l.c.t.kinds[ty] is .Ref { .. } | .Object(_)
     if how == Source.Iterable {
-        l.report(node, NO_ITERABLE)
+        l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
     } else if how == Source.Unknown && !iter {
         l.report(node, "roblox-ts cannot take a value of this type apart with `[...]`")
     }
@@ -77,7 +77,7 @@ pub fn Lower.read(mut l: Lower, mut out: Vec<luau.Stmt>, mut r: Reader, n: u64, 
 
 /// `from.a`, or `from[a]` for a key that is not a plain name.
 priv fn Lower.read_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, whole: u32, key: u32, held: u32, from: luau.Expr) -> luau.Expr {
-    if l.takes_self(a, key, held) { l.report(key, BARE_METHOD) }
+    if l.takes_self(a, key, held) { l.refuse(key, rbxts.NO_INDEX_WITHOUT_CALL) }
     match a.nodes[key].data {
         .Ident(text) => luau.prop(from.clone(), text)
         .Computed(expr) => {
@@ -115,6 +115,7 @@ pub fn Lower.unpack_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
 pub fn Lower.unpack_names(mut l: Lower, a: syntax.Ast, mut after: Vec<luau.Stmt>, targets: Vec<u32>, temp: str) -> Vec<luau.Expr> {
     let names: Vec<luau.Expr> = []
     for t in targets {
+        if l.is_rest(a, t) { return names }
         let .PatItem { name, init, .. } = a.nodes[t].data else {
             names.push(l.temp(""))
             continue
@@ -136,6 +137,7 @@ pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patter
     match a.nodes[pattern].data {
         .ObjPat(items) => {
             for i in items {
+                if l.is_rest(a, i) { return }
                 let .PatItem { key, name, init, .. } = a.nodes[i].data else { continue }
                 let value = l.read_key(a, mut out, whole, key ?? name, l.c.node_ty[name], from)
                 l.unpack_item(a, mut out, name, init, value)
@@ -144,6 +146,7 @@ pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patter
         .ArrPat(items) => {
             let r = l.reader(pattern, whole, from)
             for n in 0..items.len() {
+                if l.is_rest(a, items[n]) { return }
                 let .PatItem { name, init, .. } = a.nodes[items[n]].data else {
                     let _ = l.read(mut out, mut r, n, true)
                     continue
@@ -191,7 +194,7 @@ pub fn Lower.assign_pattern(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
     }
     if a.nodes[left].data is .Array(items) {
         if from.is_call() && l.c.is_lua_tuple(l.type_of(a, right)) {
-            if !dropped { l.report(id, "Cannot destructure LuaTuple<T> expression outside of an ExpressionStatement!") }
+            if !dropped { l.refuse(id, rbxts.NO_LUA_TUPLE_DESTRUCTURE_ASSIGNMENT_EXPRESSION) }
             l.write_across(a, mut out, items, [move from])
             return .None
         }
@@ -212,6 +215,7 @@ priv fn Lower.write_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
     let before: Vec<luau.Stmt> = []
     let after: Vec<luau.Stmt> = []
     for i in items {
+        if l.is_rest(a, i) { return }
         if a.nodes[i].data is .Hole {
             targets.push(l.temp(""))
             continue
@@ -234,6 +238,7 @@ priv fn Lower.write_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
 pub fn Lower.inline_writes(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, items: Vec<u32>) -> Vec<luau.Expr> {
     let names: Vec<luau.Expr> = []
     for i in items {
+        if l.is_rest(a, i) { return names }
         if a.nodes[i].data is .Hole {
             names.push(l.temp(""))
             continue
@@ -258,6 +263,7 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
         .Array(items) => {
             let r = l.reader(pattern, whole, from)
             for n in 0..items.len() {
+                if l.is_rest(a, items[n]) { return }
                 if a.nodes[items[n]].data is .Hole {
                     let _ = l.read(mut out, mut r, n, true)
                     continue
@@ -269,6 +275,7 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
         }
         .Object(props) => {
             for p in props {
+                if l.is_rest(a, p) { return }
                 match a.nodes[p].data {
                     .Short(name) => {
                         let value = l.read_key(a, mut out, whole, name, l.c.node_ty[p], from)

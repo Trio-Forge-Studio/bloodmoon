@@ -166,7 +166,7 @@ priv fn plain_key(a: syntax.Ast, key: u32) -> Option<str> {
 priv fn Lower.check_member(mut l: Lower, a: syntax.Ast, id: u32, m: u32) {
     let key = match a.nodes[m].data {
         .CField { key, mods, .. } => {
-            if mods.accessor { l.report(m, "Getters and Setters are not supported!") }
+            if mods.accessor { l.refuse(m, rbxts.NO_GETTER_SETTER) }
             key
         }
         .CMethod { key, .. } => key
@@ -174,10 +174,10 @@ priv fn Lower.check_member(mut l: Lower, a: syntax.Ast, id: u32, m: u32) {
         _ => { return }
     }
     if !(a.nodes[m].data is .Accessor { .. }) && plain_key(a, key) is .Some(name) && (name == "__index" || name == "new") {
-        l.report(key, "Cannot use class field reserved for compiler internal usage.")
+        l.refuse(key, rbxts.NO_RESERVED_CLASS_FIELDS)
     }
     l.check_bases(a, id, m, key)
-    if a.nodes[m].data is .Accessor { .. } { l.report(m, "Getters and Setters are not supported!") }
+    if a.nodes[m].data is .Accessor { .. } { l.refuse(m, rbxts.NO_GETTER_SETTER) }
 }
 
 /// Checks that a member is a method where what the class derives from has one, and not where not.
@@ -200,12 +200,12 @@ priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u
     let sym = l.c.b.of[id]
     if plain_key(a, key) is .Some(name) {
         for word in METAMETHODS {
-            if word == name { l.report(key, "Metamethods cannot be used in class definitions!") }
+            if word == name { l.refuse(key, rbxts.NO_CLASS_METAMETHODS) }
         }
         if mods.is_static {
-            if l.c.prop(a, l.c.instance_of(a, sym), name) is .Some(_) { l.report(m, "Static methods cannot use the same name as instance methods!") }
+            if l.c.prop(a, l.c.instance_of(a, sym), name) is .Some(_) { l.refuse(m, rbxts.NO_INSTANCE_METHOD_COLLISIONS) }
         } else if l.c.static_prop(a, sym, name) is .Some(_) {
-            l.report(m, "Instance methods cannot use the same name as static methods!")
+            l.refuse(m, rbxts.NO_STATIC_METHOD_COLLISIONS)
         }
     }
     if a.nodes[func].data is .Func { body: .None, .. } { return }
