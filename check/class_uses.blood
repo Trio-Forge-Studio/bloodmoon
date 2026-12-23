@@ -1,0 +1,245 @@
+namespace check
+
+// Whether a class member may be used where it is.
+
+/// Added to a declaration's node in `Flow.unset`: a field that has no value yet, or a
+/// constructor that has not called `super(...)`.
+const MARK: u32 = 2147483648
+
+/// The classes around `id`, from the inside out.
+priv fn Checker.classes_around(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        if a.nodes[at].data is .Class { .. } && c.b.of[at] != NO_SYM { out.push(c.b.of[at]) }
+    }
+    out
+}
+
+priv fn Checker.class_name(c: Checker, sym: u32) -> str { if sym == NO_SYM { "" } else { c.b.syms[sym].name.clone() } }
+
+/// Reports a private or protected member of `base` used at `id`, where it cannot be seen.
+pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) {
+    for part in c.t.parts(base) {
+        let .Some(p) = c.prop(a, part, name) else { continue }
+        c.abstract_early(a, id, name, p.decl)
+        let access = access_of(a, p.decl)
+        if access is .Public { continue }
+        let home = c.home_of(a, p.decl)
+        let around = c.classes_around(a, id)
+        if access is .Private {
+            if !around.contains(home) {
+                c.report(id, 2341, "Property '$name' is private and only accessible within class '${c.class_name(home)}'.")
+                return
+            }
+            continue
+        }
+        let from: Option<u32> = .None
+        for sym in around {
+            if from is .None && c.is_within(a, sym, home) { from = .Some(sym) }
+        }
+        let .Some(seen) = from else {
+            c.report(id, 2445, "Property '$name' is protected and only accessible within class '${c.class_name(home)}' and its subclasses.")
+            return
+        }
+        if is_static(a, p.decl) { continue }
+        let kind = c.t.kinds[c.apparent(part)].clone()
+        let owner = if kind is .Ref { sym, .. } { sym } else { NO_SYM }
+        if owner != NO_SYM && !c.is_within(a, owner, seen) {
+            c.report(id, 2446, "Property '$name' is protected and only accessible through an instance of class '${c.class_name(seen)}'. This is an instance of class '${c.class_name(owner)}'.")
+            return
+        }
+    }
+}
+
+/// Reports `this.name` for an abstract field, read while the class sets itself up.
+priv fn Checker.abstract_early(mut c: Checker, a: syntax.Ast, id: u32, name: str, decl: u32) {
+    if !(a.nodes[decl].data is .CField { .. }) || !is_abstract(a, decl) { return }
+    let .Member { object, .. } = a.nodes[id].data else { return }
+    if !(a.nodes[object].data is .This) { return }
+    let at = id
+    while !(a.nodes[at].data is .CField { .. } | .Ctor { .. }) {
+        if a.nodes[at].data is .Class { .. } | .File(_) || (a.nodes[at].data is .Func { .. } && !(a.nodes[a.parent(at)].data is .Ctor { .. })) { return }
+        at = a.parent(at)
+    }
+    if a.parent(at) != a.parent(decl) { return }
+    c.report(id, 2715, "Abstract property '$name' in class '${c.class_name(c.home_of(a, decl))}' cannot be accessed in the constructor.")
+}
+
+pub fn is_abstract(a: syntax.Ast, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .CField { mods, .. } | .CMethod { mods, .. } | .Accessor { mods, .. } => mods.is_abstract
+        _ => false
+    }
+}
+
+/// Reports `new` on a class whose constructor cannot be seen from `id`.
+pub fn Checker.check_constructor(mut c: Checker, a: syntax.Ast, id: u32, sig: u32) -> bool {
+    let access = ctor_access(a, c.t.sigs[sig].node)
+    if access is .Public { return true }
+    let home = c.home_of(a, c.t.sigs[sig].node)
+    let around = c.classes_around(a, id)
+    if around.contains(home) { return true }
+    let name = c.class_name(home)
+    if access is .Private {
+        c.report(id, 2673, "Constructor of class '$name' is private and only accessible within the class declaration.")
+        return false
+    }
+    for sym in around {
+        if c.is_within(a, sym, home) { return true }
+    }
+    c.report(id, 2674, "Constructor of class '$name' is protected and only accessible within the class declaration.")
+    false
+}
+
+/// How far the constructor that `func` is can be seen.
+pub fn ctor_access(a: syntax.Ast, func: u32) -> syntax.Access { if a.nodes[a.parent(func)].data is .Ctor { mods, .. } { mods.access } else { .Public } }
+
+/// Whether a constructor can stand for another: it must be seen as far, and be as concrete.
+pub fn Checker.ctor_fits(c: Checker, a: syntax.Ast, have: u32, want: u32) -> bool {
+    if c.t.sigs[have].is_abstract && !c.t.sigs[want].is_abstract { return false }
+    let mine = ctor_access(a, c.t.sigs[have].node)
+    let theirs = ctor_access(a, c.t.sigs[want].node)
+    mine is .Public || theirs is .Private || (mine is .Protected && theirs is .Protected)
+}
+
+/// The class that has `name` as a static member, when an instance was asked for it.
+pub fn Checker.static_owner(mut c: Checker, a: syntax.Ast, base: u32, name: str) -> Option<str> {
+    let kind = c.t.kinds[c.apparent(base)].clone()
+    let .Ref { sym, .. } = kind else { return .None }
+    if !(c.b.syms[sym].kind is .Class) || c.static_prop(a, sym, name) is .None { return .None }
+    .Some(c.b.syms[sym].name.clone())
+}
+
+// ---- Before there is a value ----
+
+/// The first use of a constructor: its fields have no value, and `super(...)` has not run.
+pub fn Checker.enter_ctor(mut c: Checker, a: syntax.Ast, func: u32) {
+    let ctor = a.parent(func)
+    if !(a.nodes[ctor].data is .Ctor { .. }) { return }
+    let .Class { base, members, .. } = a.nodes[a.parent(ctor)].data else { return }
+    if base is .Some(_) { let _ = c.flow.unset.insert(ctor + MARK) }
+    for m in members {
+        if c.lacks_value(a, m) { let _ = c.flow.unset.insert(m + MARK) }
+    }
+}
+
+/// Whether a field must be given a value by the constructor.
+pub fn Checker.lacks_value(mut c: Checker, a: syntax.Ast, m: u32) -> bool {
+    let .CField { opt: false, init: .None, mods, definite: false, .. } = a.nodes[m].data else { return false }
+    if mods.is_static || mods.is_abstract || mods.declared { return false }
+    let ty = c.field_type(a, m)
+    ty != ANY && ty != UNKNOWN && !c.t.parts(ty).contains(UNDEFINED)
+}
+
+/// The type a field declares.
+pub fn Checker.field_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 { if a.nodes[m].data is .CField { ty: .Some(ty), .. } { c.type_node(a, ty) } else { ANY } }
+
+/// Reports the fields a constructor leaves without a value where it ends.
+pub fn Checker.leave_ctor(mut c: Checker, a: syntax.Ast, func: u32) {
+    let ctor = a.parent(func)
+    if c.flow.dead || !(a.nodes[ctor].data is .Ctor { .. }) { return }
+    let .Class { members, .. } = a.nodes[a.parent(ctor)].data else { return }
+    for m in members {
+        if c.flow.unset.contains(m + MARK) { c.no_value(a, m) }
+    }
+}
+
+pub fn Checker.no_value(mut c: Checker, a: syntax.Ast, m: u32) {
+    let .CField { key, .. } = a.nodes[m].data else { return }
+    c.report(key, 2564, "Property '${a.text(key)}' has no initializer and is not definitely assigned in the constructor.")
+}
+
+/// Notes that `key`, `this.name` or anything else, now has a value.
+pub fn Checker.field_set(mut c: Checker, a: syntax.Ast, key: str) {
+    if !key.starts_with("this.") { return }
+    let marks: Vec<u32> = [mark for mark in c.flow.unset.items_view() if mark >= MARK]
+    for mark in marks {
+        let .CField { key: field, .. } = a.nodes[mark - MARK].data else { continue }
+        if c.key_name(a, field) is .Some(name) && key == "this.$name" {
+            let _ = c.flow.unset.remove(mark)
+            return
+        }
+    }
+}
+
+pub fn Checker.super_ran(mut c: Checker, ctor: u32) { let _ = c.flow.unset.remove(ctor + MARK) }
+
+/// Reports `this` in a constructor that has yet to call `super(...)`.
+pub fn Checker.check_super_ran(mut c: Checker, a: syntax.Ast, id: u32) {
+    if c.flow.dead { return }
+    let ctor = a.parent(func_of(a, id))
+    if a.nodes[ctor].data is .Ctor { .. } && c.flow.unset.contains(ctor + MARK) {
+        if a.nodes[id].data is .Super {
+            c.report(id, 17011, "'super' must be called before accessing a property of 'super' in the constructor of a derived class.")
+        } else {
+            c.report(id, 17009, "'super' must be called before accessing 'this' in the constructor of a derived class.")
+        }
+    }
+}
+
+/// Whether `id` is what a plain `=` writes.
+priv fn is_set(a: syntax.Ast, id: u32) -> bool {
+    let top = a.skip_up(id)
+    a.nodes[a.parent(top)].data is .Assign { op: .Set, left, .. } && left == top
+}
+
+/// Reports `object.name` read before the property has a value.
+pub fn Checker.check_ready(mut c: Checker, a: syntax.Ast, id: u32, name: str) {
+    let .Some(decl) = c.node_prop.lookup(id) else { return }
+    let .Member { object, .. } = a.nodes[id].data else { return }
+    let own = a.nodes[object].data is .This
+    if own && !c.flow.dead && !is_set(a, id) && c.flow.unset.contains(decl + MARK) {
+        c.report(id, 2565, "Property '$name' is used before being assigned.")
+        return
+    }
+    if a.nodes[object].data is .Member { .. } | .Index { .. } || !read_early(a, id, decl, own) { return }
+    c.report(id, 2729, "Property '$name' is used before its initialization.")
+}
+
+/// Whether `id` runs while its class is set up, before the property `decl` declares is.
+priv fn read_early(a: syntax.Ast, id: u32, decl: u32, own: bool) -> bool {
+    let fixed = is_static(a, decl)
+    let bare = false
+    match a.nodes[decl].data {
+        .CField { opt, init, definite, .. } => {
+            if opt { return false }
+            bare = own && init is .None && !definite
+        }
+        .CMethod { .. } => {
+            if !fixed { return false }
+        }
+        .Param { .. } => {}
+        _ => { return false }
+    }
+    // Only what a field's value or a static block runs outright.
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Func { .. } | .Class { .. } | .File(_) | .Decl { .. } => { return false }
+            .CField { init, .. } => {
+                if init != .Some(at) { return false }
+                at = up
+                break
+            }
+            .Eval(_) => {
+                at = a.parent(a.parent(up))
+                if !(a.nodes[at].data is .StaticBlock(_)) { return false }
+                break
+            }
+            _ => {}
+        }
+        at = up
+    }
+    let is_param = a.nodes[decl].data is .Param { .. }
+    let home = a.parent(if is_param { a.parent(a.parent(decl)) } else { decl })
+    if a.parent(at) != home { return false }
+    let lazy = !is_static(a, at)
+    if a.nodes[decl].start <= a.nodes[id].start && !bare {
+        if is_param { return lazy }
+        return a.nodes[decl].data is .CField { .. } && a.nodes[id].end <= a.nodes[decl].end
+    }
+    !(a.nodes[decl].data is .CMethod { .. } && !lazy)
+}

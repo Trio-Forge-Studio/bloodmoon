@@ -17,6 +17,7 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let statics = c.static_shape(a, sym)
     for i in 0..c.t.shapes[statics].props.len() { let _ = c.settled(a, statics, i) }
     let _ = c.class_news(a, sym)
+    c.class_rules(a, id, sym)
     if !mods.declared {
         for m in members { c.class_member(a, m) }
     }
@@ -198,6 +199,7 @@ priv fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Bas
 
 /// The type of `super` before `.` or `[`.
 pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    c.check_super_ran(a, id)
     let .Some(base) = c.super_base(a, id) else { return ANY }
     if is_static(a, this_home(a, id)) { base.ctor } else { base.instance }
 }
@@ -217,8 +219,13 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         return ANY
     }
     c.node_prop.insert(id, p.decl)
-    if a.nodes[p.decl].data is .CField { .. } | .Param { .. } && kind is .Ref { .. } {
-        c.report(id, 2340, "Only public and protected methods of the base class are accessible via the 'super' keyword.")
+    let is_method = a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. }
+    if kind is .Ref { .. } && !is_method {
+        c.report(id, 2855, "Class field '$name' defined by the parent class is not accessible in the child class via super.")
+    } else if is_abstract(a, p.decl) {
+        c.report(id, 2513, "Abstract method '$name' in class '${c.t.show(base)}' cannot be accessed via super expression.")
+    } else if access_of(a, p.decl) is .Private {
+        c.check_access(a, id, base, name)
     }
     c.read_type(p)
 }
@@ -236,6 +243,7 @@ pub fn Checker.super_call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, a
             let sigs = c.extended_news(a, from, base)
             if sigs.len() > 0 {
                 let _ = c.overloads(a, id, sigs, [], args, wanted)
+                c.super_ran(home)
                 ready = true
             }
         }

@@ -438,8 +438,9 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             let sig = c.signature(a, func)
             c.t.callable([sig])
         }
-        .TNew { func, .. } => {
+        .TNew { func, is_abstract } => {
             let sig = c.signature(a, func)
+            c.t.sigs[sig].is_abstract = is_abstract
             c.t.object(Shape { news: [sig] })
         }
         .TObject(members) => {
@@ -1397,7 +1398,7 @@ pub fn symbol_of(key: str) -> u32 {
 pub fn Checker.assigned(mut c: Checker, a: syntax.Ast, key: str, declared: u32, given: u32) {
     c.forget(key)
     let sym = symbol_of(key)
-    if sym != NO_SYM { let _ = c.flow.unset.remove(sym) }
+    if sym != NO_SYM { let _ = c.flow.unset.remove(sym) } else { c.field_set(a, key) }
     if c.t.is_union(declared) && declared != given {
         let kept: Vec<u32> = []
         for part in c.t.parts(declared) {
@@ -1481,6 +1482,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
             let base = c.receiver(a, object, from, opt)
             let ty = c.member_type(a, id, base, name, .Some(id))
+            c.check_access(a, id, base, name)
+            c.check_ready(a, id, name)
             c.enum_use(a, id, ty)
             c.chain_result(a, id, c.narrowed(a, id, ty), from)
         }
@@ -1612,6 +1615,10 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     }
     if c.string_index(a, base) is .Some(ty) { return ty }
     if c.no_global(node, base, name) { return ANY }
+    if c.static_owner(a, base, name) is .Some(owner) {
+        c.report(node, 2576, "Property '$name' does not exist on type '${c.t.show(base)}'. Did you mean to access the static member '$owner.$name' instead?")
+        return ANY
+    }
     c.report(node, 2339, "Property '$name' does not exist on type '${c.t.show(base)}'.")
     ANY
 }
@@ -2055,7 +2062,7 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     }
     let sigs = c.calls_of(a, base)
     if sigs.len() == 0 {
-        c.report(callee, 2349, "This expression is not callable. Type '${c.t.show(base)}' has no call signatures.")
+        if c.news_of(a, base).len() > 0 { c.report(callee, 2348, "Value of type '${c.t.show(base)}' is not callable. Did you mean to include 'new'?") } else { c.report(callee, 2349, "This expression is not callable. Type '${c.t.show(base)}' has no call signatures.") }
         for x in args { let _ = c.expr(a, x, .None) }
         return ANY
     }
