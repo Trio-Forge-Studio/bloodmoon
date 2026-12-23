@@ -35,10 +35,49 @@ const speed = $match(state, { idle: 0, walk: 16, run: 24 });
 5. **It refuses rather than guesses.** A form it does not support is a located error.
 6. **It does not repeat what roblox-ts has**, such as `$range`, `$tuple` or `@rbxts/services`.
 
+## What real code needs
+
+The first draft guessed at five macros. We then counted patterns in a game of 1,005 TypeScript
+files and 88,000 lines, first written for roblox-ts and Flamework, and in a framework of 155 files
+and 21,000 lines. The counts come from text searches, so they are approximate.
+
+| Idea | In the game | In the framework | Verdict |
+|---|---|---|---|
+| `$match` | 122 tests of a tag with `===`, 24 `switch` | 165 tests, 17 `switch` | Keep |
+| `$native` | never compiled natively | never | Set aside |
+| `$defer` | no `finally`, one `try` | 4 `finally` | Set aside |
+| `$dbg` | no line starting with `print` or `warn` | not counted | Set aside |
+| Array methods | 11 `reduce`, against 374 `map` or `filter` | not counted | Set aside |
+
+Two other findings matter more than any macro:
+
+- **Build time.** That game took 42 seconds to compile with roblox-ts and Flamework, on every edit.
+  Nearly half came from Flamework, which makes roblox-ts check the whole program twice.
+- **Luau traps.** The framework had to add its own compile errors for `LuaTuple` values used as if
+  they were one value, and for `pairs` on arrays.
+
+The code was also written by AI agents. They know TypeScript and not our macros, so a new
+spelling saves them little, while a clear error stops a bug. Hence the order: errors first.
+
+## Checks for the Luau traps
+
+`bloodmoon build --strict` refuses two things that roblox-ts compiles and that rarely do what was meant:
+
+| Refused | Why |
+|---|---|
+| A `LuaTuple` as a condition, compared, or kept in one variable | It holds several values, so as a condition it is always true. The error suggests `[0]` or destructuring |
+| `pairs` or `ipairs` on an `Array` | The keys start at 1, while the array's indexes start at 0 |
+
+Each error says what to write instead. Without the option nothing changes: roblox-ts leaves both to an
+ESLint plugin. They need no package.
+
+The framework also refuses `0`, `NaN` and `""` as conditions. That is a matter of style here, because
+roblox-ts already treats them as false, as JavaScript does.
+
 ## The first version
 
 The Luau below is what roblox-ts 3.0.0-dev-d850993 made of the plain twins, with temporaries
-renamed as a macro would name them. `$native` was written by hand and run in Lune. The
+renamed as a macro would name them. `$native`, below, was written by hand and run in Lune. The
 declarations were checked with TypeScript 5.9.3.
 
 ### `$match`: one value for each case
@@ -65,6 +104,8 @@ local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.k
 - Every case must be there, unless `_` gives a default. A `string` or `number` that is not a union
   of literals always needs `_`.
 - The value is worked out once. Only the chosen case is, unlike in an ordinary object literal.
+- One function for several cases is not supported yet. The game's `switch` statements do that often,
+  so those stay a `switch`.
 - The final `error` stays even when the types say it cannot happen: a value that came through a
   `RemoteEvent` can be anything. With `_` there is no `error`.
 - The cases must be written in place, as an object literal without spreads or computed keys other
@@ -74,6 +115,11 @@ local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.k
 - Keys are strings and numbers. For a Roblox enum, match its name:
   `$match(input.KeyCode.Name, { E: "use", F: "drop", _: undefined })`. A tag that is `true` or
   `false` is not supported: `if` already reads well.
+
+## Set aside
+
+Designed and checked, but not justified by the code we counted. They can come back if a program needs
+them. The rest of this document still says how they would work.
 
 ### `$defer`: clean up on the way out
 
@@ -178,6 +224,8 @@ local teams = _result
 
 ## Declarations
 
+These cover the macros set aside too.
+
 ```ts
 type Key = string | number;
 type Open<V> = string extends V ? true : number extends V ? true : false;
@@ -256,18 +304,16 @@ Candidates for later: chains of `filter`, `map` and `sum` as a single loop; type
 
 ## Order of work
 
-1. The package, recognizing macros, removing their imports, and `$dbg` as the simplest macro.
-2. `$match`.
-3. The array methods.
-4. `$defer`.
-5. `$native`, with attributes in the Luau tree.
+1. `--strict` and its two checks.
+2. The package, recognizing macros and removing their imports, with `$match`.
 
-## Open questions
+## Settled
 
-1. **What hurts most in roblox-ts today?** The five above are a guess. The answer decides the order,
-   and may replace some of them.
-2. **Should `$match` keep its final `error`?** Proposed: yes. Without it a bad value from the
-   network silently takes the last case.
-3. **Block or function for `$defer`?** Proposed: the block, as in Swift and Zig, because the twin is
-   then an ordinary `finally`. Go uses the function.
-4. **The name.** The npm scope `@bloodmoon` has not been checked or reserved.
+- **`$match` keeps its final `error`.** Without it, a bad value from the network would silently take the
+  last case.
+- **`$defer`, if it comes back, runs at the end of the block**, as in Swift and Zig, because its twin is then an
+  ordinary `finally`.
+
+## Still open
+
+The npm scope `@bloodmoon` has not been checked or reserved.
