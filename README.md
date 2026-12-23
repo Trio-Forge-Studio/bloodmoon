@@ -133,7 +133,6 @@ Also `async` functions, `await`, `Promise`, and generator functions with `yield`
   none of them names is made from a variable `Fragment`.
 - `import("x")` types, `const` type parameters, and a getter and setter of different types.
 - Loops drop what was known about the variables they write instead of working it out.
-- `Promise.all` and awaiting a type parameter.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
