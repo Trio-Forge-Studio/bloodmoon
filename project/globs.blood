@@ -1,0 +1,56 @@
+namespace project
+
+/// Folders that wildcards never enter.
+const PACKAGES: [str; 3] = ["node_modules", "bower_components", "jspm_packages"]
+
+priv fn is_package_folder(name: str) -> bool {
+    for p in PACKAGES {
+        if p == name { return true }
+    }
+    false
+}
+
+priv fn has_wildcard(part: str) -> bool { part.contains("*") || part.contains("?") }
+
+/// Whether `name` fits `part`, where `*` is any text and `?` any one byte.
+priv fn fits(part: str, name: str) -> bool {
+    if part.len() == 0 { return name.len() == 0 }
+    if part.byte(0) == '*' {
+        for i in 0..=name.len() {
+            if fits(part[1..], name[i..]) { return true }
+        }
+        return false
+    }
+    if name.len() == 0 { return false }
+    (part.byte(0) == '?' || part.byte(0) == name.byte(0)) && fits(part[1..], name[1..])
+}
+
+/// Whether an `include` pattern takes the file `path`; both are lists of names.
+pub fn includes(pattern: [str], path: [str]) -> bool {
+    if pattern.len() == 0 { return path.len() == 0 }
+    if pattern[0] == "**" {
+        if includes(pattern[1..], path) { return true }
+        if path.len() == 0 || path[0].starts_with(".") || is_package_folder(path[0]) { return false }
+        return includes(pattern, path[1..])
+    }
+    if path.len() == 0 { return false }
+    let wild = has_wildcard(pattern[0])
+    if wild && (is_package_folder(path[0]) || (path[0].starts_with(".") && !pattern[0].starts_with("."))) { return false }
+    fits(pattern[0], path[0]) && includes(pattern[1..], path[1..])
+}
+
+/// Whether an `exclude` pattern takes `path` or a folder above it.
+pub fn excludes(pattern: [str], path: [str]) -> bool {
+    if pattern.len() == 0 { return true }
+    if pattern[0] == "**" { return excludes(pattern[1..], path) || (path.len() > 0 && excludes(pattern, path[1..])) }
+    path.len() > 0 && fits(pattern[0], path[0]) && excludes(pattern[1..], path[1..])
+}
+
+test "patterns take what TypeScript's do" {
+    let all: Vec<str> = ["p", "**", "*"]
+    assert includes(all, ["p", "a.ts"]) && includes(all, ["p", "a", "b", "c.ts"])
+    assert !includes(all, ["p", "node_modules", "c.ts"]) && !includes(all, ["p", ".git", "c.ts"])
+    assert includes(["p", "node_modules", "*"], ["p", "node_modules", "c.ts"])
+    assert includes(["a*.spec.?s"], ["abc.spec.ts"]) && !includes(["a*.spec.?s"], ["abc.spec.tsx"])
+    assert excludes(["p", "**", "x"], ["p", "a", "x", "b.ts"]) && !excludes(["p", "x"], ["p", "xy"])
+}

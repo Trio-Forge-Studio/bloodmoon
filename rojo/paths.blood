@@ -1,0 +1,93 @@
+namespace rojo
+
+// Paths are text with `/` between the parts, on Windows too, and never end in one.
+
+/// Whether `p` starts at a root: `/a` or `C:/a`.
+pub fn is_absolute(p: str) -> bool { p.starts_with("/") || p.starts_with("\\") || (p.len() > 1 && p.byte(1) == ':') }
+
+/// `p` with `/` for `\`, and without `.`, `a/..` and doubled slashes.
+pub fn clean(p: str) -> str {
+    let text = p.replace("\\", "/")
+    let root = if text.starts_with("/") { "/" } else { "" }
+    let kept: Vec<str> = []
+    for part in text.split("/") {
+        if part == "" || part == "." { continue }
+        let up = part == ".." && kept.len() > 0 && kept[kept.len() - 1] != ".." && !kept[kept.len() - 1].ends_with(":")
+        if up {
+            kept.truncate(kept.len() - 1)
+        } else if !(part == ".." && root == "/" && kept.len() == 0) {
+            kept.push(part.clone())
+        }
+    }
+    let whole = "$root${std.text.join(kept, "/")}"
+    if whole == "" { "." } else { whole }
+}
+
+/// `p` seen from the directory `base`.
+pub fn join(base: str, p: str) -> str { if is_absolute(p) { clean(p) } else { clean("$base/$p") } }
+
+/// The last part of a path.
+pub fn base_name(p: str) -> str {
+    let parts = p.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The directory holding `p`.
+pub fn parent(p: str) -> str {
+    let name = base_name(p)
+    if name.len() == p.len() { return "." }
+    let up = p[0..p.len() - name.len() - 1].clone()
+    if up == "" { "/" } else { up }
+}
+
+/// The extension of a path with its dot, or "". `.git` has none.
+pub fn ext(p: str) -> str {
+    let name = base_name(p)
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' { return name[i..].clone() }
+    }
+    ""
+}
+
+/// How to reach `to` from the directory `from`: `""`, `a/b` or `../a`.
+pub fn relative(from: str, to: str) -> str {
+    let x = parts_of(from)
+    let y = parts_of(to)
+    if is_absolute(from) != is_absolute(to) || (is_absolute(from) && x.len() > 0 && y.len() > 0 && x[0].ends_with(":") && x[0] != y[0]) { return to.clone() }
+    let same: u64 = 0
+    while same < x.len() && same < y.len() && x[same] == y[same] { same += 1 }
+    let out: Vec<str> = []
+    for _ in same..x.len() { out.push("..") }
+    for i in same..y.len() { out.push(y[i].clone()) }
+    std.text.join(out, "/")
+}
+
+/// The names a path goes through.
+pub fn parts_of(p: str) -> Vec<str> { p.split("/").filter { part => part != "" && part != "." } }
+
+/// Whether `file` is `dir` or lies under it.
+pub fn is_under(file: str, dir: str) -> bool {
+    let way = relative(dir, file)
+    file == dir || !(way == ".." || way.starts_with("../") || is_absolute(way))
+}
+
+/// `path` as a key: Windows does not tell capitals apart.
+pub fn key(path: str) -> str { if path.len() > 1 && path.byte(1) == ':' { std.text.ascii_lower_str(path) } else { path.clone() } }
+
+/// Whether a file is a Rojo project.
+pub fn is_config(path: str) -> bool {
+    let name = base_name(path)
+    name.ends_with(".project.json") && name.len() > ".project.json".len()
+}
+
+test "paths are cleaned and related" {
+    assert clean("C:\\a\\.\\b\\..\\c\\") == "C:/a/c"
+    assert clean("../x/../y") == "../y" && clean("/..") == "/" && clean("a/..") == "."
+    assert join("/a/b", "../c") == "/a/c" && join("/a", "/b") == "/b"
+    assert parent("/a") == "/" && parent("/a/b") == "/a" && parent("a") == "."
+    assert ext("a/b.d.ts") == ".ts" && ext("/x/.git") == "" && ext("a.b/c") == ""
+    assert relative("/a/b", "/a/c/d") == "../c/d" && relative("/a", "/a") == ""
+    assert is_under("/a/b", "/a") && !is_under("/ab", "/a") && !is_under("/", "/a") && is_under("/a/..b", "/a") && !is_under("D:/a", "C:/")
+}

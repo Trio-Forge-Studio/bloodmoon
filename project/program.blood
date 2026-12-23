@@ -1,0 +1,140 @@
+namespace project
+
+/// The files of a project and all they import, parsed.
+pub struct Program {
+    pub ast: syntax.Ast
+    /// The files to compile, among `ast.files`, in TypeScript's order: each after what it imports.
+    pub order: Vec<u64> = []
+    /// What is wrong already, a line each.
+    pub problems: str = ""
+    /// By file and module name, with a line break between: the path the module was found at.
+    pub shown: Map<str, str> = Map.new()
+    /// By file: the string that asks for it first.
+    pub asked: Map<str, u32> = Map.new()
+}
+
+priv struct Reader {
+    ast: syntax.Ast
+    finder: Finder
+    loader: library.Loader
+    order: Vec<u64> = []
+    seen: Set<str> = Set.new()
+    /// Declaration files, which are parsed once the program's own are.
+    later: Vec<str> = []
+    /// By declaration file: what is in it.
+    held: Map<str, str> = Map.new()
+    /// By file read: its place among `ast.files`.
+    index: Map<str, u32> = Map.new()
+    /// Every import: the file it is in, its module name, and the file that means.
+    links: Vec<Link> = []
+    problems: str = ""
+}
+
+priv struct Link {
+    from: str
+    name: str
+    to: Found
+}
+
+/// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
+pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader) -> Program needs { std.sys.Fs } fails { Refused } {
+    let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader }
+    let given = r.loader.files.len()
+    for f in c.files { r.visit(f)? }
+    // Declarations can import others.
+    let i: u64 = 0
+    while i < r.later.len() {
+        let path = r.later[i].clone()
+        r.declarations(path)?
+        i += 1
+    }
+    for n in given..r.loader.files.len() {
+        let f = r.loader.files[n].clone()
+        r.parse(f.path, f.text, f.origin)?
+    }
+    let shown: Map<str, str> = Map.new()
+    let asked: Map<str, u32> = Map.new()
+    for l in r.links {
+        let at = r.index.lookup(l.from) ?? 0
+        if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
+        shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
+        if asked.contains(l.to.real) { continue }
+        for s in r.ast.specs(at.to_u64()) {
+            if r.ast.spec_text(s) != l.name { continue }
+            asked.insert(l.to.real.clone(), s)
+            break
+        }
+    }
+    for i in r.order {
+        // A comment in the file goes before the project's option.
+        let own = r.ast.files[i].text.contains("@jsx")
+        if own { continue }
+        if c.text("jsxFactory") != "" { r.ast.files[i].jsx_factory = c.text("jsxFactory") }
+        if c.text("jsxFragmentFactory") != "" { r.ast.files[i].jsx_fragment = c.text("jsxFragmentFactory") }
+    }
+    Program { ast: move r.ast, order: move r.order, problems: move r.problems, shown: move shown, asked: move asked }
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail Refused { text: "error TS6053: File '$path' not found." }
+        std.Malformed { .. } => fail Refused { text: "$path: error: not UTF-8" }
+    }
+}
+
+priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
+    r.ast = try { syntax.parse_as(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin)? } catch {
+        syntax.Syntax { at, text: why } => fail Refused { text: problem(path, text, at, 0, why).trim() }
+    }
+    let at = r.ast.files.len() - 1
+    r.index.insert(path.clone(), at.to_u32())
+    at
+}
+
+/// Reads one file, after what it imports.
+priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
+    if !r.seen.insert(path.clone()) { return }
+    let text = read_file(path)?
+    let declares = source_ext(path) == ".d.ts"
+    for ref in library.refs(text) {
+        r.loader.follow(path, ref) catch {
+            library.Missing { code, text: why } => { r.problems.push(problem(path, text, (text.find(ref.name) ?? 0).to_u32(), code, why)) }
+        }
+    }
+    if declares {
+        r.later.push(path.clone())
+        r.held.insert(path.clone(), text.clone())
+        // Those of packages lead to no file of the program.
+        if path.contains("/node_modules/") || !library.is_module(text) { return }
+        let apart = try { syntax.parse_as(syntax.Ast.new(), path, text, .Package)? } catch { syntax.Syntax { .. } => { return } }
+        r.follow(path, [apart.spec_text(s) for s in apart.specs(0)])?
+        return
+    }
+    if path.contains("/node_modules/") { fail Refused { text: "$path: error: Bloodmoon does not support a package whose types are its source" } }
+    let at = r.parse(path, text, .Module)?
+    r.follow(path, [r.ast.spec_text(s) for s in r.ast.specs(at)])?
+    r.order.push(at)
+}
+
+/// Finds and reads the modules the file at `path` names.
+priv fn Reader.follow(mut r: Reader, path: str, names: Vec<str>) needs { std.sys.Fs } fails { Refused } {
+    for name in names {
+        let .Some(to) = r.finder.find(rojo.parent(path), name) else { continue }
+        r.links.push(Link { from: path.clone(), name: name.clone(), to: to.clone() })
+        r.visit(to.real)?
+    }
+}
+
+priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
+    let text = r.held.lookup(path) ?? ""
+    let own = library.is_module(text)
+    // The library's own files may be there already.
+    for i in 0..r.ast.files.len() {
+        if r.ast.files[i].path == path {
+            r.index.insert(path.clone(), i.to_u32())
+            return
+        }
+    }
+    let at = r.parse(path, text, if own { .Package } else { .Global })?
+    if own { r.follow(path, [r.ast.spec_text(s) for s in r.ast.specs(at)])? }
+}

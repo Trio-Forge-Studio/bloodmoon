@@ -1,0 +1,142 @@
+namespace project
+
+/// What a project says of where its files go, and so of how they reach each other.
+pub struct Router {
+    pub kind: Kind
+    pub translator: rojo.Translator
+    pub resolver: rojo.Resolver
+    /// The project's folder, which messages name files from.
+    pub dir: str
+    pub modules: str
+    pub type_roots: Vec<str> = []
+    /// For packages: each of `type_roots` as a project of its own.
+    pub packages: Vec<rojo.Resolver> = []
+    /// By a package's declarations: the Luau its `main` names.
+    pub mains: Map<str, str> = Map.new()
+    /// By file and module name, with a line break between: the path the module was found at.
+    pub shown: Map<str, str> = Map.new()
+    /// By folder: where it really is, for the packages that are links.
+    pub links: Map<str, str> = Map.new()
+    /// Where the runtime library is, but in a package.
+    pub runtime: Vec<str> = []
+}
+
+/// Notes what each package's `package.json` says its Luau is.
+pub fn Router.read_packages(mut r: Router) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    for root in r.type_roots {
+        if r.kind == Kind.Package { r.packages.push(rojo.synthetic(root)?) }
+        if !rojo.is_dir(root) { continue }
+        for e in std.sys.Fs.list(root)? {
+            let dir = rojo.join(root, e.name)
+            let real = real_path(dir)
+            if real != dir { r.links.insert(dir.clone(), real) }
+            let about = package_json(dir)
+            let types = "index.d.ts"
+            if about.get_view("types") is .Some(v) && v.as_str() is .Some(s) {
+                types = s
+            } else if about.get_view("typings") is .Some(v) && v.as_str() is .Some(s) {
+                types = s
+            }
+            if about.get_view("main") is .Some(v) && v.as_str() is .Some(main) && main != "" { r.mains.insert(rojo.key(rojo.join(dir, types)), rojo.join(dir, main)) }
+        }
+    }
+}
+
+priv fn wrong(text: str) -> lower.Route { .Wrong { text: text.clone(), whole_file: false } }
+
+/// Where a path under the link of a package really is.
+priv fn Router.behind_link(r: Router, path: str) -> Option<str> {
+    let at = rojo.parent(path)
+    loop {
+        if r.links.lookup(at) is .Some(real) { return .Some(rojo.join(real, rojo.relative(at, path))) }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
+}
+
+/// How the file at `from` reaches the module found at `path`. `lazy` is for `import()`.
+pub fn Router.route(r: Router, from: str, path: str, lazy: bool) -> lower.Route {
+    if !path.contains("/node_modules/") {
+        let out = r.translator.imported(path, false)
+        // Declarations outside the sources describe a file that Rojo takes from beside them.
+        if !rojo.is_under(path, r.translator.root) && path.ends_with(".d.ts") { out = "${path[0..path.len() - 5]}${r.translator.ext}" }
+        let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out)) }
+        return r.in_project(from, out, place, lazy)
+    }
+    let out = r.translator.imported(r.mains.lookup(rojo.key(path)) ?? path, true)
+    let scope = rojo.relative(r.modules, out).split("/")[0].clone()
+    if !rojo.is_under(out, r.modules) {
+        return wrong("Cannot resolve package entry point inside the project node_modules! Check the package main field and any package symlinks. Packages are expected to be installed under ${r.modules}. This one is at $path.")
+    }
+    if !scope.starts_with("@") { return wrong("Cannot import a module without a scope! roblox-ts does not support importing regular npm packages.") }
+    if !r.type_roots.contains(rojo.join(r.modules, scope)) { return wrong("You can only use npm scopes that are listed in your typeRoots.") }
+    if r.kind == Kind.Package {
+        let place = for p in r.packages {
+            if p.place(out) is .Some(at) && at.len() > 0 { break at.clone() }
+        } else {
+            []
+        }
+        if place.len() == 0 { return wrong(r.no_data(out)) }
+        let at = luau.call(luau.prop(luau.name("TS"), "getModule"), [luau.name("script"), luau.string(scope), luau.string(place[0])])
+        for i in 1..place.len() { at = luau.prop(move at, place[i]) }
+        return .Parts([move at])
+    }
+    let found = r.resolver.place(out)
+    // Rojo follows links, so a project can name the place a package really is at.
+    if found is .None && r.behind_link(out) is .Some(real) { found = r.resolver.place(real) }
+    let .Some(place) = found else { return wrong(r.no_data(out)) }
+    let i: u64 = 0
+    while i < place.len() && place[i] != scope { i += 1 }
+    if i == 0 || i == place.len() || place[i - 1] != "node_modules" { return wrong("Imported package Roblox path is missing an npm scope!") }
+    r.in_project(from, out, place, lazy)
+}
+
+priv fn Router.in_project(r: Router, from: str, out: str, place: Vec<str>, lazy: bool) -> lower.Route {
+    if rojo.script_kind(out) != rojo.Script.Module { return wrong("Cannot import a non-ModuleScript!") }
+    let source = r.translator.output(from)
+    let .Some(here) = r.resolver.place(source) else { return .Wrong { text: r.no_data(source), whole_file: true } }
+    if r.kind == Kind.Game {
+        if !lazy && r.resolver.network(place) == rojo.Network.Server && r.resolver.network(here) != rojo.Network.Server {
+            return wrong("Cannot import a server file from a shared or client location!")
+        }
+        match r.resolver.relation(here, place) {
+            .OutToOut | .InToOut => {
+                let parts: Vec<luau.Expr> = [lower.get_service(place[0])]
+                for i in 1..place.len() { parts.push(luau.string(place[i])) }
+                return .Parts(move parts)
+            }
+            .OutToIn => { return wrong("Attempted to import a file inside of an isolated container from outside!") }
+            .InToIn => {}
+        }
+    }
+    let parts: Vec<luau.Expr> = [luau.name("script")]
+    for step in rojo.steps(here, place) {
+        if step == rojo.PARENT { parts[0] = luau.prop(luau.take(mut parts[0]), "Parent") } else { parts.push(luau.string(step)) }
+    }
+    .Parts(move parts)
+}
+
+priv fn Router.no_data(r: Router, path: str) -> str { "Could not find Rojo data. There is no $$path in your Rojo config that covers ${rojo.relative(r.dir, path)}" }
+
+/// What the lowerer needs to know of the file at `from`, whose imports are `links`.
+pub fn Router.place(r: Router, a: syntax.Ast, at: u64) -> lower.Place {
+    let from = a.files[at].path.clone()
+    let out = r.translator.output(from)
+    let p = lower.Place { runtime: .Package, is_module: rojo.script_kind(out) == rojo.Script.Module }
+    if r.kind == Kind.Game { p.runtime = .Game(r.runtime.clone()) }
+    if r.kind == Kind.Model {
+        if r.resolver.place(out) is .Some(here) {
+            let path: Vec<str> = [if s == rojo.PARENT { "Parent" } else { s.clone() } for s in rojo.steps(here, r.runtime)]
+            p.runtime = .Model(move path)
+        } else {
+            p.no_runtime = r.no_data(out)
+        }
+    }
+    for name in a.files[at].links.keys_view() {
+        let .Some(to) = r.shown.lookup("$from\n$name") else { continue }
+        p.routes.insert(name.clone(), r.route(from, to, false))
+        p.lazy.insert(name.clone(), r.route(from, to, true))
+    }
+    p
+}

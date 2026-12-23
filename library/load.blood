@@ -72,20 +72,23 @@ priv fn Loader.package_names(l: Loader) -> Vec<str> needs { std.sys.Fs } {
 
 /// Adds the files a module's `/// <reference>` comments name.
 pub fn Loader.refs_of(mut l: Loader, path: str, text: str) needs { std.sys.Fs } fails { Missing } {
+    for r in refs(text) { l.follow(path, r)? }
+}
+
+/// Adds the file a `/// <reference>` comment of the one at `path` names.
+pub fn Loader.follow(mut l: Loader, path: str, r: Ref) needs { std.sys.Fs } fails { Missing } {
     let dir = std.path.parent(path) ?? "."
-    for r in refs(text) {
-        match r.kind {
-            .Path => {
-                let to = std.path.normalize(std.path.join(dir, r.name))
-                if !is_file(to) { fail Missing { code: 6053, text: "File '$to' not found." } }
-                l.add(to)?
+    match r.kind {
+        .Path => {
+            let to = std.path.normalize(std.path.join(dir, r.name))
+            if !is_file(to) { fail Missing { code: 6053, text: "File '$to' not found." } }
+            l.add(to)?
+        }
+        .Types => {
+            let .Some(to) = l.find_types(r.name, dir) else {
+                fail Missing { code: 2688, text: "Cannot find type definition file for '${r.name}'." }
             }
-            .Types => {
-                let .Some(to) = l.find_types(r.name, dir) else {
-                    fail Missing { code: 2688, text: "Cannot find type definition file for '${r.name}'." }
-                }
-                l.add(to)?
-            }
+            l.add(to)?
         }
     }
 }
@@ -194,7 +197,7 @@ priv fn has_null_typings(about: str) -> bool {
 priv fn in_roblox_types(path: str) -> bool { path.contains("/node_modules/@rbxts/types/") }
 
 /// Whether a declaration file imports or exports, so that its names are its own.
-priv fn is_module(text: str) -> bool {
+pub fn is_module(text: str) -> bool {
     let hint = text.starts_with("export") || text.starts_with("import") || text.contains("\nexport") || text.contains("\nimport")
     if !hint { return false }
     let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return false } }
