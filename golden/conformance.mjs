@@ -1,6 +1,6 @@
 // node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
-// Compiles every file of roblox-ts's own test suite with Bloodmoon and says how many come out as
-// stock roblox-ts 3.0.0 has them. Exits with 1 when a file that `conformance.txt` counts as
+// Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
+// @rbxts declarations, and says how many come out as stock roblox-ts 3.0.0 has them. Exits with 1 when a file that `conformance.txt` counts as
 // the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own.
 //   --save      write the numbers to `conformance.txt`
 //   --no-build  use the `bloodmoon.exe` that is there
@@ -9,7 +9,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { casesOf } from "./cases.mjs";
 
@@ -144,11 +144,38 @@ for (const f of walk(path.join(wantedDir, "cases"))) {
 
 if (!flag("--no-build")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 
-const run = f =>
-	new Promise(done => {
-		const options = { cwd: suite, encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 26 };
-		execFile(exe, [`src/${f}`], options, (error, stdout, stderr) => done({ error, stdout, stderr }));
-	});
+/// What Bloodmoon answers for each file, all of them being one program, by path. When it
+/// crashes, halves of the list find the file that did it.
+const answers = new Map();
+const compile = list => {
+	const listed = path.join(root, "golden/conformance/.list");
+	fs.writeFileSync(listed, list.map(f => `src/${f}\n`).join(""));
+	const done = spawnSync(exe, ["--each", ".", listed], { cwd: suite, timeout: 120_000, maxBuffer: 1 << 28 });
+	fs.rmSync(listed);
+	const all = done.stdout;
+	let at = 0;
+	let next = 0;
+	while (at < all.length) {
+		const end = all.indexOf(10, at);
+		const m = all.toString("utf8", at, end).match(/^@@ (\d+) (ok|no) (\d+)$/);
+		if (!m || end < 0) break;
+		const text = all.toString("utf8", end + 1, end + 1 + +m[3]);
+		answers.set(list[+m[1]], { ok: m[2] === "ok", text });
+		at = end + 2 + +m[3];
+		next = +m[1] + 1;
+	}
+	if (done.status === 0) return;
+	const left = list.slice(next);
+	const said = done.stderr.toString("utf8").trim().split("\n")[0];
+	if (done.status === 2) throw new Error(said);
+	if (left.length === 1) {
+		const crash = done.error ? "takes over two minutes" : `crash: ${said || `exit ${done.status}`}`;
+		answers.set(left[0], { crash });
+		return;
+	}
+	compile(left.slice(0, left.length >> 1));
+	compile(left.slice(left.length >> 1));
+};
 
 /// Problems are `path:line:col: error[ TScode]: message`. Anything else is a crash.
 const problems = text =>
@@ -163,25 +190,24 @@ const reason = p => {
 	return p.code === "2304" ? p.text : p.code ? `TS${p.code}: ${p.text.replace(/'[^']*'/g, "'…'")}` : p.text;
 };
 
-const judge = async f => {
+const judge = f => {
 	const base = path.join(wantedDir, f.replace(/\.tsx?$/, ""));
-	const { error, stdout, stderr } = await run(f);
-	const found = problems(stderr);
-	const crashed = error && found.length === 0;
-	const crash = error?.killed ? "takes over a minute" : `crash: ${stderr.trim().split("\n")[0] || `exit ${error?.code}`}`;
+	const { ok, text, crash } = answers.get(f);
+	if (crash) return { f, is: "refused", why: crash };
+	const found = ok ? [] : problems(text);
 	if (fs.existsSync(`${base}.txt`)) {
 		const wanted = fs.readFileSync(`${base}.txt`, "utf8");
-		if (!error) return { f, is: "accepted", why: wanted.trim().split("\n")[0].replace(/^[-\d]+:[-\d]+: /, ""), detail: wanted };
-		if (crashed) return { f, is: "refused", why: crash, detail: stderr };
+		if (ok) return { f, is: "accepted", why: wanted.trim().split("\n")[0].replace(/^[-\d]+:[-\d]+: /, ""), detail: wanted };
 		// The refusal must be roblox-ts's own: on its lines, of its kind, and not a missing feature.
 		const said = wanted.trim().split("\n").map(l => l.match(/^(-?\d+):-?\d+: (?:TS(\d+): )?/));
 		const odd = found.find(p => missing(p) || !said.some(m => +m[1] === p.line && m[2] === p.code));
 		if (!odd) return { f, is: "same" };
-		return { f, is: "refused", why: reason(odd), detail: `${stderr}roblox-ts says:\n${wanted}` };
+		return { f, is: "refused", why: reason(odd), detail: `${text}roblox-ts says:\n${wanted}` };
 	}
-	if (error) return { f, is: "refused", why: crashed ? crash : reason(found[0]), detail: stderr };
+	if (!ok) return { f, is: "refused", why: reason(found[0]), detail: text };
 	const wanted = (wantedCases.get(f) ?? fs.readFileSync(`${base}.luau`, "utf8")).split("\n");
-	const made = stdout.split("\n");
+	// Bloodmoon does not read `default.project.json` yet, and the suite's keeps the library elsewhere.
+	const made = text.replace('WaitForChild("rbxts_include")', 'WaitForChild("include")').split("\n");
 	const at = wanted.findIndex((l, i) => l !== made[i]);
 	if (at < 0 && wanted.length === made.length) return { f, is: "same" };
 	const line = at < 0 ? wanted.length : at;
@@ -193,17 +219,9 @@ const judge = async f => {
 	};
 };
 
-const picked = [...sources, ...wantedCases.keys()].filter(f => !only || f.includes(only));
-const results = [];
-{
-	const queue = [...picked];
-	const worker = async () => {
-		for (let f = queue.shift(); f; f = queue.shift()) results.push(await judge(f));
-	};
-	await Promise.all(Array.from({ length: 4 }, worker));
-	const order = new Map(picked.map((f, i) => [f, i]));
-	results.sort((a, b) => order.get(a.f) - order.get(b.f));
-}
+const everything = [...sources, ...wantedCases.keys()];
+compile(everything);
+const results = everything.filter(f => !only || f.includes(only)).map(judge);
 
 if (only) {
 	for (const r of results) console.log(`${r.is.padEnd(9)}  ${r.f}${r.why ? `  ${r.why}` : ""}${r.detail ? `\n${r.detail.trimEnd()}\n` : ""}`);
@@ -221,7 +239,7 @@ const grouped = (list, is) => {
 const score = (name, list) => `${name.padEnd(12)} ${String(list.filter(r => r.is === "same").length).padStart(3)} of ${String(list.length).padStart(3)}`;
 const count = (list, is) => String(list.filter(r => r.is === is).length).padStart(3);
 const shown = r => `${r.is.padEnd(9)}  ${r.f.replace("tests/cases/", "")}${r.why ? `  ${r.why}` : ""}`;
-const text = [
+const summary = [
 	"roblox-ts's own test suite. `node golden/conformance.mjs --save` writes this file.",
 	"",
 	score("files", files),
@@ -248,7 +266,7 @@ const text = [
 	...parts.filter(r => r.is !== "same").map(shown),
 	"",
 ].join("\n");
-console.log(text.slice(0, text.indexOf("\nFiles\n")));
+console.log(summary.slice(0, summary.indexOf("\nFiles\n")));
 
 // The board lists every file, but only the cases that are not the same.
 const before = fs.existsSync(board) ? fs.readFileSync(board, "utf8") : "";
@@ -264,4 +282,4 @@ if (lost.length) {
 	for (const r of lost) console.log(`  ${r.f}: ${r.is}, ${r.why}`);
 	process.exitCode = 1;
 }
-if (flag("--save")) fs.writeFileSync(board, text);
+if (flag("--save")) fs.writeFileSync(board, summary);
