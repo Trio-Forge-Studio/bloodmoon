@@ -206,6 +206,7 @@ priv fn is_zero(text: str) -> bool { (std.num.parse_f64(text) ?? 1.0) == 0.0 }
 
 /// Whether every member of `ty` is `what`, or `or`.
 pub fn Lower.always(l: Lower, ty: u32, what: Is, or: Option<Is>) -> bool {
+    if ty == check.NEVER { return false }
     for part in l.bounded_parts(ty) {
         if l.c.t.kinds[part] is .Inter(items) {
             let some = false
@@ -236,9 +237,25 @@ pub fn Lower.maybe(l: Lower, ty: u32, what: Is) -> bool {
     false
 }
 
+/// Whether a type says nothing but that there is a value: roblox-ts's `isDefinedType`.
+pub fn Lower.has_nothing(l: Lower, ty: u32) -> bool {
+    let shape: u32 = 0
+    match l.c.t.kinds[ty] {
+        .Object(own) => { shape = own }
+        .Ref { sym, .. } => {
+            let .Some(own) = l.c.shapes.lookup(sym) else { return false }
+            if (l.c.bases.lookup(sym) ?? []).len() > 0 { return false }
+            shape = own
+        }
+        _ => { return false }
+    }
+    let s = l.c.t.shapes[shape].clone()
+    s.props.len() == 0 && s.calls.len() == 0 && s.news.len() == 0 && s.num_index is .None && s.str_index is .None
+}
+
 pub fn Lower.maybe_part(l: Lower, part: u32, what: Is) -> bool {
     if part == check.ANY || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } { return true }
-    if part == check.DEFINED { return what != Is.Undefined }
+    if l.has_nothing(part) { return what != Is.Undefined }
     l.part_is(part, what)
 }
 

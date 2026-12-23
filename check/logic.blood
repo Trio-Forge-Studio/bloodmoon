@@ -1,0 +1,49 @@
+namespace check
+
+// What is known on each side of `&&`, `||` and `??`, as TypeScript's binder has it.
+
+/// Whether `id` decides between paths itself: TypeScript's `isLogicalExpression`.
+fn decides(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(expr) => decides(a, expr)
+        .Unary { op: .Not, expr } => decides(a, expr)
+        .Binary { op, .. } => op is .And | .Or | .Nullish
+        _ => false
+    }
+}
+
+/// Whether an access finds a property that was declared, rather than an index.
+pub fn Checker.has_symbol(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Index { object, index, .. } = a.nodes[id].data else { return true }
+    if c.node_prop.contains(id) { return true }
+    c.t.kinds[c.node_ty[object]] is .Tuple { .. } && c.t.plain(c.node_ty[index]) is .NumLit { .. }
+}
+
+/// Notes that the left side of `op` was truthy, or for `??` that it was there. `holds` is
+/// false for the opposite.
+pub fn Checker.narrow_left(mut c: Checker, a: syntax.Ast, op: syntax.Op, left: u32, holds: bool) {
+    if op == syntax.Op.Nullish && !decides(a, left) {
+        c.narrow_ref(a, left, if holds { Test.Present } else { Test.Nullish })
+    } else {
+        c.narrow(a, left, holds)
+    }
+}
+
+/// Notes that `left op right` was truthy, or falsy.
+pub fn Checker.narrow_logical(mut c: Checker, a: syntax.Ast, op: syntax.Op, left: u32, right: u32, holds: bool) {
+    // What the left side is when the right one is read.
+    let goes_on = op == syntax.Op.And
+    if goes_on == holds {
+        c.narrow_left(a, op, left, goes_on)
+        c.narrow(a, right, holds)
+        return
+    }
+    let start = c.flow.clone()
+    c.narrow_left(a, op, left, holds)
+    let first = c.flow.clone()
+    c.flow = start
+    c.narrow_left(a, op, left, goes_on)
+    c.narrow(a, right, holds)
+    let second = c.flow.clone()
+    c.flow = c.join(first, second)
+}

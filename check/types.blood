@@ -56,6 +56,9 @@ pub struct Shape {
     pub news: Vec<u32> = []
     pub num_index: Option<u32> = .None
     pub str_index: Option<u32> = .None
+    /// What an object literal gives, until a variable takes it or a function returns it: in a
+    /// union, a property it does not have is `undefined`.
+    pub literal: bool = false
 }
 
 pub struct SigParam {
@@ -165,6 +168,11 @@ pub fn Types.object(mut t: Types, move shape: Shape) -> u32 {
     t.add(.Object((t.shapes.len() - 1).to_u32()))
 }
 
+/// What was an object literal is now an object like any other.
+pub fn Types.settle_literal(mut t: Types, id: u32) {
+    if t.kinds[id] is .Object(shape) { t.shapes[shape].literal = false }
+}
+
 /// The type of a function with these signatures.
 pub fn Types.callable(mut t: Types, move calls: Vec<u32>) -> u32 { t.object(Shape { calls: move calls }) }
 
@@ -262,6 +270,18 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         if id == NEVER { return NEVER }
         if id == ANY { return ANY }
         if id != UNKNOWN && !kept.contains(id) { kept.push(id) }
+    }
+    // `{}` only takes `undefined` and `null` away.
+    if kept.contains(DEFINED) {
+        for id in kept {
+            if t.kinds[id] is .Undefined | .Null | .Void { return NEVER }
+        }
+        let rest = kept.filter { id => id != DEFINED }
+        let solid = rest.len() > 0
+        for id in rest {
+            if t.kinds[id] is .Param { .. } | .Union(_) { solid = false }
+        }
+        if solid { kept = move rest }
     }
     if kept.len() == 0 { return UNKNOWN }
     if kept.len() == 1 { return kept[0] }

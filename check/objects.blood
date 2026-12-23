@@ -30,6 +30,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
     let forms: Vec<Shape> = [Shape {}]
     let whole: Vec<u32> = []
     let any = false
+    let spreads = false
     let run = Run {}
     // Where each name was last written.
     let named: Map<str, u32> = Map.new()
@@ -57,6 +58,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 continue
             }
             .Spread(expr) => {
+                spreads = true
                 let ty = c.expr(a, expr, target)
                 c.node_ty[p] = ty
                 if target is .Some(w) { c.node_want.insert(p, w) }
@@ -89,9 +91,36 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p })
     }
     c.join_run(mut forms, run)
+    if !spreads { forms[0].literal = true }
     let ty = if any { ANY } else { c.joined_forms(forms, whole) }
     c.f.literal_ty.insert(id, ty)
     ty
+}
+
+/// What a variable holds when its value may be the literal `{}`: everything else that is not
+/// nullish is a `{}` as well, so TypeScript forgets it.
+pub fn Checker.without_empty(mut c: Checker, ty: u32) -> u32 {
+    if !c.t.is_union(ty) { return ty }
+    let empty: Option<u32> = .None
+    let nullish: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        if part is UNDEFINED | NULL { nullish.push(part) }
+        let .Object(shape) = c.t.kinds[part] else { continue }
+        let s = c.t.shapes[shape].clone()
+        if s.literal && s.props.len() == 0 && s.num_index is .None && s.str_index is .None { empty = .Some(part) }
+    }
+    let .Some(found) = empty else { return ty }
+    c.t.settle_literal(found)
+    nullish.push(found)
+    c.t.union(nullish)
+}
+
+/// What reading `name` gives for a member of a union that has no such property, when another
+/// has: what its index holds, or `undefined` for an object literal.
+pub fn Checker.missing_prop(mut c: Checker, a: syntax.Ast, part: u32, name: str) -> Option<u32> {
+    if is_numeric(name) && c.element_type(a, part) is .Some(ty) { return .Some(ty) }
+    if c.string_index(a, part) is .Some(ty) { return .Some(ty) }
+    if c.t.kinds[part] is .Object(shape) && c.t.shapes[shape].literal { .Some(UNDEFINED) } else { .None }
 }
 
 /// What `target` wants of a property whose name is only known to be a string or a number.
