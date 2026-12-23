@@ -1,0 +1,37 @@
+namespace check
+
+/// The statements of the `declare global` blocks among `stmts`.
+priv fn global_bodies(a: syntax.Ast, stmts: Vec<u32>) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = []
+    for s in stmts {
+        if a.nodes[s].data is .Global(body) { out.push(a.children(body)) }
+    }
+    out
+}
+
+/// Declares what a module adds to the global names, while only their scope is open.
+pub fn Bound.hoist_globals(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    b.lib = true
+    for body in global_bodies(a, stmts) { b.hoist(a, body) }
+}
+
+/// Checks `declare global { ... }`.
+pub fn Checker.check_global(mut c: Checker, a: syntax.Ast, id: u32, body: u32) {
+    let file = a.file_of(id)
+    if !(a.nodes[a.parent(id)].data is .File(_)) || !has_own_names(a, file) {
+        c.report(id, 2669, "Augmentations for the global scope can only be directly nested in external modules or ambient module declarations.")
+        return
+    }
+    let start = a.nodes[id].start.to_u64()
+    if a.files[file].text[start..].starts_with("global") {
+        c.report(id, 2670, "Augmentations for the global scope should have 'declare' modifier unless they appear in already ambient context.")
+    }
+    for s in a.children(body) {
+        match a.nodes[s].data {
+            .Import { .. } | .ImportRequire { .. } => c.report(s, 2667, "Imports are not permitted in module augmentations. Consider moving them to the enclosing external module.")
+            .ExportEquals(_) => c.report(s, 2666, "Exports and export assignments are not permitted in module augmentations.")
+            _ => {}
+        }
+    }
+    c.apart(a, a.children(body))
+}
