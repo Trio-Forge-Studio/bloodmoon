@@ -120,7 +120,9 @@ Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, a
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
 indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
 types and guards, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
-Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer.
+Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
+program writes are checked whether it uses them or not: the bounds of their arguments, the keys
+they ask for, and the order of a tuple's elements.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts

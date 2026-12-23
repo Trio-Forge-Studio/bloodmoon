@@ -49,7 +49,7 @@ declare const m: Map<string, number>;
 { function f(): LuaTuple<["a" | "b"]> { return $tuple("c"); } }
 { function f(): LuaTuple<[true, string] | [false, number]> { return $tuple(true, "x"); } } // wording: how a type is shown
 { function f(): LuaTuple<[Array<"a">, { k: "z" }]> { return $tuple(["a"], { k: "z" }); } }
-{ function f(): LuaTuple<number> { return $tuple(1); } } // differs: the message or its place
+{ function f(): LuaTuple<number> { return $tuple(1); } }
 { function f(): LuaTuple<[(v: number) => number]> { return $tuple((v) => v + 1); } }
 { function f() { return $tuple(1, "a"); } const x: string = f()[1]; }
 { function f() { return $tuple(1, "a"); } const x: string = f()[0]; }

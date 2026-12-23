@@ -1,0 +1,230 @@
+namespace check
+
+// What TypeScript asks of the types a program writes, used or not: that arguments fit the
+// bounds of their parameters, that keys exist, and that tuples and mapped types are well formed.
+
+/// Checks every type written in the program. The bodies of aliases and the branches of
+/// conditional types are otherwise only looked at when something needs them.
+pub fn Checker.check_types(mut c: Checker, a: syntax.Ast) {
+    // What `typeof` names is asked for again, where nothing is known of the flow.
+    c.flow = Flow { dead: false, facts: Map.new(), unset: Set.new() }
+    for id in c.b.user..c.b.past { c.check_type(a, id) }
+}
+
+priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } => {
+            let ty = c.type_node(a, id)
+            let sym = c.b.of[id]
+            if args.len() == 0 || sym == NO_SYM || ty == ANY || c.b.syms[sym].kind is .TypeParam { return }
+            // The type parameters around `sym` are not written.
+            let formal = c.formal(a, sym)
+            c.check_args(a, formal[c.outer(a, sym).len()..].to_vec(), args)
+        }
+        .TIndex { object, index } => c.check_index(a, id, object, index)
+        .TMapped { param, renamed, ty, .. } => {
+            if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } { c.check_fits(a, keys, ANY_KEY) }
+            if renamed is .Some(name) { c.check_fits(a, name, ANY_KEY) }
+            if ty is .None { c.report(id, 7039, "Mapped object type implicitly has an 'any' template type.") }
+        }
+        .TTpl { items, .. } => {
+            let printed = c.t.union([STR, NUM, BOOL, NULL, UNDEFINED])
+            for i in items {
+                let given = c.known_type(a, i)
+                // TypeScript names `bigint` too, which roblox-ts has no values of.
+                if !c.assignable(a, given, printed) { c.report(i, 2322, "Type '${c.shown(a, given)}' is not assignable to type 'string | number | bigint | boolean | null | undefined'.") }
+            }
+        }
+        .Extends { expr, type_args } => {
+            let sym = c.b.of[a.skip_down(expr)]
+            if type_args.len() == 0 || sym == NO_SYM || !(c.b.syms[sym].kind is .Class) { return }
+            let formal = c.formal(a, sym)
+            c.check_args(a, formal[c.outer(a, sym).len()..].to_vec(), type_args)
+        }
+        .TTuple(items) => c.check_tuple(a, items)
+        .TInfer(_) => {
+            if !in_bound(a, id) { c.report(id, 1338, "'infer' declarations are only permitted in the 'extends' clause of a conditional type.") }
+        }
+        .Alias { type_params, .. } | .Interface { type_params, .. } | .Class { type_params, .. } | .Func { type_params, .. } => c.check_params(a, a.list(type_params).to_vec())
+        _ => {}
+    }
+}
+
+/// Reports `node` when its type does not fit `wanted`.
+priv fn Checker.check_fits(mut c: Checker, a: syntax.Ast, node: u32, wanted: u32) {
+    let given = c.known_type(a, node)
+    if !c.assignable(a, given, wanted) { c.misfit(a, node, .None, given, wanted, 2322) }
+}
+
+/// Reports `node`, of type `given`, which does not fit the bound `limit`.
+priv fn Checker.unbound(mut c: Checker, a: syntax.Ast, node: u32, given: u32, limit: u32) {
+    let why = c.explain(a, given, limit, 2344)
+    c.report(node, why.0, why.1.clone())
+}
+
+/// Reports the first of `args` that does not fit the bound of its parameter.
+priv fn Checker.check_args(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args: Vec<u32>) {
+    let actual: Vec<u32> = []
+    for i in args { actual.push(c.type_node(a, i)) }
+    for i in 0..args.len() {
+        if i >= formal.len() { return }
+        let kind = c.t.kinds[formal[i]].clone()
+        let .Param { bound: .Some(b), .. } = kind else { continue }
+        let limit = c.subst(a, b, formal, actual)
+        let given = c.known_type(a, args[i])
+        if !c.assignable(a, given, limit) {
+            c.unbound(a, args[i], actual[i], limit)
+            return
+        }
+    }
+}
+
+/// Reports `object[index]` that waits for its types, when the bounds do not promise the key.
+priv fn Checker.check_index(mut c: Checker, a: syntax.Ast, id: u32, object: u32, index: u32) {
+    let ty = c.type_node(a, id)
+    if !(c.t.kinds[ty] is .Access { .. }) { return }
+    let from = c.known_type(a, object)
+    let by = c.known_type(a, index)
+    if c.fits_keys(a, from, by) { return }
+    c.report(id, 2536, "Type '${c.t.show(c.type_node(a, index))}' cannot be used to index type '${c.t.show(c.type_node(a, object))}'.")
+}
+
+/// Reports defaults that do not fit, and parameters that need an argument after some that do not.
+priv fn Checker.check_params(mut c: Checker, a: syntax.Ast, params: Vec<u32>) {
+    let some = false
+    let formal = c.type_param_types(a, params)
+    for i in 0..params.len() {
+        let .TypeParam { fallback, bound, .. } = a.nodes[params[i]].data else { continue }
+        if fallback is .Some(node) {
+            some = true
+            if bound is .Some(b) {
+                let given = c.type_node(a, node)
+                let limit = c.subst(a, c.type_node(a, b), [formal[i]], [given])
+                if !c.assignable(a, given, limit) { c.unbound(a, node, given, limit) }
+            }
+        } else if some {
+            c.report(params[i], 2706, "Required type parameters may not follow optional type parameters.")
+        }
+    }
+}
+
+priv fn Checker.check_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>) {
+    let optional = false
+    let open = false
+    for i in items {
+        let .TElem { ty, opt, rest, .. } = a.nodes[i].data else {
+            if optional {
+                c.report(i, 1257, "A required element cannot follow an optional element.")
+                return
+            }
+            continue
+        }
+        if rest {
+            let held = c.known_type(a, ty)
+            if c.maps_list(a, held) { continue }
+            if held != ANY && !c.assignable(a, held, c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [ANY])) {
+                c.report(i, 2574, "A rest element type must be an array type.")
+                return
+            }
+            let ends = !(c.t.kinds[held] is .Tuple { .. }) && c.is_list(held)
+            if c.t.kinds[held] is .Tuple { items: inner, form } && c.tuple_fixed(inner, form) < inner.len() { ends = true }
+            if !ends { continue }
+            if open {
+                c.report(i, 1265, "A rest element cannot follow another rest element.")
+                return
+            }
+            open = true
+        } else if opt {
+            if open {
+                c.report(i, 1266, "An optional element cannot follow a rest element.")
+                return
+            }
+            optional = true
+        } else if optional {
+            c.report(i, 1257, "A required element cannot follow an optional element.")
+            return
+        }
+    }
+}
+
+/// Whether `ty` maps a type parameter that is always an array, which gives an array again.
+priv fn Checker.maps_list(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return false }
+    let root = c.map_root(a, node)
+    let .Some(i) = root.over else { return false }
+    let .Some(limit) = c.base_bound(a, args[i]) else { return false }
+    root.renamed is .None && c.t.parts(limit).all { p => c.is_list(p) }
+}
+
+/// Whether `id` stands in what a conditional type compares with.
+priv fn in_bound(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return false }
+        if a.nodes[up].data is .TCond { bound, .. } && bound == at { return true }
+        at = up
+    }
+}
+
+// ---- What the conditions around a type say ----
+
+/// The type `node` writes, with what the conditional types it is in found: in the first branch
+/// of `T extends string ? ... : ...`, `T` is a string too.
+priv fn Checker.known_type(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    let ty = c.type_node(a, node)
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    let at = node
+    loop {
+        let up = a.parent(at)
+        if up == at { break }
+        match a.nodes[up].data {
+            .Alias { .. } | .Interface { .. } | .Class { .. } | .Block(_) => { break }
+            .TCond { check, bound, yes, .. } if yes == at => c.found_by(a, check, bound, mut from, mut to)
+            .TMapped { param, .. } => c.known_key(a, param, at, mut from, mut to)
+            _ => {}
+        }
+        at = up
+    }
+    c.subst(a, ty, from, to)
+}
+
+/// Adds that the keys of a mapped type are what is known of the type they come from.
+priv fn Checker.known_key(mut c: Checker, a: syntax.Ast, param: u32, at: u32, mut from: Vec<u32>, mut to: Vec<u32>) {
+    let .TypeParam { bound: .Some(keys), .. } = a.nodes[param].data else { return }
+    // The type of the keys is not inside what they are keys of.
+    if at == param { return }
+    let key = c.type_param(a, param)
+    let plain = c.type_node(a, keys)
+    let known = c.known_type(a, keys)
+    if known == plain || from.contains(key) { return }
+    from.push(key)
+    to.push(c.intersect(a, [key, known]))
+}
+
+/// Adds what holds once `check` fits `bound`.
+priv fn Checker.found_by(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, mut from: Vec<u32>, mut to: Vec<u32>) {
+    let mine = check
+    while a.nodes[mine].data is .TParen(inner) { mine = inner }
+    let theirs = bound
+    while a.nodes[theirs].data is .TParen(inner) { theirs = inner }
+    // `[T] extends [string]` says it of `T`.
+    if a.nodes[mine].data is .TTuple(items) && items.len() == 1 && a.nodes[theirs].data is .TTuple(others) && others.len() == 1 {
+        c.found_by(a, items[0], others[0], mut from, mut to)
+        return
+    }
+    let ty = c.type_node(a, mine)
+    if !(c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Mapped { .. }) { return }
+    let limit = c.type_node(a, theirs)
+    for i in 0..from.len() {
+        if from[i] == ty {
+            let held = to[i]
+            to[i] = c.intersect(a, [held, limit])
+            return
+        }
+    }
+    from.push(ty)
+    to.push(c.intersect(a, [ty, limit]))
+}
