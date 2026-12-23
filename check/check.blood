@@ -1975,11 +1975,26 @@ pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<
     }
 }
 
+/// The default of the type parameter `param`, as it is declared.
+priv fn Checker.default_of(mut c: Checker, a: syntax.Ast, param: u32) -> Option<u32> {
+    let kind = c.t.kinds[param].clone()
+    let .Param { sym, .. } = kind else { return .None }
+    if !(c.b.syms[sym].kind is .TypeParam) { return .None }
+    let .Some(ty) = c.fallback_of(a, c.b.syms[sym].decls[0]) else { return .None }
+    .Some(c.type_node(a, ty))
+}
+
 /// The type argument for each of `formal`, from what inference found.
 pub fn Checker.settle(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, found: Map<u32, u32>) -> Vec<u32> {
     let out: Vec<u32> = []
     for f in formal {
-        let ty = found.lookup(f) ?? UNKNOWN
+        let .Some(ty) = found.lookup(f) else {
+            // Nothing says what it is: its default, which may name the parameters before it.
+            let raw = c.default_of(a, f) ?? UNKNOWN
+            let known = out.clone()
+            out.push(c.subst(a, raw, formal[0..known.len()].to_vec(), known))
+            continue
+        }
         out.push(if c.has_literal(f) { c.t.regular(ty) } else { c.t.widen(ty) })
     }
     // What does not fit its bound becomes the bound, and the argument is what is wrong.

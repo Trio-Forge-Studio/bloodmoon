@@ -1,0 +1,202 @@
+namespace flamework
+
+// Components: writes to their attributes, and what `@Component` is given.
+
+/// Changes a write to one of a component's attributes into a call of its setter. Answers whether
+/// `id` was one. Like the original, what is written is left as it stands, macros and all.
+pub fn Pass.attribute_write(mut w: Pass, a: syntax.Ast, id: u32) -> bool {
+    let target: u32 = 0
+    let op: Option<syntax.Op> = .None
+    let after = ""
+    match a.nodes[id].data {
+        .Assign { op: how, left, .. } => {
+            target = left
+            if how != syntax.Op.Set { op = .Some(how) }
+        }
+        .Step { expr, prefix, up } => {
+            target = expr
+            op = .Some(if up { .Add } else { .Sub })
+            if !prefix { after = ", true" }
+        }
+        .Unary { op: .Delete, expr } => { target = expr }
+        _ => return false
+    }
+    let object = match a.nodes[target].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => return false
+    }
+    let owner = match a.nodes[object].data {
+        .Member { object: of, .. } => of
+        _ => return false
+    }
+    let decls = w.declarations(a, object)
+    if decls.len() == 0 || !w.metadata(a, decls[0]).asks("intrinsic-component-attributes") { return false }
+    let name = match a.nodes[target].data {
+        .Member { name, .. } => literal(name)
+        .Index { index, .. } => a.text(index)
+        _ => ""
+    }
+    let given = match a.nodes[id].data {
+        .Assign { right, .. } => if op is .Some(o) && operand_needs_parens(a, o, right) { "(${a.text(right)})" } else { a.text(right) }
+        .Step { .. } => "1"
+        _ => "undefined"
+    }
+    if op is .Some(o) { given = "${a.text(target)} ${sign(o)} $given" }
+    let setter = w.imported("@flamework/components/out/baseComponent", "SYMBOL_ATTRIBUTE_SETTER")
+    w.edit(a.nodes[id].start, a.nodes[id].end, "${a.text(owner)}[$setter]($name, $given$after)")
+    true
+}
+
+priv fn sign(op: syntax.Op) -> str {
+    match op {
+        .Or => "||"
+        .And => "&&"
+        .Nullish => "??"
+        .BitOr => "|"
+        .BitXor => "^"
+        .BitAnd => "&"
+        .Shl => "<<"
+        .Shr => ">>"
+        .UShr => ">>>"
+        .Add => "+"
+        .Sub => "-"
+        .Mul => "*"
+        .Div => "/"
+        .Mod => "%"
+        .Pow => "**"
+        _ => "="
+    }
+}
+
+/// How tightly an operator binds, as TypeScript's printer counts.
+priv fn tightness(op: syntax.Op) -> u32 {
+    match op {
+        .Set => 3
+        .Comma => 0
+        .Or | .Nullish => 5
+        .And => 6
+        .BitOr => 7
+        .BitXor => 8
+        .BitAnd => 9
+        .LooseEq | .LooseNe | .Eq | .Ne => 10
+        .Lt | .Gt | .Le | .Ge | .In | .InstanceOf => 11
+        .Shl | .Shr | .UShr => 12
+        .Add | .Sub => 13
+        .Mul | .Div | .Mod => 14
+        .Pow => 15
+    }
+}
+
+/// Whether TypeScript writes parentheses around `right` when it makes it an operand of `op`.
+priv fn operand_needs_parens(a: syntax.Ast, op: syntax.Op, right: u32) -> bool {
+    match a.nodes[right].data {
+        .Func { kind: .Arrow, .. } | .Assign { .. } | .Cond { .. } => true
+        // It may stand to the right of what groups to the right.
+        .Yield { .. } => op != syntax.Op.Pow
+        .As { .. } | .Satisfies { .. } => tightness(op) >= 11
+        .Binary { op: inner, .. } => {
+            let logical = (inner == syntax.Op.Or || inner == syntax.Op.And) && op == syntax.Op.Nullish
+            if logical || (inner == syntax.Op.Nullish && (op == syntax.Op.Or || op == syntax.Op.And)) { return true }
+            if tightness(inner) != tightness(op) { return tightness(inner) < tightness(op) }
+            let either_way = op == syntax.Op.Mul || op == syntax.Op.BitOr || op == syntax.Op.BitAnd || op == syntax.Op.BitXor
+            op != syntax.Op.Pow && !(either_way && inner == op)
+        }
+        _ => false
+    }
+}
+
+/// What a property of an object literal is called, when it is written out.
+priv fn entry_name(a: syntax.Ast, prop: u32) -> str {
+    match a.nodes[prop].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => if a.nodes[key].data is .Computed(_) { "" } else { member_name(a, key) ?? "" }
+        .Short(name) => a.text(name)
+        _ => ""
+    }
+}
+
+/// The declaration of the class that `class` extends, when it extends one by name.
+priv fn Pass.parent_class(w: Pass, a: syntax.Ast, class: u32) -> Option<u32> fails { Refused } {
+    let .Class { base: .Some(base), .. } = a.nodes[class].data else { return .None }
+    let .Extends { expr, .. } = a.nodes[base].data else { return .None }
+    let decls = w.declarations(a, expr)
+    if decls.len() == 0 && a.nodes[expr].data is .Member { .. } { fail Refused { text: "Bloodmoon does not support a Flamework component whose parent is in a namespace yet" } }
+    for d in decls {
+        if a.nodes[d].data is .Class { is_expr: false, .. } { return .Some(d) }
+    }
+    .None
+}
+
+/// The type of a property of a class's instances, as its own declaration has it, when the
+/// metadata of the property asks for `what`.
+priv fn Pass.asked_type(mut w: Pass, a: syntax.Ast, class: u32, name: str, what: str) -> Option<u32> {
+    let .Some(p) = w.c.prop(a, w.c.instance_of(a, w.c.b.of[class]), name) else { return .None }
+    if !w.metadata(a, p.decl).asks(what) { return .None }
+    .Some(w.c.read_type(p))
+}
+
+/// The type of a property of a class's instances.
+priv fn Pass.member_type(mut w: Pass, a: syntax.Ast, class: u32, name: str) -> Option<u32> {
+    let .Some(p) = w.c.prop(a, w.c.instance_of(a, w.c.b.of[class]), name) else { return .None }
+    .Some(w.c.read_type(p))
+}
+
+/// The configuration of a component as source: what `@Component` is given, then the guards of
+/// its attributes, and one of its instance when its parent's does not say as much.
+pub fn Pass.component_config(mut w: Pass, a: syntax.Ast, class: u32, args: Vec<u32>) -> str fails { Refused } {
+    let given: Vec<u32> = []
+    if args.len() > 0 {
+        w.blame = args[0]
+        let .Object(props) = a.nodes[args[0]].data else { fail Refused { text: "Flamework expected this argument to be an object literal." } }
+        given = props.clone()
+    }
+    let .Class { name: .Some(name), .. } = a.nodes[class].data else { fail Refused { text: "Flamework needs a component to have a name" } }
+    let parent = w.parent_class(a, class)?
+    let own: Option<u32> = .None
+    let has_guard = false
+    for p in given {
+        if own is .None && entry_name(a, p) == "attributes" { own = .Some(p) }
+        if entry_name(a, p) == "instanceGuard" { has_guard = true }
+    }
+    let out: Vec<str> = []
+    let attributes = w.asked_type(a, class, "attributes", "intrinsic-component-attributes")
+    for p in given {
+        if attributes is .None || own != Option<u32>.Some(p) { out.push(w.rendered(a, p)) }
+    }
+    if attributes is .Some(ty) {
+        w.blame = name
+        let key = "\"attributes\""
+        let entries: Vec<str> = []
+        let known: Set<str> = Set.new()
+        if own is .Some(o) && a.nodes[o].data is .Prop { key: written, value } && a.nodes[value].data is .Object(props) {
+            key = a.text(written)
+            for p in props {
+                let _ = known.insert(entry_name(a, p))
+                entries.push(w.rendered(a, p))
+            }
+        }
+        // Those its parent has just the same are the parent's to check.
+        if parent is .Some(above) && w.member_type(a, above, "attributes") is .Some(base) {
+            for p in w.c.all_props(a, w.c.apparent(a, base)) {
+                if w.c.prop(a, ty, p.name) is .Some(mine) && w.c.read_type(mine) == w.c.read_type(p) { let _ = known.insert(p.name.clone()) }
+            }
+        }
+        for p in w.c.all_props(a, ty) {
+            // Even one that is left out must be something Flamework can check.
+            let made = try { w.guard(a, w.c.read_type(p))? } catch {
+                Refused { text } => {
+                    if text.starts_with("Bloodmoon") { fail Refused { text } }
+                    fail Refused { text: "Failed to generate component attributes: ${w.c.t.show(ty)}" }
+                }
+            }
+            if !known.contains(p.name) { entries.push("${requoted(p.name)}: $made") }
+        }
+        out.push("$key: {${std.text.join(entries, ", ")}}")
+    }
+    if !has_guard && parent is .Some(above) && w.asked_type(a, class, "instance", "intrinsic-component-instance") is .Some(ty) {
+        if w.member_type(a, above, "instance") is .Some(base) && !w.c.assignable(a, base, ty) {
+            w.blame = class
+            out.push("\"instanceGuard\": ${w.guard(a, ty)?}")
+        }
+    }
+    "{${std.text.join(out, ", ")}}"
+}
