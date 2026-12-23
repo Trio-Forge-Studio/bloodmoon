@@ -36,6 +36,9 @@ A TEXT argument shows the first difference of those whose path has it.
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
 
+`node golden/run.mjs` runs the fixtures: their Luau in Lune, their TypeScript as JavaScript.
+Both must print the same.
+
 ## What works
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
