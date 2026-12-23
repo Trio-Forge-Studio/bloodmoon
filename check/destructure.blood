@@ -28,7 +28,17 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
         .Array(items) => {
             let types: Vec<u32> = []
             for i in items {
-                if a.nodes[i].data is .Hole | .Spread(_) { types.push(ANY) } else { types.push(c.pattern_want(a, split_default(a, i).0)) }
+                if a.nodes[i].data is .Spread(target) {
+                    // `[...a] = x` asks for a list rather than a tuple.
+                    if items.len() == 1 { return c.array_of(ANY) }
+                    let held = c.pattern_want(a, target)
+                    let elem = if c.is_list(held) { c.element_type(a, held) ?? ANY } else { ANY }
+                    let form = Form { flags: [Elem.Req for _ in types] }
+                    types.push(elem)
+                    form.flags.push(.Rest)
+                    return c.tuple_type(a, types, form)
+                }
+                if a.nodes[i].data is .Hole { types.push(ANY) } else { types.push(c.pattern_want(a, split_default(a, i).0)) }
             }
             c.t.tuple(move types)
         }
@@ -172,9 +182,12 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
             for n in 0..items.len() {
                 let item = items[n]
                 if a.nodes[item].data is .Hole { continue }
-                if a.nodes[item].data is .Spread(to) {
-                    let left = c.array_of(c.element_type(a, given) ?? ANY)
-                    c.assign_part(a, item, to, .None, left, .None)
+                if a.nodes[item].data is .Spread(target) {
+                    let split = split_default(a, target)
+                    let last = n + 1 == items.len()
+                    c.rest_stands_last(a, item, last, split.1)
+                    let held = c.rest_items(a, item, given, n)
+                    if last && split.1 is .None { c.assign_part(a, target, target, .None, held, .None) }
                     continue
                 }
                 let pair = split_default(a, item)
@@ -206,9 +219,15 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                         // roblox-ts takes a key to have the type of what it is assigned to.
                         c.node_ty[p] = if pair.1 is .None && a.nodes[pair.0].data is .Array(_) | .Object(_) { ANY } else { c.node_ty[pair.1 ?? pair.0] }
                     }
-                    .Spread(to) => {
-                        let left = c.left_over(a, props, solid)
-                        c.assign_part(a, p, to, .None, left, .None)
+                    .Spread(target) => {
+                        let last = p == props[props.len() - 1]
+                        c.rest_stands_last(a, p, last, .None)
+                        if a.nodes[target].data is .Array(_) | .Object(_) {
+                            c.report(target, 2501, "A rest element cannot contain a binding pattern.")
+                        } else if last {
+                            let held = c.rest_props(a, p, given, taken_keys(a, props), false)
+                            c.assign_part(a, target, target, .None, held, .None)
+                        }
                     }
                     _ => c.report(p, 1180, "Property destructuring pattern expected.")
                 }
@@ -227,9 +246,12 @@ pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key
             c.index_type(a, node, ty, expr, by)
         }
         .Num(text) => c.index_type(a, node, ty, key, c.t.num_lit(text, false))
-        // `{ "0": first }` counts as `{ 0: first }`, one byte.
-        .Str(raw) if c.t.is_stringy(ty) && syntax.number_value(raw) is .Some(_) => c.index_type(a, node, ty, key, c.t.str_lit(raw, false))
-        _ => if c.key_name(a, key) is .Some(text) { c.named_part(a, node, ty, text, source, has_default) } else { ANY }
+        _ => {
+            let .Some(text) = c.key_name(a, key) else { return ANY }
+            // `{ "0": a }` reads what `{ 0: a }` does.
+            if is_numeric(text) && c.prop(a, ty, text) is .None { return c.index_type(a, node, ty, key, c.t.str_lit(text, false)) }
+            c.named_part(a, node, ty, text, source, has_default)
+        }
     }
 }
 
@@ -240,21 +262,24 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
         let own: Option<u32> = .None
         if init is .Some(e) { own = .Some(c.assign_pattern(a, target, e)) }
         c.assign_parts(a, target, value, source)
-        // roblox-ts asks for the type of the pattern and gets that of its default.
-        if own is .Some(ty) { c.node_ty[target] = ty }
+        // roblox-ts asks for the type of the pattern and gets that of its default, but for a
+        // pattern inside a `...` it works out both.
+        if own is .Some(ty) { c.node_ty[target] = if is_in_rest(a, target) { c.t.union([value, ty]) } else { ty } }
         return
     }
     let place = a.skip_down(target)
     if !(a.nodes[place].data is .Ident(_) | .Member { .. } | .Index { .. }) {
-        c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+        if a.nodes[a.parent(target)].data is .Spread(_) && a.nodes[a.parent(a.parent(target))].data is .Object(_) {
+            c.report(target, 2701, "The target of an object rest assignment must be a variable or a property access.")
+        } else {
+            c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+        }
         return
     }
     if a.nodes[place].data is .Member { opt: true, .. } | .Index { opt: true, .. } {
         c.report(target, 2779, "The left-hand side of an assignment expression may not be an optional property access.")
         return
     }
-    // Upstream only looks through parentheses and casts when there is a default.
-    if place != target && init is .None { c.report(target, 0, "roblox-ts cannot destructure into an expression with parentheses or casts around it") }
     let slot = c.slot_type(a, place)
     c.node_ty[target] = slot
     let whole = value
@@ -271,19 +296,51 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
 pub fn Checker.forget_target(mut c: Checker, a: syntax.Ast, target: u32) {
     match a.nodes[target].data {
         .Array(items) => {
-            for i in items { c.forget_target(a, split_default(a, i).0) }
+            for i in items { c.forget_target(a, if a.nodes[i].data is .Spread(inner) { inner } else { split_default(a, i).0 }) }
         }
         .Object(props) => {
             for p in props {
                 match a.nodes[p].data {
                     .Prop { value, .. } => c.forget_target(a, split_default(a, value).0)
-                    .Short(name) | .ShortInit { name, .. } => c.forget_target(a, name)
+                    .Short(name) | .ShortInit { name, .. } | .Spread(name) => c.forget_target(a, name)
                     _ => {}
                 }
             }
         }
         _ => {
             if c.ref_key(a, target) is .Some(key) { c.forget(key) }
+        }
+    }
+}
+
+/// The keys the items of an object pattern name.
+priv fn taken_keys(a: syntax.Ast, props: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for p in props {
+        match a.nodes[p].data {
+            .Short(name) | .ShortInit { name, .. } => out.push(name)
+            .Prop { key, .. } => out.push(key)
+            .PatItem { key, name, rest: false, .. } => out.push(key ?? name)
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether the assignment pattern `id` takes apart what a `...` of an array pattern gathered.
+priv fn is_in_rest(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Spread(_) => { return a.nodes[a.parent(up)].data is .Array(_) }
+            .Assign { left, .. } => {
+                if left != at || a.nodes[a.parent(up)].data is .Eval(_) { return false }
+                at = up
+            }
+            .Array(_) => { at = up }
+            .Prop { .. } => { at = a.parent(up) }
+            _ => { return false }
         }
     }
 }
@@ -295,13 +352,22 @@ pub fn Checker.binding_want(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
     match a.nodes[name].data {
         .ArrPat(items) => {
             let types: Vec<u32> = []
-            for i in items { types.push(if a.nodes[i].data is .PatItem { name: inner, .. } { c.binding_want(a, inner) } else { ANY }) }
-            c.t.tuple(move types)
+            let form = Form {}
+            for i in items {
+                let .PatItem { name: inner, rest, .. } = a.nodes[i].data else {
+                    types.push(ANY)
+                    form.flags.push(.Req)
+                    continue
+                }
+                types.push(if rest { ANY } else { c.binding_want(a, inner) })
+                form.flags.push(if rest { Elem.Rest } else { Elem.Req })
+            }
+            c.tuple_type(a, types, form)
         }
         .ObjPat(items) => {
             let shape = Shape {}
             for i in items {
-                let .PatItem { key, name: inner, .. } = a.nodes[i].data else { continue }
+                let .PatItem { key, name: inner, rest: false, .. } = a.nodes[i].data else { continue }
                 if c.key_name(a, key ?? inner) is .Some(text) { shape.props.push(Prop { name: text, ty: c.binding_want(a, inner), opt: false, decl: i }) }
             }
             c.t.object(move shape)
@@ -315,32 +381,13 @@ pub fn Checker.binding_want(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
 pub fn Checker.enough_items(mut c: Checker, a: syntax.Ast, name: u32, given: u32, declared: u32, init: u32) {
     let .ArrPat(items) = a.nodes[name].data else { return }
     if !(a.nodes[a.skip_down(init)].data is .Array(_)) { return }
-    if c.t.kinds[given] is .Tuple { items: held, .. } && held.len() < items.len() {
+    if c.t.kinds[given] is .Tuple { items: held, .. } && held.len() < before_rest(a, items) {
         c.report(init, 2322, "Type '${c.t.show(given)}' is not assignable to type '${c.t.show(declared)}'.")
     }
 }
 
 /// Gives `ty` to a name, or spreads it over a pattern.
 pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) { c.bind_from(a, name, ty, .None) }
-
-/// What `...rest` takes of an object: the properties the other items of the pattern leave.
-priv fn Checker.left_over(mut c: Checker, a: syntax.Ast, items: Vec<u32>, ty: u32) -> u32 {
-    let taken: Set<str> = Set.new()
-    for i in items {
-        let key = match a.nodes[i].data {
-            .PatItem { key, name, rest: false, .. } => key ?? name
-            .Prop { key, .. } => key
-            .Short(name) | .ShortInit { name, .. } => name
-            _ => { continue }
-        }
-        if c.key_name(a, key) is .Some(text) { let _ = taken.insert(text.clone()) }
-    }
-    let shape = Shape {}
-    for p in c.all_props(a, ty) {
-        if !taken.contains(p.name) { shape.props.push(p.clone()) }
-    }
-    c.t.object(move shape)
-}
 
 /// `bind_types` for a value that came from the expression `source`.
 pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, source: Option<u32>) {
@@ -355,7 +402,9 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             for i in items {
                 let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
                 if rest {
-                    c.bind_from(a, inner, c.left_over(a, items, ty), .None)
+                    c.rest_stands_last(a, inner, i == items[items.len() - 1], init)
+                    let left = c.rest_props(a, inner, ty, taken_keys(a, items), true)
+                    c.bind_from(a, inner, left, .None)
                     continue
                 }
                 let held = c.keyed_part(a, i, ty, key ?? inner, source, init is .Some(_))
@@ -367,7 +416,9 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             for n in 0..items.len() {
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
                 if rest {
-                    c.bind_from(a, inner, c.array_of(c.element_type(a, ty) ?? ANY), .None)
+                    c.rest_stands_last(a, inner, n + 1 == items.len(), init)
+                    let left = c.rest_items(a, items[n], ty, n)
+                    c.bind_from(a, inner, left, .None)
                     continue
                 }
                 let held = c.nth_part(a, items[n], ty, n, init is .Some(_))

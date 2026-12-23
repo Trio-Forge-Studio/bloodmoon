@@ -3,89 +3,35 @@ namespace lower
 // Taking values apart: `const [a, b] = x`, `[a, b] = x`, `({ a } = x)`, and the same in
 // parameters and loops. The value is always worked out before the places that take it.
 
-/// An array pattern half way through its items.
-pub struct Reader {
-    how: Source
-    /// It is called through `next`, and answers `{ value }`.
-    iter: bool
-    /// Each call of it gives a `LuaTuple`.
-    tuples: bool
-    from: luau.Expr
-    /// The matcher of a string, or the last key `next` gave.
-    last: Option<luau.Expr>
-}
-
-/// Starts reading `from`, of type `given`, for the array pattern `node`.
-pub fn Lower.reader(mut l: Lower, node: u32, given: u32, from: luau.Expr) -> Reader {
-    let ty = l.bound(given)
-    let how: Source = .Unknown
-    let order: [Source; 6] = [.Array, .Str, .Set, .Map, .Func, .Iterable]
-    for source in order {
-        if how == Source.Unknown && l.all_come_from(ty, source) { how = source }
-    }
-    let iter = how == Source.Unknown && l.c.t.kinds[ty] is .Ref { .. } | .Object(_)
-    if how == Source.Iterable {
-        l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
-    } else if how == Source.Unknown && !iter {
-        l.report(node, "roblox-ts cannot take a value of this type apart with `[...]`")
-    }
-    Reader { how, iter, tuples: l.gives_tuples(ty), from: from.clone(), last: .None }
-}
-
-/// The next item. An `omitted` one is only stepped over.
-pub fn Lower.read(mut l: Lower, mut out: Vec<luau.Stmt>, mut r: Reader, n: u64, omitted: bool) -> luau.Expr {
-    if r.iter {
-        let whole = luau.call(luau.prop(r.from.clone(), "next"), [])
-        if !omitted { return luau.prop(move whole, "value") }
-        out.push(.Call(move whole))
-        return .None
-    }
-    let whole: luau.Expr = match r.how {
-        .Array => { return luau.index(r.from.clone(), luau.number(n.to_i64() + 1)) }
-        .Str => {
-            if r.last is .None {
-                let each = luau.lib_call("string", "gmatch", [r.from.clone(), luau.prop(luau.name("utf8"), "charpattern")])
-                r.last = .Some(l.keep(mut out, move each, "matcher"))
-            }
-            luau.call((r.last ?? .None).clone(), [])
-        }
-        .Set | .Map => {
-            let args: Vec<luau.Expr> = [r.from.clone()]
-            if r.last is .Some(key) { args.push(key.clone()) }
-            luau.call(luau.name("next"), move args)
-        }
-        .Func => luau.call(r.from.clone(), [])
-        _ => { return .None }
-    }
-    if r.how == Source.Map {
-        let k = l.temp("k")
-        let v = l.temp("v")
-        out.push(.Local { names: [k.clone(), v.clone()], values: [move whole] })
-        r.last = .Some(k.clone())
-        return .Array([move k, move v])
-    }
-    if omitted {
-        out.push(.Call(move whole))
-        return .None
-    }
-    if r.tuples { return .Array([move whole]) }
-    if r.how != Source.Set { return whole }
-    let id = l.keep(mut out, move whole, "value")
-    r.last = .Some(id.clone())
-    id
-}
-
-/// `from.a`, or `from[a]` for a key that is not a plain name.
-priv fn Lower.read_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, whole: u32, key: u32, held: u32, from: luau.Expr) -> luau.Expr {
+/// `from.a`, or `from[a]` for a key that is not a plain name. `keys` gets the key.
+priv fn Lower.read_key(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, whole: u32, key: u32, held: u32, from: luau.Expr, mut keys: Vec<luau.Expr>) -> luau.Expr {
     if l.takes_self(a, key, held) { l.refuse(key, rbxts.NO_INDEX_WITHOUT_CALL) }
-    match a.nodes[key].data {
-        .Ident(text) => luau.prop(from.clone(), text)
-        .Computed(expr) => {
-            let by = l.expr(a, mut out, expr)
-            luau.index(from.clone(), l.array_index(whole, move by))
-        }
-        _ => luau.index(from.clone(), l.expr(a, mut out, key))
+    l.no_length(a, key, whole)
+    if l.is_mixed_string(whole) {
+        l.refuse(key, rbxts.NO_MIXED_STRING_INDEX)
+        return .None
     }
+    if a.nodes[key].data is .Ident(text) {
+        keys.push(luau.string(text))
+        return luau.prop(from.clone(), text)
+    }
+    let computed = a.nodes[key].data is .Computed(_)
+    let named = if a.nodes[key].data is .Computed(expr) { expr } else { key }
+    let by = l.expr(a, mut out, named)
+    // It is worked out before the places that are written, and a `...` asks for it again.
+    if computed && !by.is_primitive() { by = l.keep(mut out, move by, "key") }
+    if l.always(l.bound(whole), .Str, .None) {
+        keys.push(by.clone())
+        let ty = match a.nodes[named].data {
+            .Str { .. } => l.c.t.str_lit(l.c.key_name(a, named) ?? "", false)
+            .Num(text) => l.c.t.num_lit(text, false)
+            _ => l.type_of(a, named)
+        }
+        return l.string_index(mut out, from.clone(), Operand { expr: move by }, ty)
+    }
+    let at = l.array_index(whole, move by)
+    keys.push(at.clone())
+    luau.index(from.clone(), move at)
 }
 
 // ---- Declarations ----
@@ -115,7 +61,6 @@ pub fn Lower.unpack_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
 pub fn Lower.unpack_names(mut l: Lower, a: syntax.Ast, mut after: Vec<luau.Stmt>, targets: Vec<u32>, temp: str) -> Vec<luau.Expr> {
     let names: Vec<luau.Expr> = []
     for t in targets {
-        if l.is_rest(a, t) { return names }
         let .PatItem { name, init, .. } = a.nodes[t].data else {
             names.push(l.temp(""))
             continue
@@ -136,22 +81,21 @@ pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patter
     l.not_any(a, pattern)
     match a.nodes[pattern].data {
         .ObjPat(items) => {
+            let keys: Vec<luau.Expr> = []
             for i in items {
-                if l.is_rest(a, i) { return }
-                let .PatItem { key, name, init, .. } = a.nodes[i].data else { continue }
-                let value = l.read_key(a, mut out, whole, key ?? name, l.c.node_ty[name], from)
+                let .PatItem { key, name, init, rest } = a.nodes[i].data else { continue }
+                let value = if rest { l.rest_of(a, mut out, i, whole, from, keys) } else { l.read_key(a, mut out, whole, key ?? name, l.c.node_ty[name], from, mut keys) }
                 l.unpack_item(a, mut out, name, init, value)
             }
         }
         .ArrPat(items) => {
-            let r = l.reader(pattern, whole, from)
+            let r = l.reader(a, mut out, pattern, whole, from, items.len())
             for n in 0..items.len() {
-                if l.is_rest(a, items[n]) { return }
-                let .PatItem { name, init, .. } = a.nodes[items[n]].data else {
+                let .PatItem { name, init, rest, .. } = a.nodes[items[n]].data else {
                     let _ = l.read(mut out, mut r, n, true)
                     continue
                 }
-                let value = l.read(mut out, mut r, n, false)
+                let value = if rest { l.read_rest(mut out, r, n) } else { l.read(mut out, mut r, n, false) }
                 l.unpack_item(a, mut out, name, init, value)
             }
         }
@@ -164,6 +108,28 @@ priv fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, 
     let id = if plain { l.define(a, mut out, name, .Some(value.clone())) } else { l.keep(mut out, value.clone(), "binding") }
     if init is .Some(e) { l.default(a, mut out, id, e) }
     if !plain { l.unpack(a, mut out, name, id) }
+}
+
+/// Whether an object pattern only declares one property under a plain name, which is read
+/// from the value itself.
+pub fn lone_name(a: syntax.Ast, pattern: u32) -> bool {
+    let .ObjPat(items) = a.nodes[pattern].data else { return false }
+    if items.len() != 1 { return false }
+    let .PatItem { key, name, rest: false, .. } = a.nodes[items[0]].data else { return false }
+    a.nodes[name].data is .Ident(_) && a.nodes[key ?? name].data is .Ident(_)
+}
+
+/// Declares the names of a pattern from `value`, which is read where it is when taking it
+/// apart cannot change it.
+pub fn Lower.unpack_kept(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, pattern: u32, value: luau.Expr) {
+    let stand_in = l.temp("binding")
+    let body: Vec<luau.Stmt> = []
+    l.unpack(a, mut body, pattern, stand_in)
+    let stays = value.is_id() && l.commute(l.effects(value), l.effects_of(body))
+    let from = if stays { value.clone() } else { l.keep(mut out, value.clone(), "binding") }
+    let known: Map<u32, luau.Expr> = Map.new()
+    if stand_in is .Temp { id, .. } { known.insert(id, move from) }
+    out.append_move(luau.replaced_body(move body, known))
 }
 
 /// Every name a declaration introduces, in order.
@@ -193,52 +159,51 @@ pub fn Lower.assign_pattern(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>
         return if dropped && empty { .None } else { from }
     }
     if a.nodes[left].data is .Array(items) {
-        if from.is_call() && l.c.is_lua_tuple(l.type_of(a, right)) {
-            if !dropped { l.refuse(id, rbxts.NO_LUA_TUPLE_DESTRUCTURE_ASSIGNMENT_EXPRESSION) }
-            l.write_across(a, mut out, items, [move from])
-            return .None
-        }
-        if dropped && from is .Array(values) && values.len() > 0 {
+        if dropped && from is .Array(values) && values.len() > 0 && check.before_rest(a, items) == items.len() {
             l.write_across(a, mut out, items, values.clone())
             return .None
         }
     }
+    if dropped && l.write_lone(a, mut out, left, from) { return .None }
     let kept = l.keep(mut out, move from, "binding")
     l.scatter(a, mut out, left, kept)
     kept
 }
 
-/// `[a, b] = [x, y]` as `a, b = x, y`.
-priv fn Lower.write_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: Vec<u32>, move values: Vec<luau.Expr>) {
-    let fresh: Vec<luau.Expr> = []
-    let targets: Vec<luau.Expr> = []
-    let before: Vec<luau.Stmt> = []
-    let after: Vec<luau.Stmt> = []
-    for i in items {
-        if l.is_rest(a, i) { return }
-        if a.nodes[i].data is .Hole {
-            targets.push(l.temp(""))
-            continue
+/// `({ a: b } = x)` as `b = x.a`, when `b` is a variable. Answers whether it was one.
+priv fn Lower.write_lone(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, pattern: u32, from: luau.Expr) -> bool {
+    let .Object(props) = a.nodes[pattern].data else { return false }
+    if props.len() != 1 { return false }
+    let key = pattern
+    let pair: (u32, Option<u32>) = (pattern, .None)
+    match a.nodes[props[0]].data {
+        .Short(name) => {
+            key = name
+            pair = (name, .None)
         }
-        let pair = check.split_default(a, i)
-        let nested = is_pattern(a, pair.0)
-        let slot = if nested { l.temp("binding") } else { l.slot(a, mut before, pair.0, true) }
-        if nested { fresh.push(slot.clone()) }
-        targets.push(slot.clone())
-        if pair.1 is .Some(e) { l.default(a, mut after, slot, a.skip_down(e)) }
-        if nested { l.scatter(a, mut after, pair.0, slot) }
+        .ShortInit { name, init } => {
+            key = name
+            pair = (name, .Some(init))
+        }
+        .Prop { key: named, value } => {
+            key = named
+            pair = check.split_default(a, value)
+        }
+        _ => { return false }
     }
-    if fresh.len() > 0 { out.push(.Local { names: move fresh, values: [] }) }
-    out.append_move(move before)
-    out.push(.AssignAll { targets: move targets, values: move values })
-    out.append_move(move after)
+    let target = if pair.1 is .Some(_) { a.skip_down(pair.0) } else { pair.0 }
+    if !(a.nodes[key].data is .Ident(_)) || !(a.nodes[target].data is .Ident(_)) { return false }
+    let value = l.read_key(a, mut out, l.c.node_ty[pattern], key, l.c.node_ty[props[0]], from, mut [])
+    let slot = l.slot(a, mut out, target, pair.1 is .Some(_))
+    out.push(.Assign { target: slot.clone(), op: "=", value: move value })
+    if pair.1 is .Some(e) { l.default(a, mut out, slot, a.skip_down(e)) }
+    true
 }
 
 /// `for ([a, b] of m)` as `for _a, _b in m`, with the places written in `first`.
 pub fn Lower.inline_writes(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, items: Vec<u32>) -> Vec<luau.Expr> {
     let names: Vec<luau.Expr> = []
     for i in items {
-        if l.is_rest(a, i) { return names }
         if a.nodes[i].data is .Hole {
             names.push(l.temp(""))
             continue
@@ -246,12 +211,9 @@ pub fn Lower.inline_writes(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt
         let pair = check.split_default(a, i)
         let held = l.temp("binding")
         names.push(held.clone())
-        if !is_pattern(a, pair.0) {
-            l.write_part(a, mut first, pair.0, pair.1, held)
-            continue
-        }
-        if pair.1 is .Some(e) { l.default(a, mut first, held, a.skip_down(e)) }
-        l.scatter(a, mut first, pair.0, held)
+        let before: Vec<luau.Stmt> = []
+        if pair.1 is .Some(e) { l.default(a, mut before, held, a.skip_down(e)) }
+        l.write_target(a, mut first, a.skip_down(pair.0), move before, held)
     }
     names
 }
@@ -261,34 +223,44 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
     let whole = l.c.node_ty[pattern]
     match a.nodes[pattern].data {
         .Array(items) => {
-            let r = l.reader(pattern, whole, from)
+            let r = l.reader(a, mut out, pattern, whole, from, items.len())
             for n in 0..items.len() {
-                if l.is_rest(a, items[n]) { return }
                 if a.nodes[items[n]].data is .Hole {
                     let _ = l.read(mut out, mut r, n, true)
                     continue
                 }
+                let first: Vec<luau.Stmt> = []
+                if a.nodes[items[n]].data is .Spread(target) {
+                    let value = l.read_rest(mut first, r, n)
+                    l.write_part(a, mut out, target, .None, move first, value)
+                    continue
+                }
                 let pair = check.split_default(a, items[n])
-                let value = l.read(mut out, mut r, n, false)
-                l.write_part(a, mut out, pair.0, pair.1, value)
+                let value = l.read(mut first, mut r, n, false)
+                l.write_part(a, mut out, pair.0, pair.1, move first, value)
             }
         }
         .Object(props) => {
+            let keys: Vec<luau.Expr> = []
             for p in props {
-                if l.is_rest(a, p) { return }
                 match a.nodes[p].data {
                     .Short(name) => {
-                        let value = l.read_key(a, mut out, whole, name, l.c.node_ty[p], from)
-                        l.write_part(a, mut out, name, .None, value)
+                        let value = l.read_key(a, mut out, whole, name, l.c.node_ty[p], from, mut keys)
+                        l.write_part(a, mut out, name, .None, [], value)
                     }
                     .ShortInit { name, init } => {
-                        let value = l.read_key(a, mut out, whole, name, l.c.node_ty[p], from)
-                        l.write_part(a, mut out, name, .Some(init), value)
+                        let value = l.read_key(a, mut out, whole, name, l.c.node_ty[p], from, mut keys)
+                        l.write_part(a, mut out, name, .Some(init), [], value)
+                    }
+                    .Spread(target) => {
+                        let first: Vec<luau.Stmt> = []
+                        let value = l.rest_of(a, mut first, p, whole, from, keys)
+                        l.write_part(a, mut out, target, .None, move first, value)
                     }
                     .Prop { key, value: item } => {
                         let pair = check.split_default(a, item)
-                        let value = l.read_key(a, mut out, whole, key, l.c.node_ty[p], from)
-                        l.write_part(a, mut out, pair.0, pair.1, value)
+                        let value = l.read_key(a, mut out, whole, key, l.c.node_ty[p], from, mut keys)
+                        l.write_part(a, mut out, pair.0, pair.1, [], value)
                     }
                     _ => {}
                 }
@@ -298,18 +270,28 @@ pub fn Lower.scatter(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, patte
     }
 }
 
-priv fn Lower.write_part(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, target: u32, init: Option<u32>, value: luau.Expr) {
-    let nested = is_pattern(a, target)
-    let slot: luau.Expr = .None
-    if nested {
-        slot = l.keep(mut out, value.clone(), "binding")
-    } else {
-        slot = l.slot(a, mut out, target, init is .Some(_))
-        if a.nodes[a.parent(target)].data is .Short(_) | .ShortInit { .. } && !slot.is_id() { l.report(target, "roblox-ts cannot assign an exported variable by its short name; write `{ x: x }`") }
-        out.push(.Assign { target: slot.clone(), op: "=", value: value.clone() })
+/// Writes one item. `first` works out `value`, after the place it goes to.
+pub fn Lower.write_part(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, target: u32, init: Option<u32>, move first: Vec<luau.Stmt>, value: luau.Expr) {
+    let place = a.skip_down(target)
+    let held = value.clone()
+    if is_pattern(a, place) || init is .Some(_) {
+        held = l.keep(mut first, value.clone(), "binding")
+        if init is .Some(e) { l.default(a, mut first, held, a.skip_down(e)) }
     }
-    if init is .Some(e) { l.default(a, mut out, slot, if a.nodes[a.parent(e)].data is .ShortInit { .. } { e } else { a.skip_down(e) }) }
-    if nested { l.scatter(a, mut out, target, slot) }
+    l.write_target(a, mut out, place, move first, held)
+}
+
+/// Puts `value` where `place` says, a pattern included. `first` works it out.
+pub fn Lower.write_target(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, place: u32, move first: Vec<luau.Stmt>, value: luau.Expr) {
+    if is_pattern(a, place) {
+        out.append_move(move first)
+        l.scatter(a, mut out, place, value)
+        return
+    }
+    let slot = l.slot(a, mut out, place, false)
+    slot = l.steady_slot(mut out, move slot, l.effects_of(first), l.effects(value), false)
+    out.append_move(move first)
+    out.push(.Assign { target: move slot, op: "=", value: value.clone() })
 }
 
 /// Whether the variable named at `id` is written there, through patterns too.
@@ -322,6 +304,7 @@ pub fn is_written(a: syntax.Ast, id: u32) -> bool {
             .Step { .. } => { return true }
             .ForOf { init, .. } => { return init == at }
             .Paren(_) | .Array(_) => { at = up }
+            .Spread(_) => { at = if a.nodes[a.parent(up)].data is .Object(_) { a.parent(up) } else { up } }
             .Prop { value, .. } => {
                 if value != at { return false }
                 at = a.parent(up)

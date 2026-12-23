@@ -1,0 +1,239 @@
+namespace lower
+
+// How an array pattern gets its items out of a value: a list is indexed, everything else is
+// stepped through, and what a `...` gathers goes on from where the items before it stopped.
+
+/// How the items of a value are reached.
+@derive(Copy, Eq)
+priv enum Way { List, Text, Keys, Pairs, Func, Next, Nothing }
+
+/// An array pattern half way through its items.
+pub struct Reader {
+    way: Way
+    /// Each call of it gives a `LuaTuple`.
+    tuples: bool
+    /// The value, or the function that gives the next item.
+    from: luau.Expr
+    /// The variable with the last key `next` gave.
+    key: luau.Expr
+    /// The variable with the keys that were read, once there is one.
+    seen: Option<luau.Expr>
+    /// The variable that says whether the items ran out, once one was read.
+    done: Option<luau.Expr>
+    /// How many items the pattern has.
+    count: u64
+}
+
+/// One step: the value, and whether there was none.
+priv struct Taken { value: luau.Expr, done: luau.Expr }
+
+/// Starts reading `from`, of type `given`, for the array pattern `node` of `count` items.
+pub fn Lower.reader(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, given: u32, from: luau.Expr, count: u64) -> Reader {
+    let ty = l.bound(given)
+    let r = Reader { way: .Nothing, tuples: false, from: from.clone(), key: .None, seen: .None, done: .None, count }
+    if l.all_come_from(ty, .Array) {
+        r.way = .List
+    } else if l.all_come_from(ty, .Str) {
+        r.way = .Text
+        r.from = l.keep(mut out, luau.lib_call("string", "gmatch", [from.clone(), luau.prop(luau.name("utf8"), "charpattern")]), "matcher")
+    } else if l.all_come_from(ty, .Set) || l.all_come_from(ty, .Map) {
+        r.way = if l.all_come_from(ty, .Map) { .Pairs } else { .Keys }
+        r.key = l.empty(mut out, "key")
+    } else if l.all_are_shared(ty) {
+        r.way = .Func
+        r.tuples = true
+        r.from = l.shared_items(mut out, from)
+    } else if l.all_come_from(ty, .Func) {
+        r.way = .Func
+        r.tuples = l.gives_tuples(ty)
+    } else if l.all_step(a, ty) {
+        r.way = .Next
+        r.from = l.keep(mut out, luau.prop(from.clone(), "next"), "next")
+    } else if l.all_come_from(ty, .Iterable) {
+        l.refuse(node, rbxts.NO_ITERABLE_ITERATION)
+    } else {
+        l.refuse(node, rbxts.NO_UNSUPPORTED_ITERATION)
+    }
+    r
+}
+
+/// `local name`.
+priv fn Lower.empty(mut l: Lower, mut out: Vec<luau.Stmt>, name: str) -> luau.Expr {
+    let id = l.temp(name)
+    out.push(.Local { names: [id.clone()], values: [] })
+    id
+}
+
+priv fn Lower.all_are_shared(l: Lower, ty: u32) -> bool {
+    let parts = l.c.t.parts(ty)
+    for p in parts {
+        if !l.c.is_lib_type(p, ["SharedTable"]) { return false }
+    }
+    parts.len() > 0
+}
+
+/// Whether every member of `ty` has a method `next`.
+priv fn Lower.all_step(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    if ty == check.ANY { return false }
+    let parts = l.c.t.parts(ty)
+    for p in parts {
+        let .Some(next) = l.c.prop(a, p, "next") else { return false }
+        if l.c.calls_of(a, next.ty).len() == 0 { return false }
+    }
+    parts.len() > 0
+}
+
+/// A function that gives the next key and value of a `SharedTable`, which `next` cannot.
+priv fn Lower.shared_items(mut l: Lower, mut out: Vec<luau.Stmt>, from: luau.Expr) -> luau.Expr {
+    let source = l.keep(mut out, from.clone(), "iterable")
+    let key = l.temp("key")
+    let value = l.temp("value")
+    let give = luau.lib_call("coroutine", "yield", [key.clone(), value.clone()])
+    let body: Vec<luau.Stmt> = [.For { names: [move key, move value], expr: move source, body: [.Call(move give)] }]
+    l.keep(mut out, luau.lib_call("coroutine", "wrap", [.Func { params: [], varargs: false, body: move body }]), "iterator")
+}
+
+/// Whether what a step gives must be left alone once the items ran out.
+priv fn Reader.needs_check(r: Reader) -> bool { r.way == Way.Next || r.way == Way.Pairs || (r.way == Way.Func && r.tuples) }
+
+priv fn unless_done(done: luau.Expr, move value: luau.Expr) -> luau.Expr {
+    .If { cond: Box.new(done.clone()), yes: Box.new(.Nil), no: Box.new(move value) }
+}
+
+priv fn Lower.take_step(mut l: Lower, mut out: Vec<luau.Stmt>, r: Reader, omitted: bool) -> Taken {
+    if r.way == Way.Next {
+        let result = l.keep(mut out, luau.call(r.from.clone(), []), "result")
+        return Taken { value: luau.prop(result.clone(), "value"), done: luau.prop(result.clone(), "done") }
+    }
+    if r.way == Way.Func {
+        let whole = r.tuples && !omitted
+        let given = luau.call(r.from.clone(), [])
+        let value = l.keep(mut out, if whole { .Array([move given]) } else { given }, "value")
+        let first = if whole { luau.index(value.clone(), luau.number(1)) } else { value.clone() }
+        return Taken { value: move value, done: luau.binary(move first, "==", .Nil) }
+    }
+    let member: Option<luau.Expr> = if r.way == Way.Pairs && !omitted { .Some(l.empty(mut out, "value")) } else { .None }
+    let has_key = luau.binary(r.key.clone(), "~=", .Nil)
+    if r.seen is .Some(_) {
+        // What the pattern writes to may have removed the key `next` would go on from.
+        let gone = luau.binary(luau.index(r.from.clone(), r.key.clone()), "==", .Nil)
+        out.push(when(luau.binary(has_key.clone(), "and", move gone), [set(r.key, "=", .Nil)]))
+    }
+    out.push(advance(r, member))
+    if r.seen is .Some(seen) {
+        out.push(.While { cond: luau.binary(move has_key, "and", luau.index(seen.clone(), r.key.clone())), body: [advance(r, member)] })
+    }
+    let value: luau.Expr = if member is .Some(v) { .Array([r.key.clone(), v.clone()]) } else { r.key.clone() }
+    Taken { value: move value, done: luau.binary(r.key.clone(), "==", .Nil) }
+}
+
+/// `key = next(from, key)`.
+priv fn advance(r: Reader, member: Option<luau.Expr>) -> luau.Stmt {
+    let given = luau.call(luau.name("next"), [r.from.clone(), r.key.clone()])
+    let .Some(value) = member else { return set(r.key, "=", move given) }
+    .AssignAll { targets: [r.key.clone(), value.clone()], values: [move given] }
+}
+
+/// The item at `n`. An `omitted` one is only stepped over.
+pub fn Lower.read(mut l: Lower, mut out: Vec<luau.Stmt>, mut r: Reader, n: u64, omitted: bool) -> luau.Expr {
+    if r.way == Way.Nothing { return .None }
+    if r.way == Way.List { return luau.index(r.from.clone(), luau.number(n.to_i64() + 1)) }
+    if r.way == Way.Text {
+        let next = luau.call(r.from.clone(), [])
+        if !omitted { return next }
+        out.push(.Call(move next))
+        return .None
+    }
+    let value = l.read_step(mut out, mut r, omitted)
+    if (r.way == Way.Keys || r.way == Way.Pairs) && n + 1 < r.count {
+        if r.seen is .None { r.seen = .Some(l.keep(mut out, .Table([]), "consumed")) }
+        let seen = luau.index((r.seen ?? .None).clone(), r.key.clone())
+        out.push(when(luau.binary(r.key.clone(), "~=", .Nil), [set(seen, "=", .True)]))
+    }
+    value
+}
+
+priv fn Lower.read_step(mut l: Lower, mut out: Vec<luau.Stmt>, mut r: Reader, omitted: bool) -> luau.Expr {
+    let body: Vec<luau.Stmt> = []
+    let checked = r.needs_check()
+    let .Some(done) = r.done.clone() else {
+        let step = l.take_step(mut out, r, omitted)
+        let id = l.keep(mut out, step.done.clone(), "done")
+        r.done = .Some(id.clone())
+        return if omitted { .None } else if checked { unless_done(id, step.value.clone()) } else { step.value.clone() }
+    }
+    let held: Option<luau.Expr> = if omitted { .None } else { .Some(l.empty(mut out, "value")) }
+    let step = l.take_step(mut body, r, omitted)
+    body.push(set(done, "=", step.done.clone()))
+    if held is .Some(id) { body.push(set(id, "=", if checked { unless_done(done, step.value.clone()) } else { step.value.clone() })) }
+    out.push(when(luau.unary("not", done.clone()), move body))
+    held ?? .None
+}
+
+/// Everything from the item at `n` on, in a list of its own.
+pub fn Lower.read_rest(mut l: Lower, mut out: Vec<luau.Stmt>, r: Reader, n: u64) -> luau.Expr {
+    if r.way == Way.Nothing { return .None }
+    if r.way == Way.List {
+        let from = r.from.clone()
+        return luau.lib_call("table", "move", [from.clone(), luau.number(n.to_i64() + 1), luau.unary("#", from.clone()), luau.number(1), .Array([])])
+    }
+    let rest = l.keep(mut out, .Array([]), "rest")
+    if r.way == Way.Text {
+        let char = l.temp("char")
+        let add = luau.lib_call("table", "insert", [rest.clone(), char.clone()])
+        out.push(.For { names: [move char], expr: r.from.clone(), body: [.Call(move add)] })
+        return rest
+    }
+    let gather: Vec<luau.Stmt> = []
+    let length = l.keep(mut gather, luau.number(0), "length")
+    let body: Vec<luau.Stmt> = []
+    let step = l.take_step(mut body, r, false)
+    body.push(when(step.done.clone(), [.Break]))
+    body.append_move(append(rest, length, step.value))
+    gather.push(.While { cond: .True, body: move body })
+    if r.done is .Some(done) { out.push(when(luau.unary("not", done.clone()), move gather)) } else { out.append_move(move gather) }
+    rest
+}
+
+/// The properties of `from`, of type `ty`, but for those under `keys`, in a table of its own.
+pub fn Lower.rest_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node: u32, ty: u32, from: luau.Expr, keys: Vec<luau.Expr>) -> luau.Expr {
+    if l.has_native(a, ty) {
+        l.refuse(node, rbxts.NO_REST_SPREADING_OF_ROBLOX_TYPES)
+        return .None
+    }
+    let rest = l.keep(mut out, .Table([]), "rest")
+    let key = l.temp("key")
+    let value = l.temp("value")
+    let body: Vec<luau.Stmt> = [set(luau.index(rest.clone(), key.clone()), "=", value.clone())]
+    if keys.len() == 1 {
+        body = [when(luau.binary(key.clone(), "~=", keys[0].clone()), move body)]
+    } else if keys.len() > 1 {
+        let taken = l.keep(mut out, .Set(keys.clone()), "extracted")
+        body = [when(luau.unary("not", luau.index(move taken, key.clone())), move body)]
+    }
+    out.push(.For { names: [move key, move value], expr: from.clone(), body: move body })
+    rest
+}
+
+/// Whether `ty` has a member that Roblox makes, which cannot be copied.
+priv fn Lower.has_native(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for p in l.c.t.parts(l.bound(ty)) {
+        let kind = l.c.t.kinds[p].clone()
+        match kind {
+            .Inter(items) => {
+                for i in items {
+                    if l.has_native(a, i) { return true }
+                }
+            }
+            .Ref { sym, name, args } => {
+                if name == "SharedTable" { continue }
+                if a.origin(l.c.b.syms[sym].decls[0]) == syntax.Origin.Roblox { return true }
+                for base in l.c.bases_of(a, sym, args) {
+                    if l.has_native(a, base) { return true }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}

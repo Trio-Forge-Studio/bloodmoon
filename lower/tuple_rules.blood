@@ -1,0 +1,53 @@
+namespace lower
+
+// What roblox-ts refuses about tuples that TypeScript lets through.
+
+/// Reports a function that gives a `LuaTuple` only at times, or a promise of one.
+pub fn Lower.check_tuple_function(mut l: Lower, a: syntax.Ast, func: u32) {
+    let .Func { mods, .. } = a.nodes[func].data else { return }
+    let ty = l.returned_type(a, func)
+    if l.c.has_lua_tuple(ty) && !l.c.is_lua_tuple(ty) { l.refuse(func, rbxts.NO_MIXED_LUA_TUPLE_RETURN) }
+    if !mods.is_async || mods.is_gen { return }
+    let settled = l.c.unpromised(a, ty)
+    if l.c.is_lua_tuple(settled) { l.refuse(func, rbxts.NO_LUA_TUPLE_TYPE_ARGUMENT) }
+}
+
+/// Reports a pattern that reads `length` of what may be a tuple, by the key `id`.
+pub fn Lower.no_length(mut l: Lower, a: syntax.Ast, id: u32, from: u32) {
+    let named = match a.nodes[id].data {
+        .Ident(name) => name == "length"
+        .Computed(expr) => l.may_say_length(l.type_of(a, expr))
+        _ => if l.c.key_name(a, id) is .Some(name) { name == "length" } else { false }
+    }
+    if named && l.may_be_tuple(a, from) { l.refuse(id, rbxts.NO_LENGTH_INDEX_IN_TUPLES) }
+}
+
+priv fn Lower.may_say_length(l: Lower, ty: u32) -> bool {
+    for p in l.c.t.parts(l.bound(ty)) {
+        if l.c.t.kinds[p] is .StrLit { value: "length", .. } { return true }
+    }
+    false
+}
+
+/// Whether some member of `ty` is a tuple, or an interface built on one.
+pub fn Lower.may_be_tuple(mut l: Lower, a: syntax.Ast, ty: u32) -> bool {
+    for p in l.c.t.parts(l.bound(ty)) {
+        let kind = l.c.t.kinds[p].clone()
+        let found = match kind {
+            .Tuple { .. } => true
+            .Inter(items) => for i in items {
+                if l.may_be_tuple(a, i) { break true }
+            } else {
+                false
+            }
+            .Ref { sym, args, .. } => for base in l.c.bases_of(a, sym, args) {
+                if l.may_be_tuple(a, base) { break true }
+            } else {
+                false
+            }
+            _ => false
+        }
+        if found { return true }
+    }
+    false
+}
