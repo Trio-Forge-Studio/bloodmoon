@@ -30,6 +30,9 @@ pub struct FlowState {
     pub covering: Set<u32>
     pub clause_types: Map<u32, Vec<u32>>
     pub effects: Map<u32, u32>
+    /// By the point of a call that says nothing of any reference: a point before it with the
+    /// same answers, past other such calls. `NO_FLOW` where that is not known.
+    priv past_calls: Vec<u32>
     /// Signatures that were looked at for a guard they do not say they are.
     pub implied: Set<u32>
     /// Above zero while something is read on the side, before or after its statement is checked.
@@ -87,8 +90,9 @@ pub struct Query {
 }
 
 pub fn FlowState.new(move g: Graph, nodes: u64) -> FlowState {
+    let points = g.nodes.len()
     FlowState {
-        g: move g, shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), last_point: NO_FLOW, last_reached: false, reducing: 0, tested: Map.new(), covered: Map.new(), past_super: Map.new(),
+        g: move g, past_calls: Vec.filled(points, NO_FLOW), shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), last_point: NO_FLOW, last_reached: false, reducing: 0, tested: Map.new(), covered: Map.new(), past_super: Map.new(),
         covering: Set.new(), clause_types: Map.new(), effects: Map.new(), implied: Set.new(), aside: 0, seen: Vec.filled(nodes, false), kept: [], depth: 0, inlined: 0
     }
 }
@@ -376,6 +380,10 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
             shared = at
         }
         let kind = c.fl.g.nodes[at].kind
+        if kind == FlowKind.Call && c.fl.past_calls[at] != NO_FLOW {
+            at = c.fl.past_calls[at]
+            continue
+        }
         let node = c.fl.g.nodes[at].node
         let prev = c.fl.g.nodes[at].prev
         let made: Option<Answer> = match kind {
@@ -420,6 +428,10 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
         if made is .Some(found) {
             out = found
             break
+        }
+        if kind == FlowKind.Call && c.is_silent(node) {
+            let skips = c.fl.g.nodes[prev].kind == FlowKind.Call && !c.fl.g.nodes[prev].shared && c.fl.past_calls[prev] != NO_FLOW
+            c.fl.past_calls[at] = if skips { c.fl.past_calls[prev] } else { prev }
         }
         at = prev
     }
@@ -823,6 +835,7 @@ pub fn Checker.forget_inside(mut c: Checker, a: syntax.Ast, func: u32) {
     c.fl.kept = [d.clone() for d in c.fl.kept if d.node < first || d.node > func]
     let .Some(span) = c.fl.g.spans.lookup(func) else { return }
     for at in span.0..span.1 {
+        c.fl.past_calls[at] = NO_FLOW
         let _ = c.fl.reached.remove(at)
         let _ = c.fl.loop_types.remove(at)
     }
