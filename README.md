@@ -83,8 +83,6 @@ Also `async` functions, `await`, and `Promise`.
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
 - `Promise.all` and awaiting a type parameter.
-- One case of `golden/refused` differs: `typeIs(x, "function")`, which the stand-in library
-  lacks.
 
 Every declaration file of `@rbxts/types` and `@rbxts/compiler-types` is read, into the tree
 TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker cannot work out is an error where the

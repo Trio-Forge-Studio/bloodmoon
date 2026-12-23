@@ -1,0 +1,129 @@
+namespace check
+
+/// Adds what `...expr`, of type `ty`, brings to an object: `forms` holds one shape for each
+/// way the unions spread so far can turn out, and `whole` the type parameters among them.
+/// `named` has the members written before it.
+pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, named: Map<str, u32>, mut forms: Vec<Shape>, mut whole: Vec<u32>) {
+    let from = c.spread_forms(a, expr, ty, mut whole)
+    for s in from {
+        for p in s.props {
+            if !p.opt && named.lookup(p.name) is .Some(old) {
+                c.report(old, 2783, "'${p.name}' is specified more than once, so this usage will be overwritten.")
+            }
+        }
+    }
+    let next: Vec<Shape> = []
+    for f in forms {
+        for s in from {
+            let both = f.clone()
+            let first = f.props.len() == 0 && f.num_index is .None && f.str_index is .None
+            both.num_index = if first { s.num_index } else { c.both_ways(f.num_index, s.num_index) }
+            both.str_index = if first { s.str_index } else { c.both_ways(f.str_index, s.str_index) }
+            for p in s.props { c.spread_prop(mut both, p) }
+            next.push(move both)
+        }
+    }
+    forms = move next
+}
+
+/// The type of an object made of `forms` and `whole`.
+pub fn Checker.joined_forms(mut c: Checker, forms: Vec<Shape>, whole: Vec<u32>) -> u32 {
+    let made: Vec<u32> = []
+    for f in forms {
+        // `{ ...x }` of a type parameter is that type itself.
+        if whole.len() > 0 && f.props.len() == 0 && f.num_index is .None && f.str_index is .None { continue }
+        made.push(c.t.object(f.clone()))
+    }
+    let all = whole.clone()
+    if made.len() > 0 { all.push(c.t.union(made)) }
+    c.t.intersection(all)
+}
+
+/// The type of an index both sides have.
+priv fn Checker.both_ways(mut c: Checker, x: Option<u32>, y: Option<u32>) -> Option<u32> {
+    if x is .Some(m) && y is .Some(n) { .Some(c.t.union([m, n])) } else { .None }
+}
+
+/// What spreading `ty` can add. Type parameters go to `whole` instead.
+priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, mut whole: Vec<u32>) -> Vec<Shape> {
+    let out: Vec<Shape> = []
+    let maybe = false
+    let some = false
+    let params: Vec<u32> = []
+    for part in c.t.parts(ty) {
+        let kind = c.t.kinds[part].clone()
+        match kind {
+            .Undefined | .Null | .Void | .BoolLit { value: false, .. } | .StrLit { value: "", .. } | .NumLit { text: "0", .. } => { maybe = true }
+            .NonPrimitive => {
+                maybe = true
+                some = true
+            }
+            .Param { bound, .. } => {
+                if bound is .Some(b) && !c.can_spread(b) {
+                    c.report(expr, 2698, "Spread types may only be created from object types.")
+                    return [Shape {}]
+                }
+                params.push(part)
+                out.push(Shape { props: c.all_props(a, part) })
+            }
+            .Ref { .. } | .Object(_) | .Tuple(_) | .Inter(_) => {
+                let shape = Shape { props: c.spread_props(a, part), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
+                if kind is .Inter(items) {
+                    for i in items {
+                        if c.t.kinds[i] is .Param { .. } { whole.push(i) }
+                    }
+                }
+                out.push(move shape)
+            }
+            _ => {
+                c.report(expr, 2698, "Spread types may only be created from object types.")
+                return [Shape {}]
+            }
+        }
+    }
+    if params.len() > 0 && out.len() > 1 {
+        c.report(expr, 0, "Bloodmoon cannot spread a type parameter or something else yet")
+    } else if params.len() > 0 && !maybe {
+        whole.push(params[0])
+        return [Shape {}]
+    }
+    if out.len() == 0 && !some {
+        c.report(expr, 2698, "Spread types may only be created from object types.")
+        return [Shape {}]
+    }
+    if maybe && out.len() == 1 {
+        for i in 0..out[0].props.len() { out[0].props[i].opt = true }
+    } else if maybe {
+        out.push(Shape {})
+    }
+    out
+}
+
+/// Adds a property that was spread: an optional one may leave what was there.
+priv fn Checker.spread_prop(mut c: Checker, mut shape: Shape, p: Prop) {
+    for i in 0..shape.props.len() {
+        if shape.props[i].name == p.name && p.opt {
+            let solid = c.non_null(p.ty)
+            shape.props[i].ty = c.t.union([shape.props[i].ty, solid])
+            return
+        }
+    }
+    put_prop(mut shape, p)
+}
+
+/// Whether something of type `ty`, a type parameter's constraint, may be spread.
+priv fn Checker.can_spread(c: Checker, ty: u32) -> bool {
+    for part in c.t.parts(ty) {
+        if c.t.kinds[part] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { value: true, .. } { return false }
+    }
+    true
+}
+
+/// The properties a spread copies: not the methods of a class.
+priv fn Checker.spread_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+    let out: Vec<Prop> = []
+    for p in c.all_props(a, ty) {
+        if !(a.nodes[p.decl].data is .CMethod { .. }) { out.push(p.clone()) }
+    }
+    out
+}

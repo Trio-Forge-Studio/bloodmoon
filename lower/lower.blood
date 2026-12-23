@@ -26,6 +26,8 @@ pub struct Lower {
     pub class_ids: Map<u32, luau.Expr>
     /// Where the file uses each variable. Not there until something asks.
     pub uses_of: Option<Uses> = .None
+    /// Functions of both kinds, methods and not, already reported.
+    pub mixed_seen: Set<u32> = Set.new()
 }
 
 /// The uses of the variables of one file, as a list for each symbol.
@@ -159,6 +161,15 @@ pub fn Lower.bound(l: Lower, ty: u32) -> u32 {
     if l.c.t.kinds[ty] is .Param { bound: .Some(b), .. } { b } else { ty }
 }
 
+/// The members of `ty`, with those of its bound in place of a type parameter.
+pub fn Lower.bounded_parts(l: Lower, ty: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for part in l.c.t.parts(ty) {
+        if l.c.t.kinds[part] is .Param { bound: .Some(b), .. } { out.append_copy(l.bounded_parts(b)) } else { out.push(part) }
+    }
+    out
+}
+
 pub fn Lower.part_is(l: Lower, part: u32, what: Is) -> bool {
     match what {
         .Zero => l.c.t.plain(part) is .Num || (l.c.t.plain(part) is .NumLit { text, .. } && is_zero(text))
@@ -176,12 +187,11 @@ priv fn is_zero(text: str) -> bool { (std.num.parse_f64(text) ?? 1.0) == 0.0 }
 
 /// Whether every member of `ty` is `what`, or `or`.
 pub fn Lower.always(l: Lower, ty: u32, what: Is, or: Option<Is>) -> bool {
-    let whole = l.bound(ty)
-    for part in l.c.t.parts(whole) {
+    for part in l.bounded_parts(ty) {
         if l.c.t.kinds[part] is .Inter(items) {
             let some = false
             for i in items {
-                if l.part_is(i, what) { some = true }
+                if l.always(i, what, .None) { some = true }
             }
             if !some { return false }
             continue
@@ -195,11 +205,10 @@ pub fn Lower.always(l: Lower, ty: u32, what: Is, or: Option<Is>) -> bool {
 
 /// Whether some member of `ty` could be `what`.
 pub fn Lower.maybe(l: Lower, ty: u32, what: Is) -> bool {
-    let whole = l.bound(ty)
-    for part in l.c.t.parts(whole) {
+    for part in l.bounded_parts(ty) {
         if l.c.t.kinds[part] is .Inter(items) {
             for i in items {
-                if l.maybe_part(i, what) { return true }
+                if l.maybe(i, what) { return true }
             }
             continue
         }
@@ -314,14 +323,15 @@ pub fn Lower.not_method(mut l: Lower, a: syntax.Ast, id: u32) {
         }
         _ => false
     }
-    if l.macro_of(a, id) is .Some(_) || (!tested && l.c.takes_self(a, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
+    if l.macro_of(a, id) is .Some(_) || (!tested && l.takes_self(a, id, l.c.node_ty[id])) { l.report(id, BARE_METHOD) }
 }
 
 /// Reports a method given where a plain function is wanted, or the other way around.
 pub fn Lower.same_calls(mut l: Lower, a: syntax.Ast, prop: u32, have: u32, want: u32) {
     if !l.has_calls(a, have) || !l.has_calls(a, want) { return }
-    let wants_self = l.c.takes_self(a, want)
-    if wants_self == l.c.takes_self(a, have) { return }
+    let has_self = l.takes_self(a, prop, have)
+    let wants_self = l.takes_self(a, prop, want)
+    if wants_self == has_self { return }
     l.report(prop, if wants_self { "Attempted to assign non-method where method was expected." } else { "Attempted to assign method where non-method was expected." })
 }
 
@@ -896,7 +906,10 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
                 }
             }
             .Spread(expr) => {
-                if kept is .None && fields.len() == 0 {
+                let ty = l.type_of(a, expr)
+                if l.macro_only(ty) { l.report(p, "Macro classes cannot be used in an object spread!") }
+                let whole = l.is_object(ty)
+                if whole && kept is .None && fields.len() == 0 {
                     let source = l.expr(a, mut out, expr)
                     let copy = l.keep(mut out, luau.lib_call("table", "clone", [move source]), "object")
                     // A class instance's metatable must not come along.
@@ -906,9 +919,16 @@ pub fn Lower.object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, props:
                 }
                 let target = l.keep_fields(mut out, mut fields, mut kept)
                 let source = l.expr(a, mut out, expr)
+                if !whole { source = l.keep_if_complex(mut out, move source, "spread") }
                 let k = l.temp("k")
                 let v = l.temp("v")
-                out.push(.For { names: [k.clone(), v.clone()], expr: move source, body: [.Assign { target: luau.index(move target, k.clone()), op: "=", value: v.clone() }] })
+                let copies = luau.Stmt.For { names: [k.clone(), v.clone()], expr: source.clone(), body: [.Assign { target: luau.index(move target, k.clone()), op: "=", value: v.clone() }] }
+                if whole {
+                    out.push(move copies)
+                } else {
+                    let holds = l.truthy(a, mut out, move source, expr)
+                    out.push(.If { cond: move holds, yes: [move copies], no: [], chained: false })
+                }
             }
             _ => {}
         }
@@ -949,7 +969,7 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
     let out: Vec<luau.Expr> = []
     let varargs = false
     let .Func { params, .. } = a.nodes[func].data else { return (out, varargs) }
-    if l.c.takes_self(a, l.c.node_ty[func]) { out.push(luau.name("self")) }
+    if l.takes_self(a, func, l.c.node_ty[func]) { out.push(luau.name("self")) }
     for p in params {
         let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This { continue }
