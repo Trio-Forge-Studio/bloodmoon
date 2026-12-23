@@ -26,7 +26,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 ```sh
 node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
-node golden/conformance.mjs   # roblox-ts's own tests; fails when a file got worse
+node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
@@ -70,8 +70,10 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
-- Before merging: rebase on `origin/main`, then run `blood test`, `blood check` and
-  `blood lint` on the result. When all pass, squash-merge your own pull request.
+- Before merging: rebase on `origin/main`, then run `blood test`, `blood check`,
+  `blood lint` and `node golden/conformance.mjs` on the result. `blood test` does not see what
+  the last one does: when it says LOST for something `main` still has right, fix it first, or
+  say in the pull request why it has to go. When all pass, squash-merge your own pull request.
 - Merge only your own. Never force-push `main`, and never merge with a failing check.
 - On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
 - Say in the description what is supported, what is still refused, and what you ran.

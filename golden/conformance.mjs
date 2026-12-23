@@ -175,7 +175,7 @@ const answers = new Map();
 const compile = list => {
 	const listed = path.join(root, "golden/conformance/.list");
 	fs.writeFileSync(listed, list.map(f => `src/${f}\n`).join(""));
-	const done = spawnSync(exe, ["--each", ".", listed], { cwd: suite, timeout: 600_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(exe, ["--each", ".", listed], { cwd: suite, timeout: 120_000, maxBuffer: 1 << 28 });
 	fs.rmSync(listed);
 	const all = done.stdout;
 	let at = 0;
@@ -194,7 +194,7 @@ const compile = list => {
 	const said = done.stderr.toString("utf8").trim().split("\n")[0];
 	if (done.status === 2) throw new Error(said);
 	if (left.length === 1) {
-		const crash = done.error ? "takes over ten minutes" : `crash: ${said.replace(/ pc=\S+/, "") || `exit ${done.status}`}`;
+		const crash = done.error ? "takes over two minutes" : `crash: ${said.replace(/ pc=\S+/, "") || `exit ${done.status}`}`;
 		answers.set(left[0], { crash });
 		return;
 	}
@@ -222,7 +222,17 @@ const wantedOf = f => {
 	return { refused, text: fs.readFileSync(refused ? `${base}.txt` : `${base}.luau`, "utf8") };
 };
 
+/// What stays different, and why. It is not counted as wrong.
+const ON_PURPOSE = [
+	[/compiler-transformer-invalidSource\/[3-6]\.tsx$/, "it only compiles under `@ts-nocheck`, which roblox-ts refuses in a real project"],
+];
 const judge = f => {
+	const found = compare(f);
+	const why = found.is !== "same" && ON_PURPOSE.find(([p]) => p.test(f))?.[1];
+	return why ? { ...found, is: "on purpose", why } : found;
+};
+
+const compare = f => {
 	const right = wantedOf(f);
 	const { ok, text, crash } = answers.get(f);
 	if (crash) return { f, is: "refused", why: crash };
@@ -255,7 +265,7 @@ compile(everything);
 const results = everything.filter(f => !only || f.includes(only)).map(judge);
 
 if (only) {
-	for (const r of results) console.log(`${r.is.padEnd(9)}  ${r.f}${r.why ? `  ${r.why}` : ""}${r.detail ? `\n${r.detail.trimEnd()}\n` : ""}`);
+	for (const r of results) console.log(`${r.is.padEnd(10)}  ${r.f}${r.why ? `  ${r.why}` : ""}${r.detail ? `\n${r.detail.trimEnd()}\n` : ""}`);
 	process.exit(0);
 }
 
@@ -269,7 +279,7 @@ const grouped = (list, is) => {
 };
 const score = (name, list) => `${name.padEnd(12)} ${String(list.filter(r => r.is === "same").length).padStart(3)} of ${String(list.length).padStart(3)}`;
 const count = (list, is) => String(list.filter(r => r.is === is).length).padStart(3);
-const shown = r => `${r.is.padEnd(9)}  ${r.f.replace("tests/cases/", "")}${r.why ? `  ${r.why}` : ""}`;
+const shown = r => `${r.is.padEnd(10)}  ${r.f.replace("tests/cases/", "")}${r.why ? `  ${r.why}` : ""}`;
 const summary = [
 	"roblox-ts's own test suite. `node golden/conformance.mjs --save` writes this file.",
 	"",
@@ -284,6 +294,7 @@ const summary = [
 	`different output                      ${count(files, "different")}    ${count(parts, "different")}`,
 	`refused, or for another reason        ${count(files, "refused")}    ${count(parts, "refused")}`,
 	`accepted, though it must be refused   ${count(files, "accepted")}    ${count(parts, "accepted")}`,
+	`different on purpose                  ${count(files, "on purpose")}    ${count(parts, "on purpose")}`,
 	"",
 	"What stops the refused files first",
 	...grouped(files, "refused"),
@@ -304,9 +315,9 @@ console.log(summary.slice(0, summary.indexOf("\nFiles\n")));
 const before = fs.existsSync(board) ? fs.readFileSync(board, "utf8") : "";
 const knownCases = before.includes("\nCases and snippets that are not the same\n");
 const had = r => (wantedCases.has(r.f) ? knownCases : before.includes(` ${r.f}`));
-const listed = new Set(before.split("\n").map(l => l.match(/^(\w+) +(\S+\.tsx?)/)).filter(m => m && m[1] !== "same").map(m => m[2]));
+const listed = new Set(before.split("\n").map(l => l.match(/^(on purpose|\w+) +(\S+\.tsx?)/)).filter(m => m && m[1] !== "same").map(m => m[2]));
 const was = r => had(r) && !listed.has(r.f.replace("tests/cases/", ""));
-const lost = results.filter(r => r.is !== "same" && was(r));
+const lost = results.filter(r => r.is !== "same" && r.is !== "on purpose" && was(r));
 const won = results.filter(r => r.is === "same" && !was(r));
 if (won.length) console.log(`New: ${won.length > 20 ? won.length : won.map(r => r.f).join(", ")}`);
 if (lost.length) {
