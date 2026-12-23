@@ -245,7 +245,7 @@ priv fn Printer.comment(mut p: Printer, text: str) {
     let from: u64 = 0
     for i in 0..text.len() + 1 {
         if i == text.len() || text.byte(i) == '\n' {
-            p.line(text[from..i])
+            if text[from..i].trim().is_empty() { p.out.push("\n") } else { p.line(text[from..i]) }
             from = i + 1
         }
     }
@@ -297,7 +297,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         .True => p.out.push("true")
         .False => p.out.push("false")
         .Num(text) => p.out.push(if text.starts_with("0o") || text.starts_with("0O") { syntax.plain_number(text) } else { text.clone() })
-        .Str(text) => p.string(text, false)
+        .Str { text, quote } => p.string(text, quote, false)
         .VarArgs => p.out.push("...")
         .Name(name) => p.out.push(name)
         .Temp { id, .. } => p.out.push(p.names.of[id])
@@ -308,7 +308,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push(name)
             } else {
                 p.out.push("[")
-                p.string(name, true)
+                p.string(name, 0, true)
                 p.out.push("]")
             }
         }
@@ -403,13 +403,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             p.depth += 1
             for i in items {
                 p.indent()
-                if i is .Str(text) && is_name(text) {
-                    p.out.push(text)
-                } else {
-                    p.out.push("[")
-                    if i is .Str(text) { p.string(text, true) } else { p.expr(i) }
-                    p.out.push("]")
-                }
+                p.key(i, "")
                 p.out.push(" = true,\n")
             }
             p.depth -= 1
@@ -439,13 +433,13 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
 
 /// `a` after `dot` when the key is a name, else `[key]`.
 priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
-    if key is .Str(text) {
+    if key is .Str { text, quote } {
         if is_name(text) {
             p.out.push(dot)
             p.out.push(text)
         } else {
             p.out.push("[")
-            p.string(text, true)
+            p.string(text, quote, true)
             p.out.push("]")
         }
         return
@@ -469,7 +463,11 @@ priv fn Printer.quoted(mut p: Printer, text: str, quote: str) {
     p.out.push(quote)
 }
 
-priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
+priv fn Printer.string(mut p: Printer, text: str, quote: u8, in_brackets: bool) {
+    if quote != 0 {
+        p.quoted(text, if quote == '\'' { "'" } else { "\"" })
+        return
+    }
     if !text.contains("\n") {
         if !text.contains("\"") {
             p.quoted(text, "\"")
@@ -486,15 +484,19 @@ priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
     p.out.push("$space[$eq[$text]$eq]$space")
 }
 
-/// Escapes braces, but for those of `\u{...}`, and line breaks.
+/// Escapes braces and line breaks. What is escaped already stays, as do the braces of `\u{...}`.
 priv fn Printer.interp_text(mut p: Printer, text: str) {
     let i: u64 = 0
     let from: u64 = 0
     while i < text.len() {
         let c = text.byte(i)
-        if c == '\\' && text[i..].starts_with("\\u{") {
-            while i < text.len() && text.byte(i) != '}' { i += 1 }
-            i += 1
+        if c == '\\' {
+            if text[i..].starts_with("\\u{") {
+                while i < text.len() && text.byte(i) != '}' { i += 1 }
+                i += 1
+            } else {
+                i += 2
+            }
             continue
         }
         if c == '{' || c == '}' || c == '\n' || c == '\r' {
