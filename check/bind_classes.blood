@@ -4,9 +4,10 @@ namespace check
 /// adds to the type of its instances.
 pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, exported: bool) {
     let .Ident(text) = a.nodes[name].data else { return }
-    let top = b.scopes.len() - 1
-    if b.scopes[top].values.lookup(text) is .Some(old) {
-        if b.syms[old].kind is .Class {
+    if b.held(text, .Value) is .Some(old) {
+        if b.after_namespace(a, name, decl, old) {
+            // It is reported.
+        } else if b.syms[old].kind is .Class {
             b.report(name, 2300, "Duplicate identifier '$text'.")
         } else {
             b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
@@ -16,7 +17,7 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
         return
     }
     let sym = NO_SYM
-    if b.scopes[top].types.lookup(text) is .Some(old) {
+    if b.held(text, .Type) is .Some(old) {
         if !(b.syms[old].kind is .Interface) {
             b.report(name, 2300, "Duplicate identifier '$text'.")
             return
@@ -29,18 +30,15 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
         b.syms[old].exported = b.syms[old].exported || exported
         sym = old
     } else {
-        sym = b.new_class(text, decl, exported)
-        b.scopes[top].types.insert(text.clone(), sym)
+        sym = b.symbol(text, .Class, decl, exported)
+        b.put(text, .Type, sym)
     }
-    b.scopes[top].values.insert(text.clone(), sym)
+    b.put(text, .Value, sym)
     b.of[name] = sym
     b.of[decl] = sym
 }
 
-priv fn Bound.new_class(mut b: Bound, name: str, decl: u32, exported: bool) -> u32 {
-    b.syms.push(Symbol { name: name.clone(), kind: .Class, decls: [decl], exported, assigned: false, lib: b.lib })
-    (b.syms.len() - 1).to_u32()
-}
+
 
 /// Resolves a class, or one of its members.
 pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
@@ -49,7 +47,7 @@ pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit_all(a, decorators)
             b.push()
             if is_expr {
-                if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.new_class("(Anonymous class)", id, false) }
+                if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.symbol("(Anonymous class)", .Class, id, false) }
             }
             b.type_params(a, type_params)
             b.visit_opt(a, base)

@@ -16,6 +16,8 @@ pub enum SymKind {
     EnumMember
     /// In both namespaces: the constructor and the type of its instances.
     Class
+    Namespace
+    ImportAlias
 }
 
 /// One name, in either the value or the type namespace.
@@ -25,6 +27,8 @@ pub struct Symbol {
     /// The nodes that declare it: several for overloads and merged interfaces.
     pub decls: Vec<u32>
     pub exported: bool
+    /// The namespace that exports it, or `NO_SYM`.
+    pub home: u32
     /// Something assigns it after its declaration.
     pub assigned: bool
     pub lib: bool
@@ -48,8 +52,12 @@ pub struct Bound {
     pub global_this: u32
     /// The first node of the program's own files. The library's come before it.
     pub user: u32
-    /// By symbol: the members of an enum.
+    /// By symbol: the members of an enum, or the exports of a namespace.
     pub members: Map<u32, Scope>
+    /// By namespace declaration: the names it keeps to itself, until they are resolved.
+    pub locals: Map<u32, Scope>
+    /// By symbol: what `import A = N.B` stands for.
+    pub aliases: Map<u32, Target>
     priv scopes: Vec<Scope>
     priv lib: bool
 }
@@ -67,6 +75,10 @@ pub struct Scope {
     pub types: Map<str, u32>
     /// What can stand before the `.` of a type name.
     pub spaces: Map<str, u32>
+    /// The namespace whose body this is, or `NO_SYM`. Its exports are in `Bound.members`.
+    pub owner: u32 = NO_SYM
+    /// Everything declared here is exported.
+    pub ambient: bool = false
 }
 
 /// Type names the checker knows without a declaration.
@@ -88,7 +100,7 @@ pub fn is_keyword_type(name: str) -> bool { is_intrinsic(name) && name != "defin
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: Vec.filled(a.nodes.len(), NO_SYM), diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), scopes: [], lib: true }
+    let b = Bound { syms: [], of: Vec.filled(a.nodes.len(), NO_SYM), diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), locals: Map.new(), aliases: Map.new(), scopes: [], lib: true }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
     }
@@ -100,6 +112,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
         b.leave(a, i)
     }
     b.fill_global_this()
+    b.resolve_aliases(a)
     for i in 0..a.files.len() {
         b.enter(a, i)
         b.visit_all(a, a.children(a.files[i].root))
@@ -145,24 +158,17 @@ pub fn Bound.report(mut b: Bound, node: u32, code: u32, move text: str) {
 /// Declares `name`, an identifier node, in the innermost scope.
 pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
     let .Ident(text) = a.nodes[name].data else { return }
-    let top = b.scopes.len() - 1
-    let is_type = kind is .Interface | .Alias | .TypeParam
-    let old = if is_type { b.scopes[top].types.lookup(text) } else { b.scopes[top].values.lookup(text) }
-    if old is .Some(sym) {
+    let what: Meaning = if kind is .Interface | .Alias | .TypeParam { .Type } else { .Value }
+    if b.held(text, what) is .Some(sym) {
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
         if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
-        if !merges { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
+        if !merges && !b.after_namespace(a, name, decl, sym) { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
         b.syms[sym].decls.push(decl)
         b.of[name] = sym
         return
     }
-    let sym = b.syms.len().to_u32()
-    b.syms.push(Symbol { name: text.clone(), kind, decls: [decl], exported, assigned: false, lib: b.lib })
-    if is_type {
-        b.scopes[top].types.insert(text.clone(), sym)
-    } else {
-        b.scopes[top].values.insert(text.clone(), sym)
-    }
+    let sym = b.symbol(text, kind, decl, exported)
+    b.put(text, what, sym)
     b.of[name] = sym
 }
 
@@ -197,17 +203,21 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
             .Enum { .. } => b.declare_enum(a, s)
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
+            .Namespace { .. } => b.declare_namespace(a, s)
+            .ImportAlias { .. } => b.declare_alias(a, s)
             _ => {}
         }
     }
 }
 
-pub fn Bound.find(b: Bound, name: str, is_type: bool) -> Option<u32> {
+pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
     let i = b.scopes.len()
     while i > 0 {
         i -= 1
-        let hit = if is_type { b.scopes[i].types.lookup(name) } else { b.scopes[i].values.lookup(name) }
-        if hit is .Some(sym) { return .Some(sym) }
+        let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
+        if hit == NO_SYM { continue }
+        // An alias keeps its own name as a value, and stands aside for what it is not.
+        if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
     }
     .None
 }
@@ -236,6 +246,12 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
             } else if b.syms[sym].kind is .Class {
                 let name = b.syms[sym].name.clone()
                 b.report(id, 2629, "Cannot assign to '$name' because it is a class.")
+            } else if b.syms[sym].kind is .Namespace {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2631, "Cannot assign to '$name' because it is a namespace.")
+            } else if b.syms[sym].kind is .ImportAlias {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2632, "Cannot assign to '$name' because it is an import.")
             }
         }
         .Array(items) => {
@@ -251,6 +267,7 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
             }
         }
         .Assign { left, .. } => b.write(a, left)
+        .Member { .. } => b.write_member(a, id)
         _ => {}
     }
 }
@@ -299,7 +316,7 @@ pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
 pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .Ident(name) => {
-            if b.find(name, false) is .Some(sym) {
+            if b.find(name, .Value) is .Some(sym) {
                 b.of[id] = sym
             } else {
                 b.report(id, 2304, "Cannot find name '$name'.")
@@ -308,7 +325,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .TName { name, args } => {
             b.visit_all(a, args)
             if is_keyword_type(name) { return }
-            if b.find(name, true) is .Some(sym) {
+            if b.find(name, .Type) is .Some(sym) {
                 b.of[id] = sym
             } else if !is_intrinsic(name) {
                 b.report(id, 2304, "Cannot find name '$name'.")
@@ -412,6 +429,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.pop()
         }
         .Enum { .. } => b.visit_enum(a, id)
+        .Namespace { .. } => b.visit_namespace(a, id)
+        .ImportAlias { .. } => b.visit_alias(a, id)
         .TQualified { .. } => b.visit_qualified(a, id)
         .Assign { left, right, .. } => {
             b.visit(a, left)
