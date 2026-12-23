@@ -24,16 +24,17 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
 lists of those, checks what it wrote as if it had been there, and describes classes that have
-Flamework's decorators or `@metadata reflect`, components and their attributes included. It runs when a project is built whose
+Flamework's decorators or `@metadata reflect`, components and their attributes included.
+It fills in the events and functions of `@flamework/networking`, and hides their names. It runs when a project is built whose
 `tsconfig.json` lists it (`project/transform.blood`); any other transformer is refused. Every
 `idGenerationMode` works, and `flamework.build` and `include/flamework/config.json` are written.
 
 `--writeTransformedFiles` puts `NAME.transformed.ts` in the output, as roblox-ts does. What is in
 it means the same, but keeps the layout of the source where roblox-ts prints it anew.
 
-Not yet: the metadata `constraint` and `intrinsic-middleware`, networking, paths, a package that
-found paths with `addPathsGlob`, the labels of tuples, a guard for an enum beside literals or
-another enum, `guardGenerationDedupLimit` and `preloadIds`.
+Not yet: the metadata `constraint`, paths, a package that found paths with `addPathsGlob`, the
+labels of a tuple that names none of its elements, a guard for an enum beside literals or another
+enum, `guardGenerationDedupLimit` and `preloadIds`.
 
 ## What it does
 
@@ -121,8 +122,13 @@ in then, `(x.attributes.name) = …` stays, and so does everything under a `dele
 
 **Networking.** `createServer` and `createClient` are macros over `Modding.Many`: names,
 argument guards and return guards of every event, by mapped and conditional types. Reading
-an event from a type with `_flamework_key_obfuscation` becomes `events["name"]`, with the
-name obfuscated.
+an event from a type with `_flamework_key_obfuscation` becomes `events["HIDDEN" as "name"]`, and
+so do the keys of the `middleware` that `intrinsic-middleware` points at. Both are written that
+way with obfuscation off too, with the name itself. A name only known at run time is refused.
+
+The lists of names come in the order TypeScript made their types. For that, `check/mapped.blood`
+works out the type a mapped type lists the keys of where TypeScript does, and `Checker.delay`
+keeps a union of unknown keys in one piece.
 
 **Files.** `flamework.json` (`logLevel`, `profiling`, `disableDependencyWarnings`) is
 validated and written for run time to `include/flamework/config.json`, next to `globs.json`.
@@ -145,7 +151,7 @@ refused.
 
 ## Known limits of the comparison
 
-`blood test` uses the small library, and `golden/projects/flamework` small packages of its own.
+`blood test` has the declarations of `@rbxts` but no package of Flamework, and `golden/projects/flamework` small packages of its own.
 `node oracle-flamework/compare.mjs` builds every fixture as a project with the real packages.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the

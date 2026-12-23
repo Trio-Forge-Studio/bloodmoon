@@ -1,7 +1,7 @@
 // node oracle-flamework/compare.mjs [NAME...]
 // Builds every fixture of golden/flamework, or the ones named, as a project with the real
 // packages, and compares what comes out: the TypeScript Flamework leaves, its `flamework.build`
-// and the Luau. `blood test` does it with the small library, which lacks what some fixtures use.
+// and the Luau. `blood test` does it without the packages of Flamework, which some fixtures import.
 // Needs `node oracle-flamework/setup.mjs` once, and a built `bloodmoon.exe`. Exits with 1 when
 // something Bloodmoon made is different; what it refuses is only listed.
 import fs from "node:fs";
@@ -17,7 +17,7 @@ const ts = createRequire(path.join(here, "package.json"))("typescript");
 
 const print = text => ts.createPrinter().printFile(ts.createSourceFile("a.ts", text, ts.ScriptTarget.ESNext, true));
 // How a list was laid out is not part of the comparison.
-const lines = text => print(text).replace(/\s+/g, " ").replace(/([[({]) | (?=[\])}])/g, "$1").split(/(?<=;)/);
+const lines = text => print(text).replace(/\s+/g, " ").replace(/([[({]) | (?=[\])}])/g, "$1").replace(/,(?=[\])}])/g, "").split(/(?<=;)/);
 
 const asked = process.argv.slice(2);
 const names = fs

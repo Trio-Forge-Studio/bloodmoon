@@ -1,8 +1,7 @@
 namespace bloodmoon
 
-/// Fixtures that need the packages or Roblox's own types, which the small library lacks:
-/// `oracle-flamework/compare.mjs` builds these with the real ones.
-const WAITING: [str; 8] = ["enums_roblox", "ids_library", "component_instances", "components", "core", "imports", "networking", "services"]
+/// Fixtures that need the packages of Flamework: `oracle-flamework/compare.mjs` builds these.
+const WAITING: [str; 8] = ["components", "core", "imports", "networking", "networking_more", "networking_order", "networking_config", "services"]
 
 /// A program after Flamework, before it is compiled.
 priv struct Prepared {
@@ -32,6 +31,13 @@ priv fn prepare(move shared: syntax.Ast, modules: Vec<Source>, move project: fla
     .Ok(Prepared { project: move done.project, modules: move out })
 }
 
+/// Where a declaration file of `@rbxts` is in its package.
+priv fn package_place(path: str) -> flamework.Place {
+    let from = path.find("@rbxts/") ?? 0
+    let parts = path[from..path.len()].clone().replace(".d.ts", "").split("/")
+    flamework.Place { package: std.text.join(parts.slice(0, std.num.min(2, parts.len())), "/"), path: std.text.join(parts.slice(std.num.min(2, parts.len()), parts.len()), "/"), own: false }
+}
+
 /// What a `golden/flamework` fixture becomes, with the options beside it.
 priv fn rewritten(lib: syntax.Ast, name: str) -> Result<Prepared, str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, flamework.Refused } {
     let options = "{}"
@@ -39,7 +45,7 @@ priv fn rewritten(lib: syntax.Ast, name: str) -> Result<Prepared, str> needs { s
     let read = flamework.Options.read(std.json.Value.parse(options)?)?
     read.salt = .Some("bloodmoon")
     let project = flamework.Project.new("game", move read, flamework.Build.new(), [1, 2, 3])
-    for _ in lib.files { project.places.push(flamework.Place { package: "@rbxts/compiler-types", path: "types/lib", own: false }) }
+    for f in lib.files { project.places.push(package_place(f.path)) }
     project.places.push(flamework.Place { package: "game", path: "out/$name" })
     prepared(lib.clone(), [Source { path: "$name.ts", text: std.sys.Fs.read_text("golden/flamework/$name.ts")? }], move project)
 }
@@ -195,12 +201,37 @@ test "a global that is a type and a value is identified by its value" {
     provide { std.sys.Host } {
         let lib = installed()?
         let project = flamework.Project.new("game", flamework.Options {}, flamework.Build.new(), [1])
-        for _ in lib.files { project.places.push(flamework.Place { package: "@rbxts/compiler-types", path: "types/lib", own: false }) }
+        for f in lib.files { project.places.push(package_place(f.path)) }
         let shared = syntax.parse_as(lib.clone(), "first.d.ts", "interface Both { a: number }", .Global)?
         shared = syntax.parse_as(move shared, "second.d.ts", "declare const Both: number;", .Global)?
         for path in ["first", "second", "out/m"] { project.places.push(flamework.Place { package: "@x/lib", path: path.clone(), own: path == "out/m" }) }
         let text = "interface Generic { _flamework_macro_generic: [Both, 'id'] }\n/** @metadata macro */\ndeclare function id(meta?: Generic): string;\nid();"
         let made = prepared(move shared, [Source { path: "m.ts", text: move text }], move project)
         assert made is .Ok(done) && done.modules[0].text.ends_with("id(\"@x/lib:second@Both\" as never);")
+    }
+}
+
+/// The hidden names of the original are random, so no fixture can hold them.
+test "an event has one hidden name where it is read, listed and given middleware" {
+    provide { std.sys.Host } {
+        let lib = installed()?
+        let options = flamework.Options {}
+        options.obfuscation = true
+        let project = flamework.Project.new("game", move options, flamework.Build.new(), [1])
+        for f in lib.files { project.places.push(package_place(f.path)) }
+        project.places.push(flamework.Place { package: "game", path: "out/m" })
+        let text = "interface Names { _flamework_macro_many: { _flamework_intrinsic: ['obfuscate-obj', { buy: 1; sell: 2 }, 'remotes'] } }\n/** @metadata macro {@link config intrinsic-middleware} */\ndeclare function create(config: { middleware: object }, meta?: Names): void;\ndeclare const events: { _flamework_key_obfuscation: 'remotes'; buy: number; sell: number };\ncreate({ middleware: { buy: [events.sell], sell: { buy: events.buy } } });\nprint(events.buy, events['sell']);"
+        let made = prepared(lib.clone(), [Source { path: "m.ts", text: move text }], move project)
+        if made is .Err(why) { std.sys.Stdio.eprintln(why) }
+        assert made is .Ok(_)
+        let .Ok(done) = made else { return }
+        let out = done.modules[0].text[done.modules[0].text.find("create({")?..].clone()
+        for name in ["buy", "sell"] {
+            let hidden = done.project.build.hashes.get("remotes:$name")?
+            assert hidden.len() == 36
+            // Those written in place, and the one the macro lists.
+            assert out.split("[\"$hidden\" as \"$name\"]").len() == (if name == "buy" { 5 } else { 4 })
+            assert out.split("\"$hidden\": ").len() == 2
+        }
     }
 }

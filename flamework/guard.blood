@@ -85,12 +85,13 @@ pub fn Pass.lib_name(w: Pass, ty: u32) -> Option<str> {
     if w.c.b.syms[sym].lib { .Some(name.clone()) } else { .None }
 }
 
-/// Refuses a tuple with optional or rest elements.
-pub fn Pass.only_plain(w: Pass, ty: u32, form: u32) -> () fails { Refused } {
-    let flags = w.c.t.forms[form].flags.clone()
-    for i in 0..flags.len() {
-        if !(flags[i] is .Req) { fail Refused { text: "Bloodmoon does not support the optional and rest elements of ${w.c.t.show(ty)} in Flamework's macros yet" } }
+/// The types of a tuple's elements as TypeScript keeps them: an optional one with `undefined`,
+/// and of a rest what it repeats.
+pub fn Pass.tuple_items(mut w: Pass, a: syntax.Ast, ty: u32, items: Vec<u32>, form: u32) -> Vec<u32> fails { Refused } {
+    for i in 0..items.len() {
+        if w.c.t.elem(form, i) is .Variadic { fail Refused { text: "Bloodmoon does not support the elements of ${w.c.t.show(ty)} in Flamework's macros yet" } }
     }
+    w.c.tuple_reads(a, items, form)
 }
 
 /// A `t` guard for `ty`.
@@ -117,9 +118,8 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
         .Symbol | .UniqueSym { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Casing { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
         .Tpl { .. } => fail Refused { text: "Flamework encountered a template literal which is unsupported: ${w.c.t.show(ty)}" }
         .Tuple { items, form } => {
-            w.only_plain(ty, form)?
             let made: Vec<str> = []
-            for i in items { made.push(w.guard(a, i)?) }
+            for i in w.tuple_items(a, ty, items, form)? { made.push(w.guard(a, i)?) }
             return "$t[\"strictArray\"](${std.text.join(made, ", ")})"
         }
         .Inter(_) | .Ref { .. } | .Object(_) => {}

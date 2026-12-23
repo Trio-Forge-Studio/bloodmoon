@@ -1,0 +1,103 @@
+namespace flamework
+
+// Events under other names: reading one, and naming one in the middleware.
+
+/// Writes a read of an event as `events["name"]`, when `id` is one: its object has
+/// `_flamework_key_obfuscation`, which says how the name is hidden.
+pub fn Pass.event_read(mut w: Pass, a: syntax.Ast, id: u32) -> bool {
+    let object: u32 = 0
+    let opt = false
+    let name: Option<str> = .None
+    match a.nodes[id].data {
+        .Member { object: of, name: read, opt: o, .. } => {
+            object = of
+            opt = o
+            name = .Some(read.clone())
+        }
+        .Index { object: of, index, opt: o, .. } => {
+            object = of
+            opt = o
+            match a.nodes[index].data {
+                .Str(text) => { name = .Some(text.clone()) }
+                // Flamework's own way to hide a name, which it leaves.
+                .As { .. } => { return false }
+                _ => {}
+            }
+        }
+        _ => { return false }
+    }
+    let .Some(kind) = w.mark(a, w.c.node_ty[object], "_flamework_key_obfuscation") else { return false }
+    let .Some(context) = w.string_of(kind) else { return false }
+    let .Some(shown) = name else {
+        w.diags.push(check.Diag { node: id, code: 0, text: "This object has key obfuscation enabled and must be accessed directly." })
+        return true
+    }
+    w.visit(a, object)
+    let dots = if opt { "?." } else { "" }
+    // The comments between the object and the name stay.
+    let end = a.nodes[object].end
+    let newline = false
+    let at = syntax.skip_trivia(a.files[a.file_of(id)].text, end.to_u64(), mut newline) catch { syntax.Syntax { .. } => end.to_u64() }
+    w.edit(at.to_u32(), a.nodes[id].end, "$dots[${w.hidden(shown, context)}]")
+    true
+}
+
+/// `"HIDDEN" as "NAME"`.
+priv fn Pass.hidden(mut w: Pass, name: str, context: str) -> str { "${literal(w.p.obfuscated(name, context))} as ${literal(name)}" }
+
+/// Hides the names of the events in the middleware of the arguments that
+/// `intrinsic-middleware` names. The edits of the arguments begin at `from`.
+pub fn Pass.hide_middleware(mut w: Pass, a: syntax.Ast, sig: u32, names: Vec<str>, args: Vec<u32>, from: u64) fails { Refused } {
+    for name in names {
+        let .Some(at) = w.linked_param(sig, name) else { continue }
+        if at >= args.len() { continue }
+        let .Object(props) = a.nodes[args[at]].data else { continue }
+        for p in props {
+            if entry_text(a, p) != "middleware" { continue }
+            w.blame = p
+            let .Prop { value, .. } = a.nodes[p].data else { fail Refused { text: "Flamework needs the middleware to be written as `middleware: { … }`" } }
+            w.blame = value
+            let .Object(_) = a.nodes[value].data else { fail Refused { text: "Networking middleware must be an object." } }
+            w.hide_names(a, value, from)
+        }
+    }
+}
+
+/// The name of a property as Flamework compares it, one in brackets included.
+priv fn entry_text(a: syntax.Ast, prop: u32) -> str {
+    match a.nodes[prop].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => member_name(a, key) ?? ""
+        .Short(name) => a.text(name)
+        _ => ""
+    }
+}
+
+priv fn Pass.hide_names(mut w: Pass, a: syntax.Ast, object: u32, from: u64) {
+    let .Object(props) = a.nodes[object].data else { return }
+    let order = if w.p.options.obfuscation { w.p.dice.order(props.len()) } else { [i for i in 0..props.len()] }
+    for i in order {
+        let .Prop { key, value } = a.nodes[props[i]].data else { continue }
+        if a.nodes[key].data is .Computed(_) { continue }
+        let .Some(name) = member_name(a, key) else { continue }
+        w.hide_names(a, value, from)
+        w.edit(a.nodes[key].start, a.nodes[key].end, "[${w.hidden(name, "remotes")}]")
+    }
+    if !w.p.options.obfuscation || props.len() < 2 { return }
+    // In another order, each with the edits inside it.
+    let text = a.files[a.file_of(object)].text.clone()
+    let start = a.nodes[props[0]].full
+    let end = a.nodes[props[props.len() - 1]].end
+    let inside: Vec<Edit> = []
+    let kept: Vec<Edit> = w.edits.slice(0, from)
+    for i in from..w.edits.len() {
+        let e = w.edits[i].clone()
+        if e.start >= start && e.end <= end { inside.push(move e) } else { kept.push(move e) }
+    }
+    w.edits = move kept
+    let out: Vec<str> = []
+    for i in order {
+        let node = a.nodes[props[i]]
+        out.push(apply(text, node.full, node.end, [e.clone() for e in inside if e.start >= node.start && e.end <= node.end]))
+    }
+    w.edit(start, end, std.text.join(out, ","))
+}
