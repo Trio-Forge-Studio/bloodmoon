@@ -43,6 +43,8 @@ pub struct Prop {
 pub struct Shape {
     pub props: Vec<Prop> = []
     pub calls: Vec<u32> = []
+    /// What `new` takes.
+    pub news: Vec<u32> = []
     pub num_index: Option<u32> = .None
     pub str_index: Option<u32> = .None
 }
@@ -296,6 +298,9 @@ priv fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
             for p in t.shapes[shape].props {
                 if t.mentions(p.ty, params) { return true }
             }
+            for c in t.shapes[shape].news {
+                if t.sig_mentions(c, params) { return true }
+            }
             for c in t.shapes[shape].calls {
                 if t.sig_mentions(c, params) { return true }
             }
@@ -331,6 +336,7 @@ pub fn Types.subst(mut t: Types, id: u32, params: Vec<u32>, args: Vec<u32>) -> u
             let shape = t.shapes[at].clone()
             for i in 0..shape.props.len() { shape.props[i].ty = t.subst(shape.props[i].ty, params, args) }
             for i in 0..shape.calls.len() { shape.calls[i] = t.subst_sig(shape.calls[i], params, args) }
+            for i in 0..shape.news.len() { shape.news[i] = t.subst_sig(shape.news[i], params, args) }
             if shape.num_index is .Some(ty) { shape.num_index = .Some(t.subst(ty, params, args)) }
             if shape.str_index is .Some(ty) { shape.str_index = .Some(t.subst(ty, params, args)) }
             t.object(move shape)
@@ -404,12 +410,17 @@ pub fn Types.show(t: Types, id: u32) -> str {
 priv fn Types.show_shape(t: Types, at: u32) -> str {
     let calls = t.shapes[at].calls.len()
     let props = t.shapes[at].props.len()
+    if calls == 0 && props == 0 && t.shapes[at].news.len() == 1 {
+        let sig = t.shapes[at].news[0]
+        return "new ${t.show_params(sig)} => ${t.show_ret(sig)}"
+    }
     if calls == 1 && props == 0 {
         let sig = t.shapes[at].calls[0]
         return "${t.show_params(sig)} => ${t.show_ret(sig)}"
     }
     let out: Vec<str> = []
     for c in t.shapes[at].calls { out.push("${t.show_params(c)}: ${t.show_ret(c)};") }
+    for c in t.shapes[at].news { out.push("new ${t.show_params(c)}: ${t.show_ret(c)};") }
     if t.shapes[at].num_index is .Some(ty) { out.push("[x: number]: ${t.show(ty)};") }
     if t.shapes[at].str_index is .Some(ty) { out.push("[x: string]: ${t.show(ty)};") }
     for p in t.shapes[at].props { out.push("${p.name}${if p.opt { "?" } else { "" }}: ${t.show(p.ty)};") }

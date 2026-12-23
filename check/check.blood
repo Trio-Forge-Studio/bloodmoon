@@ -415,6 +415,10 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             let sig = c.signature(a, func)
             c.t.callable([sig])
         }
+        .TNew { func, .. } => {
+            let sig = c.signature(a, func)
+            c.t.object(Shape { news: [sig] })
+        }
         .TObject(members) => {
             let shape = c.shape_of(a, members)
             c.t.object(move shape)
@@ -574,9 +578,9 @@ pub fn Checker.shape_of(mut c: Checker, a: syntax.Ast, members: Vec<u32>) -> Sha
                     }
                 }
             }
+            .MNew(func) => shape.news.push(c.signature(a, func))
             .MCall(func) => shape.calls.push(c.signature(a, func))
             .MAccessor { key, func, is_get } => c.accessor(a, m, key, func, is_get, mut shape)
-            .MNew(_) => { let _ = c.unsupported_type(m, "construct signatures") }
             .MIndex { key, value } => {
                 let by = c.type_node(a, key)
                 let ty = c.type_node(a, value)
@@ -1091,6 +1095,7 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
             return false
         }
     }
+    if !c.news_fit(a, from, to) { return false }
     for want in c.calls_of(a, to) {
         let met = for have in c.calls_of(a, from) {
             if c.sig_fits(a, have, want) { break true }
@@ -1392,7 +1397,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Interface { members, .. } => { let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
             let _ = members }
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
-        .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Class { .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
 }
@@ -1616,12 +1621,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.chain_result(a, id, c.narrowed(a, id, ty), from)
         }
         .Call { callee, type_args, args, opt } => c.call(a, id, callee, type_args, args, opt, wanted)
-        .New { callee, args, .. } => {
-            c.report(id, 0, "Bloodmoon does not support `new` yet")
-            let _ = c.expr(a, callee, .None)
-            for x in args { let _ = c.expr(a, x, .None) }
-            ANY
-        }
+        .New { callee, type_args, args } => c.construct(a, id, callee, type_args, args, wanted)
         .Func { .. } => c.function(a, id, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
@@ -1647,6 +1647,10 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .Spread(expr) => c.expr(a, expr, .None)
         .Hole => UNDEFINED
+        .Class { .. } | .Super => {
+            c.report(id, 0, "Bloodmoon does not support classes yet")
+            ANY
+        }
         _ => ANY
     }
 }
@@ -2199,15 +2203,23 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     let given: Vec<u32> = []
     for x in type_args { given.push(c.type_node(a, x)) }
     let before = c.diags.len()
+    let ret = c.overloads(a, id, sigs, given, args, wanted)
+    if c.diags.len() == before {
+        // A call that never returns ends the path, when its callee says so by name.
+        if ret == NEVER && a.nodes[callee].data is .Ident(_) { c.flow.dead = true }
+    } else if sigs.len() > 1 {
+        return ANY
+    }
+    c.chain_result(a, id, ret, from)
+}
+
+/// Calls the first of `sigs` that takes `args`.
+pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
+    let before = c.diags.len()
     let start = c.flow.clone()
     for i in 0..sigs.len() {
         let ret = c.try_call(a, id, sigs[i], given, args, wanted)
-        if c.diags.len() == before {
-            // A call that never returns ends the path, when its callee says so by name.
-            if ret == NEVER && a.nodes[callee].data is .Ident(_) { c.flow.dead = true }
-            return c.chain_result(a, id, ret, from)
-        }
-        if sigs.len() == 1 { return c.chain_result(a, id, ret, from) }
+        if c.diags.len() == before || sigs.len() == 1 { return ret }
         if i + 1 < sigs.len() {
             c.diags.truncate(before)
             c.flow = start.clone()

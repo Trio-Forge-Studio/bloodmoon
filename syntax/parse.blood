@@ -226,7 +226,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
             p.pos += 1
             return p.finish(from, .Empty)
         }
-        .At => fail unsupported(p, "decorators")
+        .At => { return p.decorated_class()? }
         .Word => {}
         _ => { return p.expression_statement()? }
     }
@@ -342,6 +342,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
         let members = p.members()?
         return p.finish(from, .Interface { name, type_params: move type_params, bases: move bases, members: move members, mods })
     }
+    if word == "class" || word == "abstract" { return p.class_like(from, [], mods, false)? }
     if word == "type" {
         p.pos += 1
         let name = p.ident()?
@@ -447,7 +448,7 @@ pub fn Parser.function_rest(mut p: Parser, from: u64, kind: FuncKind, name: Opti
     let body: Option<u32> = .None
     if p.at(.LBrace) {
         body = .Some(p.block()?)
-    } else if mods.declared || kind == FuncKind.Decl {
+    } else if mods.declared || kind is .Decl | .Method | .Ctor {
         p.end_statement()?
     } else {
         fail p.wanted("`{`")
@@ -460,6 +461,8 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     let out: Vec<u32> = []
     while !p.at(.RParen) {
         let from = p.pos
+        let decorators = p.decorators()?
+        let marks = p.param_mods()
         let rest = p.eat(.Ellipsis)
         let name: u32 = 0
         if p.at_word("this") {
@@ -472,7 +475,7 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
         let opt = p.eat(.Question)
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
         let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
-        out.push(p.finish(from, .Param { name, ty, init, opt, rest }))
+        out.push(p.finish(from, .Param { name, ty, init, opt, rest, decorators: move decorators, mods: marks.0, is_prop: marks.1 }))
         if !p.eat(.Comma) { break }
     }
     p.expect(.RParen, "`)`")?
@@ -853,6 +856,7 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
             let key = p.prop_key()?
             if p.at(.LParen) || p.at(.Lt) {
                 let func = p.function_rest(at, .Method, .None, Mods {})?
+                if p.ast.nodes[func].data is .Func { body: .None, .. } { fail p.wanted("`{`") }
                 props.push(p.finish(at, .MethodDef { key, func }))
             } else if p.eat(.Colon) {
                 let value = p.assign()?
@@ -929,12 +933,14 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     }
     if word == "new" {
         p.pos += 1
-        let callee = p.primary()?
+        let callee = p.new_callee()?
         let type_args = if p.at(.Lt) { p.type_args()? } else { [] }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }
-    if one_of(["class", "super", "import", "await"], word) { fail unsupported(p, "`$word` expressions") }
+    if word == "class" { return p.class_like(from, [], Mods {}, true)? }
+    if word == "super" { return p.super_word()? }
+    if one_of(["import", "await"], word) { fail unsupported(p, "`$word` expressions") }
     p.ident()?
 }
 
