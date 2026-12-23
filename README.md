@@ -41,7 +41,7 @@ Both must print the same.
 
 ## What works
 
-One file at a time: functions, closures, interfaces, type aliases, generics, unions and
+One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads, destructuring, templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,

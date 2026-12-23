@@ -1,0 +1,105 @@
+namespace check
+
+// Whether the declarations of one function go together.
+
+/// Checks the declarations of the function `sym` once, at its first, `id`.
+pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let decls = c.b.syms[sym].decls.clone()
+    if decls[0] != id { return }
+    let whole: Option<u32> = .None
+    let twice = false
+    let last: Option<u32> = .None
+    let declared: u64 = 0
+    let exported: u64 = 0
+    for d in decls {
+        let .Func { body, mods, .. } = a.nodes[d].data else { continue }
+        if mods.declared { declared += 1 }
+        if mods.exported { exported += 1 }
+        let first = whole is .None
+        if body is .Some(_) && !first {
+            twice = true
+        } else if last is .Some(before) && next_of(a, before) != Option<u32>.Some(d) {
+            c.expect_implementation(a, before)
+        }
+        if body is .Some(_) && first { whole = .Some(d) }
+        last = if mods.declared { .None } else { .Some(d) }
+    }
+    if twice {
+        for d in decls { c.report(name_of(a, d), 2393, "Duplicate function implementation.") }
+    }
+    if last is .Some(d) && a.nodes[d].data is .Func { body: .None, .. } { c.expect_implementation(a, d) }
+    if decls.len() > 1 {
+        let n = decls.len()
+        let model = whole ?? decls[0]
+        for d in decls {
+            let .Func { mods, .. } = a.nodes[d].data else { continue }
+            let .Func { mods: wanted, .. } = a.nodes[model].data else { continue }
+            if exported % n != 0 && mods.exported != wanted.exported {
+                c.report(name_of(a, d), 2383, "Overload signatures must all be exported or non-exported.")
+            } else if declared % n != 0 && mods.declared != wanted.declared {
+                c.report(name_of(a, d), 2384, "Overload signatures must all be ambient or non-ambient.")
+            }
+        }
+    }
+    let .Some(d) = whole else { return }
+    let mine = c.signature(a, d)
+    for sig in c.declared_calls(a, decls) {
+        if sig != mine && !c.implements(a, mine, sig) {
+            c.report(c.t.sigs[sig].node, 2394, "This overload signature is not compatible with its implementation signature.")
+            return
+        }
+    }
+}
+
+/// The statement after `id`.
+priv fn next_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let found = false
+    for child in a.children(a.parent(id)) {
+        if found { return .Some(child) }
+        found = child == id
+    }
+    .None
+}
+
+priv fn name_of(a: syntax.Ast, func: u32) -> u32 { if a.nodes[func].data is .Func { name: .Some(name), .. } { name } else { func } }
+
+/// Reports a declaration that no implementation follows.
+priv fn Checker.expect_implementation(mut c: Checker, a: syntax.Ast, id: u32) {
+    let mine = a.text(name_of(a, id))
+    if next_of(a, id) is .Some(next) && a.nodes[next].data is .Func { name: .Some(name), body, .. } {
+        // The next one is asked instead.
+        if a.text(name) == mine { return }
+        if body is .Some(_) {
+            c.report(name, 2389, "Function implementation name must be '$mine'.")
+            return
+        }
+    }
+    c.report(name_of(a, id), 2391, "Function implementation is missing or not immediately following the declaration.")
+}
+
+/// Whether the implementation `have` can be called as the overload `want` says. Either
+/// side of each type may be the wider one.
+priv fn Checker.implements(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -> bool {
+    let mine = c.forgetful(a, have)
+    let other = c.forgetful(a, want)
+    let given = c.ret_of(a, mine)
+    let wanted = c.ret_of(a, other)
+    if wanted != VOID && !c.assignable(a, wanted, given) && !c.assignable(a, given, wanted) { return false }
+    let n = c.t.sigs[other].params.len()
+    let open = n > 0 && c.t.sigs[other].params[n - 1].rest
+    if !open && c.required(mine) > n { return false }
+    for i in 0..std.num.max(n, c.t.sigs[mine].params.len()) {
+        let .Some(x) = c.param_at(a, mine, i) else { break }
+        let .Some(y) = c.param_at(a, other, i) else { break }
+        if !c.assignable(a, x, y) && !c.assignable(a, y, x) { return false }
+    }
+    true
+}
+
+/// A signature with `any` for its type parameters.
+priv fn Checker.forgetful(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    let _ = c.ret_of(a, sig)
+    let formal = c.t.sigs[sig].type_params.clone()
+    let any: Vec<u32> = [ANY for _ in formal]
+    c.t.subst_sig(sig, formal, any)
+}
