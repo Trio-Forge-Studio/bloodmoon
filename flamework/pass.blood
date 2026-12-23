@@ -26,6 +26,8 @@ pub struct Pass {
     edits: Vec<Edit> = []
     imports: Vec<Import> = []
     names: Set<str>
+    /// The node a problem is with, when it is not the whole of what was being read.
+    blame: u32 = 0
 }
 
 pub struct Rewritten {
@@ -65,14 +67,23 @@ pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
         out.push(text[0..from])
         out.push(w.import_lines())
     }
-    w.edits.sort_by { x, y => x.start.cmp(y.start) }
-    for e in w.edits {
-        out.push(text[from..e.start])
-        out.push(e.text)
-        from = e.end
-    }
-    out.push(text[from..])
+    let edits = w.edits.clone()
+    out.push(apply(text, from, text.len().to_u32(), move edits))
     .Some(out)
+}
+
+/// `text[from..to]` with the edits in it made.
+priv fn apply(text: str, from: u32, to: u32, move edits: Vec<Edit>) -> str {
+    let out = ""
+    let at = from
+    edits.sort_by { x, y => x.start.cmp(y.start) }
+    for e in edits {
+        out.push(text[at..e.start])
+        out.push(e.text)
+        at = e.end
+    }
+    out.push(text[at..to])
+    out
 }
 
 pub fn Pass.import_lines(w: Pass) -> str {
@@ -126,6 +137,17 @@ pub fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) {
     if a.is_type(id) { return }
     match a.nodes[id].data {
         .Interface { .. } | .Alias { .. } => { return }
+        .Class { is_expr: false, .. } => {
+            let is_ours = w.described(a, id)
+            if is_ours {
+                w.busy = Set.new()
+                w.blame = id
+                try { w.class(a, id)? } catch {
+                    Refused { text } => w.diags.push(check.Diag { node: w.blame, code: 0, text: move text })
+                }
+                return
+            }
+        }
         .Call { callee, type_args, args, .. } | .New { callee, type_args, args } => {
             if w.is_macro(a, id, callee) {
                 // Like the original, one problem costs the whole call.

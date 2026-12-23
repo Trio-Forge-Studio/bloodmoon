@@ -23,13 +23,14 @@ It turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins
 ## How far it is
 
 It fills in the macros that ask for `t` guards, identifiers, call sites, hashes, literals and
-lists of those, and keeps `flamework.build`. With `--project DIR` it runs when
+lists of those, describes classes that have Flamework's decorators or `@metadata reflect`, and
+keeps `flamework.build`. With `--project DIR` it runs when
 `DIR/tsconfig.json` lists the transformer; any other transformer is refused.
 
-Not yet: decorators and `@metadata reflect`, components, networking, paths, macros with
+Not yet: components, the metadata `constraint`, networking, paths, macros with
 `{@link}` metadata or `intrinsic-arg-shift`, enums in guards, `guardGenerationDedupLimit`, and
 what needs the whole program: `preloadIds` and every `idGenerationMode` but `full`. A guard's
-`import` of `t` waits for modules, and nothing writes `include/flamework`.
+or a class's `import` waits for modules, and nothing writes `include/flamework`.
 
 ## What it does
 
@@ -46,8 +47,9 @@ properties of its type, once the call's type arguments are known:
 | `_flamework_macro_tuple_labels: T` | The names of `T`'s elements |
 | `_flamework_intrinsic: [name, ...inputs]` | See below |
 
-In a union, the first member that asks wins. `undefined` counts as missing. The other
-arguments of a macro call are left alone: a macro inside one is *not* filled in.
+In a union, the first member that asks wins. `undefined` counts as missing. A given argument
+that is itself a macro call is *not* filled in, though macros inside it are, as in a callback.
+Arguments after the last one the macro makes are not read at all.
 
 The intrinsics are `path` and `pathglob` (Rojo paths, and globs kept for run time),
 `symbol-id`, `declaration-uid`, `tuple-guards`, `obfuscate-obj` and `shuffle-array`. A
@@ -101,6 +103,9 @@ for dependency injection, and for members and constructors the types, names and 
 the decorators' own `@metadata` requests. Its Flamework decorators are removed, and become
 `Reflect.decorate` calls after it, last first. `@metadata {@link T constraint}` is an
 assignability check.
+
+A comment beside a decorator that leaves goes with it. One on a line of its own under it stays,
+unless `class` comes next. Those before the `}` of the class are lost.
 
 **Components.** `@Component` gets `attributes` guards for what the class adds to its parent's
 attributes, and an `instanceGuard` when it narrows the instance. Writes to `this.attributes`
