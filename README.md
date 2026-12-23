@@ -119,7 +119,8 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
-Also `async` functions, `await`, `Promise`, and generator functions with `yield` and `yield*`.
+Also `async` functions, `await`, also on what a type parameter stands for, `Promise` with
+`Promise.all`, and generator functions with `yield` and `yield*`.
 
 ## What does not yet
 
