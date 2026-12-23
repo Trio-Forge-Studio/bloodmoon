@@ -22,22 +22,19 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Ident(text) = a.nodes[name].data else { return }
     let kind: SymKind = if is_const { .ConstEnum } else { .Enum }
     let sym = b.held(text, .Value) ?? b.held(text, .Type) ?? b.held(text, .Space) ?? NO_SYM
-    if sym != NO_SYM && b.syms[sym].kind is .Namespace && [d for d in b.syms[sym].decls if is_value(a, d)].len() == 0 {
-        // The enum takes over the types declared under its name.
+    if sym != NO_SYM && b.syms[sym].kind is .Namespace && !(is_const && [d for d in b.syms[sym].decls if is_value(a, d)].len() > 0) {
+        // The enum takes over what was declared under its name.
         b.syms[sym].kind = kind
         let decls: Vec<u32> = [id]
         decls.append_copy(b.syms[sym].decls)
         b.syms[sym].decls = move decls
         b.put(text, .Value, sym)
         b.put(text, .Type, sym)
-    } else if sym != NO_SYM && b.syms[sym].kind is .Namespace {
-        let counted = !mods.declared && [d for d in b.syms[sym].decls if leaves_value(a, d)].len() > 0
-        if counted { b.refuse_merging(a, name, sym) } else { b.report(name, 0, "Bloodmoon does not support an enum merged with a namespace") }
-        b.of[name] = sym
-        return
+        if leaves_value(a, id) && b.tables.lookup(sym) is .Some(first) { let _ = b.unmerged.insert(first) }
     }
     if sym != NO_SYM && b.syms[sym].kind != kind {
-        b.report(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+        b.report(name, 2567, CONST_ENUM_MERGES.clone())
+        b.report(name_of_space(a, b.syms[sym].decls[0]), 2567, CONST_ENUM_MERGES.clone())
         b.of[name] = sym
         return
     }
@@ -74,7 +71,13 @@ pub fn Bound.visit_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let sym = b.of[name]
     b.push()
     let top = b.scopes.len() - 1
-    if b.members.lookup(sym) is .Some(held) { b.scopes[top].values = held.values.clone() }
+    if b.members.lookup(sym) is .Some(held) {
+        // What a namespace of its name exports is not in sight.
+        for own in held.values.keys_view() {
+            let member = held.values.lookup(own) ?? NO_SYM
+            if b.syms[member].kind is .EnumMember { b.scopes[top].values.insert(own.clone(), member) }
+        }
+    }
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
         b.visit_key(a, key)
@@ -92,6 +95,11 @@ pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
     let found = b.member_of(owner, name, .Type)
     if found is .Some(held) && b.through(held, .Type) is .Some(sym) {
         b.of[id] = sym
+        return
+    }
+    if b.member_of(owner, name, .Value) is .Some(_) {
+        let shown = "${a.text(space)}.$name"
+        b.report(id, 2749, "'$shown' refers to a value, but is being used as a type here. Did you mean 'typeof $shown'?")
         return
     }
     b.report(id, 2694, "Namespace '${a.text(space)}' has no exported member '$name'.")
