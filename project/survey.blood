@@ -8,21 +8,37 @@ pub struct Survey {
 }
 
 /// Reads `files` of the project in `dir`, its declarations and its entry, which can refer to more.
-pub fn survey(dir: str, files: Vec<str>) -> Survey needs { std.sys.Fs } fails { Refused } {
+pub fn survey(dir: str, files: Vec<str>) -> Survey needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let cmd = Command { dir: dir.clone(), is_survey: true }
     let notes = ""
     try {
-        let site = open_site(cmd, mut notes)?
+        let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+        let last = nodes.len() - 1
+        // The projects it refers to are built, but only in memory.
+        let made: Map<str, str> = Map.new()
+        for i in 0..last {
+            if nodes[i].is_solution { continue }
+            for f in build_apart(nodes, i, made, mut notes)? {
+                if f.0.ends_with(".d.ts") { made.insert(f.0.clone(), f.1.clone()) }
+            }
+        }
+        let behind = behind_of(nodes, last)
+        let site = nodes[last].site.clone()
         let translator = site.translator()
         let wanted: Set<str> = Set.new()
         for f in files { let _ = wanted.insert(rojo.join(site.config.dir, f)) }
         site.config.files = site.config.files.filter { f => source_ext(f) == ".d.ts" || f.ends_with("/main.server.ts") || wanted.contains(f) }
         let known = library_of(site.config, .None, .None)?
-        let program = read_program(site.config, Finder.new(site.config), move known.0, move known.1, Map.new(), true)?
+        let finder = Finder.new(site.config)
+        finder.others = behind.others.clone()
+        finder.made = move made
+        let program = read_program(site.config, finder, move known.0, move known.1, Map.new(), true)?
         let router = routes_of(site, translator, program.shown, mut notes)?
+        router.others = behind.luau.clone()
         Survey { program: move program, router: move router }
     } catch {
         Refused { text } => fail Refused { text }
+        std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
     }
 }

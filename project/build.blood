@@ -40,20 +40,17 @@ priv fn find_up(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
 /// Whether a `package.json` gives its package a scope.
 priv fn is_scoped(name: str) -> bool { name.starts_with("@") && !name.starts_with("@/") && name.contains("/") }
 
-priv fn open_site(cmd: Command, mut notes: str) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    let here = real_path(cmd.here)
-    let given = rojo.join(here, cmd.dir)
-    let path = given.clone()
-    if !rojo.is_file(given) {
-        let .Some(found) = find_up(given, "tsconfig.json") else { fail stop("Unable to find tsconfig.json!") }
-        path = found
-    }
-    path = real_path(path)
-    let dir = rojo.parent(path)
-    let c = load(path)?
-    if cmd.is_survey { c.has_references = false }
-    notes.push(c.notes)
-    let options = options_of(c.rbxts, cmd.given)?
+/// The project file `cmd` names.
+pub fn find_config(cmd: Command) -> str needs { std.sys.Fs } fails { Refused } {
+    let given = rojo.join(real_path(cmd.here), cmd.dir)
+    if rojo.is_file(given) { return real_path(given) }
+    let .Some(found) = find_up(given, "tsconfig.json") else { fail stop("Unable to find tsconfig.json!") }
+    real_path(found)
+}
+
+/// `here` is the folder that paths on the command line start from.
+priv fn make_site(c: Config, options: Options, here: str, mut notes: str) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let dir = c.dir.clone()
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
     let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
     let is_package = named.get_view("name") is .Some(v) && v.as_str() is .Some(name) && is_scoped(name)
@@ -66,26 +63,12 @@ priv fn open_site(cmd: Command, mut notes: str) -> Site needs { std.sys.Fs } fai
         config = found.0.clone()
         if found.1 is .Some(why) { notes.push("$why\n") }
     }
-    check_options(c, dir)?
-    let out = c.text("outDir")
-    Site { config: move c, options: move options, is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: move out }
+    if !c.is_solution() { check_options(c, dir)? }
+    Site { config: c.clone(), options: options.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
 }
 
 /// Whether it is built as a package, as far as that is known before its Rojo project is read.
-priv fn Site.acts_as_package(s: Site) -> bool { s.options.kind == .Some(Kind.Package) || (s.options.kind is .None && s.is_package) }
-
-/// Refuses folders whose files a build would lose, or read as if they were sources.
-priv fn check_folders(s: Site) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
-    if link_in(s.out)? is .Some(link) { fail stop("error: Remove the symbolic link or junction \"$link\" from the compiler output (outDir or declarationDir) before building.") }
-    let why = "outside all compiler output directories (outDir and declarationDir)."
-    if s.rojo is .Some(path) && rojo.is_under(path, s.out) { fail stop("error: Move the selected Rojo project \"$path\" $why") }
-    if s.options.no_include && !s.acts_as_package() && rojo.is_under(s.include, s.out) {
-        fail stop("error: Move the --noInclude runtime folder (includePath) \"${s.include}\" $why")
-    }
-    for r in s.config.root_dirs() {
-        if rojo.is_under(r, s.out) { fail stop("error: Output directory \"${s.out}\" contains source directory \"$r\".") }
-    }
-}
+pub fn Site.acts_as_package(s: Site) -> bool { s.options.kind == .Some(Kind.Package) || (s.options.kind is .None && s.is_package) }
 
 /// The folder that holds all of `dirs`.
 pub fn ancestor(dirs: Vec<str>) -> str {
@@ -117,29 +100,69 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
 }
 
 priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
-    let site = open_site(cmd, mut notes)?
-    check_folders(site)?
-    let c = site.config.clone()
-    let resolver = read_rojo(site)?
-    let ext = if site.options.luau { ".luau" } else { ".lua" }
-    let runtime: Vec<str> = []
-    if !site.options.no_include && !site.acts_as_package() {
-        put_include(site.include, ext)?
-        runtime = runtime_files(site.include, ext)
+    let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+    for n in nodes {
+        if n.has_runtime && !n.site.options.no_include && !n.site.acts_as_package() { put_include(n.site.include, n.site.ext())? }
     }
-    let roots = c.root_dirs()
-    let translator = site.translator()
-    let skips = Skips { declares: c.is_on("declaration"), made: [site.out.clone(), site.include.clone()], files: c.sources.clone(), dir: c.dir.clone() }
-    if site.rojo is .Some(_) { skips.files.append_cloned(resolver.configs) }
-    skips.files.append_move(build_infos(c, site.out))
-    let o = outputs(translator, roots, skips, runtime)?
+    let wrong = Problems {}
+    // By project: whether it was not built, or is wrong.
+    let failed: Vec<bool> = []
+    for i in 0..nodes.len() {
+        failed.push(nodes[i].needs_.any({ d => failed[d] }))
+        if failed[i] || nodes[i].is_solution { continue }
+        run_one(nodes, i, shared, mut notes) catch {
+            Refused { text, files, problems } => {
+                // What is wrong with the code of one project does not keep others from being built.
+                if nodes.len() == 1 || problems.len() == 0 { fail Refused { text, files, problems } }
+                wrong.join(Problems { text, files, problems })
+                failed[i] = true
+            }
+            _ => ?
+        }
+    }
+    wrong.settle()?
+}
+
+pub fn Site.ext(s: Site) -> str { if s.options.luau { ".luau" } else { ".lua" } }
+
+/// The files the project at `at` can lose or write. `is_survey` is for when nothing is written.
+priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    let site = nodes[at].site.clone()
+    let c = site.config.clone()
+    let runtime: Vec<str> = []
+    let skips = Skips { declares: c.declares() && !is_survey, made: [], files: c.sources.clone(), dir: c.dir.clone() }
+    for n in nodes {
+        skips.made.append_move(n.site.outputs())
+        if n.has_runtime {
+            skips.made.push(n.site.include.clone())
+            if !n.site.options.no_include && !n.site.acts_as_package() { runtime.append_move(runtime_files(n.site.include, n.site.ext())) }
+        }
+        if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
+        for f in n.site.config.sources {
+            if !skips.files.contains(f) { skips.files.push(f.clone()) }
+        }
+        if !n.is_solution { skips.files.append_move(build_infos(n.site.config, n.site.out)) }
+    }
+    outputs(site.translator(), c.root_dirs(), skips, runtime, site.outputs())?
+}
+
+/// What a build of the project at `at` would write. `unwritten` is what those before it gave.
+priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+    let site = nodes[at].site.clone()
+    let o = outputs_of(nodes, at, true)?
+    compile(site, behind_of(nodes, at), unwritten, site.translator(), .None, mut o, mut notes)?.files
+}
+
+/// Builds the project at `at`, after those it refers to.
+priv fn run_one(nodes: Vec<Node>, at: u64, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+    let site = nodes[at].site.clone()
+    let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
-    let made = try { compile(site, translator, shared, mut o, mut notes)? } catch {
+    let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), shared, mut o, mut notes)? } catch {
         Refused { text, files, problems } => {
             o.set_configs(false)?
             fail Refused { text, files, problems }
         }
-        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
     }
     remove_stale(made.stale)?
     for m in made.files { put_file(m.0, std.bytes.of_str(m.1), site.options.only_changed)? }
@@ -177,17 +200,20 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file.
-priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let c = site.config.clone()
     let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), shared)?
     // A transformer has the program read again.
     let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((known.0.clone(), known.1.clone())) } else { .None }
     let finder = Finder.new(c)
+    finder.others = behind.others.clone()
+    finder.made = unwritten.clone()
     let p = read_program(c, finder, move known.0, move known.1, Map.new(), false)?
     let wrong = p.problems.clone()
+    if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
-        if c.is_on("declaration") { o.add(declarations_path(c, p, i), p.ast.files[i].path)? }
+        if c.declares() { o.add(declarations_path(c, p, i), p.ast.files[i].path)? }
     }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
@@ -195,6 +221,7 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
     }
 
     let router = routes_of(site, translator, p.shown, mut notes)?
+    router.others = behind.luau.clone()
     wrong.say(misplaced(router, site, p))
     wrong.settle()?
 
@@ -209,7 +236,16 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
                 wrong.say("error TS6059: $why")
             }
         }
+        if c.is_on("composite") && !c.files.contains(f.path) {
+            not_listed(p, c, f.path, mut wrong)
+        }
         if c.text("jsx") != "react" { needs_jsx(p.ast, i, c.text("jsx"), mut wrong) }
+    }
+    if c.is_on("composite") {
+        for f in p.ast.files {
+            if !f.path.ends_with(".json") || c.files.contains(f.path) || f.path.contains("/node_modules/") { continue }
+            not_listed(p, c, f.path, mut wrong)
+        }
     }
     let checker = check.check(p.ast)
     type_problems(p, checker.diags, site.options.comment_directives, mut wrong)
@@ -240,7 +276,7 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         checker = move done.checker
     }
     wrong.settle()?
-    if c.is_on("declaration") {
+    if c.declares() {
         for i in p.order {
             let done = dts.file(move checker, p.ast, i, other_names(c, p, i))
             wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
@@ -253,6 +289,14 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
 }
 
 /// What stands against the program before any of it is lowered.
+/// Says that the file at `path` is not in the list a composite project has to have.
+priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
+    let why = "File '$path' is not listed within the file list of project '${c.path}'. Projects must list all files or use an 'include' pattern."
+    let .Some(spec) = p.asked.lookup(path) else { return wrong.say("error TS6307: $why") }
+    let by = p.ast.files[p.ast.file_of(spec)].clone()
+    wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
+}
+
 priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool, mut wrong: Problems) {
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
@@ -264,7 +308,7 @@ priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool, mut w
 priv fn build_infos(c: Config, out: str) -> Vec<str> {
     let at = c.text("tsBuildInfoFile")
     if at == "" {
-        if !c.is_on("incremental") { return [] }
+        if !c.is_on("incremental") && !c.is_on("composite") { return [] }
         let name = rojo.base_name(c.path)
         let stem = name[0..name.len() - rojo.ext(name).len()].clone()
         let inside = if c.text("rootDir") != "" { rojo.relative(c.text("rootDir"), c.dir) } else { "" }

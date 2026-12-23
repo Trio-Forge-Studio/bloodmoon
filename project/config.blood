@@ -15,8 +15,10 @@ pub struct Config {
     pub transformers: Vec<std.json.Value> = []
     /// Files listed by name that are not there.
     pub missing: Vec<str> = []
-    /// Whether it refers to other projects.
-    pub has_references: bool = false
+    /// The project files it refers to.
+    pub references: Vec<str> = []
+    /// Whether it has a list of those, though it may be empty.
+    pub lists_references: bool = false
     /// Warnings, a line each.
     pub notes: str = ""
 }
@@ -267,7 +269,15 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
     // The compiler's own list decides whether any runs.
     if c.options.get_view("plugins") is .Some(v) && v is .Json(list) && list.len() > 0 { c.transformers = all.transformers.clone() }
     c.notes = all.notes.clone()
-    c.has_references = read_json(path)?.get_view("references") is .Some(others) && others.len() > 0
+    let top = read_json(path)?
+    if top.get_view("references") is .Some(others) {
+        c.lists_references = true
+        for i in 0..others.len() {
+            let .Some(one) = others.at_view(i) else { continue }
+            let to = if one.get_view("path") is .Some(v) && v.as_str() is .Some(p) { rojo.join(c.dir, p) } else { continue }
+            c.references.push(if to.ends_with(".json") { to.clone() } else { rojo.join(to, "tsconfig.json") })
+        }
+    }
     let exclude: Vec<str> = all.lists.exclude.clone() ?? []
     if all.lists.exclude is .None {
         for key in ["outDir", "declarationDir"] {
@@ -284,18 +294,27 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
     for f in taken {
         if !c.files.contains(f) { c.files.push(f.clone()) }
     }
-    let top = read_json(path)?
     let lists_none = top.get_view("files") is .Some(listed) && listed.is_array() && listed.len() == 0
-    if lists_none && top.get_view("extends") is .None && !c.has_references {
+    if lists_none && top.get_view("extends") is .None && c.references.len() == 0 {
         all.problems.push("$path: error TS18002: The 'files' list in config file '$path' is empty.")
     }
-    if c.files.len() == 0 && all.problems.len() == 0 && (all.lists.files ?? []).len() == 0 {
+    if c.files.len() == 0 && all.problems.len() == 0 && !c.lists_references && (all.lists.files ?? []).len() == 0 {
         all.problems.push("error TS18003: No inputs were found in config file '$path'. Specified 'include' paths were '${shown(c.dir, all.lists.include.clone() ?? ["${c.dir}/**/*"])}' and 'exclude' paths were '${shown(c.dir, exclude)}'.")
     }
     if all.problems.len() > 0 { fail Refused { text: std.text.join(all.problems, "\n") } }
     if all.own_problems.len() > 0 { fail Refused { text: all.own_problems[0].clone() } }
+    if c.is_on("composite") && !c.is_solution() && c.text("rootDir") == "" { c.options.insert("rootDir", .Text(c.dir.clone())) }
     c
 }
+
+/// Whether it only refers to other projects.
+pub fn Config.is_solution(c: Config) -> bool { c.files.len() == 0 && c.lists_references }
+
+/// Whether it names a Rojo project.
+pub fn Config.has_rojo(c: Config) -> bool { c.rbxts.any({ o => o.0 == "rojo" && o.1.as_str() != .Some("") }) }
+
+/// Whether its files get declarations.
+pub fn Config.declares(c: Config) -> bool { c.is_on("declaration") || c.is_on("composite") }
 
 priv fn shown(dir: str, paths: Vec<str>) -> str {
     let out: Vec<str> = [std.json.encode(rojo.relative(dir, p)) for p in paths]

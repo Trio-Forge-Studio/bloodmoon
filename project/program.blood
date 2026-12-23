@@ -71,7 +71,7 @@ pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loa
         for s in r.ast.tree_specs(i) {
             let name = r.ast.spec_text(s)
             // It only finds files that something else brought in.
-            if r.finder.find(rojo.parent(path), name) is .Some(to) && r.index.contains(to.real) { r.links.push(Link { from: path.clone(), name: move name, to: move to }) }
+            if r.finder.find_in(path, name) is .Some(to) && r.index.contains(to.real) { r.links.push(Link { from: path.clone(), name: move name, to: move to }) }
         }
     }
     let shown: Map<str, str> = Map.new()
@@ -118,7 +118,7 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 /// Reads one file, after what it imports.
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
-    let text = if r.changed.lookup(path) is .Some(new) { new } else { read_file(path)? }
+    let text = if r.changed.lookup(path) is .Some(new) { new } else if r.finder.made.lookup(path) is .Some(new) { new } else { read_file(path)? }
     if path.ends_with(".json") {
         let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
         // To its importers it is a module whose whole is that value.
@@ -163,7 +163,7 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
 /// Finds and reads the modules the file at `path` names.
 priv fn Reader.follow(mut r: Reader, path: str, names: Vec<str>) needs { std.sys.Fs } fails { Refused } {
     for name in names {
-        let .Some(to) = r.finder.find(rojo.parent(path), name) else { continue }
+        let .Some(to) = r.finder.find_in(path, name) else { continue }
         r.links.push(Link { from: path.clone(), name: name.clone(), to: to.clone() })
         r.visit(to.real)?
     }
