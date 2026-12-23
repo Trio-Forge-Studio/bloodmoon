@@ -518,18 +518,13 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
-    let params = a.list(match a.nodes[decl].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
-        _ => syntax.NO_IDS
-    })
+    let params = c.params_of(a, sym)
     let least: u64 = 0
     for i in 0..params.len() {
-        if a.nodes[params[i]].data is .TypeParam { fallback, .. } {
-            if fallback is .Some(ty) {
-                if i >= given.len() { given.push(c.type_node(a, ty)) }
-            } else {
-                least = i + 1
-            }
+        if c.fallback_of(a, params[i]) is .Some(ty) {
+            if i >= given.len() { given.push(c.type_node(a, ty)) }
+        } else {
+            least = i + 1
         }
     }
     if given.len() < least || given.len() > params.len() {
@@ -575,7 +570,7 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     let sym = c.name_sym(a, decl)
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let limit: Option<u32> = .None
-    if a.nodes[decl].data is .TypeParam { bound: .Some(b), .. } { limit = .Some(c.type_node(a, b)) }
+    if c.bound_of(a, decl) is .Some(b) { limit = .Some(c.type_node(a, b)) }
     let name = c.b.syms[sym].name.clone()
     let ty = if a.nodes[decl].data is .TypeParam { is_const: true, .. } { c.unsupported_type(decl, "`const` type parameters") } else { c.t.param(sym, name, limit) }
     c.sym_ty.insert(sym, ty)
@@ -657,7 +652,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     match a.nodes[decl].data {
         .File(_) | .ExportDefault(_) | .ExportEquals(_) => { let _ = c.module_type(a, sym, decl) }
         .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
-        .ImportAlias { .. } => {
+        .ImportAlias { .. } | .Specifier { .. } if c.b.syms[sym].kind is .ImportAlias => {
             let to = c.b.value_of(sym)
             c.sym_ty.insert(sym, if to == NO_SYM { ANY } else { c.symbol_type(a, to) })
         }
@@ -769,10 +764,7 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 }
 
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
-    let params = a.list(match a.nodes[c.b.syms[sym].decls[0]].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params
-        _ => syntax.NO_IDS
-    })
+    let params = c.params_of(a, sym)
     let out = c.outer(a, sym)
     out.append_move(c.type_param_types(a, params))
     out
@@ -1389,11 +1381,15 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
             let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
+            c.check_merged(a, a.children(id)[0])
             let _ = members }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
-        .Class { .. } => { let _ = c.class(a, id) }
+        .Class { name, .. } => {
+            let _ = c.class(a, id)
+            if name is .Some(n) { c.check_merged(a, n) }
+        }
         .Namespace { .. } => c.check_namespace(a, id)
         .ImportAlias { .. } => c.check_alias(a, id)
         .Global(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")

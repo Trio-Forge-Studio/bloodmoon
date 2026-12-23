@@ -103,7 +103,7 @@ loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with 
 rest elements in tuple types.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
-`import A = N.B` in and out of them. Two may merge, or one with a function, interface or enum, when
+`import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or one with a function, interface or enum, when
 at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 

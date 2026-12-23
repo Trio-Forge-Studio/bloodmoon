@@ -1,6 +1,6 @@
-// node golden/refresh.mjs
+// node golden/refresh.mjs [NAME...]
 // Rewrites the expected files with what stock roblox-ts 3.0.0-dev-d850993 says, using oracle/.
-// Run `node oracle/setup.mjs` once before.
+// Run `node oracle/setup.mjs` once before. NAMEs leave the rest, and the whole projects, as they are.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -26,10 +26,11 @@ const library = ts.createProgram(config.fileNames, config.options).getSourceFile
 fs.writeFileSync(`${here}/library.txt`, `${library.map(f => f.split("/@rbxts/")[1]).join("\n")}\n`);
 fs.unlinkSync(`${project}/src/empty.ts`);
 
-const isSource = f => /\.tsx?$/.test(f);
+const only = process.argv.slice(2);
+const isSource = f => /\.tsx?$/.test(f) && (only.length === 0 || only.includes(path.parse(f).name));
 const files = fs.readdirSync(here).filter(isSource);
 for (const f of files) fs.copyFileSync(`${here}/${f}`, `${project}/src/${f}`);
-const said = compile();
+const said = files.length > 0 ? compile() : "";
 if (said.includes("error")) throw new Error(said);
 for (const name of files.map(f => path.parse(f).name)) fs.copyFileSync(`${project}/out/${name}.luau`, `${here}/${name}.luau`);
 
@@ -55,5 +56,5 @@ for (const f of refused) {
 }
 
 // The whole projects, which are built in a folder of their own.
-const projects = spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
-if (projects.status !== 0) throw new Error("golden/projects.mjs failed");
+const projects = only.length === 0 && spawnSync("node", [`${here}/projects.mjs`], { stdio: "inherit" });
+if (projects && projects.status !== 0) throw new Error("golden/projects.mjs failed");

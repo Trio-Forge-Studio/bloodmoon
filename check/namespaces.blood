@@ -10,6 +10,8 @@ pub struct Target {
     pub ty: Option<u32> = .None
     pub space: Option<u32> = .None
     pub done: bool = false
+    /// `export { A as B }` of a namespace, which names nothing inside it.
+    pub listed: bool = false
 }
 
 pub fn Scope.look(s: Scope, name: str, what: Meaning) -> Option<u32> {
@@ -34,14 +36,15 @@ pub fn Scope.put(mut s: Scope, name: str, what: Meaning, sym: u32) {
 /// that only declares exports everything.
 pub fn Bound.home(b: Bound, exported: bool) -> u32 {
     let top = b.scopes.len() - 1
-    if exported || b.scopes[top].ambient { b.scopes[top].owner } else { NO_SYM }
+    if exported || (b.scopes[top].ambient && !b.scopes[top].lists) { b.scopes[top].owner } else { NO_SYM }
 }
 
 /// What `name` already stands for in the innermost scope.
 pub fn Bound.held(b: Bound, name: str, what: Meaning) -> Option<u32> {
     let top = b.scopes.len() - 1
     if b.scopes[top].look(name, what) is .Some(sym) { return .Some(sym) }
-    b.member_of(b.scopes[top].owner, name, what)
+    let hit = b.member_of(b.scopes[top].owner, name, what)
+    if hit is .Some(sym) && b.is_listed_only(sym) { .None } else { hit }
 }
 
 /// The export `name` of a namespace, or the member of an enum.
@@ -136,7 +139,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         b.of[name] = sym
     }
-    b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient })
+    b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient, lists: has_list(a, space_body(a, body)) })
     b.hoist(a, space_body(a, body))
     b.locals.insert(id, b.close())
 }
@@ -256,6 +259,7 @@ priv fn Bound.aliases_in(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
                 if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { continue }
                 if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) }
             }
+            .ExportList { .. } => b.resolve_list(a, s)
             .Namespace { body, .. } => {
                 b.scopes.push(b.locals.remove(s) ?? Scope.new())
                 b.aliases_in(a, space_body(a, body))
@@ -267,7 +271,7 @@ priv fn Bound.aliases_in(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
 }
 
 /// What the right side of an alias names, unless it goes through an alias not known yet.
-priv fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
+pub fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     let to = Target { done: true }
     match a.nodes[id].data {
         .Ident(name) => {

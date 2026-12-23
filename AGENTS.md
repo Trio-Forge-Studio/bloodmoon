@@ -25,7 +25,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 
 ```sh
 node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
-node golden/refresh.mjs       # rewrite the expected files
+node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests; fails when a file got worse
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
 blood test                    # unit tests and golden comparisons
