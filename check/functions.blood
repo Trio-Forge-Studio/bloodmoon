@@ -55,6 +55,8 @@ pub struct Functions {
     /// By object literal: the type its context wants, and its own.
     pub literal_want: Map<u32, u32> = Map.new()
     pub literal_ty: Map<u32, u32> = Map.new()
+    /// By function called where it is written: the type its call's context wants.
+    pub call_wants: Map<u32, u32> = Map.new()
 }
 
 // ---- Circular definitions ----
@@ -174,6 +176,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         soon.push(SigParam { name: "param", ty: ANY, opt: opt || init is .Some(_), rest })
     }
     c.t.sigs[sig].params = move soon
+    if ret is .Some(r) && !asks_params(a, r) { c.t.sigs[sig].ret = c.type_node(a, r) }
     for p in params {
         let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
@@ -197,6 +200,15 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     let inferred = ret is .None && body is .Some(_)
     c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method }
     sig
+}
+
+/// Whether a return type may lead to the parameters.
+priv fn asks_params(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .TTypeof { .. } | .TPred { .. } | .TAsserts { .. } { return true }
+    for child in a.children(id) {
+        if asks_params(a, child) { return true }
+    }
+    false
 }
 
 /// The signatures a function's declarations give it. An implementation is not one of them
@@ -312,6 +324,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     }
     let want: Option<u32> = .None
     if next.pending && model is .Some(m) { want = .Some(c.ret_of(a, m)) }
+    if next.pending && called is .Some(_) { want = c.f.call_wants.lookup(id) }
     let around = c.f.sigs.lookup(func_of(a, id)) ?? 0
     let sig = c.same_making(id, next, want, around) ?? c.t.sig(move next)
     c.f.sigs.insert(id, sig)
@@ -572,6 +585,8 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
     if ret is .Some(r) { c.check_return_type(a, func, r, c.t.sigs[sig].ret) }
     let declared = c.inner_return(a, func, whole)
     wanted = c.inner_return(a, func, wanted)
+    // Only the type of a function around it keeps a literal it returns.
+    let kept_as = if called_at_once(a, func) is .Some(_) { Option<u32>.None } else { wanted }
     c.enter_ctor(a, func)
     let answer: u32 = VOID
     if a.nodes[body].data is .Block(stmts) {
@@ -586,7 +601,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         let falls = !c.flow.dead
         if returns.len() > 0 {
             if falls || bare { returns.push(UNDEFINED) }
-            answer = c.returned(c.t.union(returns), wanted)
+            answer = c.returned(c.t.union(returns), kept_as)
         } else if !falls && !bare && (never || !(a.nodes[func].data is .Func { kind: .Decl, .. } || a.nodes[a.parent(func)].data is .CMethod { .. })) {
             answer = NEVER
         } else if !is_generator(a, func) && wanted is .Some(w) && c.t.parts(w).contains(UNDEFINED) {
@@ -608,7 +623,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
         let raw = c.expr(a, body, c.return_context(a, func, body, if declared is .Some(_) { declared } else { wanted }))
         let given = c.return_value(a, func, raw)
         if declared is .Some(to) { c.expect_assignable(a, body, given, to, 2322) }
-        answer = c.returned(given, wanted)
+        answer = c.returned(given, kept_as)
     }
     c.loops = move loops
     c.throws = move throws

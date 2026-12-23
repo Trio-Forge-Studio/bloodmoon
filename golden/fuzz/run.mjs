@@ -5,6 +5,7 @@
 //   --count N    how many programs, unless --seconds N runs out first
 //   --keep N     how many differences of a kind to show; the rest are only counted
 //   --size N, --depth N   how long programs are, and how deep expressions nest
+//   --skip WORD  leave `destructured`, `class`, `slow` (async and generators) or `try` out; can repeat
 //   --comments   put comments and line breaks between tokens
 //   --fixtures   change the fixtures of `golden/` a little instead of generating
 //   --broken     damage the fixtures, and only look for crashes
@@ -24,6 +25,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	keep: { type: "string", default: "3" },
 	size: { type: "string", default: "40" },
 	depth: { type: "string", default: "4" },
+	skip: { type: "string", multiple: true, default: [] },
 	comments: { type: "boolean", default: false },
 	fixtures: { type: "boolean", default: false },
 	broken: { type: "boolean", default: false },
@@ -119,7 +121,7 @@ if (positionals.length > 0) {
 			continue;
 		}
 		const made = seeds.map(seed => {
-			const p = program(seed, { size: +values.size, depth: +values.depth });
+			const p = program(seed, { size: +values.size, depth: +values.depth, skip: values.skip });
 			if (values.comments) p.statements = p.statements.map((s, i) => sprinkle(ts, s, seed * 31 + i, 0.08));
 			return p;
 		});
