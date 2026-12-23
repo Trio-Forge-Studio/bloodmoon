@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -74,6 +74,7 @@ return function()
 	it("should support numeric const enums", function()
 		expect(0).to.equal(0)
 		expect(1).to.equal(1)
+		expect(1).to.equal(1)
 		expect(2).to.equal(2)
 		expect(3).to.equal(3)
 		expect(4).to.equal(4)
@@ -81,6 +82,7 @@ return function()
 	end)
 	it("should support string const enums", function()
 		expect("BEAR").to.equal("BEAR")
+		expect("DOG").to.equal("DOG")
 		expect("DOG").to.equal("DOG")
 		expect("SNAKE").to.equal("SNAKE")
 		expect("SCARAB").to.equal("SCARAB")

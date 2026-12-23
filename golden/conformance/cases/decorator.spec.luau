@@ -1,5 +1,63 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local events = {}
+		local function classDecorator()
+			table.insert(events, "class initializer")
+			return function(target)
+				table.insert(events, "class decorator")
+			end
+		end
+		local function parameterDecorator()
+			table.insert(events, "parameter initializer")
+			return function(target, key, index)
+				table.insert(events, `parameter {index}`)
+			end
+		end
+		local Empty
+		do
+			Empty = setmetatable({}, {
+				__tostring = function()
+					return "Empty"
+				end,
+			})
+			Empty.__index = Empty
+			function Empty.new(...)
+				local self = setmetatable({}, Empty)
+				return self:constructor(...) or self
+			end
+			function Empty:constructor()
+			end
+			Empty = classDecorator()(Empty) or Empty
+		end
+		local Value
+		do
+			Value = setmetatable({}, {
+				__tostring = function()
+					return "Value"
+				end,
+			})
+			Value.__index = Value
+			function Value.new(...)
+				local self = setmetatable({}, Value)
+				return self:constructor(...) or self
+			end
+			function Value:constructor(value)
+			end
+			function Value:method(first, second)
+			end
+			parameterDecorator()(Value, "method", 0)
+			Value = classDecorator()(Value) or Value
+		end
+		expect(table.concat(events, ",")).to.equal("class initializer,class decorator,parameter initializer,parameter 0,class initializer,class decorator")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 28
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -30,8 +88,8 @@ end
 return {
 	test = test,
 }
--- CASE 18
--- Compiled with roblox-ts v3.0.0
+-- CASE 44
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -62,8 +120,8 @@ end
 return {
 	test = test,
 }
--- CASE 35
--- Compiled with roblox-ts v3.0.0
+-- CASE 61
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -92,8 +150,8 @@ end
 return {
 	test = test,
 }
--- CASE 48
--- Compiled with roblox-ts v3.0.0
+-- CASE 74
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -129,8 +187,8 @@ end
 return {
 	test = test,
 }
--- CASE 63
--- Compiled with roblox-ts v3.0.0
+-- CASE 89
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -166,8 +224,8 @@ end
 return {
 	test = test,
 }
--- CASE 78
--- Compiled with roblox-ts v3.0.0
+-- CASE 104
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local barName = "bar"
@@ -204,8 +262,8 @@ end
 return {
 	test = test,
 }
--- CASE 94
--- Compiled with roblox-ts v3.0.0
+-- CASE 120
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -235,8 +293,8 @@ end
 return {
 	test = test,
 }
--- CASE 109
--- Compiled with roblox-ts v3.0.0
+-- CASE 135
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -266,8 +324,8 @@ end
 return {
 	test = test,
 }
--- CASE 124
--- Compiled with roblox-ts v3.0.0
+-- CASE 150
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local barName = "bar"
@@ -298,8 +356,8 @@ end
 return {
 	test = test,
 }
--- CASE 140
--- Compiled with roblox-ts v3.0.0
+-- CASE 166
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local buzz
@@ -331,8 +389,8 @@ end
 return {
 	test = test,
 }
--- CASE 157
--- Compiled with roblox-ts v3.0.0
+-- CASE 183
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local baz = {
@@ -365,8 +423,8 @@ end
 return {
 	test = test,
 }
--- CASE 175
--- Compiled with roblox-ts v3.0.0
+-- CASE 201
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local events = {}
@@ -396,19 +454,14 @@ local function test()
 						end
 					end
 					-- ▲ ReadonlyArray.filterUndefined ▲
+					local _arg0 = function(v)
+						return not (type(v) == "table" and v.value ~= nil)
+					end
 					-- ▼ ReadonlyArray.filter ▼
 					local _newValue = {}
-					local _callback = function(v)
-						local _v = v
-						local _condition = type(_v) == "table"
-						if _condition then
-							_condition = v.value ~= nil
-						end
-						return not _condition
-					end
 					local _length_1 = 0
 					for _k, _v in _result do
-						if _callback(_v, _k - 1, _result) == true then
+						if _arg0(_v, _k - 1, _result) == true then
 							_length_1 += 1
 							_newValue[_length_1] = _v
 						end
@@ -423,11 +476,10 @@ local function test()
 					local argStr = table.concat(_newValue_1, "_")
 					local tag = `{name}_{argStr}_{n}`
 					initEvent.tag = tag
-					local _arg0 = {
+					table.insert(events, {
 						tag = tag,
 						state = "executed",
-					}
-					table.insert(events, _arg0)
+					})
 				end
 			end
 		end
@@ -596,11 +648,23 @@ local function test()
 			Foo = _decorator_24(Foo) or Foo
 		end
 		local EXPECTED_EVENT_ORDER = { "method_Foo_method_1_initialized", "method_Foo_method_2_initialized", "method_Foo_method_3_initialized", "method_Foo_method_3_executed", "method_Foo_method_2_executed", "method_Foo_method_1_executed", "property_Foo_property_1_initialized", "property_Foo_property_2_initialized", "property_Foo_property_3_initialized", "property_Foo_property_3_executed", "property_Foo_property_2_executed", "property_Foo_property_1_executed", "method_Foo_methodWithParameters_1_initialized", "method_Foo_methodWithParameters_2_initialized", "method_Foo_methodWithParameters_3_initialized", "parameter_Foo_methodWithParameters_0_1_initialized", "parameter_Foo_methodWithParameters_0_2_initialized", "parameter_Foo_methodWithParameters_0_3_initialized", "parameter_Foo_methodWithParameters_1_4_initialized", "parameter_Foo_methodWithParameters_1_5_initialized", "parameter_Foo_methodWithParameters_1_6_initialized", "parameter_Foo_methodWithParameters_1_6_executed", "parameter_Foo_methodWithParameters_1_5_executed", "parameter_Foo_methodWithParameters_1_4_executed", "parameter_Foo_methodWithParameters_0_3_executed", "parameter_Foo_methodWithParameters_0_2_executed", "parameter_Foo_methodWithParameters_0_1_executed", "method_Foo_methodWithParameters_3_executed", "method_Foo_methodWithParameters_2_executed", "method_Foo_methodWithParameters_1_executed", "staticMethod_Foo_staticMethod_1_initialized", "staticMethod_Foo_staticMethod_2_initialized", "staticMethod_Foo_staticMethod_3_initialized", "staticMethod_Foo_staticMethod_3_executed", "staticMethod_Foo_staticMethod_2_executed", "staticMethod_Foo_staticMethod_1_executed", "staticProperty_Foo_staticProperty_1_initialized", "staticProperty_Foo_staticProperty_2_initialized", "staticProperty_Foo_staticProperty_3_initialized", "staticProperty_Foo_staticProperty_3_executed", "staticProperty_Foo_staticProperty_2_executed", "staticProperty_Foo_staticProperty_1_executed", "staticMethod_Foo_staticMethodWithParameters_1_initialized", "staticMethod_Foo_staticMethodWithParameters_2_initialized", "staticMethod_Foo_staticMethodWithParameters_3_initialized", "staticParameter_Foo_staticMethodWithParameters_0_1_initialized", "staticParameter_Foo_staticMethodWithParameters_0_2_initialized", "staticParameter_Foo_staticMethodWithParameters_0_3_initialized", "staticParameter_Foo_staticMethodWithParameters_1_4_initialized", "staticParameter_Foo_staticMethodWithParameters_1_5_initialized", "staticParameter_Foo_staticMethodWithParameters_1_6_initialized", "staticParameter_Foo_staticMethodWithParameters_1_6_executed", "staticParameter_Foo_staticMethodWithParameters_1_5_executed", "staticParameter_Foo_staticMethodWithParameters_1_4_executed", "staticParameter_Foo_staticMethodWithParameters_0_3_executed", "staticParameter_Foo_staticMethodWithParameters_0_2_executed", "staticParameter_Foo_staticMethodWithParameters_0_1_executed", "staticMethod_Foo_staticMethodWithParameters_3_executed", "staticMethod_Foo_staticMethodWithParameters_2_executed", "staticMethod_Foo_staticMethodWithParameters_1_executed", "class_Foo_1_initialized", "class_Foo_2_initialized", "class_Foo_3_initialized", "constructorParameter_Foo_0_1_initialized", "constructorParameter_Foo_0_2_initialized", "constructorParameter_Foo_0_3_initialized", "constructorParameter_Foo_1_4_initialized", "constructorParameter_Foo_1_5_initialized", "constructorParameter_Foo_1_6_initialized", "constructorParameter_Foo_1_6_executed", "constructorParameter_Foo_1_5_executed", "constructorParameter_Foo_1_4_executed", "constructorParameter_Foo_0_3_executed", "constructorParameter_Foo_0_2_executed", "constructorParameter_Foo_0_1_executed", "class_Foo_3_executed", "class_Foo_2_executed", "class_Foo_1_executed" }
-		for i = 0, #EXPECTED_EVENT_ORDER - 1 do
-			local _binding = events[i + 1]
-			local tag = _binding.tag
-			local state = _binding.state
-			expect(`{tag}_{state}`).to.equal(EXPECTED_EVENT_ORDER[i + 1])
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < #EXPECTED_EVENT_ORDER) then
+					break
+				end
+				local _binding = events[i + 1]
+				local tag = _binding.tag
+				local state = _binding.state
+				expect(`{tag}_{state}`).to.equal(EXPECTED_EVENT_ORDER[i + 1])
+			end
 		end
 	end
 end

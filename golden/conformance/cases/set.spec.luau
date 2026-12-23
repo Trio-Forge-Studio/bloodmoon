@@ -1,11 +1,11 @@
 -- CASE 4
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local set = {
-			["foo"] = true,
-			["bar"] = true,
-			["baz"] = true,
+			foo = true,
+			bar = true,
+			baz = true,
 		}
 		expect(set.foo ~= nil).to.equal(true)
 		expect(set.bar ~= nil).to.equal(true)
@@ -420,7 +420,7 @@ return {
 	test = test,
 }
 -- CASE 83
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local set = setmetatable({}, {
@@ -565,7 +565,7 @@ return {
 	test = test,
 }
 -- CASE 121
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local set = {}
@@ -579,7 +579,7 @@ return {
 	test = test,
 }
 -- CASE 128
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -598,7 +598,7 @@ return {
 	test = test,
 }
 -- CASE 137
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -623,7 +623,7 @@ return {
 	test = test,
 }
 -- CASE 146
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -668,7 +668,7 @@ return {
 	test = test,
 }
 -- CASE 161
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local hitA = 0
@@ -679,8 +679,7 @@ local function test()
 		_exp.b = true
 		_exp.c = true
 		local set = _exp
-		-- ▼ ReadonlySet.forEach ▼
-		local _callback = function(value, value2, obj)
+		local _arg0 = function(value, value2, obj)
 			expect(value).to.equal(value2)
 			expect(obj).to.equal(set)
 			if value == "a" then
@@ -692,19 +691,26 @@ local function test()
 			end
 		end
 		for _v in set do
-			_callback(_v, _v, set)
+			_arg0(_v, _v, set)
 		end
-		-- ▲ ReadonlySet.forEach ▲
+		local result = nil
 		expect(hitA).to.equal(1)
 		expect(hitB).to.equal(1)
 		expect(hitC).to.equal(1)
+		expect(result).to.equal(nil)
+		local _arg0_1 = function(value)
+			return expect(set[value] ~= nil).to.equal(true)
+		end
+		for _v in set do
+			_arg0_1(_v, _v, set)
+		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 183
--- Compiled with roblox-ts v3.0.0
+-- CASE 185
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -732,8 +738,8 @@ end
 return {
 	test = test,
 }
--- CASE 190
--- Compiled with roblox-ts v3.0.0
+-- CASE 192
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _ = next({}) == nil
@@ -749,14 +755,14 @@ end
 return {
 	test = test,
 }
--- CASE 201
--- Compiled with roblox-ts v3.0.0
+-- CASE 203
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local set = {
-			["foo"] = true,
-			["bar"] = true,
-			["baz"] = true,
+			foo = true,
+			bar = true,
+			baz = true,
 		}
 		expect(set.foo ~= nil).to.equal(true)
 		expect(set.bar ~= nil).to.equal(true)
@@ -766,8 +772,8 @@ end
 return {
 	test = test,
 }
--- CASE 208
--- Compiled with roblox-ts v3.0.0
+-- CASE 210
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local count = 0

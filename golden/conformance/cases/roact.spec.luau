@@ -1,63 +1,7 @@
 -- CASE 47
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
-local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
-if _result ~= nil then
-	_result = _result:FindFirstChild("node_modules")
-	if _result ~= nil then
-		_result = _result:FindFirstChild("@rbxts")
-		if _result ~= nil then
-			_result = _result:FindFirstChild("roact")
-			if _result ~= nil then
-				_result = _result:FindFirstChild("src")
-			end
-		end
-	end
-end
-local RoactModule = _result
-assert(RoactModule, "Unable to find @rbxts/roact!")
-local ElementKindModule = RoactModule:FindFirstChild("ElementKind")
-assert(ElementKindModule, "Unable to find ElementKind module in @rbxts/roact!")
-local ElementKind = require(ElementKindModule)
-local TypeModule = RoactModule:FindFirstChild("Type")
-assert(TypeModule, "Unable to find Type module in @rbxts/roact!")
-local Type = require(TypeModule)
-local function test()
-	do
-		do
-			local RoactClass
-			do
-				local super = Roact.Component
-				RoactClass = setmetatable({}, {
-					__tostring = function()
-						return "RoactClass"
-					end,
-					__index = super,
-				})
-				RoactClass.__index = RoactClass
-				function RoactClass.new(...)
-					local self = setmetatable({}, RoactClass)
-					return self:constructor(...) or self
-				end
-				function RoactClass:constructor(...)
-					super.constructor(self, ...)
-				end
-				function RoactClass:render()
-					return Roact.jsx("frame")
-				end
-			end
-			expect(Type.of(RoactClass)).to.equal(Type.StatefulComponentClass)
-		end
-	end
-end
-return {
-	test = test,
-}
--- CASE 57
--- Compiled with roblox-ts v3.0.0
-local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -110,10 +54,10 @@ end
 return {
 	test = test,
 }
--- CASE 67
--- Compiled with roblox-ts v3.0.0
+-- CASE 57
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -169,10 +113,10 @@ end
 return {
 	test = test,
 }
--- CASE 84
--- Compiled with roblox-ts v3.0.0
+-- CASE 74
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -230,10 +174,10 @@ end
 return {
 	test = test,
 }
--- CASE 106
--- Compiled with roblox-ts v3.0.0
+-- CASE 96
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -279,6 +223,7 @@ local function test()
 					return Roact.jsx("frame")
 				end
 			end
+			expect(Type.of(RoactClass)).to.equal(Type.StatefulComponentClass)
 			local element = Roact.jsx(RoactClass)
 			expect(Type.of(element)).to.equal(Type.Element)
 			local handle = Roact.mount(element)
@@ -289,10 +234,10 @@ end
 return {
 	test = test,
 }
--- CASE 121
--- Compiled with roblox-ts v3.0.0
+-- CASE 113
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -325,10 +270,10 @@ end
 return {
 	test = test,
 }
--- CASE 150
--- Compiled with roblox-ts v3.0.0
+-- CASE 142
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -367,10 +312,10 @@ end
 return {
 	test = test,
 }
--- CASE 172
--- Compiled with roblox-ts v3.0.0
+-- CASE 164
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -410,10 +355,10 @@ end
 return {
 	test = test,
 }
--- CASE 186
--- Compiled with roblox-ts v3.0.0
+-- CASE 178
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -453,10 +398,10 @@ end
 return {
 	test = test,
 }
--- CASE 202
--- Compiled with roblox-ts v3.0.0
+-- CASE 194
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -497,10 +442,10 @@ end
 return {
 	test = test,
 }
--- CASE 211
--- Compiled with roblox-ts v3.0.0
+-- CASE 203
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -544,10 +489,10 @@ end
 return {
 	test = test,
 }
--- CASE 223
--- Compiled with roblox-ts v3.0.0
+-- CASE 215
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -610,10 +555,10 @@ end
 return {
 	test = test,
 }
--- CASE 244
--- Compiled with roblox-ts v3.0.0
+-- CASE 236
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -677,10 +622,10 @@ end
 return {
 	test = test,
 }
--- CASE 261
--- Compiled with roblox-ts v3.0.0
+-- CASE 253
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -715,10 +660,10 @@ end
 return {
 	test = test,
 }
--- CASE 274
--- Compiled with roblox-ts v3.0.0
+-- CASE 266
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -758,10 +703,10 @@ end
 return {
 	test = test,
 }
--- CASE 283
--- Compiled with roblox-ts v3.0.0
+-- CASE 275
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -813,29 +758,19 @@ local function test()
 			Roact.mount(test)
 			Roact.mount(test2)
 			expect(ref).to.be.ok()
-			local _ref = ref
-			local _condition = typeof(_ref) == "Instance"
-			if _condition then
-				_condition = ref:IsA("TextLabel")
-			end
-			expect(_condition).to.equal(true)
+			expect(typeof(ref) == "Instance" and ref:IsA("TextLabel")).to.equal(true)
 			expect(ref2).to.be.ok()
-			local _ref2 = ref2
-			local _condition_1 = typeof(_ref2) == "Instance"
-			if _condition_1 then
-				_condition_1 = ref2:IsA("Frame")
-			end
-			expect(_condition_1).to.equal(true)
+			expect(typeof(ref2) == "Instance" and ref2:IsA("Frame")).to.equal(true)
 		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 305
--- Compiled with roblox-ts v3.0.0
+-- CASE 297
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -874,21 +809,16 @@ local function test()
 		expect((element.props)[Roact.Children].Testing).to.equal(testLabel)
 		Roact.mount(element)
 		expect(ref).to.be.ok()
-		local _ref = ref
-		local _condition = typeof(_ref) == "Instance"
-		if _condition then
-			_condition = ref:IsA("TextLabel") and ref.Text == "Texty"
-		end
-		expect(_condition).to.equal(true)
+		expect(typeof(ref) == "Instance" and ref:IsA("TextLabel") and ref.Text == "Texty").to.equal(true)
 	end
 end
 return {
 	test = test,
 }
--- CASE 321
--- Compiled with roblox-ts v3.0.0
+-- CASE 313
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -921,10 +851,10 @@ end
 return {
 	test = test,
 }
--- CASE 327
--- Compiled with roblox-ts v3.0.0
+-- CASE 319
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -952,6 +882,7 @@ local function test()
 			Active = false,
 			BackgroundColor3 = Color3.fromRGB(220, 0, 0),
 		}
+		local _fn = Roact.jsx
 		local _attributes = {
 			Active = true,
 		}
@@ -959,7 +890,7 @@ local function test()
 			_attributes[_k] = _v
 		end
 		_attributes.BackgroundColor3 = Color3.new(0, 0, 0)
-		local element = (Roact.jsx("frame", _attributes))
+		local element = (_fn("frame", _attributes))
 		local props = element.props
 		expect(props.Active).to.equal(false)
 		expect(props.BackgroundColor3).to.equal(Color3.new(0, 0, 0))
@@ -968,10 +899,10 @@ end
 return {
 	test = test,
 }
--- CASE 347
--- Compiled with roblox-ts v3.0.0
+-- CASE 339
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")

@@ -1,5 +1,5 @@
 -- CASE 60
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -71,7 +71,7 @@ return {
 	test = test,
 }
 -- CASE 66
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -143,7 +143,7 @@ return {
 	test = test,
 }
 -- CASE 72
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -216,7 +216,7 @@ return {
 	test = test,
 }
 -- CASE 79
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -281,6 +281,7 @@ local function test()
 	do
 		expect(0).to.equal(0)
 		expect(1).to.equal(1)
+		expect(1).to.equal(1)
 		expect(2).to.equal(2)
 		expect(3).to.equal(3)
 		expect(4).to.equal(4)
@@ -290,8 +291,8 @@ end
 return {
 	test = test,
 }
--- CASE 88
--- Compiled with roblox-ts v3.0.0
+-- CASE 89
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -356,6 +357,7 @@ local function test()
 	do
 		expect("BEAR").to.equal("BEAR")
 		expect("DOG").to.equal("DOG")
+		expect("DOG").to.equal("DOG")
 		expect("SNAKE").to.equal("SNAKE")
 		expect("SCARAB").to.equal("SCARAB")
 	end
@@ -363,8 +365,8 @@ end
 return {
 	test = test,
 }
--- CASE 95
--- Compiled with roblox-ts v3.0.0
+-- CASE 97
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -433,8 +435,8 @@ end
 return {
 	test = test,
 }
--- CASE 99
--- Compiled with roblox-ts v3.0.0
+-- CASE 101
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -505,8 +507,8 @@ end
 return {
 	test = test,
 }
--- CASE 111
--- Compiled with roblox-ts v3.0.0
+-- CASE 113
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -575,8 +577,8 @@ end
 return {
 	test = test,
 }
--- CASE 115
--- Compiled with roblox-ts v3.0.0
+-- CASE 117
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do
@@ -645,8 +647,8 @@ end
 return {
 	test = test,
 }
--- CASE 119
--- Compiled with roblox-ts v3.0.0
+-- CASE 121
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 -- Basic enum test
 local Fruits
 do

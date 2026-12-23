@@ -1,5 +1,90 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local map = {
+			key = 42,
+		}
+		local defaults = 0
+		for _, value in map do
+			if value == nil then
+				defaults += 1
+				value = defaults
+			end
+			expect(value).to.equal(42)
+		end
+		expect(defaults).to.equal(0)
+		local key = ""
+		local value = 0
+		for _binding, _binding_1 in map do
+			key = _binding
+			value = _binding_1
+			expect(key).to.equal("key")
+			expect(value).to.equal(42)
+		end
+		expect(key).to.equal("key")
+		expect(value).to.equal(42)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 20
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local key = 0
+		local index = 0
+		local values = {}
+		-- prettier-ignore
+		for _binding, _binding_1 in {
+			[1] = 2,
+		} do
+			key = _binding
+			local _original = index
+			index += 1
+			values[_original + 1] = _binding_1
+			expect(key).to.equal(1)
+			expect(values[1]).to.equal(2)
+		end
+		expect(index).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 33
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local first = { "before" }
+		local second = { "other" }
+		local target = first
+		local function fallback()
+			for _binding in {
+				[second] = 0,
+			} do
+				target = _binding
+			end
+			return "fallback"
+		end
+		for _, _binding in string.gmatch("a", "(.)") do
+			local _exp = target
+			if _binding == nil then
+				_binding = fallback()
+			end
+			_exp[1] = _binding
+		end
+		expect(first[1]).to.equal("fallback")
+		expect(second[1]).to.equal("other")
+		expect(target).to.equal(second)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 49
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local map = {
@@ -15,8 +100,8 @@ end
 return {
 	test = test,
 }
--- CASE 13
--- Compiled with roblox-ts v3.0.0
+-- CASE 60
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local map = setmetatable({}, {
@@ -30,8 +115,8 @@ end
 return {
 	test = test,
 }
--- CASE 20
--- Compiled with roblox-ts v3.0.0
+-- CASE 67
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -52,8 +137,8 @@ end
 return {
 	test = test,
 }
--- CASE 31
--- Compiled with roblox-ts v3.0.0
+-- CASE 78
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -71,8 +156,8 @@ end
 return {
 	test = test,
 }
--- CASE 40
--- Compiled with roblox-ts v3.0.0
+-- CASE 87
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -92,8 +177,8 @@ end
 return {
 	test = test,
 }
--- CASE 47
--- Compiled with roblox-ts v3.0.0
+-- CASE 94
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -121,8 +206,8 @@ end
 return {
 	test = test,
 }
--- CASE 54
--- Compiled with roblox-ts v3.0.0
+-- CASE 101
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = {}
@@ -131,6 +216,7 @@ local function test()
 		_exp.c = 3
 		local map = _exp
 		table.clear(map)
+		expect(nil).to.equal(nil)
 		expect(map.a ~= nil).to.equal(false)
 		expect(map.b ~= nil).to.equal(false)
 		expect(map.c ~= nil).to.equal(false)
@@ -149,8 +235,8 @@ end
 return {
 	test = test,
 }
--- CASE 66
--- Compiled with roblox-ts v3.0.0
+-- CASE 113
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local hitA = 0
@@ -161,8 +247,7 @@ local function test()
 		_exp.b = 2
 		_exp.c = 3
 		local map = _exp
-		-- ▼ ReadonlyMap.forEach ▼
-		local _callback = function(value, key, obj)
+		local _arg0 = function(value, key, obj)
 			if key == "a" and value == 1 then
 				hitA += 1
 			elseif key == "b" and value == 2 then
@@ -173,19 +258,26 @@ local function test()
 			expect(obj).to.equal(map)
 		end
 		for _k, _v in map do
-			_callback(_v, _k, map)
+			_arg0(_v, _k, map)
 		end
-		-- ▲ ReadonlyMap.forEach ▲
+		local result = nil
 		expect(hitA).to.equal(1)
 		expect(hitB).to.equal(1)
 		expect(hitC).to.equal(1)
+		expect(result).to.equal(nil)
+		local _arg0_1 = function(value, key)
+			return expect(map[key]).to.equal(value)
+		end
+		for _k, _v in map do
+			_arg0_1(_v, _k, map)
+		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 89
--- Compiled with roblox-ts v3.0.0
+-- CASE 138
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local arr = { { "a", 1 }, { "b", 2 }, { "c", 3 } }
@@ -208,39 +300,39 @@ local function test()
 		end
 		do
 			local a = values(map)
-			-- ▼ ReadonlyArray.some ▼
-			local _result = false
-			local _callback = function(v)
+			local _arg0 = function(v)
 				return v == 1
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result = false
 			for _k, _v in a do
-				if _callback(_v, _k - 1, a) then
+				if _arg0(_v, _k - 1, a) then
 					_result = true
 					break
 				end
 			end
 			-- ▲ ReadonlyArray.some ▲
 			expect(_result).to.equal(true)
-			-- ▼ ReadonlyArray.some ▼
-			local _result_1 = false
-			local _callback_1 = function(v)
+			local _arg0_1 = function(v)
 				return v == 2
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result_1 = false
 			for _k, _v in a do
-				if _callback_1(_v, _k - 1, a) then
+				if _arg0_1(_v, _k - 1, a) then
 					_result_1 = true
 					break
 				end
 			end
 			-- ▲ ReadonlyArray.some ▲
 			expect(_result_1).to.equal(true)
-			-- ▼ ReadonlyArray.some ▼
-			local _result_2 = false
-			local _callback_2 = function(v)
+			local _arg0_2 = function(v)
 				return v == 3
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result_2 = false
 			for _k, _v in a do
-				if _callback_2(_v, _k - 1, a) then
+				if _arg0_2(_v, _k - 1, a) then
 					_result_2 = true
 					break
 				end
@@ -250,39 +342,39 @@ local function test()
 		end
 		do
 			local a = values(map2)
-			-- ▼ ReadonlyArray.some ▼
-			local _result = false
-			local _callback = function(v)
+			local _arg0 = function(v)
 				return v == 1
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result = false
 			for _k, _v in a do
-				if _callback(_v, _k - 1, a) then
+				if _arg0(_v, _k - 1, a) then
 					_result = true
 					break
 				end
 			end
 			-- ▲ ReadonlyArray.some ▲
 			expect(_result).to.equal(true)
-			-- ▼ ReadonlyArray.some ▼
-			local _result_1 = false
-			local _callback_1 = function(v)
+			local _arg0_1 = function(v)
 				return v == 2
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result_1 = false
 			for _k, _v in a do
-				if _callback_1(_v, _k - 1, a) then
+				if _arg0_1(_v, _k - 1, a) then
 					_result_1 = true
 					break
 				end
 			end
 			-- ▲ ReadonlyArray.some ▲
 			expect(_result_1).to.equal(true)
-			-- ▼ ReadonlyArray.some ▼
-			local _result_2 = false
-			local _callback_2 = function(v)
+			local _arg0_2 = function(v)
 				return v == 3
 			end
+			-- ▼ ReadonlyArray.some ▼
+			local _result_2 = false
 			for _k, _v in a do
-				if _callback_2(_v, _k - 1, a) then
+				if _arg0_2(_v, _k - 1, a) then
 					_result_2 = true
 					break
 				end
@@ -295,8 +387,8 @@ end
 return {
 	test = test,
 }
--- CASE 125
--- Compiled with roblox-ts v3.0.0
+-- CASE 174
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _ = next({}) == nil
@@ -312,8 +404,8 @@ end
 return {
 	test = test,
 }
--- CASE 151
--- Compiled with roblox-ts v3.0.0
+-- CASE 200
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = {}
@@ -330,8 +422,8 @@ end
 return {
 	test = test,
 }
--- CASE 161
--- Compiled with roblox-ts v3.0.0
+-- CASE 210
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local map = {
@@ -347,8 +439,8 @@ end
 return {
 	test = test,
 }
--- CASE 172
--- Compiled with roblox-ts v3.0.0
+-- CASE 221
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function foo()
@@ -365,8 +457,8 @@ end
 return {
 	test = test,
 }
--- CASE 180
--- Compiled with roblox-ts v3.0.0
+-- CASE 229
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local count = 0

@@ -1,10 +1,10 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
 	it("should support set constructor", function()
 		local set = {
-			["foo"] = true,
-			["bar"] = true,
-			["baz"] = true,
+			foo = true,
+			bar = true,
+			baz = true,
 		}
 		expect(set.foo ~= nil).to.equal(true)
 		expect(set.bar ~= nil).to.equal(true)
@@ -636,8 +636,7 @@ return function()
 		_exp.b = true
 		_exp.c = true
 		local set = _exp
-		-- ▼ ReadonlySet.forEach ▼
-		local _callback = function(value, value2, obj)
+		local _arg0 = function(value, value2, obj)
 			expect(value).to.equal(value2)
 			expect(obj).to.equal(set)
 			if value == "a" then
@@ -649,12 +648,19 @@ return function()
 			end
 		end
 		for _v in set do
-			_callback(_v, _v, set)
+			_arg0(_v, _v, set)
 		end
-		-- ▲ ReadonlySet.forEach ▲
+		local result = nil
 		expect(hitA).to.equal(1)
 		expect(hitB).to.equal(1)
 		expect(hitC).to.equal(1)
+		expect(result).to.equal(nil)
+		local _arg0_1 = function(value)
+			return expect(set[value] ~= nil).to.equal(true)
+		end
+		for _v in set do
+			_arg0_1(_v, _v, set)
+		end
 	end)
 	it("should support size", function()
 		local _exp = {}
@@ -690,9 +696,9 @@ return function()
 	end)
 	it("should support creating ReadonlySets", function()
 		local set = {
-			["foo"] = true,
-			["bar"] = true,
-			["baz"] = true,
+			foo = true,
+			bar = true,
+			baz = true,
 		}
 		expect(set.foo ~= nil).to.equal(true)
 		expect(set.bar ~= nil).to.equal(true)

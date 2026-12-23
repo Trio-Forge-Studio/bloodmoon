@@ -1,5 +1,39 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local function value()
+			return 42
+		end
+		expect(value()).to.equal(42)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 10
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local function numberText(value)
+			return not not (value ~= "" and value)
+		end
+		local function prefixed(value)
+			return not not value
+		end
+		local function suffixed(value)
+			return not not value
+		end
+		expect(numberText("0")).to.equal(true)
+		expect(prefixed("prefix0")).to.equal(true)
+		expect(suffixed("0suffix")).to.equal(true)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 26
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function isTruthy(x)
@@ -30,8 +64,8 @@ end
 return {
 	test = test,
 }
--- CASE 26
--- Compiled with roblox-ts v3.0.0
+-- CASE 50
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local i = 0
@@ -67,8 +101,8 @@ end
 return {
 	test = test,
 }
--- CASE 44
--- Compiled with roblox-ts v3.0.0
+-- CASE 68
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local i = 0
@@ -103,8 +137,8 @@ end
 return {
 	test = test,
 }
--- CASE 61
--- Compiled with roblox-ts v3.0.0
+-- CASE 85
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function test(x, answers)
@@ -113,34 +147,28 @@ local function test()
 			if _condition ~= "" and _condition then
 				_condition = x == "Soup"
 			end
-			local _to = expect(_condition).to
-			local _exp = answers
+			local _fn = expect(_condition).to.equal
 			i += 1
-			_to.equal(_exp[i + 1])
+			_fn(answers[i + 1])
 			local _condition_1 = x
 			if not (_condition_1 ~= "" and _condition_1) then
 				_condition_1 = x == "Soup"
 			end
-			local _to_1 = expect(_condition_1).to
-			local _exp_1 = answers
+			local _fn_1 = expect(_condition_1).to.equal
 			i += 1
-			_to_1.equal(_exp_1[i + 1])
-			local _to_2 = expect(not (x ~= "" and x) and x == "Soup").to
-			local _exp_2 = answers
+			_fn_1(answers[i + 1])
+			local _fn_2 = expect(not (x ~= "" and x) and x == "Soup").to.equal
 			i += 1
-			_to_2.equal(_exp_2[i + 1])
-			local _to_3 = expect(not (x ~= "" and x) or x == "Soup").to
-			local _exp_3 = answers
+			_fn_2(answers[i + 1])
+			local _fn_3 = expect(not (x ~= "" and x) or x == "Soup").to.equal
 			i += 1
-			_to_3.equal(_exp_3[i + 1])
-			local _to_4 = expect(not not (x ~= "" and x) and x == "Soup").to
-			local _exp_4 = answers
+			_fn_3(answers[i + 1])
+			local _fn_4 = expect(not not (x ~= "" and x) and x == "Soup").to.equal
 			i += 1
-			_to_4.equal(_exp_4[i + 1])
-			local _to_5 = expect(not not (x ~= "" and x) or x == "Soup").to
-			local _exp_5 = answers
+			_fn_4(answers[i + 1])
+			local _fn_5 = expect(not not (x ~= "" and x) or x == "Soup").to.equal
 			i += 1
-			_to_5.equal(_exp_5[i + 1])
+			_fn_5(answers[i + 1])
 		end
 		test(nil, { nil, false, false, true, false, false })
 		test("", { "", false, false, true, false, false })
@@ -151,8 +179,8 @@ end
 return {
 	test = test,
 }
--- CASE 88
--- Compiled with roblox-ts v3.0.0
+-- CASE 112
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function f(s)

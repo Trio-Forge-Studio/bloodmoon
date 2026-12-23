@@ -31,10 +31,8 @@ if (commit !== COMMIT) {
 	run(`git fetch --quiet --depth 1 origin ${COMMIT}`, source);
 	run(`git -c advice.detachedHead=false checkout --quiet --force ${COMMIT}`, source);
 }
-// What roblox-ts's own tests import, for `golden/conformance.mjs`. Their lock file is out of date.
+// What roblox-ts's own tests import, for `golden/conformance.mjs`.
 const tests = path.join(source, "tests");
-if (!fs.existsSync(path.join(tests, "node_modules/@rbxts/roact"))) {
-	const packages = ["compiler-types@3.0.0-types.0", "types@1.0.965", "roact@1.4.4-ts.0", "services@1.5.3", "testez@0.4.2-ts.0"];
-	const names = packages.map(p => `@rbxts/${p}`).join(" ");
-	run(`npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund ${names}`, tests);
-}
+const roact = path.join(tests, "node_modules/@rbxts/roact/package.json");
+const locked = json(path.join(tests, "package-lock.json")).packages["node_modules/@rbxts/roact"].version;
+if (!fs.existsSync(roact) || json(roact).version !== locked) run("npm ci --ignore-scripts --no-audit --no-fund", tests);

@@ -1,16 +1,14 @@
 -- CASE 5
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local function test()
 	do
 		do
 			local props = {
 				BackgroundColor3 = Color3.fromRGB(50, 50, 50),
 			}
-			local _attributes = table.clone(props)
-			setmetatable(_attributes, nil)
-			local element = Roact.jsx("frame", _attributes)
+			local element = Roact.jsx("frame", setmetatable(table.clone(props), nil))
 			expect(element.props.BackgroundColor3).to.equal(props.BackgroundColor3)
 		end
 	end
@@ -19,9 +17,9 @@ return {
 	test = test,
 }
 -- CASE 17
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local function test()
 	do
 		do
@@ -29,13 +27,14 @@ local function test()
 				BackgroundColor3 = Color3.fromRGB(50, 50, 50),
 			}
 			local TextColor = Color3.fromRGB(220, 220, 220)
+			local _fn = Roact.jsx
 			local _attributes = {
 				TextColor3 = TextColor,
 			}
 			for _k, _v in props do
 				_attributes[_k] = _v
 			end
-			local element = Roact.jsx("textlabel", _attributes)
+			local element = _fn("textlabel", _attributes)
 			local elementProps = element.props
 			expect(elementProps.BackgroundColor3).to.equal(props.BackgroundColor3)
 			expect(elementProps.TextColor3).to.equal(TextColor)
@@ -46,9 +45,9 @@ return {
 	test = test,
 }
 -- CASE 31
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local function test()
 	do
 		do
@@ -58,12 +57,13 @@ local function test()
 			local props2 = {
 				TextColor3 = Color3.fromRGB(220, 220, 220),
 			}
+			local _fn = Roact.jsx
 			local _attributes = table.clone(props)
 			setmetatable(_attributes, nil)
 			for _k, _v in props2 do
 				_attributes[_k] = _v
 			end
-			local element = Roact.jsx("textlabel", _attributes)
+			local element = _fn("textlabel", _attributes)
 			local elementProps = element.props
 			expect(elementProps.TextColor3).to.equal(props2.TextColor3)
 			expect(elementProps.BackgroundColor3).to.equal(props.BackgroundColor3)
@@ -74,9 +74,9 @@ return {
 	test = test,
 }
 -- CASE 47
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local function test()
 	do
 		do
@@ -107,13 +107,14 @@ local function test()
 			local setValues = {
 				Text = "The text here",
 			}
+			local _fn = Roact.jsx
 			local _attributes = {
 				TextColor3 = Color3.new(1, 0, 0),
 			}
 			for _k, _v in setValues do
 				_attributes[_k] = _v
 			end
-			local element = Roact.jsx(RoactClass, _attributes)
+			local element = _fn(RoactClass, _attributes)
 			local elementProps = element.props
 			expect(elementProps.Text).to.equal(setValues.Text)
 			expect(elementProps.TextColor3).to.equal(Color3.new(1, 0, 0))
@@ -124,9 +125,9 @@ return {
 	test = test,
 }
 -- CASE 69
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local function test()
 	do
 		do
@@ -181,6 +182,7 @@ local function test()
 						Text = Text,
 					}
 					if Size == ButtonSize.Normal then
+						local _fn = Roact.jsx
 						local _attributes = {
 							Ref = buttonRef,
 						}
@@ -190,8 +192,9 @@ local function test()
 						for _k, _v in overloadProps do
 							_attributes[_k] = _v
 						end
-						return Roact.jsx("textbutton", _attributes)
+						return _fn("textbutton", _attributes)
 					elseif Size == ButtonSize.Large then
+						local _fn = Roact.jsx
 						local _attributes = {
 							Ref = buttonRef,
 						}
@@ -201,8 +204,9 @@ local function test()
 						for _k, _v in overloadProps do
 							_attributes[_k] = _v
 						end
-						return Roact.jsx("textbutton", _attributes)
+						return _fn("textbutton", _attributes)
 					elseif Size == ButtonSize.Small then
+						local _fn = Roact.jsx
 						local _attributes = {
 							Ref = buttonRef,
 						}
@@ -212,7 +216,7 @@ local function test()
 						for _k, _v in overloadProps do
 							_attributes[_k] = _v
 						end
-						return Roact.jsx("textbutton", _attributes)
+						return _fn("textbutton", _attributes)
 					else
 						error("Size specified not supported.")
 					end

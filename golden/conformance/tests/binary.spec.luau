@@ -1,12 +1,5 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
-	it("should support binary expressions on properties", function()
-		local foo = {
-			bar = 1,
-		}
-		foo.bar += 1
-		expect(foo.bar).to.equal(2)
-	end)
 	it("should support binary assignment on properties", function()
 		local foo = {
 			bar = 1,
@@ -22,9 +15,11 @@ return function()
 			return x
 		end
 		local _index = f() + 1
+		local _readable = arr[_index]
 		x += 1
-		arr[_index] *= x
-		expect((arr[_index])).to.equal(8)
+		local _result = _readable * x
+		arr[_index] = _result
+		expect(_result).to.equal(8)
 		expect(x).to.equal(2)
 		local numCalls = 0
 		local function g()
@@ -38,8 +33,9 @@ return function()
 		local _exp = g()
 		local _original = i
 		i += 1
-		_exp[_original] *= i
-		expect((_exp[_original])).to.equal(3)
+		local _result_1 = _exp[_original] * i
+		_exp[_original] = _result_1
+		expect(_result_1).to.equal(3)
 		expect(numCalls).to.equal(1)
 		i = 0
 		local _object = {}
@@ -50,9 +46,11 @@ return function()
 		local _original_1 = i
 		i += 1
 		local _index_1 = _original_1 - 1
+		local _readable_1 = _object[_index_1]
 		i += 1
-		_object[_index_1] *= i
-		expect((_object[_index_1])).to.equal(8)
+		local _result_2 = _readable_1 * i
+		_object[_index_1] = _result_2
+		expect(_result_2).to.equal(8)
 		do
 			do
 				do
@@ -74,8 +72,9 @@ return function()
 						self.b += 1
 					end
 					_object_2.no = function(self)
-						self[5] *= 7
-						return self[5]
+						local _result_3 = self[5] * 7
+						self[5] = _result_3
+						return _result_3
 					end
 					_object_2[5] = 3
 					_object_1[_left_1] = _object_2
@@ -169,7 +168,7 @@ return function()
 		end
 		x = 8
 		local _ = x
-		local b = ({ a() })
+		local b = { a() }
 		expect(b[1]).to.equal(1)
 		expect(b[2]).to.equal(2)
 		expect(x).to.equal(8)

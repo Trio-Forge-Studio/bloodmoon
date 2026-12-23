@@ -1,5 +1,42 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local index = 0
+		local args = 0
+		local function call(callbacks)
+			local _result = callbacks
+			if _result ~= nil then
+				local _original = index
+				index += 1
+				_result = _result[_original + 1]
+				if _result ~= nil then
+					args += 1
+					_result = _result(args)
+				end
+			end
+			return _result
+		end
+		expect(call(nil)).to.equal(nil)
+		expect(index).to.equal(0)
+		expect(args).to.equal(0)
+		expect(call({})).to.equal(nil)
+		expect(index).to.equal(1)
+		expect(args).to.equal(0)
+		expect(call({ function()
+			return 0
+		end, function(value)
+			return value + 10
+		end })).to.equal(11)
+		expect(index).to.equal(2)
+		expect(args).to.equal(1)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 23
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local foo = (function()

@@ -1,5 +1,24 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
+	it("should delete optional properties only when the receiver exists", function()
+		local function remove(object)
+			local _result = object
+			if _result ~= nil then
+				_result.value = nil
+			end
+			local _result_1 = object
+			if _result_1 ~= nil then
+				_result_1.value = nil
+			end
+			return true
+		end
+		local object = {
+			value = 42,
+		}
+		expect(remove(object)).to.equal(true)
+		expect(object.value).to.equal(nil)
+		expect(remove()).to.equal(true)
+	end)
 	describe("should work for objects", function()
 		it("should delete from the object with property acccess", function()
 			local myTrolly = {
