@@ -12,11 +12,13 @@ pub struct Resolver {
     pub files: Map<str, Vec<str>>
     pub is_game: bool = false
     pub warnings: Vec<str> = []
+    /// Every project file it read.
+    pub configs: Vec<str> = []
     priv at: Vec<str> = []
 }
 
 @derive(Copy, Eq)
-pub enum Script { Module, Server, Client, Unknown }
+pub enum Script { Module, Server, Client, Plugin }
 
 @derive(Copy, Eq)
 pub enum Network { Unknown, Client, Server }
@@ -63,8 +65,6 @@ pub fn find_config(dir: str) -> (Option<str>, Option<str>) needs { std.sys.Fs } 
     (Option<str>.Some(found[0].clone()), warning)
 }
 
-priv fn is_config(name: str) -> bool { name.ends_with(".project.json") && name.len() > ".project.json".len() }
-
 pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
 }
@@ -75,6 +75,7 @@ pub fn is_file(path: str) -> bool needs { std.sys.Fs } {
 
 /// Reads a project file into the place `r` is at, or into `name` there.
 priv fn Resolver.config(mut r: Resolver, path: str, under: Option<bool>) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    r.configs.push(path.clone())
     let whole = std.json.Value.parse(std.sys.Fs.read_text(path)?)?
     if invalid(whole) is .Some(why) {
         r.warnings.push("RojoResolver: Invalid configuration! $why")
@@ -111,6 +112,10 @@ priv fn is_module_ext(e: str) -> bool { e == ".luau" || e == ".json" || e == ".t
 
 priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let item = to_luau(given)
+    if is_config(item) {
+        if is_file(item) { r.config(item, .None)? }
+        return
+    }
     if is_module_ext(ext(item)) {
         r.files.insert(item, r.at.clone())
         return
@@ -152,7 +157,7 @@ pub fn Resolver.place(r: Resolver, given: str) -> Option<Vec<str>> {
         if is_module_ext(last) {
             bare = path[0..path.len() - last.len()].clone()
             let sub = ext(bare)
-            if last == ".luau" && (sub == ".server" || sub == ".client") { bare = bare[0..bare.len() - sub.len()].clone() }
+            if last == ".luau" && (sub == ".server" || sub == ".client" || sub == ".plugin") { bare = bare[0..bare.len() - sub.len()].clone() }
         }
         let out = p.rbx.clone()
         let below = parts_of(relative(p.fs, bare))
@@ -169,10 +174,10 @@ pub fn script_kind(given: str) -> Script {
     if ext(path) != ".luau" { return .Module }
     let sub = ext(path[0..path.len() - 5].clone())
     match sub {
-        "" => .Module
         ".server" => .Server
         ".client" => .Client
-        _ => .Unknown
+        ".plugin" => .Plugin
+        _ => .Module
     }
 }
 

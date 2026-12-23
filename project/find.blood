@@ -6,8 +6,14 @@ pub struct Finder {
     /// `paths`: each pattern, and where it leads, as whole paths.
     pub paths: Vec<Mapped> = []
     pub root_dirs: Vec<str> = []
-    /// By the real folder of a package: the folder it was reached through.
-    pub linked: Map<str, str> = Map.new()
+}
+
+/// The file a module name means.
+pub struct Found {
+    /// Where it really is.
+    pub real: str
+    /// Where it was found, which differs for a package that is a link.
+    pub shown: str
 }
 
 pub struct Mapped {
@@ -28,9 +34,17 @@ pub fn Finder.new(c: Config) -> Finder {
 
 priv fn is_relative(name: str) -> bool { name == "." || name == ".." || name.starts_with("./") || name.starts_with("../") }
 
-/// The file `name` means in a file of the folder `dir`: its real path.
-pub fn Finder.find(mut f: Finder, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+/// The file `name` means in a file of the folder `dir`.
+pub fn Finder.find(f: Finder, dir: str, name: str) -> Option<Found> needs { std.sys.Fs } {
     if name == "" { return .None }
+    if f.own_file(dir, name) is .Some(path) { return .Some(Found { real: path.clone(), shown: path.clone() }) }
+    if is_relative(name) || rojo.is_absolute(name) { return .None }
+    // Only packages are followed to where they really are.
+    if package(dir, name) is .Some(path) { .Some(Found { real: real_path(path), shown: path.clone() }) } else { .None }
+}
+
+/// The file a name means without looking for a package.
+priv fn Finder.own_file(f: Finder, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
     if is_relative(name) || rojo.is_absolute(name) {
         let whole = rojo.join(dir, name)
         let folder_only = name.ends_with("/") || name == "." || name == ".." || name.ends_with("/.") || name.ends_with("/..")
@@ -46,7 +60,7 @@ pub fn Finder.find(mut f: Finder, dir: str, name: str) -> Option<str> needs { st
     } else if f.base_url != "" {
         if relative_module(rojo.join(f.base_url, name), false) is .Some(found) { return .Some(found) }
     }
-    f.package(dir, name)
+    .None
 }
 
 /// The entry of `paths` for a name, with what its `*` stands for filled in.
@@ -134,13 +148,13 @@ priv fn package_json(dir: str) -> std.json.Value needs { std.sys.Fs } {
 }
 
 /// A package in a `node_modules` folder of `dir` or of those around it.
-priv fn Finder.package(mut f: Finder, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+priv fn package(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
     let at = dir.clone()
     loop {
         if rojo.base_name(at) != "node_modules" {
             let modules = rojo.join(at, "node_modules")
             for path in [rojo.join(modules, name), rojo.join(modules, "@types/${mangled(name)}")] {
-                if relative_module(path, false) is .Some(found) { return .Some(f.follow_link(found)) }
+                if relative_module(path, false) is .Some(found) { return .Some(found) }
             }
         }
         let up = rojo.parent(at)
@@ -152,46 +166,8 @@ priv fn Finder.package(mut f: Finder, dir: str, name: str) -> Option<str> needs 
 /// `@a/b` is `a__b` under `@types`.
 priv fn mangled(name: str) -> str { if name.starts_with("@") { name[1..].clone().replace("/", "__") } else { name.clone() } }
 
-/// The real path of a file, noting the link it was reached through.
-priv fn Finder.follow_link(mut f: Finder, path: str) -> str needs { std.sys.Fs } {
-    let real = real_path(path)
-    if real == path { return real }
-    let there = rojo.parts_of(real)
-    let here = rojo.parts_of(path)
-    // The folders both paths end with are inside the linked one.
-    while there.len() > 1 && here.len() > 1 && there[there.len() - 1] == here[here.len() - 1]
-        && !holds_packages(there[there.len() - 2]) && !holds_packages(here[here.len() - 2]) {
-        there.truncate(there.len() - 1)
-        here.truncate(here.len() - 1)
-    }
-    let root = real[0..real.len() - tail_len(rojo.parts_of(real), there.len())].clone()
-    let link = path[0..path.len() - tail_len(rojo.parts_of(path), here.len())].clone()
-    if !f.linked.contains(root) { f.linked.insert(root, link) }
-    real
-}
-
-/// How long the end of a path is after its first `kept` parts.
-priv fn tail_len(parts: Vec<str>, kept: u64) -> u64 {
-    let n: u64 = 0
-    for i in kept..parts.len() { n += parts[i].len() + 1 }
-    n
-}
-
-priv fn holds_packages(part: str) -> bool { part == "node_modules" || part.starts_with("@") }
-
 /// `path` from the root and through links, with `/` between folders on Windows too.
 pub fn real_path(path: str) -> str needs { std.sys.Fs } {
     let whole = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
     if whole.len() > 2 && whole.byte(1) == ':' { whole.replace("\\", "/") } else { whole }
-}
-
-/// The path a file goes by in the project: through the link that led to its package.
-pub fn Finder.shown(f: Finder, path: str) -> str {
-    let at = path.clone()
-    loop {
-        let up = rojo.parent(at)
-        if up == at || up == "." { return path.clone() }
-        at = up
-        if f.linked.lookup(at) is .Some(link) { return rojo.join(link, rojo.relative(at, path)) }
-    }
 }

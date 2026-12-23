@@ -7,8 +7,16 @@ pub struct Config {
     pub options: Map<str, Setting>
     /// The root files, in the order TypeScript lists them.
     pub files: Vec<str> = []
-    /// roblox-ts's own options, under `rbxts`.
-    pub rbxts: std.json.Value = .Null
+    /// roblox-ts's own options, under `rbxts`, those of the file itself last.
+    pub rbxts: Vec<(str, std.json.Value)> = []
+    /// The project file and all it extends.
+    pub sources: Vec<str> = []
+    /// Files listed by name that are not there.
+    pub missing: Vec<str> = []
+    /// Whether it refers to other projects.
+    pub has_references: bool = false
+    /// Warnings, a line each.
+    pub notes: str = ""
 }
 
 /// An option's value. A `null` stands for one that is not set.
@@ -29,7 +37,7 @@ priv struct Lists {
     exclude: Option<Vec<str>>
 }
 
-const BOOLS: [str; 67] = [
+const BOOLS: [str; 74] = [
     "preserveWatchOutput", "listFiles", "explainFiles", "listEmittedFiles", "pretty", "traceResolution", "diagnostics",
     "extendedDiagnostics", "incremental", "declaration", "declarationMap", "emitDeclarationOnly", "sourceMap",
     "inlineSourceMap", "assumeChangesOnlyAffectDirectDependencies", "allowJs", "checkJs", "composite", "removeComments",
@@ -41,26 +49,29 @@ const BOOLS: [str; 67] = [
     "esModuleInterop", "preserveSymlinks", "allowUmdGlobalAccess", "allowImportingTsExtensions", "resolvePackageJsonExports",
     "resolvePackageJsonImports", "inlineSources", "experimentalDecorators", "emitDecoratorMetadata", "resolveJsonModule",
     "allowArbitraryExtensions", "skipDefaultLibCheck", "emitBOM", "noErrorTruncation", "noLib", "noResolve", "stripInternal",
-    "disableSizeLimit", "noEmitHelpers", "noEmitOnError", "preserveConstEnums", "skipLibCheck", "useDefineForClassFields"
+    "disableSizeLimit", "noEmitHelpers", "noEmitOnError", "preserveConstEnums", "skipLibCheck", "useDefineForClassFields",
+    "erasableSyntaxOnly", "libReplacement", "strictBuiltinIteratorReturn", "rewriteRelativeImportExtensions",
+    "noUncheckedSideEffectImports", "preserveValueImports", "init"
 ]
 const MORE_BOOLS: [str; 11] = [
     "disableSourceOfProjectReferenceRedirect", "disableSolutionSearching", "disableReferencedProjectLoad",
     "allowUnusedLabels", "allowUnreachableCode", "forceConsistentCasingInFileNames", "noImplicitUseStrict",
     "suppressExcessPropertyErrors", "suppressImplicitAnyIndexErrors", "noStrictGenericChecks", "keyofStringsOnly"
 ]
-const TEXTS: [str; 9] = ["locale", "sourceRoot", "mapRoot", "jsxFactory", "jsxFragmentFactory", "jsxImportSource", "reactNamespace", "charset", "ignoreDeprecations"]
+const TEXTS: [str; 10] = ["locale", "out", "sourceRoot", "mapRoot", "jsxFactory", "jsxFragmentFactory", "jsxImportSource", "reactNamespace", "charset", "ignoreDeprecations"]
 const PATHS: [str; 8] = ["generateCpuProfile", "generateTrace", "outFile", "outDir", "rootDir", "tsBuildInfoFile", "baseUrl", "declarationDir"]
 const TEXT_LISTS: [str; 4] = ["lib", "types", "moduleSuffixes", "customConditions"]
 const PATH_LISTS: [str; 2] = ["rootDirs", "typeRoots"]
 
-/// An option's allowed words. `node` works for `moduleResolution`, but is not listed.
+/// An option's allowed words. `node` works for `moduleResolution` and `es3` for `target`, but
+/// they are not listed.
 priv fn choices(name: str) -> str {
     match name {
-        "target" => "es3 es5 es6 es2015 es2016 es2017 es2018 es2019 es2020 es2021 es2022 es2023 esnext"
-        "module" => "none commonjs amd system umd es6 es2015 es2020 es2022 esnext node16 nodenext preserve"
+        "target" => "es5 es6 es2015 es2016 es2017 es2018 es2019 es2020 es2021 es2022 es2023 es2024 esnext"
+        "module" => "none commonjs amd system umd es6 es2015 es2020 es2022 esnext node16 node18 node20 nodenext preserve"
         "moduleResolution" => "node10 classic node16 nodenext bundler"
         "moduleDetection" => "auto legacy force"
-        "jsx" => "preserve react-native react react-jsx react-jsxdev"
+        "jsx" => "preserve react-native react-jsx react-jsxdev react"
         "newLine" => "crlf lf"
         "importsNotUsedAsValues" => "remove preserve error"
         _ => ""
@@ -117,7 +128,7 @@ priv fn settle(name: str, main: str, dir: str, v: std.json.Value, mut into: Sett
         if name == "moduleResolution" && word == "node" { word = "node10" }
         into = .Text(word.clone())
         let all = choices(name).split(" ")
-        if !all.contains(word) { return "error TS6046: Argument for '--$name' option must be: '${std.text.join(all, "', '")}'." }
+        if !all.contains(word) && !(name == "target" && word == "es3") { return "error TS6046: Argument for '--$name' option must be: '${std.text.join(all, "', '")}'." }
     } else {
         return "error TS5023: Unknown compiler option '$name'."
     }
@@ -168,11 +179,16 @@ priv struct Layers {
     options: Map<str, Setting>
     lists: Lists
     problems: Vec<str>
+    own: Vec<(str, std.json.Value)>
+    /// What is wrong with those, which only counts when nothing else is.
+    own_problems: Vec<str>
+    notes: str
+    sources: Vec<str>
 }
 
 /// Reads a configuration over what it extends.
 priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails { Refused } {
-    let out = Layers { options: Map.new(), lists: Lists { files: .None, include: .None, exclude: .None }, problems: [] }
+    let out = Layers { options: Map.new(), lists: Lists { files: .None, include: .None, exclude: .None }, problems: [], own: [], own_problems: [], notes: "", sources: [path.clone()] }
     let v = read_json(path)?
     let dir = rojo.parent(path)
     let main = if stack.len() > 0 { rojo.parent(stack[0]) } else { dir.clone() }
@@ -193,6 +209,10 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
             let under = layers(base, deeper)?
             under.options.for_each { k, held => out.options.insert(k.clone(), held.clone()) }
             out.problems.append_cloned(under.problems)
+            out.own.append_cloned(under.own)
+            out.own_problems.append_cloned(under.own_problems)
+            out.notes.push(under.notes)
+            out.sources.append_cloned(under.sources)
             if under.lists.files is .Some(_) { out.lists.files = under.lists.files.clone() }
             if under.lists.include is .Some(_) { out.lists.include = under.lists.include.clone() }
             if under.lists.exclude is .Some(_) { out.lists.exclude = under.lists.exclude.clone() }
@@ -228,6 +248,10 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
             out.lists.exclude = .Some(move paths)
         }
     }
+    if v.get_view("rbxts") is .Some(given) {
+        let why = read_own(path, given, mut out.own, mut out.notes)
+        if why != "" { out.own_problems.push("error: Invalid \"rbxts\" configuration in \"$path\": $why") }
+    }
     out
 }
 
@@ -235,7 +259,10 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
 pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let all = layers(path, [])?
     let c = Config { path: path.clone(), dir: rojo.parent(path), options: all.options.clone() }
-    if read_json(path)?.get_view("rbxts") is .Some(own) { c.rbxts = own.to_owned() }
+    c.rbxts = all.own.clone()
+    c.sources = all.sources.clone()
+    c.notes = all.notes.clone()
+    c.has_references = read_json(path)?.get_view("references") is .Some(others) && others.len() > 0
     let exclude: Vec<str> = all.lists.exclude.clone() ?? []
     if all.lists.exclude is .None {
         for key in ["outDir", "declarationDir"] {
@@ -244,8 +271,7 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
     }
     if all.lists.files is .Some(listed) {
         for f in listed {
-            // roblox-ts never says that one is missing.
-            if rojo.is_file(f) { c.files.push(f.clone()) }
+            if rojo.is_file(f) { c.files.push(f.clone()) } else { c.missing.push(f.clone()) }
         }
     }
     let include: Vec<str> = all.lists.include.clone() ?? (if all.lists.files is .None { ["${c.dir}/**/*"] } else { [] })
@@ -253,10 +279,16 @@ pub fn load(path: str) -> Config needs { std.sys.Fs } fails { Refused, std.sys.I
     for f in taken {
         if !c.files.contains(f) { c.files.push(f.clone()) }
     }
+    let top = read_json(path)?
+    let lists_none = top.get_view("files") is .Some(listed) && listed.is_array() && listed.len() == 0
+    if lists_none && top.get_view("extends") is .None && !c.has_references {
+        all.problems.push("$path: error TS18002: The 'files' list in config file '$path' is empty.")
+    }
     if c.files.len() == 0 && all.problems.len() == 0 && (all.lists.files ?? []).len() == 0 {
         all.problems.push("error TS18003: No inputs were found in config file '$path'. Specified 'include' paths were '${shown(c.dir, all.lists.include.clone() ?? ["${c.dir}/**/*"])}' and 'exclude' paths were '${shown(c.dir, exclude)}'.")
     }
     if all.problems.len() > 0 { fail Refused { text: std.text.join(all.problems, "\n") } }
+    if all.own_problems.len() > 0 { fail Refused { text: all.own_problems[0].clone() } }
     c
 }
 

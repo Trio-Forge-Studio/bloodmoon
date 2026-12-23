@@ -7,6 +7,10 @@ pub struct Program {
     pub order: Vec<u64> = []
     /// What is wrong already, a line each.
     pub problems: str = ""
+    /// By file and module name, with a line break between: the path the module was found at.
+    pub shown: Map<str, str> = Map.new()
+    /// By file: the string that asks for it first.
+    pub asked: Map<str, u32> = Map.new()
 }
 
 priv struct Reader {
@@ -29,11 +33,11 @@ priv struct Reader {
 priv struct Link {
     from: str
     name: str
-    to: str
+    to: Found
 }
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
-pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader) -> Program needs { std.sys.Fs } fails { Refused } {
+pub fn read_program(c: Config, finder: Finder, move shared: syntax.Ast, move loader: library.Loader) -> Program needs { std.sys.Fs } fails { Refused } {
     let r = Reader { ast: move shared, finder: finder.clone(), loader: move loader }
     let given = r.loader.files.len()
     for f in c.files { r.visit(f)? }
@@ -48,9 +52,18 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         let f = r.loader.files[n].clone()
         r.parse(f.path, f.text, f.origin)?
     }
+    let shown: Map<str, str> = Map.new()
+    let asked: Map<str, u32> = Map.new()
     for l in r.links {
         let at = r.index.lookup(l.from) ?? 0
-        if r.index.lookup(l.to) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
+        if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
+        shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
+        if asked.contains(l.to.real) { continue }
+        for s in r.ast.specs(at.to_u64()) {
+            if r.ast.spec_text(s) != l.name { continue }
+            asked.insert(l.to.real.clone(), s)
+            break
+        }
     }
     for i in r.order {
         // A comment in the file goes before the project's option.
@@ -59,8 +72,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         if c.text("jsxFactory") != "" { r.ast.files[i].jsx_factory = c.text("jsxFactory") }
         if c.text("jsxFragmentFactory") != "" { r.ast.files[i].jsx_fragment = c.text("jsxFragmentFactory") }
     }
-    finder = r.finder.clone()
-    Program { ast: move r.ast, order: move r.order, problems: move r.problems }
+    Program { ast: move r.ast, order: move r.order, problems: move r.problems, shown: move shown, asked: move asked }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -109,7 +121,7 @@ priv fn Reader.follow(mut r: Reader, path: str, names: Vec<str>) needs { std.sys
     for name in names {
         let .Some(to) = r.finder.find(rojo.parent(path), name) else { continue }
         r.links.push(Link { from: path.clone(), name: name.clone(), to: to.clone() })
-        r.visit(to)?
+        r.visit(to.real)?
     }
 }
 

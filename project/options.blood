@@ -124,12 +124,33 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
     }
 }
 
-/// The options of a project: the command line's go before those of `tsconfig.json`.
-pub fn options_of(own: std.json.Value, given: Vec<(str, std.json.Value)>) -> Options fails { Refused } {
-    let o = Options {}
-    if own is .Object { keys, values } {
-        for i in 0..keys.len() { o.put(keys[i], values[i])? }
+/// Reads `rbxts` of the project file at `path`. Answers what is wrong with it, or "".
+pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value)>, mut notes: str) -> str {
+    let .Object { keys, values } = v else { return "expected an object" }
+    for i in 0..keys.len() {
+        let name = keys[i].clone()
+        let held = values[i].clone()
+        if name == "includePath" || name == "rojo" {
+            let .Some(at) = held.as_str() else { return "\"$name\" must be a string" }
+            // An empty one stands for none.
+            if at != "" { held = .Str(rojo.join(rojo.parent(path), at)) }
+        } else if name == "type" {
+            if !one_of(["game", "model", "package"], held.as_str() ?? "") { return "\"type\" must be \"game\", \"model\", or \"package\"" }
+        } else if one_of(FLAGS, name) && !one_of(["watch", "verbose"], name) {
+            if !held.is_bool() { return "\"$name\" must be a boolean" }
+        } else {
+            notes.push("Ignoring unsupported \"rbxts\" option \"$name\" in \"$path\".\n")
+            continue
+        }
+        into.push((move name, move held))
     }
+    ""
+}
+
+/// The options of a project: the command line's go before those of `tsconfig.json`.
+pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Value)>) -> Options fails { Refused } {
+    let o = Options {}
+    for g in own { o.put(g.0, g.1)? }
     for g in given { o.put(g.0, g.1)? }
     if !o.optimized_loops { fail Refused { text: "Bloodmoon does not support turning `optimizedLoops` off" } }
     o
@@ -137,16 +158,17 @@ pub fn options_of(own: std.json.Value, given: Vec<(str, std.json.Value)>) -> Opt
 
 /// Options of TypeScript that change what is refused or written, in ways Bloodmoon does not
 /// follow yet. Those of the second list only do so when they are off.
-const NOT_ON: [str; 22] = [
+const NOT_ON: [str; 26] = [
     "noUnusedLocals", "noUnusedParameters", "noImplicitReturns", "noFallthroughCasesInSwitch", "noUncheckedIndexedAccess",
     "exactOptionalPropertyTypes", "noImplicitOverride", "noPropertyAccessFromIndexSignature", "isolatedDeclarations",
     "isolatedModules", "verbatimModuleSyntax", "allowJs", "checkJs", "preserveSymlinks", "allowImportingTsExtensions",
-    "allowArbitraryExtensions", "composite", "declaration", "emitDecoratorMetadata", "removeComments", "noEmit", "esModuleInterop"
+    "allowArbitraryExtensions", "composite", "declaration", "emitDecoratorMetadata", "removeComments", "noEmit", "esModuleInterop",
+    "erasableSyntaxOnly", "rewriteRelativeImportExtensions", "noUncheckedSideEffectImports", "preserveValueImports"
 ]
-const NOT_OFF: [str; 12] = [
+const NOT_OFF: [str; 13] = [
     "allowUnreachableCode", "allowUnusedLabels", "noImplicitAny", "strictNullChecks", "strictFunctionTypes", "strictBindCallApply",
     "strictPropertyInitialization", "noImplicitThis", "useUnknownInCatchVariables", "alwaysStrict", "useDefineForClassFields",
-    "forceConsistentCasingInFileNames"
+    "forceConsistentCasingInFileNames", "strictBuiltinIteratorReturn"
 ]
 
 /// Checks the options roblox-ts asks for, then those Bloodmoon does not follow.
@@ -160,7 +182,12 @@ pub fn check_options(c: Config, project: str) needs { std.sys.Fs } fails { Refus
     if !c.is_on("allowSyntheticDefaultImports") { wrong.push("\"allowSyntheticDefaultImports\" must be true") }
     let modules = rojo.join(project, "node_modules/@rbxts")
     let roots = c.list("typeRoots")
-    if !roots.contains(modules) { wrong.push("\"typeRoots\" must contain $modules") }
+    let has_packages = for r in roots {
+        if rojo.base_name(r) == "@rbxts" && rojo.base_name(rojo.parent(r)) == "node_modules" { break true }
+    } else {
+        false
+    }
+    if !has_packages { wrong.push("\"typeRoots\" must contain a node_modules/@rbxts directory, such as $modules") }
     let homes = roots.clone()
     if !c.has("typeRoots") { homes.push(modules.clone()) }
     for t in c.list("types") {
@@ -192,5 +219,6 @@ pub fn check_options(c: Config, project: str) needs { std.sys.Fs } fails { Refus
         if c.has(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
     }
     if c.options.get_view("plugins") is .Some(v) && v is .Json(list) && list.len() > 0 { missing.push("Bloodmoon does not support transformers yet") }
+    if c.has_references { missing.push("Bloodmoon does not support project references yet") }
     if missing.len() > 0 { fail Refused { text: std.text.join(missing, "\n") } }
 }

@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = _G[script]
 local exports = {}
 local Maid = TS.import(script, TS.getModule(script, "@rbxts", "maid").Maid).default

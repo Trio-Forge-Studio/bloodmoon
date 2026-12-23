@@ -5,7 +5,6 @@ pub struct Router {
     pub kind: Kind
     pub translator: rojo.Translator
     pub resolver: rojo.Resolver
-    pub finder: Finder
     /// The project's folder, which messages name files from.
     pub dir: str
     pub modules: str
@@ -14,6 +13,10 @@ pub struct Router {
     pub packages: Vec<rojo.Resolver> = []
     /// By a package's declarations: the Luau its `main` names.
     pub mains: Map<str, str> = Map.new()
+    /// By file and module name, with a line break between: the path the module was found at.
+    pub shown: Map<str, str> = Map.new()
+    /// By folder: where it really is, for the packages that are links.
+    pub links: Map<str, str> = Map.new()
     /// Where the runtime library is, but in a package.
     pub runtime: Vec<str> = []
 }
@@ -25,6 +28,8 @@ pub fn Router.read_packages(mut r: Router) needs { std.sys.Fs } fails { std.sys.
         if !rojo.is_dir(root) { continue }
         for e in std.sys.Fs.list(root)? {
             let dir = rojo.join(root, e.name)
+            let real = real_path(dir)
+            if real != dir { r.links.insert(dir.clone(), real) }
             let about = package_json(dir)
             let types = "index.d.ts"
             if about.get_view("types") is .Some(v) && v.as_str() is .Some(s) {
@@ -32,24 +37,39 @@ pub fn Router.read_packages(mut r: Router) needs { std.sys.Fs } fails { std.sys.
             } else if about.get_view("typings") is .Some(v) && v.as_str() is .Some(s) {
                 types = s
             }
-            if about.get_view("main") is .Some(v) && v.as_str() is .Some(main) && main != "" { r.mains.insert(rojo.join(dir, types), rojo.join(dir, main)) }
+            if about.get_view("main") is .Some(v) && v.as_str() is .Some(main) && main != "" { r.mains.insert(rojo.key(rojo.join(dir, types)), rojo.join(dir, main)) }
         }
     }
 }
 
 priv fn wrong(text: str) -> lower.Route { .Wrong { text: text.clone(), whole_file: false } }
 
-/// How the file at `from` reaches the module at `to`, both real paths. `lazy` is for `import()`.
-pub fn Router.route(r: Router, from: str, to: str, lazy: bool) -> lower.Route {
-    let path = r.finder.shown(to)
+/// Where a path under the link of a package really is.
+priv fn Router.behind_link(r: Router, path: str) -> Option<str> {
+    let at = rojo.parent(path)
+    loop {
+        if r.links.lookup(at) is .Some(real) { return .Some(rojo.join(real, rojo.relative(at, path))) }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
+}
+
+/// How the file at `from` reaches the module found at `path`. `lazy` is for `import()`.
+pub fn Router.route(r: Router, from: str, path: str, lazy: bool) -> lower.Route {
     if !path.contains("/node_modules/") {
         let out = r.translator.imported(path, false)
+        // Declarations outside the sources describe a file that Rojo takes from beside them.
+        if !rojo.is_under(path, r.translator.root) && path.ends_with(".d.ts") { out = "${path[0..path.len() - 5]}${r.translator.ext}" }
         let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out)) }
         return r.in_project(from, out, place, lazy)
     }
-    let out = r.translator.imported(r.mains.lookup(path) ?? path, true)
+    let out = r.translator.imported(r.mains.lookup(rojo.key(path)) ?? path, true)
     let scope = rojo.relative(r.modules, out).split("/")[0].clone()
-    if !scope.starts_with("@") { return wrong("You cannot use modules directly under node_modules.") }
+    if !rojo.is_under(out, r.modules) {
+        return wrong("Cannot resolve package entry point inside the project node_modules! Check the package main field and any package symlinks. Packages are expected to be installed under ${r.modules}. This one is at $path.")
+    }
+    if !scope.starts_with("@") { return wrong("Cannot import a module without a scope! roblox-ts does not support importing regular npm packages.") }
     if !r.type_roots.contains(rojo.join(r.modules, scope)) { return wrong("You can only use npm scopes that are listed in your typeRoots.") }
     if r.kind == Kind.Package {
         let place = for p in r.packages {
@@ -62,7 +82,10 @@ pub fn Router.route(r: Router, from: str, to: str, lazy: bool) -> lower.Route {
         for i in 1..place.len() { at = luau.prop(move at, place[i]) }
         return .Parts([move at])
     }
-    let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out)) }
+    let found = r.resolver.place(out)
+    // Rojo follows links, so a project can name the place a package really is at.
+    if found is .None && r.behind_link(out) is .Some(real) { found = r.resolver.place(real) }
+    let .Some(place) = found else { return wrong(r.no_data(out)) }
     let i: u64 = 0
     while i < place.len() && place[i] != scope { i += 1 }
     if i == 0 || i == place.len() || place[i - 1] != "node_modules" { return wrong("Imported package Roblox path is missing an npm scope!") }
@@ -70,7 +93,7 @@ pub fn Router.route(r: Router, from: str, to: str, lazy: bool) -> lower.Route {
 }
 
 priv fn Router.in_project(r: Router, from: str, out: str, place: Vec<str>, lazy: bool) -> lower.Route {
-    if rojo.script_kind(out) is .Server | .Client { return wrong("Cannot import a non-ModuleScript!") }
+    if rojo.script_kind(out) != rojo.Script.Module { return wrong("Cannot import a non-ModuleScript!") }
     let source = r.translator.output(from)
     let .Some(here) = r.resolver.place(source) else { return .Wrong { text: r.no_data(source), whole_file: true } }
     if r.kind == Kind.Game {
@@ -111,9 +134,9 @@ pub fn Router.place(r: Router, a: syntax.Ast, at: u64) -> lower.Place {
         }
     }
     for name in a.files[at].links.keys_view() {
-        let .Some(to) = a.files[at].links.lookup(name) else { continue }
-        p.routes.insert(name.clone(), r.route(from, a.files[to].path, false))
-        p.lazy.insert(name.clone(), r.route(from, a.files[to].path, true))
+        let .Some(to) = r.shown.lookup("$from\n$name") else { continue }
+        p.routes.insert(name.clone(), r.route(from, to, false))
+        p.lazy.insert(name.clone(), r.route(from, to, true))
     }
     p
 }

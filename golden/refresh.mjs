@@ -53,3 +53,6 @@ for (const f of refused) {
 	if (found.size === 0 || (!name.startsWith("types") && verdicts.some(v => v.startsWith("TS")))) throw new Error(out);
 	fs.writeFileSync(`${here}/refused/${name}.txt`, `${verdicts.join("\n")}\n`);
 }
+
+// The whole projects.
+await import("./projects.mjs");

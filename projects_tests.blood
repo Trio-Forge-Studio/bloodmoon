@@ -33,6 +33,8 @@ priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError }
 priv struct Outcome {
     wrong: str
     made: Vec<(str, str)>
+    /// `removed PATH` for each file that is gone.
+    removed: str
 }
 
 /// A fixture: its files, and what the command line says.
@@ -65,19 +67,28 @@ priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcom
         let cmd = project.command(words, dir)?
         let _ = project.build(cmd, .Some(f.shared.clone()))?
     } catch { project.Refused { text } => { wrong = if text == "" { "refused" } else { text } } }
-    let made: Vec<(str, str)> = []
-    for file in listing(dir)? {
-        let old = for b in before {
+    let after = listing(dir)?
+    let made: Vec<(str, str)> = [file.clone() for file in after if !before.contains(file)]
+    let removed = ""
+    for b in before {
+        let stays = for file in after {
             if b.0 == file.0 { break true }
         } else {
             false
         }
-        if !old { made.push(file.clone()) }
+        if !stays { removed.push("removed ${b.0}\n") }
     }
-    Outcome { wrong: wrong.replace("$dir/", ""), made: move made }
+    Outcome { wrong: wrong.replace("$dir/", ""), made: move made, removed: move removed }
 }
 
-priv fn is_library(path: str) -> bool { path.ends_with("RuntimeLib.lua") || path.ends_with("Promise.lua") }
+priv fn is_library(path: str) -> bool { is_runtime(rojo.base_name(path)) }
+
+priv fn is_runtime(name: str) -> bool {
+    for lib in ["RuntimeLib", "Promise"] {
+        if name == "$lib.luau" || name == "$lib.lua" { return true }
+    }
+    false
+}
 
 /// Whether `said` has what roblox-ts says: `FILE:LINE: WHAT`, where `WHAT` can be a code.
 priv fn has_problem(said: str, wanted: str) -> bool {
@@ -134,8 +145,13 @@ priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fail
         let verdict = wanted[i][std.num.min(end + 1, wanted[i].len())..].trim()
         let one = fixture.build(extra)?
         if !verdict.starts_with("ok") {
-            for w in verdict.lines() {
-                if has_problem(one.wrong, w) { continue }
+            let touched = one.removed.clone()
+            for f in one.made {
+                if !is_library(f.0) { touched.push("wrote ${f.0}\n") }
+            }
+            for w in "$verdict\n$touched".lines() {
+                let is_file = w.starts_with("wrote ") || w.starts_with("removed ")
+                if w == "" || (if is_file { "\n$verdict\n".contains("\n$w\n") && "\n$touched".contains("\n$w\n") } else { has_problem(one.wrong, w) }) { continue }
                 std.sys.Stdio.eprintln("$name, $title: roblox-ts says `$w`, and Bloodmoon:\n${one.wrong}")
                 same = false
             }
@@ -150,6 +166,7 @@ priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fail
             }
             if !old { got.push("--- ${f.0}\n${if is_library(f.0) { "" } else { f.1.clone() }}") }
         }
+        got.push(one.removed)
         if one.wrong != "" { got = one.wrong.clone() }
         if got.trim() == verdict { continue }
         std.sys.Stdio.eprintln("$name, $title: this should be ok:\n$got")

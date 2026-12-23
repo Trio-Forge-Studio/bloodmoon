@@ -60,6 +60,7 @@ priv fn Parser.specifiers(mut p: Parser, imports: bool) -> Vec<u32> fails { Synt
         if type_only { p.pos += 1 }
         let first_at = p.pos
         let first = p.module_name()?
+        if imports && p.toks[first_at].tok is .Str && !p.at_word("as") { fail p.wanted("`as`") }
         if p.at_word("as") {
             p.pos += 1
             let name = if imports { p.ident()? } else { p.module_name()? }
@@ -77,9 +78,12 @@ priv fn Parser.specifiers(mut p: Parser, imports: bool) -> Vec<u32> fails { Synt
     out
 }
 
-/// A name on a module's side, which may be a reserved word such as `default`.
+/// A name on a module's side, which may be a reserved word such as `default`, or a string.
 priv fn Parser.module_name(mut p: Parser) -> u32 fails { Syntax } {
-    if p.at(.Str) { fail p.refuse("roblox-ts does not support string names in `import` and `export`") }
+    if p.at(.Str) {
+        if p.text_at(p.pos).contains("\\") { fail p.refuse("Bloodmoon does not support escapes in the names of `import` and `export`") }
+        return p.literal()
+    }
     if !p.at(.Word) { fail p.wanted("a name") }
     let from = p.pos
     let name = p.text_at(p.pos)
@@ -162,6 +166,9 @@ pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
     out
 }
 
+/// A name on a module's side: `a`, or what `"a"` holds.
+pub fn Ast.outer_name(a: Ast, id: u32) -> str { if a.nodes[id].data is .Str(raw) { raw.clone() } else { a.text(id) } }
+
 /// The text of a string node.
 pub fn Ast.spec_text(a: Ast, id: u32) -> str { if a.nodes[id].data is .Str(raw) { raw.clone() } else { "" } }
 
@@ -185,6 +192,7 @@ priv fn forms(text: str) -> str fails { Syntax } {
 test "every import parses" {
     assert forms("import 'a'; import a from 'a'; import * as b from 'b'; import {} from 'b'")? == "import false false 0 false true; import true false 0 false false; import false true 0 false false; import false false 0 false false"
     assert forms("import a, { b, default as c, type D, type as e } from 'a'; import f, * as g from 'a'")? == "import true false 4 false false; import true true 0 false false"
+    assert forms("import { 'a b' as c } from 'a'; export { c as 'd e', c as \"f\" }; export { 'x y' } from 'b'; export * as 'z' from 'b'")? == "import false false 1 false false; list 2 false false; list 1 true false; all true false"
     assert forms("import type A from 'a'; import type { B } from 'a'; import type from 'a'; import type from from 'a'; import x = require('a')")? == "import true false 0 true false; import false false 1 true false; import true false 0 false false; import true false 0 true false; require false"
 }
 

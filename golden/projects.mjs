@@ -1,20 +1,22 @@
 // node golden/projects.mjs [NAME]
-// Rewrites what stock roblox-ts 3.0.0 makes of the projects in golden/projects.
+// Rewrites what stock roblox-ts makes of the projects in golden/projects.
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
 // NAME/cases.txt       `=== a case`, then files that replace or join the project's: `--- PATH`
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
-// NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ
+// NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ,
+//                      then `wrote PATH` after what is wrong and `removed PATH` for old files
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
+const only = process.argv[2];
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -28,15 +30,55 @@ function files(dir) {
 	for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
 		const file = path.join(e.parentPath, e.name);
 		const name = slashes(path.relative(dir, file));
-		if (e.isFile() && !name.startsWith("node_modules/")) out.set(name, fs.readFileSync(file, "utf8"));
+		// What it keeps of a build for the next one is not Bloodmoon's to write.
+		if (e.isFile() && !name.startsWith("node_modules/") && !name.endsWith(".rbxtsc.tsbuildinfo")) out.set(name, fs.readFileSync(file, "utf8"));
 	}
 	return new Map([...out].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
+// roblox-ts is loaded once, since most of what a run of its command costs is loading it. It
+// remembers the folder it starts in, so every project is built in the same one.
+const dir = path.join(temp, "project");
+fs.mkdirSync(dir);
+process.chdir(dir);
+const load = createRequire(cli);
+const { DiagnosticService } = load("../TSTransformer/classes/DiagnosticService.js");
+let heard = "";
+const crash = why => {
+	if (why !== "exit") heard += `\n${why?.stack ?? why}\n`;
+	process.exitCode = 1;
+};
+process.on("unhandledRejection", crash);
+const { exit } = process;
+
+/** Runs `rbxtsc` in this process. Answers what it says, and its exit status. */
+async function rbxtsc(args) {
+	const write = [process.stdout.write, process.stderr.write];
+	process.stdout.write = process.stderr.write = text => ((heard += text), true);
+	process.exit = () => {
+		throw "exit";
+	};
+	process.argv = ["node", cli, ...args];
+	process.exitCode = 0;
+	heard = "";
+	delete load.cache[cli];
+	try {
+		load(cli);
+	} catch (e) {
+		crash(e);
+	}
+	for (let i = 0; i < 5; i++) await new Promise(done => setTimeout(done, 0));
+	const answer = { said: heard, status: process.exitCode };
+	[process.stdout.write, process.stderr.write] = write;
+	process.exit = exit;
+	process.exitCode = 0;
+	DiagnosticService.flush();
+	return answer;
+}
+
 /** Builds the project with `extra` files over it. Answers what is wrong, and the files made. */
-function build(name, extra) {
-	const dir = path.join(temp, "project");
-	fs.rmSync(dir, { recursive: true, force: true });
+async function build(name, extra) {
+	for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
 	fs.cpSync(path.join(here, name, "project"), dir, { recursive: true });
 	if (fs.existsSync(path.join(dir, "packages"))) fs.renameSync(path.join(dir, "packages"), path.join(dir, "node_modules"));
 	fs.mkdirSync(path.join(dir, "node_modules/@rbxts"), { recursive: true });
@@ -45,24 +87,28 @@ function build(name, extra) {
 	let args = fs.existsSync(given) ? fs.readFileSync(given, "utf8") : "";
 	for (const [file, text] of extra) if (file === "args.txt") args = text; else put(path.join(dir, file), text);
 	const before = files(dir);
-	const done = spawnSync("node", [cli, ...args.split(/\s+/).filter(a => a !== "")], { cwd: dir, encoding: "utf8" });
-	const said = slashes((done.stdout + done.stderr).replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(`${slashes(dir)}/`, "");
+	const done = await rbxtsc(args.split(/\s+/).filter(a => a !== ""));
+	const said = slashes(done.said.replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(new RegExp(`${slashes(dir)}/`, "gi"), "");
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
 	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ \w-]+): (.*(?:\n- .*|\nhttps.*)*)$/gm)) {
 		const where = at === undefined ? "" : `${at}:${line}: `;
-		wrong.add(`${where}${code === "TS roblox-ts" ? why.replaceAll("\n", " ") : code}`);
+		// The reason is JavaScript's own.
+		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
+		wrong.add(`${where}${code === "TS roblox-ts" ? told : code}`);
 	}
 	if (done.status !== 0 && wrong.size === 0) wrong.add(said.trim().replaceAll("\n", " "));
-	const made = new Map([...files(dir)].filter(([f]) => !before.has(f)));
-	return { wrong: [...wrong].sort(), made, said };
+	const after = files(dir);
+	const made = new Map([...after].filter(([f, text]) => before.get(f) !== text));
+	const removed = [...before.keys()].filter(f => !after.has(f)).map(f => `removed ${f}\n`);
+	return { wrong: [...wrong].sort(), made, removed, said };
 }
-const is_library = f => /(^|\/)(RuntimeLib|Promise)\.lua$/.test(f);
+const is_library = f => /(^|\/)(RuntimeLib|Promise)\.luau?$/.test(f);
 
 for (const name of fs.readdirSync(here)) {
-	if (process.argv[2] !== undefined && process.argv[2] !== name) continue;
-	const base = build(name, []);
+	if (only !== undefined && only !== name) continue;
+	const base = await build(name, []);
 	if (base.wrong.length > 0) throw new Error(`${name}: ${base.said}`);
 	fs.rmSync(path.join(here, name, "made"), { recursive: true, force: true });
 	put(path.join(here, name, "files.txt"), [...base.made.keys()].map(f => `${f}\n`).join(""));
@@ -74,15 +120,19 @@ for (const name of fs.readdirSync(here)) {
 	for (const one of fs.readFileSync(list, "utf8").split(/^=== /m).slice(1)) {
 		const [title, ...rest] = one.split(/^--- /m);
 		const extra = rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]);
-		const { wrong, made } = build(name, extra);
+		const { wrong, made, removed } = await build(name, extra);
 		out += `=== ${title}`;
 		if (wrong.length > 0) {
 			out += wrong.map(w => `${w}\n`).join("");
+			for (const f of made.keys()) if (!is_library(f)) out += `wrote ${f}\n`;
+			out += removed.join("");
 			continue;
 		}
 		out += "ok\n";
 		for (const [f, text] of made) if (base.made.get(f) !== text) out += `--- ${f}\n${is_library(f) ? "" : text}`;
+		out += removed.join("");
 	}
 	fs.writeFileSync(path.join(here, name, "cases.out.txt"), out);
 }
+process.chdir(os.tmpdir());
 fs.rmSync(temp, { recursive: true, force: true });

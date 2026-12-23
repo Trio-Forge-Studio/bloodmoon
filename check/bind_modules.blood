@@ -77,7 +77,7 @@ pub fn Bound.declare_imports(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
                 if space is .Some(n) { b.declare_import(a, n, s, Remote { file, name: EVERYTHING.clone(), type_only }) }
                 for i in items {
                     let .Specifier { name: n, from, type_only: one } = a.nodes[i].data else { continue }
-                    b.declare_import(a, n, i, Remote { file, name: a.text(from ?? n), type_only: type_only || one })
+                    b.declare_import(a, n, i, Remote { file, name: a.outer_name(from ?? n), type_only: type_only || one })
                 }
             }
             .ImportRequire { name, spec, type_only, .. } => b.declare_import(a, name, s, Remote { file: linked(a, spec), name: EQUALS.clone(), type_only })
@@ -183,8 +183,8 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         .ExportList { items, spec, type_only } => {
             for i in items {
                 let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
-                let source = a.text(from ?? name)
-                let e = Export { name: a.text(name), node: i, type_only: type_only || one }
+                let source = a.outer_name(from ?? name)
+                let e = Export { name: a.outer_name(name), node: i, type_only: type_only || one }
                 if spec is .Some(at) {
                     e.from = .Some(Remote { file: linked(a, at), name: move source, type_only: e.type_only })
                 } else {
@@ -199,7 +199,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
         .ExportAll { spec, name, type_only } => {
             let file = linked(a, spec)
             if name is .Some(n) {
-                b.add_export(mut out, Export { name: a.text(n), node: s, from: .Some(Remote { file, name: EVERYTHING.clone(), type_only }), type_only })
+                b.add_export(mut out, Export { name: a.outer_name(n), node: s, from: .Some(Remote { file, name: EVERYTHING.clone(), type_only }), type_only })
             } else {
                 out.stars.push(Star { node: s, file, type_only })
             }
@@ -533,7 +533,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             if space is .Some(n) { b.check_remote(a, n, EVERYTHING, spec) }
             for i in items {
                 let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
-                b.check_remote(a, from ?? n, a.text(from ?? n), spec)
+                b.check_remote(a, from ?? n, a.outer_name(from ?? n), spec)
             }
         }
         .ImportRequire { spec, .. } => { let _ = b.has_module(a, spec) }
@@ -550,7 +550,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
                 if !b.has_module(a, at) { return true }
                 for i in items {
                     let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
-                    b.check_remote(a, from ?? n, a.text(from ?? n), at)
+                    b.check_remote(a, from ?? n, a.outer_name(from ?? n), at)
                 }
                 return true
             }
@@ -564,6 +564,15 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
                 return true
+            }
+            // So does one that was imported as a type.
+            if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .Some(sym) && b.syms[sym].kind is .Import {
+                let t = b.targets.lookup(sym) ?? Meant { lost: true }
+                if t.type_only != TypeOnly.No {
+                    b.uses.insert(expr, sym)
+                    b.of[expr] = t.value
+                    return true
+                }
             }
             b.visit(a, expr)
         }
