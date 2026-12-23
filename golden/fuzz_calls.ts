@@ -52,6 +52,11 @@ function calls(n = calls()): number { return 7 + n; }
 
 // Members of an enum do not narrow, and a keyword type takes no arguments.
 print(Outer.C ?? Outer.C ?? Outer, "a" as string < "b");
+switch (text) {
+	case Outer[Outer.B]:
+	case Outer[(Outer.B)]:
+		print(1);
+}
 if (maybe) 1; else {
 	// roblox-ts writes this twice
 }

@@ -196,6 +196,20 @@ if _condition_3 == nil then
 	end
 end
 print(_condition_3, "a" < "b")
+local _exp_3 = text
+repeat
+	local _fallthrough = false
+	if _exp_3 == Outer[Outer.B] then
+		_fallthrough = true
+	end
+	if not _fallthrough then
+		local _caseValue = Outer[(Outer.B)]
+		_fallthrough = _exp_3 == _caseValue
+	end
+	if _fallthrough then
+		print(1)
+	end
+until true
 if maybe ~= 0 and maybe == maybe and maybe then
 	local _ = 1
 	-- roblox-ts writes this twice
