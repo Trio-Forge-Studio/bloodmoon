@@ -1,0 +1,118 @@
+declare const part: Part;
+declare const model: Model;
+declare const player: Player;
+declare const thing: Instance;
+declare const maybe: BasePart | undefined;
+declare const v: Vector3;
+declare const cf: CFrame;
+declare const remote: RemoteEvent<(amount: number, why?: string) => void>;
+declare const ask: RemoteFunction<(id: number) => string>;
+declare const value: unknown;
+declare const material: Enum.Material;
+// ---
+print(part.Sise);
+print(part.name);
+part.Size = 5;
+part.Size.X = 5;
+part.ClassName = "Part";
+part.Anchored = "yes";
+part.Material = Enum.KeyCode.A;
+part.Material = "Wood";
+part.Material = Enum.Material.Wod;
+part.Parent = undefined;
+part.Parent = 5;
+part.Name = 5;
+print(maybe.Name);
+print(maybe?.Name.size());
+print(thing.Size);
+{ if (thing.IsA("BasePart")) print(thing.Size); }
+{ if (!thing.IsA("BasePart")) print(thing.Size); }
+{ if (thing.IsA("Bsepart")) print(1); }
+{ if (classIs(thing, "Part")) print(thing.Size); }
+{ if (classIs(thing, "BasePart")) print(1); }
+print(game.GetService("Player"));
+print(game.GetService("Players").LocalPlayer.Nam);
+print(game.Workspace.Baseplate);
+print(new Instance("Prt"));
+print(new Instance("BasePart"));
+print(new Instance("Part", 5));
+print(new Vector3(1, 2, "3"));
+print(new Vector3(1, 2, 3, 4));
+print(new CFrame("x"));
+print(v + v);
+print(v.add(5));
+print(v.mul("x"));
+print(v.mul(cf));
+print(cf.mul(v).X);
+print(cf.mul(cf).X);
+print(cf.mul(5));
+print(cf.sub(cf));
+print(v === cf);
+print(v < v);
+v.X += 1;
+part.Touched.Connect((other: number) => print(other));
+part.Touched.Connect((other) => print(other.Size, other.Nme));
+part.Touched.Connect((a, b) => print(a, b));
+part.Touched.Fire(part);
+part.Touched.Connect();
+part.GetPropertyChangedSignal("Sise").Connect(() => print(1));
+part.GetPropertyChangedSignal("Size").Connect((x) => print(x));
+part.GetPropertyChangedSignal("Destroy");
+remote.FireServer("x");
+remote.FireServer(1, 2);
+remote.FireServer();
+remote.FireClient(player, "x");
+remote.FireClient(1);
+remote.FireAllClients(1, "x", 2);
+remote.OnServerEvent.Connect((p, amount) => print(p.Name, amount + 1));
+remote.OnClientEvent.Connect((amount, why) => print(amount + 1, why.size()));
+{ const s: number = ask.InvokeServer(1); print(s); }
+ask.InvokeServer("x");
+ask.OnServerInvoke = (p, id) => 5;
+print(typeIs(value, "Vectr3"));
+{ if (typeIs(value, "Vector3")) print(value.X, value.W); }
+{ if (typeIs(value, "table")) print(value.x); }
+print(material.Value.size());
+print(material.Nme);
+{ const m: Enum.Material.Wood = material; print(m); }
+{ const m: Enum.Mat = material; print(m); }
+{ const m: Enum = material; print(m); }
+{ if (material === Enum.Material.Wood) print(material === Enum.Material.Neon); }
+print(material === Enum.KeyCode.A);
+print(model.FindFirstChild(5));
+print(model.FindFirstChild("x").Name);
+print(model.WaitForChild("x").Name);
+print(model.WaitForChild("x", 5).Name);
+print(model.GetChildren()[0].Size);
+print(model.PrimaryPart.Position);
+model.PivotTo(v);
+new TweenInfo("x");
+game.GetService("TweenService").Create(part, new TweenInfo(1), { Sise: 1 });
+game.GetService("TweenService").Create(part, new TweenInfo(1), { Size: 1 });
+game.GetService("TweenService").Create(part, new TweenInfo(1), { Name: "x" });
+print(math.max("x"));
+print(math.maximum(1));
+print(string.format("x"));
+task.wait("x");
+task.spawn((n: number) => print(n), "x");
+task.delay(1);
+print(os.date("x").year);
+print(workspace.Gravity.X);
+print(script.Parent.Name);
+print(script.Source);
+print(tostring());
+print(pairs(5));
+print(new Map<string, number>([[1, 2]]));
+print([1, 2].sizes());
+print("abc".length);
+print([1].length);
+print("abc".split("").join(5));
+print(Color3.fromRGB("x"));
+print(new BrickColor("nope"));
+print(new RaycastParams(1));
+const service: Service = part; print(service);
+const either: Part | Model = thing; print(either);
+const inst: Instance = part; print(inst);
+const back: Part = inst2; print(back);
+const lit: { Name: string } = part; print(lit);
+const fake: Part = { Name: "x" }; print(fake);
