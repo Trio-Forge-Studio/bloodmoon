@@ -22,28 +22,87 @@ pub fn Checker.promised(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     }
 }
 
-/// `ty` with every promise in it settled, and type parameters left as they are.
+/// `ty` with every promise in it settled. What waits for a type parameter stays as it is.
 pub fn Checker.unpromised(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let out: Vec<u32> = []
     for part in c.t.parts(ty) {
+        if c.awaits_param(a, part) {
+            out.push(part)
+            continue
+        }
         out.push(if c.promised(a, part) is .Some(inner) { c.unpromised(a, inner) } else { part })
     }
     c.t.union(out)
 }
 
+/// The conditional type that `Awaited` is an alias of.
+priv fn Checker.awaited_node(c: Checker, a: syntax.Ast) -> Option<u32> {
+    let sym = c.b.lib_type("Awaited")
+    if sym == NO_SYM { return .None }
+    let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    .Some(ty)
+}
+
+/// The `T` of an `Awaited<T>`.
+priv fn Checker.awaited_param(c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Cond { node, args } = c.t.kinds[ty] else { return .None }
+    let alias = c.awaited_node(a) ?? node + 1
+    if alias == node { .Some(args[0]) } else { .None }
+}
+
+/// Whether awaiting `ty` must wait for a type parameter, as TypeScript's `isAwaitedTypeNeeded`.
+priv fn Checker.awaits_param(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if ty == ANY || c.awaited_param(a, ty) is .Some(_) || !c.is_generic_object(a, ty) { return false }
+    let bound = c.base_bound(a, ty)
+    let .Some(b) = bound else { return true }
+    if b == ty || b == ANY || b == UNKNOWN { return true }
+    for part in c.t.parts(b) {
+        if c.says_nothing(a, part) { return true }
+        if c.promised(a, part) is .Some(_) || c.has_then(a, part) { return true }
+    }
+    false
+}
+
+/// Whether `ty` is `object`, `{}` or an object type without members, which a promise fits too.
+priv fn Checker.says_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .NonPrimitive => true
+        .Object(shape) => {
+            let s: view Shape = c.t.shapes[shape]
+            s.props.len() == 0 && s.calls.len() == 0 && s.news.len() == 0 && shape_indexes(s).len() == 0
+        }
+        .Ref { sym, .. } => {
+            let _ = c.list_members(a, sym)
+            c.is_empty(sym)
+        }
+        _ => false
+    }
+}
+
+priv fn Checker.has_then(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Some(p) = c.prop(a, ty, "then") else { return false }
+    c.calls_of(a, p.ty).len() > 0
+}
+
+/// `ty` with each `Awaited<T>` in it as `T`.
+priv fn Checker.unwrapped(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    c.t.union([c.awaited_param(a, p) ?? p for p in c.t.parts(ty)])
+}
+
 /// What `await` gives for a value of type `ty`.
 priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
-    let out = c.unpromised(a, ty)
-    for part in c.t.parts(out) {
-        let kind = c.t.kinds[part].clone()
-        // TypeScript makes these an `Awaited<T>`.
-        let open = kind is .Param { bound, .. } && (bound is .None || (bound is .Some(b) && (b == UNKNOWN || b == ANY || b == DEFINED)))
-        if open { c.report(node, 0, "Bloodmoon cannot await a type parameter yet") }
-        if c.prop(a, part, "then") is .Some(p) && c.calls_of(a, p.ty).len() > 0 {
+    let out: Vec<u32> = []
+    for part in c.t.parts(c.unpromised(a, ty)) {
+        if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
+            out.push(c.cond_type(a, alias, [part]))
+            continue
+        }
+        if c.awaited_param(a, part) is .None && c.has_then(a, part) {
             c.report(node, 0, "Bloodmoon can only await a `Promise`, not another type with a method `then`")
         }
+        out.push(part)
     }
-    out
+    c.t.union(out)
 }
 
 /// Types `await expr`.
@@ -76,7 +135,8 @@ pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option
 pub fn Checker.outer_return(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 {
     if is_generator(a, func) { return c.generator_type(a, func, ty) }
     if !mods_of(a, func).is_async { return ty }
-    let plain = c.unpromised(a, ty)
+    let settled = c.unpromised(a, ty)
+    let plain = c.unwrapped(a, settled)
     c.promise_of(plain)
 }
 
