@@ -10,7 +10,8 @@
 // `{ "$fn": [a, b] }` is a function that answers `a`, then `b`, then `a`, and prints its calls.
 // `{ "$throws": "why" }` is one that throws, `{ "$method": [a] }` one that takes a `self`. `{ "$iter": [v] }` is an iterable function and
 // `{ "$gen": [v] }` a generator; `{ "$map": [[k, v]] }`, `{ "$set": [v] }` and `{ "$nil": true }`
-// are what they say. Give a map or a set one entry: Luau keeps no order.
+// are what they say. In a function's or an iterable's list, `{ "$several": [a, b] }` is a `LuaTuple`.
+// Give a map or a set one entry: Luau keeps no order.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

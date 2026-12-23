@@ -57,7 +57,21 @@ local function run(job: any): { string }
 		say(table.concat(parts, " "))
 	end
 
-	local function make(v: any, name: string): any
+	local make: (v: any, name: string) -> any
+
+	-- The values of a `LuaTuple`, or the one value `v` is.
+	local function answer(v: any, name: string): ...any
+		if type(v) ~= "table" or not v["$several"] then
+			return make(v, name)
+		end
+		local values = {}
+		for i, x in v["$several"] do
+			values[i] = make(x, name)
+		end
+		return table.unpack(values, 1, #v["$several"])
+	end
+
+	function make(v: any, name: string): any
 		if type(v) ~= "table" then
 			return v
 		elseif v["$nil"] then
@@ -74,9 +88,12 @@ local function run(job: any): { string }
 		elseif v["$iter"] or v["$gen"] then
 			-- Starts over once it has ended, as a new loop over it would in JavaScript.
 			local values, at = v["$iter"] or v["$gen"], 0
-			local function next(): any
+			local function next(): ...any
 				at = if at == #values then 0 else at + 1
-				return if at == 0 then nil else make(values[at], name)
+				if at == 0 then
+					return nil
+				end
+				return answer(values[at], name)
 			end
 			if v["$iter"] then
 				return next
@@ -96,7 +113,10 @@ local function run(job: any): { string }
 				end
 				say(`{name}({table.concat(args, ", ")})`)
 				calls += 1
-				return if #answers > 0 then make(answers[(calls - 1) % #answers + 1], name) else nil
+				if #answers == 0 then
+					return nil
+				end
+				return answer(answers[(calls - 1) % #answers + 1], name)
 			end
 		end
 		local out = {}

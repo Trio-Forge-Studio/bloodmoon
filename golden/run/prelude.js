@@ -42,6 +42,7 @@
 			};
 		}
 		if (v.$map) return new Map(v.$map.map(([k, x]) => [make(k, name), make(x, name)]));
+		if (v.$several) return make(v.$several, name);
 		if (v.$set) return new Set(v.$set.map(x => make(x, name)));
 		if (Array.isArray(v)) return v.map(x => make(x, name));
 		return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, make(x, `${name}.${k}`)]));
