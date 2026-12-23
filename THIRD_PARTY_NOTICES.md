@@ -1,9 +1,10 @@
 # Third-party notices
 
-Bloodmoon contains work from the projects below. Most of it is code translated into Blood
-and changed to fit Bloodmoon. Some of it is text copied as it is: error messages, and the
-runtime library that goes into every compiled project. Each project's license and copyright
-notice follows in full.
+Bloodmoon is under the MIT license, in [LICENSE](LICENSE). It contains work from the
+projects below, and that work keeps the license of the project it comes from. Most of it is
+code translated into Blood and changed to fit Bloodmoon. Some of it is text copied as it is:
+error messages, and the runtime library that goes into every compiled project. Each
+project's license and copyright notice follows in full.
 
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|

@@ -46,3 +46,8 @@ node golden/conformance.mjs
 Keep them small: open one as soon as one useful piece works. Rebase on `main` and run the
 checks again before it is merged. Say in the description what is now supported, what is still
 refused, and what you ran.
+
+Bloodmoon is under the [MIT license](LICENSE), and what you contribute is under it too. Code
+you port from another project keeps that project's license. Add its notice to
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and say in the pull request where the code
+comes from.
