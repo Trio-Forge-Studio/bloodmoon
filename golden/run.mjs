@@ -52,7 +52,7 @@ function luauOf(name) {
 	const golden = path.join(here, `${name}.luau`);
 	if (fs.existsSync(golden)) return fs.readFileSync(golden, "utf8");
 	const exe = process.env.BLOODMOON ?? path.join(root, "bloodmoon.exe");
-	const done = spawnSync(exe, [`golden/${sourceOf(name)}`], { cwd: root, encoding: "utf8" });
+	const done = spawnSync(exe, ["--project", "oracle", `golden/${sourceOf(name)}`], { cwd: root, encoding: "utf8" });
 	if (done.status !== 0) throw new Error(done.stderr);
 	return done.stdout;
 }

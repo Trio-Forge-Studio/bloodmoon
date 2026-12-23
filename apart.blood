@@ -1,0 +1,73 @@
+namespace bloodmoon
+
+/// Compiles each module on its own, for the tests' many small files: the library is read and
+/// bound once for all of them. None may import another. The answers are in the same order,
+/// and a refusal's only file is the module.
+pub fn compile_apart(move shared: syntax.Ast, modules: Vec<Source>) -> Vec<Result<str, Refusal>> {
+    let a = move shared
+    let broken: Vec<Option<Refusal>> = []
+    // Where each module is in the program.
+    let places: Vec<u64> = []
+    for s in modules {
+        places.push(a.files.len())
+        // One that does not parse must leave nothing behind.
+        let why = unreadable(s)
+        if why is .None {
+            a = syntax.parse_file(move a, s.path, s.text) catch {
+                syntax.Syntax { at, text } => { return [.Err(unread(s, at, text)) for _ in modules] }
+            }
+        }
+        broken.push(move why)
+    }
+    let c = check.check(a)
+    let by_file: Vec<Vec<check.Diag>> = []
+    for _ in a.files { by_file.push([]) }
+    for d in c.diags { by_file[a.file_of(d.node)].push(d.clone()) }
+    let out: Vec<Result<str, Refusal>> = []
+    for i in 0..modules.len() {
+        if broken[i] is .Some(refusal) {
+            out.push(.Err(refusal.clone()))
+            continue
+        }
+        let at = places[i]
+        let found = report.before_lowering(a, at, by_file[at], false)
+        let code = ""
+        if found.len() == 0 {
+            let done = lower.file(move c, a, at, lower.Place.standard())
+            for d in done.diags { found.push(d.locate(a)) }
+            code = done.code.clone()
+            c = move done.checker
+        }
+        if found.len() == 0 {
+            out.push(.Ok(move code))
+            continue
+        }
+        syntax.tidy(mut found)
+        for p in mut found { p.file = 0 }
+        out.push(.Err(Refusal { files: [a.files[at].clone()], problems: move found }))
+    }
+    out
+}
+
+/// Why a module does not parse, if it does not.
+priv fn unreadable(s: Source) -> Option<Refusal> {
+    try {
+        let _ = syntax.parse_file(syntax.Ast.new(), s.path, s.text)?
+        .None
+    } catch {
+        syntax.Syntax { at, text } => .Some(unread(s, at, text))
+    }
+}
+
+test "modules compiled apart do not see each other" {
+    let sources: Vec<Source> = [
+        Source { path: "a.ts", text: "const mine = 1; export { mine };" },
+        Source { path: "b.ts", text: "const mine = ;" },
+        Source { path: "c.ts", text: "export const other = mine;" },
+        Source { path: "d.ts", text: "export const mine = 'x';" }
+    ]
+    let made = compile_apart(syntax.Ast.new(), sources)
+    assert made.len() == 4 && made[0].is_ok() && made[3].is_ok()
+    assert made[1] is .Err(broken) && report.plain(broken.files, broken.problems).starts_with("b.ts:1:14: error ")
+    assert made[2] is .Err(unknown) && report.plain(unknown.files, unknown.problems) == "c.ts:1:22: error TS2304: Cannot find name 'mine'.\n"
+}

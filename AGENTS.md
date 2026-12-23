@@ -47,6 +47,14 @@ node, name it in `syntax/dump.blood` and there.
   the code or place differs, `// wording: why` when only the text does.
 - After a refresh, read the diff of the expected files. A change you did not mean is a bug.
 
+- Everything compiles with the real `@rbxts` declarations that `oracle/setup.mjs` installs; there
+  is no small library to add a global to. In a test, `installed()?` is their tree, and
+  `syntax.Ast.new()` is enough when no global is needed: `compile(installed()?, "a.ts", text)`.
+  `compile_apart` compiles many small files with one reading of the library. A test may take
+  30 seconds at most. (`stand_in()`, `compile(path, text)` and `check.libraries()` are gone; drop
+  changes to `check/lib*.blood` when you rebase.)
+- By hand, a fixture needs `./bloodmoon.exe --project oracle golden/NAME.ts`.
+
 - `golden/pending.txt` lists the fixtures and cases that still come out as roblox-ts 3.0.0 had
   them. Take a line out when it is right again; `blood test` fails until you do. Do not add
   lines, except for a branch begun before the pin moved.

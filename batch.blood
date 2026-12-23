@@ -3,56 +3,26 @@ namespace bloodmoon
 /// Compiles DIR/0.ts, DIR/1.ts and so on, for `golden/fuzz`. What the command line would
 /// print for N.ts goes to N.out, after a line saying `ok` or `refused`. The files share one
 /// checker, which is much faster than a run for each.
-pub fn batch(shared: syntax.Ast, dir: str) -> u8 needs { std.sys.Fs } {
-    let a = shared.clone()
-    let refused: Vec<str> = []
+pub fn batch(move shared: syntax.Ast, dir: str) -> u8 needs { std.sys.Fs } {
+    let sources: Vec<Source> = []
     try {
-        while std.sys.Fs.exists("$dir/${refused.len()}.ts")? {
-            let path = "${refused.len()}.ts"
+        while std.sys.Fs.exists("$dir/${sources.len()}.ts")? {
+            let path = "${sources.len()}.ts"
             let text = try { std.sys.Fs.read_text("$dir/$path")? } catch {
                 std.sys.IoError { .. } => { return 1 }
                 std.Malformed { .. } => "\"not UTF-8"
             }
-            let why = syntax_error(path, text)
-            if why == "" {
-                a = syntax.parse_file(move a, path, text)?
-            }
-            refused.push(move why)
+            sources.push(Source { path: move path, text: move text })
         }
-        let c = check.check(a)
-        for file in 0..a.files.len() { refused[module_number(a, file)].push(report.lines(a, report.before_lowering(a, file, c.diags, false))) }
-        for file in 0..a.files.len() {
-            if a.files[file].origin != syntax.Origin.Module { continue }
-            let i = module_number(a, file)
-            if refused[i] != "" { continue }
-            let done = lower.file(move c, a, file, lower.Place.standard())
-            let why = report.lines(a, [d.locate(a) for d in done.diags])
-            c = move done.checker
-            if why == "" { std.sys.write_text("$dir/$i.out", "ok\n${done.code}")? }
-            refused[i] = move why
-        }
-        for i in 0..refused.len() {
-            if refused[i] != "" { std.sys.write_text("$dir/$i.out", "refused\n${refused[i]}")? }
+        let made = compile_apart(move shared, sources)
+        for i in 0..made.len() {
+            std.sys.write_text("$dir/$i.out", match made[i] {
+                .Ok(code) => "ok\n$code"
+                .Err(refusal) => "refused\n${report.plain(refusal.files, refusal.problems)}"
+            })?
         }
         0
     } catch {
         std.sys.IoError { .. } => 1
-        syntax.Syntax { .. } => 1
     }
-}
-
-priv fn syntax_error(path: str, text: str) -> str {
-    try {
-        let _ = syntax.parse_file(syntax.Ast.new(), path, text)?
-        ""
-    } catch {
-        syntax.Syntax { at, text: why } => "${at_place(path, text, at, why)}\n"
-    }
-}
-
-/// The N of a file called N.ts. A library's file blames the first program.
-priv fn module_number(a: syntax.Ast, file: u64) -> u64 {
-    let path = a.files[file].path.clone()
-    if a.files[file].origin != syntax.Origin.Module { return 0 }
-    std.num.parse_u64(path[0..path.len() - 3]) ?? 0
 }

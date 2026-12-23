@@ -15,6 +15,18 @@ pub fn Options.standard(dir: str) -> Options {
     Options { dir: dir.clone(), type_roots: [std.path.join(dir, "node_modules/@rbxts")], types: .None }
 }
 
+/// The nearest folder around `file` whose packages include the compiler's own types.
+pub fn find_project(file: str) -> Option<str> needs { std.sys.Fs } {
+    let dir = real_path(std.path.parent(file) ?? ".")
+    if dir == "" { dir = real_path(".") }
+    loop {
+        if is_dir(std.path.join(dir, "node_modules/@rbxts/compiler-types")) { return .Some(dir) }
+        let up = std.path.parent(dir) ?? dir.clone()
+        if up == dir || up == "" { return .None }
+        dir = move up
+    }
+}
+
 /// Declarations that cannot be loaded, and TypeScript's number for why.
 pub struct Missing {
     pub code: u32
@@ -39,6 +51,17 @@ pub struct Loader {
 }
 
 pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new(), real_dirs: Map.new() } }
+
+/// The declarations every module of the project in `dir` sees, parsed.
+pub fn standard(dir: str) -> syntax.Ast needs { std.sys.Fs } fails { Missing, Broken } {
+    // roblox-ts cannot start without these either.
+    for package in ["compiler-types", "types"] {
+        if !is_dir(std.path.join(dir, "node_modules/@rbxts/$package")) { fail Missing { code: 0, text: "@rbxts/$package is not installed in $dir/node_modules" } }
+    }
+    let l = Loader.new(Options.standard(dir))
+    l.packages()?
+    l.parse()?
+}
 
 /// Every global declaration file of a project, beyond those its modules refer to.
 pub fn Loader.packages(mut l: Loader) needs { std.sys.Fs } fails { Missing } {

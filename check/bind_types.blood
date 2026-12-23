@@ -52,6 +52,29 @@ pub fn Bound.visit_mapped(mut b: Bound, a: syntax.Ast, param: u32, renamed: Opti
     b.pop()
 }
 
+/// The aliases TypeScript works out itself, with one type parameter.
+const OWN_ALIASES: [str; 5] = ["Uppercase", "Lowercase", "Capitalize", "Uncapitalize", "NoInfer"]
+
+/// Reads the `intrinsic` of `type Uppercase<S> = intrinsic`. Answers whether `id` is one: it
+/// is a name like any other elsewhere.
+pub fn Bound.visit_own_alias(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
+    let .Alias { name, type_params, ty, .. } = a.nodes[a.parent(id)].data else { return false }
+    if ty != id { return false }
+    if a.origin(id) is .Global | .Roblox { return true }
+    let text = a.text(name)
+    let known = for own in OWN_ALIASES {
+        if own == text { break type_params.len() == 1 }
+    } else {
+        false
+    }
+    if known {
+        b.report(id, 0, "Bloodmoon does not support declaring `$text` yet")
+    } else {
+        b.report(id, 2795, "The 'intrinsic' keyword can only be used to declare compiler provided intrinsic types.")
+    }
+    true
+}
+
 test "inferred and mapped names resolve only where they are in scope" {
     let src = "type A<T> = T extends [infer U, infer U] ? { [K in keyof U]: K } : U;"
     let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?

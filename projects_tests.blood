@@ -54,7 +54,7 @@ priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcom
         let to = if file.0.starts_with("packages/") { "node_modules/${file.0[9..]}" } else { file.0.clone() }
         put("$dir/$to", file.1)?
     }
-    // What the packages of these names declare is in the stand-in library.
+    // What the packages of these names declare is in `shared`.
     for p in ["types", "compiler-types"] { put("$dir/node_modules/@rbxts/$p/index.d.ts", "")? }
     let args = f.args.clone()
     for file in extra {
@@ -106,10 +106,14 @@ priv fn has_problem(said: str, wanted: str) -> bool {
 }
 
 /// Compares a fixture of `golden/projects` with what roblox-ts made of it.
-priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.Malformed } {
+priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.Malformed, NotInstalled } { same_part(name, 0, 1)? }
+
+/// The same with only every case out of `parts` from the one at `part`, as a test may not
+/// take long.
+priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, std.Malformed, NotInstalled } {
     let from = "golden/projects/$name"
     let same = true
-    let .Ok(shared) = stand_in() else { return false }
+    let shared = installed()?
     let args = if std.sys.Fs.exists("$from/args.txt")? { std.sys.Fs.read_text("$from/args.txt")? } else { "" }
     let fixture = Fixture { files: listing("$from/project")?, args: move args, shared: move shared }
     let base = fixture.build([])?
@@ -134,6 +138,7 @@ priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.s
     let wanted = "\n${std.sys.Fs.read_text("$from/cases.out.txt")?}".split("\n=== ")
     assert given.len() == wanted.len()
     for i in 1..given.len() {
+        if i % parts != part { continue }
         let extra: Vec<(str, str)> = []
         let files = given[i].split("\n--- ")
         for k in 1..files.len() {
@@ -175,8 +180,16 @@ priv fn same_project(name: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.s
     same
 }
 
-test "a game compiles as roblox-ts has it" {
-    provide { std.sys.Host } { assert same_project("game")? }
+test "a game compiles as roblox-ts has it: 1" {
+    provide { std.sys.Host } { assert same_part("game", 0, 3)? }
+}
+
+test "a game compiles as roblox-ts has it: 2" {
+    provide { std.sys.Host } { assert same_part("game", 1, 3)? }
+}
+
+test "a game compiles as roblox-ts has it: 3" {
+    provide { std.sys.Host } { assert same_part("game", 2, 3)? }
 }
 
 test "a model compiles as roblox-ts has it" {

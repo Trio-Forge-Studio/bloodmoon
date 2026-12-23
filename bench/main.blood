@@ -3,9 +3,9 @@ namespace bench
 /// Measures each stage of the compiler. `node bench/run.mjs` builds and runs it.
 ///
 ///     bench gen LINES FILE     writes a program of at least LINES lines
-///     bench stages RUNS FILE   runs every stage, answering for each a line with its
+///     bench stages RUNS FILE   with a small library, runs every stage, answering for each a line with its
 ///                              microseconds, allocations, bytes allocated and peak memory
-///     bench real RUNS FILE     the same, with the real declarations in place of the small ones
+///     bench real RUNS FILE     the same, with the real declarations
 ///     bench parse RUNS FILE    the same, but only scans and parses
 ///     bench grow 1 CASE|all    runs the programs of `grow.blood`
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
@@ -29,7 +29,7 @@ priv fn run(what: str, n: u64, path: str) -> u8 needs { std.sys.Fs, std.sys.Stdi
     } else {
         let text = std.sys.Fs.read_text(path)?
         for _ in 0..n {
-            let shared = if what == "real" { real() } else { stand_in() }
+            let shared = if what == "real" { real() } else { small() }
             for s in stages(move shared, path, text, what != "parse") { say(s) }
         }
     }
@@ -75,9 +75,27 @@ priv struct Stage {
 
 priv fn say(s: Stage) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${s.name} ${s.us} ${s.allocs} ${s.bytes} ${s.peak}") }
 
-/// The declarations the tests are compiled with.
-priv fn stand_in() -> syntax.Ast {
-    syntax.parse_as(syntax.Ast.new(), "lib.d.ts", check.library(), .Roblox) catch { syntax.Syntax { .. } => syntax.Ast.new() }
+/// The few globals the programs here use. The real declarations would hide how a stage grows
+/// behind what they cost themselves.
+const SMALL: str = r#"
+interface String { size(): number; upper(): string }
+interface ReadonlyArray<T> extends Iterable<T> {
+	size(): number;
+	forEach(callback: (value: T, index: number, array: ReadonlyArray<T>) => void): void;
+	map<U>(callback: (value: T, index: number, array: ReadonlyArray<T>) => U): Array<U>;
+	filter<S extends T>(callback: (value: T, index: number, array: ReadonlyArray<T>) => value is S): Array<S>;
+	filter(callback: (value: T, index: number, array: ReadonlyArray<T>) => boolean | undefined): Array<T>;
+	reduce<U>(callback: (acc: U, value: T, index: number, array: ReadonlyArray<T>) => U, initial: U): U;
+}
+interface Array<T> extends ReadonlyArray<T> { push(...items: Array<T>): number }
+interface Iterable<T> {}
+declare function print(...params: Array<unknown>): void;
+declare function error(message?: unknown, level?: number): never;
+declare function typeIs(value: any, type: "string"): value is string;
+"#
+
+priv fn small() -> syntax.Ast {
+    syntax.parse_as(syntax.Ast.new(), "small.d.ts", SMALL, .Global) catch { syntax.Syntax { .. } => syntax.Ast.new() }
 }
 
 /// The declarations of the project in `oracle/`, as stages of their own.
