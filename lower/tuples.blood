@@ -5,15 +5,29 @@ namespace lower
 /// without the table finds the call in it with `tuple_call`.
 pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
     // Not the type of `id`, which a cast or a chain that may stop has changed.
+    if l.c.is_lua_tuple(l.bound(l.given_by(a, id))) { .Array([move value]) } else { value }
+}
+
+/// `gathered` for the value of a macro. One that may be missing is held in a table already.
+pub fn Lower.gathered_macro(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
+    let ty = l.bound(l.given_by(a, id))
+    if l.c.is_lua_tuple(ty) { return .Array([move value]) }
+    for part in l.c.t.parts(ty) {
+        if value.is_call() && !is_statement(a, id) && l.c.is_lua_tuple(l.bound(part)) { return luau.paren(move value) }
+    }
+    value
+}
+
+/// The type the function that `id` calls gives.
+priv fn Lower.given_by(mut l: Lower, a: syntax.Ast, id: u32) -> u32 {
+    if l.c.node_sig.lookup(id) is .Some(sig) { return l.c.t.sigs[sig].ret }
     let ty = l.type_of(a, id)
-    if l.c.node_sig.lookup(id) is .Some(sig) { ty = l.c.t.sigs[sig].ret }
-    if is_chained(a, id) { ty = l.c.non_null(ty) }
-    if l.c.is_lua_tuple(l.bound(ty)) { .Array([move value]) } else { value }
+    if is_chained(a, id) { l.c.non_null(ty) } else { ty }
 }
 
 /// `f()[n]` of a `LuaTuple`, as `(select(n + 1, f()))`.
 pub fn Lower.pick(l: Lower, move from: luau.Expr, move by: luau.Expr) -> luau.Expr {
-    if !(by is .Num(text) && is_zero(text)) { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
+    if luau.literal_value(by) != .Some(0.0) { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
     luau.paren(move from)
 }
 
