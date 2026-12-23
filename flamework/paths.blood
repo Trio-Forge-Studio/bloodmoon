@@ -6,6 +6,8 @@ namespace flamework
 pub struct Layout {
     /// The folder paths are written from.
     pub dir: str
+    /// The folder of `package.json`.
+    pub root: str
     pub translator: rojo.Translator
     /// None without a Rojo project.
     pub resolver: Option<rojo.Resolver>
@@ -16,22 +18,112 @@ priv fn Pass.path_text(w: Pass, ty: u32) -> str fails { Refused } {
     w.string_of(ty) ?? fail Refused { text: "Path is invalid, expected string literal and got: ${w.c.t.show(ty)}" }
 }
 
+/// What a path of the source becomes in the output. The original takes two characters off one
+/// without a folder, as if it were `./NAME`.
+priv fn Layout.output(at: Layout, given: str) -> str {
+    let read = given.clone()
+    if !given.contains("/") {
+        let from: u64 = 0
+        for _ in 0..2 {
+            if from < given.len() { from += 1 }
+            while !given.is_char_boundary(from) { from += 1 }
+        }
+        read = given[from..given.len()].clone()
+    }
+    at.translator.output(rojo.join(at.dir, read))
+}
+
+/// The output of a source file that a glob found, as `flamework.build` has it: the original
+/// does not know of the extension `.luau`.
+priv fn Layout.noted(at: Layout, found: str) -> str {
+    let out = rojo.relative(at.root, at.output(found))
+    if out.ends_with(".luau") && !found.ends_with(".luau") { out[0..out.len() - 1].clone() } else { out }
+}
+
 /// A list with where the file or folder that `ty` spells is in Roblox.
 pub fn Pass.path_list(w: Pass, ty: u32) -> str fails { Refused } {
     let given = w.path_text(ty)?
-    let .Some(at) = w.p.layout else { fail Refused { text: "Bloodmoon does not know where this program goes in Roblox" } }
+    let .Some(at) = w.p.layout else { fail nowhere() }
     let place: Option<Vec<str>> = .None
-    // The original takes two characters off a path without a folder, as if it were `./NAME`.
-    let read = given.clone()
-    if !given.contains("/") {
-        let at: u64 = 0
-        for _ in 0..2 {
-            if at < given.len() { at += 1 }
-            while !given.is_char_boundary(at) { at += 1 }
-        }
-        read = given[at..given.len()].clone()
-    }
-    if at.resolver is .Some(r) { place = r.place(at.translator.output(rojo.join(at.dir, read))) }
+    if at.resolver is .Some(r) { place = r.place(at.output(given)) }
     let .Some(names) = place else { fail Refused { text: "Could not find Rojo data for '$given'" } }
     "[[${std.text.join([literal(n) for n in names], ", ")}]]"
+}
+
+priv fn nowhere() -> Refused { Refused { text: "Bloodmoon does not know where this program goes in Roblox" } }
+
+/// The name under which the game finds the files of the glob that `ty` spells.
+pub fn Pass.path_glob(mut w: Pass, a: syntax.Ast, node: u32, ty: u32) -> str fails { Refused } {
+    let glob = w.path_text(ty)?
+    let .Some(at) = w.p.layout.clone() else { fail nowhere() }
+    let file = a.files[a.file_of(node)].path.clone()
+    if glob.starts_with(".") { glob = rojo.relative(at.root, rojo.join(rojo.parent(file), glob)) }
+    let _ = steps_of(glob)?
+    w.p.build.add_glob(glob, rojo.relative(at.root, file))
+    literal(w.p.obfuscated(glob, "addPaths"))
+}
+
+/// Finds the files of every glob of the program, now that all are known.
+pub fn Project.find_globs(mut p: Project) needs { std.sys.Fs } fails { Refused } {
+    let .Some(all) = p.build.globs.clone() else { return }
+    let .Some(at) = p.layout.clone() else { return }
+    let paths: Map<str, Vec<str>> = Map.new()
+    for glob in all.paths.keys_view() {
+        paths.insert(glob.clone(), [at.noted(f) for f in find_files(at.root, glob)?])
+    }
+    all.paths = move paths
+    p.build.globs = .Some(move all)
+}
+
+/// Where the files of some globs are in Roblox, for those Rojo has.
+priv fn Layout.places(at: Layout, root: str, globs: Globs) -> Map<str, Vec<std.json.Value>> {
+    let out: Map<str, Vec<std.json.Value>> = Map.new()
+    for glob in globs.paths.keys_view() {
+        let found: Vec<std.json.Value> = []
+        for f in globs.paths.lookup(glob) ?? [] {
+            let .Some(r) = at.resolver else { continue }
+            let .Some(names) = r.place(rojo.join(root, f)) else { continue }
+            let parts: Vec<std.json.Value> = [.Str(n.clone()) for n in names]
+            found.push(.List(parts.items.clone()))
+        }
+        out.insert(glob.clone(), move found)
+    }
+    out
+}
+
+/// What `include/flamework/globs.json` says to the game at run time, if anything.
+pub fn Project.runtime_globs(mut p: Project) -> Option<str> {
+    let .Some(at) = p.layout.clone() else { return .None }
+    let packages = std.json.object()
+    let any = p.build.globs is .Some(_)
+    for folder in p.homes.keys_view() {
+        let dep = p.deps[p.homes.lookup(folder) ?? 0].clone()
+        let .Some(prefix) = dep.prefix else { continue }
+        let .Some(globs) = dep.globs else { continue }
+        if prefix == "" { continue }
+        any = true
+        let one = std.json.object()
+        let found = at.places(p.module_folder(at, folder), globs)
+        for glob in found.keys_view() { one.push(glob, .List((found.lookup(glob) ?? []).items.clone())) }
+        packages.push(prefix, std.json.ObjectBuilder.finish(move one))
+    }
+    if !any { return .None }
+    let game = std.json.object()
+    if p.build.globs.clone() is .Some(own) {
+        let found = at.places(at.root, own)
+        for glob in found.keys_view() { game.push(p.obfuscated(glob, "addPaths"), .List((found.lookup(glob) ?? []).items.clone())) }
+    }
+    let all = std.json.object()
+    all.push("game", std.json.ObjectBuilder.finish(move game))
+    all.push("packages", std.json.ObjectBuilder.finish(move packages))
+    .Some(std.json.ObjectBuilder.finish(move all).encode())
+}
+
+/// A package's folder inside the project, even when it is a link to one elsewhere.
+priv fn Project.module_folder(p: Project, at: Layout, folder: str) -> str {
+    if rojo.is_under(folder, at.root) { return folder.clone() }
+    for i in 0..p.places.len() {
+        if p.places[i].dep is .Some(dep) && p.homes.lookup(folder) == Option<u64>.Some(dep) { return rojo.join(at.root, "node_modules/${p.places[i].package}") }
+    }
+    folder.clone()
 }
