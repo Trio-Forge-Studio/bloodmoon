@@ -134,6 +134,9 @@ pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32) ->
 
 /// `id` as a comparison sees it: no fresh literal, and no access that can be worked out.
 pub fn Checker.normal(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if c.t.written.lookup(id) is .Some(plain) { return plain }
+    if id == SILENT { return NEVER }
+    if c.no_infer_of(id) is .Some(inner) { return c.normal(a, inner) }
     match c.t.kinds[id] {
         // The flow graph has several of these.
         .Never => NEVER
@@ -190,6 +193,7 @@ pub fn Checker.simply_one_way(c: Checker, rel: Rel, x: u32, y: u32) -> bool {
     if y == VOID { return x == UNDEFINED }
     if y == BOOL { return c.t.is_boolish(x) }
     if y == DEFINED && c.t.is_primitive(x) { return !c.is_nullish(x) && x != VOID }
+    if y == DEFINED && x == NON_PRIMITIVE { return true }
     if y == NON_PRIMITIVE { return c.t.is_object(x) && !(rel == Rel.StrictSub && x == DEFINED) }
     if rel == Rel.Assign || rel == Rel.Compare {
         // Any number may be a member of an enum of numbers.
@@ -498,7 +502,7 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     if c.relate_operator(a, x, y) is .Some(out) { return out }
     if c.t.is_waiting(x) || c.t.is_waiting(y) { return NO }
     let primitive = c.t.is_primitive(x)
-    let shown = if source is .Tuple { .. } { x } else { c.apparent(a, x) }
+    let shown = if x == NON_PRIMITIVE { DEFINED } else if source is .Tuple { .. } { x } else { c.apparent(a, x) }
     let mine = c.t.kinds[shown].clone()
     if c.is_heir(a, rel, shown, y) { return YES }
     if mine is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
@@ -527,6 +531,8 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
         let out = c.relate_props(a, rel, shown, y, false, [], state)
         if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, false, state)) }
         if out != NO { out = std.num.min(out, c.relate_sigs(a, rel, shown, y, true, state)) }
+        // `object` says nothing of its keys, where `{}` has none.
+        if out != NO && x == NON_PRIMITIVE && c.indexes_of(a, y).any({ i => i.ty != ANY }) { return NO }
         if out != NO { out = std.num.min(out, c.relate_indexes(a, rel, shown, y, primitive, state)) }
         if out != NO { return out }
     }

@@ -1,0 +1,59 @@
+namespace check
+
+// Literals that keep what they say: after `as const`, or for a `const` type parameter.
+
+/// Whether the literal `id` keeps its parts as they are written.
+pub fn Checker.in_const(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> bool {
+    let yes = c.held_const(a, id) || (wanted is .Some(w) && c.names_const(a, w, 0))
+    if yes { let _ = c.i.fixed.insert(id) } else { let _ = c.i.fixed.remove(id) }
+    yes
+}
+
+/// Whether what is around `id` keeps its parts.
+priv fn Checker.held_const(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Paren(_) => c.held_const(a, up)
+        .As { ty, .. } => is_const_word(a, ty)
+        .Array(_) | .Tpl { .. } => c.i.fixed.contains(up)
+        .Spread(_) if a.nodes[a.parent(up)].data is .Array(_) => c.i.fixed.contains(a.parent(up))
+        .Prop { value, .. } if value == id => c.i.fixed.contains(a.parent(up))
+        .Short(_) => c.i.fixed.contains(a.parent(up))
+        _ => false
+    }
+}
+
+/// Whether `ty` stands for a `const` type parameter.
+pub fn Checker.names_const(mut c: Checker, a: syntax.Ast, ty: u32, depth: u64) -> bool {
+    if depth > 4 { return false }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Param { .. } => c.is_const_param(a, ty)
+        .Union(items) | .Inter(items) => items.any { i => c.names_const(a, i, depth) }
+        .Access { object, .. } => c.names_const(a, object, depth + 1)
+        .Cond { .. } => if c.limit_of(a, ty) is .Some(limit) { c.names_const(a, limit, depth + 1) } else { false }
+        .Mapped { .. } => {
+            let keys = c.map_keys(a, ty)
+            if c.t.kinds[keys] is .Keyof(of) { c.names_const(a, of, depth) } else { false }
+        }
+        .Tuple { items, form } => {
+            for i in 0..items.len() {
+                if c.t.elem(form, i) is .Variadic && c.names_const(a, items[i], depth) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether a template written where `ty` is wanted keeps what it says.
+pub fn Checker.asks_template(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .StrLit { .. } | .Tpl { .. } => true
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let limit = c.base_bound(a, ty) ?? UNKNOWN
+            c.t.parts(limit).any { p => c.t.is_stringy(p) }
+        }
+        _ => false
+    }
+}

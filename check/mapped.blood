@@ -220,6 +220,24 @@ priv fn Checker.name_for(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
     c.subst(a, renamed, params, actual)
 }
 
+/// The `as` of the mapped type `ty`, for whichever key.
+pub fn Checker.map_name(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return .None }
+    let root = c.map_root(a, node)
+    if root.renamed is .None { return .None }
+    .Some(c.name_for(a, root, args, root.key))
+}
+
+/// Whether the `as` of the mapped type `ty` keeps the names it does not leave out.
+pub fn Checker.only_leaves_out(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Some(name) = c.map_name(a, ty) else { return true }
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, .. } = kind else { return false }
+    let key = c.map_root(a, node).key
+    c.assignable(a, name, key)
+}
+
 /// Whether the members of a mapped type wait for a type parameter.
 pub fn Checker.is_generic_mapped(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     // Members are only listed once nothing they are named by waits.
@@ -362,7 +380,7 @@ pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> 
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, args } = kind else { return .None }
     let root = c.map_root(a, node)
-    if root.renamed is .Some(_) { return .None }
+    if root.renamed is .Some(_) && !c.only_leaves_out(a, ty) { return .None }
     let held = c.mapped_value(a, root, args, index, false)
     if root.opt is .Add { held = c.t.union([held, UNDEFINED]) }
     .Some(held)

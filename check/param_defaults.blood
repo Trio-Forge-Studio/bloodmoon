@@ -1,0 +1,58 @@
+namespace check
+
+// The type a parameter gets from its default when that is all there is: with a pattern,
+// what the pattern has defaults for may be left out by callers too.
+
+/// The type of the parameter `name`, whose default is `init`.
+pub fn Checker.param_default(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> u32 {
+    let has_parts = a.nodes[name].data is .ObjPat(items) && items.len() > 0
+    if !has_parts && a.nodes[name].data is .ArrPat(items) { has_parts = items.len() > 0 }
+    if !has_parts { return c.t.widen(c.expr(a, init, .None)) }
+    let want = c.binding_want(a, name)
+    let before = std.mem.replace(mut c.i.by_pattern, a.skip_down(init))
+    let given = c.expr(a, init, .Some(want))
+    c.i.by_pattern = before
+    c.t.widen(c.padded(a, name, given))
+}
+
+/// `ty` with an optional member for each default of the pattern that it has none for.
+priv fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    if a.nodes[pattern].data is .ArrPat(items) {
+        let .Tuple { items: held, form } = kind else { return ty }
+        let own = c.t.forms[form].clone()
+        if own.flags.any({ f => f is .Rest | .Variadic }) || held.len() >= items.len() { return ty }
+        while own.flags.len() < held.len() { own.flags.push(.Req) }
+        for i in held.len()..items.len() {
+            let part: u32 = ANY
+            if a.nodes[items[i]].data is .PatItem { name: inner, init, rest, .. } {
+                if rest { continue }
+                if init is .Some(e) {
+                    part = c.item_default(a, inner, e)
+                } else {
+                    c.report(items[i], 7031, "Binding element '${a.text(inner)}' implicitly has an 'any' type.")
+                }
+            }
+            held.push(part)
+            own.flags.push(.Opt)
+            if own.names.len() > 0 { own.names.push("") }
+        }
+        return c.tuple_type(a, held, own)
+    }
+    let .ObjPat(items) = a.nodes[pattern].data else { return ty }
+    let .Object(shape) = kind else { return ty }
+    let out = c.t.shapes[shape].clone()
+    let count = out.props.len()
+    for i in items {
+        let .PatItem { key, name: inner, init: .Some(e), .. } = a.nodes[i].data else { continue }
+        let .Some(text) = c.key_name(a, key ?? inner) else { continue }
+        if c.prop(a, ty, text) is .Some(_) { continue }
+        out.props.push(Prop { name: text, ty: c.item_default(a, inner, e), opt: true, decl: i })
+    }
+    if out.props.len() == count { ty } else { c.t.object(move out) }
+}
+
+/// The type a part of a pattern has by its default alone.
+pub fn Checker.item_default(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> u32 {
+    c.param_default(a, name, init)
+}

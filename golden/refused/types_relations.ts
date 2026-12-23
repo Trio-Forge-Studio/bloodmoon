@@ -140,10 +140,10 @@ declare const methodAny: Method<string | number>;
 { const a: (x: string) => string = over; print(a); }
 { const a: (x: boolean) => string = over; print(a); }
 { const a: { (x: string): string; (x: number): number } = over; print(a); }
-{ const a: <T>(x: T) => T = (x: number) => x; print(a); } // wording: how a type is shown
+{ const a: <T>(x: T) => T = (x: number) => x; print(a); }
 { const f = <T>(x: T) => x; const a: (x: number) => number = f; print(a); }
-{ const f = <T>(x: T) => x; const a: (x: number) => string = f; print(a); } // wording: how a type is shown
-{ const f = <T extends string>(x: T) => x; const a: (x: number) => number = f; print(a); } // wording: how a type is shown
+{ const f = <T>(x: T) => x; const a: (x: number) => string = f; print(a); }
+{ const f = <T extends string>(x: T) => x; const a: (x: number) => number = f; print(a); }
 { const f = <A, B>(x: A, y: B): A => x; const a: <T>(x: T, y: T) => T = f; print(a); }
 { const a: object = 1; print(a); }
 { const a: object = point; print(a); }
@@ -218,3 +218,9 @@ declare const methodAny: Method<string | number>;
 { function f(): number { return flag ? 1 : flag ? "a" : 2; } print(f); }
 { async function f(): Promise<number> { return flag ? "a" : 2; } print(f); }
 { const a: Point = named; const b: Point = named; print(a, b); }
+{ class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: T): boolean { return p; } }
+{ class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: T): Dog | Cat { return p; } }
+{ class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): ["a" | 2 | true] { return p; } }
+{ class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): [1 | 2] { return p; } }
+{ const f = (o: object, d: defined): undefined => { const x: defined = o; const y: {} = o; const z: object = d; print(x, y, z); return o; }; }
+{ const f = (o: object): undefined => { const x: Weak = o; const y: { a: number } = o; const z: Dict = o; print(x, y, z); return o; }; } // wording: how a type is shown

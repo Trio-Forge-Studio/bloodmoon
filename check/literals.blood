@@ -1,0 +1,272 @@
+namespace check
+
+// What the context of an array or object literal asks of its parts.
+
+/// Whether an array literal for `ty` is a tuple.
+priv fn Checker.wants_tuple(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if c.t.kinds[c.list_of(p)] is .Tuple { .. } { return true }
+        // A type mapped over a parameter keeps what it is given apart.
+        if c.t.kinds[p] is .Mapped { .. } && c.is_generic_mapped(a, p) && c.t.kinds[c.map_keys(a, p)] is .Keyof(_) { return true }
+        if c.t.is_object(p) && !c.is_array(p) && c.prop(a, p, "0") is .Some(_) { return true }
+    }
+    false
+}
+
+/// What the element `i` of an array literal of `n` is asked to be. `first` and `last` are
+/// where the literal spreads something, if it does.
+priv fn Checker.element_want(mut c: Checker, a: syntax.Ast, wanted: Option<u32>, i: u64, n: u64, first: Option<u64>, last: Option<u64>) -> Option<u32> {
+    let .Some(w) = wanted else { return .None }
+    let out: Vec<u32> = []
+    for part in c.t.parts(w) {
+        if c.t.is_primitive(part) { continue }
+        let kind = c.t.kinds[c.list_of(part)].clone()
+        if kind is .Tuple { items, form } {
+            let fixed = c.tuple_fixed(items, form)
+            if i < fixed && i < (first ?? n) {
+                out.push(items[i])
+                continue
+            }
+            if fixed == items.len() {
+                if first is .None { continue }
+                let from = std.num.min(fixed, first ?? n)
+                let reads = c.tuple_reads(a, items, form)
+                for at in from..items.len() { out.push(reads[at]) }
+                continue
+            }
+            let end = c.tuple_end(items, form)
+            let back = if last is .None || i > (last ?? 0) { n - i } else { 0 }
+            if back > 0 && back <= end {
+                out.push(items[items.len() - back])
+                continue
+            }
+            let from = std.num.min(fixed, first ?? fixed)
+            let left = if last is .Some(l) { std.num.min(end, n - l - 1) } else { end }
+            let reads = c.tuple_reads(a, items, form)
+            for at in from..items.len() - left { out.push(reads[at]) }
+            continue
+        }
+        if i < (first ?? n) && !c.is_array(part) && c.wanted_prop(a, .Some(part), "$i") is .Some(ty) {
+            out.push(ty)
+        } else if c.element_type(a, part) is .Some(ty) {
+            out.push(ty)
+        } else if c.iterated(a, part) is .Some(ty) {
+            out.push(ty)
+        }
+    }
+    if out.len() == 0 || out.contains(PATTERN_ANY) { .None } else { .Some(c.t.union(out)) }
+}
+
+pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<u32>, wanted: Option<u32>) -> u32 {
+    let target: Option<u32> = if wanted is .Some(w) { .Some(c.members_wanted(a, w, false)) } else { .None }
+    let is_tuple = a.nodes[a.parent(id)].data is .Spread(_) && a.nodes[a.parent(a.parent(id))].data is .Call { .. } | .New { .. }
+    if target is .Some(t) && c.wants_tuple(a, t) { is_tuple = true }
+    let fixed = c.in_const(a, id, wanted)
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    for i in 0..items.len() {
+        if a.nodes[items[i]].data is .Spread(_) {
+            if first is .None { first = .Some(i) }
+            last = .Some(i)
+        }
+    }
+    let types: Vec<u32> = []
+    let form = Form {}
+    for i in 0..items.len() {
+        if a.nodes[items[i]].data is .Spread(expr) {
+            let list = c.expr_in(a, expr, .None)
+            c.node_ty[items[i]] = list
+            if list == NEVER {
+                // It counts as an array of nothing.
+                types.push(NEVER)
+                form.flags.push(.Rest)
+            } else if c.is_array(list) {
+                types.push(list)
+                form.flags.push(.Variadic)
+            } else if c.iterated(a, list) is .Some(elem) {
+                c.check_sent(a, items[i], list, 2764)
+                types.push(elem)
+                form.flags.push(.Rest)
+            } else {
+                c.report(items[i], 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+                types.push(ANY)
+                form.flags.push(.Rest)
+            }
+            continue
+        }
+        let want = c.element_want(a, target, i, items.len(), first, last)
+        let given = c.expr_in(a, items[i], want)
+        let ty = if fixed { c.t.regular(given) } else { c.in_place(a, items[i], given, want) }
+        if is_tuple { c.add_site(a, items[i], ty, want) }
+        types.push(ty)
+        form.flags.push(.Req)
+    }
+    if fixed { form.readonly = !(target is .Some(t) && c.t.parts(t).any({ p => c.takes_mutable(a, p) })) }
+    if is_tuple || fixed { return c.t.as_written(c.tuple_type(a, types, form)) }
+    if types.len() == 0 { return c.t.as_written(c.array_of(NEVER)) }
+    for i in 0..types.len() {
+        if form.flags[i] is .Variadic { types[i] = c.element_type(a, types[i]) ?? ANY }
+    }
+    c.t.as_written(c.array_of(c.narrow_union(a, types)))
+}
+
+/// Notes a part of an argument that needs its context: what it turned out to be is known
+/// before the parts after it.
+pub fn Checker.add_site(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, want: Option<u32>) {
+    if c.i.mode & INFERRING == 0 || c.i.mode & NO_FUNCTIONS != 0 { return }
+    let .Some(k) = c.i.at else { return }
+    let .Some(w) = want else { return }
+    if is_sensitive(a, expr) { c.i.open[k].sites.push(Site { ty, wanted: w }) }
+}
+
+/// Whether the type of `expr` alone can tell the members of a union apart.
+priv fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
+    match a.nodes[expr].data {
+        .Str(_) | .Num(_) | .TplText(_) | .Tpl { .. } | .True | .False | .Null | .Ident(_) => true
+        .Member { object, .. } => tells_apart(a, object)
+        .Paren(inner) => tells_apart(a, inner)
+        _ => false
+    }
+}
+
+/// The type an object literal is written for: of a union, the members its properties fit.
+pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: Option<u32>) -> Option<u32> {
+    let .Some(w) = wanted else { return .None }
+    let whole = c.members_wanted(a, w, false)
+    if whole == ANY { return .None }
+    if !c.t.is_union(whole) { return .Some(whole) }
+    let names: Vec<str> = []
+    let types: Vec<u32> = []
+    let there: Vec<str> = []
+    for p in props {
+        let key: u32 = 0
+        let value: u32 = 0
+        match a.nodes[p].data {
+            .Prop { key: k, value: v } => {
+                key = k
+                value = v
+            }
+            .Short(name) => {
+                key = name
+                value = name
+            }
+            .MethodDef { key: k, .. } => { key = k }
+            _ => { continue }
+        }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        there.push(name.clone())
+        if value == 0 || !tells_apart(a, value) || !c.is_discriminant(a, whole, name) { continue }
+        types.push(c.expr(a, value, .None))
+        names.push(move name)
+    }
+    // What it leaves out must be optional.
+    for name in c.optional_names(a, whole) {
+        if !there.contains(name) && c.is_discriminant(a, whole, name) {
+            names.push(name.clone())
+            types.push(UNDEFINED)
+        }
+    }
+    let left = if names.len() == 0 { whole } else { c.keep_matching(a, .Assign, whole, names, types) }
+    .Some(left)
+}
+
+/// What the property `name` of a literal for `target` is asked to be.
+pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, name: str) -> Option<u32> {
+    let .Some(t) = target else { return .None }
+    let types: Vec<u32> = []
+    for part in c.t.parts(t) {
+        let kind = c.t.kinds[part].clone()
+        if kind is .Inter(members) {
+            if c.wanted_of_all(a, members, name) is .Some(ty) { types.push(ty) }
+        } else if c.is_generic_mapped(a, part) && c.only_leaves_out(a, part) {
+            if c.mapped_want(a, part, name) is .Some(ty) { types.push(ty) }
+        } else if c.prop(a, part, name) is .Some(p) {
+            types.push(c.read_type(p))
+        } else if c.index_want(a, part, name) is .Some(ty) {
+            types.push(ty)
+        }
+    }
+    if types.len() == 0 || types.contains(PATTERN_ANY) { .None } else { .Some(c.t.union(types)) }
+}
+
+/// What `name` is asked to be by an intersection. An index signature has a say only when no
+/// member has the property itself.
+priv fn Checker.wanted_of_all(mut c: Checker, a: syntax.Ast, members: Vec<u32>, name: str) -> Option<u32> {
+    let types: Vec<u32> = []
+    let indexed: Vec<u32> = []
+    let named = false
+    for m in members {
+        if !c.t.is_object(m) { continue }
+        if c.is_generic_mapped(a, m) && c.only_leaves_out(a, m) {
+            if c.mapped_want(a, m, name) is .Some(ty) { types.push(ty) }
+        } else if c.prop(a, m, name) is .Some(p) {
+            named = true
+            types.push(c.read_type(p))
+        } else {
+            indexed.push(m)
+        }
+    }
+    if !named {
+        for m in indexed {
+            if c.index_want(a, m, name) is .Some(ty) { types.push(ty) }
+        }
+    }
+    if types.len() == 0 { return .None }
+    if types.len() == 1 { return .Some(types[0]) }
+    if types.contains(PATTERN_ANY) { return .Some(PATTERN_ANY) }
+    for i in 0..types.len() {
+        if types[i] == ANY { types[i] = UNKNOWN }
+    }
+    .Some(c.t.intersection(types))
+}
+
+priv fn Checker.index_want(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    if c.t.is_structured(ty) && !c.t.is_waiting(ty) { c.index_by_name(a, ty, name) } else { .None }
+}
+
+/// What a mapped type that waits for a type parameter holds under `name`, if it may.
+priv fn Checker.mapped_want(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<u32> {
+    let key = c.t.str_lit(name, false)
+    let keys = c.map_keys(a, ty)
+    if c.leaves_out(a, keys, key) { return .None }
+    if c.map_name(a, ty) is .Some(renamed) && c.leaves_out(a, renamed, key) { return .None }
+    let limit = c.base_bound(a, keys) ?? keys
+    if c.assignable(a, key, limit) { c.mapped_at(a, ty, key) } else { .None }
+}
+
+/// Whether `keys` is all but some, as `Exclude` makes it, and `key` is one of those.
+priv fn Checker.leaves_out(mut c: Checker, a: syntax.Ast, keys: u32, key: u32) -> bool {
+    let kind = c.t.kinds[keys].clone()
+    match kind {
+        .Cond { .. } => {
+            let sides = c.branches(a, keys)
+            let tested = c.compared(a, keys)
+            sides.0 == NEVER && sides.1 == tested.0 && c.assignable(a, key, tested.1)
+        }
+        .Inter(items) => {
+            for i in items {
+                if c.leaves_out(a, i, key) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// The properties that every object in the union `ty` has, and one of them as optional.
+priv fn Checker.optional_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = [p for p in c.t.parts(ty) if !c.t.is_primitive(p)]
+    if parts.len() == 0 { return out }
+    for p in c.all_props(a, parts[0]) {
+        let opt = p.opt
+        let every = for i in 1..parts.len() {
+            let .Some(q) = c.prop(a, parts[i], p.name) else { break false }
+            opt = opt || q.opt
+        } else {
+            true
+        }
+        if every && opt { out.push(p.name.clone()) }
+    }
+    out
+}

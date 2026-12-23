@@ -17,7 +17,7 @@ const f = (capture<Pair>);
 const C = Box<Pair>;
 const f = foo.baz<Pair>;
 const f = plain<string>;
-const f = capture<string, string>; // wording: how a type is shown
+const f = capture<string, string>;
 const f = two<string, string, string>; // wording: how a type is shown
 const f = bounded<number>;
 const f = mixed<string>; // wording: how a type is shown
@@ -33,8 +33,8 @@ const t = {} instanceof Box<string>;
 const t = {} instanceof (Box<string>);
 const C = Box<string>; new C(1);
 capture<string> = capture;
-capture<string>++; // wording: how a type is shown
-const x = capture < 1 > 2; // wording: how a type is shown
+capture<string>++;
+const x = capture < 1 > 2;
 const f = capture<>;
-const x = plain < capture > capture; // wording: how a type is shown
+const x = plain < capture > capture;
 let a = 1; let b = 2; const x = a < b > +1;

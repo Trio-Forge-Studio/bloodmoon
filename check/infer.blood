@@ -1,0 +1,512 @@
+namespace check
+
+// What the type parameters of a call stand for, while its arguments are being read. This
+// follows TypeScript's inference contexts: a parameter is fixed when a function argument
+// takes its own parameters' types from it, and nothing found later changes it.
+
+// How an expression is read, added up.
+/// Part of an argument whose call is still being worked out.
+pub const INFERRING: u8 = 2
+/// Functions that need their context are passed over.
+pub const NO_FUNCTIONS: u8 = 4
+/// Generic functions that a plain one is asked of are passed over.
+pub const NO_GENERICS: u8 = 8
+
+/// Types that take the place of type parameters.
+pub struct Swap {
+    pub from: Vec<u32>
+    pub to: Vec<u32>
+}
+
+/// A part of an argument that is known before the rest of it.
+@derive(Copy)
+pub struct Site {
+    pub ty: u32
+    pub wanted: u32
+}
+
+/// The type parameters of one call.
+pub struct Inference {
+    pub found: Vec<Found>
+    /// The signature called.
+    pub sig: u32
+    /// What nothing is known of is `SILENT`, not its default.
+    pub silent: bool = false
+    /// Something was passed over that has to be read again.
+    pub skipped: bool = false
+    /// What the place of the call says about its type parameters.
+    pub back: Option<Swap> = .None
+    /// Type parameters of the arguments that the result keeps.
+    pub extra: Vec<u32> = []
+    pub sites: Vec<Site> = []
+}
+
+/// What this file and `calls.blood` keep in the checker.
+pub struct Inferring {
+    /// Calls being worked out, the innermost last.
+    pub open: Vec<Inference> = []
+    /// The call whose parameters the types asked for here may name, by its place in `open`.
+    pub at: Option<u64> = .None
+    pub mode: u8 = 0
+    pub calls: Map<u32, Resolved> = Map.new()
+    /// By function node: the type it has whatever is asked of it, once it was given one.
+    pub settled: Map<u32, u32> = Map.new()
+    /// Parameters that got no type from anywhere.
+    pub untyped: Set<u32> = Set.new()
+    /// By function node: what is known of it without its context.
+    pub free: Map<u32, u32> = Map.new()
+    /// The initializer whose context is only the pattern it is taken apart by.
+    pub by_pattern: u32 = 0
+    /// Patterns read for what they ask, whose names mean nothing yet.
+    pub patterns: Vec<u32> = []
+    /// Literals whose parts keep what they say.
+    pub fixed: Set<u32> = Set.new()
+}
+
+/// Starts working out the type parameters of `sig`. Answers its place.
+pub fn Checker.open_inference(mut c: Checker, params: Vec<u32>, sig: u32) -> u64 {
+    let found: Vec<Found> = []
+    for p in params { found.push(Found { param: p }) }
+    c.i.open.push(Inference { found: move found, sig })
+    c.i.open.len() - 1
+}
+
+pub fn Checker.formals_of(c: Checker, k: u64) -> Vec<u32> { [f.param for f in c.i.open[k].found] }
+
+/// Notes what the parameters of `k` must be for `source` to be `target`.
+pub fn Checker.infer_in(mut c: Checker, a: syntax.Ast, k: u64, source: u32, target: u32, priority: i64) {
+    let params = c.formals_of(k)
+    if !c.t.mentions(target, params) { return }
+    let m = Matching { found: std.mem.take(mut c.i.open[k].found), params: move params, priority, whole: target }
+    c.match_in(a, source, target, mut m)
+    c.i.open[k].found = std.mem.take(mut m.found)
+}
+
+priv fn has_candidates(f: Found) -> bool { f.types.len() + f.contra.len() > 0 }
+
+/// `ty` with the parameters of `k` in it fixed as what is known of them now.
+pub fn Checker.fix_in(mut c: Checker, a: syntax.Ast, k: u64, ty: u32) -> u32 { c.swap_in(a, k, ty, true) }
+
+/// `ty` as it looks from what is known now, which may still change.
+pub fn Checker.peek_in(mut c: Checker, a: syntax.Ast, k: u64, ty: u32) -> u32 { c.swap_in(a, k, ty, false) }
+
+priv fn Checker.swap_in(mut c: Checker, a: syntax.Ast, k: u64, ty: u32, fixing: bool) -> u32 {
+    let params = c.formals_of(k)
+    if !c.t.mentions(ty, params) { return ty }
+    let to: Vec<u32> = []
+    for i in 0..params.len() {
+        if !c.t.mentions(ty, [params[i]]) {
+            to.push(params[i])
+            continue
+        }
+        if fixing && !c.i.open[k].found[i].fixed {
+            c.infer_sites(a, k)
+            for n in 0..params.len() {
+                if !c.i.open[k].found[n].fixed { c.i.open[k].found[n].known = .None }
+            }
+            c.i.open[k].found[i].fixed = true
+        }
+        to.push(c.solved(a, k, i))
+    }
+    c.subst(a, ty, params, to)
+}
+
+priv fn Checker.infer_sites(mut c: Checker, a: syntax.Ast, k: u64) {
+    for s in std.mem.take(mut c.i.open[k].sites) { c.infer_in(a, k, s.ty, s.wanted, 0) }
+}
+
+/// Whether `param` stands on its own in `ty`, or in a union of it.
+pub fn Checker.at_top(mut c: Checker, a: syntax.Ast, ty: u32, param: u32, depth: u64) -> bool {
+    if ty == param { return true }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) | .Inter(items) => items.any { i => c.at_top(a, i, param, depth) }
+        .Cond { .. } if depth < 3 => {
+            let ways = c.branches(a, ty)
+            c.at_top(a, ways.0, param, depth + 1) || c.at_top(a, ways.1, param, depth + 1)
+        }
+        _ => false
+    }
+}
+
+/// Whether what a type parameter is bound to holds a primitive, so that literals given for
+/// it stay literals.
+priv fn Checker.takes_primitives(mut c: Checker, a: syntax.Ast, param: u32) -> bool {
+    let .Some(limit) = c.limit_of(a, param) else { return false }
+    if c.t.kinds[limit] is .Cond { .. } { limit = c.base_bound(a, limit) ?? limit }
+    c.may_be_primitive(limit)
+}
+
+priv fn Checker.may_be_primitive(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Union(items) | .Inter(items) => items.any { i => c.may_be_primitive(i) }
+        .Keyof(_) | .Tpl { .. } | .Casing { .. } => true
+        _ => c.t.is_primitive(ty)
+    }
+}
+
+/// The literals of `ty` as the primitives they belong to, fresh or not.
+pub fn Checker.base_of(mut c: Checker, ty: u32) -> u32 { c.t.widen(c.fresh_of(ty)) }
+
+/// One of `types` that covers the others, if there is one.
+priv fn Checker.common_super(mut c: Checker, a: syntax.Ast, types: Vec<u32>) -> u32 {
+    if types.len() == 1 { return types[0] }
+    let solid: Vec<u32> = []
+    let missing: Vec<u32> = []
+    for t in types {
+        let kept: Vec<u32> = []
+        for p in c.t.parts(t) {
+            if p == UNDEFINED || p == NULL { missing.push(p) } else { kept.push(p) }
+        }
+        solid.push(if kept.len() == c.t.parts(t).len() { t } else { c.t.union(kept) })
+    }
+    let base: Option<u32> = .None
+    let alike = for t in solid {
+        if t == NEVER { continue }
+        let mine = c.base_of(t)
+        if mine == t || (base is .Some(b) && b != mine) { break false }
+        base = .Some(mine)
+    } else {
+        true
+    }
+    let out = solid[0]
+    if alike {
+        out = c.t.union(solid)
+    } else {
+        for t in solid {
+            if c.related(a, .StrictSub, out, t) { out = t }
+        }
+        let covers = for t in solid {
+            if t != out && !c.related(a, .StrictSub, t, out) { break false }
+        } else {
+            true
+        }
+        if !covers {
+            out = solid[0]
+            for t in solid {
+                if c.related(a, .Sub, out, t) { out = t }
+            }
+        }
+    }
+    if missing.len() == 0 { return out }
+    missing.push(out)
+    c.t.union(missing)
+}
+
+/// What the values passed for a parameter come to.
+priv fn Checker.from_values(mut c: Checker, a: syntax.Ast, f: Found, sig: u32) -> u32 {
+    let types = f.types.clone()
+    let written = [t for t in types if c.is_written(t)]
+    if types.len() > 1 && written.len() > 0 {
+        types = [t for t in types if !c.is_written(t)]
+        types.push(c.narrow_union(a, written))
+    }
+    if c.takes_primitives(a, f.param) || c.is_const_param(a, f.param) {
+        for i in 0..types.len() { types[i] = c.t.regular(types[i]) }
+    } else if f.top && (f.fixed || !c.returns_bare(a, sig, f.param)) {
+        for i in 0..types.len() { types[i] = c.t.widen(types[i]) }
+    }
+    let whole = if joins(f.priority) { c.narrow_union(a, types) } else { c.common_super(a, types) }
+    c.widened(a, whole)
+}
+
+priv fn Checker.returns_bare(mut c: Checker, a: syntax.Ast, sig: u32, param: u32) -> bool {
+    if c.guard_of(a, sig) is .Some(g) { return c.at_top(a, g.ty, param, 0) }
+    c.at_top(a, c.ret_of(a, sig), param, 0)
+}
+
+/// Whether every candidate of this worth counts, rather than one that covers the others.
+priv fn joins(priority: i64) -> bool { priority / RETURN_TYPE % 2 == 1 || priority / LITERAL_KEYS % 2 == 1 || priority / KEYS % 2 == 1 }
+
+/// What places that take a parameter come to.
+priv fn Checker.from_places(mut c: Checker, a: syntax.Ast, f: Found) -> u32 {
+    if joins(f.priority) { return c.t.intersection(f.contra) }
+    let out = f.contra[0]
+    for t in f.contra {
+        if c.related(a, .Sub, t, out) { out = t }
+    }
+    out
+}
+
+/// What the parameter `i` of `k` is, from what is known now.
+pub fn Checker.solved(mut c: Checker, a: syntax.Ast, k: u64, i: u64) -> u32 {
+    if c.i.open[k].found[i].known is .Some(ty) { return ty }
+    let f = c.i.open[k].found[i].clone()
+    let sig = c.i.open[k].sig
+    let out: Option<u32> = .None
+    let other: Option<u32> = .None
+    let values: Option<u32> = if f.types.len() > 0 { .Some(c.from_values(a, f, sig)) } else { .None }
+    let places: Option<u32> = if f.contra.len() > 0 { .Some(c.from_places(a, f)) } else { .None }
+    if values is .Some(v) && places is .Some(p) {
+        let first = v != NEVER && v != ANY && f.contra.any({ t => c.assignable(a, v, t) }) && c.others_agree(a, k, i, v)
+        out = .Some(if first { v } else { p })
+        other = .Some(if first { p } else { v })
+    } else if values is .Some(_) {
+        out = values
+    } else if places is .Some(_) {
+        out = places
+    } else if c.i.open[k].silent {
+        out = .Some(SILENT)
+    } else if c.default_of(a, f.param) is .Some(ty) {
+        // A default sees the parameters before it.
+        let params = c.formals_of(k)
+        let to: Vec<u32> = []
+        for n in 0..params.len() {
+            to.push(if n >= i { UNKNOWN } else if c.t.mentions(ty, [params[n]]) { c.solved(a, k, n) } else { params[n] })
+        }
+        out = .Some(c.subst(a, ty, params, to))
+    }
+    c.i.open[k].found[i].known = .Some(out ?? UNKNOWN)
+    if c.limit_of(a, f.param) is .Some(limit) && out != Option<u32>.Some(SILENT) {
+        let wanted = c.peek_in(a, k, limit)
+        let fits = if out is .Some(ty) { c.assignable(a, ty, wanted) } else { false }
+        if !fits {
+            let second = if other is .Some(ty) { c.assignable(a, ty, wanted) } else { false }
+            c.i.open[k].found[i].known = if second { other } else { .Some(wanted) }
+        }
+    }
+    c.i.open[k].found[i].known ?? UNKNOWN
+}
+
+/// Whether what was passed for the parameters bound to parameter `i` fits `ty` as well.
+priv fn Checker.others_agree(mut c: Checker, a: syntax.Ast, k: u64, i: u64, ty: u32) -> bool {
+    let param = c.i.open[k].found[i].param
+    for n in 0..c.i.open[k].found.len() {
+        let f = c.i.open[k].found[n].clone()
+        if n != i && c.limit_of(a, f.param) != Option<u32>.Some(param) { continue }
+        for t in f.types {
+            if !c.assignable(a, t, ty) { return false }
+        }
+    }
+    true
+}
+
+pub fn Checker.all_inferred(mut c: Checker, a: syntax.Ast, k: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..c.i.open[k].found.len() { out.push(c.solved(a, k, i)) }
+    out
+}
+
+/// What a type parameter is when nothing says so.
+pub fn Checker.default_of(mut c: Checker, a: syntax.Ast, param: u32) -> Option<u32> {
+    let .Param { sym, .. } = c.t.kinds[param] else { return .None }
+    let .Some(decl) = c.param_decl(a, sym) else { return .None }
+    let .Some(ty) = c.fallback_of(a, decl) else { return .None }
+    .Some(c.type_node(a, ty))
+}
+
+pub fn Checker.param_decl(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 { return .None }
+    let at = c.b.syms[sym].decls[0]
+    if a.nodes[at].data is .TypeParam { .. } { return .Some(at) }
+    let up = a.parent(at)
+    if a.nodes[up].data is .TypeParam { .. } { .Some(up) } else { .None }
+}
+
+pub fn Checker.is_const_param(c: Checker, a: syntax.Ast, param: u32) -> bool {
+    let .Param { sym, .. } = c.t.kinds[param] else { return false }
+    let .Some(decl) = c.param_decl(a, sym) else { return false }
+    a.nodes[decl].data is .TypeParam { is_const: true, .. }
+}
+
+// ---- What is asked of an expression ----
+
+/// Whether `ty`, or a member of it, waits for a type parameter.
+priv fn Checker.has_waiting(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Union(items) | .Inter(items) => items.any { i => c.has_waiting(i) }
+        _ => c.t.is_waiting(ty)
+    }
+}
+
+/// `ty` with its members that wait for a parameter worked out, and nothing inside others.
+priv fn Checker.swap_top(mut c: Checker, a: syntax.Ast, ty: u32, by: Option<Swap>) -> u32 {
+    if c.t.is_waiting(ty) {
+        if by is .Some(s) { return c.subst(a, ty, s.from, s.to) }
+        return if c.i.at is .Some(k) { c.peek_in(a, k, ty) } else { ty }
+    }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => c.t.union([c.swap_top(a, i, by) for i in items])
+        .Inter(items) => c.t.intersection([c.swap_top(a, i, by) for i in items])
+        _ => ty
+    }
+}
+
+/// The type asked for, given what is known of the call around it. `as_sig` when a function
+/// looks for its parameters.
+pub fn Checker.want_for(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig: bool) -> u32 {
+    let .Some(k) = c.i.at else { return wanted }
+    if !c.has_waiting(wanted) { return wanted }
+    if as_sig {
+        let some = for f in c.i.open[k].found.clone() {
+            if has_candidates(f) || c.default_of(a, f.param) is .Some(_) { break true }
+        } else {
+            false
+        }
+        if some { return c.swap_top(a, wanted, .None) }
+    }
+    if c.i.open[k].back is .None { return wanted }
+    let out = c.swap_top(a, wanted, c.i.open[k].back.clone())
+    let parts = c.t.parts(out)
+    // A union with `boolean` in it does not keep `true` apart from `false`.
+    if parts.len() > 1 && parts.contains(TRUE) && parts.contains(FALSE) { return c.t.union([p for p in parts if p != TRUE && p != FALSE]) }
+    out
+}
+
+/// The type asked for with type parameters replaced by what they are bound to, so that its
+/// members can be read.
+pub fn Checker.members_wanted(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig: bool) -> u32 {
+    let given = c.want_for(a, wanted, as_sig)
+    if !c.has_waiting(given) { return given }
+    let out: Vec<u32> = []
+    for p in c.t.parts(given) { out.push(if c.t.is_waiting(p) { c.apparent(a, p) } else { p }) }
+    c.t.union(out)
+}
+
+// ---- Generic functions as arguments ----
+
+/// A generic function given where a plain one is asked for, as the function it is there.
+pub fn Checker.as_plain(mut c: Checker, a: syntax.Ast, ty: u32, wanted: Option<u32>) -> u32 {
+    if c.i.mode & (INFERRING | NO_GENERICS) == 0 || !(c.t.kinds[ty] is .Object(_) | .Ref { .. }) || ty == ANY_FUNC { return ty }
+    let calls = c.calls_of(a, ty)
+    if calls.len() != 1 || c.t.sigs[calls[0]].type_params.len() == 0 { return ty }
+    let sig = calls[0]
+    let .Some(w) = wanted else { return ty }
+    let asked = c.want_for(a, w, false)
+    if c.t.kinds[asked] is .Param { .. } | .Access { .. } { return ty }
+    let .Some(want) = c.lone_sig(a, c.non_null(c.members_wanted(a, w, false))) else { return ty }
+    if c.t.sigs[want].type_params.len() > 0 { return ty }
+    let .Some(k) = c.i.at else { return ty }
+    if c.i.mode & NO_GENERICS != 0 {
+        if c.i.mode & INFERRING != 0 { c.i.open[k].skipped = true }
+        return ANY_FUNC
+    }
+    if c.keeps_params(a, k, sig, want) is .Some(kept) { return c.t.callable([kept]) }
+    c.t.callable([c.sig_for(a, sig, want, .Some(k))])
+}
+
+/// The generic signature `sig` with its own type parameters kept, for a call that answers a
+/// function: `compose(box, list)` is generic itself.
+priv fn Checker.keeps_params(mut c: Checker, a: syntax.Ast, k: u64, sig: u32, want: u32) -> Option<u32> {
+    let made = c.lone_sig(a, c.ret_of(a, c.i.open[k].sig))
+    let .Some(answer) = made else { return .None }
+    if c.t.sigs[answer].type_params.len() > 0 { return .None }
+    if c.i.open[k].found.all({ f => has_candidates(f) }) { return .None }
+    let own = c.t.sigs[sig].type_params.clone()
+    let names = c.renamed(a, k, own)
+    let mine = c.applied(a, sig, own, names)
+    let trial = c.open_inference(c.formals_of(k), c.i.open[k].sig)
+    c.match_params(a, trial, mine, want, true)
+    let some = c.i.open[trial].found.any({ f => has_candidates(f) })
+    if some { c.match_returns(a, trial, mine, want, 0) }
+    let found = c.i.open[trial].found.clone()
+    c.i.open.truncate(trial)
+    if !some { return .None }
+    for i in 0..found.len() {
+        if has_candidates(found[i]) && has_candidates(c.i.open[k].found[i]) { return .None }
+    }
+    for i in 0..found.len() {
+        if has_candidates(found[i]) { c.i.open[k].found[i] = found[i].clone() }
+    }
+    c.i.open[k].extra.append_copy(names)
+    .Some(mine)
+}
+
+/// The type parameters `own` under names that `k` has not kept yet.
+priv fn Checker.renamed(mut c: Checker, a: syntax.Ast, k: u64, own: Vec<u32>) -> Vec<u32> {
+    let taken: Vec<str> = []
+    for p in c.i.open[k].extra {
+        if c.t.kinds[p] is .Param { name, .. } { taken.push(name.clone()) }
+    }
+    let out: Vec<u32> = []
+    let changed = false
+    for p in own {
+        let kind = c.t.kinds[p].clone()
+        let .Param { sym, name, bound } = kind else { continue }
+        let word = name.clone()
+        if taken.contains(word) {
+            let stem = name.len()
+            while stem > 1 && name.byte(stem - 1) >= 48 && name.byte(stem - 1) <= 57 { stem -= 1 }
+            let n: u64 = 1
+            loop {
+                word = "${name[0..stem]}$n"
+                if !taken.contains(word) { break }
+                n += 1
+            }
+            changed = true
+            out.push(c.t.renamed_param(sym, word, bound))
+        } else {
+            out.push(p)
+        }
+        taken.push(move word)
+    }
+    if !changed { return out }
+    for i in 0..out.len() {
+        let kind = c.t.kinds[out[i]].clone()
+        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, own) {
+            let limit = c.subst(a, b, own, out)
+            c.t.kinds[out[i]] = .Param { sym, name, bound: .Some(limit) }
+        }
+    }
+    out
+}
+
+/// Matches the parameters of two signatures: `give` is what gets passed, `take` what is found.
+pub fn Checker.match_params(mut c: Checker, a: syntax.Ast, k: u64, give: u32, take: u32, contra: bool) {
+    let m = Matching { found: std.mem.take(mut c.i.open[k].found), params: [], contra }
+    m.params = [f.param for f in m.found]
+    c.each_param(a, give, take, mut m)
+    c.i.open[k].found = std.mem.take(mut m.found)
+}
+
+/// Matches what two signatures answer.
+pub fn Checker.match_returns(mut c: Checker, a: syntax.Ast, k: u64, give: u32, take: u32, priority: i64) {
+    if c.guard_of(a, give) is .Some(g) && c.guard_of(a, take) is .Some(h) {
+        c.infer_in(a, k, g.ty, h.ty, priority)
+        return
+    }
+    let given = c.ret_of(a, give)
+    let slot = c.ret_of(a, take)
+    c.infer_in(a, k, given, slot, priority)
+}
+
+/// The generic signature `sig` as the function that is asked for by `want`, which may name
+/// the parameters of the call `outer`.
+pub fn Checker.sig_for(mut c: Checker, a: syntax.Ast, sig: u32, want: u32, outer: Option<u64>) -> u32 {
+    let own = c.t.sigs[sig].type_params.clone()
+    let k = c.open_inference(own, sig)
+    let source = want
+    if outer is .Some(o) {
+        let loose = c.open_rest(a, want) is .Some(r) && c.t.kinds[r] is .Param { .. }
+        source = c.sig_in(a, o, want, !loose)
+    }
+    c.match_params(a, k, source, sig, false)
+    if outer is .None { c.match_returns(a, k, want, sig, RETURN_TYPE) }
+    let to = c.all_inferred(a, k)
+    c.i.open.truncate(k)
+    c.applied(a, sig, own, to)
+}
+
+/// A signature with the parameters of `k` in its own parameters worked out. What it answers
+/// is left as it is: nothing asks for it here.
+priv fn Checker.sig_in(mut c: Checker, a: syntax.Ast, k: u64, sig: u32, fixing: bool) -> u32 {
+    let out = c.t.sigs[sig].clone()
+    for i in 0..out.params.len() { out.params[i].ty = c.swap_in(a, k, out.params[i].ty, fixing) }
+    if out.this_ty is .Some(this) { out.this_ty = .Some(c.swap_in(a, k, this, fixing)) }
+    c.t.sig(move out)
+}
+
+// ---- `NoInfer` ----
+
+/// `NoInfer<ty>`, which is `ty` itself once it is known.
+pub fn Checker.no_infer(mut c: Checker, ty: u32) -> u32 {
+    if !c.t.mentions(ty, [ANY_PARAM]) || c.is_no_infer(ty) { return ty }
+    c.t.reference(c.b.lib_type("NoInfer"), "NoInfer", [ty])
+}
+
+pub fn Checker.no_infer_of(c: Checker, ty: u32) -> Option<u32> {
+    if c.t.kinds[ty] is .Ref { sym, name, args } && name == "NoInfer" && c.b.syms[sym].lib { .Some(args[0]) } else { .None }
+}
+
+pub fn Checker.is_no_infer(c: Checker, ty: u32) -> bool { c.no_infer_of(ty) is .Some(_) }

@@ -78,18 +78,17 @@ priv fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what
         c.report(d, 1329, "This expression accepts too few arguments to be used as a decorator here. Did you mean to call it first?")
         return
     }
-    for sig in sigs {
-        let .Some(chosen) = c.decorates(a, d, sig, args) else { continue }
-        let ret = c.ret_of(a, chosen)
-        if ret == ANY || c.assignable(a, ret, want) { return }
-        if want == VOID {
-            c.report(d, 1271, "Decorator function return type is '${c.t.show(ret)}' but is expected to be 'void' or 'any'.")
-        } else {
-            c.report(d, 1270, "Decorator function return type '${c.t.show(ret)}' is not assignable to type '${c.t.show(want)}'.")
-        }
+    let .Some(chosen) = c.decorates(a, d, sigs, args) else {
+        c.report(d, code, "Unable to resolve signature of $what decorator when called as an expression.")
         return
     }
-    c.report(d, code, "Unable to resolve signature of $what decorator when called as an expression.")
+    let ret = c.ret_of(a, chosen)
+    if ret == ANY || c.assignable(a, ret, want) { return }
+    if want == VOID {
+        c.report(d, 1271, "Decorator function return type is '${c.t.show(ret)}' but is expected to be 'void' or 'any'.")
+    } else {
+        c.report(d, 1270, "Decorator function return type '${c.t.show(ret)}' is not assignable to type '${c.t.show(want)}'.")
+    }
 }
 
 /// How many of `args` a signature is given: the descriptor is left out for one that takes two.
@@ -98,34 +97,17 @@ priv fn Checker.passes(c: Checker, sig: u32, args: Vec<u32>) -> u64 {
     if has_descriptor && c.t.sigs[sig].params.len() <= 2 { 2 } else { args.len() }
 }
 
-/// `sig` with its type parameters settled, if it takes arguments of these types.
-priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> Option<u32> {
-    let count = c.passes(sig, args)
-    let n = c.t.sigs[sig].params.len()
-    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
-    if c.required(sig) > count || (n < count && !has_rest) { return .None }
-    let chosen = sig
-    let formal = c.t.sigs[sig].type_params.clone()
-    if formal.len() > 0 {
-        let found: Map<u32, u32> = Map.new()
-        for i in 0..count {
-            if c.param_at(a, sig, i) is .Some(slot) { c.infer(a, slot, args[i], formal, mut found) }
+/// The first of `sigs`, with its type parameters settled, that takes arguments of these types.
+priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>, args: Vec<u32>) -> Option<u32> {
+    let passes: Vec<Rel> = if sigs.len() > 1 { [.Sub, .Assign] } else { [.Assign] }
+    for rel in passes {
+        for sig in sigs {
+            let given: Vec<Arg> = []
+            for ty in args[..c.passes(sig, args)] { given.push(.Item { node: d, ty, spread: false }) }
+            if c.choose_given(a, a.parent(d), given, sig, rel) is .Some(chosen) { return .Some(chosen) }
         }
-        let actual = c.settle(a, formal, found)
-        let before = c.diags.len()
-        c.check_bounds(a, d, formal, actual)
-        if c.diags.len() > before {
-            c.diags.truncate(before)
-            return .None
-        }
-        let _ = c.ret_of(a, sig)
-        chosen = c.subst_sig(a, sig, formal, actual)
     }
-    for i in 0..count {
-        let slot = c.param_at(a, chosen, i) ?? ANY
-        if !c.assignable(a, args[i], slot) { return .None }
-    }
-    .Some(chosen)
+    .None
 }
 
 /// Whether the parameter `p` of `func` can have decorators.

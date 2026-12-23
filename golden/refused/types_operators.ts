@@ -162,7 +162,7 @@ part.id = 1; // differs: TypeScript points at the property
 { const f = <T>(x: T): Item<T> => x; print(f(part)); } // wording: shown without its alias
 lists();
 lists("a");
-lists(1); // wording: the lines that say why
+lists(1);
 lists(1, true);
 lists("a", true); // differs: TypeScript points at all of the list
 lists("a", "b"); // differs: TypeScript points at all of the list

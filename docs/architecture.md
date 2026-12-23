@@ -76,6 +76,19 @@ literals and types whose every property is optional are part of it.
 | Report an expression that does not fit, at the part of it that is wrong | `c.expect_assignable(a, at, expr, given, wanted, code)` |
 | Name a type in an error | `c.shown(a, ty)` |
 
+### How calls are worked out
+
+A call follows TypeScript's `resolveCall` and its inference contexts. `check/calls.blood` tries the
+signatures, first for arguments that are subtypes of what they take, then for any that fit.
+`check/union_sigs.blood` makes the signatures that suit every member of a union.
+`check/infer.blood` keeps what is known of the type parameters of the calls being read, and fixes
+one when a function argument takes its own parameters from it. `check/matching.blood` finds the
+candidates by comparing two types, and `check/literals.blood` says what an array or object literal
+asks of its parts. While an argument is read, the type asked of it may still name type parameters:
+read it through `c.want_for(a, wanted, as_sig)` or `c.members_wanted(a, wanted, as_sig)`. A call is
+worked out once and kept in `c.i.calls`, unless a loop around it is still being worked out
+(`c.unsure()`); `forget_inside` drops it when the function around it gets other parameters.
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that

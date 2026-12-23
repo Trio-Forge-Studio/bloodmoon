@@ -1,0 +1,214 @@
+namespace check
+
+// What can be called on a union: signatures that suit every member. TypeScript's
+// `getUnionSignatures`.
+
+/// The signatures of a union whose members have `lists`: those all of them share, or else
+/// one made of theirs. None when they do not go together.
+pub fn Checker.union_sigs(mut c: Checker, a: syntax.Ast, lists: Vec<Vec<u32>>) -> Vec<u32> {
+    if lists.len() == 1 { return lists[0].clone() }
+    let out: Vec<u32> = []
+    // The one member with overloads.
+    let master: Option<u64> = .None
+    let several = false
+    for i in 0..lists.len() {
+        if lists[i].len() == 0 { return [] }
+        if lists[i].len() > 1 {
+            if master is .Some(_) { several = true }
+            master = .Some(i)
+        }
+        for sig in lists[i] {
+            if c.alike(a, out, sig, false, true) is .Some(_) { continue }
+            let .Some(shared) = c.in_all(a, lists, sig, i) else { continue }
+            if shared.len() == 1 {
+                out.push(sig)
+                continue
+            }
+            let made = c.t.sigs[sig].clone()
+            for other in shared {
+                if other != sig { made.this_ty = c.both_this(a, made.this_ty, c.t.sigs[other].this_ty) }
+            }
+            out.push(c.answers_any(a, move made, shared))
+        }
+    }
+    if out.len() > 0 || several { return out }
+    let first = master ?? 0
+    out = lists[first].clone()
+    for i in 0..lists.len() {
+        if i == first { continue }
+        let other = lists[i][0]
+        let own = c.t.sigs[other].type_params.clone()
+        for sig in out {
+            if own.len() > 0 && c.t.sigs[sig].type_params.len() > 0 && !c.same_bounds(a, own, c.t.sigs[sig].type_params.clone()) { return [] }
+        }
+        let next: Vec<u32> = []
+        for sig in out { next.push(c.combined(a, sig, other)) }
+        out = move next
+    }
+    out
+}
+
+/// The first of `sigs` that is the same as `sig`.
+priv fn Checker.alike(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>, sig: u32, partial: bool, no_ret: bool) -> Option<u32> {
+    for s in sigs {
+        if c.same_sig(a, s, sig, partial, false, no_ret) != NO { return .Some(s) }
+    }
+    .None
+}
+
+/// What stands for `sig`, of the member `at`, in each member. None when one has nothing
+/// like it.
+priv fn Checker.in_all(mut c: Checker, a: syntax.Ast, lists: Vec<Vec<u32>>, sig: u32, at: u64) -> Option<Vec<u32>> {
+    if c.t.sigs[sig].type_params.len() > 0 {
+        if at > 0 { return .None }
+        for i in 1..lists.len() {
+            if c.alike(a, lists[i], sig, false, false) is .None { return .None }
+        }
+        return .Some([sig])
+    }
+    let out: Vec<u32> = []
+    for i in 0..lists.len() {
+        let found: Option<u32> = .Some(sig)
+        if i != at {
+            found = c.alike(a, lists[i], sig, false, true)
+            if found is .None { found = c.alike(a, lists[i], sig, true, true) }
+        }
+        let .Some(s) = found else { return .None }
+        if !out.contains(s) { out.push(s) }
+    }
+    .Some(move out)
+}
+
+/// Whether two lists of type parameters have the same bounds.
+priv fn Checker.same_bounds(mut c: Checker, a: syntax.Ast, mine: Vec<u32>, others: Vec<u32>) -> bool {
+    if mine.len() != others.len() { return false }
+    for i in 0..mine.len() {
+        let bound = c.subst(a, c.limit_of(a, others[i]) ?? UNKNOWN, others, mine)
+        if mine[i] != others[i] && !c.identical(a, c.limit_of(a, mine[i]) ?? UNKNOWN, bound) { return false }
+    }
+    true
+}
+
+priv fn Checker.both_this(mut c: Checker, a: syntax.Ast, left: Option<u32>, right: Option<u32>) -> Option<u32> {
+    let .Some(x) = left else { return right }
+    let .Some(y) = right else { return left }
+    .Some(c.intersect(a, [x, y]))
+}
+
+/// The signature `made`, which gives what any of `parts` may give.
+priv fn Checker.answers_any(mut c: Checker, a: syntax.Ast, move made: Sig, parts: Vec<u32>) -> u32 {
+    made.guard = c.any_guard(a, parts)
+    made.pending = true
+    made.inferred = false
+    made.stub = false
+    made.put = .None
+    made.parts = parts.clone()
+    let sig = c.t.sig(move made)
+    if parts.all({ p => !c.t.sigs[p].pending }) { let _ = c.ret_of(a, sig) }
+    sig
+}
+
+/// What a call of any of `parts` says of an argument.
+priv fn Checker.any_guard(mut c: Checker, a: syntax.Ast, parts: Vec<u32>) -> Option<Guard> {
+    let types: Vec<u32> = []
+    let param: Option<u64> = .None
+    for p in parts {
+        if c.guard_of(a, p) is .Some(g) {
+            // `asserts` and `is` do not go together.
+            if c.t.sigs[p].ret == VOID || (param is .Some(n) && n != g.param) { return .None }
+            param = .Some(g.param)
+            types.push(g.ty)
+        } else if c.t.sigs[p].pending || c.ret_of(a, p) != FALSE {
+            return .None
+        }
+    }
+    let .Some(n) = param else { return .None }
+    .Some(Guard { param: n, ty: c.t.union(types) })
+}
+
+/// The return type of a signature that stands for `parts`.
+pub fn Checker.any_ret(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    let parts = c.t.sigs[sig].parts.clone()
+    let rets: Vec<u32> = []
+    for p in parts { rets.push(c.ret_of(a, p)) }
+    let ret = c.narrow_union(a, rets)
+    if parts.all({ p => !c.t.sigs[p].pending }) {
+        c.t.sigs[sig].ret = ret
+        c.t.sigs[sig].pending = false
+    }
+    ret
+}
+
+/// One signature of two members, whose arguments must suit both.
+priv fn Checker.combined(mut c: Checker, a: syntax.Ast, left: u32, right: u32) -> u32 {
+    let mine = c.t.sigs[left].type_params.clone()
+    let others = c.t.sigs[right].type_params.clone()
+    let next = if mine.len() > 0 && others.len() > 0 { c.applied(a, right, others, mine) } else { right }
+    let n = c.param_count(left)
+    let m = c.param_count(next)
+    let longest = if n >= m { left } else { next }
+    let shorter = if n >= m { next } else { left }
+    let count = std.num.max(n, m)
+    let open = c.has_rest(left) || c.has_rest(next)
+    let extra = open && !c.has_rest(longest)
+    let least = std.num.max(c.min_args(a, left), c.min_args(a, next))
+    let params: Vec<SigParam> = []
+    for i in 0..count {
+        let ty = c.intersect(a, [c.param_at(a, longest, i) ?? UNKNOWN, c.param_at(a, shorter, i) ?? UNKNOWN])
+        let rest = open && !extra && i == count - 1
+        let name = c.shared_name(left, next, i, n, m)
+        params.push(SigParam { name: move name, ty: if rest { c.array_of(ty) } else { ty }, opt: !rest && i >= least, rest })
+    }
+    if extra { params.push(SigParam { name: "args", ty: c.array_of(c.param_at(a, shorter, count) ?? ANY), opt: false, rest: true }) }
+    let made = c.t.sigs[left].clone()
+    made.params = move params
+    made.type_params = if mine.len() > 0 { move mine } else { move others }
+    made.this_ty = c.both_this(a, made.this_ty, c.t.sigs[next].this_ty)
+    let parts = c.t.sigs[left].parts.clone()
+    if parts.len() == 0 { parts.push(left) }
+    parts.push(next)
+    c.answers_any(a, move made, parts)
+}
+
+/// The name both signatures have for the parameter at `i`, or the one that has it.
+priv fn Checker.shared_name(c: Checker, left: u32, right: u32, i: u64, n: u64, m: u64) -> str {
+    let x = if i < n { c.name_at(left, i) } else { "" }
+    let y = if i < m { c.name_at(right, i) } else { "" }
+    if x == y || y == "" { return if x == "" { "arg$i" } else { x } }
+    if x == "" { y } else { "arg$i" }
+}
+
+priv fn Checker.name_at(c: Checker, sig: u32, i: u64) -> str {
+    let last = c.t.sigs[sig].params.len()
+    if last == 0 { return "" }
+    if i < last && !c.t.sigs[sig].params[i].rest { return c.t.sigs[sig].params[i].name.clone() }
+    let p = c.t.sigs[sig].params[last - 1].clone()
+    let at = i - (last - 1)
+    if c.t.kinds[p.ty] is .Tuple { form, .. } {
+        let label = c.t.forms[form].names.get_cloned(at) ?? ""
+        return if label == "" { "${p.name}_$at" } else { label }
+    }
+    p.name
+}
+
+/// What `callee` can be called with when it is a method of arrays of several types, whose
+/// signatures do not go together: the method of an array that holds them all.
+pub fn Checker.array_calls(mut c: Checker, a: syntax.Ast, callee: u32, ty: u32) -> Vec<u32> {
+    if !c.t.is_union(ty) { return [] }
+    let at = a.skip_down(callee)
+    let .Member { object, name, .. } = a.nodes[at].data else { return [] }
+    let readonly = false
+    for p in c.t.parts(ty) {
+        let calls = c.calls_of(a, p)
+        if calls.len() == 0 { return [] }
+        let .Interface { name, .. } = a.nodes[a.parent(a.parent(c.t.sigs[calls[0]].node))].data else { return [] }
+        if c.b.of[name] == c.array_sym { continue }
+        if c.b.of[name] != c.readonly_sym { return [] }
+        readonly = true
+    }
+    let list = c.apparent(a, c.non_null(c.node_ty[object]))
+    let .Some(elem) = c.element_type(a, list) else { return [] }
+    let whole = if readonly { c.t.reference(c.readonly_sym, "ReadonlyArray", [elem]) } else { c.array_of(elem) }
+    let .Some(p) = c.prop(a, whole, name) else { return [] }
+    c.calls_of(a, p.ty)
+}

@@ -23,7 +23,7 @@ interface B { kind: "b"; s: string }
 { function f<T extends { a: A | B }>(o: T) { if (o.a.kind === "a") return o.a.n; } }
 { function f<T extends A | B>(x: T) { if ("n" in x) return x.n; return x.s; } }
 { function f<T extends string | number>(x: T) { if (typeIs(x, "string")) { const n: number = x; } } }
-{ function f<T extends (() => number) | (() => string)>(x: T) { const s: string = x(); } } // wording: shown without its alias
+{ function f<T extends (() => number) | (() => string)>(x: T) { const s: string = x(); } }
 { function id<U>(u: U) { return u; } function f<T extends string | number>(x: T): T { return id(x); } }
 { function id<U>(u: U) { return u; } function f<T extends string | number>(x: T) { const s: string = id(x); } }
 { function f<T extends boolean>(x: T) { if (x === true) { const t: true = x; } } }

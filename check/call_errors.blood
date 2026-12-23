@@ -2,13 +2,11 @@ namespace check
 
 // What is wrong with a call, as TypeScript's `resolveCall` reports it.
 
-/// What trying one signature gave. `chosen` is the signature with its type arguments in place.
+/// A signature that does not take the arguments of a call, with its type arguments in place.
 pub struct Tried {
-    pub ret: u32
     pub chosen: u32
-    pub fits: bool
-    /// What does not fit, when something does not.
-    pub wrong: Vec<Diag> = []
+    /// What does not fit.
+    pub wrong: Vec<Diag>
 }
 
 /// Where a call is blamed as a whole: what it calls, or its name behind the last dot.
@@ -26,40 +24,11 @@ pub fn call_place(a: syntax.Ast, id: u32) -> Option<(u32, u32)> {
 }
 
 /// The nodes of a call's type arguments.
-priv fn type_arg_nodes(a: syntax.Ast, id: u32) -> Vec<u32> {
+pub fn type_arg_nodes(a: syntax.Ast, id: u32) -> Vec<u32> {
     match a.nodes[id].data {
         .Call { type_args, .. } | .New { type_args, .. } => type_args.clone()
         _ => []
     }
-}
-
-/// Calls the first of `sigs` that takes `args`.
-pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let passed = c.passed(a, args)
-    let typed: Vec<u32> = []
-    let counted: Vec<u32> = []
-    for sig in sigs {
-        if given.len() > 0 && given.len() != c.t.sigs[sig].type_params.len() { continue }
-        typed.push(sig)
-        if c.takes_count(a, sig, passed) { counted.push(sig) }
-    }
-    if counted.len() == 0 {
-        for x in args { let _ = c.expr(a, x, .None) }
-        if typed.len() == 0 { c.wrong_type_count(a, id, sigs, given.len()) } else { c.wrong_count(a, id, typed, passed) }
-        return if sigs.len() == 1 && typed.len() == 1 { c.ret_of(a, sigs[0]) } else { ANY }
-    }
-    let before = c.diags.len()
-    let failed: Vec<Tried> = []
-    for sig in counted {
-        let tried = c.try_call(a, id, sig, given, args, wanted)
-        if tried.fits { return tried.ret }
-        if counted.len() == 1 { return if sigs.len() == 1 { tried.ret } else { ANY } }
-        c.take_back(a, id, before)
-        failed.push(move tried)
-    }
-    let _ = c.node_sig.remove(id)
-    c.no_overload(a, id, failed, sigs.len())
-    ANY
 }
 
 /// Reports why each of the signatures in `failed`, out of `count`, does not take the arguments.
@@ -102,41 +71,26 @@ pub fn Checker.no_overload(mut c: Checker, a: syntax.Ast, id: u32, failed: Vec<T
     if together { c.report_over(at, place, 2769, move text) } else { c.report_over(id, call_place(a, id), 2769, move text) }
 }
 
-/// How many arguments a signature takes, and whether any number more.
-priv fn Checker.room(mut c: Checker, a: syntax.Ast, sig: u32) -> (u64, u64, bool) {
-    let list = c.param_list(a, sig)
-    let n = list.len()
-    (c.required(sig), n, n > 0 && list[n - 1].rest)
-}
-
-/// Whether the signature can take this many arguments.
-priv fn Checker.takes_count(mut c: Checker, a: syntax.Ast, sig: u32, given: Vec<Arg>) -> bool {
-    let (least, n, has_rest) = c.room(a, sig)
-    for i in 0..given.len() {
-        if given[i].open { return i >= least && (has_rest || i < n) }
-    }
-    given.len() >= least && (given.len() <= n || has_rest)
-}
-
 /// Reports a number of arguments that none of `sigs` can take.
-priv fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<Arg>) {
+pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<Arg>) {
     for g in given {
-        if g.open { return c.report(g.node, 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.") }
+        if is_spread(a, g) { return c.report(arg_node(g), 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.") }
     }
     let n = given.len()
-    let least = c.room(a, sigs[0]).0
+    let least = c.min_args(a, sigs[0])
     let most: u64 = 0
     // The nearest counts that would do, below and above.
     let below: u64 = 0
     let above = std.u64.MAX
     let has_rest = false
     for sig in sigs {
-        let (from, to, open) = c.room(a, sig)
+        let from = c.min_args(a, sig)
+        let to = c.param_count(sig)
         least = std.num.min(least, from)
         most = std.num.max(most, to)
         if from < n { below = std.num.max(below, from) }
         if n < to { above = std.num.min(above, to) }
-        if open { has_rest = true }
+        if c.has_rest(sig) { has_rest = true }
     }
     if least < n && n < most {
         return c.report_over(id, call_place(a, id), 2575, "No overload expects $n arguments, but overloads do exist that expect either $below or $above arguments.")
@@ -149,8 +103,9 @@ priv fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u3
         text = "Expected 1 arguments, but got 0. Did you forget to include 'void' in your type argument to 'Promise'?"
     }
     if n < least { return c.report_over(id, call_place(a, id), code, move text) }
-    let span = (a.nodes[given[most].node].start, a.nodes[given[n - 1].node].end)
-    c.report_over(given[most].node, .Some(span), code, move text)
+    let first = arg_node(given[most])
+    let span = (a.nodes[first].start, a.nodes[arg_node(given[n - 1])].end)
+    c.report_over(first, .Some(span), code, move text)
 }
 
 /// Whether `id` calls the `resolve` that `new Promise` gives.
@@ -164,75 +119,25 @@ priv fn Checker.settles_promise(c: Checker, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// Reports a number of type arguments that none of `sigs` can take.
-priv fn Checker.wrong_type_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, n: u64) {
+pub fn Checker.wrong_type_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, n: u64) {
     let nodes = type_arg_nodes(a, id)
     let span: Option<(u32, u32)> = if nodes.len() > 0 { .Some((a.nodes[nodes[0]].start, a.nodes[nodes[nodes.len() - 1]].end)) } else { .None }
+    if sigs.len() == 1 {
+        let least = c.min_types(a, sigs[0])
+        let most = c.t.sigs[sigs[0]].type_params.len()
+        return c.report_over(id, span, 2558, "Expected ${if least < most { "$least-$most" } else { "$most" }} type arguments, but got $n.")
+    }
     let below: Option<u64> = .None
     let above: Option<u64> = .None
     for sig in sigs {
-        let count = c.t.sigs[sig].type_params.len()
-        if count < n { below = .Some(std.num.max(below ?? 0, count)) }
-        if count > n { above = .Some(std.num.min(above ?? count, count)) }
+        let least = c.min_types(a, sig)
+        let most = c.t.sigs[sig].type_params.len()
+        if least > n { above = .Some(std.num.min(above ?? least, least)) } else if most < n { below = .Some(std.num.max(below ?? 0, most)) }
     }
-    if sigs.len() > 1 && below is .Some(x) && above is .Some(y) {
+    if below is .Some(x) && above is .Some(y) {
         return c.report_over(id, span, 2743, "No overload expects $n type arguments, but overloads do exist that expect either $x or $y type arguments.")
     }
     c.report_over(id, span, 2558, "Expected ${below ?? above ?? 0} type arguments, but got $n.")
-}
-
-/// Calls one signature, reporting the first argument that does not fit.
-priv fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> Tried {
-    let passed = c.passed(a, args)
-    let formal = c.t.sigs[sig].type_params.clone()
-    let actual: Vec<u32> = given.clone()
-    let chosen = sig
-    let from = c.diags.len()
-    let fits = true
-    if formal.len() > 0 {
-        if actual.len() == 0 {
-            actual = c.infer_args(a, id, sig, formal, args, wanted)
-        } else {
-            c.check_bounds(a, id, formal, actual)
-            fits = c.diags.len() == from
-        }
-        chosen = c.applied(a, sig, formal, actual)
-    }
-    if fits {
-        c.check_this(a, id, chosen)
-        fits = c.diags.len() == from
-    }
-    let wrong = c.diags.slice(from, c.diags.len())
-    c.open_among(sig, passed)
-    for i in 0..passed.len() {
-        let slot = c.param_at(a, chosen, i) ?? ANY
-        let ty = passed[i].ty ?? c.expr(a, passed[i].node, .Some(slot))
-        if !fits { continue }
-        let known = c.diags.len()
-        fits = c.assignable(a, ty, slot)
-        if fits { continue }
-        c.misfit(a, passed[i].node, if passed[i].ty is .Some(_) { .None } else { .Some(passed[i].node) }, ty, slot, 2345)
-        wrong = c.diags.slice(known, c.diags.len())
-    }
-    if fits {
-        let known = c.diags.len()
-        c.fits_lists(a, id, chosen, passed)
-        fits = c.diags.len() == known
-        if !fits { wrong = c.diags.slice(known, c.diags.len()) }
-    }
-    c.node_sig.insert(id, chosen)
-    if formal.len() > 0 { c.node_generic.insert(id, Generic { sig, args: actual.clone() }) } else { let _ = c.node_generic.remove(id) }
-    Tried { ret: c.ret_of(a, chosen), chosen, fits, wrong: move wrong }
-}
-
-/// Reports the type arguments written in `id` that do not fit their parameters' bounds.
-pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<u32>, actual: Vec<u32>) {
-    let nodes = type_arg_nodes(a, id)
-    for i in 0..formal.len() {
-        let .Param { bound: .Some(b), .. } = c.t.kinds[formal[i]].clone() else { continue }
-        let limit = c.subst(a, b, formal, actual)
-        if c.assignable(a, actual[i], limit) { continue }
-        c.misfit(a, if i < nodes.len() { nodes[i] } else { id }, .None, actual[i], limit, 2344)
-    }
 }
 
 /// Whether every member of a union can be called.
