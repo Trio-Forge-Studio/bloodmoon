@@ -1,0 +1,571 @@
+namespace lower
+
+/// Whether nothing after `s` in its block can run.
+priv fn is_final(s: luau.Stmt) -> bool { s is .Break | .Continue | .Return(_) }
+
+priv fn ends_final(body: Vec<luau.Stmt>) -> bool { body.len() > 0 && is_final(body[body.len() - 1]) }
+
+/// Lowers the statements of `parent`, with the comments around them.
+pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>) -> Vec<luau.Stmt> {
+    let out: Vec<luau.Stmt> = []
+    let file = a.file_of(parent)
+    for id in ids {
+        let before: Vec<luau.Stmt> = []
+        let done = l.statement(a, mut before, id)
+        for text in syntax.leading_comments(a.files[file].text, a.nodes[id].full) { out.push(.Comment(text.text.clone())) }
+        l.push_hoists(mut out, id)
+        out.append_move(move before)
+        let stops = ends_final(done)
+        out.append_move(move done)
+        if stops { break }
+    }
+    // Comments before the closing brace, or the end of the file.
+    if a.nodes[parent].data is .Block(_) | .File(_) {
+        let from: u32 = if ids.len() > 0 {
+            a.nodes[ids[ids.len() - 1]].end
+        } else if a.nodes[parent].data is .Block(_) {
+            a.nodes[parent].start + 1
+        } else {
+            0
+        }
+        for text in syntax.leading_comments(a.files[file].text, from) { out.push(.Comment(text.text.clone())) }
+    }
+    out
+}
+
+/// Declares the variables used before the statement that declares them.
+priv fn Lower.push_hoists(mut l: Lower, mut out: Vec<luau.Stmt>, id: u32) {
+    if l.hoists.lookup(id) is .Some(names) {
+        let vars: Vec<luau.Expr> = []
+        for n in names { vars.push(luau.name(n)) }
+        out.push(.Local { names: move vars, values: [] })
+    }
+}
+
+/// The body of an `if` or a loop, which may be a lone statement.
+priv fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    if a.nodes[id].data is .Block(stmts) { l.statements(a, id, stmts) } else { l.statements(a, a.parent(id), [id]) }
+}
+
+priv fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Vec<luau.Stmt> {
+    let done: Vec<luau.Stmt> = []
+    match a.nodes[id].data {
+        .Var { decls, mods, .. } => {
+            if mods.declared { return done }
+            for d in decls { l.declaration(a, mut done, d) }
+        }
+        .Func { name: .Some(name), body: .Some(body), mods, .. } => {
+            if mods.declared { return done }
+            l.check_name(a, name)
+            let code: Vec<luau.Stmt> = []
+            let head = l.params(a, id, mut code)
+            if a.nodes[body].data is .Block(stmts) { code.append_move(l.statements(a, body, stmts)) }
+            let is_local = !l.hoisted.contains(l.c.b.of[name])
+            done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: head.0.clone(), varargs: head.1, body: move code })
+        }
+        .Eval(expr) => { return l.eval(a, mut out, a.skip_down(expr)) }
+        .If { .. } => done.push(l.if_statement(a, mut out, id))
+        .While { cond, body } => {
+            let code: Vec<luau.Stmt> = []
+            let value = l.expr(a, mut code, cond)
+            let holds = l.truthy(a, mut code, move value, cond)
+            if code.len() > 0 {
+                // The test needs statements, so it moves into the loop.
+                code.push(.If { cond: luau.unary("not", move holds), yes: [.Break], no: [], chained: false })
+                holds = .True
+            }
+            code.append_move(l.nested(a, body))
+            done.push(.While { cond: move holds, body: move code })
+        }
+        .Do { body, cond } => {
+            let inner = l.nested(a, body)
+            let tested = cond
+            let inverted = true
+            if a.nodes[cond].data is .Unary { op: .Not, expr } {
+                tested = expr
+                inverted = false
+            }
+            let code: Vec<luau.Stmt> = [.Do(move inner)]
+            let value = l.expr(a, mut code, tested)
+            let holds = l.truthy(a, mut code, move value, tested)
+            if inverted { holds = luau.unary("not", move holds) }
+            done.push(.Repeat { body: move code, cond: move holds })
+        }
+        .For { .. } => { return l.for_statement(a, id) }
+        .ForOf { init, expr, body } => l.for_of(a, mut done, init, expr, body)
+        .Return(expr) => {
+            if expr is .Some(e) {
+                let value = l.expr(a, mut out, a.skip_down(e))
+                done.push(.Return([move value]))
+            } else {
+                done.push(.Return([.Nil]))
+            }
+        }
+        .Throw(expr) => {
+            let value = l.expr(a, mut out, expr)
+            done.push(.Call(luau.call(luau.name("error"), [move value])))
+        }
+        .Break => done.push(.Break)
+        .Continue => done.push(.Continue)
+        .Block(stmts) => done.push(.Do(l.statements(a, id, stmts)))
+        .Switch { expr, cases } => l.switch_statement(a, mut out, mut done, expr, cases)
+        _ => {}
+    }
+    done
+}
+
+// ---- Variables ----
+
+/// Declares `id` as `value`, or assigns it when it was declared earlier.
+priv fn Lower.define(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, value: Option<luau.Expr>) -> luau.Expr {
+    l.check_name(a, id)
+    let sym = l.c.b.of[id]
+    if l.export_slot(sym) is .Some(slot) {
+        if value is .Some(v) { out.push(.Assign { target: slot.clone(), op: "=", value: v.clone() }) }
+        return slot
+    }
+    let name = l.declared(a, id)
+    l.hoist_case(a, id, sym)
+    if l.hoisted.contains(sym) {
+        if value is .Some(v) { out.push(.Assign { target: name.clone(), op: "=", value: v.clone() }) }
+    } else {
+        out.push(.Local { names: [name.clone()], values: if value is .Some(v) { [v.clone()] } else { [] } })
+    }
+    name
+}
+
+/// A `case` becomes a block of its own, so a variable another case uses is declared outside.
+priv fn Lower.hoist_case(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
+    if l.hoisted.contains(sym) { return }
+    let statement = id
+    while !(a.nodes[statement].data is .Var { .. } | .File(_)) { statement = a.parent(statement) }
+    let clause = a.parent(statement)
+    if !(a.nodes[clause].data is .Case { cond: .Some(_), .. }) { return }
+    for r in l.uses(a, sym, a.parent(clause)) {
+        if !a.within(r, clause) {
+            let _ = l.hoisted.insert(sym)
+            let names = l.hoists.lookup(clause) ?? []
+            names.push(l.c.b.syms[sym].name.clone())
+            l.hoists.insert(clause, move names)
+            return
+        }
+    }
+}
+
+priv fn Lower.declaration(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) {
+    let .Decl { name, init, .. } = a.nodes[id].data else { return }
+    let value: Option<luau.Expr> = .None
+    if init is .Some(e) { value = .Some(l.expr(a, mut out, e)) }
+    if a.nodes[name].data is .Ident(_) {
+        let _ = l.define(a, mut out, name, value)
+        return
+    }
+    let .Some(whole) = value else { return }
+    if whole is .Array(items) && items.len() > 0 && a.nodes[name].data is .ArrPat(targets) && targets.len() > 0 {
+        l.unpack_literal(a, mut out, targets, items)
+        return
+    }
+    if a.children(name).len() == 0 {
+        if !(whole is .Array(_)) { l.drop_value(mut out, whole.clone()) }
+        return
+    }
+    let from = l.keep(mut out, whole.clone(), "binding")
+    l.unpack(a, mut out, name, from)
+}
+
+/// `const [a, b] = [x, y]` as `local a, b = x, y`.
+priv fn Lower.unpack_literal(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, targets: Vec<u32>, values: Vec<luau.Expr>) {
+    let names: Vec<luau.Expr> = []
+    let after: Vec<luau.Stmt> = []
+    for t in targets {
+        let .PatItem { name, init, .. } = a.nodes[t].data else {
+            names.push(l.temp(""))
+            continue
+        }
+        let plain = a.nodes[name].data is .Ident(_)
+        if plain { l.check_name(a, name) }
+        let id = if plain { l.declared(a, name) } else { l.temp("binding") }
+        names.push(id.clone())
+        if init is .Some(e) { l.default(a, mut after, id, e) }
+        if !plain { l.unpack(a, mut after, name, id) }
+    }
+    out.push(.Local { names: move names, values: values.clone() })
+    out.append_move(move after)
+}
+
+/// Declares the names of a pattern from the value in `from`.
+pub fn Lower.unpack(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, pattern: u32, from: luau.Expr) {
+    let whole = l.c.node_ty[pattern]
+    match a.nodes[pattern].data {
+        .ObjPat(items) => {
+            for i in items {
+                let .PatItem { key, name, init, .. } = a.nodes[i].data else { continue }
+                let at = key ?? name
+                let value = match a.nodes[at].data {
+                    .Ident(text) => luau.prop(from.clone(), text)
+                    .Computed(expr) => {
+                        let by = l.expr(a, mut out, expr)
+                        luau.index(from.clone(), l.array_index(whole, move by))
+                    }
+                    _ => luau.index(from.clone(), l.expr(a, mut out, at))
+                }
+                if l.c.takes_self(a, l.c.node_ty[name]) { l.report(at, BARE_METHOD) }
+                l.unpack_item(a, mut out, name, init, value)
+            }
+        }
+        .ArrPat(items) => {
+            if !l.always(whole, .Array, .None) {
+                l.report(pattern, "tsluau can only destructure arrays with `[...]` yet")
+                return
+            }
+            let n: i64 = 0
+            for i in items {
+                n += 1
+                let .PatItem { name, init, .. } = a.nodes[i].data else { continue }
+                l.unpack_item(a, mut out, name, init, luau.index(from.clone(), luau.number(n)))
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Lower.unpack_item(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, name: u32, init: Option<u32>, value: luau.Expr) {
+    let plain = a.nodes[name].data is .Ident(_)
+    let id = if plain { l.define(a, mut out, name, .Some(value.clone())) } else { l.keep(mut out, value.clone(), "binding") }
+    if init is .Some(e) { l.default(a, mut out, id, e) }
+    if !plain { l.unpack(a, mut out, name, id) }
+}
+
+// ---- Branches ----
+
+priv fn Lower.if_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Stmt {
+    let .If { cond, yes, no } = a.nodes[id].data else { return .Break }
+    let value = l.expr(a, mut out, cond)
+    let holds = l.truthy(a, mut out, move value, cond)
+    let first = l.nested(a, yes)
+    let second: Vec<luau.Stmt> = []
+    let chained = false
+    if no is .Some(n) {
+        if a.nodes[n].data is .If { .. } {
+            let before: Vec<luau.Stmt> = []
+            let next = l.if_statement(a, mut before, n)
+            // An `elseif` has no room for statements before its test.
+            chained = before.len() == 0
+            second = move before
+            second.push(move next)
+        } else {
+            second = l.nested(a, n)
+        }
+    }
+    .If { cond: move holds, yes: move first, no: move second, chained }
+}
+
+/// A `switch` becomes a loop that runs once, so `break` still works.
+priv fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
+    let value = l.expr(a, mut out, expr)
+    let subject = l.keep_if_complex(mut out, move value, "exp")
+    let fell = l.temp("fallthrough")
+    let needs_flag = false
+    let falls_in = false
+    let code: Vec<luau.Stmt> = []
+    for i in 0..cases.len() {
+        let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
+        let .Some(test_node) = cond else {
+            code.append_move(l.statements(a, cases[i], stmts))
+            break
+        }
+        let before: Vec<luau.Stmt> = []
+        let wanted = l.expr(a, mut before, test_node)
+        let holds = luau.binary(subject.clone(), "==", .Paren(Box.new(move wanted)))
+        if falls_in {
+            if before.len() > 0 {
+                before.push(.Assign { target: fell.clone(), op: "=", value: move holds })
+                before = [.If { cond: luau.unary("not", fell.clone()), yes: before.clone(), no: [], chained: false }]
+                holds = fell.clone()
+            } else {
+                holds = luau.binary(fell.clone(), "or", move holds)
+            }
+        }
+        let real: Vec<u32> = []
+        for s in stmts {
+            if !(a.nodes[s].data is .Empty) { real.push(s) }
+        }
+        let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], stmts) }
+        let falls_out = !ends_final(body)
+        let more = i + 1 < cases.len() && a.nodes[cases[i + 1]].data is .Case { cond: .Some(_), .. }
+        if falls_out && more { body.push(.Assign { target: fell.clone(), op: "=", value: .True }) }
+        code.append_move(move before)
+        l.push_hoists(mut code, cases[i])
+        code.push(.If { cond: move holds, yes: move body, no: [], chained: false })
+        falls_in = falls_out
+        if falls_out { needs_flag = true }
+    }
+    let whole: Vec<luau.Stmt> = []
+    if needs_flag { whole.push(.Local { names: [fell.clone()], values: [.False] }) }
+    whole.append_move(move code)
+    done.push(.Repeat { body: move whole, cond: .True })
+}
+
+// ---- Loops ----
+
+priv fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, body: u32) {
+    let list = l.expr(a, mut out, expr)
+    let ty = l.type_of(a, expr)
+    let code = l.nested(a, body)
+    let first: Vec<luau.Stmt> = []
+    let id: luau.Expr = .None
+    if a.nodes[init].data is .Var { decls, .. } {
+        let .Decl { name, .. } = a.nodes[decls[0]].data else { return }
+        if a.nodes[name].data is .Ident(_) {
+            l.check_name(a, name)
+            id = l.declared(a, name)
+        } else {
+            id = l.temp("binding")
+            l.unpack(a, mut first, name, id)
+        }
+    } else {
+        id = l.temp("v")
+        let slot = l.slot(a, mut out, init, false)
+        first.push(.Assign { target: move slot, op: "=", value: id.clone() })
+    }
+    first.append_move(move code)
+    if l.always(ty, .Array, .None) {
+        out.push(.For { names: [l.temp(""), move id], expr: move list, body: move first })
+    } else if l.always(ty, .Str, .None) {
+        let each = luau.lib_call("string", "gmatch", [move list, luau.prop(luau.name("utf8"), "charpattern")])
+        out.push(.For { names: [move id], expr: move each, body: move first })
+    } else {
+        l.report(expr, "tsluau cannot iterate over this yet")
+    }
+}
+
+/// Every use of `sym` under `root`, leaving out where it is declared.
+priv fn Lower.uses(l: Lower, a: syntax.Ast, sym: u32, root: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    l.find_uses(a, sym, root, mut out)
+    out
+}
+
+priv fn Lower.find_uses(l: Lower, a: syntax.Ast, sym: u32, at: u32, mut out: Vec<u32>) {
+    if a.nodes[at].data is .Ident(_) {
+        if l.c.b.of[at] == sym {
+            let declares = match a.nodes[a.parent(at)].data {
+                .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } => name == at
+                _ => false
+            }
+            if !declares { out.push(at) }
+        }
+        return
+    }
+    for c in a.children(at) { l.find_uses(a, sym, c, mut out) }
+}
+
+priv fn is_write(a: syntax.Ast, id: u32) -> bool {
+    let top = a.skip_up(id)
+    match a.nodes[a.parent(top)].data {
+        .Assign { left, .. } => left == top
+        .Step { .. } => true
+        _ => false
+    }
+}
+
+priv fn Lower.is_whole(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Num(text) => is_whole_text(text)
+        .Binary { op, left, right } => op is .Add | .Sub | .Mul | .Pow && l.is_whole(a, left) && l.is_whole(a, right)
+        .Unary { op: .Minus, expr } => l.is_whole(a, expr)
+        .Call { callee, .. } => l.macro_of(a, a.skip_down(callee)) is .Some(m) && m.name == "size"
+        _ => {
+            for part in l.c.t.parts(l.type_of(a, id)) {
+                if !(l.c.t.kinds[part] is .NumLit { text, .. } && is_whole_text(text)) { return false }
+            }
+            true
+        }
+    }
+}
+
+priv fn is_whole_text(text: str) -> bool {
+    let n = std.num.parse_f64(text) ?? 0.5
+    n.to_i64().to_f64() == n
+}
+
+/// How much `update` steps `sym` by, when it is a plain step.
+priv fn Lower.step_of(l: Lower, a: syntax.Ast, update: u32, sym: u32) -> i64 {
+    match a.nodes[update].data {
+        .Assign { op, left, right } => {
+            let .Num(text) = a.nodes[right].data else { return 0 }
+            let n = std.num.parse_i64(text) ?? 0
+            if l.c.b.of[left] != sym { return 0 }
+            if op == syntax.Op.Add { n } else if op == syntax.Op.Sub { 0 - n } else { 0 }
+        }
+        .Step { expr, up, .. } => if l.c.b.of[expr] != sym { 0 } else if up { 1 } else { -1 }
+        _ => 0
+    }
+}
+
+/// `for (let i = a; i < b; i++)` as Luau's numeric `for`, when nothing tells them apart.
+priv fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<luau.Stmt>> {
+    let .For { init: .Some(init), cond: .Some(cond), update: .Some(update), body } = a.nodes[id].data else { return .None }
+    let .Var { decls, .. } = a.nodes[init].data else { return .None }
+    if decls.len() != 1 { return .None }
+    let .Decl { name, init: .Some(first), .. } = a.nodes[decls[0]].data else { return .None }
+    if !(a.nodes[name].data is .Ident(_)) || !l.is_whole(a, first) { return .None }
+    let sym = l.c.b.of[name]
+    let step = l.step_of(a, update, sym)
+    if step == 0 { return .None }
+    let .Binary { op, right: limit, .. } = a.nodes[cond].data else { return .None }
+    let up = op is .Lt | .Le
+    if !up && !(op is .Gt | .Ge) { return .None }
+    if up != (step > 0) || !l.is_whole(a, limit) { return .None }
+    for r in l.uses(a, sym, body) {
+        if is_write(a, r) { return .None }
+    }
+    let out: Vec<luau.Stmt> = []
+    let var = l.declared(a, name)
+    let from = l.expr(a, mut out, first)
+    let to = l.expr(a, mut out, limit)
+    let code = l.nested(a, body)
+    if op == syntax.Op.Lt {
+        to = luau.offset(to, -1)
+    } else if op == syntax.Op.Gt {
+        to = luau.offset(to, 1)
+    }
+    out.push(.NumFor { name: move var, from: move from, to: move to, step: .Some(luau.number(step)), body: move code })
+    .Some(out)
+}
+
+priv fn Lower.for_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    if l.numeric_for(a, id) is .Some(done) { return done }
+    let .For { init, cond, update, body } = a.nodes[id].data else { return [] }
+    let out: Vec<luau.Stmt> = []
+    let code: Vec<luau.Stmt> = []
+    // Run before every `continue` and at the end of the body.
+    let finish: Vec<luau.Stmt> = []
+    if init is .Some(i) {
+        if a.nodes[i].data is .Var { decls, .. } {
+            // JavaScript gives each turn its own copy of the variable. That shows when a
+            // closure keeps it, or when the body writes it.
+            let copied: Vec<u32> = []
+            for d in decls {
+                let .Decl { name, .. } = a.nodes[d].data else { continue }
+                let .Ident(text) = a.nodes[name].data else {
+                    l.report(name, "tsluau does not support destructuring in a `for` initializer yet")
+                    continue
+                }
+                let sym = l.c.b.of[name]
+                let needs_copy = false
+                for r in l.uses(a, sym, id) {
+                    let in_update = update is .Some(u) && a.within(r, u)
+                    if is_write(a, r) && !in_update { needs_copy = true }
+                    let at = r
+                    while at != id {
+                        if a.nodes[at].data is .Func { .. } { needs_copy = true }
+                        at = a.parent(at)
+                    }
+                }
+                if needs_copy {
+                    if l.uses(a, sym, i).len() > 0 { l.report(name, "tsluau does not support a loop variable that its own initializer refers to") }
+                    copied.push(name)
+                    l.renamed.insert(sym, l.temp(text))
+                }
+            }
+            for d in decls { l.declaration(a, mut out, d) }
+            for name in copied {
+                let temp = l.declared(a, name)
+                let _ = l.renamed.remove(l.c.b.of[name])
+                let real = l.declared(a, name)
+                code.push(.Local { names: [real.clone()], values: [temp.clone()] })
+                finish.push(.Assign { target: move temp, op: "=", value: move real })
+            }
+        } else {
+            let done = l.eval(a, mut out, i)
+            out.append_move(move done)
+        }
+    }
+    if update is .Some(u) {
+        let again = l.keep(mut out, .False, "shouldIncrement")
+        let step: Vec<luau.Stmt> = []
+        let done = l.eval(a, mut step, u)
+        step.append_move(move done)
+        code.push(.If { cond: again.clone(), yes: move step, no: [.Assign { target: again.clone(), op: "=", value: .True }], chained: false })
+    }
+    let holds: luau.Expr = .True
+    if cond is .Some(c) {
+        let value = l.expr(a, mut code, c)
+        holds = l.truthy(a, mut code, move value, c)
+    }
+    if code.len() > 0 {
+        if cond is .Some(_) { code.push(.If { cond: luau.unary("not", move holds), yes: [.Break], no: [], chained: false }) }
+        holds = .True
+    }
+    code.append_move(l.nested(a, body))
+    if finish.len() > 0 {
+        code = before_continue(code, finish)
+        if !ends_final(code) { code.append_cloned(finish) }
+    }
+    out.push(.While { cond: move holds, body: move code })
+    if out.len() == 1 { out } else { [.Do(move out)] }
+}
+
+/// Puts `extra` before each `continue` of this loop.
+priv fn before_continue(body: Vec<luau.Stmt>, extra: Vec<luau.Stmt>) -> Vec<luau.Stmt> {
+    let out: Vec<luau.Stmt> = []
+    for s in body {
+        match s {
+            .Continue => {
+                out.append_cloned(extra)
+                out.push(.Continue)
+            }
+            .Do(inner) => out.push(.Do(before_continue(inner, extra)))
+            .If { cond, yes, no, chained } => out.push(.If { cond: cond.clone(), yes: before_continue(yes, extra), no: before_continue(no, extra), chained })
+            _ => out.push(s.clone())
+        }
+    }
+    out
+}
+
+// ---- Exports ----
+
+priv fn is_declared(a: syntax.Ast, decl: u32) -> bool {
+    let at = decl
+    loop {
+        match a.nodes[at].data {
+            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } => { return mods.declared }
+            .File(_) => { return false }
+            _ => { at = a.parent(at) }
+        }
+    }
+}
+
+/// Ends the file by returning what it exports.
+pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.Stmt>) {
+    let names: Vec<str> = []
+    let changes = false
+    for s in l.c.b.syms {
+        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func) || is_declared(a, s.decls[0]) { continue }
+        if s.kind is .Let { changes = true } else { names.push(s.name.clone()) }
+    }
+    let exports = luau.name("exports")
+    if changes {
+        let all: Vec<luau.Stmt> = [.Local { names: [exports.clone()], values: [.Table([])] }]
+        all.append_cloned(body)
+        for n in names { all.push(.Assign { target: luau.prop(exports.clone(), n), op: "=", value: luau.name(n) }) }
+        all.push(.Return([exports.clone()]))
+        body = move all
+    } else if names.len() > 0 {
+        let fields: Vec<luau.Field> = []
+        for n in names { fields.push(luau.Field { key: luau.string(n), value: luau.name(n) }) }
+        body.push(.Return([.Table(move fields)]))
+    } else if body.len() == 0 || !ends_returning(body) {
+        body.push(.Return([.Nil]))
+    }
+}
+
+priv fn ends_returning(body: Vec<luau.Stmt>) -> bool {
+    let i = body.len()
+    while i > 0 {
+        i -= 1
+        if !(body[i] is .Comment(_)) { return body[i] is .Return(_) }
+    }
+    false
+}

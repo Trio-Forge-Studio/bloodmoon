@@ -1,0 +1,44 @@
+# tsluau
+
+A TypeScript to Luau compiler written in [Blood](https://github.com/anomalyco/blood). It
+follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) 3.0.0: the same Luau, byte for
+byte, and the same programs refused.
+
+```sh
+blood build -o tsluau.exe
+./tsluau.exe FILE.ts [-o FILE.luau]
+```
+
+## How it works
+
+`syntax` scans and parses, `check` binds names and checks types, `lower` turns the checked
+tree into a Luau tree, and `luau` names temporaries and prints it.
+
+| Where | What |
+|---|---|
+| `syntax/` | Tokens, comments, the tree and the parser |
+| `check/` | Symbols, types, flow narrowing and inference |
+| `lower/` | roblox-ts's transformer: expressions, chains, macros, statements |
+| `luau/` | The Luau tree, temporary names and the printer |
+| `golden/` | What stock roblox-ts makes of each fixture |
+| `oracle/` | A project with stock roblox-ts, for writing `golden/` |
+
+## What works
+
+One file at a time: functions, closures, interfaces, type aliases, generics, unions and
+narrowing, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
+array literals with spreads, destructuring declarations, templates, the array and string
+macros, `throw`, and `export`ed declarations.
+
+## What does not yet
+
+- Imports, projects, `tsconfig.json` and Rojo.
+- The real `@rbxts` declarations. `check/lib.blood` stands in for a small part of them.
+- Classes, `new`, `Map`, `Set`, enums, namespaces, `try`, `async`, generators and JSX.
+- Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
+  indexed access types.
+- Loops drop what was known about the variables they write instead of working it out.
+- Two cases of `golden/refused` differ: `typeIs(x, "function")`, which the stand-in library
+  lacks, and TS2774, a function tested without being called.
+
+Anything unsupported is an error with its place in the source, never wrong Luau.

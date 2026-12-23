@@ -1,0 +1,90 @@
+namespace check
+
+/// Every problem in `src`, as `code:text` lines.
+priv fn problems(src: str) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib.d.ts", LIB)?, "t.ts", src)?
+    let c = check(a)
+    let out: Vec<str> = []
+    for d in c.diags { out.push("${d.code}: ${d.text}") }
+    std.text.join(out, "\n")
+}
+
+/// The type of the variable `name`, declared last under that name.
+priv fn type_of(src: str, name: str) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib.d.ts", LIB)?, "t.ts", src)?
+    let c = check(a)
+    for d in c.diags { return "${d.code}: ${d.text}" }
+    let at = c.b.syms.len()
+    while at > 0 {
+        at -= 1
+        if c.b.syms[at].name == name && !c.b.syms[at].lib { return c.t.show(c.symbol_type(a, at.to_u32())) }
+    }
+    "?"
+}
+
+test "the library checks" {
+    assert problems("")? == ""
+}
+
+test "literals widen for let and not for const" {
+    assert type_of("const a = 'x';", "a")? == "\"x\""
+    assert type_of("let a = 'x';", "a")? == "string"
+    assert type_of("const k = 'x'; let a = k;", "a")? == "string"
+    assert type_of("const k: 'x' = 'x'; let a = k;", "a")? == "\"x\""
+    assert type_of("const a = { n: 1, s: 'x' };", "a")? == "{ n: number; s: string; }"
+    assert type_of("const a = [1, 'x'];", "a")? == "(string | number)[]"
+}
+
+test "assignments are checked" {
+    assert problems("let a: number = 'x';")? == "2322: Type 'string' is not assignable to type 'number'."
+    assert problems("let a: 'x' | 'y' = 'z';")? == "2322: Type '\"z\"' is not assignable to type '\"x\" | \"y\"'."
+    assert problems("interface P { a: number } const p: P = { a: 'x' };")? == "2322: Type 'string' is not assignable to type 'number'."
+    assert problems("interface P { a: number } const p: P = { a: 1, b: 2 };")? == "2353: Object literal may only specify known properties, and 'b' does not exist in type 'P'."
+}
+
+test "undefined is narrowed away" {
+    assert problems("function f(s?: string) { return s.size(); }")? == "18048: 's' is possibly 'undefined'."
+    assert problems("function f(s?: string) { if (s) return s.size(); return 0; }")? == ""
+    assert problems("function f(s?: string) { if (s === undefined) return 0; return s.size(); }")? == ""
+    assert problems("function f(s?: string) { while (s) { s.size(); s = undefined; } }")? == ""
+    assert problems("function f(s?: string) { return s !== undefined && s.size() > 0; }")? == ""
+}
+
+test "loops forget what their body writes" {
+    let src = "function f(s: string | undefined) { if (!s) return; for (let i = 0; i < 3; i++) { s.size(); s = undefined; } }"
+    assert problems(src)? == "18048: 's' is possibly 'undefined'."
+}
+
+test "discriminated unions narrow" {
+    let types = "type S = { kind: 'a'; n: number } | { kind: 'b'; s: string };"
+    assert problems("$types function f(x: S) { if (x.kind === 'a') return x.n; return x.s.size(); }")? == ""
+    assert problems("$types function f(x: S): number { switch (x.kind) { case 'a': return x.n; case 'b': return x.s.size(); } }")? == ""
+    assert problems("$types function f(x: S) { return x.n; }")? != ""
+}
+
+test "generic methods infer from callbacks" {
+    assert type_of("const a = [1, 2].map((n) => 'x' + n);", "a")? == "string[]"
+    assert type_of("const a = [1, 2].reduce((sum, n) => sum + n, 0);", "a")? == "number"
+    assert type_of("const a = ['x'].find((s) => s.size() > 1);", "a")? == "string | undefined"
+    assert type_of("function id<T>(x: T): T { return x; } const a = id({ n: 1 });", "a")? == "{ n: number; }"
+}
+
+test "return types are inferred" {
+    assert type_of("function f(n: number) { if (n > 1) return 'x'; return n; } const a = f(1);", "a")? == "number | \"x\""
+    assert type_of("function f() { return true; } const a = f();", "a")? == "boolean"
+    assert type_of("function f() { } const a = f();", "a")? == "void"
+}
+
+test "calls are checked" {
+    assert problems("function f(a: number, b?: string) {} f();")? == "2554: Expected 1-2 arguments, but got 0."
+    assert problems("function f(a: number) {} f('x');")? == "2345: Argument of type 'string' is not assignable to parameter of type 'number'."
+    assert problems("const a = 1; a();")? == "2349: This expression is not callable. Type '1' has no call signatures."
+    assert problems("const f = (x) => x;")? == "7006: Parameter 'x' implicitly has an 'any' type."
+}
+
+test "optional chains add undefined once" {
+    let types = "interface N { next?: N; v: number }"
+    assert type_of("$types declare const n: N; const a = n.next?.v;", "a")? == "number | undefined"
+    assert type_of("$types declare const n: N; const a = n.next?.next?.v;", "a")? == "number | undefined"
+    assert type_of("$types declare const n: N; const a = n.v;", "a")? == "number"
+}

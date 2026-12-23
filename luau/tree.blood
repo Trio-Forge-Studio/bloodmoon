@@ -1,0 +1,156 @@
+namespace luau
+
+/// A Luau expression. Trees are owned, so a part used twice is cloned.
+pub enum Expr {
+    /// No value: what an expression used as a statement leaves once its work is done.
+    None
+    Nil
+    True
+    False
+    Num { text: str }
+    /// The text between the quotes, escapes untouched.
+    Str { text: str }
+    VarArgs
+    Name { name: str }
+    /// A variable the compiler introduced. `names.blood` gives it a free name.
+    Temp { id: u32, name: str }
+    Prop { base: Box<Expr>, name: str }
+    Index { base: Box<Expr>, index: Box<Expr> }
+    Call { callee: Box<Expr>, args: Vec<Expr> }
+    Method { base: Box<Expr>, name: str, args: Vec<Expr> }
+    Paren { expr: Box<Expr> }
+    Func { params: Vec<Expr>, varargs: bool, body: Vec<Stmt> }
+    Bin { op: str, left: Box<Expr>, right: Box<Expr> }
+    Un { op: str, expr: Box<Expr> }
+    If { cond: Box<Expr>, yes: Box<Expr>, no: Box<Expr> }
+    Interp { parts: Vec<Part> }
+    Array { items: Vec<Expr> }
+    Table { fields: Vec<Field> }
+}
+
+pub enum Part {
+    Text { text: str }
+    Value { expr: Expr }
+}
+
+pub struct Field { pub key: Expr, pub value: Expr }
+
+pub enum Stmt {
+    /// `local a, b = x, y`.
+    Local { names: Vec<Expr>, values: Vec<Expr> }
+    Assign { target: Expr, op: str, value: Expr }
+    Call { expr: Expr }
+    Break
+    Continue
+    Return { values: Vec<Expr> }
+    Do { body: Vec<Stmt> }
+    While { cond: Expr, body: Vec<Stmt> }
+    Repeat { body: Vec<Stmt>, cond: Expr }
+    /// `chained` prints a lone `if` in `no` as `elseif`.
+    If { cond: Expr, yes: Vec<Stmt>, no: Vec<Stmt>, chained: bool }
+    NumFor { name: Expr, from: Expr, to: Expr, step: Option<Expr>, body: Vec<Stmt> }
+    For { names: Vec<Expr>, expr: Expr, body: Vec<Stmt> }
+    /// `method` is what follows a `:` after `name`.
+    Func { name: Expr, method: Option<str>, is_local: bool, params: Vec<Expr>, varargs: bool, body: Vec<Stmt> }
+    Comment { text: str }
+}
+
+const KEYWORDS: [str; 21] = [
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local",
+    "nil", "not", "or", "repeat", "return", "then", "true", "until", "while"
+]
+
+/// Whether Luau reads `name` as a name.
+pub fn is_name(name: str) -> bool {
+    if name.len() == 0 || syntax.is_digit(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !syntax.is_word_part(c) || c == '$' || c >= 128 { return false }
+    }
+    for k in KEYWORDS {
+        if k == name { return false }
+    }
+    true
+}
+
+pub fn name(text: str) -> Expr { .Name(text.clone()) }
+
+pub fn string(text: str) -> Expr { .Str(text.clone()) }
+
+pub fn number(value: i64) -> Expr {
+    if value < 0 { unary("-", .Num("${0 - value}")) } else { .Num("$value") }
+}
+
+pub fn boolean(value: bool) -> Expr { if value { .True } else { .False } }
+
+pub fn unary(op: str, move expr: Expr) -> Expr { .Un { op: op.clone(), expr: Box.new(move expr) } }
+
+pub fn binary(move left: Expr, op: str, move right: Expr) -> Expr {
+    .Bin { op: op.clone(), left: Box.new(move left), right: Box.new(move right) }
+}
+
+/// `a op b op c`, grouping to the left.
+pub fn chain(items: Vec<Expr>, op: str) -> Expr {
+    let out = items[0].clone()
+    for i in 1..items.len() { out = binary(move out, op, items[i].clone()) }
+    out
+}
+
+pub fn call(move callee: Expr, move args: Vec<Expr>) -> Expr { .Call { callee: Box.new(move callee), args: move args } }
+
+/// `table.insert(...)` and the like.
+pub fn lib_call(lib: str, func: str, move args: Vec<Expr>) -> Expr { call(prop(name(lib), func), move args) }
+
+/// What `.`, `[]` and `()` can follow without parentheses.
+pub fn indexable(move expr: Expr) -> Expr {
+    if expr is .Name(_) | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren(_) {
+        expr
+    } else {
+        .Paren(Box.new(move expr))
+    }
+}
+
+pub fn prop(move base: Expr, field: str) -> Expr { .Prop { base: Box.new(indexable(move base)), name: field.clone() } }
+
+pub fn index(move base: Expr, move at: Expr) -> Expr { .Index { base: Box.new(indexable(move base)), index: Box.new(move at) } }
+
+pub fn Expr.is_primitive(e: Expr) -> bool { e is .Nil | .True | .False | .Num(_) | .Str(_) }
+
+pub fn Expr.is_id(e: Expr) -> bool { e is .Name(_) | .Temp { .. } }
+
+/// Cheap and free of effects, so it may be repeated.
+pub fn Expr.is_simple(e: Expr) -> bool { e.is_primitive() || e.is_id() }
+
+pub fn Expr.is_call(e: Expr) -> bool { e is .Call { .. } | .Method { .. } }
+
+/// The number a literal spells, when it is whole.
+pub fn literal_value(e: Expr) -> Option<i64> {
+    match e {
+        .Num(text) => {
+            let n = std.num.parse_i64(text) catch {
+                std.Malformed { .. } => { return .None }
+                std.Overflow { .. } => { return .None }
+            }
+            .Some(n)
+        }
+        .Un { op, expr } => {
+            if op != "-" { return .None }
+            let .Some(n) = literal_value(expr.view()) else { return .None }
+            .Some(0 - n)
+        }
+        _ => .None
+    }
+}
+
+/// `expr + by`, folded into a literal already there.
+pub fn offset(expr: Expr, by: i64) -> Expr {
+    if by == 0 { return expr.clone() }
+    if expr is .Bin { op, left, right } && (op == "+" || op == "-") {
+        if literal_value(right.view()) is .Some(n) {
+            let moved = if op == "-" { n - by } else { n + by }
+            return if moved == 0 { left.get() } else { binary(left.get(), op, number(moved)) }
+        }
+    }
+    if literal_value(expr) is .Some(n) { return number(n + by) }
+    if by > 0 { binary(expr.clone(), "+", number(by)) } else { binary(expr.clone(), "-", number(0 - by)) }
+}

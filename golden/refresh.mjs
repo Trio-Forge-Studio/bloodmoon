@@ -1,0 +1,44 @@
+// node golden/refresh.mjs
+// Rewrites the expected files with what stock roblox-ts 3.0.0 says, using oracle/.
+// Run `node oracle/setup.mjs` once before.
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const project = path.join(import.meta.dirname, "../oracle");
+const here = import.meta.dirname;
+const cli = path.join(project, "node_modules/roblox-ts/out/CLI/cli.js");
+if (!fs.existsSync(cli)) throw new Error("run `node oracle/setup.mjs` first");
+const compile = () => {
+	const done = spawnSync("node", [cli], { cwd: project, encoding: "utf8" });
+	return (done.stdout + done.stderr).replace(/\x1b\[[0-9;]*m/g, "");
+};
+
+fs.mkdirSync(`${project}/src`, { recursive: true });
+for (const f of fs.readdirSync(`${project}/src`)) if (f.endsWith(".ts")) fs.unlinkSync(`${project}/src/${f}`);
+
+const names = fs.readdirSync(here).filter(f => f.endsWith(".ts")).map(f => f.slice(0, -3));
+for (const name of names) fs.copyFileSync(`${here}/${name}.ts`, `${project}/src/${name}.ts`);
+const said = compile();
+if (said.includes("error")) throw new Error(said);
+for (const name of names) fs.copyFileSync(`${project}/out/${name}.luau`, `${here}/${name}.luau`);
+
+// `types*.ts` holds type errors; they stop roblox-ts before its own checks run, so every
+// other file must be free of them.
+const refused = fs.readdirSync(`${here}/refused`).filter(f => f.endsWith(".ts")).map(f => f.slice(0, -3));
+for (const name of refused) {
+	const text = fs.readFileSync(`${here}/refused/${name}.ts`, "utf8");
+	const lines = text.trimEnd().split("\n");
+	const cut = lines.indexOf("// ---");
+	const copy = `${project}/src/refused_${name}.ts`;
+	fs.writeFileSync(copy, `${text}\nexport {};\n`);
+	const out = compile();
+	fs.unlinkSync(copy);
+	const found = new Map();
+	for (const [, line, code, why] of out.matchAll(/^src\/\w+\.ts:(\d+):\d+ - error TS ?([\w-]+): (.*)$/gm)) {
+		found.set(+line, (found.get(+line) ?? new Set()).add(code === "roblox-ts" ? why : `TS${code}`));
+	}
+	const verdicts = lines.slice(cut + 1).map((_, i) => [...(found.get(cut + 2 + i) ?? ["ok"])].join(" | "));
+	if (found.size === 0 || (!name.startsWith("types") && verdicts.some(v => v.startsWith("TS")))) throw new Error(out);
+	fs.writeFileSync(`${here}/refused/${name}.txt`, `${verdicts.join("\n")}\n`);
+}

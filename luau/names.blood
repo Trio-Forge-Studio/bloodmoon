@@ -1,0 +1,185 @@
+namespace luau
+
+/// Names for the temporaries of one file, by id.
+pub struct Names {
+    pub of: Map<u32, str>
+}
+
+priv struct Scope {
+    names: Set<str>
+    parent: Option<u32>
+}
+
+priv struct Solver {
+    scopes: Vec<Scope>
+    at: u32
+    /// Every temporary in the order it first appears, with the scope it appears in.
+    found: Vec<Found>
+    seen: Set<u32>
+}
+
+priv struct Found { id: u32, name: str, scope: u32 }
+
+/// Picks `_name`, or `_name_1` and so on, for each temporary, following roblox-ts: a name
+/// is taken if a `local` or a parameter of an enclosing scope has it. Every such name is
+/// known before the first temporary is named.
+pub fn solve(body: Vec<Stmt>) -> Names {
+    let s = Solver { scopes: [Scope { names: Set.new(), parent: .None }], at: 0, found: [], seen: Set.new() }
+    // The file's own statements stay in the outermost scope.
+    for stmt in body { s.stmt(stmt) }
+    let names = Names { of: Map.new() }
+    for f in s.found {
+        let base = "_${f.name}"
+        let text = base.clone()
+        let n: u64 = 1
+        while s.taken(f.scope, text) {
+            text = if f.name == "" { "_$n" } else { "${base}_$n" }
+            n += 1
+        }
+        let _ = s.scopes[f.scope].names.insert(text.clone())
+        names.of.insert(f.id, move text)
+    }
+    names
+}
+
+priv fn Solver.taken(s: Solver, scope: u32, name: str) -> bool {
+    let at = scope
+    loop {
+        if s.scopes[at].names.contains(name) { return true }
+        let .Some(up) = s.scopes[at].parent else { return false }
+        at = up
+    }
+}
+
+priv fn Solver.push(mut s: Solver) -> u32 {
+    let old = s.at
+    s.scopes.push(Scope { names: Set.new(), parent: .Some(old) })
+    s.at = (s.scopes.len() - 1).to_u32()
+    old
+}
+
+/// A name being declared.
+priv fn Solver.declare(mut s: Solver, e: Expr) {
+    if e is .Name(name) { let _ = s.scopes[s.at].names.insert(name.clone()) }
+}
+
+/// Statements under another: a scope of their own.
+priv fn Solver.block(mut s: Solver, body: Vec<Stmt>) {
+    if body.len() == 0 { return }
+    let old = s.push()
+    for stmt in body { s.stmt(stmt) }
+    s.at = old
+}
+
+priv fn Solver.all(mut s: Solver, items: Vec<Expr>) {
+    for e in items { s.expr(e) }
+}
+
+priv fn Solver.function(mut s: Solver, params: Vec<Expr>, body: Vec<Stmt>) {
+    let old = s.push()
+    for p in params { s.declare(p) }
+    s.all(params)
+    s.block(body)
+    s.at = old
+}
+
+priv fn Solver.stmt(mut s: Solver, stmt: Stmt) {
+    match stmt {
+        .Local { names, values } => {
+            for n in names { s.declare(n) }
+            s.all(names)
+            s.all(values)
+        }
+        .Assign { target, value, .. } => {
+            s.expr(target)
+            s.expr(value)
+        }
+        .Call(expr) => s.expr(expr)
+        .Return(values) => s.all(values)
+        .Do(body) => s.block(body)
+        .While { cond, body } => {
+            s.expr(cond)
+            s.block(body)
+        }
+        .Repeat { body, cond } => {
+            s.block(body)
+            s.expr(cond)
+        }
+        .If { cond, yes, no, chained } => {
+            s.expr(cond)
+            s.block(yes)
+            // An `elseif` is part of this statement rather than a list of its own.
+            if chained {
+                for x in no { s.stmt(x) }
+            } else {
+                s.block(no)
+            }
+        }
+        .NumFor { name, from, to, step, body } => {
+            let old = s.push()
+            s.expr(name)
+            s.expr(from)
+            s.expr(to)
+            if step is .Some(e) { s.expr(e) }
+            s.block(body)
+            s.at = old
+        }
+        .For { names, body, .. } => {
+            let old = s.push()
+            s.all(names)
+            s.block(body)
+            s.at = old
+        }
+        .Func { name, params, body, .. } => {
+            s.expr(name)
+            s.function(params, body)
+        }
+        .Break | .Continue | .Comment(_) => {}
+    }
+}
+
+priv fn Solver.expr(mut s: Solver, e: Expr) {
+    match e {
+        .Temp { id, name } => {
+            if s.seen.insert(id) { s.found.push(Found { id, name: name.clone(), scope: s.at }) }
+        }
+        .Prop { base, .. } => s.expr(base.view())
+        .Index { base, index } => {
+            s.expr(base.view())
+            s.expr(index.view())
+        }
+        .Call { callee, args } => {
+            s.expr(callee.view())
+            s.all(args)
+        }
+        .Method { base, args, .. } => {
+            s.expr(base.view())
+            s.all(args)
+        }
+        .Paren(expr) => s.expr(expr.view())
+        .Func { params, body, .. } => s.function(params, body)
+        .Bin { left, right, .. } => {
+            s.expr(left.view())
+            s.expr(right.view())
+        }
+        .Un { expr, .. } => s.expr(expr.view())
+        .If { cond, yes, no } => {
+            s.expr(cond.view())
+            s.expr(yes.view())
+            s.expr(no.view())
+        }
+        .Interp(parts) => {
+            for p in parts {
+                if p is .Value(expr) { s.expr(expr) }
+            }
+        }
+        .Array(items) => s.all(items)
+        .Table(fields) => {
+            for f in fields {
+                s.expr(f.key)
+                s.expr(f.value)
+            }
+        }
+        .None | .Nil | .True | .False | .Num(_) | .Str(_) | .VarArgs | .Name(_) => {}
+    }
+}

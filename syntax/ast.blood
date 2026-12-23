@@ -1,0 +1,398 @@
+namespace syntax
+
+/// Operators, shared by plain and assigning forms: `a += b` is `Assign { op: .Add }`.
+@derive(Copy, Eq)
+pub enum Op {
+    /// Plain `=`; never the operator of a `Binary`.
+    Set
+    Comma
+    Or
+    And
+    Nullish
+    BitOr
+    BitXor
+    BitAnd
+    LooseEq
+    LooseNe
+    Eq
+    Ne
+    Lt
+    Gt
+    Le
+    Ge
+    In
+    InstanceOf
+    Shl
+    Shr
+    UShr
+    Add
+    Sub
+    Mul
+    Div
+    Mod
+    Pow
+}
+
+@derive(Copy, Eq)
+pub enum UnaryOp {
+    Not
+    Minus
+    Plus
+    BitNot
+    Typeof
+    Void
+    Delete
+    Await
+}
+
+@derive(Copy, Eq)
+pub enum FuncKind {
+    Decl
+    Expr
+    Arrow
+    /// `name() {}` in an object literal, or a method signature in a type.
+    Method
+    /// A function type, or a call signature.
+    Type
+}
+
+@derive(Copy, Eq)
+pub enum VarKind { Const, Let, Var }
+
+@derive(Copy)
+pub struct Mods {
+    pub exported: bool = false
+    pub declared: bool = false
+}
+
+/// What a node is. Children are ids into `Ast.nodes`.
+pub enum Data {
+    // Expressions
+    Ident { name: str }
+    This
+    Num { text: str }
+    /// The text between the quotes, escapes untouched.
+    Str { raw: str }
+    TplText { raw: str }
+    /// `texts` holds one more entry than `exprs`.
+    Tpl { texts: Vec<str>, exprs: Vec<u32> }
+    True
+    False
+    Null
+    Array { items: Vec<u32> }
+    Object { props: Vec<u32> }
+    Prop { key: u32, value: u32 }
+    Short { name: u32 }
+    MethodDef { key: u32, func: u32 }
+    Spread { expr: u32 }
+    Computed { expr: u32 }
+    Hole
+    Member { object: u32, name: str, opt: bool }
+    Index { object: u32, index: u32, opt: bool }
+    Call { callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool }
+    New { callee: u32, type_args: Vec<u32>, args: Vec<u32> }
+    Func { kind: FuncKind, name: Option<u32>, type_params: Vec<u32>, params: Vec<u32>, ret: Option<u32>, body: Option<u32>, mods: Mods }
+    Param { name: u32, ty: Option<u32>, init: Option<u32>, opt: bool, rest: bool }
+    Unary { op: UnaryOp, expr: u32 }
+    /// `++` and `--`.
+    Step { expr: u32, prefix: bool, up: bool }
+    Binary { op: Op, left: u32, right: u32 }
+    Assign { op: Op, left: u32, right: u32 }
+    Cond { cond: u32, yes: u32, no: u32 }
+    Paren { expr: u32 }
+    As { expr: u32, ty: u32 }
+    Satisfies { expr: u32, ty: u32 }
+    NonNull { expr: u32 }
+
+    // Binding patterns
+    ObjPat { items: Vec<u32> }
+    ArrPat { items: Vec<u32> }
+    PatItem { key: Option<u32>, name: u32, init: Option<u32>, rest: bool }
+
+    // Statements
+    Var { kind: VarKind, decls: Vec<u32>, mods: Mods }
+    Decl { name: u32, ty: Option<u32>, init: Option<u32> }
+    Eval { expr: u32 }
+    If { cond: u32, yes: u32, no: Option<u32> }
+    While { cond: u32, body: u32 }
+    Do { body: u32, cond: u32 }
+    For { init: Option<u32>, cond: Option<u32>, update: Option<u32>, body: u32 }
+    ForOf { init: u32, expr: u32, body: u32 }
+    Return { expr: Option<u32> }
+    Throw { expr: u32 }
+    Break
+    Continue
+    Block { stmts: Vec<u32> }
+    Switch { expr: u32, cases: Vec<u32> }
+    /// No `test` for `default`.
+    Case { cond: Option<u32>, stmts: Vec<u32> }
+    Interface { name: u32, type_params: Vec<u32>, bases: Vec<u32>, members: Vec<u32>, mods: Mods }
+    Alias { name: u32, type_params: Vec<u32>, ty: u32, mods: Mods }
+    Empty
+    File { stmts: Vec<u32> }
+
+    // Types
+    TypeParam { name: u32, bound: Option<u32>, fallback: Option<u32> }
+    TName { name: str, args: Vec<u32> }
+    TArray { elem: u32 }
+    TTuple { items: Vec<u32> }
+    TUnion { items: Vec<u32> }
+    TInter { items: Vec<u32> }
+    TFunc { func: u32 }
+    TObject { members: Vec<u32> }
+    TLit { expr: u32 }
+    TKeyof { ty: u32 }
+    TTypeof { expr: u32 }
+    /// `name is ty`, only as a return type.
+    TPred { name: str, ty: u32 }
+    /// `asserts x`: the call only returns when the argument is truthy.
+    TAsserts { name: str }
+    TParen { ty: u32 }
+
+    // Members of interfaces and object types
+    MField { key: u32, opt: bool, readonly: bool, ty: Option<u32> }
+    MMethod { key: u32, opt: bool, func: u32 }
+    MCall { func: u32 }
+    MIndex { key: u32, value: u32 }
+}
+
+pub struct Node {
+    /// Where the previous token ended: comments before the node lie in `full..start`.
+    pub full: u32
+    pub start: u32
+    pub end: u32
+    pub parent: u32
+    pub data: Data
+}
+
+pub struct SourceFile {
+    pub path: str
+    pub text: str
+    pub root: u32
+    /// Its nodes are `first..=root`.
+    pub first: u32
+}
+
+pub struct Ast {
+    pub nodes: Vec<Node>
+    pub files: Vec<SourceFile>
+}
+
+pub fn Ast.new() -> Ast { Ast { nodes: [], files: [] } }
+
+pub fn Ast.file_of(a: Ast, id: u32) -> u64 {
+    for i in 0..a.files.len() {
+        if id >= a.files[i].first && id <= a.files[i].root { return i }
+    }
+    0
+}
+
+pub fn Ast.parent(a: Ast, id: u32) -> u32 { a.nodes[id].parent }
+
+/// The source text of a node.
+pub fn Ast.text(a: Ast, id: u32) -> str {
+    let f = a.file_of(id)
+    a.files[f].text[a.nodes[id].start..a.nodes[id].end].clone()
+}
+
+/// `id` without the parentheses, casts and `!` around it.
+pub fn Ast.skip_down(a: Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Paren(expr) => { at = expr }
+            .NonNull(expr) => { at = expr }
+            .As { expr, .. } => { at = expr }
+            .Satisfies { expr, .. } => { at = expr }
+            _ => { return at }
+        }
+    }
+}
+
+/// The outermost parenthesis, cast or `!` wrapped around `id`, or `id`.
+pub fn Ast.skip_up(a: Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        let up = a.nodes[at].parent
+        if up == at || !(a.nodes[up].data is .Paren(_) | .NonNull(_) | .As { .. } | .Satisfies { .. }) { return at }
+        at = up
+    }
+}
+
+/// Whether `node` is `root` or sits under it.
+pub fn Ast.within(a: Ast, node: u32, root: u32) -> bool {
+    let at = node
+    loop {
+        if at == root { return true }
+        let up = a.nodes[at].parent
+        if up == at { return false }
+        at = up
+    }
+}
+
+priv fn add(mut out: Vec<u32>, id: Option<u32>) {
+    if id is .Some(v) { out.push(v) }
+}
+
+/// A node's children, in source order.
+pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match a.nodes[id].data {
+        .Ident(_) | .This | .Num(_) | .Str(_) | .TplText(_) | .True | .False | .Null | .Hole | .Break | .Continue | .Empty | .TAsserts(_) => {}
+        .Tpl { exprs, .. } => out.append_copy(exprs)
+        .Array(items) => out.append_copy(items)
+        .Object(props) => out.append_copy(props)
+        .Prop { key, value } => { out.push(key)
+            out.push(value) }
+        .Short(name) => out.push(name)
+        .MethodDef { key, func } => { out.push(key)
+            out.push(func) }
+        .Spread(expr) => out.push(expr)
+        .Computed(expr) => out.push(expr)
+        .Member { object, .. } => out.push(object)
+        .Index { object, index, .. } => { out.push(object)
+            out.push(index) }
+        .Call { callee, type_args, args, .. } => {
+            out.push(callee)
+            out.append_copy(type_args)
+            out.append_copy(args)
+        }
+        .New { callee, type_args, args } => {
+            out.push(callee)
+            out.append_copy(type_args)
+            out.append_copy(args)
+        }
+        .Func { name, type_params, params, ret, body, .. } => {
+            add(mut out, name)
+            out.append_copy(type_params)
+            out.append_copy(params)
+            add(mut out, ret)
+            add(mut out, body)
+        }
+        .Param { name, ty, init, .. } => {
+            out.push(name)
+            add(mut out, ty)
+            add(mut out, init)
+        }
+        .Unary { expr, .. } => out.push(expr)
+        .Step { expr, .. } => out.push(expr)
+        .Binary { left, right, .. } => { out.push(left)
+            out.push(right) }
+        .Assign { left, right, .. } => { out.push(left)
+            out.push(right) }
+        .Cond { cond, yes, no } => { out.push(cond)
+            out.push(yes)
+            out.push(no) }
+        .Paren(expr) => out.push(expr)
+        .As { expr, ty } => { out.push(expr)
+            out.push(ty) }
+        .Satisfies { expr, ty } => { out.push(expr)
+            out.push(ty) }
+        .NonNull(expr) => out.push(expr)
+        .ObjPat(items) => out.append_copy(items)
+        .ArrPat(items) => out.append_copy(items)
+        .PatItem { key, name, init, .. } => {
+            add(mut out, key)
+            out.push(name)
+            add(mut out, init)
+        }
+        .Var { decls, .. } => out.append_copy(decls)
+        .Decl { name, ty, init } => {
+            out.push(name)
+            add(mut out, ty)
+            add(mut out, init)
+        }
+        .Eval(expr) => out.push(expr)
+        .If { cond, yes, no } => {
+            out.push(cond)
+            out.push(yes)
+            add(mut out, no)
+        }
+        .While { cond, body } => { out.push(cond)
+            out.push(body) }
+        .Do { body, cond } => { out.push(body)
+            out.push(cond) }
+        .For { init, cond, update, body } => {
+            add(mut out, init)
+            add(mut out, cond)
+            add(mut out, update)
+            out.push(body)
+        }
+        .ForOf { init, expr, body } => { out.push(init)
+            out.push(expr)
+            out.push(body) }
+        .Return(expr) => add(mut out, expr)
+        .Throw(expr) => out.push(expr)
+        .Block(stmts) => out.append_copy(stmts)
+        .Switch { expr, cases } => {
+            out.push(expr)
+            out.append_copy(cases)
+        }
+        .Case { cond, stmts } => {
+            add(mut out, cond)
+            out.append_copy(stmts)
+        }
+        .Interface { name, type_params, bases, members, .. } => {
+            out.push(name)
+            out.append_copy(type_params)
+            out.append_copy(bases)
+            out.append_copy(members)
+        }
+        .Alias { name, type_params, ty, .. } => {
+            out.push(name)
+            out.append_copy(type_params)
+            out.push(ty)
+        }
+        .File(stmts) => out.append_copy(stmts)
+        .TypeParam { name, bound, fallback } => {
+            out.push(name)
+            add(mut out, bound)
+            add(mut out, fallback)
+        }
+        .TName { args, .. } => out.append_copy(args)
+        .TArray(elem) => out.push(elem)
+        .TTuple(items) => out.append_copy(items)
+        .TUnion(items) => out.append_copy(items)
+        .TInter(items) => out.append_copy(items)
+        .TFunc(func) => out.push(func)
+        .TObject(members) => out.append_copy(members)
+        .TLit(expr) => out.push(expr)
+        .TKeyof(ty) => out.push(ty)
+        .TTypeof(expr) => out.push(expr)
+        .TPred { ty, .. } => out.push(ty)
+        .TParen(ty) => out.push(ty)
+        .MField { key, ty, .. } => {
+            out.push(key)
+            add(mut out, ty)
+        }
+        .MMethod { key, func, .. } => { out.push(key)
+            out.push(func) }
+        .MCall(func) => out.push(func)
+        .MIndex { key, value } => { out.push(key)
+            out.push(value) }
+    }
+    out
+}
+
+/// Points every node of a freshly parsed file at its parent. A root is its own parent.
+pub fn Ast.link(mut a: Ast, first: u32, root: u32) {
+    for id in first..root + 1 {
+        for c in a.children(id) { a.nodes[c].parent = id }
+    }
+    a.nodes[root].parent = root
+}
+
+/// The line and column of an offset, both from 1.
+pub fn line_col(text: str, at: u32) -> (u64, u64) {
+    let line: u64 = 1
+    let col: u64 = 1
+    for i in 0..std.num.min(at.to_u64(), text.len()) {
+        if text.byte(i) == '\n' {
+            line += 1
+            col = 1
+        } else {
+            col += 1
+        }
+    }
+    (line, col)
+}

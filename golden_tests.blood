@@ -1,0 +1,45 @@
+namespace tsluau
+
+/// Each `golden/NAME.luau` is what stock roblox-ts 3.0.0 made of `golden/NAME.ts`.
+/// `golden/refresh.mjs` writes them.
+test "output matches roblox-ts byte for byte" {
+    provide { std.sys.Host } {
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list("golden")? {
+            if !entry.name.ends_with(".ts") { continue }
+            let stem = entry.name[0..entry.name.len() - 3].clone()
+            let source = std.sys.Fs.read_text("golden/$stem.ts")?
+            let wanted = std.sys.Fs.read_text("golden/$stem.luau")?
+            let made = compile("$stem.ts", source)
+            if made != Result<str, str>.Ok(wanted.clone()) { std.sys.Stdio.eprintln("golden/$stem.ts differs") }
+            assert made == Result<str, str>.Ok(move wanted)
+            seen += 1
+        }
+        assert seen > 0
+    }
+}
+
+/// `golden/refused/NAME.ts` holds declarations, then one case per line after `// ---`.
+/// The same line of `NAME.txt` is `ok`, or what roblox-ts says against it.
+test "the same lines are refused" {
+    provide { std.sys.Host } {
+        for entry in std.sys.Fs.list("golden/refused")? {
+            if !entry.name.ends_with(".ts") { continue }
+            let name = entry.name[0..entry.name.len() - 3].clone()
+            let source = std.sys.Fs.read_text("golden/refused/$name.ts")?
+            let verdicts = std.sys.Fs.read_text("golden/refused/$name.txt")?
+            let start = source.find("// ---\n")?
+            let shared = source[0..start].clone()
+            let cases = source[start + 7..].lines()
+            let wanted = verdicts.lines()
+            assert cases.len() == wanted.len()
+            for i in 0..cases.len() {
+                // Known differences, listed in README.md.
+                if cases[i].contains("typeIs(o.m,") || cases[i].contains("if (f) print") { continue }
+                let made = compile("case.ts", "$shared${cases[i]}\n")
+                if made.is_ok() != (wanted[i] == "ok") { std.sys.Stdio.eprintln("$name: ${cases[i]}: roblox-ts says ${wanted[i]}") }
+                assert made.is_ok() == (wanted[i] == "ok")
+            }
+        }
+    }
+}

@@ -1,0 +1,1169 @@
+namespace syntax
+
+/// Reads one file's tokens into an `Ast`.
+pub struct Parser {
+    pub src: str
+    pub toks: Vec<Token>
+    pub pos: u64
+    pub ast: Ast
+}
+
+/// Words TypeScript never accepts as a name.
+const RESERVED: [str; 36] = [
+    "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+    "do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if",
+    "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw",
+    "true", "try", "typeof", "var", "void", "while", "with"
+]
+
+/// Parses `text` into `ast`, adding a `SourceFile`.
+pub fn parse_file(move ast: Ast, path: str, text: str) -> Ast fails { Syntax } {
+    let p = Parser { src: text.clone(), toks: scan(text)?, pos: 0, ast: move ast }
+    let first = p.ast.nodes.len().to_u32()
+    let stmts: Vec<u32> = []
+    while !p.at(.Eof) { stmts.push(p.statement()?) }
+    let root = p.finish_at(0, 0, .File(move stmts))
+    p.ast.nodes[root].end = text.len().to_u32()
+    p.ast.link(first, root)
+    p.ast.files.push(SourceFile { path: path.clone(), text: text.clone(), root, first })
+    p.ast
+}
+
+pub fn Parser.tok(p: Parser) -> Tok { p.toks[p.pos].tok }
+
+pub fn Parser.at(p: Parser, t: Tok) -> bool { p.toks[p.pos].tok == t }
+
+priv fn Parser.peek(p: Parser, n: u64) -> Tok {
+    if p.pos + n < p.toks.len() { p.toks[p.pos + n].tok } else { Tok.Eof }
+}
+
+priv fn Parser.text_at(p: Parser, i: u64) -> str { p.src[p.toks[i].start..p.toks[i].end].clone() }
+
+pub fn Parser.at_word(p: Parser, w: str) -> bool {
+    p.at(.Word) && p.text_at(p.pos) == w
+}
+
+priv fn Parser.peek_word(p: Parser, n: u64, w: str) -> bool {
+    p.peek(n) == Tok.Word && p.text_at(p.pos + n) == w
+}
+
+priv fn Parser.newline(p: Parser) -> bool { p.toks[p.pos].newline }
+
+priv fn Parser.eat(mut p: Parser, t: Tok) -> bool {
+    if p.at(t) {
+        p.pos += 1
+        true
+    } else {
+        false
+    }
+}
+
+priv fn Parser.eat_word(mut p: Parser, w: str) -> bool {
+    if p.at_word(w) {
+        p.pos += 1
+        true
+    } else {
+        false
+    }
+}
+
+priv fn one_of(words: [str], w: str) -> bool {
+    for x in words {
+        if x == w { return true }
+    }
+    false
+}
+
+priv fn Parser.refuse(p: Parser, text: str) -> Syntax {
+    Syntax { at: p.toks[p.pos].start, text: text.clone() }
+}
+
+/// The error for a token that is not `what`.
+priv fn Parser.wanted(p: Parser, what: str) -> Syntax {
+    let found = if p.at(.Eof) { "the end of the file" } else { "`${p.text_at(p.pos)}`" }
+    p.refuse("expected $what, found $found")
+}
+
+priv fn Parser.expect(mut p: Parser, t: Tok, what: str) fails { Syntax } {
+    if !p.eat(t) { fail p.wanted(what) }
+}
+
+priv fn Parser.expect_word(mut p: Parser, w: str) fails { Syntax } {
+    if !p.eat_word(w) { fail p.wanted("`$w`") }
+}
+
+priv fn Parser.finish_at(mut p: Parser, full: u32, start: u32, move data: Data) -> u32 {
+    let end = if p.pos == 0 { start } else { p.toks[p.pos - 1].end }
+    p.ast.nodes.push(Node { full, start, end, parent: 0, data: move data })
+    (p.ast.nodes.len() - 1).to_u32()
+}
+
+/// Closes a node that began at token `from`.
+priv fn Parser.finish(mut p: Parser, from: u64, move data: Data) -> u32 {
+    let full: u32 = if from == 0 { 0 } else { p.toks[from - 1].end }
+    let start = p.toks[from].start
+    p.finish_at(full, start, move data)
+}
+
+/// Closes a node that began where `left` did.
+priv fn Parser.extend(mut p: Parser, left: u32, move data: Data) -> u32 {
+    let full = p.ast.nodes[left].full
+    let start = p.ast.nodes[left].start
+    p.finish_at(full, start, move data)
+}
+
+priv fn Parser.end_statement(mut p: Parser) fails { Syntax } {
+    if p.eat(.Semi) || p.at(.RBrace) || p.at(.Eof) || p.newline() { return }
+    fail p.wanted("`;`")
+}
+
+// ---- Names ----
+
+priv fn Parser.ident(mut p: Parser) -> u32 fails { Syntax } {
+    if !p.at(.Word) { fail p.wanted("a name") }
+    let name = p.text_at(p.pos)
+    if one_of(RESERVED, name) { fail p.wanted("a name") }
+    let from = p.pos
+    p.pos += 1
+    p.finish(from, .Ident(move name))
+}
+
+/// A property's name: a word (reserved or not), a string, a number or `[expr]`.
+priv fn Parser.prop_key(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    match p.tok() {
+        .Word => {
+            let name = p.text_at(p.pos)
+            p.pos += 1
+            p.finish(from, .Ident(move name))
+        }
+        .Str | .Num => p.literal()
+        .LBracket => {
+            p.pos += 1
+            let expr = p.assign()?
+            p.expect(.RBracket, "`]`")?
+            p.finish(from, .Computed(expr))
+        }
+        .Hash => fail p.refuse("private names are not supported by roblox-ts")
+        _ => fail p.wanted("a property name")
+    }
+}
+
+priv fn Parser.binding(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let items: Vec<u32> = []
+    if p.eat(.LBrace) {
+        while !p.at(.RBrace) {
+            let at = p.pos
+            if p.eat(.Ellipsis) {
+                let name = p.ident()?
+                items.push(p.finish(at, .PatItem { key: .None, name, init: .None, rest: true }))
+            } else {
+                let key = p.prop_key()?
+                let name = key
+                let given: Option<u32> = .None
+                if p.eat(.Colon) {
+                    name = p.binding()?
+                    given = .Some(key)
+                } else if !(p.ast.nodes[key].data is .Ident(_)) {
+                    fail p.wanted("`:`")
+                }
+                let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+                items.push(p.finish(at, .PatItem { key: given, name, init, rest: false }))
+            }
+            if !p.eat(.Comma) { break }
+        }
+        p.expect(.RBrace, "`}`")?
+        return p.finish(from, .ObjPat(move items))
+    }
+    if p.eat(.LBracket) {
+        while !p.at(.RBracket) {
+            let at = p.pos
+            if p.at(.Comma) {
+                items.push(p.finish(at, .Hole))
+            } else {
+                let rest = p.eat(.Ellipsis)
+                let name = p.binding()?
+                let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+                items.push(p.finish(at, .PatItem { key: .None, name, init, rest }))
+            }
+            if !p.eat(.Comma) { break }
+        }
+        p.expect(.RBracket, "`]`")?
+        return p.finish(from, .ArrPat(move items))
+    }
+    p.ident()?
+}
+
+// ---- Statements ----
+
+priv fn unsupported(p: Parser, what: str) -> Syntax { p.refuse("tsluau does not support $what yet") }
+
+pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    match p.tok() {
+        .LBrace => { return p.block()? }
+        .Semi => {
+            p.pos += 1
+            return p.finish(from, .Empty)
+        }
+        .At => fail unsupported(p, "decorators")
+        .Word => {}
+        _ => { return p.expression_statement()? }
+    }
+    let word = p.text_at(p.pos)
+    if word == "export" || (word == "declare" && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline) {
+        let mods = Mods {}
+        while p.at_word("export") || p.at_word("declare") {
+            if p.at_word("export") { mods.exported = true } else { mods.declared = true }
+            p.pos += 1
+        }
+        if p.at_word("default") { fail unsupported(p, "`export default`") }
+        if p.at(.LBrace) && p.peek(1) == Tok.RBrace {
+            p.pos += 2
+            if p.at(.Semi) { p.pos += 1 }
+            return p.finish(from, .Empty)
+        }
+        if !p.at(.Word) || p.at_word("import") { fail unsupported(p, "this form of `export`") }
+        return p.declaration(from, mods)?
+    }
+    if word == "if" {
+        p.pos += 1
+        p.expect(.LParen, "`(`")?
+        let cond = p.expression()?
+        p.expect(.RParen, "`)`")?
+        let yes = p.statement()?
+        let no: Option<u32> = if p.eat_word("else") { .Some(p.statement()?) } else { .None }
+        return p.finish(from, .If { cond, yes, no })
+    }
+    if word == "while" {
+        p.pos += 1
+        p.expect(.LParen, "`(`")?
+        let cond = p.expression()?
+        p.expect(.RParen, "`)`")?
+        let body = p.statement()?
+        return p.finish(from, .While { cond, body })
+    }
+    if word == "do" {
+        p.pos += 1
+        let body = p.statement()?
+        p.expect_word("while")?
+        p.expect(.LParen, "`(`")?
+        let cond = p.expression()?
+        p.expect(.RParen, "`)`")?
+        let _ = p.eat(.Semi)
+        return p.finish(from, .Do { body, cond })
+    }
+    if word == "for" { return p.for_statement()? }
+    if word == "switch" { return p.switch_statement()? }
+    if word == "return" {
+        p.pos += 1
+        let expr: Option<u32> = if p.at(.Semi) || p.at(.RBrace) || p.at(.Eof) || p.newline() { .None } else { .Some(p.expression()?) }
+        p.end_statement()?
+        return p.finish(from, .Return(expr))
+    }
+    if word == "break" || word == "continue" {
+        p.pos += 1
+        if p.at(.Word) && !p.newline() { fail p.refuse("roblox-ts does not support labels") }
+        p.end_statement()?
+        return if word == "break" { p.finish(from, .Break) } else { p.finish(from, .Continue) }
+    }
+    if word == "throw" {
+        p.pos += 1
+        let expr = p.expression()?
+        p.end_statement()?
+        return p.finish(from, .Throw(expr))
+    }
+    if word == "try" { fail unsupported(p, "`try`") }
+    if word == "debugger" { fail p.refuse("roblox-ts does not support `debugger`") }
+    if p.starts_declaration() { return p.declaration(from, Mods {})? }
+    p.expression_statement()?
+}
+
+priv fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let expr = p.expression()?
+    p.end_statement()?
+    p.finish(from, .Eval(expr))
+}
+
+priv fn Parser.starts_declaration(p: Parser) -> bool {
+    let word = p.text_at(p.pos)
+    if one_of(["const", "let", "var", "function", "class", "enum", "import"], word) { return true }
+    one_of(["interface", "type", "namespace", "async", "abstract"], word) && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline
+}
+
+/// A declaration after its modifiers; `from` is where they began.
+priv fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    let word = p.text_at(p.pos)
+    if word == "const" || word == "let" || word == "var" {
+        if p.peek_word(1, "enum") { fail unsupported(p, "`const enum`") }
+        let list = p.var_list(from, mods)?
+        p.end_statement()?
+        // The semicolon belongs to the statement.
+        p.ast.nodes[list].end = p.toks[p.pos - 1].end
+        return list
+    }
+    if word == "function" {
+        p.pos += 1
+        if p.at(.Star) { fail unsupported(p, "generators") }
+        let name = p.ident()?
+        return p.function_rest(from, .Decl, .Some(name), mods)?
+    }
+    if word == "interface" {
+        p.pos += 1
+        let name = p.ident()?
+        let type_params = p.type_params()?
+        let bases: Vec<u32> = []
+        if p.eat_word("extends") {
+            bases.push(p.type_primary()?)
+            while p.eat(.Comma) { bases.push(p.type_primary()?) }
+        }
+        let members = p.members()?
+        return p.finish(from, .Interface { name, type_params: move type_params, bases: move bases, members: move members, mods })
+    }
+    if word == "type" {
+        p.pos += 1
+        let name = p.ident()?
+        let type_params = p.type_params()?
+        p.expect(.Eq, "`=`")?
+        let ty = p.type_expr()?
+        p.end_statement()?
+        return p.finish(from, .Alias { name, type_params: move type_params, ty, mods })
+    }
+    fail unsupported(p, "`$word` declarations")
+}
+
+/// `const a = 1, b = 2`, without its semicolon.
+priv fn Parser.var_list(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    let kind: VarKind = if p.at_word("const") { .Const } else if p.at_word("let") { .Let } else { .Var }
+    p.pos += 1
+    let decls: Vec<u32> = []
+    loop {
+        let at = p.pos
+        let name = p.binding()?
+        let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+        let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+        decls.push(p.finish(at, .Decl { name, ty, init }))
+        if !p.eat(.Comma) { break }
+    }
+    p.finish(from, .Var { kind, decls: move decls, mods })
+}
+
+priv fn Parser.block(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.expect(.LBrace, "`{`")?
+    let stmts: Vec<u32> = []
+    while !p.at(.RBrace) {
+        if p.at(.Eof) { fail p.wanted("`}`") }
+        stmts.push(p.statement()?)
+    }
+    p.pos += 1
+    p.finish(from, .Block(move stmts))
+}
+
+priv fn Parser.for_statement(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 1
+    if p.at_word("await") { fail p.refuse("roblox-ts does not support `for await`") }
+    p.expect(.LParen, "`(`")?
+    let init: Option<u32> = .None
+    if p.at_word("const") || p.at_word("let") || p.at_word("var") {
+        let at = p.pos
+        init = .Some(p.var_list(at, Mods {})?)
+    } else if !p.at(.Semi) {
+        init = .Some(p.expression()?)
+    }
+    if p.at_word("in") { fail p.refuse("roblox-ts does not support `for in`; use `for of`") }
+    if init is .Some(first) && p.eat_word("of") {
+        let expr = p.assign()?
+        p.expect(.RParen, "`)`")?
+        let body = p.statement()?
+        return p.finish(from, .ForOf { init: first, expr, body })
+    }
+    p.expect(.Semi, "`;`")?
+    let cond: Option<u32> = if p.at(.Semi) { .None } else { .Some(p.expression()?) }
+    p.expect(.Semi, "`;`")?
+    let update: Option<u32> = if p.at(.RParen) { .None } else { .Some(p.expression()?) }
+    p.expect(.RParen, "`)`")?
+    let body = p.statement()?
+    p.finish(from, .For { init, cond, update, body })
+}
+
+priv fn Parser.switch_statement(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 1
+    p.expect(.LParen, "`(`")?
+    let expr = p.expression()?
+    p.expect(.RParen, "`)`")?
+    p.expect(.LBrace, "`{`")?
+    let cases: Vec<u32> = []
+    while !p.eat(.RBrace) {
+        let at = p.pos
+        let cond: Option<u32> = .None
+        if p.eat_word("case") {
+            cond = .Some(p.expression()?)
+        } else {
+            p.expect_word("default")?
+        }
+        p.expect(.Colon, "`:`")?
+        let stmts: Vec<u32> = []
+        while !p.at_word("case") && !p.at_word("default") && !p.at(.RBrace) { stmts.push(p.statement()?) }
+        cases.push(p.finish(at, .Case { cond, stmts: move stmts }))
+    }
+    p.finish(from, .Switch { expr, cases: move cases })
+}
+
+// ---- Functions ----
+
+/// Everything after a function's name.
+priv fn Parser.function_rest(mut p: Parser, from: u64, kind: FuncKind, name: Option<u32>, mods: Mods) -> u32 fails { Syntax } {
+    let type_params = p.type_params()?
+    let params = p.params()?
+    let ret: Option<u32> = if p.eat(.Colon) { .Some(p.return_type()?) } else { .None }
+    let body: Option<u32> = .None
+    if p.at(.LBrace) {
+        body = .Some(p.block()?)
+    } else if mods.declared || kind == FuncKind.Decl {
+        p.end_statement()?
+    } else {
+        fail p.wanted("`{`")
+    }
+    p.finish(from, .Func { kind, name, type_params: move type_params, params: move params, ret, body, mods })
+}
+
+priv fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
+    p.expect(.LParen, "`(`")?
+    let out: Vec<u32> = []
+    while !p.at(.RParen) {
+        let from = p.pos
+        let rest = p.eat(.Ellipsis)
+        let name: u32 = 0
+        if p.at_word("this") {
+            let at = p.pos
+            p.pos += 1
+            name = p.finish(at, .This)
+        } else {
+            name = p.binding()?
+        }
+        let opt = p.eat(.Question)
+        let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+        let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+        out.push(p.finish(from, .Param { name, ty, init, opt, rest }))
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.RParen, "`)`")?
+    out
+}
+
+/// The index of the `)` closing the `(` at token `open`.
+priv fn Parser.matching_paren(p: Parser, open: u64) -> u64 {
+    let depth: u64 = 0
+    let i = open
+    while i < p.toks.len() {
+        let t = p.toks[i].tok
+        if t is .LParen | .LBracket | .LBrace | .TplHead {
+            depth += 1
+        } else if t is .RParen | .RBracket | .RBrace | .TplTail {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    p.toks.len() - 1
+}
+
+/// Whether the `(` or `<` here opens an arrow function.
+priv fn Parser.at_arrow(p: Parser) -> bool {
+    if p.at(.Lt) { return true }
+    if !p.at(.LParen) { return false }
+    let close = p.matching_paren(p.pos)
+    if close + 1 >= p.toks.len() { return false }
+    let after = p.toks[close + 1].tok
+    if after == Tok.Arrow { return true }
+    if after != Tok.Colon { return false }
+    // `(a): T =>` against `x ? (a) : b`: only a parameter list can be empty or start this way.
+    let first = p.toks[p.pos + 1].tok
+    if first is .RParen | .Ellipsis { return true }
+    if first != Tok.Word { return false }
+    if p.toks[p.pos + 2].tok is .Colon | .Question { return true }
+    // Otherwise the return type must run straight into `=>`.
+    let i = close + 2
+    let depth: u64 = 0
+    while i < p.toks.len() {
+        let t = p.toks[i].tok
+        if depth == 0 && t == Tok.Arrow { return true }
+        if t is .LParen | .LBracket | .LBrace | .Lt {
+            depth += 1
+        } else if t is .RParen | .RBracket | .RBrace | .Gt {
+            if depth == 0 { return false }
+            depth -= 1
+        } else if depth == 0 && !(t is .Word | .Pipe | .Amp | .Dot | .Str | .Num) {
+            return false
+        }
+        i += 1
+    }
+    false
+}
+
+priv fn Parser.arrow(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let type_params: Vec<u32> = []
+    let params: Vec<u32> = []
+    let ret: Option<u32> = .None
+    if p.at(.Word) {
+        let name = p.ident()?
+        params.push(p.finish(from, .Param { name, ty: .None, init: .None, opt: false, rest: false }))
+    } else {
+        type_params = p.type_params()?
+        params = p.params()?
+        if p.eat(.Colon) { ret = .Some(p.return_type()?) }
+    }
+    p.expect(.Arrow, "`=>`")?
+    let body = if p.at(.LBrace) { p.block()? } else { p.assign()? }
+    p.finish(from, .Func { kind: .Arrow, name: .None, type_params: move type_params, params: move params, ret, body: .Some(body), mods: Mods {} })
+}
+
+// ---- Expressions ----
+
+pub fn Parser.expression(mut p: Parser) -> u32 fails { Syntax } {
+    let left = p.assign()?
+    while p.eat(.Comma) {
+        let right = p.assign()?
+        left = p.extend(left, .Binary { op: .Comma, left, right })
+    }
+    left
+}
+
+/// The operator of an assigning token, and how many tokens spell it.
+priv fn Parser.assign_op(p: Parser) -> Option<(Op, u64)> {
+    let op: Op = match p.tok() {
+        .Eq => .Set
+        .PlusEq => .Add
+        .MinusEq => .Sub
+        .StarEq => .Mul
+        .SlashEq => .Div
+        .PercentEq => .Mod
+        .StarStarEq => .Pow
+        .AmpEq => .BitAnd
+        .PipeEq => .BitOr
+        .CaretEq => .BitXor
+        .LtLtEq => .Shl
+        .AmpAmpEq => .And
+        .PipePipeEq => .Or
+        .QuestionQuestionEq => .Nullish
+        .Gt => {
+            if p.adjacent(1, .Gt) && p.adjacent(2, .Gt) && p.adjacent(3, .Eq) { return .Some((Op.UShr, 4)) }
+            if p.adjacent(1, .Gt) && p.adjacent(2, .Eq) { return .Some((Op.Shr, 3)) }
+            return .None
+        }
+        _ => { return .None }
+    }
+    .Some((op, 1))
+}
+
+/// Whether the token `n` ahead is `t` and touches the one before it.
+priv fn Parser.adjacent(p: Parser, n: u64, t: Tok) -> bool {
+    p.peek(n) == t && p.toks[p.pos + n].start == p.toks[p.pos + n - 1].end
+}
+
+pub fn Parser.assign(mut p: Parser) -> u32 fails { Syntax } {
+    if p.at_word("async") && (p.peek(1) == Tok.LParen || p.peek(1) == Tok.Word) && !p.toks[p.pos + 1].newline {
+        fail unsupported(p, "async functions")
+    }
+    if p.at_word("yield") { fail unsupported(p, "generators") }
+    if (p.at(.Word) && p.peek(1) == Tok.Arrow) || p.at_arrow() { return p.arrow()? }
+    let left = p.conditional()?
+    if p.assign_op() is .Some(op) {
+        let target = p.ast.skip_down(left)
+        if !(p.ast.nodes[target].data is .Ident(_) | .Member { .. } | .Index { .. } | .Array(_) | .Object(_)) {
+            fail p.refuse("only a variable or a property can be assigned")
+        }
+        p.pos += op.1
+        let right = p.assign()?
+        return p.extend(left, .Assign { op: op.0, left, right })
+    }
+    left
+}
+
+priv fn Parser.conditional(mut p: Parser) -> u32 fails { Syntax } {
+    let cond = p.binary(1)?
+    if !p.eat(.Question) { return cond }
+    let yes = p.assign()?
+    p.expect(.Colon, "`:`")?
+    let no = p.assign()?
+    p.extend(cond, .Cond { cond, yes, no })
+}
+
+/// The binary operator here: its `Op`, how tightly it binds and how many tokens spell it.
+priv fn Parser.binary_op(p: Parser) -> Option<(Op, u64, u64)> {
+    .Some(match p.tok() {
+        .QuestionQuestion => (Op.Nullish, 1, 1)
+        .PipePipe => (Op.Or, 1, 1)
+        .AmpAmp => (Op.And, 2, 1)
+        .Pipe => (Op.BitOr, 3, 1)
+        .Caret => (Op.BitXor, 4, 1)
+        .Amp => (Op.BitAnd, 5, 1)
+        .EqEq => (Op.LooseEq, 6, 1)
+        .BangEq => (Op.LooseNe, 6, 1)
+        .EqEqEq => (Op.Eq, 6, 1)
+        .BangEqEq => (Op.Ne, 6, 1)
+        .Lt => (Op.Lt, 7, 1)
+        .LtEq => (Op.Le, 7, 1)
+        .Gt => {
+            if p.assign_op() is .Some(_) { return .None }
+            if p.adjacent(1, .Eq) {
+                (Op.Ge, 7, 2)
+            } else if p.adjacent(1, .Gt) && p.adjacent(2, .Gt) {
+                (Op.UShr, 8, 3)
+            } else if p.adjacent(1, .Gt) {
+                (Op.Shr, 8, 2)
+            } else {
+                (Op.Gt, 7, 1)
+            }
+        }
+        .LtLt => (Op.Shl, 8, 1)
+        .Plus => (Op.Add, 9, 1)
+        .Minus => (Op.Sub, 9, 1)
+        .Star => (Op.Mul, 10, 1)
+        .Slash => (Op.Div, 10, 1)
+        .Percent => (Op.Mod, 10, 1)
+        .StarStar => (Op.Pow, 11, 1)
+        .Word => {
+            if p.at_word("in") {
+                (Op.In, 7, 1)
+            } else if p.at_word("instanceof") {
+                (Op.InstanceOf, 7, 1)
+            } else {
+                return .None
+            }
+        }
+        _ => { return .None }
+    })
+}
+
+priv fn Parser.binary(mut p: Parser, min: u64) -> u32 fails { Syntax } {
+    let left = p.unary()?
+    loop {
+        if min <= 7 && !p.newline() && (p.at_word("as") || p.at_word("satisfies")) {
+            let cast = p.at_word("as")
+            p.pos += 1
+            if p.at_word("const") { fail unsupported(p, "`as const`") }
+            let ty = p.type_expr()?
+            left = if cast { p.extend(left, .As { expr: left, ty }) } else { p.extend(left, .Satisfies { expr: left, ty }) }
+            continue
+        }
+        let .Some(op) = p.binary_op() else { break }
+        if op.1 < min { break }
+        p.pos += op.2
+        // `**` groups to the right, everything else to the left.
+        let right = p.binary(if op.0 == Op.Pow { op.1 } else { op.1 + 1 })?
+        left = p.extend(left, .Binary { op: op.0, left, right })
+    }
+    left
+}
+
+priv fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let op: Option<UnaryOp> = match p.tok() {
+        .Bang => .Some(UnaryOp.Not)
+        .Minus => .Some(UnaryOp.Minus)
+        .Plus => .Some(UnaryOp.Plus)
+        .Tilde => .Some(UnaryOp.BitNot)
+        .Word => {
+            if p.at_word("typeof") {
+                .Some(UnaryOp.Typeof)
+            } else if p.at_word("void") {
+                .Some(UnaryOp.Void)
+            } else if p.at_word("delete") {
+                .Some(UnaryOp.Delete)
+            } else {
+                .None
+            }
+        }
+        _ => .None
+    }
+    if op is .Some(found) {
+        p.pos += 1
+        let expr = p.unary()?
+        return p.finish(from, .Unary { op: found, expr })
+    }
+    if p.at(.PlusPlus) || p.at(.MinusMinus) {
+        let up = p.at(.PlusPlus)
+        p.pos += 1
+        let expr = p.unary()?
+        return p.finish(from, .Step { expr, prefix: true, up })
+    }
+    let expr = p.postfix()?
+    if (p.at(.PlusPlus) || p.at(.MinusMinus)) && !p.newline() {
+        let up = p.at(.PlusPlus)
+        p.pos += 1
+        return p.extend(expr, .Step { expr, prefix: false, up })
+    }
+    expr
+}
+
+priv fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
+    p.expect(.LParen, "`(`")?
+    let out: Vec<u32> = []
+    while !p.at(.RParen) {
+        let from = p.pos
+        if p.eat(.Ellipsis) {
+            let expr = p.assign()?
+            out.push(p.finish(from, .Spread(expr)))
+        } else {
+            out.push(p.assign()?)
+        }
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.RParen, "`)`")?
+    out
+}
+
+/// Type arguments, when the `<` here opens a call's rather than a comparison.
+priv fn Parser.call_type_args(mut p: Parser) -> Option<Vec<u32>> {
+    let start = p.pos
+    let nodes = p.ast.nodes.len()
+    let parsed: Vec<u32> = try { p.type_args()? } catch { Syntax { .. } => [] }
+    if parsed.len() > 0 && p.at(.LParen) { return .Some(parsed) }
+    p.pos = start
+    p.ast.nodes.truncate(nodes)
+    .None
+}
+
+priv fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
+    let left = p.primary()?
+    loop {
+        match p.tok() {
+            .Dot => {
+                p.pos += 1
+                if !p.at(.Word) { fail p.wanted("a property name") }
+                let name = p.text_at(p.pos)
+                p.pos += 1
+                left = p.extend(left, .Member { object: left, name: move name, opt: false })
+            }
+            .QuestionDot => {
+                p.pos += 1
+                if p.at(.LParen) {
+                    let args = p.args()?
+                    left = p.extend(left, .Call { callee: left, type_args: [], args: move args, opt: true })
+                } else if p.eat(.LBracket) {
+                    let index = p.expression()?
+                    p.expect(.RBracket, "`]`")?
+                    left = p.extend(left, .Index { object: left, index, opt: true })
+                } else {
+                    if !p.at(.Word) { fail p.wanted("a property name") }
+                    let name = p.text_at(p.pos)
+                    p.pos += 1
+                    left = p.extend(left, .Member { object: left, name: move name, opt: true })
+                }
+            }
+            .LBracket => {
+                p.pos += 1
+                let index = p.expression()?
+                p.expect(.RBracket, "`]`")?
+                left = p.extend(left, .Index { object: left, index, opt: false })
+            }
+            .LParen => {
+                let args = p.args()?
+                left = p.extend(left, .Call { callee: left, type_args: [], args: move args, opt: false })
+            }
+            .Lt => {
+                let given = p.call_type_args()
+                let .Some(type_args) = given else { break }
+                let args = p.args()?
+                left = p.extend(left, .Call { callee: left, type_args: type_args.clone(), args: move args, opt: false })
+            }
+            .Bang => {
+                if p.newline() { break }
+                p.pos += 1
+                left = p.extend(left, .NonNull(left))
+            }
+            .TplWhole | .TplHead => fail p.refuse("roblox-ts does not support tagged templates here")
+            _ => break
+        }
+    }
+    left
+}
+
+priv fn Parser.literal(mut p: Parser) -> u32 {
+    let from = p.pos
+    let text = p.text_at(p.pos)
+    let is_num = p.at(.Num)
+    p.pos += 1
+    if is_num { p.finish(from, .Num(move text)) } else { p.finish(from, .Str(text[1..text.len() - 1].clone())) }
+}
+
+priv fn Parser.template(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let head = p.text_at(p.pos)
+    p.pos += 1
+    let texts: Vec<str> = [head[1..head.len() - 2].clone()]
+    let exprs: Vec<u32> = []
+    loop {
+        exprs.push(p.expression()?)
+        let text = p.text_at(p.pos)
+        if p.eat(.TplMid) {
+            texts.push(text[1..text.len() - 2].clone())
+        } else {
+            p.expect(.TplTail, "`}`")?
+            texts.push(text[1..text.len() - 1].clone())
+            break
+        }
+    }
+    p.finish(from, .Tpl { texts: move texts, exprs: move exprs })
+}
+
+priv fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 1
+    let props: Vec<u32> = []
+    while !p.at(.RBrace) {
+        let at = p.pos
+        if p.eat(.Ellipsis) {
+            let expr = p.assign()?
+            props.push(p.finish(at, .Spread(expr)))
+        } else {
+            let accessor = (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket)
+            if accessor { fail p.refuse("roblox-ts does not support getters and setters") }
+            if p.at(.Star) || (p.at_word("async") && p.peek(1) == Tok.Word) { fail unsupported(p, "async and generator methods") }
+            let key = p.prop_key()?
+            if p.at(.LParen) || p.at(.Lt) {
+                let func = p.function_rest(at, .Method, .None, Mods {})?
+                props.push(p.finish(at, .MethodDef { key, func }))
+            } else if p.eat(.Colon) {
+                let value = p.assign()?
+                props.push(p.finish(at, .Prop { key, value }))
+            } else if p.ast.nodes[key].data is .Ident(_) {
+                props.push(p.finish(at, .Short(key)))
+            } else {
+                fail p.wanted("`:`")
+            }
+        }
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.RBrace, "`}`")?
+    p.finish(from, .Object(move props))
+}
+
+priv fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    match p.tok() {
+        .Num | .Str => { return p.literal() }
+        .TplWhole => {
+            let text = p.text_at(p.pos)
+            p.pos += 1
+            return p.finish(from, .TplText(text[1..text.len() - 1].clone()))
+        }
+        .TplHead => { return p.template()? }
+        .LParen => {
+            p.pos += 1
+            let expr = p.expression()?
+            p.expect(.RParen, "`)`")?
+            return p.finish(from, .Paren(expr))
+        }
+        .LBracket => {
+            p.pos += 1
+            let items: Vec<u32> = []
+            while !p.at(.RBracket) {
+                let at = p.pos
+                if p.at(.Comma) {
+                    items.push(p.finish(at, .Hole))
+                } else if p.eat(.Ellipsis) {
+                    let expr = p.assign()?
+                    items.push(p.finish(at, .Spread(expr)))
+                } else {
+                    items.push(p.assign()?)
+                }
+                if !p.eat(.Comma) { break }
+            }
+            p.expect(.RBracket, "`]`")?
+            return p.finish(from, .Array(move items))
+        }
+        .LBrace => { return p.object()? }
+        .Slash | .SlashEq => fail p.refuse("roblox-ts does not support regular expressions")
+        .Word => {}
+        _ => fail p.wanted("an expression")
+    }
+    let word = p.text_at(p.pos)
+    if word == "true" || word == "false" || word == "null" || word == "this" {
+        p.pos += 1
+        return if word == "true" {
+            p.finish(from, .True)
+        } else if word == "false" {
+            p.finish(from, .False)
+        } else if word == "null" {
+            p.finish(from, .Null)
+        } else {
+            p.finish(from, .This)
+        }
+    }
+    if word == "function" {
+        p.pos += 1
+        if p.at(.Star) { fail unsupported(p, "generators") }
+        if p.at(.Word) { fail p.refuse("roblox-ts does not support naming a function expression") }
+        return p.function_rest(from, .Expr, .None, Mods {})?
+    }
+    if word == "new" {
+        p.pos += 1
+        let callee = p.primary()?
+        let type_args = if p.at(.Lt) { p.type_args()? } else { [] }
+        let args = if p.at(.LParen) { p.args()? } else { [] }
+        return p.finish(from, .New { callee, type_args: move type_args, args: move args })
+    }
+    if one_of(["class", "super", "import", "await"], word) { fail unsupported(p, "`$word` expressions") }
+    p.ident()?
+}
+
+// ---- Types ----
+
+/// Steps over one `>`, which closes a type argument list.
+priv fn Parser.type_args(mut p: Parser) -> Vec<u32> fails { Syntax } {
+    p.expect(.Lt, "`<`")?
+    let out: Vec<u32> = [p.type_expr()?]
+    while p.eat(.Comma) { out.push(p.type_expr()?) }
+    p.expect(.Gt, "`>`")?
+    out
+}
+
+priv fn Parser.type_params(mut p: Parser) -> Vec<u32> fails { Syntax } {
+    let out: Vec<u32> = []
+    if !p.eat(.Lt) { return out }
+    while !p.at(.Gt) {
+        let from = p.pos
+        let name = p.ident()?
+        let bound: Option<u32> = if p.eat_word("extends") { .Some(p.type_expr()?) } else { .None }
+        let fallback: Option<u32> = if p.eat(.Eq) { .Some(p.type_expr()?) } else { .None }
+        out.push(p.finish(from, .TypeParam { name, bound, fallback }))
+        if !p.eat(.Comma) { break }
+    }
+    p.expect(.Gt, "`>`")?
+    out
+}
+
+/// A type, or the `x is T` a type guard returns.
+priv fn Parser.return_type(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if p.at_word("asserts") && p.peek(1) == Tok.Word && !p.toks[p.pos + 1].newline && !p.peek_word(1, "is") {
+        if p.peek_word(2, "is") { fail unsupported(p, "`asserts x is T`") }
+        let name = p.text_at(p.pos + 1)
+        p.pos += 2
+        return p.finish(from, .TAsserts { name: move name })
+    }
+    if p.at(.Word) && p.peek_word(1, "is") && !p.toks[p.pos + 1].newline {
+        let name = p.text_at(p.pos)
+        p.pos += 2
+        let ty = p.type_expr()?
+        return p.finish(from, .TPred { name: move name, ty })
+    }
+    p.type_expr()?
+}
+
+pub fn Parser.type_expr(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if p.at(.Lt) || (p.at(.LParen) && p.toks[p.matching_paren(p.pos) + 1].tok == Tok.Arrow) {
+        let type_params = p.type_params()?
+        let params = p.params()?
+        p.expect(.Arrow, "`=>`")?
+        let ret = p.return_type()?
+        let func = p.finish(from, .Func { kind: .Type, name: .None, type_params: move type_params, params: move params, ret: .Some(ret), body: .None, mods: Mods {} })
+        return p.finish(from, .TFunc(func))
+    }
+    let _ = p.eat(.Pipe)
+    let items: Vec<u32> = [p.type_intersection()?]
+    while p.eat(.Pipe) { items.push(p.type_intersection()?) }
+    if p.at_word("extends") && !p.newline() { fail unsupported(p, "conditional types") }
+    if items.len() == 1 { items[0] } else { p.finish(from, .TUnion(move items)) }
+}
+
+priv fn Parser.type_intersection(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let _ = p.eat(.Amp)
+    let items: Vec<u32> = [p.type_postfix()?]
+    while p.eat(.Amp) { items.push(p.type_postfix()?) }
+    if items.len() == 1 { items[0] } else { p.finish(from, .TInter(move items)) }
+}
+
+priv fn Parser.type_postfix(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if p.eat_word("keyof") {
+        let ty = p.type_postfix()?
+        return p.finish(from, .TKeyof(ty))
+    }
+    if p.at_word("readonly") {
+        p.pos += 1
+        let list = p.type_postfix()?
+        let .TArray(elem) = p.ast.nodes[list].data else { fail unsupported(p, "`readonly` on a tuple") }
+        return p.finish(from, .TName { name: "ReadonlyArray", args: [elem] })
+    }
+    let left = p.type_primary()?
+    while p.at(.LBracket) && !p.newline() {
+        p.pos += 1
+        if !p.at(.RBracket) { fail unsupported(p, "indexed access types") }
+        p.pos += 1
+        left = p.finish(from, .TArray(left))
+    }
+    left
+}
+
+priv fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    match p.tok() {
+        .LParen => {
+            p.pos += 1
+            let ty = p.type_expr()?
+            p.expect(.RParen, "`)`")?
+            return p.finish(from, .TParen(ty))
+        }
+        .LBrace => {
+            let members = p.members()?
+            return p.finish(from, .TObject(move members))
+        }
+        .LBracket => {
+            p.pos += 1
+            let items: Vec<u32> = []
+            while !p.at(.RBracket) {
+                if p.at(.Ellipsis) { fail unsupported(p, "rest elements in tuple types") }
+                items.push(p.type_expr()?)
+                if !p.eat(.Comma) { break }
+            }
+            p.expect(.RBracket, "`]`")?
+            return p.finish(from, .TTuple(move items))
+        }
+        .Str | .Num => {
+            let expr = p.literal()
+            return p.finish(from, .TLit(expr))
+        }
+        .Minus => {
+            p.pos += 1
+            if !p.at(.Num) { fail p.wanted("a number") }
+            let num = p.literal()
+            let expr = p.finish(from, .Unary { op: .Minus, expr: num })
+            return p.finish(from, .TLit(expr))
+        }
+        .TplWhole | .TplHead => fail unsupported(p, "template literal types")
+        .Word => {}
+        _ => fail p.wanted("a type")
+    }
+    let word = p.text_at(p.pos)
+    if word == "true" || word == "false" || word == "null" {
+        let expr = p.primary()?
+        return p.finish(from, .TLit(expr))
+    }
+    if word == "typeof" {
+        p.pos += 1
+        let expr = p.ident()?
+        while p.eat(.Dot) {
+            let name = p.text_at(p.pos)
+            p.pos += 1
+            expr = p.extend(expr, .Member { object: expr, name: move name, opt: false })
+        }
+        return p.finish(from, .TTypeof(expr))
+    }
+    if one_of(["unique", "infer", "new", "abstract", "asserts", "import"], word) && (p.peek(1) is .Word | .LParen) {
+        fail unsupported(p, "`$word` types")
+    }
+    if one_of(RESERVED, word) && word != "void" && word != "this" { fail p.wanted("a type") }
+    p.pos += 1
+    if p.at(.Dot) { fail unsupported(p, "namespaced types") }
+    let args = if p.at(.Lt) && !p.newline() { p.type_args()? } else { [] }
+    p.finish(from, .TName { name: move word, args: move args })
+}
+
+/// The braced members of an interface or object type.
+priv fn Parser.members(mut p: Parser) -> Vec<u32> fails { Syntax } {
+    p.expect(.LBrace, "`{`")?
+    let out: Vec<u32> = []
+    while !p.eat(.RBrace) {
+        out.push(p.member()?)
+        if !p.eat(.Semi) && !p.eat(.Comma) && !p.at(.RBrace) && !p.newline() { fail p.wanted("`;`") }
+    }
+    out
+}
+
+priv fn Parser.signature(mut p: Parser, from: u64, kind: FuncKind) -> u32 fails { Syntax } {
+    let type_params = p.type_params()?
+    let params = p.params()?
+    let ret: Option<u32> = if p.eat(.Colon) { .Some(p.return_type()?) } else { .None }
+    p.finish(from, .Func { kind, name: .None, type_params: move type_params, params: move params, ret, body: .None, mods: Mods {} })
+}
+
+priv fn Parser.member(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    if p.at(.LParen) || p.at(.Lt) {
+        let func = p.signature(from, .Type)?
+        return p.finish(from, .MCall(func))
+    }
+    if p.at_word("new") && p.peek(1) == Tok.LParen { fail unsupported(p, "construct signatures") }
+    let readonly = p.at_word("readonly") && (p.peek(1) is .Word | .Str | .Num | .LBracket)
+    if readonly { p.pos += 1 }
+    if p.at(.LBracket) && p.peek(1) == Tok.Word && p.peek(2) == Tok.Colon {
+        p.pos += 3
+        let key = p.type_expr()?
+        p.expect(.RBracket, "`]`")?
+        p.expect(.Colon, "`:`")?
+        let value = p.type_expr()?
+        return p.finish(from, .MIndex { key, value })
+    }
+    let key = p.prop_key()?
+    let opt = p.eat(.Question)
+    if p.at(.LParen) || p.at(.Lt) {
+        let func = p.signature(from, .Method)?
+        return p.finish(from, .MMethod { key, opt, func })
+    }
+    let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+    p.finish(from, .MField { key, opt, readonly, ty })
+}
+
+priv fn shape_of(text: str) -> str fails { Syntax } {
+    let a = parse_file(Ast.new(), "t.ts", text)?
+    let out = ""
+    sketch(a, a.files[0].root, mut out)
+    out
+}
+
+/// Enough of a tree to test grouping.
+priv fn sketch(a: Ast, id: u32, mut out: str) {
+    match a.nodes[id].data {
+        .Ident(name) => out.push(name)
+        .Num(text) => out.push(text)
+        .Binary { left, right, .. } => {
+            out.push("(")
+            sketch(a, left, mut out)
+            out.push(" ")
+            sketch(a, right, mut out)
+            out.push(")")
+        }
+        .Func { kind: .Arrow, .. } => out.push("arrow")
+        .Cond { .. } => {
+            out.push("?")
+            for c in a.children(id) { sketch(a, c, mut out) }
+        }
+        _ => {
+            for c in a.children(id) { sketch(a, c, mut out) }
+        }
+    }
+}
+
+test "binary operators group by precedence" {
+    assert shape_of("a + b * c - d")? == "((a (b c)) d)"
+    assert shape_of("2 ** 3 ** 2")? == "(2 (3 2))"
+    assert shape_of("a || b && c >= d")? == "(a (b (c d)))"
+}
+
+test "arrow functions are told apart from parentheses" {
+    assert shape_of("(a) => a")? == "arrow"
+    assert shape_of("(a: number, b = 1): string => a")? == "arrow"
+    assert shape_of("x ? (a) : b")? == "?xab"
+    assert shape_of("f((a) + b)")? == "f(a b)"
+}
+
+test "type arguments are told apart from comparisons" {
+    assert shape_of("f<A>(b)")? == "fb"
+    assert shape_of("(f < a, b > c)")? == "((f a) (b c))"
+}
+
+test "a missing semicolon is refused where it belongs" {
+    let caught = try { shape_of("let a = 1 let b = 2")? } catch { Syntax { at, text } => "$at $text" }
+    assert caught == "10 expected `;`, found `let`"
+}

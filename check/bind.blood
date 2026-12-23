@@ -1,0 +1,378 @@
+namespace check
+
+@derive(Copy, Eq)
+pub enum SymKind {
+    Const
+    Let
+    Param
+    Func
+    Interface
+    Alias
+    TypeParam
+}
+
+/// One name, in either the value or the type namespace.
+pub struct Symbol {
+    pub name: str
+    pub kind: SymKind
+    /// The nodes that declare it: several for overloads and merged interfaces.
+    pub decls: Vec<u32>
+    pub exported: bool
+    /// Something assigns it after its declaration.
+    pub assigned: bool
+    pub lib: bool
+}
+
+/// `Bound.of` for a node that names nothing.
+pub const NO_SYM: u32 = 4294967295
+
+/// Every name in the program resolved to the symbol it means.
+pub struct Bound {
+    pub syms: Vec<Symbol>
+    /// By node id: what an identifier or a type name refers to.
+    pub of: Vec<u32>
+    pub diags: Vec<Diag>
+    priv scopes: Vec<Scope>
+    priv lib: bool
+}
+
+/// A problem in the program, at a node.
+pub struct Diag {
+    pub node: u32
+    /// TypeScript's number for it, or 0 for one of tsluau's own.
+    pub code: u32
+    pub text: str
+}
+
+priv struct Scope {
+    values: Map<str, u32>
+    types: Map<str, u32>
+}
+
+/// Type names the checker knows without a declaration.
+const INTRINSIC: [str; 12] = [
+    "any", "unknown", "never", "undefined", "void", "string", "number", "boolean", "object", "defined",
+    "NonNullable", "this"
+]
+
+pub fn is_intrinsic(name: str) -> bool {
+    for i in INTRINSIC {
+        if i == name { return true }
+    }
+    false
+}
+
+/// Binds every file of `a`. File 0 is the library: its names are global.
+pub fn bind(a: syntax.Ast) -> Bound {
+    let b = Bound { syms: [], of: [], diags: [], scopes: [], lib: true }
+    for _ in 0..a.nodes.len() { b.of.push(NO_SYM) }
+    b.push()
+    for i in 0..a.files.len() {
+        b.lib = i == 0
+        if i > 0 { b.push() }
+        let body = a.children(a.files[i].root)
+        b.hoist(a, body)
+        for s in body { b.visit(a, s) }
+        if i > 0 { b.pop() }
+    }
+    b
+}
+
+/// The symbol of the library type called `name`.
+pub fn Bound.lib_type(b: Bound, name: str) -> u32 {
+    for i in 0..b.syms.len() {
+        if b.syms[i].lib && b.syms[i].kind is .Interface | .Alias && b.syms[i].name == name { return i.to_u32() }
+    }
+    NO_SYM
+}
+
+priv fn Bound.push(mut b: Bound) { b.scopes.push(Scope { values: Map.new(), types: Map.new() }) }
+
+priv fn Bound.pop(mut b: Bound) { b.scopes.truncate(b.scopes.len() - 1) }
+
+priv fn Bound.report(mut b: Bound, node: u32, code: u32, move text: str) {
+    b.diags.push(Diag { node, code, text: move text })
+}
+
+/// Declares `name`, an identifier node, in the innermost scope.
+priv fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    let top = b.scopes.len() - 1
+    let is_type = kind is .Interface | .Alias | .TypeParam
+    let old = if is_type { b.scopes[top].types.lookup(text) } else { b.scopes[top].values.lookup(text) }
+    if old is .Some(sym) {
+        let merges = b.syms[sym].kind == kind && (kind is .Interface || (kind is .Func && a.nodes[decl].data is .Func { body: .None, .. }))
+        if !merges { b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.") }
+        b.syms[sym].decls.push(decl)
+        b.of[name] = sym
+        return
+    }
+    let sym = b.syms.len().to_u32()
+    b.syms.push(Symbol { name: text.clone(), kind, decls: [decl], exported, assigned: false, lib: b.lib })
+    if is_type {
+        b.scopes[top].types.insert(text.clone(), sym)
+    } else {
+        b.scopes[top].values.insert(text.clone(), sym)
+    }
+    b.of[name] = sym
+}
+
+/// Declares every name in a binding pattern.
+priv fn Bound.declare_binding(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: SymKind, exported: bool) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { b.declare_binding(a, inner, i, kind, exported) }
+            }
+        }
+        _ => b.declare(a, name, decl, kind, exported)
+    }
+}
+
+/// Declares what `stmts` declare, before any of them is read. Functions come first, as
+/// in TypeScript: the order decides the order of a module's exports.
+priv fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        if a.nodes[s].data is .Func { name: .Some(name), mods, .. } { b.declare(a, name, s, .Func, mods.exported) }
+    }
+    for s in stmts {
+        match a.nodes[s].data {
+            .Var { kind, decls, mods } => {
+                for d in decls {
+                    if a.nodes[d].data is .Decl { name, .. } {
+                        b.declare_binding(a, name, d, if kind == syntax.VarKind.Const { SymKind.Const } else { SymKind.Let }, mods.exported)
+                    }
+                }
+            }
+            .Interface { name, mods, .. } => b.declare(a, name, s, .Interface, mods.exported)
+            .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
+            _ => {}
+        }
+    }
+}
+
+priv fn Bound.find(b: Bound, name: str, is_type: bool) -> Option<u32> {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let hit = if is_type { b.scopes[i].types.lookup(name) } else { b.scopes[i].values.lookup(name) }
+        if hit is .Some(sym) { return .Some(sym) }
+    }
+    .None
+}
+
+/// Marks the variables an assignment to `target` writes.
+priv fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
+    let id = a.skip_down(target)
+    match a.nodes[id].data {
+        .Ident(_) => {
+            let sym = b.of[id]
+            if sym == NO_SYM { return }
+            b.syms[sym].assigned = true
+            if b.syms[sym].kind is .Const {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2588, "Cannot assign to '$name' because it is a constant.")
+            } else if b.syms[sym].kind is .Func {
+                let name = b.syms[sym].name.clone()
+                b.report(id, 2630, "Cannot assign to '$name' because it is a function.")
+            }
+        }
+        .Array(items) => {
+            for i in items { b.write(a, i) }
+        }
+        .Object(props) => {
+            for p in props {
+                match a.nodes[p].data {
+                    .Prop { value, .. } => b.write(a, value)
+                    .Short(name) => b.write(a, name)
+                    _ => {}
+                }
+            }
+        }
+        .Assign { left, .. } => b.write(a, left)
+        _ => {}
+    }
+}
+
+/// Resolves the children of a binding pattern that are read: defaults and computed keys.
+priv fn Bound.visit_binding(mut b: Bound, a: syntax.Ast, name: u32) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { key, name: inner, init, .. } {
+                    if key is .Some(k) && a.nodes[k].data is .Computed(e) { b.visit(a, e) }
+                    b.visit_binding(a, inner)
+                    if init is .Some(e) { b.visit(a, e) }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn Bound.visit_opt(mut b: Bound, a: syntax.Ast, id: Option<u32>) {
+    if id is .Some(v) { b.visit(a, v) }
+}
+
+priv fn Bound.visit_key(mut b: Bound, a: syntax.Ast, key: u32) {
+    if a.nodes[key].data is .Computed(e) { b.visit(a, e) }
+}
+
+priv fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
+    for id in ids { b.visit(a, id) }
+}
+
+/// Declares type parameters in the scope just pushed, then reads their bounds.
+priv fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: Vec<u32>) {
+    for id in ids {
+        if a.nodes[id].data is .TypeParam { name, .. } { b.declare(a, name, id, .TypeParam, false) }
+    }
+    for id in ids {
+        if a.nodes[id].data is .TypeParam { bound, fallback, .. } {
+            b.visit_opt(a, bound)
+            b.visit_opt(a, fallback)
+        }
+    }
+}
+
+priv fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Ident(name) => {
+            if b.find(name, false) is .Some(sym) {
+                b.of[id] = sym
+            } else {
+                b.report(id, 2304, "Cannot find name '$name'.")
+            }
+        }
+        .TName { name, args } => {
+            b.visit_all(a, args)
+            if b.find(name, true) is .Some(sym) {
+                b.of[id] = sym
+            } else if !is_intrinsic(name) {
+                b.report(id, 2304, "Cannot find name '$name'.")
+            }
+        }
+        .Prop { key, value } => {
+            b.visit_key(a, key)
+            b.visit(a, value)
+        }
+        .MethodDef { key, func } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        .MField { key, ty, .. } => {
+            b.visit_key(a, key)
+            b.visit_opt(a, ty)
+        }
+        .MMethod { key, func, .. } => {
+            b.visit_key(a, key)
+            b.visit(a, func)
+        }
+        .Func { type_params, params, ret, body, .. } => {
+            b.push()
+            b.type_params(a, type_params)
+            for p in params {
+                if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
+            }
+            for p in params {
+                if a.nodes[p].data is .Param { name, ty, init, .. } {
+                    b.visit_opt(a, ty)
+                    b.visit_binding(a, name)
+                    b.visit_opt(a, init)
+                }
+            }
+            b.visit_opt(a, ret)
+            b.visit_opt(a, body)
+            b.pop()
+        }
+        .Var { decls, .. } => {
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, ty, init } {
+                    b.visit_opt(a, ty)
+                    b.visit_binding(a, name)
+                    b.visit_opt(a, init)
+                }
+            }
+        }
+        .Block(stmts) => {
+            b.push()
+            b.hoist(a, stmts)
+            b.visit_all(a, stmts)
+            b.pop()
+        }
+        .Switch { expr, cases } => {
+            b.visit(a, expr)
+            b.push()
+            for c in cases {
+                if a.nodes[c].data is .Case { stmts, .. } { b.hoist(a, stmts) }
+            }
+            for c in cases {
+                if a.nodes[c].data is .Case { cond, stmts } {
+                    b.visit_opt(a, cond)
+                    b.visit_all(a, stmts)
+                }
+            }
+            b.pop()
+        }
+        .For { init, cond, update, body } => {
+            b.push()
+            if init is .Some(i) { b.hoist(a, [i]) }
+            b.visit_opt(a, init)
+            b.visit_opt(a, cond)
+            b.visit_opt(a, update)
+            b.visit(a, body)
+            b.pop()
+        }
+        .ForOf { init, expr, body } => {
+            b.visit(a, expr)
+            b.push()
+            b.hoist(a, [init])
+            b.visit(a, init)
+            if !(a.nodes[init].data is .Var { .. }) { b.write(a, init) }
+            b.visit(a, body)
+            b.pop()
+        }
+        .Interface { type_params, bases, members, .. } => {
+            b.push()
+            b.type_params(a, type_params)
+            b.visit_all(a, bases)
+            b.visit_all(a, members)
+            b.pop()
+        }
+        .Alias { type_params, ty, .. } => {
+            b.push()
+            b.type_params(a, type_params)
+            b.visit(a, ty)
+            b.pop()
+        }
+        .Assign { left, right, .. } => {
+            b.visit(a, left)
+            b.visit(a, right)
+            b.write(a, left)
+        }
+        .Step { expr, .. } => {
+            b.visit(a, expr)
+            b.write(a, expr)
+        }
+        _ => b.visit_all(a, a.children(id))
+    }
+}
+
+test "names resolve through scopes, hoisting and shadowing" {
+    let src = "const a = g(); function g() { const a = 1; return a; } { let b = a; b = 2; }"
+    let ast = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib", "")?, "t", src)?
+    let b = bind(ast)
+    assert b.diags.len() == 0
+    assert b.syms.len() == 4
+    // Functions are declared first.
+    assert b.syms[0].name == "g" && b.syms[1].name == "a"
+    assert b.syms[3].name == "b" && b.syms[3].assigned
+    assert !b.syms[1].assigned
+}
+
+test "unknown names and writes to constants are reported" {
+    let ast = syntax.parse_file(syntax.parse_file(syntax.Ast.new(), "lib", "")?, "t", "const a = b; a = 1;")?
+    let b = bind(ast)
+    assert b.diags.len() == 2
+    assert b.diags[0].code == 2304 && b.diags[1].code == 2588
+}

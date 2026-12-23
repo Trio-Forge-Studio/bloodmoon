@@ -1,0 +1,309 @@
+namespace syntax
+
+/// One lexical class. Keywords are `Word`s: TypeScript reserves few of them everywhere.
+@derive(Copy, Eq)
+pub enum Tok {
+    Eof
+    Word
+    Num
+    Str
+    TplWhole
+    TplHead
+    TplMid
+    TplTail
+    LBrace
+    RBrace
+    LParen
+    RParen
+    LBracket
+    RBracket
+    Dot
+    Ellipsis
+    Semi
+    Comma
+    Colon
+    Question
+    QuestionDot
+    QuestionQuestion
+    QuestionQuestionEq
+    Arrow
+    At
+    Hash
+    Eq
+    EqEq
+    EqEqEq
+    Bang
+    BangEq
+    BangEqEq
+    Lt
+    LtEq
+    LtLt
+    LtLtEq
+    /// `>` is always scanned alone; the parser joins `>=`, `>>` and `>>>` when they are adjacent.
+    Gt
+    Plus
+    PlusPlus
+    PlusEq
+    Minus
+    MinusMinus
+    MinusEq
+    Star
+    StarStar
+    StarEq
+    StarStarEq
+    Slash
+    SlashEq
+    Percent
+    PercentEq
+    Amp
+    AmpAmp
+    AmpEq
+    AmpAmpEq
+    Pipe
+    PipePipe
+    PipeEq
+    PipePipeEq
+    Caret
+    CaretEq
+    Tilde
+}
+
+@derive(Copy)
+pub struct Token {
+    pub tok: Tok
+    pub start: u32
+    pub end: u32
+    /// A line break sits between this token and the one before it.
+    pub newline: bool
+}
+
+/// Source the compiler refuses, at a byte offset.
+pub struct Syntax {
+    pub at: u32
+    pub text: str
+}
+
+pub fn is_word_start(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || c >= 128
+}
+
+pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+pub fn is_word_part(c: u8) -> bool { is_word_start(c) || is_digit(c) }
+
+priv fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+/// The first offset at or after `from` that is not white space or a comment.
+priv fn skip_trivia(s: str, from: u64, mut newline: bool) -> u64 fails { Syntax } {
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\n' {
+            newline = true
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            i += 1
+        } else if c == '/' && byte_at(s, i + 1) == '/' {
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+        } else if c == '/' && byte_at(s, i + 1) == '*' {
+            let open = i
+            i += 2
+            while !(byte_at(s, i) == '*' && byte_at(s, i + 1) == '/') {
+                if i >= s.len() { fail Syntax { at: open.to_u32(), text: "this comment is never closed" } }
+                if s.byte(i) == '\n' { newline = true }
+                i += 1
+            }
+            i += 2
+        } else {
+            break
+        }
+    }
+    i
+}
+
+/// Scans template text from `from` to its `${` or closing backquote. `.0` is whether it closed.
+priv fn template_end(s: str, from: u64, open: u64) -> (bool, u64) fails { Syntax } {
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i += 2
+        } else if c == '`' {
+            return (true, i + 1)
+        } else if c == '$' && byte_at(s, i + 1) == '{' {
+            return (false, i + 2)
+        } else {
+            i += 1
+        }
+    }
+    fail Syntax { at: open.to_u32(), text: "this template string is never closed" }
+}
+
+priv fn string_end(s: str, open: u64) -> u64 fails { Syntax } {
+    let quote = s.byte(open)
+    let i = open + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == quote { return i + 1 }
+        if c == '\n' { break }
+        i += if c == '\\' { 2 } else { 1 }
+    }
+    fail Syntax { at: open.to_u32(), text: "this string is never closed" }
+}
+
+priv fn number_end(s: str, start: u64) -> u64 {
+    let i = start
+    let second = byte_at(s, i + 1)
+    if s.byte(i) == '0' && (second == 'x' || second == 'X' || second == 'b' || second == 'B' || second == 'o' || second == 'O') {
+        i += 2
+        while is_word_part(byte_at(s, i)) { i += 1 }
+        return i
+    }
+    while is_digit(byte_at(s, i)) || byte_at(s, i) == '_' { i += 1 }
+    if byte_at(s, i) == '.' {
+        i += 1
+        while is_digit(byte_at(s, i)) || byte_at(s, i) == '_' { i += 1 }
+    }
+    if byte_at(s, i) == 'e' || byte_at(s, i) == 'E' {
+        i += 1
+        if byte_at(s, i) == '+' || byte_at(s, i) == '-' { i += 1 }
+        while is_digit(byte_at(s, i)) { i += 1 }
+    }
+    i
+}
+
+/// Longest first, so the first match is the right one.
+const MARKS: [(str, Tok); 52] = [
+    ("??=", Tok.QuestionQuestionEq), ("...", Tok.Ellipsis), ("===", Tok.EqEqEq), ("!==", Tok.BangEqEq),
+    ("<<=", Tok.LtLtEq), ("**=", Tok.StarStarEq), ("&&=", Tok.AmpAmpEq), ("||=", Tok.PipePipeEq),
+    ("??", Tok.QuestionQuestion), ("=>", Tok.Arrow), ("==", Tok.EqEq), ("!=", Tok.BangEq),
+    ("<=", Tok.LtEq), ("<<", Tok.LtLt), ("++", Tok.PlusPlus), ("+=", Tok.PlusEq),
+    ("--", Tok.MinusMinus), ("-=", Tok.MinusEq), ("**", Tok.StarStar), ("*=", Tok.StarEq),
+    ("/=", Tok.SlashEq), ("%=", Tok.PercentEq), ("&&", Tok.AmpAmp), ("&=", Tok.AmpEq),
+    ("||", Tok.PipePipe), ("|=", Tok.PipeEq), ("^=", Tok.CaretEq), ("(", Tok.LParen),
+    (")", Tok.RParen), ("[", Tok.LBracket), ("]", Tok.RBracket), (".", Tok.Dot),
+    (";", Tok.Semi), (",", Tok.Comma), (":", Tok.Colon), ("?", Tok.Question),
+    ("@", Tok.At), ("#", Tok.Hash), ("=", Tok.Eq), ("!", Tok.Bang),
+    ("<", Tok.Lt), (">", Tok.Gt), ("+", Tok.Plus), ("-", Tok.Minus),
+    ("*", Tok.Star), ("/", Tok.Slash), ("%", Tok.Percent), ("&", Tok.Amp),
+    ("|", Tok.Pipe), ("^", Tok.Caret), ("~", Tok.Tilde), ("{", Tok.LBrace)
+]
+
+priv fn mark_matches(s: str, at: u64, mark: str) -> bool {
+    for i in 0..mark.len() {
+        if byte_at(s, at + i) != mark.byte(i) { return false }
+    }
+    true
+}
+
+/// Splits `s` into tokens, always ending in `Eof`.
+pub fn scan(s: str) -> Vec<Token> fails { Syntax } {
+    let out: Vec<Token> = []
+    // Open braces, true when the brace is a template's `${`.
+    let braces: Vec<bool> = []
+    let i: u64 = 0
+    loop {
+        let newline = false
+        i = skip_trivia(s, i, mut newline)?
+        let start = i
+        if i >= s.len() {
+            out.push(Token { tok: .Eof, start: start.to_u32(), end: start.to_u32(), newline })
+            break
+        }
+        let c = s.byte(i)
+        let tok: Tok = .Eof
+        if is_word_start(c) {
+            while is_word_part(byte_at(s, i)) { i += 1 }
+            tok = .Word
+        } else if is_digit(c) || (c == '.' && is_digit(byte_at(s, i + 1))) {
+            i = number_end(s, i)
+            tok = .Num
+        } else if c == '"' || c == '\'' {
+            i = string_end(s, i)?
+            tok = .Str
+        } else if c == '`' {
+            let part = template_end(s, i + 1, i)?
+            i = part.1
+            tok = if part.0 { Tok.TplWhole } else { Tok.TplHead }
+            if !part.0 { braces.push(true) }
+        } else if c == '}' && braces.len() > 0 && braces[braces.len() - 1] {
+            let part = template_end(s, i + 1, i)?
+            i = part.1
+            tok = if part.0 { Tok.TplTail } else { Tok.TplMid }
+            if part.0 { braces.truncate(braces.len() - 1) }
+        } else if c == '}' {
+            if braces.len() > 0 { braces.truncate(braces.len() - 1) }
+            i += 1
+            tok = .RBrace
+        } else if c == '?' && byte_at(s, i + 1) == '.' && !is_digit(byte_at(s, i + 2)) {
+            i += 2
+            tok = .QuestionDot
+        } else {
+            for m in MARKS {
+                if mark_matches(s, i, m.0) {
+                    tok = m.1
+                    i += m.0.len()
+                    break
+                }
+            }
+            if tok == Tok.Eof { fail Syntax { at: start.to_u32(), text: "this character is not TypeScript" } }
+            if tok == Tok.LBrace { braces.push(false) }
+        }
+        out.push(Token { tok, start: start.to_u32(), end: i.to_u32(), newline })
+    }
+    out
+}
+
+/// A comment's text, without its markers.
+pub struct Comment {
+    pub text: str
+}
+
+/// The comments TypeScript attaches to what starts after `from`. One that trails the
+/// previous token on its line is not among them.
+pub fn leading_comments(s: str, from: u32) -> Vec<Comment> {
+    let out: Vec<Comment> = []
+    let collecting = from == 0
+    let i = from.to_u64()
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\n' {
+            collecting = true
+            i += 1
+        } else if c == ' ' || c == '\t' || c == '\r' {
+            i += 1
+        } else if c == '/' && byte_at(s, i + 1) == '/' {
+            let open = i + 2
+            while i < s.len() && s.byte(i) != '\n' && s.byte(i) != '\r' { i += 1 }
+            if collecting { out.push(Comment { text: s[open..i].clone() }) }
+        } else if c == '/' && byte_at(s, i + 1) == '*' {
+            let open = i + 2
+            i = open
+            while i < s.len() && !(s.byte(i) == '*' && byte_at(s, i + 1) == '/') { i += 1 }
+            if collecting { out.push(Comment { text: s[open..i].clone() }) }
+            i += 2
+        } else {
+            break
+        }
+    }
+    out
+}
+
+priv fn kinds(s: str) -> Vec<Tok> fails { Syntax } { [t.tok for t in scan(s)?] }
+
+test "scan splits words, marks and optional chains" {
+    let k = kinds("a?.b ?? c?.1:x")?
+    assert k.len() == 10
+    assert k[1] == Tok.QuestionDot && k[3] == Tok.QuestionQuestion
+    assert k[5] == Tok.Question && k[6] == Tok.Num
+}
+
+test "scan nests braces inside templates" {
+    let k = kinds("`a$${ {b: `c`} }d$${e}f`")?
+    assert k[0] == Tok.TplHead && k[4] == Tok.TplWhole && k[6] == Tok.TplMid && k[8] == Tok.TplTail
+}
+
+test "leading comments skip the one trailing the previous token" {
+    let c = leading_comments("; // no\n// yes\n/* too */ x", 1)
+    assert c.len() == 2 && c[0].text == " yes" && c[1].text == " too "
+}

@@ -1,0 +1,485 @@
+namespace luau
+
+priv struct Printer {
+    out: str
+    depth: u64
+    names: Names
+}
+
+/// Prints a file as roblox-ts would.
+pub fn print(body: Vec<Stmt>) -> str {
+    let p = Printer { out: "", depth: 0, names: solve(body) }
+    p.stmts(body)
+    p.out
+}
+
+priv fn Printer.indent(mut p: Printer) {
+    for _ in 0..p.depth { p.out.push("\t") }
+}
+
+/// A line of fixed text.
+priv fn Printer.line(mut p: Printer, text: str) {
+    p.indent()
+    p.out.push(text)
+    p.out.push("\n")
+}
+
+priv fn Printer.block(mut p: Printer, body: Vec<Stmt>) {
+    p.depth += 1
+    p.stmts(body)
+    p.depth -= 1
+}
+
+priv fn Printer.stmts(mut p: Printer, body: Vec<Stmt>) {
+    for i in 0..body.len() {
+        let ending = ""
+        let next = i + 1
+        while next < body.len() && body[next] is .Comment(_) { next += 1 }
+        // `f()` before `(g)()` would read as one call.
+        if next < body.len() && ends_open(body[i]) && starts_paren(body[next]) { ending = ";" }
+        p.stmt(body[i], ending)
+    }
+}
+
+priv fn open_right(e: Expr) -> bool {
+    match e {
+        .Name(_) | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren(_) => true
+        .Bin { right, .. } => open_right(right.view())
+        .Un { expr, .. } => open_right(expr.view())
+        .If { no, .. } => open_right(no.view())
+        _ => false
+    }
+}
+
+priv fn ends_open(s: Stmt) -> bool {
+    match s {
+        .Call(_) => true
+        .Local { names, values } => if values.len() > 0 { open_right(values[values.len() - 1]) } else { open_right(names[names.len() - 1]) }
+        .Assign { value, .. } => open_right(value)
+        _ => false
+    }
+}
+
+priv fn paren_left(e: Expr) -> bool {
+    match e {
+        .Paren(_) => true
+        .Call { callee, .. } => paren_left(callee.view())
+        .Method { base, .. } => paren_left(base.view())
+        .Prop { base, .. } => paren_left(base.view())
+        .Index { base, .. } => paren_left(base.view())
+        _ => false
+    }
+}
+
+priv fn starts_paren(s: Stmt) -> bool {
+    match s {
+        .Call(expr) => paren_left(expr)
+        .Assign { target, .. } => paren_left(target)
+        _ => false
+    }
+}
+
+priv fn Printer.list(mut p: Printer, items: Vec<Expr>) {
+    for i in 0..items.len() {
+        if i > 0 { p.out.push(", ") }
+        p.expr(items[i])
+    }
+}
+
+/// `name(a, b)`.
+priv fn Printer.head(mut p: Printer, head: str, params: Vec<Expr>, varargs: bool) {
+    p.out.push(head)
+    p.out.push("(")
+    p.list(params)
+    if varargs { p.out.push(if params.len() > 0 { ", ..." } else { "..." }) }
+    p.out.push(")")
+}
+
+priv fn Printer.stmt(mut p: Printer, s: Stmt, ending: str) {
+    match s {
+        .Local { names, values } => {
+            p.indent()
+            p.out.push("local ")
+            p.list(names)
+            if values.len() > 0 {
+                p.out.push(" = ")
+                p.list(values)
+            }
+            p.out.push("$ending\n")
+        }
+        .Assign { target, op, value } => {
+            p.indent()
+            p.expr(target)
+            p.out.push(" $op ")
+            p.expr(value)
+            p.out.push("$ending\n")
+        }
+        .Call(expr) => {
+            p.indent()
+            p.expr(expr)
+            p.out.push("$ending\n")
+        }
+        .Break => p.line("break")
+        .Continue => p.line("continue")
+        .Return(values) => {
+            p.indent()
+            p.out.push("return ")
+            p.list(values)
+            p.out.push("\n")
+        }
+        .Do(body) => {
+            p.line("do")
+            p.block(body)
+            p.line("end")
+        }
+        .While { cond, body } => {
+            p.indent()
+            p.out.push("while ")
+            p.expr(cond)
+            p.out.push(" do\n")
+            p.block(body)
+            p.line("end")
+        }
+        .Repeat { body, cond } => {
+            p.line("repeat")
+            p.block(body)
+            p.indent()
+            p.out.push("until ")
+            p.expr(cond)
+            p.out.push("\n")
+        }
+        .If { .. } => {
+            p.if_chain(s, "if")
+            p.line("end")
+        }
+        .NumFor { name, from, to, step, body } => {
+            p.indent()
+            p.out.push("for ")
+            p.expr(name)
+            p.out.push(" = ")
+            p.expr(from)
+            p.out.push(", ")
+            p.expr(to)
+            if step is .Some(e) && !(e is .Num(text) && text == "1") {
+                p.out.push(", ")
+                p.expr(e)
+            }
+            p.out.push(" do\n")
+            p.block(body)
+            p.line("end")
+        }
+        .For { names, expr, body } => {
+            p.indent()
+            p.out.push("for ")
+            p.list(names)
+            p.out.push(" in ")
+            p.expr(expr)
+            p.out.push(" do\n")
+            p.block(body)
+            p.line("end")
+        }
+        .Func { name, method, is_local, params, varargs, body } => {
+            p.indent()
+            p.out.push(if is_local { "local function " } else { "function " })
+            p.expr(name)
+            p.head(if method is .Some(m) { ":$m" } else { "" }, params, varargs)
+            p.out.push("\n")
+            p.block(body)
+            p.line("end")
+        }
+        .Comment(text) => p.comment(text)
+    }
+}
+
+/// An `if` or `elseif`, and the arms after it, without the closing `end`.
+priv fn Printer.if_chain(mut p: Printer, s: Stmt, word: str) {
+    let .If { cond, yes, no, chained } = s else { return }
+    p.indent()
+    p.out.push("$word ")
+    p.expr(cond)
+    p.out.push(" then\n")
+    p.block(yes)
+    if chained {
+        p.if_chain(no[0], "elseif")
+    } else if no.len() > 0 {
+        p.line("else")
+        p.block(no)
+    }
+}
+
+priv fn Printer.comment(mut p: Printer, text: str) {
+    if !text.contains("\n") {
+        p.line("--$text")
+        return
+    }
+    let eq = bracket_equals(text)
+    p.line("--[$eq[")
+    p.depth += 1
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i == text.len() || text.byte(i) == '\n' {
+            p.line(text[from..i])
+            from = i + 1
+        }
+    }
+    p.depth -= 1
+    p.line("]$eq]")
+}
+
+/// The `=`s that keep `text` from closing its own long bracket.
+priv fn bracket_equals(text: str) -> str {
+    let eq = ""
+    while text.contains("]$eq]") || text.ends_with("]$eq") { eq.push("=") }
+    eq
+}
+
+/// How tightly an operator binds; 9 for everything that is not one.
+priv fn precedence(e: Expr) -> u64 {
+    match e {
+        .If { .. } => 1
+        .Un { .. } => 7
+        .Bin { op, .. } => match op {
+            "or" => 1
+            "and" => 2
+            "<" | ">" | "<=" | ">=" | "~=" | "==" => 3
+            ".." => 4
+            "+" | "-" => 5
+            "^" => 8
+            _ => 6
+        }
+        _ => 9
+    }
+}
+
+/// An operand of an operator that binds at `outer`.
+priv fn Printer.operand(mut p: Printer, e: Expr, outer: u64, is_right: bool) {
+    let mine = precedence(e)
+    if mine < outer || (mine == outer && is_right) {
+        p.out.push("(")
+        p.expr(e)
+        p.out.push(")")
+    } else {
+        p.expr(e)
+    }
+}
+
+priv fn Printer.expr(mut p: Printer, e: Expr) {
+    match e {
+        .None => {}
+        .Nil => p.out.push("nil")
+        .True => p.out.push("true")
+        .False => p.out.push("false")
+        .Num(text) => p.out.push(text)
+        .Str(text) => p.string(text, false)
+        .VarArgs => p.out.push("...")
+        .Name(name) => p.out.push(name)
+        .Temp { id, .. } => p.out.push(p.names.of.lookup(id) ?? "_")
+        .Prop { base, name } => {
+            p.expr(base.view())
+            if is_name(name) {
+                p.out.push(".$name")
+            } else {
+                p.out.push("[")
+                p.string(name, true)
+                p.out.push("]")
+            }
+        }
+        .Index { base, index } => {
+            p.expr(base.view())
+            p.key(index.view(), ".")
+        }
+        .Call { callee, args } => {
+            p.expr(callee.view())
+            p.out.push("(")
+            p.list(args)
+            p.out.push(")")
+        }
+        .Method { base, name, args } => {
+            p.expr(base.view())
+            p.out.push(":$name(")
+            p.list(args)
+            p.out.push(")")
+        }
+        .Paren(expr) => {
+            if innermost(expr.view()) {
+                p.expr(expr.view())
+            } else {
+                p.out.push("(")
+                p.expr(expr.view())
+                p.out.push(")")
+            }
+        }
+        .Func { params, varargs, body } => {
+            p.head("function", params, varargs)
+            if body.len() == 0 {
+                p.out.push(" end")
+            } else {
+                p.out.push("\n")
+                p.block(body)
+                p.indent()
+                p.out.push("end")
+            }
+        }
+        .Bin { op, left, right } => {
+            let mine = precedence(e)
+            p.operand(left.view(), mine, false)
+            p.out.push(" $op ")
+            p.operand(right.view(), mine, true)
+        }
+        .Un { op, expr } => {
+            p.out.push(op)
+            // `--` would open a comment.
+            if op == "not" || (op == "-" && expr.view() is .Un { op: inner, .. } && inner == "-") { p.out.push(" ") }
+            p.operand(expr.view(), 7, false)
+        }
+        .If { cond, yes, no } => {
+            p.out.push("if ")
+            p.operand(cond.view(), 1, false)
+            p.out.push(" then ")
+            p.operand(yes.view(), 1, false)
+            p.out.push(if no.view() is .If { .. } { " else" } else { " else " })
+            p.operand(no.view(), 1, false)
+        }
+        .Interp(parts) => {
+            p.out.push("`")
+            for part in parts {
+                match part {
+                    .Text(text) => p.interp_text(text)
+                    .Value(expr) => {
+                        let table = expr is .Array(_) | .Table(_)
+                        p.out.push(if table { "{(" } else { "{" })
+                        p.expr(expr)
+                        p.out.push(if table { ")}" } else { "}" })
+                    }
+                }
+            }
+            p.out.push("`")
+        }
+        .Array(items) => {
+            if items.len() == 0 {
+                p.out.push("{}")
+            } else {
+                p.out.push("{ ")
+                p.list(items)
+                p.out.push(" }")
+            }
+        }
+        .Table(fields) => {
+            if fields.len() == 0 {
+                p.out.push("{}")
+                return
+            }
+            p.out.push("{\n")
+            p.depth += 1
+            for f in fields {
+                p.indent()
+                p.key(f.key, "")
+                p.out.push(" = ")
+                p.expr(f.value)
+                p.out.push(",\n")
+            }
+            p.depth -= 1
+            p.indent()
+            p.out.push("}")
+        }
+    }
+}
+
+/// `a` after `dot` when the key is a name, else `[key]`.
+priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
+    if key is .Str(text) {
+        if is_name(text) {
+            p.out.push("$dot$text")
+        } else {
+            p.out.push("[")
+            p.string(text, true)
+            p.out.push("]")
+        }
+        return
+    }
+    p.out.push("[")
+    p.expr(key)
+    p.out.push("]")
+}
+
+/// Whether parentheses around `e` would hold nothing but a simple expression.
+priv fn innermost(e: Expr) -> bool {
+    match e {
+        .Paren(inner) => innermost(inner.view())
+        _ => e.is_simple()
+    }
+}
+
+priv fn Printer.string(mut p: Printer, text: str, in_brackets: bool) {
+    if !text.contains("\n") {
+        if !text.contains("\"") {
+            p.out.push("\"$text\"")
+            return
+        }
+        if !text.contains("'") {
+            p.out.push("'$text'")
+            return
+        }
+    }
+    let eq = bracket_equals(text)
+    // `[[[` would open a different bracket.
+    let space = if in_brackets { " " } else { "" }
+    p.out.push("$space[$eq[$text]$eq]$space")
+}
+
+/// Escapes braces, but for those of `\u{...}`, and line breaks.
+priv fn Printer.interp_text(mut p: Printer, text: str) {
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '\\' && text[i..].starts_with("\\u{") {
+            while i < text.len() && text.byte(i) != '}' { i += 1 }
+            i += 1
+            continue
+        }
+        if c == '{' || c == '}' || c == '\n' || c == '\r' {
+            p.out.push(text[from..i])
+            p.out.push("\\")
+            from = i
+            // `\r\n` is one break.
+            if c == '\r' && i + 1 < text.len() && text.byte(i + 1) == '\n' { i += 1 }
+        }
+        i += 1
+    }
+    p.out.push(text[from..])
+}
+
+priv fn one(move e: Expr) -> str { print([Stmt.Return([move e])]) }
+
+test "operators keep their grouping" {
+    let sum = binary(name("a"), "+", name("b"))
+    assert one(binary(sum.clone(), "*", number(2))) == "return (a + b) * 2\n"
+    assert one(binary(name("c"), "-", sum.clone())) == "return c - (a + b)\n"
+    assert one(binary(sum.clone(), "-", name("c"))) == "return a + b - c\n"
+    assert one(unary("not", binary(name("a"), "==", name("b")))) == "return not (a == b)\n"
+    assert one(unary("-", number(-1))) == "return - -1\n"
+}
+
+test "temporaries avoid the names around them" {
+    let body: Vec<Stmt> = [
+        .Local { names: [.Temp { id: 1, name: "v" }], values: [number(1)] },
+        .Local { names: [.Name("_v")], values: [] },
+        .Do([.Local { names: [.Temp { id: 2, name: "v" }], values: [.Temp { id: 1, name: "v" }] }]),
+        .Local { names: [.Temp { id: 3, name: "" }], values: [] }
+    ]
+    assert print(body) == "local _v_1 = 1\nlocal _v\ndo\n\tlocal _v_2 = _v_1\nend\nlocal _\n"
+}
+
+test "strings choose their quotes" {
+    assert one(string("a\"b")) == "return 'a\"b'\n"
+    assert one(string("a\"b'c")) == "return [[a\"b'c]]\n"
+    assert one(prop(name("t"), "end")) == "return t[\"end\"]\n"
+}
+
+test "a statement opening with a parenthesis is kept apart" {
+    let odd: Stmt = .Call(call(.Func { params: [], varargs: false, body: [] }, []))
+    let wrapped: Stmt = .Call(call(indexable(.Func { params: [], varargs: false, body: [] }), []))
+    let _ = odd
+    assert print([.Call(call(name("f"), [])), move wrapped]) == "f();\n(function() end)()\n"
+}

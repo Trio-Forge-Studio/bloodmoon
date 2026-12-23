@@ -1,0 +1,57 @@
+# Working on tsluau
+
+The goal is a complete replacement for roblox-ts 3.0.0 written in Blood, then Flamework's
+transformer. Correct means what stock roblox-ts does: the same Luau byte for byte, and the
+same programs refused. Read `README.md` for the layout and the `blood` skill before writing
+Blood.
+
+## Rules
+
+- roblox-ts decides. Read its code in `oracle/roblox-ts/src/TSTransformer` and TypeScript's
+  behavior through the oracle. Never edit an expected file by hand; regenerate it.
+- Never emit Luau that may be wrong. What is not supported yet is a located error.
+- Everything is Blood, except the scripts in `oracle/` and `golden/` that drive roblox-ts.
+- Put a feature in files of its own (`check/classes.blood`, `lower/classes.blood`), with one
+  line in the shared `match` that calls it. Others are editing the shared files too.
+- Do not reformat, rename or move code outside your area.
+- Update the README's lists when a feature lands.
+
+## Setup and checks
+
+`blood` is on the `PATH` of the Windows user, and `BLOOD_CC` is set there. In Git Bash, if
+either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and read
+`BLOOD_CC` from the user environment.
+
+```sh
+node oracle/setup.mjs         # once per checkout: stock roblox-ts and its source
+node golden/refresh.mjs       # rewrite the expected files
+blood test                    # unit tests and golden comparisons
+blood check && blood lint     # before every pull request
+```
+
+- `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
+  area, rather than growing someone else's.
+- `golden/refused/NAME.ts` with `NAME.txt`: one case per line after `// ---`. Files whose
+  name starts with `types` hold type errors; every other file must have none, because a type
+  error stops roblox-ts before its own checks.
+- After a refresh, read the diff of the expected files. A change you did not mean is a bug.
+
+Many agents share this machine and its memory. Run one `blood` command at a time, stop what
+you start, and use `blood test -k TEXT` while working.
+
+## Pull requests
+
+- Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
+- Before merging: rebase on `origin/main`, then run `blood test`, `blood check` and
+  `blood lint` on the result. When all pass, squash-merge your own pull request.
+- Merge only your own. Never force-push `main`, and never merge with a failing check.
+- On a conflict keep both sides' behavior. If you cannot, ask in the other pull request.
+- Say in the description what is supported, what is still refused, and what you ran.
+
+## Blood notes
+
+- `test` is a keyword. Write `$$` for a `$` before `{` in a string.
+- `x is .A(b)` binds `b` only when the test is not negated; use `let .A(b) = x else { … }`.
+- In `f(p, g(mut p))`, `f` can see what `g` changed. Copy to a local first.
+- Closures cannot be stored in locals or fields.
+- `s[a..b]` is a view; `.clone()` it to keep it.

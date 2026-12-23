@@ -1,0 +1,79 @@
+namespace tsluau
+
+/// The Luau for `text`, or its problems as `path:line:col: message` lines.
+pub fn compile(path: str, text: str) -> Result<str, str> {
+    let library = try { syntax.parse_file(syntax.Ast.new(), "lib.d.ts", check.LIB)? } catch {
+        syntax.Syntax { text: why, .. } => { return .Err("lib.d.ts: $why") }
+    }
+    let a = try { syntax.parse_file(move library, path, text)? } catch {
+        syntax.Syntax { at, text: why } => { return .Err(problem(path, text, at, 0, why)) }
+    }
+    let c = check.check(a)
+    let found = problems(a, c.diags)
+    if found != "" { return .Err(move found) }
+    let done = lower.file(move c, a, 1)
+    let refused = problems(a, done.1)
+    if refused != "" { return .Err(move refused) }
+    .Ok(done.0.clone())
+}
+
+priv fn problem(path: str, text: str, at: u32, code: u32, why: str) -> str {
+    let place = syntax.line_col(text, at)
+    let tag = if code == 0 { "error" } else { "error TS$code" }
+    "$path:${place.0}:${place.1}: $tag: $why\n"
+}
+
+priv fn problems(a: syntax.Ast, diags: Vec<check.Diag>) -> str {
+    let out = ""
+    for d in diags {
+        let file = a.file_of(d.node)
+        out.push(problem(a.files[file].path, a.files[file].text, a.nodes[d.node].start, d.code, d.text))
+    }
+    out
+}
+
+const USAGE: str = "usage: tsluau FILE.ts [-o FILE.luau]\n"
+
+/// Compiles one TypeScript file, printing the Luau or writing it to `-o`.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    if args.len() != 1 && !(args.len() == 3 && args[1] == "-o") {
+        std.sys.Stdio.eprintln(USAGE)
+        return 2
+    }
+    let text = try { std.sys.Fs.read_text(args[0])? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("tsluau: cannot read ${args[0]}")
+            return 1
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("tsluau: ${args[0]} is not UTF-8")
+            return 1
+        }
+    }
+    match compile(args[0], text) {
+        .Err(found) => {
+            std.sys.Stdio.eprintln(found.trim())
+            1
+        }
+        .Ok(code) => {
+            try {
+                if args.len() == 3 { std.sys.write_text(args[2], code)? } else { std.sys.Stdio.write_out(code)? }
+                0
+            } catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("tsluau: cannot write the output")
+                    1
+                }
+            }
+        }
+    }
+}
+
+test "a file compiles end to end" {
+    assert compile("t.ts", "export const x = 1 + 2;") == Result<str, str>.Ok("-- Compiled with roblox-ts v3.0.0\nlocal x = 1 + 2\nreturn {\n\tx = x,\n}\n")
+}
+
+test "a problem is reported where it is" {
+    assert compile("t.ts", "let a = 1;\nlet b: string = a;") == Result<str, str>.Err("t.ts:2:17: error TS2322: Type 'number' is not assignable to type 'string'.\n")
+}
