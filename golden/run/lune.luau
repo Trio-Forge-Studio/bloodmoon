@@ -27,7 +27,11 @@ local function show(v: any, open: { any }?): string
 		return '"' .. string.gsub(v, '[\n\r\t"\\]', ESCAPES) .. '"'
 	elseif type(v) ~= "table" then
 		return if type(v) == "function" then "function" else tostring(v)
-	elseif rawget(v, "__index") == v then
+	elseif getmetatable(v) and rawget(getmetatable(v), "__call") then
+		return "function"
+	elseif rawget(v, "_status") and rawget(v, "_values") then
+		return "promise"
+	elseif rawget(v, "__index") == v or rawget(v, "constructor") then
 		return "class"
 	end
 	local inside = if open then table.clone(open) else {}
@@ -57,6 +61,7 @@ local function run(job: any): { string }
 		say(table.concat(parts, " "))
 	end
 
+	local modules, later = {}, {}
 	local make: (v: any, name: string) -> any
 
 	-- The values of a `LuaTuple`, or the one value `v` is.
@@ -74,8 +79,14 @@ local function run(job: any): { string }
 	function make(v: any, name: string): any
 		if type(v) ~= "table" then
 			return v
+		elseif v["$promise"] ~= nil then
+			return modules.Promise().resolve(make(v["$promise"], name))
 		elseif v["$nil"] then
 			return nil
+		elseif v["$later"] then
+			return function(f)
+				table.insert(later, f)
+			end
 		elseif v["$throws"] then
 			return function()
 				error(v["$throws"], 0)
@@ -106,18 +117,30 @@ local function run(job: any): { string }
 			}
 		elseif v["$fn"] then
 			local answers, calls = v["$fn"], 0
-			return function(...)
-				local args = {}
-				for i = 1, select("#", ...) do
+			local function called(...: any): ...any
+				-- Absent arguments at the end say nothing: JavaScript writes some that Luau leaves out.
+				local args, n = {}, select("#", ...)
+				while n > 0 and (select(n, ...)) == nil do
+					n -= 1
+				end
+				for i = 1, n do
 					args[i] = show((select(i, ...)))
 				end
 				say(`{name}({table.concat(args, ", ")})`)
 				calls += 1
 				if #answers == 0 then
-					return nil
+					return
 				end
 				return answer(answers[(calls - 1) % #answers + 1], name)
 			end
+			if v.with then
+				return setmetatable(make(v.with, name), {
+					__call = function(_, ...)
+						return called(...)
+					end,
+				})
+			end
+			return called
 		end
 		local out = {}
 		if v["$map"] then
@@ -137,7 +160,6 @@ local function run(job: any): { string }
 	end
 
 	-- Every instance is the same one: whatever a path leads to, `require` tells by name.
-	local modules = {}
 	local function instance(name: string): any
 		return setmetatable({
 			Name = name,
@@ -191,6 +213,9 @@ local function run(job: any): { string }
 
 	local ok, why = pcall(function()
 		local exports = load(job.luau, job.name)() or {}
+		for _, f in later do
+			f()
+		end
 		for _, call in job.run.calls or {} do
 			local args, n = {}, 0
 			for i = 2, #call do
@@ -198,6 +223,9 @@ local function run(job: any): { string }
 				args[n] = make(call[i], "given")
 			end
 			local answers = table.pack(pcall(exports[call[1]], table.unpack(args, 1, n)))
+			if answers[1] and show(answers[2]) == "promise" then
+				answers = table.pack(answers[2]:await())
+			end
 			if not answers[1] then
 				say(`{call[1]} threw {show(answers[2])}`)
 			elseif answers.n > 2 then
@@ -206,9 +234,15 @@ local function run(job: any): { string }
 				say(`{call[1]}: {show(answers[2])}`)
 			end
 		end
+		if job.run.whole then
+			say(`export =: {show(exports)}`)
+			return
+		end
 		local names = {}
 		for name in exports do
-			table.insert(names, name)
+			if not (job.run.differs and job.run.differs[name]) then
+				table.insert(names, name)
+			end
 		end
 		table.sort(names)
 		for _, name in names do
