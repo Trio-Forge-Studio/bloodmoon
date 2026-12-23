@@ -1,0 +1,152 @@
+namespace check
+
+priv fn nowhere() -> Flow { Flow { dead: true, facts: Map.new(), unset: Set.new() } }
+
+/// Whether a loop of the same function holds `id`.
+pub fn in_loop(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Func { .. } | .File(_)) {
+        if a.nodes[at].data is .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Notes a write, which an exception right after it would show to the handler.
+pub fn Checker.mutated(mut c: Checker) {
+    let .Some(thrown) = c.throws.clone() else { return }
+    let here = c.flow.clone()
+    c.throws = .Some(c.join(thrown, here))
+}
+
+/// Notes a `return`, which runs the `finally` around it.
+pub fn Checker.leaves_by_return(mut c: Checker) {
+    let .Some(left) = c.leaves.clone() else { return }
+    let here = c.flow.clone()
+    c.leaves = .Some(c.join(left, here))
+}
+
+/// Follows TypeScript's binder: any code in a block may throw, but only a write changes what
+/// is known, so a handler starts from the state before the block joined with the state
+/// after each write in it.
+pub fn Checker.try_statement(mut c: Checker, a: syntax.Ast, body: u32, handler: Option<u32>, last: Option<u32>) {
+    let outer_throws = c.throws.clone()
+    let outer_leaves = c.leaves.clone()
+    if last is .Some(_) { c.leaves = .Some(nowhere()) }
+    c.throws = .Some(c.flow.clone())
+    c.statement(a, body)
+    let normal = c.flow.clone()
+    if handler is .Some(h) {
+        c.flow = c.throws.clone() ?? nowhere()
+        c.throws = .Some(c.flow.clone())
+        c.catch_clause(a, h)
+        let handled = c.flow.clone()
+        normal = c.join(normal, handled)
+    }
+    let thrown = c.throws.clone() ?? nowhere()
+    let left = c.leaves.clone() ?? nowhere()
+    c.throws = move outer_throws
+    let .Some(f) = last else {
+        c.flow = move normal
+        return
+    }
+    c.leaves = move outer_leaves
+    let entry = c.join(normal, thrown)
+    c.flow = c.join(entry, left)
+    c.statement(a, f)
+    if c.flow.dead { return }
+    // Each way in goes on separately, knowing only what it knew.
+    if c.leaves.clone() is .Some(outer) && !left.dead {
+        let through = c.rehearse(a, f, left)
+        c.leaves = .Some(c.join(outer, through))
+    }
+    if c.throws.clone() is .Some(outer) && !thrown.dead {
+        let through = c.rehearse(a, f, thrown)
+        c.throws = .Some(c.join(outer, through))
+    }
+    c.flow = c.rehearse(a, f, normal)
+}
+
+/// Where flow is after statement `id` when it starts from `start`. Nothing else changes:
+/// types and problems stay those of the real check.
+priv fn Checker.rehearse(mut c: Checker, a: syntax.Ast, id: u32, start: Flow) -> Flow {
+    if start.dead { return start.clone() }
+    let problems = c.diags.len()
+    let node_ty = c.node_ty.clone()
+    let node_prop = c.node_prop.clone()
+    let node_want = c.node_want.clone()
+    let sym_ty = c.sym_ty.clone()
+    let guards = c.guards.clone()
+    let loops = c.loops.clone()
+    let funcs = c.funcs.clone()
+    let throws = c.throws.clone()
+    let leaves = c.leaves.clone()
+    let flow = c.flow.clone()
+    c.flow = start.clone()
+    c.statement(a, id)
+    let end = c.flow.clone()
+    c.diags.truncate(problems)
+    c.node_ty = move node_ty
+    c.node_prop = move node_prop
+    c.node_want = move node_want
+    c.sym_ty = move sym_ty
+    c.guards = move guards
+    c.loops = move loops
+    c.funcs = move funcs
+    c.throws = move throws
+    c.leaves = move leaves
+    c.flow = move flow
+    end
+}
+
+priv fn Checker.catch_clause(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Catch { decl, body } = a.nodes[id].data else { return }
+    if decl is .Some(d) && a.nodes[d].data is .Decl { name, ty, .. } {
+        let held: u32 = UNKNOWN
+        if ty is .Some(t) {
+            held = c.type_node(a, t)
+            if held != ANY && held != UNKNOWN {
+                c.report(t, 1196, "Catch clause variable type annotation must be 'any' or 'unknown' if specified.")
+                held = ANY
+            }
+        }
+        c.bind_types(a, name, held)
+    }
+    c.statement(a, body)
+}
+
+/// Binds the names of a `catch`, then its block.
+pub fn Bound.catch_clause(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Catch { decl, body } = a.nodes[id].data else { return }
+    b.push()
+    let top = b.scopes.len() - 1
+    if decl is .Some(d) && a.nodes[d].data is .Decl { name, ty, .. } {
+        b.declare_binding(a, name, d, caught_kind(a, id), false)
+        b.visit_opt(a, ty)
+        b.visit_binding(a, name)
+    }
+    if a.nodes[body].data is .Block(stmts) {
+        b.push()
+        b.hoist(a, stmts)
+        for name in b.scopes[top].values.keys_view().clone() {
+            let .Some(sym) = b.scopes[top + 1].values.lookup(name) else { continue }
+            if b.syms[sym].kind is .Const | .Let {
+                b.report(b.syms[sym].decls[0], 2492, "Cannot redeclare identifier '$name' in catch clause.")
+            }
+        }
+        b.visit_all(a, stmts)
+        b.pop()
+    }
+    b.pop()
+}
+
+/// roblox-ts takes a caught variable for a constant unless a `let` holds the whole `try`,
+/// as in `let f = () => { try ... }`.
+priv fn caught_kind(a: syntax.Ast, id: u32) -> SymKind {
+    let at = id
+    while !(a.nodes[at].data is .File(_)) {
+        if a.nodes[at].data is .Var { kind, .. } { return if kind is .Let { .Param } else { .Caught } }
+        at = a.parent(at)
+    }
+    .Caught
+}

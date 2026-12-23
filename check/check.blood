@@ -42,6 +42,9 @@ pub struct Checker {
     priv busy: Set<u32>
     priv shapes: Map<u32, u32>
     pub bases: Map<u32, Vec<u32>>
+    /// In a `try`: what holds if something throws, and where its `return`s leave from.
+    priv throws: Option<Flow> = .None
+    priv leaves: Option<Flow> = .None
     priv loops: Vec<LoopFrame>
     priv funcs: Vec<FuncFrame>
     priv assumed: Set<str>
@@ -1367,6 +1370,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let top = c.funcs.len()
             if top == 0 {
                 c.report(id, 1108, "A 'return' statement can only be used within a function body.")
+                c.flow.dead = true
                 return
             }
             let declared = c.funcs[top - 1].declared
@@ -1381,6 +1385,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
                 }
                 c.funcs[top - 1].returns.push(UNDEFINED)
             }
+            c.leaves_by_return()
             c.flow.dead = true
         }
         .Break => {
@@ -1392,9 +1397,13 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             c.loops[c.loops.len() - 1].breaks.push(move here)
             c.flow.dead = true
         }
-        .Continue => { c.flow.dead = true }
+        .Continue => {
+            if !in_loop(a, id) { c.report(id, 1104, "A 'continue' statement can only be used within an enclosing iteration statement.") }
+            c.flow.dead = true
+        }
         .Block(stmts) => c.statements(a, stmts)
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
+        .Try { body, handler, last } => c.try_statement(a, body, handler, last)
         .Interface { members, .. } => { let _ = c.own_shape(a, c.b.of[a.children(id)[0]])
             let _ = members }
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
@@ -1462,17 +1471,18 @@ pub fn Checker.assigned(mut c: Checker, a: syntax.Ast, key: str, declared: u32, 
     c.forget(key)
     let sym = symbol_of(key)
     if sym != NO_SYM { let _ = c.flow.unset.remove(sym) }
-    if !c.t.is_union(declared) || declared == given { return }
-    let kept: Vec<u32> = []
-    for part in c.t.parts(declared) {
-        let could = false
-        for g in c.t.parts(given) {
-            if c.assignable(a, g, part) { could = true }
+    if c.t.is_union(declared) && declared != given {
+        let kept: Vec<u32> = []
+        for part in c.t.parts(declared) {
+            let could = false
+            for g in c.t.parts(given) {
+                if c.assignable(a, g, part) { could = true }
+            }
+            if could { kept.push(part) }
         }
-        if could { kept.push(part) }
+        if kept.len() > 0 { c.flow.facts.insert(key.clone(), c.t.union(kept)) }
     }
-    if kept.len() == 0 { return }
-    c.flow.facts.insert(key.clone(), c.t.union(kept))
+    c.mutated()
 }
 
 /// Checks a function's body and answers the type it returns.
@@ -1489,6 +1499,8 @@ pub fn Checker.body(mut c: Checker, a: syntax.Ast, func: u32, wanted: Option<u32
     }
     c.flow = Flow { dead: false, facts: move kept, unset: Set.new() }
     let loops = std.mem.take(mut c.loops)
+    let throws = std.mem.replace(mut c.throws, .None)
+    let leaves = std.mem.replace(mut c.leaves, .None)
     let _ = c.busy.insert(func)
     for p in params {
         let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
@@ -1535,6 +1547,8 @@ pub fn Checker.body(mut c: Checker, a: syntax.Ast, func: u32, wanted: Option<u32
     }
     let _ = c.busy.remove(func)
     c.loops = move loops
+    c.throws = move throws
+    c.leaves = move leaves
     c.flow = move outer
     declared ?? answer
 }
@@ -1630,7 +1644,10 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             if ty != ANY && !c.assignable(a, ty, NUM) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
-            if c.ref_key(a, expr) is .Some(key) { c.forget(key) }
+            if c.ref_key(a, expr) is .Some(key) {
+                c.forget(key)
+                c.mutated()
+            }
             NUM
         }
         .Binary { op, left, right } => c.binary(a, id, op, left, right, wanted)
@@ -1983,7 +2000,15 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
         }
         .Void => UNDEFINED
         .Delete => {
-            if c.ref_key(a, expr) is .Some(key) { c.forget(key) }
+            if c.ref_key(a, expr) is .Some(key) {
+                c.forget(key)
+                c.mutated()
+                // Its declared type decides, whatever was written to it since.
+                if a.nodes[a.skip_down(expr)].data is .Member { object, name, .. } {
+                    let owner = c.non_null(c.node_ty[object])
+                    if c.prop(a, owner, name) is .Some(p) { ty = c.read_type(p) }
+                }
+            }
             if !(a.nodes[a.skip_down(expr)].data is .Member { .. } | .Index { .. }) {
                 c.report(expr, 2703, "The operand of a 'delete' operator must be a property reference.")
             } else if !c.is_nullish(ty) && c.string_index(a, c.node_ty[a.children(a.skip_down(expr))[0]]) is .None {
