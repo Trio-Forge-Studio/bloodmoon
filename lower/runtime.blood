@@ -1,0 +1,49 @@
+namespace lower
+
+/// Where a file finds `RuntimeLib.lua`. Files that use it open with `local TS = ...`.
+pub enum Runtime {
+    /// A game: the path from the service down.
+    Game { path: Vec<str> }
+    /// A model: the path from the script itself, `Parent` going up.
+    Model { path: Vec<str> }
+    /// A package, which its importer hands the library.
+    Package
+}
+
+/// Where the usual game project keeps it, as `oracle/default.project.json` does.
+pub fn default_runtime() -> Runtime { .Game(["ReplicatedStorage", "rbxts_include", "RuntimeLib"]) }
+
+/// `TS.name`. The file then opens by importing the runtime library.
+pub fn Lower.ts(mut l: Lower, name: str) -> luau.Expr {
+    l.uses_runtime = true
+    luau.prop(luau.name("TS"), name)
+}
+
+/// `game:GetService("name")`.
+pub fn get_service(name: str) -> luau.Expr {
+    .Method { base: Box.new(luau.name("game")), name: "GetService", args: [luau.string(name)] }
+}
+
+/// The `local TS = ...` a file that uses the library starts with.
+pub fn runtime_import(from: Runtime) -> luau.Stmt {
+    let value = match from {
+        .Game(path) => {
+            let at = get_service(path[0])
+            for i in 1..path.len() { at = .Method { base: Box.new(move at), name: "WaitForChild", args: [luau.string(path[i])] } }
+            luau.call(luau.name("require"), [move at])
+        }
+        .Model(path) => {
+            let at = luau.name("script")
+            for part in path { at = luau.prop(move at, part) }
+            luau.call(luau.name("require"), [move at])
+        }
+        .Package => luau.index(luau.name("_G"), luau.name("script"))
+    }
+    .Local { names: [luau.name("TS")], values: [move value] }
+}
+
+test "each kind of project imports the runtime its own way" {
+    assert luau.print([runtime_import(default_runtime())]) == "local TS = require(game:GetService(\"ReplicatedStorage\"):WaitForChild(\"rbxts_include\"):WaitForChild(\"RuntimeLib\"))\n"
+    assert luau.print([runtime_import(.Model(["Parent", "Parent", "include", "RuntimeLib"]))]) == "local TS = require(script.Parent.Parent.include.RuntimeLib)\n"
+    assert luau.print([runtime_import(.Package)]) == "local TS = _G[script]\n"
+}
