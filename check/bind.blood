@@ -42,6 +42,8 @@ pub struct Bound {
     pub globals: Scope
     /// The symbol of the value `undefined`.
     pub undefined: u32
+    /// The symbol of `globalThis`, whose members are the global names.
+    pub global_this: u32
     /// The first node of the program's own files. The library's come before it.
     pub user: u32
     /// By symbol: the members of an enum.
@@ -84,7 +86,7 @@ pub fn is_keyword_type(name: str) -> bool { is_intrinsic(name) && name != "defin
 /// Binds every file of `a`. All files declare their names before any is read, so a file
 /// can use what a later one declares.
 pub fn bind(a: syntax.Ast) -> Bound {
-    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), scopes: [], lib: true }
+    let b = Bound { syms: [], of: [], diags: [], files: [], globals: Scope.new(), undefined: NO_SYM, global_this: NO_SYM, user: a.nodes.len().to_u32(), members: Map.new(), scopes: [], lib: true }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.first < b.user { b.user = f.first }
     }
@@ -96,12 +98,12 @@ pub fn bind(a: syntax.Ast) -> Bound {
         b.hoist(a, a.children(a.files[i].root))
         b.leave(a, i)
     }
+    b.fill_global_this()
     for i in 0..a.files.len() {
         b.enter(a, i)
         b.visit_all(a, a.children(a.files[i].root))
         b.leave(a, i)
     }
-    b.globals = b.scopes[0].clone()
     b
 }
 
@@ -215,7 +217,11 @@ pub fn Bound.write(mut b: Bound, a: syntax.Ast, target: u32) {
             let sym = b.of[id]
             if sym == NO_SYM { return }
             b.syms[sym].assigned = true
-            if b.syms[sym].kind is .Const {
+            if sym == b.global_this {
+                b.report(id, 2631, "Cannot assign to 'globalThis' because it is a namespace.")
+            } else if sym == b.undefined {
+                b.report(id, 2539, "Cannot assign to 'undefined' because it is not a variable.")
+            } else if b.syms[sym].kind is .Const {
                 let name = b.syms[sym].name.clone()
                 b.report(id, 2588, "Cannot assign to '$name' because it is a constant.")
             } else if b.syms[sym].kind is .Func {
@@ -424,11 +430,11 @@ test "names resolve through scopes, hoisting and shadowing" {
     let ast = syntax.parse_file(syntax.Ast.new(), "t", src)?
     let b = bind(ast)
     assert b.diags.len() == 0
-    assert b.syms.len() == 5
-    // Functions are declared first, after `undefined`.
-    assert b.syms[1].name == "g" && b.syms[2].name == "a"
-    assert b.syms[4].name == "b" && b.syms[4].assigned
-    assert !b.syms[2].assigned
+    assert b.syms.len() == 6
+    // Functions are declared first, after `undefined` and `globalThis`.
+    assert b.syms[2].name == "g" && b.syms[3].name == "a"
+    assert b.syms[5].name == "b" && b.syms[5].assigned
+    assert !b.syms[3].assigned
 }
 
 test "unknown names and writes to constants are reported" {
