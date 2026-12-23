@@ -59,7 +59,7 @@ priv fn Lower.jsx_attrs(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, at
             .JsxAttr { name, value } => {
                 let before: Vec<luau.Stmt> = []
                 let held: luau.Expr = .True
-                if value is .Some(v) { held = l.expr(a, mut before, v) }
+                if value is .Some(v) { held = if a.nodes[v].data is .Str(raw) { l.jsx_string(v, decoded(raw), a.text(v).byte(0)) } else { l.expr(a, mut before, v) } }
                 if before.len() > 0 {
                     if i > 0 { let _ = l.keep_attrs(mut out, fields, mut kept) }
                     out.append_move(move before)
@@ -183,17 +183,22 @@ priv fn Lower.jsx_children(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>,
 /// What stands between tags, or in braces as an attribute.
 pub fn Lower.jsx_part(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
     match a.nodes[id].data {
-        .JsxText { text, .. } => match jsx_text(text) {
-            .Ok(line) => luau.string(line)
-            .Err(entity) => {
-                l.report(id, "`$entity` is not a character Luau text can hold")
-                .None
-            }
-        }
+        .JsxText { text, .. } => l.jsx_string(id, jsx_text(text), '"')
         .JsxExpr { expr: .Some(e), spread } => {
             let held = l.expr(a, mut out, e)
             if spread { luau.call(luau.name("unpack"), [move held]) } else { held }
         }
         _ => .None
+    }
+}
+
+/// A string of JSX, unless an entity in it names no character.
+priv fn Lower.jsx_string(mut l: Lower, id: u32, text: Result<str, str>, quote: u8) -> luau.Expr {
+    match text {
+        .Ok(line) => .Str { text: escaped(line, quote), quote }
+        .Err(entity) => {
+            l.report(id, "`$entity` is not a character Luau text can hold")
+            .None
+        }
     }
 }
