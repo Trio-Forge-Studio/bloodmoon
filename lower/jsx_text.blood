@@ -47,7 +47,30 @@ const ENTITIES: [(str, u32); 253] = [
     ("diams", 0x2666)
 ]
 
-/// JSX text as roblox-ts gives it to Luau: each line trimmed inside the text, empty lines
+/// Text that stands for itself between two of `quote`.
+pub fn escaped(text: str, quote: u8) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let control = c < 32 || c == 127
+        if !control && c != '\\' && c != quote { continue }
+        out.push(text[from..i])
+        from = i + 1
+        if control {
+            let hex = "0123456789abcdef"
+            let high = (c / 16).to_u64()
+            let low = (c % 16).to_u64()
+            out.push("\\x${hex[high..high + 1]}${hex[low..low + 1]}")
+        } else {
+            out.push("\\${text[i..i + 1]}")
+        }
+    }
+    out.push(text[from..])
+    out
+}
+
+/// JSX text as roblox-ts reads it: each line trimmed inside the text, empty lines
 /// dropped, the rest joined with one space, and entities decoded. A character that no string
 /// can hold is an `Err` with the entity naming it.
 pub fn jsx_text(text: str) -> Result<str, str> {
@@ -82,10 +105,11 @@ pub fn jsx_text(text: str) -> Result<str, str> {
             .Err(entity) => { return .Err(entity.clone()) }
         }
     }
-    .Ok(out.replace("\\", "\\\\"))
+    .Ok(out)
 }
 
-priv fn decoded(text: str) -> Result<str, str> {
+/// `text` with its entities replaced by what they name.
+pub fn decoded(text: str) -> Result<str, str> {
     let out = ""
     let i: u64 = 0
     while i < text.len() {
@@ -157,7 +181,13 @@ test "lines are trimmed and joined" {
     assert jsx_text(" a  b ") == Result<str, str>.Ok(" a  b ")
     assert jsx_text("\n\t one \n\n\t two\t\n") == Result<str, str>.Ok("one two")
     assert jsx_text(" one \n two ") == Result<str, str>.Ok(" one two ")
-    assert jsx_text("a\\b") == Result<str, str>.Ok("a\\\\b")
+    assert jsx_text("a\\b") == Result<str, str>.Ok("a\\b")
+}
+
+test "text is escaped for its quotes" {
+    assert escaped("a\\b\"'é", '"') == "a\\\\b\\\"'é"
+    assert escaped("\"'", '\'') == "\"\\'"
+    assert escaped("\n1\t\r", '\'') == "\\x0a1\\x09\\x0d"
 }
 
 test "entities are decoded" {
