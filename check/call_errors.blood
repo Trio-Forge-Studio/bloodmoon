@@ -65,7 +65,11 @@ pub fn Checker.no_overload(mut c: Checker, a: syntax.Ast, id: u32, failed: Vec<T
                 at = d.node
                 place = .Some(here)
             }
-            text.push("\n  Overload ${i + 1} of $count, '${c.shown_sig(a, failed[i].chosen, false)}', gave the following error.\n    ${d.text.replace("\n", "\n    ")}")
+            // Its type parameters are filled in.
+            let sig = c.t.sigs[failed[i].chosen].clone()
+            sig.type_params = []
+            let tried = c.t.sig(move sig)
+            text.push("\n  Overload ${i + 1} of $count, '${c.shown_sig(a, tried, false)}', gave the following error.\n    ${d.text.replace("\n", "\n    ")}")
         }
     }
     if together { c.report_over(at, place, 2769, move text) } else { c.report_over(id, call_place(a, id), 2769, move text) }
@@ -148,17 +152,42 @@ pub fn Checker.all_callable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     true
 }
 
-/// Says that `ty` has no property `name`, and which member of a union lacks it.
-pub fn Checker.no_such_prop(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str) -> str {
+/// The code and the words for a property `name` that `ty` does not have, read at `node`: which
+/// member of a union lacks it, the library that would have it, or a name much like it.
+pub fn Checker.no_such_prop(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str) -> (u32, str) {
     let out = "Property '$name' does not exist on type '${c.shown(a, c.named_owner(a, node, ty))}'."
     if ty == NEVER && c.ops.clash_at.lookup(chain_object(a, node)) is .Some(whole) && c.why_never(a, whole) is .Some(why) { out.push("\n  ${why.1}") }
-    if !(a.nodes[node].data is .Member { .. }) || !c.t.is_union(ty) || ty == BOOL || c.is_enum_type(ty) { return out }
-    for p in c.t.parts(ty) {
-        if c.prop(a, p, name) is .Some(_) || c.string_index(a, p) is .Some(_) { continue }
-        out.push("\n  Property '$name' does not exist on type '${c.shown(a, p)}'.")
-        break
+    if !(a.nodes[node].data is .Member { .. }) { return (2339, out) }
+    let more = ""
+    if c.t.is_union(ty) && ty != BOOL && !c.is_enum_type(ty) {
+        for p in c.t.parts(ty) {
+            if c.prop(a, p, name) is .Some(_) || c.string_index(a, p) is .Some(_) { continue }
+            more = "\n  Property '$name' does not exist on type '${c.shown(a, p)}'."
+            break
+        }
     }
-    out
+    // It may be meant for what a promise gives.
+    if c.t.kinds[ty] is .Ref { name: "Promise", args, .. } && args.len() == 1 && c.prop(a, args[0], name) is .Some(_) { return (2339, "$out$more") }
+    if lib_with(c.symbol_name(a, ty), name) is .Some(lib) {
+        return (2550, "$out Do you need to change your target library? Try changing the 'lib' compiler option to '$lib' or later.$more")
+    }
+    let known: Vec<str> = []
+    for p in c.all_props(a, ty) {
+        let before = c.diags.len()
+        c.check_access(a, node, ty, p.name)
+        if c.diags.len() == before { known.push(p.name.clone()) }
+        c.diags.truncate(before)
+    }
+    if syntax.closest(name, known) is .Some(near) { return (2551, "$out Did you mean '$near'?$more") }
+    (2339, "$out$more")
+}
+
+/// The name of what declares the members of `ty`.
+priv fn Checker.symbol_name(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    let at = c.shown_apparent(a, ty)
+    if at is "String" | "Number" | "Boolean" { return at }
+    if c.t.kinds[ty] is .Ref { name, .. } { return name.clone() }
+    if c.t.is_symbol(ty) { "Symbol" } else { "" }
 }
 
 /// What messages call the type `ty` that `node` reads from: the class for `this`, and what a type
@@ -195,7 +224,7 @@ pub fn Checker.not_callable(mut c: Checker, a: syntax.Ast, id: u32, callee: u32,
 }
 
 /// A type as it is looked at for its members: `Number` for a number.
-priv fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+pub fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if c.t.is_stringy(ty) { return "String" }
     if c.t.is_numeric(ty) { return "Number" }
     if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }

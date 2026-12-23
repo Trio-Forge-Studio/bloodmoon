@@ -15,10 +15,10 @@ print(s < s);
 print(-s);
 print(s === tag);
 print(tag === other);
-let a4: unique symbol; // differs: the message or its place
-declare let a5: unique symbol; // differs: the message or its place
+let a4: unique symbol;
+declare let a5: unique symbol;
 print(s.toString());
-print(s.description); // differs: the message or its place
+print(s.description);
 const b1: typeof tag = other;
 const b2: typeof tag = s;
 const b3: symbol = tag; print(b3);
@@ -48,7 +48,7 @@ const e3: { a: symbol } = { a: tag }; print(e3);
 const e4 = { a: tag }; const e5: { a: typeof tag } = e4; print(e5);
 const e6 = tag; const e7: typeof tag = e6;
 function e8() { return tag; } const e9: typeof tag = e8();
-interface F1 { x: unique symbol } // differs: the message or its place
+interface F1 { x: unique symbol }
 function f2(x: unique symbol) { print(x); }
 type F3 = { readonly x: unique symbol }; declare const f3: F3; const f4: symbol = f3.x; print(f4);
 print(-tag);

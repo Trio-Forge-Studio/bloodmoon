@@ -1,0 +1,123 @@
+namespace check
+
+// What TypeScript says of `a[b]` when nothing is there: its `getPropertyTypeForIndexType`.
+
+/// Reports that a `base` has nothing under a key of type `by`, which `index` gives. `id` is the
+/// access, or what stands for one in a pattern. Answers what the access gives all the same.
+pub fn Checker.no_index(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
+    let kind = c.t.plain(by)
+    let name: Option<str> = match kind {
+        .StrLit { value, .. } => .Some(value.clone())
+        .NumLit { text, .. } => .Some(text.clone())
+        _ => .None
+    }
+    // The key of a `const enum` is reported already.
+    if c.is_const_enum(base) && name is .None { return ANY }
+    let is_key = !c.is_nullish(by) && (c.t.is_stringy(by) || c.t.is_numeric(by) || c.t.is_symbol(by))
+    if is_key && a.nodes[id].data is .Index { .. } && !c.is_const_enum(base) { return c.no_element(a, id, base, index, by, name) }
+    if name is .Some(n) {
+        c.report(index, 2339, "Property '$n' does not exist on type '${c.shown(a, base)}'.")
+    } else if by == STR || by == NUM {
+        c.report(index, 2537, "Type '${c.shown(a, base)}' has no matching index signature for type '${c.t.show(by)}'.")
+    } else {
+        c.report(index, 2538, "Type '${c.shown(a, by)}' cannot be used as an index type.")
+    }
+    ANY
+}
+
+/// `no_index` for an access of the kind `a[b]`, whose key has a type that keys can have.
+priv fn Checker.no_element(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32, name: Option<str>) -> u32 {
+    let shown = c.shown_apparent(a, base)
+    if c.is_fresh(base) {
+        if name is .Some(n) {
+            c.report(id, 2339, "Property '$n' does not exist on type '$shown'.")
+            return UNDEFINED
+        }
+        if by == STR || by == NUM {
+            // Any of its properties, or none.
+            let types: Vec<u32> = []
+            for p in c.all_props(a, base) { types.push(c.read_type(p)) }
+            types.push(UNDEFINED)
+            return c.t.union(types)
+        }
+    }
+    if name is .Some(n) {
+        if c.no_global(a, id, base, n) { return ANY }
+        if c.static_owner(a, base, n) is .Some(owner) {
+            let text = a.files[a.file_of(index)].text[a.nodes[index].start.to_u64()..a.nodes[index].end.to_u64()]
+            c.report(id, 2576, "Property '$n' does not exist on type '$shown'. Did you mean to access the static member '$owner[$text]' instead?")
+            return ANY
+        }
+    }
+    if c.element_type(a, base) is .Some(_) || c.has_numbers(base) {
+        c.report(index, 7015, "Element implicitly has an 'any' type because index expression is not of type 'number'.")
+        return ANY
+    }
+    let known = [p.name.clone() for p in c.all_props(a, base)]
+    if name is .Some(n) && syntax.closest(n, known) is .Some(near) {
+        c.report(index, 2551, "Property '$n' does not exist on type '$shown'. Did you mean '$near'?")
+        return ANY
+    }
+    if c.keyed_method(a, id, base, by) is .Some(call) {
+        c.report(id, 7052, "Element implicitly has an 'any' type because type '$shown' has no index signature. Did you mean to call '$call'?")
+        return ANY
+    }
+    let whole = c.shown(a, c.node_ty[index])
+    let out = "Element implicitly has an 'any' type because expression of type '$whole' can't be used to index type '$shown'."
+    if c.t.kinds[by] is .UniqueSym { name: called, .. } {
+        out.push("\n  Property '[$called]' does not exist on type '$shown'.")
+    } else if c.t.kinds[by] is .EnumLit { .. } {
+        out.push("\n  Property '[${c.shown(a, by)}]' does not exist on type '$shown'.")
+    } else if name is .Some(n) {
+        out.push("\n  Property '$n' does not exist on type '$shown'.")
+    } else if by == STR || by == NUM {
+        out.push("\n  No index signature with a parameter of type '${c.t.show(by)}' was found on type '$shown'.")
+    }
+    c.report(id, 7053, out)
+    ANY
+}
+
+/// `index_type` for a key of one of several types. The first that finds nothing is reported.
+pub fn Checker.index_each(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
+    let types: Vec<u32> = []
+    let lost = false
+    for part in c.t.parts(by) {
+        let before = c.diags.len()
+        let ty = c.index_type(a, id, base, index, part)
+        if c.diags.len() == before {
+            types.push(ty)
+            continue
+        }
+        // Once one is lost, TypeScript is silent but for what can never be a key.
+        if lost && c.diags[before].code != 2538 { c.diags.truncate(before) }
+        lost = true
+    }
+    if lost { ANY } else { c.t.union(types) }
+}
+
+/// The `get`, or for an assignment the `set`, that `base` has for a key like `by`.
+priv fn Checker.keyed_method(mut c: Checker, a: syntax.Ast, id: u32, base: u32, by: u32) -> Option<str> {
+    let up = a.nodes[a.parent(id)].data
+    let name = if up is .Assign { left, .. } && left == id { "set" } else { "get" }
+    let .Some(p) = c.prop(a, base, name) else { return .None }
+    let ty = c.read_type(p)
+    let sigs = c.calls_of(a, ty)
+    if sigs.len() != 1 { return .None }
+    let params = c.param_list(a, sigs[0])
+    if params.len() == 0 || params[0].opt || params[0].rest || !c.assignable(a, by, params[0].ty) { return .None }
+    let .Index { object, .. } = a.nodes[id].data else { return .None }
+    .Some(if is_entity(a, object) { "${a.text(object)}.$name" } else { name })
+}
+
+/// Whether `ty` is an enum with a number among its members, which gives names for numbers.
+priv fn Checker.has_numbers(mut c: Checker, ty: u32) -> bool {
+    let .Space { sym, .. } = c.t.kinds[ty] else { return false }
+    if !(c.b.syms[sym].kind is .Enum) { return false }
+    let .Some(held) = c.b.members.lookup(sym) else { return false }
+    for name in held.values.keys_view() {
+        if held.values.lookup(name) is .Some(m) && c.t.is_numeric(c.sym_ty.lookup(m) ?? ANY) { return true }
+    }
+    false
+}
+
+priv fn Checker.is_const_enum(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Space { sym, .. } && c.b.syms[sym].kind is .ConstEnum }

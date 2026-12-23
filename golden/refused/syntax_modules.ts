@@ -81,9 +81,9 @@ namespace A.1 { }
 namespace A b { }
 namespace 1 { }
 namespace "a" { } // differs: the message or its place
-module "a" { } // differs: the message or its place
-module "a"; // differs: the message or its place
-declare module { } // differs: the message or its place
+module "a" { }
+module "a";
+declare module { }
 declare module "own-1" { const b = ; } // differs: the message or its place
 declare module "own-2" { const b: number b; } // differs: the message or its place
 declare module a.b
@@ -93,7 +93,7 @@ global { }
 if (true) { import a from "b"; }
 if (true) { export const a = 1; }
 if (true) { export { a }; }
-if (true) { namespace A { } } // differs: the message or its place
+if (true) { namespace A { } }
 if (true) { export default 1; }
 function f() { export const a = 1; }
 function f() { import "a"; }

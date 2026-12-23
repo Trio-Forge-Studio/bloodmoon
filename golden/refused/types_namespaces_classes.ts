@@ -7,7 +7,7 @@ D.nope;
 D.v = 2;
 D.w = "x";
 K.G;
-let a1: K.X; // differs: the message or its place
+let a1: K.X;
 let a2: D.U = 1;
 let a3: K.T = "x";
 new D.In().q;
@@ -20,7 +20,7 @@ declare namespace E3 { class B { x: number } class C extends B { x: number; } } 
 let a4: typeof D = K;
 K.F.Q;
 let a5: K.F = 3;
-class E4 { } namespace E4 { export type T = E4.V; } // differs: the message or its place
+class E4 { } namespace E4 { export type T = E4.V; }
 declare function E5(): void; declare namespace E5 { const v: number; } E5.v = 2;
 class E6 { static f() {} } declare namespace E6 { function f(): void; }
 class E7 { static f = 1; } namespace E7 { export type f = number; } let a7: E7.f = "x";

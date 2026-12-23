@@ -31,7 +31,7 @@ declare const flag: boolean;
 { const f: (this: Box) => number = function () { return this.w; }; }
 { function f(this: Box) { return this.v; } f(); }
 { function f(this: Box) { return this.v; } const o = { v: 1, f }; o.f(); }
-{ function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // wording: how a type is shown
+{ function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // wording: the message
 { function f(this: void) { return 1; } const o = { w: 1, f }; o.f(); }
 { const o = { v: 1, f(): void {} }; o.f = function () { const s: string = this.v; }; }
 { function f(a: number): number; function f(a: string): string; function f(a: unknown): unknown { return a; } f(true); }

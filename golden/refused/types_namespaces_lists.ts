@@ -1,7 +1,7 @@
 // What a list in a declared namespace exports, and what it hides.
 // ---
 declare namespace A { const hidden: number; export { hidden as shown }; } print(A.hidden);
-declare namespace B { type T = string; export { T as U }; } const b: B.T = "x"; // differs: the message or its place
+declare namespace B { type T = string; export { T as U }; } const b: B.T = "x";
 declare namespace C { const c: number; export { gone }; }
 declare namespace D { const d: number; export { d as shown }; const bad: typeof shown; }
 namespace E { const x = 1; export { x }; }

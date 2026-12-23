@@ -16,4 +16,4 @@ declare const K: unique symbol;⏎declare class B { [k: symbol]: string }⏎decl
 // ---
 declare const K: symbol;⏎declare const b: { [k: symbol]: string } | { [k: symbol]: string[] };⏎declare function count(s: string): void;⏎count(b[K]);
 // ---
-declare class B { [k: symbol]: string }⏎declare const b: B;⏎export const x = b[0]; // wording: the lines that say why
+declare class B { [k: symbol]: string }⏎declare const b: B;⏎export const x = b[0];

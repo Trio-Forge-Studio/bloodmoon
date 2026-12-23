@@ -23,16 +23,16 @@ interface Node { value: number; left?: Node }
 { function* f() { const x: string = yield 1; return x; } f().next(1); }
 { function* f() { const x: string = yield 1; return x; } f().next(); }
 { function* f() { const x: string = yield 1; const y: number = yield 1; return x; } const t: Generator<number, string, never> = f(); }
-{ function* f() { const x = yield 1; return x; } } // differs: the message or its place
+{ function* f() { const x = yield 1; return x; } }
 { function* f() { let x: number; x = yield 1; return x; } }
-{ function* f() { print(`${yield 1}`); } } // differs: the message or its place
-{ function* f() { return (yield 1) + 1; } } // differs: the message or its place
-{ function* f() { return yield 1; } } // differs: the message or its place
-{ function* f() { yield yield 1; } } // differs: the message or its place
+{ function* f() { print(`${yield 1}`); } }
+{ function* f() { return (yield 1) + 1; } }
+{ function* f() { return yield 1; } }
+{ function* f() { yield yield 1; } }
 { function* f() { (yield 1); void (yield 2); } }
 { function* f() { for (yield 1; cond(); yield 2) {} } }
-{ function* f() { if (yield 1) print(1); } } // differs: the message or its place
-{ function* f() { const [a] = [yield 1]; return a; } } // differs: the message or its place
+{ function* f() { if (yield 1) print(1); } }
+{ function* f() { const [a] = [yield 1]; return a; } }
 { function* f(): void { yield 1; } }
 { function* f(): number { yield 1; } }
 { function* f(): any { const x = yield 1; return x; } }
@@ -94,13 +94,13 @@ interface Node { value: number; left?: Node }
 { function* f(): Generator<"a" | "b"> { yield* ["a", "c"]; } }
 { for (const x of sent()) print(x); }
 { for (const x of free()) print(x); }
-{ print([...sent()].size()); } // differs: the message or its place
+{ print([...sent()].size()); }
 { print([...free()].size()); }
 { print(...sent()); }
 { print(...free()); }
-{ const [a] = sent(); } // differs: the message or its place
+{ const [a] = sent(); }
 { const [b] = free(); }
-{ let c = 1; [c] = sent(); } // differs: the message or its place
+{ let c = 1; [c] = sent(); }
 { let c = 1; [c] = free(); }
 { function* walk(n: Node) { yield n.value; if (n.left) yield* walk(n.left); } }
 { function* walk(n: Node): Generator<number> { yield n.value; if (n.left) yield* walk(n.left); } }

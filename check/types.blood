@@ -267,6 +267,8 @@ pub struct Types {
     pub written: Map<u32, u32> = Map.new()
     /// By two types: their union.
     priv pairs: Map<(u32, u32), u32>
+    /// By type parameter: its default, for those shown so far.
+    pub defaults: Map<u32, u32> = Map.new()
 }
 
 pub fn Types.new() -> Types {
@@ -905,6 +907,20 @@ pub fn Types.returns_itself(t: Types, sig: u32) -> bool {
     seen.contains(sig)
 }
 
+/// `<T extends string, U = T>` in front of the parameters of a generic signature.
+priv fn Types.show_generic(t: Types, sig: u32, depth: u64) -> str {
+    if t.sigs[sig].type_params.len() == 0 { return "" }
+    let out: Vec<str> = []
+    for p in t.sigs[sig].type_params {
+        let .Param { name, bound, .. } = t.kinds[p] else { continue }
+        let text = name.clone()
+        if bound is .Some(b) { text.push(" extends ${t.show_at(b, depth)}") }
+        if t.defaults.lookup(p) is .Some(d) { text.push(" = ${t.show_at(d, depth)}") }
+        out.push(text)
+    }
+    "<${std.text.join(out, ", ")}>"
+}
+
 priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
     let out: Vec<str> = []
     if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show_at(ty, depth)}") }
@@ -924,11 +940,7 @@ priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
         let mark = if p.opt { "?" } else { "" }
         out.push("$dots${p.name}$mark: ${if p.opt && !p.filled && !t.plain { t.show_optional(p.ty, depth) } else { t.show_at(p.ty, depth) }}")
     }
-    let own: Vec<str> = []
-    for p in t.sigs[sig].type_params {
-        if t.kinds[p] is .Param { name, bound, .. } { own.push(if bound is .Some(b) { "$name extends ${t.show_at(b, depth)}" } else { name.clone() }) }
-    }
-    "${if own.len() > 0 { "<${std.text.join(own, ", ")}>" } else { "" }}(${std.text.join(out, ", ")})"
+    "${t.show_generic(sig, depth)}(${std.text.join(out, ", ")})"
 }
 
 test "unions flatten, absorb literals and keep one id" {

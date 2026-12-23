@@ -20,6 +20,6 @@ class B7 { x() { class In { z() { return y; } } } static y = 1; }
 class B8 { [y] = 1; y = 1; }
 class B9 { static { y; } static y = 1; }
 class C1 { x(a = y) {} y = 1; }
-class C2 { x() { return toString; } } // differs: the message or its place
+class C2 { x() { return toString; } }
 const C3 = class { x() { return y; } static y = 1; };
 class C4 { x() { return prototype; } }

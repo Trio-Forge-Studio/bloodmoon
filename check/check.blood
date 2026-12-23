@@ -125,11 +125,11 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast) {
     }
     for d in c.b.diags.clone() {
         if c.is_lib(d.node) { continue }
-        let meant: Option<(u32, str)> = if d.code is 2304 | 18004 { c.member_meant(a, d.node) } else { .None }
+        let meant: Option<(u32, str)> = if d.code is 2304 | 18004 | 2552 { c.member_meant(a, d.node) } else { .None }
         if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
     for d in c.fl.kept.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
-    for d in c.f.circles.clone() { c.report(d.node, d.code, d.text.clone()) }
+    for d in c.f.circles.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
 }
@@ -211,9 +211,7 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             c.t.regular(ty)
         }
         .TTypeof { expr, args } => {
-            if args.len() > 0 { return c.unsupported_type(id, "type arguments after `typeof`") }
-            let ty = c.expr(a, expr, .None)
-            c.t.regular(ty)
+            c.t.regular(if args.len() > 0 { c.type_applied(a, id, expr, args) } else { c.expr(a, expr, .None) })
         }
         .TKeyof(of) => {
             let ty = c.type_node(a, of)
@@ -819,9 +817,9 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     if name == "" { return ANY }
     let what = c.no_such_prop(a, node, base, name)
     if a.nodes[node].data is .Index { .. } {
-        c.report(node, 7053, "Element implicitly has an 'any' type because expression of type '${c.t.show(c.t.str_lit(name, false))}' can't be used to index type '${c.shown(a, c.named_owner(a, node, base))}'.\n  ${what.replace("\n", "\n  ")}")
+        c.report(node, 7053, "Element implicitly has an 'any' type because expression of type '${c.t.show(c.t.str_lit(name, false))}' can't be used to index type '${c.shown(a, c.named_owner(a, node, base))}'.\n  ${what.1.replace("\n", "\n  ")}")
     } else {
-        c.report_name(a, node, 2339, what)
+        c.report_name(a, node, what.0, what.1.clone())
     }
     ANY
 }
@@ -841,6 +839,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if syntax.number_value(value) is .Some(n) && syntax.number_text(n) == value && c.prop(a, base, value) is .None && c.element_type(a, base) is .Some(_) {
             return c.index_type(a, id, base, index, c.t.num_lit(value, false))
         }
+        if c.prop(a, base, value) is .None && c.string_index(a, base) is .None { return c.no_index(a, id, base, index, by) }
         return c.member_type(a, id, base, value, .Some(id))
     }
     if kind is .NumLit { text, .. } {
@@ -876,13 +875,8 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return ty }
     if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.string_index(a, base) is .Some(ty) { return ty }
     if c.is_never(by) { return by }
-    if c.t.is_union(by) {
-        let types: Vec<u32> = []
-        for part in c.t.parts(by) { types.push(c.index_type(a, id, base, index, part)) }
-        return c.t.union(types)
-    }
-    c.report(id, 7053, "Element implicitly has an 'any' type because expression of type '${c.shown(a, by)}' can't be used to index type '${c.shown(a, base)}'.")
-    ANY
+    if c.t.is_union(by) && by != BOOL { return c.index_each(a, id, base, index, by) }
+    c.no_index(a, id, base, index, by)
 }
 
 /// Adds a property, or replaces the one of that name.
@@ -930,12 +924,13 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
                 let owner = c.non_null(c.node_ty[object])
                 if c.prop(a, owner, raw) is .Some(p) { ty = c.read_type(p) }
             }
-            if !(a.nodes[a.skip_down(expr)].data is .Member { .. } | .Index { .. }) {
-                c.report(expr, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.has_symbol(a, a.skip_down(expr)) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && c.string_index(a, c.node_ty[a.children(a.skip_down(expr))[0]]) is .None {
-                c.report(expr, 2790, "The operand of a 'delete' operator must be optional.")
-            } else {
-                c.deletable(a, a.skip_down(expr))
+            let gone = expr
+            while a.nodes[gone].data is .Paren(inner) { gone = inner }
+            if a.nodes[expr].data is .Ident(_) { c.report(expr, 1102, "'delete' cannot be called on an identifier in strict mode.") }
+            if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
+                c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None {
+                c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL
         }
@@ -1051,6 +1046,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         }
         .Lt | .Gt | .Le | .Ge => {
             if c.symbol_operand(a.operator_text(id), left, x, right, y) { return BOOL }
+            if x == ANY || y == ANY { return BOOL }
             let from = c.t.widen(x)
             let to = c.t.widen(y)
             let left_num = c.assignable(a, from, NUM)
@@ -1106,7 +1102,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let owner = c.non_null(c.node_ty[object])
         if c.prop(a, owner, name) is .Some(p) { takes = c.read_type(p) }
     }
-    if !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
+    if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
 

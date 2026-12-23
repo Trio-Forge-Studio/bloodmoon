@@ -131,7 +131,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         } else {
             b.syms[sym].decls.push(id)
         }
-        if b.syms[sym].kind is .ImportAlias { b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.") }
+        if b.syms[sym].kind is .ImportAlias { b.report(b.syms[sym].decls[0], 2440, "Import declaration conflicts with local declaration of '$text'.") }
         if real {
             if value is .Some(old) {
                 b.check_merging(a, name, old, sym)
@@ -154,7 +154,9 @@ pub fn Bound.after_namespace(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, 
     if is_ambient(a, decl) {
         b.report(name, 0, "Bloodmoon does not support a function or class declared after a namespace of its name")
     } else {
-        b.report(name, 2434, "A namespace declaration cannot be located prior to a class or function with which it is merged.")
+        for d in b.syms[sym].decls.clone() {
+            if leaves_value(a, d) { b.report(declared_as(a, d, b.syms[sym].name), 2434, "A namespace declaration cannot be located prior to a class or function with which it is merged.") }
+        }
     }
     true
 }
@@ -172,22 +174,20 @@ pub fn leaves_value(a: syntax.Ast, decl: u32) -> bool {
 /// Reports a namespace declared under a name whose value it cannot add to. `sym` is what
 /// the namespace now belongs to.
 priv fn Bound.check_merging(mut b: Bound, a: syntax.Ast, name: u32, old: u32, sym: u32) {
-    let text = b.syms[old].name.clone()
     match b.syms[old].kind {
         .Namespace | .Func | .Class | .Enum => {
             if sym != old { b.report(name, 0, "Bloodmoon does not support a namespace whose class or function stands between its declarations") }
+            if b.syms[old].kind is .Func | .Class && has_values(a, a.parent(name)) && !is_ambient(a, a.parent(name)) {
+                for d in b.syms[old].decls {
+                    if leaves_value(a, d) && a.nodes[d].data is .Func { .. } | .Class { .. } && a.nodes[name].start < a.nodes[d].start {
+                        b.report(name, 2434, "A namespace declaration cannot be located prior to a class or function with which it is merged.")
+                        break
+                    }
+                }
+            }
         }
-        .ConstEnum => {
-            b.report(name, 2567, CONST_ENUM_MERGES.clone())
-            b.report(name_of_space(a, b.syms[old].decls[0]), 2567, CONST_ENUM_MERGES.clone())
-        }
-        _ => b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
+        _ => b.clash(a, name, a.parent(name), old)
     }
-}
-
-/// The name of an enum or a namespace, or the declaration itself when it is neither.
-pub fn name_of_space(a: syntax.Ast, decl: u32) -> u32 {
-    if a.nodes[decl].data is .Enum { .. } | .Namespace { .. } { a.children(decl)[0] } else { decl }
 }
 
 /// Notes a namespace that leaves a table at run time. roblox-ts refuses the first of them when
@@ -223,7 +223,7 @@ pub fn Bound.declare_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     let .ImportAlias { name, mods, .. } = a.nodes[id].data else { return }
     let .Ident(text) = a.nodes[name].data else { return }
     if b.held(text, .Value) is .Some(_) || b.held(text, .Type) is .Some(_) || b.held(text, .Space) is .Some(_) {
-        b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.")
+        b.report(id, 2440, "Import declaration conflicts with local declaration of '$text'.")
         return
     }
     let sym = b.symbol(text, .ImportAlias, id, mods.exported)
@@ -336,9 +336,10 @@ pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     let sym = b.of[name]
     if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { return }
     if b.find(text, .Space) is .None {
-        b.report(first, 2503, "Cannot find namespace '$text'.")
+        b.no_space(a, first, text)
     } else {
-        b.report(target, 2694, "Namespace '$text' has no exported member '${a.text(target)}'.")
+        let .Member { object, name: wanted, .. } = a.nodes[target].data else { return }
+        b.no_export(a, target, object, b.find(text, .Space) ?? NO_SYM, wanted, .Value)
     }
 }
 
@@ -386,7 +387,7 @@ pub fn Checker.check_namespace(mut c: Checker, a: syntax.Ast, id: u32) {
     }
     let up = a.parent(id)
     let at_top = a.nodes[up].data is .File(_) | .Namespace { .. } | .Global(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
-    if !at_top { c.report(id, 1235, "A namespace declaration is only allowed at the top level of a namespace or module.") }
+    if !at_top { c.report_over(id, .Some(a.first_word(id)), 1235, "A namespace declaration is only allowed at the top level of a namespace or module.") }
     c.statements(a, space_body(a, body))
 }
 

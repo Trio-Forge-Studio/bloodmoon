@@ -617,11 +617,11 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     let ret = c.outer_return(a, func, inner)
     if !c.answered() {
         ret = ANY
-        let why = "implicitly has return type 'any' because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."
-        if named_by(a, func) is .Some(name) {
-            c.f.circles.push(Diag { node: name, code: 7023, text: "'${a.text(name)}' $why" })
+        let why = "because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."
+        if name_place(a, func) is .Some(at) {
+            c.f.circles.push(Diag { node: at.0, code: 7023, text: "'${at.2}' implicitly has return type 'any' $why", span: at.1 })
         } else {
-            c.f.circles.push(Diag { node: func, code: 7024, text: "Function $why" })
+            c.f.circles.push(Diag { node: func, code: 7024, text: "Function implicitly has return type 'any' $why" })
         }
     }
     c.t.sigs[sig].ret = ret
@@ -629,15 +629,28 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     ret
 }
 
-/// The name of a function: its own, or that of what it is assigned to.
-priv fn named_by(a: syntax.Ast, func: u32) -> Option<u32> {
-    if a.nodes[func].data is .Func { name: .Some(name), .. } { return .Some(name) }
-    match a.nodes[a.parent(func)].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => .Some(key)
-        .PatItem { name, .. } | .Decl { name, .. } => if a.nodes[name].data is .Ident(_) { .Some(name) } else { .None }
-        .Assign { left, .. } => if a.nodes[left].data is .Ident(_) | .Member { .. } | .Index { .. } { .Some(left) } else { .None }
-        _ => .None
+/// The name a function has, or that of what holds it: a node, the bytes when that is not all of
+/// the node, and the text.
+priv fn name_place(a: syntax.Ast, func: u32) -> Option<(u32, Option<(u32, u32)>, str)> {
+    let at = func
+    if a.nodes[func].data is .Func { name: .Some(name), .. } {
+        at = name
+    } else {
+        match a.nodes[a.parent(func)].data {
+            .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => { at = key }
+            .PatItem { name, .. } => { at = name }
+            .Decl { name, .. } if a.nodes[name].data is .Ident(_) => { at = name }
+            .Assign { left, .. } if a.nodes[left].data is .Ident(_) => { at = left }
+            .Assign { left, .. } if a.nodes[left].data is .Member { .. } => {
+                let .Member { object, name, .. } = a.nodes[left].data else { return .None }
+                return .Some((left, .Some(a.after_dot(object, name)), name.clone()))
+            }
+            .Assign { left, .. } if a.nodes[left].data is .Index { .. } => { at = a.children(left)[1] }
+            _ => { return .None }
+        }
     }
+    let n = a.nodes[at]
+    .Some((at, .None, a.files[a.file_of(at)].text[n.start.to_u64()..n.end.to_u64()].clone()))
 }
 
 /// The function a node belongs to, or its file. An instance's field is one too: it is set

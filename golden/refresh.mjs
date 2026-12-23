@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import "../oracle/guesses.mjs";
 import { diagnose } from "../oracle/diagnose.mjs";
 
 const project = path.join(import.meta.dirname, "../oracle");
@@ -55,6 +56,11 @@ const kept = `${project}/node_modules/.cache/refused.json`;
 const reader = fs.readFileSync(`${project}/diagnose.mjs`, "utf8") + fs.readFileSync(`${project}/package.json`, "utf8");
 const key = id => createHash("sha1").update(`${reader}\0${path.extname(id)}\0${texts[id]}`).digest("hex");
 const known = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, "utf8")) : {};
+// Names that were not found when a guess at them was still counted for all files together.
+if (!known.guesses) {
+	for (const k in known) if (known[k].some(d => ["TS2304", "TS2311", "TS2503", "TS2580", "TS2581", "TS2582", "TS2583", "TS2584", "TS2867", "TS2868", "TS18004"].includes(d.code))) delete known[k];
+	known.guesses = [true];
+}
 const fresh = Object.keys(texts).filter(id => !known[key(id)]);
 const asked = fresh.length > 0 ? diagnose(Object.fromEntries(fresh.map(id => [id, texts[id]]))) : {};
 for (const id of fresh) known[key(id)] = asked[id];

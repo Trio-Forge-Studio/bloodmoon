@@ -38,21 +38,21 @@ print(CE[n]);
 print(CE["X"]);
 print(CE.Z);
 print(Num.Z);
-print(Num["Z"]); // differs: the message or its place
+print(Num["Z"]);
 print(Num[n], Num[num]);
-print(Str[n]); // wording: the message
-print(Str[s]); // wording: the message
+print(Str[n]);
+print(Str[s]);
 print(DE[n]);
 const c3: keyof typeof Num = "A";
 const c4: keyof typeof Num = "Z";
 const c5: typeof Num = Num;
 const c6: typeof Num.A = Num.A;
-const c7: Num.Z = 1; // differs: the message or its place
+const c7: Num.Z = 1;
 const c8: Nope.Z = 1;
 const c9: CE.X = 1;
 enum F1 { A = "a", B }
 enum F2 { A = f, B }
-enum F3 { A = "a", A = "b" } // differs: the message or its place
+enum F3 { A = "a", A = "b" }
 enum F4 { 1 = 2 }
 enum F5 { A = B, B = 1 }
 enum F6 { A = A }
@@ -108,7 +108,7 @@ const k1: object = Num;
 const k2: { A: string } = Other;
 const k3 = num || 5, k4 = str && 1;
 function k5<T extends Other>(x: T): T { return x; } const k6: Other.A = k5(Other.A);
-delete Num.A; // differs: the message or its place
+delete Num.A;
 const enum L { A } declare namespace L { const v: number; } print(L.A);
 declare namespace L { const v: number; } const enum L { A } print(L.v);
 namespace M1 { export const x = 1; } namespace M1 { export const y = 1; } const s1: string = 1;

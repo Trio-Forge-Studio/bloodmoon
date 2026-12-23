@@ -50,7 +50,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { xs.map(v => v + 1).push("a"); }
 { xs.push("a"); }
 { xs[0] = "a"; }
-{ xs["a"]; } // differs: the message or its place
+{ xs["a"]; }
 { const a: string[] = xs; }
 { const a = (q) => q; }
 { const a: (q: number) => string = q => q; }

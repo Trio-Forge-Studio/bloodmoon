@@ -1,0 +1,138 @@
+namespace check
+
+// What TypeScript says of a name that nothing declares.
+
+/// How many missing names TypeScript looks for something alike for: of a whole program, but
+/// here of each file, so that a file says the same with others beside it.
+const MOST_GUESSES: u64 = 10
+
+/// Types without a declaration, which stand before the global names. Each is known by the
+/// interface with its methods.
+const PRIMITIVES: [(str, str); 6] = [
+    ("string", "String"), ("number", "Number"), ("boolean", "Boolean"), ("object", "Object"), ("bigint", "BigInt"),
+    ("symbol", "Symbol")
+]
+
+/// Reports that nothing called `name` can be used as `what` at `id`.
+pub fn Bound.no_name(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Meaning) {
+    let file = a.file_of(id).to_u32()
+    let asked = b.guesses.lookup(file) ?? 0
+    b.guesses.insert(file, asked + 1)
+    if lib_of(name) is .None && asked < MOST_GUESSES && b.nearest(name, what) is .Some(near) {
+        if what == Meaning.Space { return b.report(id, 2833, "Cannot find namespace '$name'. Did you mean '$near'?") }
+        return b.report(id, 2552, "Cannot find name '$name'. Did you mean '$near'?")
+    }
+    if what == Meaning.Space { return b.report(id, 2503, "Cannot find namespace '$name'.") }
+    let said = not_found(a, id, name)
+    b.report(id, said.0, said.1.clone())
+}
+
+/// The code and the words for a name that is nowhere.
+priv fn not_found(a: syntax.Ast, id: u32, name: str) -> (u32, str) {
+    let lost = "Cannot find name '$name'."
+    match name {
+        "document" | "console" => (2584, "$lost Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.")
+        "$" => (2581, "$lost Do you need to install type definitions for jQuery? Try `npm i --save-dev @types/jquery`.")
+        "describe" | "suite" | "it" | "test" => (2582, "$lost Do you need to install type definitions for a test runner? Try `npm i --save-dev @types/jest` or `npm i --save-dev @types/mocha`.")
+        "process" | "require" | "Buffer" | "module" => (2580, "$lost Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.")
+        "Bun" => (2867, "$lost Do you need to install type definitions for Bun? Try `npm i --save-dev @types/bun`.")
+        "Map" | "Set" | "Promise" | "Symbol" | "WeakMap" | "WeakSet" | "Iterator" | "AsyncIterator" | "SharedArrayBuffer" | "Atomics" | "AsyncIterable" | "AsyncIterableIterator" | "AsyncGenerator" | "AsyncGeneratorFunction" | "BigInt" | "Reflect" | "BigInt64Array" | "BigUint64Array" => (2583, "$lost Do you need to change your target library? Try changing the 'lib' compiler option to '${lib_of(name) ?? "es2015"}' or later.")
+        _ => {
+            let up = a.nodes[a.parent(id)].data
+            if name == "await" && up is .Call { .. } { return (2311, "$lost Did you mean to write this in an async function?") }
+            if up is .Short(_) | .ShortInit { .. } { return (18004, "No value exists in scope for the shorthand property '$name'. Either declare one or provide an initializer.") }
+            (2304, lost)
+        }
+    }
+}
+
+/// The name in reach that `name` is most like, looking outwards.
+priv fn Bound.nearest(b: Bound, name: str, what: Meaning) -> Option<str> {
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let known: Vec<str> = []
+        if i == 0 && what == Meaning.Type {
+            for p in PRIMITIVES {
+                if b.scopes[0].types.contains(p.1) { known.push(p.0.clone()) }
+            }
+        }
+        b.names_like(b.scopes[i], what, mut known)
+        if b.scopes[i].owner != NO_SYM && b.members.get_view(b.scopes[i].owner) is .Some(held) { b.names_like(held, what, mut known) }
+        if syntax.closest(name, known) is .Some(near) { return .Some(near) }
+    }
+    .None
+}
+
+/// Adds the names of `s` that can be used as `what`.
+priv fn Bound.names_like(b: Bound, s: Scope, what: Meaning, mut known: Vec<str>) {
+    let all = match what {
+        .Value => s.values.keys_view()
+        .Type => s.types.keys_view()
+        .Space => s.spaces.keys_view()
+    }
+    for name in all {
+        let .Some(sym) = s.look(name, what) else { continue }
+        if !b.passes(sym, what) && b.through(sym, what) is .Some(_) { known.push(name.clone()) }
+    }
+}
+
+/// What the exports `held` have that is most like `name`.
+pub fn Bound.nearest_export(b: Bound, owner: u32, name: str) -> Option<str> {
+    let .Some(held) = b.members.get_view(owner) else { return .None }
+    let known: Vec<str> = []
+    for what in [Meaning.Value, Meaning.Type, Meaning.Space] {
+        for text in what_names(held, what) {
+            if !known.contains(text) { known.push(text.clone()) }
+        }
+    }
+    // The members of an enum are no exports.
+    if b.syms[owner].kind is .Enum | .ConstEnum { return .None }
+    syntax.closest(name, known)
+}
+
+priv fn what_names(s: Scope, what: Meaning) -> Vec<str> {
+    match what {
+        .Value => [n.clone() for n in s.values.keys_view()]
+        .Type => [n.clone() for n in s.types.keys_view()]
+        .Space => [n.clone() for n in s.spaces.keys_view()]
+    }
+}
+
+/// Reports a name that stands before a `.` in a type and is no namespace.
+pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
+    if name == "" { return }
+    let .Some(sym) = b.find(name, .Type) else { return b.no_name(a, id, name, .Space) }
+    let up = a.parent(id)
+    if a.nodes[up].data is .TQualified { space, name: wanted, .. } && space == id {
+        for d in b.syms[sym].decls {
+            let .Interface { members, .. } | .Class { members, .. } = a.nodes[d].data else { continue }
+            for m in members {
+                let key = match a.nodes[m].data {
+                    .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
+                    _ => { continue }
+                }
+                if member_name(a, key) == Option<str>.Some(wanted.clone()) {
+                    return b.report(up, 2713, "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?")
+                }
+            }
+        }
+    }
+    b.report(id, 2702, "'$name' only refers to a type, but is being used as a namespace here.")
+}
+
+/// Reports a namespace without the export `name`, written after `left`.
+pub fn Bound.no_export(mut b: Bound, a: syntax.Ast, id: u32, left: u32, owner: u32, name: str, what: Meaning) {
+    if name == "" { return }
+    let span: Option<(u32, u32)> = .Some(a.after_dot(left, name))
+    let space = a.text(left)
+    if b.nearest_export(owner, name) is .Some(near) {
+        b.diags.push(Diag { node: id, code: 2724, text: "'$space' has no exported member named '$name'. Did you mean '$near'?", span })
+    } else if what == Meaning.Space && b.member_of(owner, name, .Type) is .Some(_) {
+        let up = a.parent(id)
+        let .TQualified { name: wanted, .. } | .Member { name: wanted, .. } = a.nodes[up].data else { return }
+        b.diags.push(Diag { node: up, code: 2713, text: "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?", span: .Some(a.after_dot(id, wanted)) })
+    } else {
+        b.diags.push(Diag { node: id, code: 2694, text: "Namespace '$space' has no exported member '$name'.", span })
+    }
+}
