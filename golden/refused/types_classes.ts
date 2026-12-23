@@ -1,0 +1,186 @@
+class Base {
+	public open = 1;
+	protected kept = 2;
+	private hidden = 3;
+	readonly fixed = 4;
+	static count = 0;
+	private static secret = 1;
+	protected static shared = 1;
+	method() {
+		return this.hidden + Base.secret;
+	}
+	protected guarded(other: Base) {
+		return other.kept;
+	}
+	private closed() {}
+	static make() {
+		return new Base();
+	}
+}
+class Derived extends Base {}
+abstract class Abstract {
+	abstract title: string;
+	abstract area(): number;
+	protected abstract inner(): void;
+	size = 1;
+}
+class Locked {
+	private constructor() {}
+	static open() {
+		return new Locked();
+	}
+}
+class Half {
+	protected constructor() {}
+}
+class Other {
+	private hidden = 3;
+	open = 1;
+}
+class Box<T> {
+	constructor(public value: T) {}
+}
+interface Shape {
+	area(): number;
+	name?: string;
+}
+declare const base: Base;
+declare const flag: boolean;
+// ---
+base.open;
+base.kept;
+base.hidden;
+base.guarded(base);
+base.closed();
+base.fixed = 5;
+base.open = 5;
+base.nothing;
+base.count;
+Base.count;
+Base.open;
+Base.secret;
+Base.shared;
+Base.nothing;
+Base = Derived;
+Base();
+new base();
+new Abstract();
+new Locked();
+new Half();
+new Base(1);
+new Box();
+new Box<number>("a");
+const b1: Box<string> = new Box(1);
+const b2: Base = new Derived();
+const b3: Derived = base;
+const b4: Base = new Other();
+const b5: Other = base;
+const b6: { open: number } = base;
+const b7: { kept: number } = base;
+const b8: new () => Base = Base;
+const b9: new () => Abstract = Abstract;
+const b10: abstract new () => Abstract = Abstract;
+const b11: new () => Locked = Locked;
+const b12: Base = { open: 1 };
+const b13: Box = new Box(1);
+const b14: Base<string> = base;
+class C1 extends base {}
+class C2 extends C2 {}
+class C3 extends Box {}
+class C4 extends Box<string, number> {}
+class C5 extends Later {}
+class C6 extends Locked {}
+class C7 extends Half {}
+class C8 extends Abstract {}
+class C9 extends Abstract { title = "a"; area() { return 1; } inner() {} }
+class C10 extends Abstract { title = "a"; area() { return "b"; } protected inner() {} }
+class C11 extends Base { open = "a"; }
+class C12 extends Base { method() { return "a"; } }
+class C13 extends Base { protected open = 1; }
+class C14 extends Base { kept = 2; }
+class C15 extends Base { private hidden = 3; }
+class C16 extends Base { hidden = 3; }
+class C18 extends Base { open() { return 1; } }
+class C19 extends Base { static count = "a"; }
+class C20 extends Base { override method() { return 1; } }
+class C21 extends Base { override missing() {} }
+class C22 { override missing() {} }
+class C23 extends Base { static override missing() {} }
+class C24 implements Shape { area() { return 1; } }
+class C25 implements Shape {}
+class C26 implements Shape { area() { return "a"; } }
+class C27 implements Shape { private area() { return 1; } }
+class C28 implements Shape { area() { return 1; } name = 1; }
+class C29 implements Base { open = 1; }
+class C30 implements Box<string> { value = "a"; }
+class C31 { x: number; }
+class C32 { x: number | undefined; }
+class C33 { x?: number; }
+class C34 { x!: number; }
+class C35 { x: number; constructor() { this.x = 1; } }
+class C36 { x: number; constructor() { if (flag) this.x = 1; } }
+class C37 { x: number; constructor() { if (flag) this.x = 1; else this.x = 2; } }
+class C38 { x: number; constructor() { print(this.x); this.x = 1; } }
+class C39 { x: number; constructor() { if (flag) return; this.x = 1; } }
+class C40 { x: number; y = this.x; constructor() { this.x = 1; } }
+class C41 { x = this.y; y = 1; }
+class C42 { static x = C42.y; static y = 1; }
+class C43 { static x: number; }
+class C44 { x; }
+class C45 { x = 1; x = 2; }
+class C46 { x = 1; x() {} }
+class C47 { x() {} x() {} }
+class C48 { static x = 1; x = 2; }
+class C49 { x(): void; }
+class C50 { x(): void; y() {} }
+class C51 { x(): void; x(a?: number) {} }
+class C52 { constructor(); }
+class C53 { constructor() {} constructor(a: number) {} }
+class C54 { static x(): void; x(a?: number) {} }
+class C55 { abstract x(): void; }
+abstract class C56 { abstract x() {} }
+abstract class C57 { private abstract x(): void; }
+abstract class C58 { abstract x = 1; }
+abstract class C59 { static abstract x(): void; }
+class C60 extends Base { constructor() {} }
+class C61 extends Base { constructor() { this.open = 1; super(); } }
+class C62 extends Base { constructor() { super(1); } }
+class C63 { constructor() { super(); } }
+class C64 extends Base { method() { super(); return 1; } }
+class C65 extends Base { method() { return super.open; } }
+class C66 extends Base { method() { return super.method(); } }
+class C67 extends Base { method() { return super.nothing(); } }
+class C68 extends Abstract { title = "a"; area() { return super.area(); } inner() {} }
+class C69 { method() { return super.method(); } }
+class C70 extends Base { method() { return () => super.method(); } }
+class C71 extends Base { constructor() { const f = () => super(); f(); } }
+class C72 extends Base { x = 1; constructor() { print(1); super(); } }
+class C73 extends Base { x = 1; constructor() { if (flag) super(); } }
+class C74 { static x: T; }
+class C75<T> { static x: T; }
+class C76<T> { static x(a: T) {} }
+class C77 { constructor(readonly x: number) { this.x = 2; } set() { this.x = 3; } }
+class C78 { readonly x = 1; constructor() { this.x = 2; } }
+class C79 { constructor(private x: number) {} } new C79(1).x;
+class C80 extends Base { peek(a: Base, b: C80) { return b.kept; } }
+class C81 extends Base { peek(a: Base, b: C80) { return a.kept; } }
+class C82 extends Base { peek() { return this.hidden; } }
+class C83 { x(a) {} }
+class C84 { x({ a }) {} }
+class C85 { x(...a) {} }
+class C86 { static x() { return this.y; } y = 1; }
+class C87 { x() { return y; } y = 1; }
+class C88 { x(): number {} }
+class C89 { constructor() { return 1; } }
+class C90 { method(public x: number) {} }
+class C91 { constructor(public x: number); constructor(x: number) {} }
+class C92 { readonly method() {} }
+class C93 { private x = 1; } class D93 extends C93 { x = 1; }
+class C94 {} class C94 {}
+const C95 = class Inner {}; Inner;
+class C96 { get(): this { return new C96(); } }
+class C97 { a() { return this.b(); } b() { return this.a(); } }
+class C98 { a = this.b; b = this.a; }
+class C99 { a() { this.b(); } b() { this.a(); } }
+class Later {}
+class C100 extends Base { size = () => 2; } class C101 extends C100 { size() { return 1; } }

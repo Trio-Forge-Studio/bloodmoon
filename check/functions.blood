@@ -486,10 +486,12 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
     if ret is .Some(r) { c.check_return_type(a, func, r, c.t.sigs[sig].ret) }
     let declared = c.inner_return(a, func, whole)
     wanted = c.inner_return(a, func, wanted)
+    c.enter_ctor(a, func)
     let answer: u32 = VOID
     if a.nodes[body].data is .Block(stmts) {
         c.funcs.push(FuncFrame { func, declared, wanted, returns: [], bare: false, never: false, asking })
         c.statements(a, stmts)
+        c.leave_ctor(a, func)
         let top = c.funcs.len() - 1
         let returns = c.funcs[top].returns.clone()
         let bare = c.funcs[top].bare
@@ -574,6 +576,9 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
             let raw = c.expr(a, e, c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top].wanted }))
             let given = c.return_value(a, func, raw)
             if declared is .Some(to) { c.expect_assignable(a, e, given, to, 2322) }
+            if a.nodes[a.parent(func)].data is .Ctor { .. } && c.f.sigs.lookup(func) is .Some(made) && !c.assignable(a, given, c.t.sigs[made].ret) {
+                c.report(e, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")
+            }
             if given == NEVER { c.funcs[top].never = true }
             c.funcs[top].returns.push(given)
         }
@@ -584,6 +589,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         }
         c.funcs[top].bare = true
     }
+    c.leave_ctor(a, func)
     c.leaves_by_return()
     c.flow.dead = true
 }
