@@ -33,6 +33,8 @@ blood check && blood lint     # before every pull request
 To see where the checker's types or errors differ from TypeScript's, over every fixture or in
 one file: `blood build --dev -o bloodmoon.exe`, then `node oracle/types.mjs --compare [FILE.ts]`.
 Lowering reads those types, so a difference there is often wrong Luau elsewhere.
+`node oracle/tree.mjs --compare [FILE.ts]` does the same for the parser's tree. When you add a
+node, name it in `syntax/dump.blood` and there.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
   area, rather than growing someone else's.
