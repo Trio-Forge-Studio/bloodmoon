@@ -95,29 +95,30 @@ pub fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
 
 pub fn is_word_part(c: u8) -> bool { is_word_start(c) || is_digit(c) }
 
-pub fn byte_at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+@inline
+pub fn byte_at(s: [u8], i: u64) -> u8 { if i < s.len() { s[i] } else { 0 } }
 
 /// The length of the mark some editors put at the start of a file.
 priv fn mark_len(s: str) -> u64 { if byte_at(s, 0) == 0xEF && byte_at(s, 1) == 0xBB && byte_at(s, 2) == 0xBF { 3 } else { 0 } }
 
 /// The first offset at or after `from` that is not white space or a comment.
-pub fn skip_trivia(s: str, from: u64, mut newline: bool) -> u64 fails { Syntax } {
+pub fn skip_trivia(s: [u8], from: u64, mut newline: bool) -> u64 fails { Syntax } {
     let i = from
     while i < s.len() {
-        let c = s.byte(i)
+        let c = s[i]
         if c == '\n' {
             newline = true
             i += 1
         } else if c == ' ' || c == '\t' || c == '\r' {
             i += 1
         } else if c == '/' && byte_at(s, i + 1) == '/' {
-            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+            while i < s.len() && s[i] != '\n' { i += 1 }
         } else if c == '/' && byte_at(s, i + 1) == '*' {
             let open = i
             i += 2
             while !(byte_at(s, i) == '*' && byte_at(s, i + 1) == '/') {
                 if i >= s.len() { fail Syntax { at: open.to_u32(), text: "this comment is never closed" } }
-                if s.byte(i) == '\n' { newline = true }
+                if s[i] == '\n' { newline = true }
                 i += 1
             }
             i += 2
@@ -129,10 +130,10 @@ pub fn skip_trivia(s: str, from: u64, mut newline: bool) -> u64 fails { Syntax }
 }
 
 /// Scans template text from `from` to its `${` or closing backquote. `.0` is whether it closed.
-priv fn template_end(s: str, from: u64, open: u64) -> (bool, u64) fails { Syntax } {
+priv fn template_end(s: [u8], from: u64, open: u64) -> (bool, u64) fails { Syntax } {
     let i = from
     while i < s.len() {
-        let c = s.byte(i)
+        let c = s[i]
         if c == '\\' {
             i += 2
         } else if c == '`' {
@@ -146,11 +147,11 @@ priv fn template_end(s: str, from: u64, open: u64) -> (bool, u64) fails { Syntax
     fail Syntax { at: open.to_u32(), text: "this template string is never closed" }
 }
 
-priv fn string_end(s: str, open: u64) -> u64 fails { Syntax } {
-    let quote = s.byte(open)
+priv fn string_end(s: [u8], open: u64) -> u64 fails { Syntax } {
+    let quote = s[open]
     let i = open + 1
     while i < s.len() {
-        let c = s.byte(i)
+        let c = s[i]
         if c == quote { return i + 1 }
         if c == '\n' { break }
         i += if c == '\\' { 2 } else { 1 }
@@ -158,10 +159,10 @@ priv fn string_end(s: str, open: u64) -> u64 fails { Syntax } {
     fail Syntax { at: open.to_u32(), text: "this string is never closed" }
 }
 
-priv fn number_end(s: str, start: u64) -> u64 {
+priv fn number_end(s: [u8], start: u64) -> u64 {
     let i = start
     let second = byte_at(s, i + 1)
-    if s.byte(i) == '0' && (second == 'x' || second == 'X' || second == 'b' || second == 'B' || second == 'o' || second == 'O') {
+    if s[i] == '0' && (second == 'x' || second == 'X' || second == 'b' || second == 'B' || second == 'o' || second == 'O') {
         i += 2
         while is_word_part(byte_at(s, i)) { i += 1 }
         return i
@@ -179,43 +180,73 @@ priv fn number_end(s: str, start: u64) -> u64 {
     i
 }
 
-/// Longest first, so the first match is the right one.
-const MARKS: [(str, Tok); 52] = [
-    ("??=", Tok.QuestionQuestionEq), ("...", Tok.Ellipsis), ("===", Tok.EqEqEq), ("!==", Tok.BangEqEq),
-    ("<<=", Tok.LtLtEq), ("**=", Tok.StarStarEq), ("&&=", Tok.AmpAmpEq), ("||=", Tok.PipePipeEq),
-    ("??", Tok.QuestionQuestion), ("=>", Tok.Arrow), ("==", Tok.EqEq), ("!=", Tok.BangEq),
-    ("<=", Tok.LtEq), ("<<", Tok.LtLt), ("++", Tok.PlusPlus), ("+=", Tok.PlusEq),
-    ("--", Tok.MinusMinus), ("-=", Tok.MinusEq), ("**", Tok.StarStar), ("*=", Tok.StarEq),
-    ("/=", Tok.SlashEq), ("%=", Tok.PercentEq), ("&&", Tok.AmpAmp), ("&=", Tok.AmpEq),
-    ("||", Tok.PipePipe), ("|=", Tok.PipeEq), ("^=", Tok.CaretEq), ("(", Tok.LParen),
-    (")", Tok.RParen), ("[", Tok.LBracket), ("]", Tok.RBracket), (".", Tok.Dot),
-    (";", Tok.Semi), (",", Tok.Comma), (":", Tok.Colon), ("?", Tok.Question),
-    ("@", Tok.At), ("#", Tok.Hash), ("=", Tok.Eq), ("!", Tok.Bang),
-    ("<", Tok.Lt), (">", Tok.Gt), ("+", Tok.Plus), ("-", Tok.Minus),
-    ("*", Tok.Star), ("/", Tok.Slash), ("%", Tok.Percent), ("&", Tok.Amp),
-    ("|", Tok.Pipe), ("^", Tok.Caret), ("~", Tok.Tilde), ("{", Tok.LBrace)
-]
-
-priv fn mark_matches(s: str, at: u64, mark: str) -> bool {
-    for i in 0..mark.len() {
-        if byte_at(s, at + i) != mark.byte(i) { return false }
+/// The mark at `i` and its length, or `Eof` when there is none. `>` is left alone.
+priv fn mark_at(s: [u8], i: u64) -> (Tok, u64) {
+    let next = byte_at(s, i + 1)
+    match s[i] {
+        '(' => (.LParen, 1)
+        ')' => (.RParen, 1)
+        '[' => (.LBracket, 1)
+        ']' => (.RBracket, 1)
+        '{' => (.LBrace, 1)
+        ';' => (.Semi, 1)
+        ',' => (.Comma, 1)
+        ':' => (.Colon, 1)
+        '@' => (.At, 1)
+        '#' => (.Hash, 1)
+        '~' => (.Tilde, 1)
+        '>' => (.Gt, 1)
+        '.' => if next == '.' && byte_at(s, i + 2) == '.' { (.Ellipsis, 3) } else { (.Dot, 1) }
+        '=' => if next == '=' {
+            if byte_at(s, i + 2) == '=' { (.EqEqEq, 3) } else { (.EqEq, 2) }
+        } else if next == '>' {
+            (.Arrow, 2)
+        } else {
+            (.Eq, 1)
+        }
+        '!' => if next != '=' { (.Bang, 1) } else if byte_at(s, i + 2) == '=' { (.BangEqEq, 3) } else { (.BangEq, 2) }
+        '<' => if next == '<' {
+            if byte_at(s, i + 2) == '=' { (.LtLtEq, 3) } else { (.LtLt, 2) }
+        } else {
+            with_eq(next, .LtEq, .Lt)
+        }
+        '?' => doubled(s, i, .QuestionQuestionEq, .QuestionQuestion, .Question)
+        '*' => if next == '=' { (.StarEq, 2) } else { doubled(s, i, .StarStarEq, .StarStar, .Star) }
+        '&' => if next == '=' { (.AmpEq, 2) } else { doubled(s, i, .AmpAmpEq, .AmpAmp, .Amp) }
+        '|' => if next == '=' { (.PipeEq, 2) } else { doubled(s, i, .PipePipeEq, .PipePipe, .Pipe) }
+        '+' => if next == '+' { (.PlusPlus, 2) } else { with_eq(next, .PlusEq, .Plus) }
+        '-' => if next == '-' { (.MinusMinus, 2) } else { with_eq(next, .MinusEq, .Minus) }
+        '/' => with_eq(next, .SlashEq, .Slash)
+        '%' => with_eq(next, .PercentEq, .Percent)
+        '^' => with_eq(next, .CaretEq, .Caret)
+        _ => (.Eof, 0)
     }
-    true
+}
+
+@inline
+priv fn with_eq(next: u8, both: Tok, alone: Tok) -> (Tok, u64) { if next == '=' { (both, 2) } else { (alone, 1) } }
+
+/// A mark that may be written twice, and then be followed by `=`.
+@inline
+priv fn doubled(s: [u8], i: u64, with: Tok, twice: Tok, once: Tok) -> (Tok, u64) {
+    if byte_at(s, i + 1) != s[i] { return (once, 1) }
+    if byte_at(s, i + 2) == '=' { (with, 3) } else { (twice, 2) }
 }
 
 /// Splits `s` into tokens, always ending in `Eof`.
 pub fn scan(s: str) -> Vec<Token> fails { Syntax } {
-    let out: Vec<Token> = []
+    let out = Vec.with_capacity<Token>(s.len() / 8 + 16)
     scan_from(s, 0, [], false, mut out)?
     out
 }
 
 /// Scans from `from` on, adding to `out`. `open` holds the braces already open there, true
 /// for a template's `${`. With `until_closed`, closing the last of them ends the scan too.
-pub fn scan_from(s: str, from: u64, open: Vec<bool>, until_closed: bool, mut out: Vec<Token>) fails { Syntax } {
+pub fn scan_from(text: str, from: u64, open: Vec<bool>, until_closed: bool, mut out: Vec<Token>) fails { Syntax } {
+    let s: [u8] = text
     // Open braces, true when the brace is a template's `${`.
     let braces = open.clone()
-    let i = if from == 0 { mark_len(s) } else { from }
+    let i = if from == 0 { mark_len(text) } else { from }
     loop {
         let newline = false
         i = skip_trivia(s, i, mut newline)?
@@ -224,7 +255,7 @@ pub fn scan_from(s: str, from: u64, open: Vec<bool>, until_closed: bool, mut out
             out.push(Token { tok: .Eof, start: start.to_u32(), end: start.to_u32(), newline })
             break
         }
-        let c = s.byte(i)
+        let c = s[i]
         let tok: Tok = .Eof
         if is_word_start(c) {
             while is_word_part(byte_at(s, i)) { i += 1 }
@@ -253,13 +284,9 @@ pub fn scan_from(s: str, from: u64, open: Vec<bool>, until_closed: bool, mut out
             i += 2
             tok = .QuestionDot
         } else {
-            for m in MARKS {
-                if mark_matches(s, i, m.0) {
-                    tok = m.1
-                    i += m.0.len()
-                    break
-                }
-            }
+            let mark = mark_at(s, i)
+            tok = mark.0
+            i += mark.1
             if tok == Tok.Eof { fail Syntax { at: start.to_u32(), text: "this character is not TypeScript" } }
             if tok == Tok.LBrace { braces.push(false) }
         }
