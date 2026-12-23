@@ -20,25 +20,27 @@ pub fn member_name(a: syntax.Ast, key: u32) -> Option<str> {
 pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     let .Enum { name, members, is_const, mods } = a.nodes[id].data else { return }
     let .Ident(text) = a.nodes[name].data else { return }
-    let top = b.scopes.len() - 1
     let kind: SymKind = if is_const { .ConstEnum } else { .Enum }
-    let value = b.scopes[top].values.lookup(text)
-    let sym = value ?? b.scopes[top].types.lookup(text) ?? NO_SYM
+    let sym = b.held(text, .Value) ?? b.held(text, .Type) ?? b.held(text, .Space) ?? NO_SYM
+    if sym != NO_SYM && b.syms[sym].kind is .Namespace {
+        b.report(name, 0, "Bloodmoon does not support an enum merged with a namespace")
+        b.of[name] = sym
+        return
+    }
     if sym != NO_SYM && b.syms[sym].kind != kind {
-
         b.report(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
         b.of[name] = sym
         return
     }
     if sym == NO_SYM {
-        sym = b.syms.len().to_u32()
-        b.syms.push(Symbol { name: text.clone(), kind, decls: [], exported: mods.exported, assigned: false, lib: b.lib })
-        b.scopes[top].values.insert(text.clone(), sym)
-        b.scopes[top].types.insert(text.clone(), sym)
-        b.scopes[top].spaces.insert(text.clone(), sym)
+        sym = b.symbol(text, kind, id, mods.exported)
+        b.put(text, .Value, sym)
+        b.put(text, .Type, sym)
+        b.put(text, .Space, sym)
         b.members.insert(sym, Scope.new())
+    } else {
+        b.syms[sym].decls.push(id)
     }
-    b.syms[sym].decls.push(id)
     b.of[name] = sym
     let held = b.members.lookup(sym) ?? Scope.new()
     for m in members {
@@ -49,7 +51,7 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
             continue
         }
         let member = b.syms.len().to_u32()
-        b.syms.push(Symbol { name: own.clone(), kind: .EnumMember, decls: [m], exported: false, assigned: false, lib: b.lib })
+        b.syms.push(Symbol { name: own.clone(), kind: .EnumMember, decls: [m], exported: false, home: NO_SYM, assigned: false, lib: b.lib })
         held.values.insert(own.clone(), member)
         held.types.insert(move own, member)
         b.of[key] = member
@@ -78,8 +80,8 @@ pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
     b.visit_all(a, args)
     let owner = b.visit_space(a, space)
     if owner == NO_SYM { return }
-    let found: Option<u32> = if b.members.get_view(owner) is .Some(held) { held.types.lookup(name) } else { .None }
-    if found is .Some(sym) {
+    let found = b.member_of(owner, name, .Type)
+    if found is .Some(held) && b.through(held, .Type) is .Some(sym) {
         b.of[id] = sym
         return
     }
@@ -91,17 +93,13 @@ pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
     let found: Option<u32> = .None
     match a.nodes[id].data {
         .Ident(name) => {
-            let i = b.scopes.len()
-            while i > 0 && found is .None {
-                i -= 1
-                found = b.scopes[i].spaces.lookup(name)
-            }
+            found = b.find(name, .Space)
             if found is .None { b.report(id, 2503, "Cannot find namespace '$name'.") }
         }
         .Member { object, name, .. } => {
             let owner = b.visit_space(a, object)
             if owner == NO_SYM { return NO_SYM }
-            if b.members.get_view(owner) is .Some(held) { found = held.spaces.lookup(name) }
+            if b.member_of(owner, name, .Space) is .Some(held) { found = b.through(held, .Space) }
             if found is .None { b.report(id, 2694, "Namespace '${a.text(object)}' has no exported member '$name'.") }
         }
         _ => {}
@@ -113,18 +111,7 @@ pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
 
 // ---- Constants ----
 
-/// The symbol that `A` or `A.B.C` names, or `NO_SYM`.
-pub fn Checker.entity(c: Checker, a: syntax.Ast, id: u32) -> u32 {
-    match a.nodes[id].data {
-        .Ident(_) => c.b.of[id]
-        .Member { object, name, .. } => {
-            let owner = c.entity(a, object)
-            if owner == NO_SYM { return NO_SYM }
-            if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) ?? NO_SYM } else { NO_SYM }
-        }
-        _ => NO_SYM
-    }
-}
+
 
 /// The enum a member belongs to.
 pub fn enum_of(a: syntax.Ast, member: u32) -> u32 { a.parent(member) }
@@ -136,7 +123,7 @@ pub fn is_ambient(a: syntax.Ast, id: u32) -> bool {
     let at = id
     loop {
         match a.nodes[at].data {
-            .Enum { mods, .. } | .Namespace { mods, .. } | .Var { mods, .. } | .Func { mods, .. } => {
+            .Enum { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } | .Var { mods, .. } | .Func { mods, .. } => {
                 if mods.declared { return true }
             }
             .File(_) => { return a.origin(at) != syntax.Origin.Module }
@@ -248,13 +235,13 @@ pub fn Checker.constant(mut c: Checker, a: syntax.Ast, id: u32, site: Option<u32
             }
             .Text(move out)
         }
-        .Ident(_) | .Member { .. } => c.named_constant(a, id, c.entity(a, id), site)
+        .Ident(_) | .Member { .. } => c.named_constant(a, id, c.b.entity(a, id), site)
         .Index { object, index, .. } => {
-            let owner = c.entity(a, object)
+            let owner = c.b.entity(a, object)
             if owner == NO_SYM || !(c.b.syms[owner].kind is .Enum | .ConstEnum) { return .Unknown }
             if !(a.nodes[index].data is .Str(_) | .TplText(_)) { return .Unknown }
             let .Some(name) = member_name(a, index) else { return .Unknown }
-            let sym = if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) ?? NO_SYM } else { NO_SYM }
+            let sym = c.b.member_of(owner, name, .Value) ?? NO_SYM
             c.named_constant(a, id, sym, site)
         }
         _ => .Unknown
@@ -359,8 +346,9 @@ pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 
 
 /// The property `name` of what an enum's name gives.
 pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
-    let found: Option<u32> = if c.b.members.get_view(owner) is .Some(held) { held.values.lookup(name) } else { .None }
-    let .Some(sym) = found else { return .None }
+    let .Some(sym) = c.b.member_of(owner, name, .Value) else { return .None }
+    // What an alias stands for may only be a type.
+    if c.b.value_of(sym) == NO_SYM { return .None }
     if owner == c.b.global_this && is_hidden_global(c.b, a, sym) { return .None }
     .Some(Prop { name: name.clone(), ty: c.symbol_type(a, sym), opt: false, decl: c.b.syms[sym].decls[0] })
 }
@@ -370,6 +358,7 @@ pub fn Checker.space_props(mut c: Checker, a: syntax.Ast, owner: u32) -> Vec<Pro
     if c.b.members.get_view(owner) is .Some(held) {
         for name in held.values.keys_view() { names.push(name.clone()) }
     }
+    // The order the program declares them in.
     let out: Vec<Prop> = []
     for name in names {
         if c.space_prop(a, owner, name) is .Some(p) { out.push(p.clone()) }

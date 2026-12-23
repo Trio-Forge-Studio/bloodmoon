@@ -1,0 +1,376 @@
+namespace check
+
+/// The three things a name can stand for, each with names of its own.
+@derive(Copy, Eq)
+pub enum Meaning { Value, Type, Space }
+
+/// What `import A = N.B` makes `A` stand for.
+pub struct Target {
+    pub value: Option<u32> = .None
+    pub ty: Option<u32> = .None
+    pub space: Option<u32> = .None
+    pub done: bool = false
+}
+
+pub fn Scope.look(s: Scope, name: str, what: Meaning) -> Option<u32> {
+    match what {
+        .Value => s.values.lookup(name)
+        .Type => s.types.lookup(name)
+        .Space => s.spaces.lookup(name)
+    }
+}
+
+pub fn Scope.put(mut s: Scope, name: str, what: Meaning, sym: u32) {
+    match what {
+        .Value => s.values.insert(name.clone(), sym)
+        .Type => s.types.insert(name.clone(), sym)
+        .Space => s.spaces.insert(name.clone(), sym)
+    }
+}
+
+// ---- Declaring ----
+
+/// The namespace that what is declared here belongs to, when it is `exported`. A namespace
+/// that only declares exports everything.
+pub fn Bound.home(b: Bound, exported: bool) -> u32 {
+    let top = b.scopes.len() - 1
+    if exported || b.scopes[top].ambient { b.scopes[top].owner } else { NO_SYM }
+}
+
+/// What `name` already stands for in the innermost scope.
+pub fn Bound.held(b: Bound, name: str, what: Meaning) -> Option<u32> {
+    let top = b.scopes.len() - 1
+    if b.scopes[top].look(name, what) is .Some(sym) { return .Some(sym) }
+    b.member_of(b.scopes[top].owner, name, what)
+}
+
+/// The export `name` of a namespace, or the member of an enum.
+pub fn Bound.member_of(b: Bound, owner: u32, name: str, what: Meaning) -> Option<u32> {
+    if owner == NO_SYM { return .None }
+    let .Some(held) = b.members.get_view(owner) else { return .None }
+    held.look(name, what)
+}
+
+/// Makes `name` stand for `sym` in the innermost scope, or among a namespace's exports.
+pub fn Bound.put(mut b: Bound, name: str, what: Meaning, sym: u32) {
+    let home = b.syms[sym].home
+    if home == NO_SYM {
+        let top = b.scopes.len() - 1
+        b.scopes[top].put(name, what, sym)
+        return
+    }
+    let held = b.members.remove(home) ?? Scope.new()
+    held.put(name, what, sym)
+    b.members.insert(home, move held)
+}
+
+/// Adds a symbol that is not declared as anything yet.
+pub fn Bound.symbol(mut b: Bound, name: str, kind: SymKind, decl: u32, exported: bool) -> u32 {
+    let sym = b.syms.len().to_u32()
+    let home = b.home(exported)
+    b.syms.push(Symbol { name: name.clone(), kind, decls: [decl], exported, home, assigned: false, lib: b.lib })
+    sym
+}
+
+/// The statements a namespace holds. That of `namespace A.B` holds `B`.
+pub fn space_body(a: syntax.Ast, body: u32) -> Vec<u32> {
+    if a.nodes[body].data is .Block(stmts) { stmts.clone() } else { [body] }
+}
+
+/// Whether a namespace leaves something at run time. One of types and `const enum`s does not.
+pub fn has_values(a: syntax.Ast, id: u32) -> bool { holds(a, id, false) }
+
+/// Whether a namespace can be named as a value. One of `const enum`s can.
+priv fn is_value(a: syntax.Ast, id: u32) -> bool { holds(a, id, true) }
+
+priv fn holds(a: syntax.Ast, id: u32, const_enums: bool) -> bool {
+    let .Namespace { body, .. } = a.nodes[id].data else { return false }
+    for s in space_body(a, body) {
+        let kept = match a.nodes[s].data {
+            .Interface { .. } | .Alias { .. } => false
+            .Enum { is_const: true, .. } => const_enums
+            .ImportAlias { mods, .. } => mods.exported
+            .Namespace { .. } => holds(a, s, const_enums)
+            _ => true
+        }
+        if kept { return true }
+    }
+    false
+}
+
+/// Declares a namespace and all it holds, so that anything can use its exports.
+pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Namespace { name, body, mods } = a.nodes[id].data else { return }
+    let ambient = b.scopes[b.scopes.len() - 1].ambient || mods.declared || b.lib
+    let sym = NO_SYM
+    // `declare module "x"` is found by its path, not by a name.
+    if a.nodes[name].data is .Ident(text) {
+        let real = is_value(a, id)
+        sym = b.held(text, .Space) ?? NO_SYM
+        let value = b.held(text, .Value)
+        if sym == NO_SYM && real && value is .Some(func) && b.syms[func].kind is .Func {
+            // What a function holds is its own.
+            sym = func
+            b.put(text, .Space, sym)
+            b.members.insert(sym, Scope.new())
+        } else if sym == NO_SYM {
+            sym = b.symbol(text, .Namespace, id, mods.exported)
+            b.put(text, .Space, sym)
+            b.members.insert(sym, Scope.new())
+        } else if b.syms[sym].kind is .Func {
+            // Its own declarations are the calls it takes.
+        } else if real && value is .None {
+            // The declaration with values is the one the others go by.
+            let first = b.syms[sym].decls[0]
+            b.syms[sym].decls[0] = id
+            b.syms[sym].decls.push(first)
+        } else {
+            b.syms[sym].decls.push(id)
+        }
+        if b.syms[sym].kind is .ImportAlias { b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.") }
+        if real {
+            if value is .Some(old) {
+                if has_values(a, id) || !(b.syms[old].kind is .Namespace | .Func) { b.no_merging(a, name, old, ambient) }
+            } else {
+                b.put(text, .Value, sym)
+            }
+        }
+        b.of[name] = sym
+    }
+    b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient })
+    b.hoist(a, space_body(a, body))
+    b.locals.insert(id, b.scopes[b.scopes.len() - 1].clone())
+    b.pop()
+}
+
+/// Reports what a function or variable declared after a namespace of its name does wrong.
+/// Answers whether it is anything of the kind.
+pub fn Bound.after_namespace(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, sym: u32) -> bool {
+    if !(b.syms[sym].kind is .Namespace) || !(a.nodes[decl].data is .Func { .. } | .Class { .. }) { return false }
+    if is_ambient(a, decl) {
+        b.report(name, 0, "Bloodmoon does not support a function or class declared after a namespace of its name")
+    } else {
+        b.report(name, 2434, "A namespace declaration cannot be located prior to a class or function with which it is merged.")
+    }
+    true
+}
+
+/// Whether a declaration leaves a value of its own at run time.
+priv fn leaves_value(a: syntax.Ast, decl: u32) -> bool {
+    if is_ambient(a, decl) { return false }
+    match a.nodes[decl].data {
+        .Namespace { .. } => has_values(a, decl)
+        .Func { body: .None, .. } => false
+        _ => true
+    }
+}
+
+/// Reports a namespace declared again under a name that already has a value.
+priv fn Bound.no_merging(mut b: Bound, a: syntax.Ast, name: u32, old: u32, ambient: bool) {
+    let text = b.syms[old].name.clone()
+    match b.syms[old].kind {
+        .Namespace | .Func => {
+            if ambient { return }
+            for d in b.syms[old].decls {
+                if d != a.parent(name) && leaves_value(a, d) {
+                    b.report(name, 0, "Namespace merging is not supported!")
+                    return
+                }
+            }
+        }
+        .Class => {
+            let text = if ambient || !has_values(a, a.parent(name)) { "Bloodmoon does not support a namespace merged with a class" } else { "Namespace merging is not supported!" }
+            b.report(name, 0, move text)
+        }
+        .Enum | .ConstEnum => b.report(name, 0, "Bloodmoon does not support a namespace merged with an enum")
+        _ => b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
+    }
+}
+
+/// Resolves what a namespace holds.
+pub fn Bound.visit_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Namespace { body, .. } = a.nodes[id].data else { return }
+    b.scopes.push(b.locals.remove(id) ?? Scope.new())
+    b.visit_all(a, space_body(a, body))
+    b.pop()
+}
+
+/// Marks the export an assignment to `N.x` writes.
+pub fn Bound.write_member(mut b: Bound, a: syntax.Ast, id: u32) {
+    let sym = b.entity(a, id)
+    if sym != NO_SYM { b.syms[sym].assigned = true }
+}
+
+// ---- `import A = N.B` ----
+
+pub fn Bound.declare_alias(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .ImportAlias { name, mods, .. } = a.nodes[id].data else { return }
+    let .Ident(text) = a.nodes[name].data else { return }
+    if b.held(text, .Value) is .Some(_) || b.held(text, .Type) is .Some(_) || b.held(text, .Space) is .Some(_) {
+        b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.")
+        return
+    }
+    let sym = b.symbol(text, .ImportAlias, id, mods.exported)
+    b.put(text, .Value, sym)
+    b.put(text, .Type, sym)
+    b.put(text, .Space, sym)
+    b.of[name] = sym
+    b.aliases.insert(sym, Target {})
+}
+
+/// What `sym` stands for: itself, or what the alias it is was given.
+pub fn Bound.through(b: Bound, sym: u32, what: Meaning) -> Option<u32> {
+    let .Some(to) = b.aliases.get_view(sym) else { return .Some(sym) }
+    match what {
+        .Value => to.value
+        .Type => to.ty
+        .Space => to.space
+    }
+}
+
+/// The symbol a value's name stands for once its aliases are followed.
+pub fn Bound.value_of(b: Bound, sym: u32) -> u32 { if sym == NO_SYM { sym } else { b.through(sym, .Value) ?? NO_SYM } }
+
+/// Works out every alias, before anything is resolved. One may stand for another, so this
+/// goes on until nothing new is found.
+pub fn Bound.resolve_aliases(mut b: Bound, a: syntax.Ast) {
+    let left = b.aliases.len()
+    while left > 0 {
+        for i in 0..a.files.len() {
+            b.enter(a, i)
+            b.aliases_in(a, a.children(a.files[i].root))
+            b.leave(a, i)
+        }
+        let now: u64 = 0
+        for sym in b.aliases.keys_view() {
+            if b.aliases.get_view(sym) is .Some(to) && !to.done { now += 1 }
+        }
+        if now == left { return }
+        left = now
+    }
+}
+
+priv fn Bound.aliases_in(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        match a.nodes[s].data {
+            .ImportAlias { name, target, .. } => {
+                let sym = b.of[name]
+                if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { continue }
+                if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) }
+            }
+            .Namespace { body, .. } => {
+                b.scopes.push(b.locals.remove(s) ?? Scope.new())
+                b.aliases_in(a, space_body(a, body))
+                b.locals.insert(s, b.scopes[b.scopes.len() - 1].clone())
+                b.pop()
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What the right side of an alias names, unless it goes through an alias not known yet.
+priv fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
+    let to = Target { done: true }
+    match a.nodes[id].data {
+        .Ident(name) => {
+            to.value = b.find(name, .Value)
+            to.ty = b.find(name, .Type)
+            to.space = b.find(name, .Space)
+        }
+        .Member { object, name, .. } => {
+            let .Some(owner) = b.alias_target(a, object) else { return .None }
+            let .Some(space) = owner.space else { return .None }
+            to.value = b.member_of(space, name, .Value)
+            to.ty = b.member_of(space, name, .Type)
+            to.space = b.member_of(space, name, .Space)
+        }
+        _ => { return .None }
+    }
+    for sym in [to.value, to.ty, to.space] {
+        if sym is .Some(s) && b.aliases.get_view(s) is .Some(next) && !next.done { return .None }
+    }
+    if to.value is .Some(s) { to.value = b.through(s, .Value) }
+    if to.ty is .Some(s) { to.ty = b.through(s, .Type) }
+    if to.space is .Some(s) { to.space = b.through(s, .Space) }
+    if to.value is .None && to.ty is .None && to.space is .None { return .None }
+    .Some(to)
+}
+
+/// Resolves the names on the right of an alias, which the Luau reads.
+pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .ImportAlias { name, target, .. } = a.nodes[id].data else { return }
+    let first = target
+    while a.nodes[first].data is .Member { object, .. } { first = object }
+    let .Ident(text) = a.nodes[first].data else { return }
+    b.of[first] = b.find(text, .Value) ?? NO_SYM
+    let sym = b.of[name]
+    if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { return }
+    if b.find(text, .Space) is .None {
+        b.report(first, 2503, "Cannot find namespace '$text'.")
+    } else {
+        b.report(target, 2694, "Namespace '$text' has no exported member '${a.text(target)}'.")
+    }
+}
+
+// ---- Reading ----
+
+/// The symbol that `A` or `A.B.C` names as a value, or `NO_SYM`.
+pub fn Bound.entity(b: Bound, a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Ident(_) => b.value_of(b.of[id])
+        .Member { object, name, .. } => b.value_of(b.member_of(b.entity(a, object), name, .Value) ?? NO_SYM)
+        _ => NO_SYM
+    }
+}
+
+/// Gives a function's type what the namespace merged with it holds.
+pub fn Checker.merge_space(mut c: Checker, a: syntax.Ast, sym: u32) {
+    if !c.b.members.contains(sym) { return }
+    let props = c.space_props(a, sym)
+    let ty = c.sym_ty.lookup(sym) ?? ANY
+    let .Object(at) = c.t.kinds[ty] else { return }
+    let shape = c.t.shapes[at].clone()
+    for p in props { shape.props.push(p.clone()) }
+    c.sym_ty.insert(sym, c.t.object(move shape))
+}
+
+/// Checks a namespace and the statements in it.
+pub fn Checker.check_namespace(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Namespace { name, body, .. } = a.nodes[id].data else { return }
+    if !(a.nodes[name].data is .Ident(_)) {
+        c.report(id, 0, "Bloodmoon does not support `declare module` yet")
+        return
+    }
+    let up = a.parent(id)
+    let at_top = a.nodes[up].data is .File(_) | .Namespace { .. } | .Global(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
+    if !at_top { c.report(id, 1235, "A namespace declaration is only allowed at the top level of a namespace or module.") }
+    c.apart(a, space_body(a, body))
+}
+
+/// Checks an alias, whose names the binder has resolved.
+pub fn Checker.check_alias(mut c: Checker, a: syntax.Ast, id: u32) {
+    let up = a.parent(id)
+    if !(a.nodes[up].data is .File(_)) && !(a.nodes[a.parent(up)].data is .Namespace { .. }) {
+        c.report(id, 1232, "An import declaration can only be used at the top level of a namespace or module.")
+    }
+}
+
+/// Whether `decl`, an export of a namespace, cannot be assigned from outside.
+pub fn is_fixed(a: syntax.Ast, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .Decl { .. } | .PatItem { .. } => {
+            let at = a.parent(decl)
+            while !(a.nodes[at].data is .Var { .. } | .File(_)) { at = a.parent(at) }
+            a.nodes[at].data is .Var { kind: .Const, .. }
+        }
+        _ => false
+    }
+}
+
+test "exports are found through namespaces, and the rest is not" {
+    let src = "namespace A { export const x = 1; const y = x; export namespace B { export type T = number; } } import C = A.B; let t: C.T = A.x; t = A.y;"
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", src)?
+    let c = check(a)
+    assert c.diags.len() == 1 && c.diags[0].text == "Property 'y' does not exist on type 'typeof A'."
+}

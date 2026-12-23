@@ -29,7 +29,8 @@ const files = args.length > 0 ? args : libraries;
 /** Kinds that carry nothing but their place. */
 const PLAIN = {
 	Identifier: "Identifier", ThisKeyword: "This", NumericLiteral: "Number", StringLiteral: "String",
-	NoSubstitutionTemplateLiteral: "TemplateText", TemplateExpression: "Template", TrueKeyword: "True",
+	NoSubstitutionTemplateLiteral: "TemplateText", TemplateExpression: "Template",
+	TaggedTemplateExpression: "TaggedTemplate", TrueKeyword: "True",
 	FalseKeyword: "False", NullKeyword: "Null", ArrayLiteralExpression: "Array", ObjectLiteralExpression: "Object",
 	PropertyAssignment: "Property", ShorthandPropertyAssignment: "Shorthand",
 	SpreadElement: "Spread", SpreadAssignment: "Spread", ComputedPropertyName: "Computed",

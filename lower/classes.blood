@@ -2,8 +2,239 @@ namespace lower
 
 /// `new callee(args)` as `callee.new(args)`.
 pub fn Lower.new_object(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    if l.new_macro(a, mut out, id) is .Some(done) { return done }
     let .New { callee, args, .. } = a.nodes[id].data else { return .None }
     l.not_any(a, callee)
     let base = l.expr(a, mut out, callee)
     luau.call(luau.prop(luau.indexable(move base), "new"), l.args(a, mut out, args))
+}
+
+/// Names Luau looks up in a metatable.
+const METAMETHODS: [str; 19] = [
+    "__index", "__newindex", "__call", "__concat", "__unm", "__add", "__sub", "__mul", "__div", "__mod",
+    "__pow", "__tostring", "__metatable", "__eq", "__lt", "__le", "__mode", "__gc", "__len"
+]
+
+/// `class C {}`.
+pub fn Lower.class_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    let out: Vec<luau.Stmt> = []
+    if a.nodes[id].data is .Class { mods, .. } && !mods.declared { let _ = l.class(a, mut out, id) }
+    out
+}
+
+/// Pushes what makes the class and answers the variable that holds it.
+pub fn Lower.class(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> luau.Expr {
+    let .Class { name, members, is_expr, .. } = a.nodes[id].data else { return .None }
+    let sym = l.c.b.of[id]
+    if name is .Some(n) { l.check_name(a, n) }
+    // A class expression's own name is only for the class itself.
+    let inner_name = is_expr && name is .Some(_)
+    let result = if name is .Some(n) && !is_expr { l.declared(a, n) } else { l.temp("class") }
+    let own = if name is .Some(n) { l.declared(a, n) } else { result.clone() }
+    l.class_ids.insert(id, own.clone())
+    if !l.hoisted.contains(sym) { out.push(.Local { names: [result.clone()], values: [] }) }
+    let body: Vec<luau.Stmt> = []
+    l.class_table(a, mut body, id, own, inner_name)
+    l.constructor(a, mut body, id, own)
+    for m in members { l.check_member(a, id, m) }
+    for m in members {
+        if a.nodes[m].data is .CMethod { .. } { l.method(a, mut body, id, m, own) }
+    }
+    let instance = l.c.instance_of(a, sym)
+    if l.c.prop(a, instance, "toString") is .Some(p) && a.nodes[p.decl].data is .CMethod { .. } | .MMethod { .. } {
+        body.push(.Func { name: own.clone(), method: .Some("__tostring"), is_local: false, params: [], varargs: false, body: [
+            .Return([.Method { base: Box.new(luau.name("self")), name: "toString", args: [] }])
+        ] })
+    }
+    for m in members {
+        match a.nodes[m].data {
+            .StaticBlock(block) => {
+                if a.nodes[block].data is .Block(stmts) { body.push(.Do(l.statements(a, block, stmts))) }
+            }
+            .CField { key, init: .Some(value), mods, .. } => {
+                if mods.is_static { l.field(a, mut body, own, key, value) }
+            }
+            _ => {}
+        }
+    }
+    if inner_name { body.push(.Assign { target: result.clone(), op: "=", value: own.clone() }) }
+    out.push(.Do(move body))
+    result
+}
+
+/// The table a class is, and how `new` makes an instance of it.
+priv fn Lower.class_table(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr, inner_name: bool) {
+    let .Class { base, mods, .. } = a.nodes[id].data else { return }
+    if mods.is_abstract && base is .None {
+        out.push(.Assign { target: own.clone(), op: "=", value: .Table([]) })
+        return
+    }
+    let shown = if own is .Name(text) { text.clone() } else { "Anonymous" }
+    let fields: Vec<luau.Field> = [luau.Field {
+        key: luau.string("__tostring"), value: .Func { params: [], varargs: false, body: [.Return([luau.string(shown)])] }
+    }]
+    if base is .Some(from) && a.nodes[from].data is .Extends { expr, .. } {
+        let before: Vec<luau.Stmt> = []
+        let value = l.expr(a, mut before, expr)
+        out.append_move(move before)
+        out.push(.Local { names: [luau.name("super")], values: [move value] })
+        fields.push(luau.Field { key: luau.string("__index"), value: luau.name("super") })
+    }
+    let table = luau.call(luau.name("setmetatable"), [.Table([]), .Table(move fields)])
+    if inner_name {
+        out.push(.Local { names: [own.clone()], values: [move table] })
+    } else {
+        out.push(.Assign { target: own.clone(), op: "=", value: move table })
+    }
+    out.push(.Assign { target: luau.prop(own.clone(), "__index"), op: "=", value: own.clone() })
+    if mods.is_abstract { return }
+    let me = luau.name("self")
+    let made = luau.call(luau.name("setmetatable"), [.Table([]), own.clone()])
+    let run: luau.Expr = .Method { base: Box.new(me.clone()), name: "constructor", args: [.VarArgs] }
+    out.push(.Func { name: luau.prop(own.clone(), "new"), method: .None, is_local: false, params: [], varargs: true, body: [
+        .Local { names: [me.clone()], values: [move made] }
+        .Return([luau.binary(move run, "or", me.clone())])
+    ] })
+}
+
+priv fn Lower.constructor(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, own: luau.Expr) {
+    let .Class { base, members, .. } = a.nodes[id].data else { return }
+    let code: Vec<luau.Stmt> = []
+    let me = luau.name("self")
+    let made = for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { break Option.Some(func) }
+    } else {
+        .None
+    }
+    let head: (Vec<luau.Expr>, bool) = ([], base is .Some(_))
+    if made is .Some(func) && a.nodes[func].data is .Func { params, body: .Some(body), .. } && a.nodes[body].data is .Block(stmts) {
+        head = l.params(a, func, mut code)
+        // Fields are set once `super(...)` has run.
+        let cut: u64 = 0
+        for i in 0..stmts.len() {
+            if cut == 0 && is_super_call(a, stmts[i]) { cut = i + 1 }
+        }
+        code.append_move(l.statements(a, body, stmts.slice(0, cut)))
+        for p in params {
+            if a.nodes[p].data is .Param { name, is_prop: true, .. } && a.nodes[name].data is .Ident(text) {
+                code.push(.Assign { target: luau.prop(me.clone(), text), op: "=", value: l.declared(a, name) })
+            }
+        }
+        l.fields(a, mut code, members)
+        code.append_move(l.statements(a, body, stmts.slice(cut, stmts.len())))
+    } else {
+        if base is .Some(_) { code.push(.Call(luau.call(luau.prop(luau.name("super"), "constructor"), [me.clone(), .VarArgs]))) }
+        l.fields(a, mut code, members)
+    }
+    out.push(.Func { name: own.clone(), method: .Some("constructor"), is_local: false, params: head.0.clone(), varargs: head.1, body: move code })
+}
+
+priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
+    let .Eval(expr) = a.nodes[id].data else { return false }
+    let .Call { callee, .. } = a.nodes[expr].data else { return false }
+    a.nodes[callee].data is .Super
+}
+
+/// Sets the fields every instance starts with.
+priv fn Lower.fields(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, members: Vec<u32>) {
+    for m in members {
+        if a.nodes[m].data is .CField { key, init: .Some(value), mods, .. } && !mods.is_static { l.field(a, mut out, luau.name("self"), key, value) }
+    }
+}
+
+priv fn Lower.field(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, base: luau.Expr, key: u32, value: u32) {
+    let name = l.key(a, mut out, key)
+    let held = l.expr(a, mut out, value)
+    out.push(.Assign { target: luau.index(base.clone(), move name), op: "=", value: move held })
+}
+
+/// The name a member is written with, when it is a plain one.
+priv fn plain_key(a: syntax.Ast, key: u32) -> Option<str> {
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Str(raw) => .Some(raw.clone())
+        _ => .None
+    }
+}
+
+/// Reports what roblox-ts does not take in a class.
+priv fn Lower.check_member(mut l: Lower, a: syntax.Ast, id: u32, m: u32) {
+    let key = match a.nodes[m].data {
+        .CField { key, mods, .. } => {
+            if mods.accessor { l.report(m, "Getters and Setters are not supported!") }
+            key
+        }
+        .CMethod { key, .. } => key
+        .Accessor { key, .. } => key
+        _ => { return }
+    }
+    if !(a.nodes[m].data is .Accessor { .. }) && plain_key(a, key) is .Some(name) && (name == "__index" || name == "new") {
+        l.report(key, "Cannot use class field reserved for compiler internal usage.")
+    }
+    l.check_bases(a, id, m, key)
+    if a.nodes[m].data is .Accessor { .. } { l.report(m, "Getters and Setters are not supported!") }
+}
+
+/// Checks that a member is a method where what the class derives from has one, and not where not.
+priv fn Lower.check_bases(mut l: Lower, a: syntax.Ast, id: u32, m: u32, key: u32) {
+    let .Class { base, implements, .. } = a.nodes[id].data else { return }
+    let .Some(name) = l.c.key_name(a, key) else { return }
+    let sym = l.c.b.of[id]
+    let mine = if check.is_static(a, m) { l.c.static_prop(a, sym, name) } else { l.c.prop(a, l.c.instance_of(a, sym), name) }
+    let .Some(have) = mine else { return }
+    let types: Vec<u32> = []
+    if base is .Some(_) && l.c.class_base(a, sym) is .Some(from) { types.push(from.instance) }
+    for i in implements { types.push(l.c.type_node(a, i)) }
+    for ty in types {
+        if l.c.prop(a, ty, name) is .Some(want) { l.same_calls(a, m, l.c.read_type(have), l.c.read_type(want)) }
+    }
+}
+
+priv fn Lower.method(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, m: u32, own: luau.Expr) {
+    let .CMethod { key, func, mods, .. } = a.nodes[m].data else { return }
+    let sym = l.c.b.of[id]
+    if plain_key(a, key) is .Some(name) {
+        for word in METAMETHODS {
+            if word == name { l.report(key, "Metamethods cannot be used in class definitions!") }
+        }
+        if mods.is_static {
+            if l.c.prop(a, l.c.instance_of(a, sym), name) is .Some(_) { l.report(m, "Static methods cannot use the same name as instance methods!") }
+        } else if l.c.static_prop(a, sym, name) is .Some(_) {
+            l.report(m, "Instance methods cannot use the same name as static methods!")
+        }
+    }
+    if a.nodes[func].data is .Func { body: .None, .. } { return }
+    let made = l.function(a, func)
+    let name = l.key(a, mut out, key)
+    if name is .Str(text) && luau.is_name(text) && made is .Func { params, varargs, body } {
+        let takes_self = l.c.takes_self(a, l.c.node_ty[func])
+        let rest = if takes_self { params.slice(1, params.len()) } else { params.clone() }
+        let whole = if takes_self { own.clone() } else { luau.prop(own.clone(), text) }
+        let method: Option<str> = if takes_self { .Some(text.clone()) } else { .None }
+        out.push(.Func { name: move whole, method, is_local: false, params: move rest, varargs, body: body.clone() })
+        return
+    }
+    out.push(.Assign { target: luau.index(own.clone(), move name), op: "=", value: move made })
+}
+
+/// What `this` is: `self`, or the class in its static fields and blocks.
+pub fn Lower.this_value(l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
+    let home = check.this_home(a, id)
+    if a.nodes[home].data is .StaticBlock(_) || (a.nodes[home].data is .CField { mods, .. } && mods.is_static) {
+        if l.class_ids.lookup(a.parent(home)) is .Some(own) { return own }
+    }
+    luau.name("self")
+}
+
+/// `super(...)`, `super.name(...)` and `super[key](...)`, which pass `self` by hand.
+pub fn Lower.super_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> luau.Expr {
+    let from = luau.name("super")
+    let func = match a.nodes[callee].data {
+        .Member { name, .. } => luau.prop(move from, name)
+        .Index { index, .. } => luau.index(move from, l.expr(a, mut out, index))
+        _ => luau.prop(move from, "constructor")
+    }
+    let all: Vec<luau.Expr> = [luau.name("self")]
+    all.append_move(l.args(a, mut out, args))
+    luau.call(move func, move all)
 }

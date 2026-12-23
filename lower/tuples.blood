@@ -1,0 +1,151 @@
+namespace lower
+
+pub const NO_TUPLE: str = "$$tuple() macro is only valid as an expression of a return statement!"
+
+/// Whether the value of the call `id`, a `LuaTuple`, is used as the several values it is.
+priv fn Lower.takes_several(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let child = a.skip_up(id)
+    match a.nodes[a.parent(child)].data {
+        .Eval(_) | .Index { .. } | .Return(_) | .Unary { op: .Void, .. } => true
+        .For { cond, .. } => !(cond is .Some(e) && e == child)
+        .Decl { name, .. } => a.nodes[name].data is .ArrPat(items) && !l.holds_hoists(a, items)
+        .Assign { op: .Set, left, .. } => a.nodes[a.skip_down(left)].data is .Array(_)
+        _ => false
+    }
+}
+
+/// The value of the call `id`, in a table when it gives several values where one goes.
+pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
+    if !l.c.is_lua_tuple(l.bound(l.type_of(a, id))) { return value }
+    if value.is_call() && l.takes_several(a, id) { return value }
+    .Array([move value])
+}
+
+/// `f()[n]` of a `LuaTuple`, as `(select(n + 1, f()))`.
+pub fn Lower.pick(l: Lower, move from: luau.Expr, move by: luau.Expr) -> luau.Expr {
+    if !(by is .Num(text) && is_zero(text)) { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
+    .Paren(Box.new(move from))
+}
+
+/// The values a `return` of `expr` gives. Those before it go to `out`.
+pub fn Lower.returned(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, expr: u32) -> Vec<luau.Expr> {
+    if a.nodes[expr].data is .Call { callee, args, .. } && l.is_tuple_macro(a, callee) { return l.args(a, mut out, args) }
+    let inner = a.skip_down(expr)
+    let value = l.expr(a, mut out, inner)
+    if !l.c.is_lua_tuple(l.bound(l.type_of(a, expr))) { return [move value] }
+    if value.is_call() && l.c.is_lua_tuple(l.bound(l.c.node_ty[inner])) { return [move value] }
+    if value is .Array(items) { return items.clone() }
+    [luau.call(luau.name("unpack"), [move value])]
+}
+
+priv fn Lower.is_tuple_macro(l: Lower, a: syntax.Ast, callee: u32) -> bool {
+    let at = a.skip_down(callee)
+    a.nodes[at].data is .Ident(name) && name == "$$tuple" && l.c.b.of[at] != check.NO_SYM && l.c.b.syms[l.c.b.of[at]].lib
+}
+
+/// `...t` as the last argument of a macro: a variable for each item of the tuple `t`.
+pub fn Lower.spread_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> Vec<luau.Expr> {
+    let last = args[args.len() - 1]
+    let .Spread(expr) = a.nodes[last].data else { return [] }
+    let ty = l.c.non_null(l.type_of(a, callee))
+    let sigs = l.c.calls_of(a, ty)
+    let params = if sigs.len() > 0 { l.c.t.sigs[sigs[0]].params.clone() } else { [] }
+    // Enough for the macro to go on after an error.
+    let failed: Vec<luau.Expr> = [luau.Expr.None for _ in params]
+    if params.len() == 0 || params[params.len() - 1].rest {
+        l.report(last, "Macros which use variadic arguments do not support spread expressions!")
+        return failed
+    }
+    if args.len() > 1 {
+        l.report(last, "roblox-ts loses arguments of a macro that come before a spread")
+        return failed
+    }
+    let values = l.args(a, mut out, args)
+    let .Tuple { items, .. } = l.c.t.kinds[l.type_of(a, expr)] else {
+        l.report(last, "roblox-ts can only spread a plain tuple into a macro")
+        return failed
+    }
+    let spread = values.pop() ?? luau.Expr.None
+    let names: Vec<luau.Expr> = []
+    for i in values.len()..items.len() {
+        let one = l.temp("spread$i")
+        names.push(one.clone())
+        values.push(move one)
+    }
+    out.push(.Local { names: move names, values: [move spread] })
+    values
+}
+
+// ---- Iterable functions that give several values ----
+
+/// Whether going over `ty` gives a `LuaTuple` each time.
+pub fn Lower.gives_tuples(l: Lower, ty: u32) -> bool {
+    let parts = l.c.t.parts(l.bound(ty))
+    for p in parts {
+        let .Ref { args, .. } = l.c.t.kinds[p] else { return false }
+        if args.len() == 0 || !l.c.is_lib_type(p, ["IterableFunction"]) || !l.c.is_lua_tuple(l.bound(args[0])) { return false }
+    }
+    parts.len() > 0
+}
+
+/// `local item = { next() }`, leaving the loop when nothing came.
+priv fn gather(next: luau.Expr, item: luau.Expr) -> Vec<luau.Stmt> {
+    [
+        .Local { names: [item.clone()], values: [.Array([luau.call(next.clone(), [])])] },
+        when(luau.binary(luau.unary("#", item.clone()), "==", luau.number(0)), [.Break])
+    ]
+}
+
+/// `for (const x of f)` where each call of `f` gives several values.
+pub fn Lower.tuple_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, expr: u32, move from: luau.Expr, move code: Vec<luau.Stmt>) {
+    let body: Vec<luau.Stmt> = []
+    let items: Option<Vec<luau.Expr>> = .None
+    if head_pattern(a, init) is .Some(names) {
+        items = .Some(l.inline_head(a, mut body, names))
+    } else if a.nodes[init].data is .Array(places) {
+        items = .Some(l.inline_writes(a, mut body, places))
+    }
+    if items is .Some(names) {
+        body.append_move(move code)
+        out.push(.For { names: names.clone(), expr: move from, body: move body })
+        return
+    }
+    let .Ref { args, .. } = l.c.t.kinds[l.bound(l.type_of(a, expr))] else {
+        l.report(expr, "roblox-ts cannot go over a union of iterable functions")
+        return
+    }
+    let held = l.c.t.branded(l.bound(args[0]))
+    if held is .Some(ty) && l.c.t.kinds[ty] is .Tuple { items: types, .. } && a.nodes[init].data is .Var { .. } {
+        if has_object_head(a, init) { l.report(init, "roblox-ts takes this pattern apart after the loop's body; use `[...]`") }
+        let names: Vec<luau.Expr> = [l.temp("element") for _ in types]
+        let whole = l.loop_head(a, mut out, mut body, init)
+        body.append_move(move code)
+        let all: Vec<luau.Stmt> = [.Local { names: [move whole], values: [.Array(names.clone())] }]
+        all.append_move(move body)
+        out.push(.For { names: move names, expr: move from, body: move all })
+        return
+    }
+    let name = name_or(from, "iterFunc")
+    let next = l.keep(mut out, move from, name)
+    let whole = l.loop_head(a, mut out, mut body, init)
+    let all = gather(next, whole)
+    all.append_move(move body)
+    all.append_move(move code)
+    out.push(.While { cond: .True, body: move all })
+}
+
+priv fn has_object_head(a: syntax.Ast, init: u32) -> bool {
+    let .Var { decls, .. } = a.nodes[init].data else { return false }
+    a.nodes[decls[0]].data is .Decl { name, .. } && a.nodes[name].data is .ObjPat(_)
+}
+
+/// Adds the tuples an iterable function gives to `list`, each in a table of its own.
+/// `length` leaves out the last `since` items of `list`.
+pub fn Lower.add_tuples(mut l: Lower, mut out: Vec<luau.Stmt>, move from: luau.Expr, list: luau.Expr, length: luau.Expr, since: i64) {
+    let next = l.keep(mut out, move from, "iterFunc")
+    if since > 0 { out.push(set(length, "+=", luau.number(since))) }
+    let whole = l.temp("results")
+    let body = gather(next, whole)
+    body.append_move(append(list, length, whole))
+    out.push(.While { cond: .True, body: move body })
+}

@@ -1,0 +1,67 @@
+namespace lower
+
+const CONSTRUCTORS: [str; 7] = [
+    "ArrayConstructor", "SetConstructor", "MapConstructor", "WeakSetConstructor", "WeakMapConstructor", "ReadonlyMapConstructor",
+    "ReadonlySetConstructor"
+]
+
+/// The library constructor `id` has the type of, when `new` on it is a macro.
+priv fn Lower.macro_constructor(l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
+    let ty = l.type_of(a, id)
+    for name in CONSTRUCTORS {
+        if l.c.is_lib_type(ty, [name.clone()]) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// Reports `Map` and its like used for anything but `new`.
+pub fn Lower.not_constructor(mut l: Lower, a: syntax.Ast, id: u32) {
+    if l.macro_constructor(a, id) is .Some(_) { l.report(id, "Cannot index a constructor macro without using the `new` operator!") }
+}
+
+/// `new Map()` and the like, or nothing when `id` constructs something else.
+pub fn Lower.new_macro(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32) -> Option<luau.Expr> {
+    let .New { callee, args, .. } = a.nodes[id].data else { return .None }
+    let .Some(name) = l.macro_constructor(a, callee) else { return .None }
+    if name == "ArrayConstructor" {
+        if args.len() == 0 { return .Some(.Array([])) }
+        return .Some(luau.lib_call("table", "create", l.args(a, mut out, args)))
+    }
+    let made = if name.ends_with("SetConstructor") { l.new_set(a, mut out, args) } else { l.new_map(a, mut out, args) }
+    if !name.starts_with("Weak") { return .Some(move made) }
+    let weak: luau.Expr = .Table([luau.Field { key: luau.string("__mode"), value: luau.string("k") }])
+    .Some(luau.call(luau.name("setmetatable"), [move made, move weak]))
+}
+
+priv fn Lower.new_set(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> luau.Expr {
+    if args.len() == 0 { return .Set([]) }
+    if a.nodes[args[0]].data is .Array(items) {
+        let spreads = false
+        for i in items {
+            if a.nodes[i].data is .Spread(_) { spreads = true }
+        }
+        if !spreads { return .Set(l.in_order(a, mut out, items)) }
+    }
+    let result = l.keep(mut out, .Set([]), "set")
+    let from = l.expr(a, mut out, args[0])
+    let v = l.temp("v")
+    out.push(.For { names: [l.temp(""), v.clone()], expr: move from, body: [set(luau.index(result.clone(), move v), "=", .True)] })
+    result
+}
+
+priv fn Lower.new_map(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, args: Vec<u32>) -> luau.Expr {
+    if args.len() == 0 { return .Table([]) }
+    let from = l.expr(a, mut out, args[0])
+    if from is .Array(entries) {
+        let fields: Vec<luau.Field> = []
+        for e in entries {
+            if e is .Array(pair) && pair.len() == 2 { fields.push(luau.Field { key: pair[0].clone(), value: pair[1].clone() }) }
+        }
+        if fields.len() == entries.len() { return .Table(move fields) }
+    }
+    let result = l.keep(mut out, .Table([]), "map")
+    let v = l.temp("v")
+    let body: Vec<luau.Stmt> = [set(luau.index(result.clone(), luau.index(v.clone(), luau.number(1))), "=", luau.index(v.clone(), luau.number(2)))]
+    out.push(.For { names: [l.temp(""), move v], expr: move from, body: move body })
+    result
+}

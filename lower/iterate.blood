@@ -10,7 +10,7 @@ const NO_RANGE: str = "$$range() macro is only valid as an expression of a for-o
 
 priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
     match source {
-        .Array => l.c.is_array(part) || l.c.is_lib_type(part, ["Array", "ReadonlyArray"])
+        .Array => l.c.is_array(part)
         .Set => l.c.is_lib_type(part, ["Set", "ReadonlySet", "WeakSet"])
         .Map => l.c.is_lib_type(part, ["Map", "ReadonlyMap", "WeakMap"])
         .Str => l.c.t.is_stringy(part)
@@ -58,7 +58,7 @@ pub fn Lower.source_of(mut l: Lower, a: syntax.Ast, node: u32) -> Source {
 // ---- `for of` ----
 
 /// The variable a loop declares or writes, with what must open the body for it.
-priv fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
+pub fn Lower.loop_head(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut first: Vec<luau.Stmt>, init: u32) -> luau.Expr {
     if a.nodes[init].data is .Var { decls, .. } {
         let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
         return l.bound_name(a, mut first, name)
@@ -101,14 +101,14 @@ priv fn Lower.loop_value(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, m
 }
 
 /// The pattern in `for (const [a, b] of ...)`.
-priv fn head_pattern(a: syntax.Ast, init: u32) -> Option<Vec<u32>> {
+pub fn head_pattern(a: syntax.Ast, init: u32) -> Option<Vec<u32>> {
     let .Var { decls, .. } = a.nodes[init].data else { return .None }
     let .Decl { name, .. } = a.nodes[decls[0]].data else { return .None }
     if a.nodes[name].data is .ArrPat(items) { .Some(items.clone()) } else { .None }
 }
 
 /// `for (const [a, b] of m)` as `for a, b in m`.
-priv fn Lower.inline_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, items: Vec<u32>) -> Vec<luau.Expr> {
+pub fn Lower.inline_head(mut l: Lower, a: syntax.Ast, mut first: Vec<luau.Stmt>, items: Vec<u32>) -> Vec<luau.Expr> {
     let ids: Vec<luau.Expr> = []
     for i in items {
         let .PatItem { name, init, .. } = a.nodes[i].data else {
@@ -134,6 +134,10 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
     let code = l.nested(a, body)
     let first: Vec<luau.Stmt> = []
     let names: Vec<luau.Expr> = []
+    if l.gives_tuples(l.type_of(a, expr)) {
+        l.tuple_loop(a, mut out, init, expr, move of, move code)
+        return
+    }
     match l.source_of(a, expr) {
         .Array => names = [l.temp(""), l.loop_head(a, mut out, mut first, init)]
         .Set | .Func => names = [l.loop_head(a, mut out, mut first, init)]
@@ -197,6 +201,10 @@ pub fn Lower.add_all(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, node:
             move items, luau.number(1), count.clone(), luau.binary(length.clone(), "+", luau.number(since + 1)), list.clone()
         ])))
         if more { out.push(set(length, "+=", move count)) }
+        return
+    }
+    if l.gives_tuples(l.type_of(a, node)) {
+        l.add_tuples(mut out, move from, list, length, since)
         return
     }
     if since > 0 { out.push(set(length, "+=", luau.number(since))) }

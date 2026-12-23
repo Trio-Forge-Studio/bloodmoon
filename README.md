@@ -46,13 +46,24 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 
 One file at a time: functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring, templates, the array, string, `Map`,
+array literals with spreads, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
-constructors, `throw`, `try`, and `export`ed declarations.
+constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
+components, and `export`ed declarations.
+
+Classes, as declarations and expressions: constructors, parameter properties, fields, methods,
+statics and static blocks, `extends`, `super`, `abstract`, generics, and the `this` type.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 except a value of type `any` with `[...]`, on which roblox-ts crashes.
+
+`LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
+loops over iterable functions that give one. Not yet: `$tuple(1, ...list)` with an array, which needs
+rest elements in tuple types.
+
+Namespaces hold types and `const enum`s, or are declared; both may nest and merge, also with a
+function, and `import A = N.B` is typed.
 
 ## What does not yet
 
@@ -60,7 +71,11 @@ except a value of type `any` with `[...]`, on which roblox-ts crashes.
 - Projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- Classes, namespaces, `async`, generators and JSX.
+- In classes: decorators, a class inside a generic function, and the errors TypeScript has for
+  visibility, `abstract`, `override`, `implements` and fields left without a value.
+- Namespaces with values, `import A = N.B`, `declare module`, `async` and generators.
+- The `JSX` namespace: `<frame />` is TS7026, and elements have type `any`, as roblox-ts has
+  them without one. `@jsx` and `@jsxFrag` comments work; `jsxFactory` is not read.
 - `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.

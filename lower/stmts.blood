@@ -21,8 +21,10 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
     }
     // Comments before the closing brace, or the end of the file.
     if a.nodes[parent].data is .Block(_) | .File(_) {
-        let from: u32 = if ids.len() > 0 {
-            a.nodes[ids[ids.len() - 1]].end
+        // `ids` may be only the first of its statements.
+        let all = a.children(parent)
+        let from: u32 = if all.len() > 0 {
+            a.nodes[all[all.len() - 1]].end
         } else if a.nodes[parent].data is .Block(_) {
             a.nodes[parent].start + 1
         } else {
@@ -63,6 +65,7 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             let is_local = !l.hoisted.contains(l.c.b.of[name])
             done.push(.Func { name: l.declared(a, name), method: .None, is_local, params: head.0.clone(), varargs: head.1, body: move code })
         }
+        .Class { .. } => { return l.class_statement(a, id) }
         .Eval(expr) => { return l.eval(a, mut out, a.skip_down(expr)) }
         .If { .. } => done.push(l.if_statement(a, mut out, id))
         .While { cond, body } => {
@@ -95,8 +98,8 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
         .ForOf { init, expr, body } => l.for_of(a, mut done, init, expr, body)
         .Return(expr) => {
             if expr is .Some(e) {
-                let value = l.expr(a, mut out, a.skip_down(e))
-                done.push(l.return_values(a, id, [move value]))
+                let values = l.returned(a, mut out, e)
+                done.push(l.return_values(a, id, move values))
             } else {
                 done.push(l.return_nothing(a, id))
             }
@@ -106,6 +109,8 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             done.push(.Call(luau.call(luau.name("error"), [move value])))
         }
         .Enum { .. } => l.enum_declaration(a, mut out, mut done, id)
+        .Namespace { .. } => l.namespace_declaration(a, id)
+        .ImportAlias { .. } => l.import_alias(a, id)
         .Break => done.push(l.break_statement(a, id))
         .Continue => done.push(l.continue_statement(a, id))
         .Block(stmts) => done.push(.Do(l.statements(a, id, stmts)))
@@ -448,7 +453,7 @@ priv fn is_declared(a: syntax.Ast, decl: u32) -> bool {
     let at = decl
     loop {
         match a.nodes[at].data {
-            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } | .Enum { mods, .. } => { return mods.declared }
+            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } | .Enum { mods, .. } | .Class { mods, is_expr: false, .. } => { return mods.declared }
             .File(_) => { return false }
             _ => { at = a.parent(at) }
         }
@@ -460,7 +465,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
     let names: Vec<str> = []
     let changes = false
     for s in l.c.b.syms {
-        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func | .Enum) || is_declared(a, s.decls[0]) { continue }
+        if !s.exported || s.lib || s.home != check.NO_SYM || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func | .Enum | .Class) || is_declared(a, s.decls[0]) { continue }
         if s.kind is .Let { changes = true } else { names.push(s.name.clone()) }
     }
     let exports = luau.name("exports")

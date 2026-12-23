@@ -29,6 +29,58 @@ pub fn Parser.rescan(mut p: Parser, at: u32) {
     close_brackets(p.toks, p.pos, mut p.closes)
 }
 
+/// Reads the `@jsx` and `@jsxFrag` comments a file opens with, which name its own factories.
+pub fn jsx_pragmas(mut file: SourceFile) fails { Syntax } {
+    let made = false
+    let grouped = false
+    for comment in leading_comments(file.text, 0) {
+        if !comment.block { continue }
+        for line in comment.text.lines() {
+            // TypeScript takes one pragma from a line, up to the end of the line.
+            let words = line.replace("\t", " ").split(" ")
+            let name = ""
+            let value = ""
+            for w in words {
+                let at = w.find("@") ?? w.len()
+                if name == "" {
+                    if at + 1 < w.len() { name = w[at + 1..].clone() }
+                } else if value == "" {
+                    value = w.clone()
+                }
+            }
+            let is_factory = name == "jsx" && !made
+            let is_fragment = same_letters(name, "jsxfrag") && !grouped
+            if same_letters(name, "jsximportsource") || same_letters(name, "jsxruntime") || (name != "jsx" && same_letters(name, "jsx")) {
+                fail Syntax { at: 0, text: "Bloodmoon does not support the `@$name` comment" }
+            }
+            if !is_factory && !is_fragment { continue }
+            for part in value.split(".") {
+                if part == "" || !is_word_start(part.byte(0)) { fail Syntax { at: 0, text: "`@$name` needs a dotted name" } }
+                for i in 0..part.len() {
+                    if !is_word_part(part.byte(i)) { fail Syntax { at: 0, text: "`@$name` needs a dotted name" } }
+                }
+            }
+            if is_factory {
+                made = true
+                file.jsx_factory = value.clone()
+            } else {
+                grouped = true
+                file.jsx_fragment = value.clone()
+            }
+        }
+    }
+}
+
+/// Whether `text` is `lower` whatever its case.
+priv fn same_letters(text: str, lower: str) -> bool {
+    if text.len() != lower.len() { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (if c >= 'A' && c <= 'Z' { c + 32 } else { c }) != lower.byte(i) { return false }
+    }
+    true
+}
+
 /// The first of two problems: the one at `at`, or the one that stopped the scanner.
 pub fn Parser.blame(p: Parser, at: u32, why: str) -> Syntax {
     if p.broken is .Some(b) && b.at <= at { return b.clone() }
@@ -400,4 +452,9 @@ test "a closing tag must match, and braces must be written out in text" {
     assert caught == "8 expected the closing tag of `b`, found `a`"
     let brace = try { jsx_shape("<a> } </a>;")? } catch { Syntax { at, text } => "$at $text" }
     assert brace == "4 a `}` in JSX text must be written `{'}'}`"
+}
+
+test "a file can name its own factories" {
+    let a = parse_file(Ast.new(), "t.tsx", "/** @jsx h.make */\n/* @jsxFrag h.All */\n// @jsx no\nx;")?
+    assert a.files[0].jsx_factory == "h.make" && a.files[0].jsx_fragment == "h.All"
 }

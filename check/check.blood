@@ -10,22 +10,22 @@ pub struct Flow {
     pub unset: Set<u32>
 }
 
-priv struct LoopFrame {
-    breaks: Vec<Flow>
+pub struct LoopFrame {
+    pub breaks: Vec<Flow>
 }
 
-priv struct FuncFrame {
-    func: u32
-    declared: Option<u32>
+pub struct FuncFrame {
+    pub func: u32
+    pub declared: Option<u32>
     /// The return type its context asks for.
-    wanted: Option<u32>
-    returns: Vec<u32>
+    pub wanted: Option<u32>
+    pub returns: Vec<u32>
     /// Some `return` has no value.
-    bare: bool
+    pub bare: bool
     /// Some `return` never gives one.
-    never: bool
+    pub never: bool
     /// Only the return type is asked for.
-    asking: bool
+    pub asking: bool
 }
 
 /// Everything the checker learns, and what lowering reads.
@@ -47,19 +47,27 @@ pub struct Checker {
     /// By enum member: its value. `valued` holds the enums whose members are all there.
     pub constants: Map<u32, Const>
     pub valued: Set<u32>
-    priv flow: Flow
-    priv sym_ty: Map<u32, u32>
-    priv busy: Set<u32>
-    priv shapes: Map<u32, u32>
+    pub flow: Flow
+    pub sym_ty: Map<u32, u32>
+    pub busy: Set<u32>
+    pub shapes: Map<u32, u32>
     pub bases: Map<u32, Vec<u32>>
+    /// By class: the shape of its static side, what it extends and how it is constructed.
+    pub statics: Map<u32, u32>
+    pub class_bases: Map<u32, Base>
+    pub class_made: Map<u32, Vec<u32>>
+    /// By class or interface: its `this` type, once something has used it.
+    pub this_types: Map<u32, u32>
+    /// What each type alias says, for its own parameters.
+    priv aliases: Map<u32, u32> = Map.new()
     /// In a `try`: what holds if something throws, and where its `return`s leave from.
-    priv throws: Option<Flow> = .None
-    priv leaves: Option<Flow> = .None
-    priv loops: Vec<LoopFrame>
-    priv funcs: Vec<FuncFrame>
-    priv assumed: Set<str>
+    pub throws: Option<Flow> = .None
+    pub leaves: Option<Flow> = .None
+    pub loops: Vec<LoopFrame>
+    pub funcs: Vec<FuncFrame>
+    pub assumed: Set<str>
     /// Call nodes whose callee is a type guard: the argument it narrows, and to what.
-    priv guards: Map<u32, (u32, u32)>
+    pub guards: Map<u32, (u32, u32)>
     pub f: Functions = Functions {}
     priv array_sym: u32
     priv string_sym: u32
@@ -68,7 +76,7 @@ pub struct Checker {
 
 /// How a test narrows a reference.
 @derive(Copy)
-priv enum Test {
+pub enum Test {
     Truthy
     Falsy
     Is { ty: u32 }
@@ -81,14 +89,14 @@ priv enum Test {
 }
 
 @derive(Copy, Eq)
-priv enum TypeName { Str, Num, Bool, Undefined, Func, Object }
+pub enum TypeName { Str, Num, Bool, Undefined, Func, Object }
 
 /// Checks every module of `a`.
 pub fn check(a: syntax.Ast) -> Checker {
     let c = Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(),
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
-        bases: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
+        bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], assumed: Set.new(), guards: Map.new(),
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, constants: Map.new(), valued: Set.new()
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
@@ -156,7 +164,7 @@ pub fn Checker.ref_key(c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
             let .Some(base) = c.ref_key(a, object) else { return .None }
             match a.nodes[a.skip_down(index)].data {
                 .Str(raw) => .Some("$base.$raw")
-                .Num(text) => .Some("$base.$text")
+                .Num(text) => .Some("$base.${syntax.plain_number(text)}")
                 _ => .None
             }
         }
@@ -484,7 +492,7 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
     let params: Vec<u32> = match a.nodes[decl].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } => type_params.clone()
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
         _ => []
     }
     let least: u64 = 0
@@ -511,9 +519,13 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
             c.report(id, 2456, "Type alias '$name' circularly references itself.")
             return ANY
         }
-        let _ = c.busy.insert(sym)
-        let body = c.type_node(a, ty)
-        let _ = c.busy.remove(sym)
+        if !c.aliases.contains(sym) {
+            let _ = c.busy.insert(sym)
+            let read = c.type_node(a, ty)
+            let _ = c.busy.remove(sym)
+            c.aliases.insert(sym, read)
+        }
+        let body = c.aliases.lookup(sym) ?? ANY
         let formal = c.type_param_types(a, params)
         return c.t.subst(body, formal, given)
     }
@@ -552,7 +564,7 @@ pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> 
     match a.nodes[key].data {
         .Ident(name) => .Some(name.clone())
         .Str(raw) => .Some(raw.clone())
-        .Num(text) => .Some(text.clone())
+        .Num(text) => .Some(syntax.plain_number(text))
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
             match c.t.plain(ty) {
@@ -609,15 +621,21 @@ pub fn Checker.shape_of(mut c: Checker, a: syntax.Ast, members: Vec<u32>) -> Sha
 
 /// The declared type of a symbol of the value namespace.
 pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if c.b.syms[sym].kind is .Class { return c.class_value(sym) }
     if c.sym_ty.lookup(sym) is .Some(ty) { return ty }
     let decl = c.b.syms[sym].decls[0]
     let is_const = c.b.syms[sym].kind is .Const
     match a.nodes[decl].data {
-        .Enum { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .Enum { .. } | .Namespace { .. } => c.sym_ty.insert(sym, c.t.space(sym, c.b.syms[sym].name))
+        .ImportAlias { .. } => {
+            let to = c.b.value_of(sym)
+            c.sym_ty.insert(sym, if to == NO_SYM { ANY } else { c.symbol_type(a, to) })
+        }
         .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
             let ty = c.t.callable(c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
+            c.merge_space(a, sym)
         }
         .Decl { name, ty, init } => {
             // Read before its statement was reached: its initializer sees no narrowing.
@@ -683,6 +701,7 @@ pub fn Checker.with_default(mut c: Checker, a: syntax.Ast, ty: u32, init: Option
 /// The members written in an interface's own declarations, before its arguments are known.
 pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     if c.shapes.lookup(sym) is .Some(at) { return at }
+    if c.b.syms[sym].kind is .Class { return c.class_shape(a, sym) }
     let members: Vec<u32> = []
     let parents: Vec<u32> = []
     for d in c.b.syms[sym].decls.clone() {
@@ -710,7 +729,7 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
 
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     let params: Vec<u32> = match a.nodes[c.b.syms[sym].decls[0]].data {
-        .Interface { type_params, .. } | .Alias { type_params, .. } => type_params.clone()
+        .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => type_params.clone()
         _ => []
     }
     c.type_param_types(a, params)
@@ -745,21 +764,8 @@ pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_prop(a, sym, name)
-        .Ref { sym, args, .. } => {
-            let own = c.own_shape(a, sym)
-            for i in 0..c.t.shapes[own].props.len() {
-                if c.t.shapes[own].props[i].name == name {
-                    let p = c.t.shapes[own].props[i].clone()
-                    let formal = c.formal(a, sym)
-                    p.ty = c.t.subst(p.ty, formal, args)
-                    return .Some(p)
-                }
-            }
-            for base in c.bases_of(a, sym, args) {
-                if c.prop(a, base, name) is .Some(p) { return .Some(p) }
-            }
-            .None
-        }
+        .Ref { sym, args, .. } => c.member_of(a, sym, args, name, ty)
+        .ClassOf { sym, .. } => c.static_prop(a, sym, name)
         .Object(shape) => {
             for p in c.t.shapes[shape].props {
                 if p.name == name { return .Some(p.clone()) }
@@ -806,22 +812,8 @@ pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
     let kind = c.t.kinds[at].clone()
     match kind {
         .Space { sym, .. } => c.space_props(a, sym)
-        .Ref { sym, args, .. } => {
-            let own = c.own_shape(a, sym)
-            let formal = c.formal(a, sym)
-            let out = c.t.shapes[own].props.clone()
-            for i in 0..out.len() { out[i].ty = c.t.subst(out[i].ty, formal, args) }
-            for base in c.bases_of(a, sym, args) {
-                for p in c.all_props(a, base) {
-                    let hidden = false
-                    for mine in out {
-                        if mine.name == p.name { hidden = true }
-                    }
-                    if !hidden { out.push(p.clone()) }
-                }
-            }
-            out
-        }
+        .Ref { sym, args, .. } => c.members_of(a, sym, args, ty)
+        .ClassOf { sym, .. } => c.static_props(a, sym)
         .Object(shape) => c.t.shapes[shape].props.clone()
         .Inter(items) => {
             let out: Vec<Prop> = []
@@ -869,6 +861,12 @@ pub fn Checker.element_type(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             .Some(c.t.union(out))
         }
         .Tuple(items) => .Some(c.t.union(items))
+        .Inter(items) => {
+            for i in items {
+                if c.element_type(a, i) is .Some(elem) { return .Some(elem) }
+            }
+            .None
+        }
         .Space { sym, .. } => c.space_element(a, sym)
         .Object(shape) => c.t.shapes[shape].num_index
         .Param { bound: .Some(b), .. } => c.element_type(a, b)
@@ -902,9 +900,16 @@ pub fn Checker.string_index(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     }
 }
 
-/// Whether `ty` is an array or a tuple.
+/// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
+/// neither for roblox-ts.
 pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
-    c.t.kinds[ty] is .Tuple(_) || (c.t.kinds[ty] is .Ref { name, sym, .. } && c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "ArrayLike"))
+    if c.t.kinds[ty] is .Tuple(_) { return true }
+    let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
+    if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
+    for base in c.bases.lookup(sym) ?? [] {
+        if c.is_array(base) { return true }
+    }
+    false
 }
 
 // ---- Assignability ----
@@ -951,7 +956,7 @@ pub fn Checker.assignable(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> 
         }
         .BoolLit { value, .. } => { return source is .BoolLit { value: mine, .. } && mine == value }
         .Undefined | .Null | .Void | .Param { .. } => { return false }
-        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive || c.bound_fits(a, source, to) }
+        .NonPrimitive => { return source is .Space { .. } | .Ref { .. } | .Object(_) | .Tuple(_) | .NonPrimitive | .ClassOf { .. } || c.bound_fits(a, source, to) }
         _ => {}
     }
     match source {
@@ -984,6 +989,12 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
         }
         return true
     }
+    // What an interface extends, it fits.
+    if source is .Ref { sym, args, .. } && target is .Ref { .. } {
+        for base in c.bases_of(a, sym, args) {
+            if c.assignable(a, base, to) { return true }
+        }
+    }
     if target is .Tuple(wanted) {
         let .Tuple(items) = source else { return false }
         if items.len() != wanted.len() { return false }
@@ -992,10 +1003,12 @@ pub fn Checker.structure_fits(mut c: Checker, a: syntax.Ast, from: u32, source: 
         }
         return true
     }
+    if c.derives(a, source, to, target) { return true }
     let literal = source is .Object(_) | .Space { .. }
     for p in c.all_props(a, to) {
         if c.prop(a, from, p.name) is .Some(mine) {
             if mine.opt && !p.opt { return false }
+            if !c.access_fits(a, mine.decl, p.decl) { return false }
             let wanted = c.read_type(p)
             let given = c.read_type(mine)
             if !c.assignable(a, given, wanted) { return false }
@@ -1185,7 +1198,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             for d in decls {
                 let .Decl { name, ty, init } = a.nodes[d].data else { continue }
                 let given = c.declare(a, name, ty, init, kind is .Const)
-                if init is .None && !mods.declared && a.nodes[name].data is .Ident(_) {
+                if init is .None && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
                     let declared = c.symbol_type(a, c.b.of[name])
                     if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 }
@@ -1287,9 +1300,21 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let _ = members }
         .Alias { ty, .. } => { let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
-        .Class { .. } | .Namespace { .. } | .ImportAlias { .. } | .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .Class { .. } => { let _ = c.class(a, id) }
+        .Namespace { .. } => c.check_namespace(a, id)
+        .ImportAlias { .. } => c.check_alias(a, id)
+        .Global(_) | .ExportEquals(_) | .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
         _ => {}
     }
+}
+
+/// Checks statements that see nothing of the flow around them, and leave it alone.
+pub fn Checker.apart(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
+    let outer = std.mem.replace(mut c.flow, Flow { dead: false, facts: Map.new(), unset: Set.new() })
+    let loops = std.mem.take(mut c.loops)
+    c.statements(a, ids)
+    c.loops = move loops
+    c.flow = move outer
 }
 
 /// The first clause of a `for`: a declaration or an expression.
@@ -1341,7 +1366,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
 }
 
 /// The symbol a flow key is, or `NO_SYM` for `this` and for a property.
-priv fn symbol_of(key: str) -> u32 {
+pub fn symbol_of(key: str) -> u32 {
     let sym = std.num.parse_u64(key) catch { std.Malformed { .. } => NO_SYM.to_u64(), std.Overflow { .. } => NO_SYM.to_u64() }
     sym.to_u32()
 }
@@ -1394,6 +1419,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         }
         .Num(text) => c.t.num_lit(text, true)
         .Str(raw) => c.t.str_lit(raw, true)
+        .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
+        .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
         .TplText(raw) => c.t.str_lit(raw, true)
         .Tpl { exprs, .. } => {
             for e in exprs { let _ = c.expr(a, e, .None) }
@@ -1429,6 +1456,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
+            if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
             let base = c.receiver(a, object, from, opt)
             let ty = c.member_type(a, id, base, name, .Some(id))
             c.enum_use(a, id, ty)
@@ -1476,16 +1504,16 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.report(id, 0, "Bloodmoon does not support `import()` yet")
             ANY
         }
-        .Class { .. } | .Super => {
-            c.report(id, 0, "Bloodmoon does not support classes yet")
-            ANY
-        }
+        .Class { .. } => c.class(a, id)
+        .Super => c.super_value(a, id)
+        .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
         _ => ANY
     }
 }
 
 /// Reports a variable read before its declaration, or before it has a value.
 pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    if c.b.syms[sym].kind is .Class { c.class_too_early(a, id, sym) }
     if c.b.syms[sym].lib || !(c.b.syms[sym].kind is .Const | .Let) { return }
     let name = c.b.syms[sym].name.clone()
     let decl = c.b.syms[sym].decls[0]
@@ -1533,7 +1561,7 @@ pub fn Checker.chain_stops(c: Checker, a: syntax.Ast, id: u32, inner: u32, opt: 
     if !opt && !c.in_chain(a, inner) { return false }
     // The property itself must not be the undefined part.
     if c.node_prop.lookup(id) is .Some(decl) {
-        return !(a.nodes[decl].data is .MField { opt: true, .. } | .MMethod { opt: true, .. })
+        return !(a.nodes[decl].data is .MField { opt: true, .. } | .MMethod { opt: true, .. } | .CField { opt: true, .. })
     }
     true
 }
@@ -1566,6 +1594,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
 
 pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, index: u32, by: u32) -> u32 {
     if base == ANY || by == ANY { return ANY }
+    if by == NEVER { return NEVER }
     let kind = c.t.plain(by)
     if kind is .StrLit { value, .. } { return c.member_type(a, id, base, value, .Some(id)) }
     if kind is .NumLit { text, .. } {
@@ -1575,6 +1604,11 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             if at < items.len() { return items[at] }
             c.report(index, 2493, "Tuple type '${c.t.show(base)}' of length '${items.len()}' has no element at index '$text'.")
             return ANY
+        }
+        if c.t.kinds[c.list_of(base)] is .Tuple { items, .. } {
+            // An intersection has the tuple's items, and past them only its number index.
+            let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
+            if at < items.len() { return items[at] }
         }
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
     }
@@ -1595,7 +1629,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
     let is_tuple = false
     if wanted is .Some(w) {
         for part in c.t.parts(w) {
-            let kind = c.t.kinds[part].clone()
+            let kind = c.t.kinds[c.list_of(part)].clone()
             if kind is .Tuple(parts) {
                 tuple = parts.clone()
                 is_tuple = true
@@ -1708,7 +1742,9 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
                 if c.is_nullish(ty) || c.t.is_union(ty) || !(c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Inter(_) | .Any) {
                     c.report(p, 0, "Bloodmoon can only spread an object whose type is known, and that is always there")
                 }
-                for held in c.all_props(a, ty) { put_prop(mut shape, held) }
+                for held in c.all_props(a, ty) {
+                    if spreads(a, held.decl) { put_prop(mut shape, held) }
+                }
                 continue
             }
             _ => { continue }
@@ -1726,7 +1762,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
 }
 
 /// Adds a property, or replaces the one of that name.
-priv fn put_prop(mut shape: Shape, p: Prop) {
+pub fn put_prop(mut shape: Shape, p: Prop) {
     for i in 0..shape.props.len() {
         if shape.props[i].name == p.name {
             shape.props[i] = p.clone()
@@ -1969,7 +2005,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// Reports a write to a property that is read-only.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
     if a.nodes[target].data is .Member { name, .. } && c.node_prop.lookup(target) is .Some(decl) {
-        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) {
+        if a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl) {
             c.report(target, 2540, "Cannot assign to '$name' because it is a read-only property.")
         }
     }
@@ -1986,6 +2022,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) {
 // ---- Calls ----
 
 pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool, wanted: Option<u32>) -> u32 {
+    if a.nodes[callee].data is .Super { return c.super_call(a, id, callee, args, wanted) }
     let from = c.expr(a, callee, .None)
     let base = c.receiver(a, callee, from, opt)
     if base == ANY {
@@ -2030,16 +2067,8 @@ pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>,
 
 /// Calls one signature, reporting what does not fit.
 pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let n = c.t.sigs[sig].params.len()
-    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
-    let spreads = false
-    for x in args {
-        if a.nodes[x].data is .Spread(_) { spreads = true }
-    }
-    let least = c.required(sig)
-    if !spreads && (args.len() < least || (args.len() > n && !has_rest)) {
-        let count = if has_rest { "at least $least" } else if least == n { "$n" } else { "$least-$n" }
-        c.report(id, 2554, "Expected $count arguments, but got ${args.len()}.")
+    let passed = c.passed(a, args)
+    if !c.arity_fits(id, sig, passed) {
         for x in args { let _ = c.expr(a, x, .None) }
         return c.ret_of(a, sig)
     }
@@ -2053,34 +2082,21 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
             c.report(id, 2558, "Expected ${formal.len()} type arguments, but got ${actual.len()}.")
             return ANY
         }
-        for i in 0..formal.len() {
-            let kind = c.t.kinds[formal[i]].clone()
-            if kind is .Param { bound: .Some(b), .. } {
-                let limit = c.t.subst(b, formal, actual)
-                if !c.assignable(a, actual[i], limit) {
-                    c.report(id, 2344, "Type '${c.t.show(actual[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
-                }
-            }
-        }
+        c.check_bounds(a, id, formal, actual)
         let _ = c.ret_of(a, sig)
         chosen = c.t.subst_sig(sig, formal, actual)
     }
     c.check_this(a, id, chosen)
-    for i in 0..args.len() {
-        if a.nodes[args[i]].data is .Spread(_) {
-            let list = c.expr(a, args[i], .None)
-            if !c.is_array(list) && c.iterated(a, list) is .Some(elem) { list = c.array_of(elem) }
-            if !has_rest || i + 1 < n {
-                c.report(args[i], 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.")
-            } else if !c.assignable(a, list, c.t.sigs[chosen].params[n - 1].ty) {
-                c.report(args[i], 2345, "Argument of type '${c.t.show(list)}' is not assignable to parameter of type '${c.t.show(c.t.sigs[chosen].params[n - 1].ty)}'.")
-            }
+    c.open_among(sig, passed)
+    for i in 0..passed.len() {
+        let slot = c.param_at(a, chosen, i) ?? ANY
+        if passed[i].ty is .Some(item) {
+            if !c.assignable(a, item, slot) { c.report(passed[i].node, 2345, "Argument of type '${c.t.show(item)}' is not assignable to parameter of type '${c.t.show(slot)}'.") }
             continue
         }
-        let slot = c.param_at(a, chosen, i) ?? ANY
-        let ty = c.expr(a, args[i], .Some(slot))
+        let ty = c.expr(a, passed[i].node, .Some(slot))
         // The message names the parameter's own type, without the `undefined` of `?`.
-        c.expect_assignable(a, args[i], ty, slot, 2345)
+        c.expect_assignable(a, passed[i].node, ty, slot, 2345)
     }
     if c.t.sigs[chosen].guard is .Some(g) && g.param < args.len() { c.guards.insert(id, (args[g.param], g.ty)) }
     if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
@@ -2104,7 +2120,7 @@ priv fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
 }
 
 /// Whether an argument needs the parameter's type before it can be typed.
-priv fn is_deferred(a: syntax.Ast, id: u32) -> bool {
+pub fn is_deferred(a: syntax.Ast, id: u32) -> bool {
     let .Func { params, .. } = a.nodes[a.skip_down(id)].data else { return false }
     for p in params {
         if a.nodes[p].data is .Param { ty: .None, init: .None, .. } { return true }
@@ -2117,17 +2133,23 @@ pub fn Checker.infer_args(mut c: Checker, a: syntax.Ast, call: u32, sig: u32, fo
     let found: Map<u32, u32> = Map.new()
     let quiet = c.diags.len()
     if c.t.sigs[sig].this_ty is .Some(slot) && c.this_argument(a, call) is .Some(ty) { c.infer(a, slot, ty, formal, mut found) }
+    let passed = c.passed(a, args)
     for round in 0..2 {
-        for i in 0..args.len() {
-            if is_deferred(a, args[i]) != (round == 1) || a.nodes[args[i]].data is .Spread(_) { continue }
+        for i in 0..passed.len() {
+            if is_deferred(a, passed[i].node) != (round == 1) { continue }
             let .Some(slot) = c.param_at(a, sig, i) else { continue }
+            if passed[i].ty is .Some(ty) {
+                c.infer(a, slot, ty, formal, mut found)
+                continue
+            }
             // What later arguments see: the parameters found so far, the rest unknown.
             let partial: Vec<u32> = []
             for f in formal { partial.push(found.lookup(f) ?? (if round == 1 { UNKNOWN } else { f })) }
             let context = c.t.subst(slot, formal, partial)
-            let ty = c.expr(a, args[i], .Some(context))
+            let ty = c.expr(a, passed[i].node, .Some(context))
             c.infer(a, slot, ty, formal, mut found)
         }
+        if round == 0 { c.infer_rest(a, sig, formal, passed, wanted, mut found) }
     }
     c.diags.truncate(quiet)
     if wanted is .Some(w) {
@@ -2138,6 +2160,24 @@ pub fn Checker.infer_args(mut c: Checker, a: syntax.Ast, call: u32, sig: u32, fo
             if !found.contains(f) && hints.lookup(f) is .Some(ty) { found.insert(f, ty) }
         }
     }
+    c.settle(formal, found)
+}
+
+/// Reports type arguments that do not fit their parameters' bounds.
+pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<u32>, actual: Vec<u32>) {
+    for i in 0..formal.len() {
+        let kind = c.t.kinds[formal[i]].clone()
+        if kind is .Param { bound: .Some(b), .. } {
+            let limit = c.t.subst(b, formal, actual)
+            if !c.assignable(a, actual[i], limit) {
+                c.report(id, 2344, "Type '${c.t.show(actual[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
+            }
+        }
+    }
+}
+
+/// The type argument for each of `formal`, from what inference found.
+pub fn Checker.settle(mut c: Checker, formal: Vec<u32>, found: Map<u32, u32>) -> Vec<u32> {
     let out: Vec<u32> = []
     for f in formal {
         let ty = found.lookup(f) ?? UNKNOWN
@@ -2188,6 +2228,17 @@ pub fn Checker.infer(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, forma
                 for i in 0..std.num.min(items.len(), mine.len()) { c.infer(a, items[i], mine[i], formal, mut found) }
             }
         }
+        .Inter(items) => {
+            // `T & Brand` against `X & Brand` leaves `T` against `X`.
+            let left = [i for i in items if i != given]
+            let right: Vec<u32> = [given]
+            if have is .Inter(mine) {
+                left = [i for i in items if !mine.contains(i)]
+                right = [i for i in mine if !items.contains(i)]
+            }
+            let rest = c.t.intersection(right)
+            for i in left { c.infer(a, i, rest, formal, mut found) }
+        }
         .Object(_) => {
             let wants = c.calls_of(a, slot)
             let haves = c.calls_of(a, given)
@@ -2202,6 +2253,7 @@ pub fn Checker.infer(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, forma
                 let y = c.ret_of(a, haves[0])
                 c.infer(a, x, y, formal, mut found)
             }
+            c.infer_news(a, slot, given, formal, mut found)
             c.infer_props(a, slot, given, formal, mut found)
         }
         _ => {}
