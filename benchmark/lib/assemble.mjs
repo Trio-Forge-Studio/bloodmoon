@@ -1,0 +1,204 @@
+// Makes a project folder for one variant of the game, at one size, on one stack: the source,
+// its tsconfig.json and Rojo project, and the stack's packages, hard-linked.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+export const BENCH = path.resolve(import.meta.dirname, "..");
+export const GAME = path.join(BENCH, "game");
+export const STACKS = path.join(BENCH, "stacks");
+
+/**
+ * The variants of the game. Each is `game/src` with layers over it:
+ *
+ * - `framework`: the services and controllers, written for Flamework 1.3.2. The plain variant takes
+ *   them through `toPlain`, which drops their decorators and imports its own lifecycle interfaces.
+ * - `flamework`: what only Flamework has: its networking, components and entry points.
+ * - `flamework-v2`: the entry points of Flamework 2.0.0-beta.1. The other files of that variant go
+ *   through `toFlameworkV2`: the package names change, and `@Service` and `@Controller` become `@Provider`.
+ * - `plain`: remotes, components, the wiring and entry points of the variant without Flamework.
+ */
+export const VARIANTS = {
+	plain: { layers: ["framework", "plain"], flamework: undefined },
+	"flamework-v1": { layers: ["framework", "flamework"], flamework: "v1" },
+	"flamework-v2": { layers: ["framework", "flamework", "flamework-v2"], flamework: "v2" },
+};
+
+/** A service or controller without Flamework: no decorator, and the lifecycle interfaces of `shared/lifecycle`. */
+export function toPlain(text, target, src) {
+	if (!text.includes("@flamework/")) return text;
+	const lifecycle = path.relative(path.dirname(target), path.join(src, "shared/lifecycle")).replaceAll(path.sep, "/");
+	const from = lifecycle.startsWith(".") ? lifecycle : `./${lifecycle}`;
+	return text
+		.replace(/^@(Service|Controller)\([^\n]*\)\n/gm, "")
+		.replace(/import \{([^}]*)\} from "@flamework\/core";\n/g, (_, names) => {
+			const kept = names
+				.split(",")
+				.map(name => name.trim())
+				.filter(name => /^On[A-Z]/.test(name));
+			return kept.length === 0 ? "" : `import { ${kept.join(", ")} } from "${from}";\n`;
+		})
+		.replace(/^(?!import).*@flamework\/.*$/m, line => {
+			throw new Error(`${target}: the plain variant cannot take \`${line.trim()}\``);
+		});
+}
+
+function copyTree(from, to, map) {
+	for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+		const source = path.join(from, entry.name);
+		const target = path.join(to, entry.name);
+		if (entry.isDirectory()) {
+			fs.mkdirSync(target, { recursive: true });
+			copyTree(source, target, map);
+		} else {
+			const text = fs.readFileSync(source, "utf8");
+			fs.writeFileSync(target, map ? map(text, target) : text);
+		}
+	}
+}
+
+/** What Flamework 2.0.0-beta.1 needs in place of 1.3.2's names. */
+export function toFlameworkV2(text) {
+	if (!text.includes("@flamework/")) return text;
+	return text
+		.replaceAll("@flamework/core", "@flamework-experimental/core")
+		.replaceAll("@flamework/components", "@flamework-experimental/components")
+		.replaceAll("@flamework/networking", "@flamework-experimental/networking")
+		.replace(/@(Service|Controller)\(/g, "@Provider(")
+		.replace(/import \{([^}]*)\} from "@flamework-experimental\/core"/g, (_, names) => {
+			const list = names
+				.split(",")
+				.map(name => name.trim())
+				.filter(name => name !== "")
+				.map(name => (name === "Service" || name === "Controller" ? "Provider" : name));
+			return `import { ${[...new Set(list)].join(", ")} } from "@flamework-experimental/core"`;
+		});
+}
+
+export function tsconfig(stack, variant) {
+	const flamework = VARIANTS[variant].flamework;
+	const ts7 = stack === "ts7";
+	const options = {
+		allowSyntheticDefaultImports: true,
+		downlevelIteration: ts7 ? undefined : true,
+		jsx: "react",
+		jsxFactory: "React.createElement",
+		jsxFragmentFactory: "React.Fragment",
+		module: ts7 ? "preserve" : "commonjs",
+		moduleResolution: ts7 ? "bundler" : "Node",
+		noLib: true,
+		resolveJsonModule: true,
+		experimentalDecorators: true,
+		forceConsistentCasingInFileNames: true,
+		moduleDetection: "force",
+		strict: true,
+		target: "ESNext",
+		typeRoots: ["node_modules/@rbxts", ...(flamework === "v1" ? ["node_modules/@flamework"] : []), ...(flamework === "v2" ? ["node_modules/@flamework-experimental"] : [])],
+		types: ts7 ? ["types", "compiler-types"] : undefined,
+		rootDir: "src",
+		outDir: "out",
+		incremental: true,
+		tsBuildInfoFile: "out/tsconfig.tsbuildinfo",
+		plugins:
+			flamework === "v1"
+				? [{ transform: "rbxts-transformer-flamework" }]
+				: flamework === "v2"
+					? [{ transform: "@flamework-experimental/transformer" }]
+					: undefined,
+	};
+	for (const key of Object.keys(options)) if (options[key] === undefined) delete options[key];
+	return { compilerOptions: options, include: ["src"] };
+}
+
+export function rojoProject(variant) {
+	const flamework = VARIANTS[variant].flamework;
+	const scope = flamework === "v1" ? "@flamework" : flamework === "v2" ? "@flamework-experimental" : undefined;
+	// React's packages live in @rbxts-js and must be in the tree next to @rbxts.
+	const modules = { $className: "Folder", "@rbxts": { $path: "node_modules/@rbxts" }, "@rbxts-js": { $path: "node_modules/@rbxts-js" } };
+	if (scope) modules[scope] = { $path: `node_modules/${scope}` };
+	return {
+		name: "lanternfall",
+		globIgnorePaths: ["**/package.json", "**/tsconfig.json"],
+		tree: {
+			$className: "DataModel",
+			ServerScriptService: { $className: "ServerScriptService", TS: { $path: "out/server" } },
+			ReplicatedStorage: {
+				$className: "ReplicatedStorage",
+				rbxts_include: { $path: "include", node_modules: modules },
+				TS: { $path: "out/shared" },
+			},
+			StarterPlayer: {
+				$className: "StarterPlayer",
+				StarterPlayerScripts: { $className: "StarterPlayerScripts", TS: { $path: "out/client" } },
+			},
+			Workspace: { $className: "Workspace", $properties: { FilteredDeprecated: undefined } },
+		},
+	};
+}
+
+/** Writes the source of `variant` into `dir/src`: the game, then each layer over it, then what the generator made. */
+export function writeSource(dir, variant, generated) {
+	const src = path.join(dir, "src");
+	fs.rmSync(src, { recursive: true, force: true });
+	fs.mkdirSync(src, { recursive: true });
+	const flamework = VARIANTS[variant].flamework;
+	const map = (layer) => {
+		if (flamework === "v2") return text => toFlameworkV2(text);
+		if (flamework === undefined && layer === "framework") return (text, target) => toPlain(text, target, src);
+		return undefined;
+	};
+	copyTree(path.join(GAME, "src"), src, map("src"));
+	for (const layer of VARIANTS[variant].layers) copyTree(path.join(GAME, layer), src, map(layer));
+	if (generated && fs.existsSync(path.join(generated, "src"))) {
+		copyTree(path.join(generated, "src"), src, map("src"));
+		for (const layer of VARIANTS[variant].layers) {
+			const from = path.join(generated, layer);
+			if (fs.existsSync(from)) copyTree(from, src, map(layer));
+		}
+	}
+	if (flamework === undefined) {
+		const left = [];
+		const walk = at => {
+			for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+				const p = path.join(at, entry.name);
+				if (entry.isDirectory()) walk(p);
+				else if (fs.readFileSync(p, "utf8").includes("@flamework/")) left.push(path.relative(src, p));
+			}
+		};
+		walk(src);
+		if (left.length > 0) throw new Error(`The plain variant still imports Flamework in ${left.join(", ")}`);
+	}
+}
+
+/**
+ * A project folder: `dir/src`, `tsconfig.json`, `default.project.json`, `package.json` and
+ * `node_modules`, hard-linked from the stack so that nothing is copied twice.
+ */
+export function assemble({ dir, stack, variant, generated }) {
+	fs.mkdirSync(dir, { recursive: true });
+	writeSource(dir, variant, generated);
+	const project = rojoProject(variant);
+	delete project.tree.Workspace.$properties;
+	fs.writeFileSync(path.join(dir, "default.project.json"), JSON.stringify(project, null, "\t") + "\n");
+	fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(tsconfig(stack, variant), null, "\t") + "\n");
+	fs.copyFileSync(path.join(STACKS, stack, "package.json"), path.join(dir, "package.json"));
+	const modules = path.join(dir, "node_modules");
+	if (!fs.existsSync(modules)) execFileSync("cp", ["-al", path.join(STACKS, stack, "node_modules"), modules]);
+	fs.rmSync(path.join(dir, "out"), { recursive: true, force: true });
+	fs.rmSync(path.join(dir, "include"), { recursive: true, force: true });
+	return dir;
+}
+
+/** The `.ts` and `.tsx` files of a project's source, relative to `src`. */
+export function sourceFiles(dir) {
+	const files = [];
+	const walk = (at, rel) => {
+		for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+			const r = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) walk(path.join(at, entry.name), r);
+			else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) files.push(r);
+		}
+	};
+	walk(path.join(dir, "src"), "");
+	return files.sort();
+}
