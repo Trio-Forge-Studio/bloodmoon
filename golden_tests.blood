@@ -225,3 +225,30 @@ test "what roblox-ts turns into Luau that does not load is refused" {
         assert compile(installed()?, "a.ts", "function* f(...[a, b]: [number, number]) { yield a + b; }\n").is_ok()
     }
 }
+
+/// Each `golden/declarations/NAME.d.ts` is what TypeScript writes for `NAME.ts`.
+/// `node oracle/declarations.mjs --write` writes them.
+test "declarations match TypeScript byte for byte" {
+    provide { std.sys.Host } {
+        let shared = installed()?
+        let seen: u64 = 0
+        let wrong: u64 = 0
+        for entry in std.sys.Fs.list("golden/declarations")? {
+            if entry.name.ends_with(".d.ts") { continue }
+            let .Some(stem) = source_stem(entry.name) else { continue }
+            let source = std.sys.Fs.read_text("golden/declarations/${entry.name}")?
+            let wanted = std.sys.Fs.read_text("golden/declarations/$stem.d.ts")?
+            seen += 1
+            match declarations_of(shared.clone(), entry.name, source) {
+                .Ok(text) => {
+                    if text == wanted { continue }
+                    std.sys.Stdio.eprintln("golden/declarations/$stem.d.ts differs:\n$text")
+                }
+                .Err(why) => std.sys.Stdio.eprintln("golden/declarations/${entry.name} is refused:\n$why")
+            }
+            wrong += 1
+        }
+        assert seen > 0
+        assert wrong == 0
+    }
+}

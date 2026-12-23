@@ -88,7 +88,7 @@ priv fn check_folders(s: Site) needs { std.sys.Fs } fails { Refused, std.sys.IoE
 }
 
 /// The folder that holds all of `dirs`.
-priv fn ancestor(dirs: Vec<str>) -> str {
+pub fn ancestor(dirs: Vec<str>) -> str {
     let at = dirs[0].clone()
     for d in dirs {
         while !rojo.is_under(d, at) { at = rojo.parent(at) }
@@ -129,7 +129,7 @@ priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { st
     }
     let roots = c.root_dirs()
     let translator = site.translator()
-    let skips = Skips { made: [site.out.clone(), site.include.clone()], files: c.sources.clone(), dir: c.dir.clone() }
+    let skips = Skips { declares: c.is_on("declaration"), made: [site.out.clone(), site.include.clone()], files: c.sources.clone(), dir: c.dir.clone() }
     if site.rojo is .Some(_) { skips.files.append_cloned(resolver.configs) }
     skips.files.append_move(build_infos(c, site.out))
     let o = outputs(translator, roots, skips, runtime)?
@@ -183,7 +183,10 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
     let finder = Finder.new(c)
     let p = read_program(c, finder, move known.0, move known.1, Map.new(), false)?
     let wrong = p.problems.clone()
-    for i in p.order { o.add_source(translator, p.ast.files[i].path)? }
+    for i in p.order {
+        o.add_source(translator, p.ast.files[i].path)?
+        if c.is_on("declaration") { o.add(declarations_path(c, p, i), p.ast.files[i].path)? }
+    }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
         wrong.settle()?
@@ -235,6 +238,15 @@ priv fn compile(site: Site, translator: rojo.Translator, shared: Option<syntax.A
         checker = move done.checker
     }
     wrong.settle()?
+    if c.is_on("declaration") {
+        for i in p.order {
+            let done = dts.file(move checker, p.ast, i, other_names(c, p, i))
+            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
+            made.files.push((declarations_path(c, p, i), done.text.clone()))
+            checker = move done.checker
+        }
+        wrong.settle()?
+    }
     made
 }
 

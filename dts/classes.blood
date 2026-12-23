@@ -1,0 +1,205 @@
+// Translated from TypeScript's declarations.ts and expressionToTypeNode.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
+    let .Class { name, type_params, base, implements, members, mods } = a.nodes[s].data else { return }
+    w.modifiers(mods, exports, false)
+    w.put(if name is .None { "class" } else { "class " })
+    if name is .Some(n) { w.echo(a, n) }
+    w.type_params(a, a.list(type_params))
+    if base is .Some(b) {
+        if a.nodes[b].data is .Extends { expr, .. } && !is_entity(a, expr) { w.refuse("the class extends an expression") }
+        w.put(" extends ")
+        w.written(a, b)
+    }
+    w.type_list(a, " implements ", a.list(implements))
+    w.put(" ")
+    w.open_block()
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, body: .Some(_), .. } {
+            w.param_fields(a, func, params)
+            break
+        }
+    }
+    for m in members {
+        if !is_member_kept(a, members, m) { continue }
+        w.at = m
+        let start = a.nodes[m].start
+        w.lead(a.nodes[m].full, start)
+        w.class_member(a, s, m)
+        w.trail(a.nodes[m].end)
+        w.end_line()
+    }
+    w.close_block()
+}
+
+/// The fields that a constructor's parameters declare.
+priv fn Writer.param_fields(mut w: Writer, a: syntax.Ast, func: u32, params: Vec<u32>) {
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, ty, init, opt, mods, is_prop, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        at += 1
+        if !is_prop { continue }
+        w.at = p
+        w.lead(a.nodes[p].full, a.nodes[p].start)
+        w.member_mods(mods)
+        w.echo(a, name)
+        if opt { w.put("?") }
+        if mods.access != syntax.Access.Private {
+            w.put(": ")
+            w.param_type(a, func, p, name, ty, init, at - 1, opt)
+        }
+        w.put(";")
+        w.end_line()
+    }
+}
+
+priv fn Writer.member_mods(mut w: Writer, mods: syntax.MemberMods) {
+    match mods.access {
+        .Public => {}
+        .Protected => w.put("protected ")
+        .Private => w.put("private ")
+    }
+    if mods.is_abstract { w.put("abstract ") }
+    if mods.is_static { w.put("static ") }
+    if mods.readonly { w.put("readonly ") }
+    if mods.accessor { w.put("accessor ") }
+}
+
+priv fn mods_of_member(a: syntax.Ast, m: u32) -> syntax.MemberMods {
+    match a.nodes[m].data {
+        .CField { mods, .. } | .CMethod { mods, .. } | .Ctor { mods, .. } | .Accessor { mods, .. } => mods
+        _ => syntax.MemberMods {}
+    }
+}
+
+/// The name and the kind of a method or a constructor, to tell its overloads by.
+priv fn same_method(a: syntax.Ast, x: u32, y: u32) -> bool {
+    match a.nodes[x].data {
+        .CMethod { key, mods, .. } => a.nodes[y].data is .CMethod { key: other, mods: held, .. } && a.text(key) == a.text(other) && mods.is_static == held.is_static
+        .Ctor { .. } => a.nodes[y].data is .Ctor { .. }
+        _ => false
+    }
+}
+
+priv fn is_member_kept(a: syntax.Ast, members: Vec<u32>, m: u32) -> bool {
+    let func = match a.nodes[m].data {
+        .StaticBlock(_) => { return false }
+        .CMethod { func, .. } | .Ctor { func, .. } => func
+        _ => { return true }
+    }
+    let first = for x in members { if same_method(a, x, m) { break x } } else { m }
+    if first == m { return true }
+    // Of a private method only the first declaration stays, and an implementation gives way.
+    if a.nodes[m].data is .CMethod { .. } && mods_of_member(a, m).access == syntax.Access.Private { return false }
+    a.nodes[func].data is .Func { body: .None, .. }
+}
+
+priv fn Writer.class_member(mut w: Writer, a: syntax.Ast, class: u32, m: u32) {
+    let mods = mods_of_member(a, m)
+    let hidden = mods.access == syntax.Access.Private
+    w.member_mods(mods)
+    match a.nodes[m].data {
+        .CField { key, opt, ty, init, .. } => {
+            w.key(a, key)
+            if opt { w.put("?") }
+            if !hidden { w.field_type(a, class, m, ty, init, mods.readonly) }
+            w.put(";")
+        }
+        .CMethod { key, opt, func, .. } => {
+            w.key(a, key)
+            if !hidden {
+                if opt { w.put("?") }
+                w.signature(a, func)
+            }
+            w.put(";")
+        }
+        .Ctor { func, .. } => {
+            w.put("constructor")
+            if hidden { w.put("()") } else { w.head(a, func) }
+            w.put(";")
+        }
+        .Accessor { key, func, is_get, .. } => {
+            if hidden {
+                w.put(if is_get { "get " } else { "set " })
+                w.key(a, key)
+                w.put(if is_get { "();" } else { "(value);" })
+            } else {
+                w.class_accessor(a, class, key, func, is_get)
+            }
+        }
+        .MIndex { .. } => w.index_member(a, m)
+        _ => w.refuse("it has a member Bloodmoon does not know how to write")
+    }
+}
+
+/// An accessor takes the type that the other one of its pair is written with.
+priv fn Writer.class_accessor(mut w: Writer, a: syntax.Ast, class: u32, key: u32, func: u32, is_get: bool) {
+    let own: Option<u32> = .None
+    let other: Option<u32> = .None
+    let getter: Option<u32> = if is_get { .Some(func) } else { .None }
+    let .Class { members, .. } = a.nodes[class].data else { return }
+    let statics = check.is_static(a, a.parent(func))
+    for m in members {
+        let .Accessor { key: held, func: f, is_get: reads, .. } = a.nodes[m].data else { continue }
+        if a.text(held) != a.text(key) || check.is_static(a, m) != statics { continue }
+        let .Func { params, ret, .. } = a.nodes[f].data else { continue }
+        let ty = ret
+        if !reads {
+            for p in params {
+                if a.nodes[p].data is .Param { ty: t, .. } { ty = t }
+            }
+        }
+        if f == func { own = ty } else { other = ty }
+        if reads { getter = .Some(f) }
+    }
+    w.put(if is_get { "get " } else { "set " })
+    w.key(a, key)
+    w.put("(")
+    if !is_get {
+        if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[params.len() - 1]].data is .Param { name, .. } { w.binding(a, name) }
+        w.put(": ")
+    } else {
+        w.put("): ")
+    }
+    if own is .None { own = other }
+    if own is .Some(t) {
+        w.written(a, t)
+    } else if getter is .Some(g) {
+        w.answer(a, g)
+    } else {
+        w.put("any")
+    }
+    w.put(if is_get { ";" } else { ");" })
+}
+
+/// `: T`, or ` = value` for a field that always holds one literal.
+priv fn Writer.field_type(mut w: Writer, a: syntax.Ast, class: u32, m: u32, ty: Option<u32>, init: Option<u32>, readonly: bool) {
+    if ty is .Some(t) {
+        w.put(": ")
+        w.written(a, t)
+        return
+    }
+    let given = w.field(a, class, m)
+    if readonly && w.literal(a, given) { return }
+    if readonly && init is .Some(e) { w.check_widened(a, e, given) }
+    w.put(": ")
+    if init is .Some(e) && !is_contextual(a, m) && w.of_expr(a, e, readonly) { return }
+    if init is .Some(e) { w.of_value(a, e, given) } else { w.of_type(a, given) }
+}
+
+/// The type of a field nobody wrote.
+priv fn Writer.field(mut w: Writer, a: syntax.Ast, class: u32, m: u32) -> u32 {
+    let .Class { name, .. } = a.nodes[class].data else { return check.ANY }
+    let sym = w.c.b.of[name ?? class]
+    let props = if check.is_static(a, m) { w.c.static_props(a, sym) } else {
+        let ty = w.c.self_type(a, sym)
+        w.c.all_props(a, ty)
+    }
+    for p in props {
+        if p.decl == m { return p.ty }
+    }
+    w.refuse("it has a field whose type is not known")
+    check.ANY
+}

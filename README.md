@@ -137,7 +137,7 @@ Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `
 ## Not supported yet
 
 - Watch mode, and transformers other than Flamework's.
-- Declaration files as output (`declaration`, `composite`), and project references.
+- `composite`, and project references.
 - Some TypeScript options. Bloodmoon names each one it does not follow when it meets it.
 - `declare module`, `import("x")` types, `const` type parameters, and a getter and setter of
   different types.

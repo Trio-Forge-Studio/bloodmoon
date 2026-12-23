@@ -78,13 +78,20 @@ async function rbxtsc(args) {
 	return answer;
 }
 
+// The declarations of Roblox have to be in the project itself: roblox-ts knows them by their path.
+const own = path.join(temp, "own");
+const LIBRARY = ["types", "compiler-types"];
+for (const p of LIBRARY) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(own, p), { recursive: true });
+
 /** Builds the project with `extra` files over it. Answers what is wrong, and the files made. */
 async function build(name, extra) {
+	const inside = path.join(dir, "node_modules/@rbxts");
+	for (const p of LIBRARY) if (fs.existsSync(path.join(inside, p))) fs.renameSync(path.join(inside, p), path.join(own, p));
 	for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
 	fs.cpSync(path.join(here, name, "project"), dir, { recursive: true });
 	if (fs.existsSync(path.join(dir, "packages"))) fs.renameSync(path.join(dir, "packages"), path.join(dir, "node_modules"));
-	fs.mkdirSync(path.join(dir, "node_modules/@rbxts"), { recursive: true });
-	for (const p of ["types", "compiler-types"]) fs.symlinkSync(path.join(oracle, "@rbxts", p), path.join(dir, "node_modules/@rbxts", p), "junction");
+	fs.mkdirSync(inside, { recursive: true });
+	for (const p of LIBRARY) fs.renameSync(path.join(own, p), path.join(inside, p));
 	const transforms = fs.readdirSync(dir).some(f => f.endsWith(".json") && fs.readFileSync(path.join(dir, f), "utf8").includes("rbxts-transformer-flamework"));
 	if (transforms) {
 		if (!fs.existsSync(flamework)) throw new Error("run `node oracle-flamework/setup.mjs` first");

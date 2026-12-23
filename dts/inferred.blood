@@ -1,0 +1,586 @@
+// Translated from TypeScript's declarations.ts and expressionToTypeNode.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Types nobody wrote. TypeScript repeats what the source says where an expression says enough,
+// and otherwise writes the type it worked out. In that it keeps things Bloodmoon does not: the
+// alias a type was written by, and the order it met the members of a union in. A type where
+// those could show is refused.
+
+/// Writes the type of an expression from its text alone, when that says it. `exact` keeps a
+/// literal as it is.
+pub fn Writer.of_expr(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bool {
+    match a.nodes[id].data {
+        .Paren(expr) => { return w.of_expr(a, expr, false) }
+        .Ident(name) => {
+            if name != "undefined" || w.c.b.of[id] != w.c.b.undefined { return false }
+            w.put("undefined")
+        }
+        .Null => w.put("null")
+        .Func { kind: .Arrow | .Expr, .. } => {
+            w.head(a, id)
+            w.put(" => ")
+            w.answer(a, id)
+        }
+        .As { expr, ty } => {
+            if a.nodes[ty].data is .TName { name, .. } && name == "const" {
+                if !is_literal(a, expr) { return false }
+                return w.of_expr(a, expr, true)
+            }
+            w.written(a, ty)
+        }
+        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.echo(a, id) } else { w.put("number") }
+        .Unary { op: .Plus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.echo(a, expr) } else { w.put("number") }
+        .Num(_) => if exact { w.echo(a, id) } else { w.put("number") }
+        .Str(_) => if exact { w.echo(a, id) } else { w.put("string") }
+        .TplText(raw) => if exact { w.put(quoted(check.cooked(raw), true)) } else { w.put("string") }
+        .Tpl { .. } => {
+            if exact { return false }
+            w.put("string")
+        }
+        .True | .False => if exact { w.echo(a, id) } else { w.put("boolean") }
+        _ => { return false }
+    }
+    true
+}
+
+priv fn is_literal(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Num(_) | .Str(_) | .TplText(_) | .True | .False => true
+        .Unary { op: .Minus | .Plus, expr } => a.nodes[expr].data is .Num(_)
+        _ => false
+    }
+}
+
+/// Writes a type the checker worked out.
+pub fn Writer.of_type(mut w: Writer, a: syntax.Ast, ty: u32) {
+    if w.from_alias(a, ty) { return }
+    if w.shape_of(a, ty) is .Some(shape) {
+        w.object(a, ty, shape)
+        return
+    }
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Any => w.put("any")
+        .Unknown => w.put("unknown")
+        .Never => w.put("never")
+        .Undefined => w.put("undefined")
+        .Null => w.put("null")
+        .Void => w.put("void")
+        .Str => w.put("string")
+        .Num => w.put("number")
+        .NonPrimitive => w.put("object")
+        .Symbol => w.put("symbol")
+        .UniqueSym { .. } => w.refuse("its type is a symbol of its own")
+        .StrLit { value, .. } => w.put(quoted(value, false))
+        .NumLit { text, .. } => w.put(text)
+        .BoolLit { value, .. } => w.put("$value")
+        .Param { name, .. } => w.put(name)
+        .Union(items) => w.union(a, items)
+        .Inter(_) => {
+            let .Some(list) = w.c.t.branded(ty) else {
+                w.refuse("its type is an intersection nobody wrote down")
+                return
+            }
+            w.put("LuaTuple<")
+            w.of_type(a, list)
+            w.put(">")
+        }
+        .Tuple { items, form } => w.made_tuple(a, items, form)
+        .Ref { sym, args, .. } => w.reference(a, sym, args)
+        .Object(_) => {}
+        .Keyof(of) => {
+            if !(w.c.t.kinds[of] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            w.put("keyof ")
+            w.of_type(a, of)
+        }
+        .Access { object, index } => {
+            if !(w.c.t.kinds[object] is .Param { .. } && w.c.t.kinds[index] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            w.of_type(a, object)
+            w.put("[")
+            w.of_type(a, index)
+            w.put("]")
+        }
+        .Cond { .. } | .Mapped { .. } | .Tpl { .. } | .Casing { .. } => w.refuse("its type is worked out from others")
+        .EnumLit { owner, member, .. } => {
+            let space = w.name_of(a, owner, .Value)
+            // An enum of one member is that member.
+            let dot = member.find(".") ?? member.len()
+            w.put(if w.c.t.enums.lookup(owner) is .Some(all) && w.c.t.parts(all).len() == 1 { space.clone() } else { "$space${member[dot..]}" })
+        }
+        .Space { sym, .. } => {
+            let name = w.name_of(a, sym, .Value)
+            w.put("typeof $name")
+        }
+        .ClassOf { sym, .. } => {
+            if a.nodes[w.c.b.syms[sym].decls[0]].data is .Class { is_expr: true, .. } {
+                w.refuse("its type is a class expression")
+                return
+            }
+            let name = w.name_of(a, sym, .Value)
+            w.put("typeof $name")
+        }
+        .Evolving { .. } => w.refuse("its type grows with what is put in it")
+        .Later(why) => w.refuse(why)
+    }
+}
+
+/// The members of a type written in place, or of one that is only its members.
+pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Object(at) => .Some(at)
+        .Ref { name: "", .. } => .Some(w.c.draw(a, ty))
+        _ => .None
+    }
+}
+
+priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u32) {
+    let how = w.c.t.forms[form].clone()
+    if how.readonly { w.put("readonly ") }
+    w.put("[")
+    for i in 0..items.len() {
+        if i > 0 { w.put(", ") }
+        let elem = w.c.t.elem(form, i)
+        let label = how.names.get_cloned(i) ?? ""
+        let ty = if elem is .Opt { w.c.t.union([items[i], check.UNDEFINED]) } else { items[i] }
+        if elem is .Rest | .Variadic { w.put("...") }
+        if label != "" { w.put(if elem is .Opt { "$label?: " } else { "$label: " }) }
+        let wrap = (elem is .Rest || (elem is .Opt && label == "")) && w.needs_parens(a, ty)
+        if wrap { w.put("(") }
+        w.of_type(a, ty)
+        if wrap { w.put(")") }
+        if elem is .Rest { w.put("[]") }
+        if elem is .Opt && label == "" { w.put("?") }
+    }
+    w.put("]")
+}
+
+/// Writes a union in TypeScript's order: what is built in, then what a program can declare. The
+/// order of two of those is the order it met them in.
+pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
+    let parts: Vec<str> = []
+    for known in [(check.STR, "string"), (check.NUM, "number")] {
+        if items.contains(known.0) { parts.push(known.1.clone()) }
+    }
+    let both = items.contains(check.TRUE) && items.contains(check.FALSE)
+    if both { parts.push("boolean") }
+    for known in [(check.SYMBOL, "symbol"), (check.VOID, "void")] {
+        if items.contains(known.0) { parts.push(known.1.clone()) }
+    }
+    if (items.any { i => w.c.t.kinds[i] is .NonPrimitive }) { parts.push("object") }
+    let others: Vec<u32> = []
+    let enums: Vec<u32> = []
+    for i in items {
+        match w.c.t.kinds[i] {
+            .Str | .Num | .Symbol | .Void | .NonPrimitive | .Undefined | .Null => {}
+            .BoolLit { .. } if both => {}
+            .EnumLit { owner, .. } => {
+                if enums.contains(owner) { continue }
+                enums.push(owner)
+                others.push(i)
+            }
+            _ => others.push(i)
+        }
+    }
+    if others.len() > 1 { w.refuse("its type is a union nobody wrote down, whose order Bloodmoon does not know") }
+    for text in parts { w.put(if text == parts[0] { text } else { " | $text" }) }
+    if others.len() == 1 {
+        if parts.len() > 0 { w.put(" | ") }
+        let i = others[0]
+        if enums.len() == 1 {
+            let owner = enums[0]
+            let all = w.c.t.parts(w.c.t.enums.lookup(owner) ?? check.NEVER)
+            for m in all {
+                let held = false
+                for x in items {
+                    if w.c.t.same_member(x, m) { held = true }
+                }
+                if !held { w.refuse("its type is a part of an enum") }
+            }
+            let name = w.name_of(a, owner, .Value)
+            w.put(name)
+        } else {
+            let wrap = w.is_function(a, i)
+            if wrap { w.put("(") }
+            w.of_type(a, i)
+            if wrap { w.put(")") }
+        }
+    }
+    let some = parts.len() + others.len() > 0
+    if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
+    if items.contains(check.UNDEFINED) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
+}
+
+/// Whether a type is written with `=>`.
+pub fn Writer.is_function(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
+    let .Some(at) = w.shape_of(a, ty) else { return false }
+    let shape = w.c.t.shapes[at].clone()
+    if shape.props.len() > 0 || has_index(shape) { return false }
+    shape.calls.len() + shape.news.len() == 1 && w.alias_of(a, ty) is .None && !(shape.calls.len() == 1 && is_named(a, w.c.t.sigs[shape.calls[0]].node))
+}
+
+priv fn has_index(shape: check.Shape) -> bool {
+    shape.num_index is .Some(_) || shape.str_index is .Some(_) || shape.more_index.len() > 0
+}
+
+priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>) {
+    if w.is_list(sym) && args.len() == 1 {
+        if w.c.b.syms[sym].name == "ReadonlyArray" { w.put("readonly ") }
+        let wrap = w.needs_parens(a, args[0])
+        if wrap { w.put("(") }
+        w.of_type(a, args[0])
+        w.put(if wrap { ")[]" } else { "[]" })
+        return
+    }
+    let shown = w.name_of(a, sym, .Type)
+    w.put(shown)
+    if args.len() == 0 { return }
+    w.put("<")
+    for i in 0..args.len() {
+        if i > 0 { w.put(", ") }
+        w.of_type(a, args[i])
+    }
+    w.put(">")
+}
+
+/// Whether `[]` after a type would belong to its last part.
+pub fn Writer.needs_parens(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
+    if w.shape_of(a, ty) is .Some(at) {
+        return w.is_function(a, ty) || (w.c.t.shapes[at].calls.len() > 0 && is_named(a, w.c.t.sigs[w.c.t.shapes[at].calls[0]].node))
+    }
+    let kind = w.c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => !(items.all { p => w.c.t.is_boolish(p) }) && !w.is_enum(ty)
+        .Inter(_) => w.c.t.branded(ty) is .None
+        .Space { .. } | .ClassOf { .. } => true
+        .Keyof(_) => true
+        .Tuple { form, .. } => w.c.t.forms[form].readonly
+        .Ref { sym, .. } => w.is_list(sym) && w.c.b.syms[sym].name == "ReadonlyArray"
+        _ => false
+    }
+}
+
+pub fn Writer.is_enum(w: Writer, ty: u32) -> bool {
+    for owner in w.c.t.enums.keys_view() {
+        if w.c.t.enums.lookup(owner) == .Some(ty) { return true }
+    }
+    false
+}
+
+/// Writes a type without a name.
+priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
+    if w.open.contains(at) {
+        w.refuse("its type holds itself")
+        w.put("any")
+        return
+    }
+    if ty == check.DEFINED {
+        w.refuse("its type is `{}`, which may be `defined`")
+        return
+    }
+    let shape = w.c.t.shapes[at].clone()
+    let indexed = has_index(shape)
+    if shape.calls.len() > 0 {
+        let func = w.c.t.sigs[shape.calls[0]].node
+        if is_named(a, func) {
+            if w.c.b.of.len().to_u32() <= func { return }
+            let .Func { name: .Some(n), .. } = a.nodes[func].data else { return }
+            if w.c.f.written.lookup(func) != .Some(shape.calls[0]) { w.refuse("its type is a function given its type arguments") }
+            let name = w.name_of(a, w.c.b.of[n], .Value)
+            w.put("typeof $name")
+            return
+        }
+    }
+    w.open.push(at)
+    if shape.props.len() == 0 && !indexed && shape.calls.len() + shape.news.len() == 1 {
+        let sig = if shape.calls.len() == 1 { shape.calls[0] } else { shape.news[0] }
+        if shape.news.len() == 1 { w.put(if w.c.t.sigs[sig].is_abstract { "abstract new " } else { "new " }) }
+        w.made_head(a, sig)
+        w.put(" => ")
+        w.made_answer(a, sig)
+    } else if shape.props.len() == 0 && !indexed && shape.calls.len() + shape.news.len() == 0 {
+        w.put("{}")
+    } else {
+        if indexed { w.refuse("its type has an index signature nobody wrote down") }
+        if !w.is_plain(a, shape) { w.refuse("its type is put together from others") }
+        w.open_block()
+        for sig in shape.calls {
+            w.made_head(a, sig)
+            w.put(": ")
+            w.made_answer(a, sig)
+            w.put(";")
+            w.end_line()
+        }
+        for sig in shape.news {
+            w.put("new ")
+            w.made_head(a, sig)
+            w.put(": ")
+            w.made_answer(a, sig)
+            w.put(";")
+            w.end_line()
+        }
+        for p in shape.props { w.property(a, p) }
+        w.close_block()
+    }
+    w.open.truncate(w.open.len() - 1)
+}
+
+/// Whether `func` is declared by a statement of a file or a namespace.
+priv fn is_named(a: syntax.Ast, func: u32) -> bool {
+    if !(a.nodes[func].data is .Func { kind: .Decl, name: .Some(_), .. }) { return false }
+    let up = a.parent(func)
+    a.nodes[up].data is .File(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
+}
+
+/// Whether an object type is that of one literal, or one written type, as it stands.
+priv fn Writer.is_plain(w: Writer, a: syntax.Ast, shape: check.Shape) -> bool {
+    if shape.props.len() == 0 { return true }
+    let home = a.parent(shape.props[0].decl)
+    for p in shape.props {
+        if a.parent(p.decl) != home { return false }
+    }
+    match a.nodes[home].data {
+        .Object(props) => props.len() == shape.props.len()
+        .TObject(members) => members.len() >= shape.props.len() && !(a.nodes[a.parent(home)].data is .Alias { .. })
+        _ => false
+    }
+}
+
+priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
+    let readonly = p.readonly
+    let written: Option<u32> = .None
+    let is_method = false
+    let from: Option<u32> = .None
+    match a.nodes[p.decl].data {
+        .Prop { value, .. } => {
+            from = .Some(value)
+            if a.nodes[value].data is .As { ty, .. } && !(a.nodes[ty].data is .TName { name, .. } && name == "const") { written = .Some(ty) }
+        }
+        .Short(name) => { from = .Some(name) }
+        .MethodDef { .. } | .MMethod { .. } => { is_method = true }
+        .MField { ty, .. } => { written = ty }
+        _ => w.refuse("its type has a property Bloodmoon does not know how to write")
+    }
+    if a.file_of(p.decl) == w.file { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
+    let name = w.made_key(a, p)
+    let mark = if p.opt { "?" } else { "" }
+    if is_method {
+        for sig in w.c.calls_of(a, p.ty) {
+            w.put("$name$mark")
+            w.made_head(a, sig)
+            w.put(": ")
+            w.made_answer(a, sig)
+            w.put(";")
+            w.end_line()
+        }
+        return
+    }
+    if readonly { w.put("readonly ") }
+    w.put("$name$mark: ")
+    if written is .Some(t) && w.is_same(a, t, p.ty) {
+        w.written(a, t)
+    } else if from is .Some(value) {
+        w.of_value(a, value, p.ty)
+    } else {
+        w.of_type(a, if p.opt { w.c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+    }
+    w.put(";")
+    w.end_line()
+}
+
+/// The name of a property that a type nobody wrote has.
+priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
+    let key = match a.nodes[p.decl].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } => key
+        _ => { return p.name.clone() }
+    }
+    match a.nodes[key].data {
+        .Ident(name) => name.clone()
+        .Num(text) => syntax.plain_number(text)
+        .Str(raw) => {
+            let value = check.cooked(raw)
+            if is_word(value) { return value }
+            if a.text(key).starts_with("'") {
+                if value.contains("'") || value != raw { w.refuse("the name of a property has escapes") }
+                return "'$value'"
+            }
+            quoted(value, false)
+        }
+        _ => {
+            w.refuse("the name of a property has to be worked out")
+            p.name.clone()
+        }
+    }
+}
+
+priv fn is_word(text: str) -> bool {
+    if text == "" || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
+    for i in 0..text.len() {
+        if !syntax.is_word_part(text.byte(i)) { return false }
+    }
+    true
+}
+
+/// Whether the type node `id` stands for `ty` without anything filled in.
+priv fn Writer.is_same(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
+    if w.c.type_node(a, id) == ty { return true }
+    // Types without a name are new each time, unless a type parameter is given there is one.
+    w.shape_of(a, ty) is .Some(_) && !names_params(w.c, a, id)
+}
+
+/// Whether a type node uses a type parameter from outside it.
+pub fn names_params(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .TName { .. } | .TThis {
+        let sym = c.b.of[id]
+        if a.nodes[id].data is .TThis { return true }
+        if sym != check.NO_SYM && c.b.syms[sym].kind is .TypeParam { return true }
+    }
+    for i in a.children(id) {
+        if names_params(c, a, i) { return true }
+    }
+    false
+}
+
+// ---- Signatures the checker has ----
+
+/// Whether a signature is what its function's text says, with nothing filled in.
+priv fn Writer.is_own(w: Writer, sig: u32) -> bool {
+    let func = w.c.t.sigs[sig].node
+    w.c.f.written.lookup(func) == .Some(sig) || w.c.f.sigs.lookup(func) == .Some(sig)
+}
+
+priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, sig: u32) {
+    let func = w.c.t.sigs[sig].node
+    if w.is_own(sig) {
+        w.head(a, func)
+        return
+    }
+    let made = w.c.t.sigs[sig].clone()
+    let .Func { params, .. } = a.nodes[func].data else {
+        w.refuse("its type has a function Bloodmoon does not know how to write")
+        return
+    }
+    if made.type_params.len() > 0 { w.refuse("its type is a generic function with something filled in") }
+    if made.this_ty is .Some(_) { w.refuse("its type is a function with `this` filled in") }
+    w.put("(")
+    let own = params.filter { p => !(a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This) }
+    if own.len() != made.params.len() { w.refuse("its type is a function whose parameters are worked out") }
+    for i in 0..made.params.len() {
+        if i > 0 { w.put(", ") }
+        if made.params[i].rest { w.put("...") }
+        if i < own.len() && a.nodes[own[i]].data is .Param { name, .. } { w.binding(a, name) }
+        w.put(if made.params[i].opt { "?: " } else { ": " })
+        w.of_type(a, if made.params[i].opt { w.c.t.union([made.params[i].ty, check.UNDEFINED]) } else { made.params[i].ty })
+    }
+    w.put(")")
+}
+
+priv fn Writer.made_answer(mut w: Writer, a: syntax.Ast, sig: u32) {
+    let func = w.c.t.sigs[sig].node
+    if w.open.contains(sig + 2147483648) {
+        w.refuse("its type is a function that gives itself")
+        w.put("any")
+        return
+    }
+    w.open.push(sig + 2147483648)
+    if w.is_own(sig) {
+        w.answer(a, func)
+    } else {
+        if w.c.t.sigs[sig].guard is .Some(_) { w.refuse("its type is a type guard with something filled in") }
+        let ty = w.c.ret_of(a, sig)
+        w.of_type(a, ty)
+    }
+    w.open.truncate(w.open.len() - 1)
+}
+
+// ---- Aliases ----
+
+/// The types that the program names by an alias, which the checker does not keep.
+pub struct Aliases {
+    types: Set<u32> = Set.new()
+    /// Those that name type parameters, which can stand for anything.
+    open: Set<u32> = Set.new()
+}
+
+/// Whether a type is one that TypeScript gives an alias to.
+pub fn Writer.takes_alias(w: Writer, ty: u32) -> bool {
+    if ty == check.BOOL || w.is_enum(ty) { return false }
+    match w.c.t.kinds[ty] {
+        .Union(_) | .Tuple { .. } => true
+        .Ref { sym, .. } => w.is_list(sym)
+        _ => false
+    }
+}
+
+priv fn Writer.list_aliases(mut w: Writer, a: syntax.Ast) -> Aliases {
+    let out = Aliases {}
+    for i in 0..a.files.len() {
+        if a.files[i].origin is .Roblox | .Global { continue }
+        for id in a.files[i].first..a.files[i].root {
+            if !(a.nodes[id].data is .TName { .. } | .TQualified { .. }) { continue }
+            let sym = w.c.b.of[id]
+            if sym == check.NO_SYM || !(w.c.b.syms[sym].kind is .Alias) { continue }
+            let ty = w.c.type_node(a, id)
+            if !w.takes_alias(ty) { continue }
+            let _ = if names_params(w.c, a, id) { out.open.insert(ty) } else { out.types.insert(ty) }
+        }
+    }
+    out
+}
+
+/// Whether `ty` may be, or hold, a type written by an alias, whose parts are those of `named`.
+priv fn Writer.may_be(w: Writer, ty: u32, named: u32) -> bool {
+    match w.c.t.kinds[ty] {
+        .Union(items) => {
+            if !w.c.t.is_union(named) { return false }
+            for p in w.c.t.parts(named) {
+                if !items.contains(p) && !(w.c.t.kinds[p] is .Param { .. }) { return false }
+            }
+            true
+        }
+        .Tuple { items, .. } => w.c.t.kinds[named] is .Tuple { items: others, .. } && others.len() == items.len()
+        .Ref { sym, .. } => w.c.t.kinds[named] is .Ref { sym: other, .. } && other == sym
+        _ => false
+    }
+}
+
+/// The alias that a function type is written in.
+priv fn Writer.alias_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Some(shape) = w.shape_of(a, ty) else { return .None }
+    let calls = w.c.t.shapes[shape].calls.clone()
+    calls.append_copy(w.c.t.shapes[shape].news)
+    if calls.len() == 0 { return .None }
+    let up = a.parent(w.c.t.sigs[calls[0]].node)
+    while (a.nodes[up].data is .TFunc(_) | .TNew { .. } | .TParen(_)) { up = a.parent(up) }
+    if a.nodes[up].data is .Alias { .. } { .Some(up) } else { .None }
+}
+
+/// Writes the alias of a function type, which goes wherever the type does, and answers whether it
+/// is one. Another type that an alias may stand for is refused: TypeScript writes the alias, or
+/// does not, by how the type came to be.
+priv fn Writer.from_alias(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
+    if w.alias_of(a, ty) is .Some(id) {
+        let .Alias { name, type_params, .. } = a.nodes[id].data else { return false }
+        if type_params.len() > 0 { w.refuse("its type is written by an alias with parameters") }
+        let shown = w.name_of(a, w.c.b.of[name], .Type)
+        w.put(shown)
+        return true
+    }
+    if !w.takes_alias(ty) { return false }
+    if w.aliases is .None {
+        let all = w.list_aliases(a)
+        w.aliases = .Some(move all)
+    }
+    let .Some(all) = w.aliases.clone() else { return false }
+    let may = all.types.contains(ty)
+    if w.c.t.is_union(ty) {
+        for named in all.types.items_view() {
+            if w.may_be(ty, named) { may = true }
+        }
+    }
+    for named in all.open.items_view() {
+        if w.may_be(ty, named) { may = true }
+    }
+    if may { w.refuse("its type may be an alias it was written by") }
+    may
+}

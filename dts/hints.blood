@@ -1,0 +1,257 @@
+namespace dts
+
+// Where a type nobody wrote is one that something else was written with. TypeScript passes the
+// alias in it on, so the text the type comes from says what the checker does not keep.
+
+/// Writes `ty`, the type of the expression `id`.
+pub fn Writer.of_value(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
+    let from = w.origin_of(a, id, ty)
+    if w.source_of(a, from, ty) is .Some(node) {
+        w.of_node(a, node, ty)
+        return
+    }
+    let kind = w.c.t.kinds[ty].clone()
+    if kind is .Ref { sym, args, .. } {
+        if a.nodes[from].data is .New { type_args, .. } && type_args.len() > 0 && args.len() == type_args.len() {
+            if w.is_list(sym) { w.of_list(a, sym, type_args[0], args[0]) } else { w.of_args(a, sym, type_args, args) }
+            return
+        }
+        if a.nodes[from].data is .Array(items) && items.len() == 1 && w.is_list(sym) {
+            let item = w.origin_of(a, items[0], args[0])
+            if w.source_of(a, item, args[0]) is .Some(node) {
+                w.of_list(a, sym, node, args[0])
+                return
+            }
+        }
+    }
+    w.of_type(a, ty)
+}
+
+/// Refuses what is given for good by a generic function that answers one of its arguments. For
+/// `same(1)` TypeScript has `1`, which the checker widens, and `number` when a function takes part.
+pub fn Writer.check_widened(mut w: Writer, a: syntax.Ast, init: u32, ty: u32) {
+    let from = w.origin_of(a, init, ty)
+    let .Call { callee, args, .. } = a.nodes[from].data else { return }
+    let given = [w.c.node_ty[x] for x in args]
+    let with_function = args.any { x => a.nodes[x].data is .Func { .. } }
+    let suspect = if with_function { w.has_literal(ty) } else {
+        // With a wider argument TypeScript widens too.
+        (w.c.t.parts(ty).any { p => w.c.t.kinds[p] is .Str | .Num | .BoolLit { .. } }) && !given.contains(ty) && (given.any { t => w.has_literal(t) })
+    }
+    if !suspect { return }
+    let called = w.c.node_ty[callee]
+    for sig in w.c.calls_of(a, called) {
+        let func = w.c.t.sigs[sig].node
+        if a.nodes[func].data is .Func { ret: .Some(node), .. } && names_own_param(w.c, a, node, func) {
+            w.refuse("its type is what a generic function makes of a literal")
+            return
+        }
+    }
+}
+
+priv fn Writer.has_literal(w: Writer, ty: u32) -> bool {
+    ty != check.BOOL && (w.c.t.parts(ty).any { p => w.c.t.kinds[p] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } })
+}
+
+/// Whether a written type is a type parameter of `func`.
+priv fn names_own_param(c: check.Checker, a: syntax.Ast, id: u32, func: u32) -> bool {
+    match a.nodes[id].data {
+        .TParen(inner) => names_own_param(c, a, inner, func)
+        .TName { .. } => c.b.of[id] != check.NO_SYM && c.b.syms[c.b.of[id]].kind is .TypeParam && a.parent(c.b.syms[c.b.of[id]].decls[0]) == func
+        _ => false
+    }
+}
+
+/// The expression that gave the value `id` its type `ty`: what a variable or a field without a
+/// written type starts as.
+priv fn Writer.origin_of(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> u32 {
+    let at = id
+    loop {
+        let next: Option<u32> = .None
+        match a.nodes[at].data {
+            .Paren(expr) => { next = .Some(expr) }
+            .Ident(_) => {
+                let sym = w.c.b.of[at]
+                if sym != check.NO_SYM && w.c.b.syms[sym].kind is .Const && a.nodes[w.c.b.syms[sym].decls[0]].data is .Decl { name, ty: .None, init, .. } {
+                    if a.nodes[name].data is .Ident(_) { next = init }
+                }
+            }
+            .Member { .. } => {
+                if w.c.node_prop.lookup(at) is .Some(decl) && a.nodes[decl].data is .CField { ty: .None, init, .. } { next = init }
+            }
+            _ => {}
+        }
+        let .Some(e) = next else { return at }
+        if w.c.node_ty[e] != ty { return at }
+        at = e
+    }
+}
+
+/// The type node that `id` has its type `ty` from, as it stands.
+priv fn Writer.source_of(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> Option<u32> {
+    let found: Option<u32> = .None
+    match a.nodes[id].data {
+        .As { ty: node, .. } => { found = .Some(node) }
+        .Ident(_) => {
+            let sym = w.c.b.of[id]
+            if sym == check.NO_SYM { return .None }
+            match a.nodes[w.c.b.syms[sym].decls[0]].data {
+                .Decl { name, ty: written, .. } | .Param { name, ty: written, .. } => {
+                    if a.nodes[name].data is .Ident(_) { found = written }
+                }
+                _ => {}
+            }
+        }
+        .Member { .. } => {
+            if w.c.node_prop.lookup(id) is .Some(decl) {
+                match a.nodes[decl].data {
+                    .MField { ty: written, .. } | .CField { ty: written, .. } | .Param { ty: written, is_prop: true, .. } => { found = written }
+                    _ => {}
+                }
+            }
+        }
+        .Call { callee, .. } => {
+            let calls = w.c.calls_of(a, w.c.node_ty[callee])
+            if calls.len() == 1 && a.nodes[w.c.t.sigs[calls[0]].node].data is .Func { ret, .. } { found = ret }
+        }
+        _ => {}
+    }
+    let .Some(node) = found else { return .None }
+    if names_params(w.c, a, node) || w.c.type_node(a, node) != ty { return .None }
+    .Some(node)
+}
+
+/// Writes `ty`, which the type node `id` stands for. Only the names of aliases are taken from
+/// there: TypeScript writes the type, not the node.
+priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
+    let kind = w.c.t.kinds[ty].clone()
+    match a.nodes[id].data {
+        .TParen(inner) => {
+            w.of_node(a, inner, ty)
+            return
+        }
+        .TName { args, .. } | .TQualified { args, .. } => {
+            let sym = w.c.b.of[id]
+            if sym == check.NO_SYM {
+                w.of_type(a, ty)
+                return
+            }
+            let is_made = kind is .Inter(_) | .Mapped { .. }
+            if w.c.b.syms[sym].kind is .Alias && (is_made || w.takes_alias(ty)) {
+                let decl = w.c.b.syms[sym].decls[0]
+                // Working these out gives a type that does not know the alias.
+                if a.nodes[decl].data is .Alias { ty: of, .. } && (a.nodes[of].data is .TKeyof(_) | .TIndex { .. } | .TCond { .. } | .TTpl { .. } | .TTypeof { .. } | .TImport { .. } || (a.nodes[of].data is .TMapped { .. } && !(kind is .Mapped { .. }))) {
+                    w.refuse("its type is an alias of what is worked out")
+                    return
+                }
+                // An alias of what has a name already is not kept.
+                if a.nodes[decl].data is .Alias { ty: of, .. } && a.nodes[of].data is .TName { .. } | .TQualified { .. } | .TParen(_) | .TReadonly(_) {
+                    w.refuse("its type is an alias of an alias")
+                    return
+                }
+                let name = w.name_of(a, sym, .Type)
+                w.put(name)
+                if args.len() > 0 {
+                    w.put("<")
+                    for i in 0..args.len() {
+                        if i > 0 { w.put(", ") }
+                        let given = w.c.type_node(a, args[i])
+                        w.of_node(a, args[i], given)
+                    }
+                    w.put(">")
+                }
+                return
+            }
+            if kind is .Ref { sym: other, args: given, .. } && other == sym && given.len() == args.len() && args.len() > 0 {
+                if w.is_list(sym) { w.of_list(a, sym, args[0], given[0]) } else { w.of_args(a, sym, args, given) }
+                return
+            }
+        }
+        .TArray(elem) => {
+            if kind is .Ref { sym, args, .. } && args.len() == 1 {
+                w.of_list(a, sym, elem, args[0])
+                return
+            }
+        }
+        .TTuple(items) => {
+            if kind is .Tuple { items: types, form: 0 } && types.len() == items.len() && !(items.any { i => a.nodes[i].data is .TElem { .. } }) {
+                w.put("[")
+                for i in 0..items.len() {
+                    if i > 0 { w.put(", ") }
+                    w.of_node(a, items[i], types[i])
+                }
+                w.put("]")
+                return
+            }
+        }
+        .TUnion(items) => {
+            // With one part that is not built in, the order is known.
+            let named = items.filter { i => !w.is_built_in(a, i) }
+            if named.len() == 1 {
+                w.of_named_union(a, items, named[0])
+                return
+            }
+        }
+        _ => {}
+    }
+    w.of_type(a, ty)
+}
+
+/// Whether a type node is one of the types that come first or last in a union.
+priv fn Writer.is_built_in(w: Writer, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TName { name, .. } => w.c.b.of[id] == check.NO_SYM && (name == "string" || name == "number" || name == "boolean" || name == "void" || name == "undefined")
+        .TLit(expr) => a.nodes[expr].data is .Null
+        _ => false
+    }
+}
+
+priv fn Writer.of_named_union(mut w: Writer, a: syntax.Ast, items: Vec<u32>, named: u32) {
+    let texts: Vec<str> = [a.text(i) for i in items]
+    let first = true
+    for text in ["string", "number", "boolean", "void"] {
+        if !texts.contains(text) { continue }
+        w.put(if first { text } else { " | $text" })
+        first = false
+    }
+    if !first { w.put(" | ") }
+    let ty = w.c.type_node(a, named)
+    // Those parts would have to be put in order with the others.
+    if w.c.t.is_union(ty) && !w.is_enum(ty) && (w.c.t.parts(ty).any { p => w.c.t.kinds[p] is .Str | .Num | .BoolLit { .. } | .Void | .Undefined | .Null }) { w.refuse("its type is a union of unions") }
+    let wrap = w.is_function(a, ty)
+    if wrap { w.put("(") }
+    w.of_node(a, named, ty)
+    if wrap { w.put(")") }
+    for text in ["null", "undefined"] {
+        if texts.contains(text) { w.put(" | $text") }
+    }
+}
+
+/// `Name<A, B>`, whose arguments are written as `nodes`.
+priv fn Writer.of_args(mut w: Writer, a: syntax.Ast, sym: u32, nodes: Vec<u32>, args: Vec<u32>) {
+    let name = w.name_of(a, sym, .Type)
+    w.put("$name<")
+    for i in 0..args.len() {
+        if i > 0 { w.put(", ") }
+        w.of_node(a, nodes[i], args[i])
+    }
+    w.put(">")
+}
+
+/// `A[]`, whose element is written as `node`.
+priv fn Writer.of_list(mut w: Writer, a: syntax.Ast, sym: u32, node: u32, elem: u32) {
+    if w.c.b.syms[sym].name == "ReadonlyArray" { w.put("readonly ") }
+    let inner = node
+    while a.nodes[inner].data is .TParen(x) { inner = x }
+    let is_alias = a.nodes[inner].data is .TName { .. } | .TQualified { .. } && w.c.b.of[inner] != check.NO_SYM && w.c.b.syms[w.c.b.of[inner]].kind is .Alias
+    let wrap = !is_alias && w.needs_parens(a, elem)
+    if wrap { w.put("(") }
+    w.of_node(a, inner, elem)
+    w.put(if wrap { ")[]" } else { "[]" })
+}
+
+/// Whether `sym` is one of the arrays that are written `T[]`.
+pub fn Writer.is_list(w: Writer, sym: u32) -> bool {
+    let name = w.c.b.syms[sym].name.clone()
+    w.c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray")
+}

@@ -22,6 +22,10 @@ Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong.
 
+With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
+TypeScript prints them, only what others can see, and imports by the path of the file they mean. A
+declaration that may come out differently is an error at its place.
+
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `declare global` in a module, or in one the program imports or refers to, adds to the names and
@@ -72,7 +76,12 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## What does not yet
 
-- In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
+- In declarations: an inferred type that needs `import("...")`, that is an intersection, a spread
+  object or a union of several named types nobody wrote, or that waits for a type parameter, a class
+  that extends an expression, class expressions, computed names and comments inside types. Write the
+  type out.
+- In projects: `.d.ts` files among the sources together with `declaration`, `declarationDir`,
+  `declarationMap`, `composite`, project references, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
