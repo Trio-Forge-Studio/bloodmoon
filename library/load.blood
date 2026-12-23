@@ -34,9 +34,11 @@ pub struct Loader {
     pub files: Vec<File>
     options: Options
     seen: Set<str>
+    /// By folder: where it really is. Asking again would ask about each folder above it.
+    real_dirs: Map<str, str>
 }
 
-pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new() } }
+pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new(), real_dirs: Map.new() } }
 
 /// Every global declaration file of a project, beyond those its modules refer to.
 pub fn Loader.packages(mut l: Loader) needs { std.sys.Fs } fails { Missing } {
@@ -91,7 +93,7 @@ pub fn Loader.refs_of(mut l: Loader, path: str, text: str) needs { std.sys.Fs } 
 /// Adds one file, after those it refers to.
 priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missing } {
     // Package managers link packages to each other; a file is one file by any path.
-    let real = real_path(path)
+    let real = l.real_file(path)
     if !l.seen.insert(real.clone()) { return }
     let .Some(text) = read(real) else { fail Missing { code: 6053, text: "File '$path' not found." } }
     l.refs_of(real, text)?
@@ -126,12 +128,12 @@ pub struct Broken {
 // ---- Finding packages ----
 
 /// The declaration file `/// <reference types="name" />` means in a file of `from`.
-priv fn Loader.find_types(l: Loader, name: str, from: str) -> Option<str> needs { std.sys.Fs } {
+priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> needs { std.sys.Fs } {
     for root in l.options.type_roots {
         if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
     }
     if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
-    let dir = real_path(from)
+    let dir = l.real_dir(from)
     loop {
         let modules = std.path.join(dir, "node_modules")
         if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
@@ -218,6 +220,24 @@ priv fn is_module(text: str) -> bool {
 priv fn real_path(path: str) -> str needs { std.sys.Fs } {
     let whole = std.path.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
     if whole.len() > 2 && whole.byte(1) == ':' { whole.replace("\\", "/") } else { whole }
+}
+
+priv fn Loader.real_dir(mut l: Loader, path: str) -> str needs { std.sys.Fs } {
+    if l.real_dirs.lookup(path) is .Some(known) { return known }
+    let real = real_path(path)
+    l.real_dirs.insert(path.clone(), real.clone())
+    real
+}
+
+/// `real_path` of a file.
+priv fn Loader.real_file(mut l: Loader, path: str) -> str needs { std.sys.Fs } {
+    let dir = std.path.parent(path) catch { NotFound { .. } => { return real_path(path) } }
+    let from = if dir.len() < path.len() { path[dir.len()..].clone() } else { "" }
+    let plain = from.len() > 1 && from.byte(0) == '/' && !from.contains("..") && !from.contains("\\") && dir != ""
+    if !plain { return real_path(path) }
+    let whole = "${l.real_dir(dir)}$from"
+    let about = std.sys.Fs.lstat(whole) catch { std.sys.IoError { .. } => { return real_path(path) } }
+    if about.kind is .Symlink { real_path(path) } else { whole }
 }
 
 priv fn read(path: str) -> Option<str> needs { std.sys.Fs } {

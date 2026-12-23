@@ -80,6 +80,8 @@ pub struct Bound {
     /// The files that are declarations of a package.
     pub declares_only: Set<u32> = Set.new()
     priv scopes: Vec<Scope>
+    /// Empty scopes to use again.
+    priv spare: Vec<Scope> = []
     priv lib: bool
 }
 
@@ -167,15 +169,33 @@ pub fn Bound.enter(mut b: Bound, a: syntax.Ast, i: u64) {
 pub fn Bound.leave(mut b: Bound, a: syntax.Ast, i: u64) {
     while b.files.len() <= i { b.files.push(Scope.new()) }
     if !has_own_names(a, i) { return }
-    b.files[i] = b.scopes[b.scopes.len() - 1].clone()
-    b.pop()
+    b.files[i] = b.close()
 }
 
 pub fn Scope.new() -> Scope { Scope { values: Map.new(), types: Map.new(), spaces: Map.new() } }
 
-pub fn Bound.push(mut b: Bound) { b.scopes.push(Scope.new()) }
+pub fn Bound.push(mut b: Bound) { b.scopes.push(b.spare.pop() ?? Scope.new()) }
 
-pub fn Bound.pop(mut b: Bound) { b.scopes.truncate(b.scopes.len() - 1) }
+pub fn Bound.pop(mut b: Bound) {
+    let s = b.close()
+    // Most scopes hold a few names, so one that is done with serves again. A large one would
+    // take long to empty.
+    if s.values.len() + s.types.len() + s.spaces.len() > 8 { return }
+    s.values.clear()
+    s.types.clear()
+    s.spaces.clear()
+    s.owner = NO_SYM
+    s.ambient = false
+    b.spare.push(move s)
+}
+
+/// Leaves the innermost scope and answers it.
+pub fn Bound.close(mut b: Bound) -> Scope {
+    let top = b.scopes.len() - 1
+    let s = std.mem.replace(mut b.scopes[top], Scope.new())
+    b.scopes.truncate(top)
+    s
+}
 
 /// The types declared in the innermost scope.
 pub fn Bound.innermost_types(b: Bound) -> Vec<u32> {
