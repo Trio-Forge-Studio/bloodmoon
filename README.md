@@ -34,14 +34,15 @@ each other file. A TEXT argument shows the first difference of the files whose p
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
 narrowing, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
-array literals with spreads, destructuring declarations, templates, the array and string
-macros, `throw`, and `export`ed declarations.
+array literals with spreads, destructuring declarations, templates, the array, string, `Map`,
+`Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
+sets, iterable functions, generators and `$range`, `throw`, and `export`ed declarations.
 
 ## What does not yet
 
 - Imports, projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations. `check/lib.blood` stands in for a small part of them.
-- Classes, `new`, `Map`, `Set`, enums, namespaces, `try`, `async`, generators and JSX.
+- Classes, `new`, enums, namespaces, `try`, `async`, generators and JSX.
 - Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
@@ -50,5 +51,8 @@ macros, `throw`, and `export`ed declarations.
 
 Every type TypeScript can write is read. One the checker cannot work out is an error where the
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
+
+roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken
+Luau; Bloodmoon refuses both.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.

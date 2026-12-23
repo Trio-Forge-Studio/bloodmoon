@@ -1,0 +1,51 @@
+namespace check
+
+/// What `for (const x of v)` and `[...v]` get from a `v` of type `ty`, if TypeScript lets
+/// it be iterated.
+pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if ty == ANY { return .Some(ANY) }
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items {
+                let .Some(elem) = c.iterated(a, i) else { return .None }
+                out.push(elem)
+            }
+            .Some(c.t.union(out))
+        }
+        .Inter(items) => {
+            for i in items {
+                if c.iterated(a, i) is .Some(elem) { return .Some(elem) }
+            }
+            .None
+        }
+        .Str | .StrLit { .. } => .Some(STR)
+        .Tuple(items) => .Some(c.t.union(items))
+        .Param { bound: .Some(b), .. } => c.iterated(a, b)
+        .Ref { sym, name, args } => {
+            if c.b.syms[sym].lib && (name == "Iterable" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
+            for base in c.bases_of(a, sym, args) {
+                if c.iterated(a, base) is .Some(elem) { return .Some(elem) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
+
+/// Whether `ty` is one of the library types `names`, or an interface built on one.
+pub fn Checker.is_lib_type(c: Checker, ty: u32, names: [str]) -> bool {
+    let .Ref { sym, name, args } = c.t.kinds[ty] else { return false }
+    if c.b.syms[sym].lib {
+        for n in names {
+            if n == name { return true }
+        }
+    }
+    // roblox-ts does not look behind a generic interface.
+    if args.len() > 0 { return false }
+    for base in c.bases.lookup(sym) ?? [] {
+        if c.is_lib_type(base, names) { return true }
+    }
+    false
+}

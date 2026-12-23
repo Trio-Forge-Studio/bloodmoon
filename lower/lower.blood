@@ -477,11 +477,7 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
         .Cond { cond, yes, no } => l.conditional(a, mut out, id, cond, yes, no)
         .Hole => .Nil
         // The last argument of a call; an array literal handles its own.
-        .Spread(expr) => {
-            l.not_any(a, expr)
-            if !l.always(l.type_of(a, expr), .Array, .None) { l.report(id, "Bloodmoon can only spread arrays yet") }
-            luau.call(luau.name("unpack"), [l.expr(a, mut out, expr)])
-        }
+        .Spread(expr) => l.spread_arg(a, mut out, expr)
         _ => {
             l.report(id, "Bloodmoon cannot lower this expression yet")
             .None
@@ -796,18 +792,9 @@ pub fn Lower.array(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
             continue
         }
         if a.nodes[items[i]].data is .Spread(expr) {
-            let ty = l.type_of(a, expr)
-            if !l.always(ty, .Array, .None) { l.report(items[i], "Bloodmoon can only spread arrays yet") }
+            let source = l.source_of(a, expr)
             let from = l.expr(a, mut out, expr)
-            let source = l.keep_unless_id(mut out, move from, "array")
-            let count = luau.unary("#", source.clone())
-            let more = i + 1 < items.len()
-            if more { count = l.keep(mut out, move count, "${name_of(source)}Length") }
-            out.push(.Call(luau.lib_call("table", "move", [
-                move source, luau.number(1), count.clone(), luau.binary(length.clone(), "+", luau.number(since + 1)), target.clone()
-            ])))
-            if more { out.push(.Assign { target: length.clone(), op: "+=", value: move count }) }
-
+            l.add_all(a, mut out, expr, source, move from, target, length, since, i + 1 < items.len())
         } else {
             out.append_move(move before)
             let at = luau.binary(length.clone(), "+", luau.number(since + 1))

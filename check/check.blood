@@ -41,7 +41,7 @@ pub struct Checker {
     priv sym_ty: Map<u32, u32>
     priv busy: Set<u32>
     priv shapes: Map<u32, u32>
-    priv bases: Map<u32, Vec<u32>>
+    pub bases: Map<u32, Vec<u32>>
     priv loops: Vec<LoopFrame>
     priv funcs: Vec<FuncFrame>
     priv assumed: Set<str>
@@ -1334,21 +1334,23 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .ForOf { init, expr, body } => {
             let list = c.expr(a, expr, .None)
             let elem: u32 = ANY
-            if c.element_type(a, list) is .Some(e) {
+            if c.iterated(a, list) is .Some(e) {
                 elem = e
-            } else if c.t.widen(list) == STR || c.t.is_stringy(list) {
-                elem = STR
-            } else if list != ANY {
-                c.report(expr, 2488, "Type '${c.t.show(list)}' is not something Bloodmoon can iterate yet.")
+            } else {
+                c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
+            c.forget_writes(a, body)
+            if c.ref_key(a, init) is .Some(key) { c.forget(key) }
+            // Without a single turn, a variable from outside is as it was.
+            let exit = c.flow.clone()
             if a.nodes[init].data is .Var { decls, .. } {
                 if a.nodes[decls[0]].data is .Decl { name, .. } { c.bind_types(a, name, elem) }
             } else {
+                if a.nodes[a.skip_down(init)].data is .Ident(_) { let _ = c.flow.unset.remove(c.b.of[a.skip_down(init)]) }
                 let held = c.expr(a, init, .None)
                 c.expect_assignable(a, init, elem, held, 2322)
+                if c.ref_key(a, init) is .Some(key) { c.assigned(a, key, held, elem) }
             }
-            c.forget_writes(a, body)
-            let exit = c.flow.clone()
             c.loop_body(a, body, .None, exit)
         }
         .Throw(expr) => {
@@ -1779,10 +1781,10 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
         let ty = c.expr(a, items[i], want)
         if a.nodes[items[i]].data is .Spread(_) {
             if is_tuple { c.report(items[i], 0, "Bloodmoon does not support spreading into a tuple yet") }
-            if c.element_type(a, ty) is .Some(elem) {
+            if c.iterated(a, ty) is .Some(elem) {
                 ty = elem
-            } else if ty != ANY {
-                c.report(items[i], 2488, "Type '${c.t.show(ty)}' is not an array type.")
+            } else {
+                c.report(items[i], 2488, "Type '${c.t.show(ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
         } else if want is .None || (want is .Some(w) && !c.has_literal(w)) {
             ty = c.t.widen(ty)
@@ -2256,6 +2258,7 @@ pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given:
     for i in 0..args.len() {
         if a.nodes[args[i]].data is .Spread(_) {
             let list = c.expr(a, args[i], .None)
+            if !c.is_array(list) && c.iterated(a, list) is .Some(elem) { list = c.array_of(elem) }
             if !has_rest || i + 1 < n {
                 c.report(args[i], 2556, "A spread argument must either have a tuple type or be passed to a rest parameter.")
             } else if !c.assignable(a, list, c.t.sigs[chosen].params[n - 1].ty) {
