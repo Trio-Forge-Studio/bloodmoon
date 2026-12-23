@@ -3,7 +3,7 @@ declare namespace React {
 		readonly key: string;
 	}
 	function createElement(tag: unknown, props?: object, ...children: Array<unknown>): Element;
-	const Fragment: string;
+	const Fragment: (props: { children?: unknown }) => Element;
 	namespace JSX {
 		interface Element extends React.Element {}
 		interface ElementClass {

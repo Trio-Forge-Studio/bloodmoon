@@ -14,7 +14,7 @@ declare namespace React {
 		children?: Element | string | number | boolean | undefined | Array<Element | string | number | boolean | undefined>;
 	}
 	function createElement(tag: unknown, props?: object, ...children: Array<unknown>): Element;
-	const Fragment: string;
+	const Fragment: (props: { children?: unknown }) => Element;
 	namespace JSX {
 		interface Element extends React.Element {}
 		interface ElementClass {
