@@ -39,7 +39,7 @@ finds what costs more than its share as a program grows.
 ## What works
 
 One file at a time: functions, closures, interfaces, type aliases, generics, unions and
-narrowing, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
+narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads, destructuring declarations, templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `new` on
@@ -50,7 +50,7 @@ constructors, `throw`, `try`, and `export`ed declarations.
 - Imports, projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
-- Classes, enums, namespaces, `async`, generators and JSX.
+- Classes, namespaces, `async`, generators and JSX.
 - Destructuring assignments, `in`, `instanceof`, `as const`, and conditional, mapped and
   indexed access types.
 - Loops drop what was known about the variables they write instead of working it out.
@@ -62,6 +62,8 @@ TypeScript makes of it (`node oracle/tree.mjs --compare`). A type the checker ca
 program writes it, and for a library's, only where the program uses it (`check/type_forms.blood`).
 
 roblox-ts turns `for (const [end] of map)` and `for (const [k, ...rest] of map)` into broken
-Luau; Bloodmoon refuses both.
+Luau; Bloodmoon refuses both. Two mistakes of roblox-ts with enums are kept, since the output is
+defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
+does the bare name of a member in a computed initializer.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.

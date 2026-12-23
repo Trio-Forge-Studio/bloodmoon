@@ -105,6 +105,7 @@ pub fn Lower.statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id:
             let value = l.expr(a, mut out, expr)
             done.push(.Call(luau.call(luau.name("error"), [move value])))
         }
+        .Enum { .. } => l.enum_declaration(a, mut out, mut done, id)
         .Break => done.push(l.break_statement(a, id))
         .Continue => done.push(l.continue_statement(a, id))
         .Block(stmts) => done.push(.Do(l.statements(a, id, stmts)))
@@ -348,7 +349,7 @@ pub fn Lower.is_whole(l: Lower, a: syntax.Ast, id: u32) -> bool {
         .Call { callee, .. } => l.macro_of(a, a.skip_down(callee)) is .Some(m) && m.name == "size"
         _ => {
             for part in l.c.t.parts(l.type_of(a, id)) {
-                if !(l.c.t.kinds[part] is .NumLit { text, .. } && is_whole_text(text)) { return false }
+                if !(l.c.t.plain(part) is .NumLit { text, .. } && is_whole_text(text)) { return false }
             }
             true
         }
@@ -501,7 +502,7 @@ priv fn is_declared(a: syntax.Ast, decl: u32) -> bool {
     let at = decl
     loop {
         match a.nodes[at].data {
-            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } => { return mods.declared }
+            .Var { mods, .. } | .Func { kind: .Decl, mods, .. } | .Enum { mods, .. } => { return mods.declared }
             .File(_) => { return false }
             _ => { at = a.parent(at) }
         }
@@ -513,7 +514,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
     let names: Vec<str> = []
     let changes = false
     for s in l.c.b.syms {
-        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func) || is_declared(a, s.decls[0]) { continue }
+        if !s.exported || s.lib || a.file_of(s.decls[0]) != file || !(s.kind is .Const | .Let | .Func | .Enum) || is_declared(a, s.decls[0]) { continue }
         if s.kind is .Let { changes = true } else { names.push(s.name.clone()) }
     }
     let exports = luau.name("exports")

@@ -26,6 +26,10 @@ pub enum Kind {
     Ref { sym: u32, name: str, args: Vec<u32> }
     Tuple { items: Vec<u32> }
     Object { shape: u32 }
+    /// A member of the enum `owner`, shown as `member`.
+    EnumLit { owner: u32, member: str, value: EnumValue, fresh: bool }
+    /// What the name of an enum gives: an object with its members.
+    Space { sym: u32, name: str }
     /// A type the library writes and Bloodmoon cannot work out yet. `why` is the error for the
     /// program that uses it.
     Later { why: str }
@@ -97,11 +101,13 @@ pub struct Types {
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
-    priv interned: Map<str, u32>
+    /// By symbol: the type of an enum, once its members are known.
+    pub enums: Map<u32, u32>
+    pub interned: Map<str, u32>
 }
 
 pub fn Types.new() -> Types {
-    let t = Types { kinds: [], shapes: [], sigs: [], interned: Map.new() }
+    let t = Types { kinds: [], shapes: [], sigs: [], enums: Map.new(), interned: Map.new() }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
     t.kinds.push(.Never)
@@ -125,7 +131,7 @@ priv fn Types.add(mut t: Types, move kind: Kind) -> u32 {
     (t.kinds.len() - 1).to_u32()
 }
 
-priv fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
+pub fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
     if t.interned.lookup(key) is .Some(id) { return id }
     let id = t.add(move kind)
     t.interned.insert(move key, id)
@@ -188,12 +194,14 @@ pub fn Types.is_union(t: Types, id: u32) -> bool { t.kinds[id] is .Union(_) }
 
 /// Whether only one value has this type.
 pub fn Types.is_unit(t: Types, id: u32) -> bool {
-    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null
+    t.kinds[id] is .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Undefined | .Null | .EnumLit { .. }
 }
 
-pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } }
+pub fn Types.is_stringy(t: Types, id: u32) -> bool { t.kinds[id] is .Str | .StrLit { .. } | .EnumLit { value: .Text(_), .. } }
 
-pub fn Types.is_numeric(t: Types, id: u32) -> bool { t.kinds[id] is .Num | .NumLit { .. } }
+pub fn Types.is_numeric(t: Types, id: u32) -> bool {
+    t.kinds[id] is .Num | .NumLit { .. } | .EnumLit { value: .Number(_) | .Computed(_), .. }
+}
 
 pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .. } }
 
@@ -214,6 +222,7 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
             .StrLit { fresh, .. } => has_str || (fresh && t.repeats(flat, p))
             .NumLit { fresh, .. } => has_num || (fresh && t.repeats(flat, p))
             .BoolLit { fresh, .. } => fresh && t.repeats(flat, p)
+            .EnumLit { .. } => t.absorbs_member(flat, p, has_str, has_num)
             _ => false
         }
         if !drop { kept.push(p) }
@@ -239,7 +248,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
 }
 
 /// Whether `ids` also holds the regular form of the fresh literal `id`.
-priv fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
+pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
     let plain = t.regular_part(id)
     plain != id && ids.contains(plain)
 }
@@ -250,6 +259,7 @@ priv fn Types.regular_part(t: Types, id: u32) -> u32 {
         .StrLit { value, fresh: true } => t.interned.lookup("sfalse:$value") ?? id
         .NumLit { text, fresh: true } => t.interned.lookup("nfalse:$text") ?? id
         .BoolLit { value, fresh: true } => if value { TRUE } else { FALSE }
+        .EnumLit { owner, value, fresh: true, .. } => t.interned.lookup(member_key(owner, value, false)) ?? id
         _ => id
     }
 }
@@ -263,6 +273,7 @@ pub fn Types.regular(mut t: Types, id: u32) -> u32 {
             .StrLit { value, fresh: true } => t.str_lit(value, false)
             .NumLit { text, fresh: true } => t.num_lit(text, false)
             .BoolLit { value, fresh: true } => if value { TRUE } else { FALSE }
+            .EnumLit { owner, member, value, .. } => t.enum_lit(owner, member, value, false)
             _ => p
         })
     }
@@ -278,6 +289,7 @@ pub fn Types.widen(mut t: Types, id: u32) -> u32 {
             .StrLit { fresh: true, .. } => STR
             .NumLit { fresh: true, .. } => NUM
             .BoolLit { fresh: true, .. } => BOOL
+            .EnumLit { owner, fresh: true, .. } => t.enums.lookup(owner) ?? p
             _ => p
         })
     }
@@ -380,6 +392,10 @@ pub fn Types.show(t: Types, id: u32) -> str {
             let out: Vec<str> = []
             let whole_bool = items.contains(TRUE) && items.contains(FALSE)
             for i in items {
+                if t.show_member(items, i) is .Some(text) {
+                    if text != "" { out.push(text.clone()) }
+                    continue
+                }
                 if whole_bool && i == FALSE { continue }
                 if whole_bool && i == TRUE {
                     out.push("boolean")
@@ -403,6 +419,8 @@ pub fn Types.show(t: Types, id: u32) -> str {
             "$name<${std.text.join([t.show(i) for i in args], ", ")}>"
         }
         .Object(shape) => t.show_shape(shape)
+        .EnumLit { member, .. } => t.show_member([id], id) ?? member.clone()
+        .Space { name, .. } => "typeof $name"
         .Later(_) => "unknown"
     }
 }

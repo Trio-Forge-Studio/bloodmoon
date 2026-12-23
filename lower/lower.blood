@@ -148,9 +148,9 @@ pub fn Lower.bound(l: Lower, ty: u32) -> u32 {
 
 pub fn Lower.part_is(l: Lower, part: u32, what: Is) -> bool {
     match what {
-        .Zero => l.c.t.kinds[part] is .Num || (l.c.t.kinds[part] is .NumLit { text, .. } && is_zero(text))
-        .NaN => l.c.t.kinds[part] is .Num
-        .EmptyStr => l.c.t.kinds[part] is .Str || (l.c.t.kinds[part] is .StrLit { value, .. } && value == "")
+        .Zero => l.c.t.plain(part) is .Num || (l.c.t.plain(part) is .NumLit { text, .. } && is_zero(text))
+        .NaN => l.c.t.plain(part) is .Num
+        .EmptyStr => l.c.t.kinds[part] is .Str || (l.c.t.plain(part) is .StrLit { value, .. } && value == "")
         .Str => l.c.t.is_stringy(part)
         .Num => l.c.t.is_numeric(part)
         .Array => l.c.is_array(part)
@@ -384,7 +384,7 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
     let statement = l.c.b.syms[sym].decls[0]
-    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .File(_)) { statement = a.parent(statement) }
+    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Enum { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
     let siblings: Vec<u32> = match a.nodes[block].data {
         .File(stmts) | .Block(stmts) => stmts.clone()
@@ -409,7 +409,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         // Outside any function, a variable cannot refer to itself anyway.
         let up = a.parent(id)
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
-        if up == statement { return }
+        if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
     let _ = l.hoisted.insert(sym)
     let names = l.hoists.lookup(at) ?? []
@@ -472,7 +472,10 @@ pub fn Lower.expr(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32)
         .NonNull(expr) => l.expr(a, mut out, expr)
         .Array(items) => l.array(a, mut out, items)
         .Object(props) => l.object(a, mut out, props)
-        .Member { .. } | .Index { .. } | .Call { .. } => l.chain(a, mut out, id)
+        .Member { .. } | .Index { .. } | .Call { .. } => {
+            if l.inlined(a, id) is .Some(value) { return value }
+            l.chain(a, mut out, id)
+        }
         .Func { .. } => l.function(a, id)
         .New { .. } => l.new_object(a, mut out, id)
         .Unary { op, expr } => l.unary(a, mut out, id, op, expr)
