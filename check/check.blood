@@ -103,7 +103,7 @@ pub fn check(a: syntax.Ast) -> Checker {
     // Lowering asks what the types of expressions are at the least.
     for i in 0..c.node_ty.len() {
         let ty = c.node_ty[i]
-        if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Union(_) | .Inter(_) { let _ = c.base_bound(a, ty) }
+        if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } { let _ = c.base_bound(a, ty) }
     }
     for d in c.b.diags.clone() {
         if !c.is_lib(d.node) { c.report_over(d.node, d.span, d.code, d.text.clone()) }
@@ -260,9 +260,14 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         let body = c.alias_body(a, id, sym, ty)
         return c.subst(a, body, formal, given)
     }
+    // Lowering asks whether it is empty, and cannot list its members then.
+    let plain = given.len() == 0
+    if plain { let _ = c.list_members(a, sym) }
     let all = c.outer(a, sym)
     all.append_move(move given)
-    c.t.reference(sym, name, move all)
+    let made = c.t.reference(sym, name, move all)
+    if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) { let _ = c.t.hollow.insert(made) }
+    made
 }
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.

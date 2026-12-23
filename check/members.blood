@@ -320,6 +320,7 @@ pub fn Checker.apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
             let .Some(b) = c.base_bound(a, ty) else { return ty }
             if b == ty { ty } else { c.apparent(a, b) }
         }
+        .Mapped { .. } => c.mapped_least(a, ty)
         .Tuple { items, form } => {
             let elem = c.t.union(c.tuple_reads(a, items, form))
             if c.t.forms[form].readonly && c.b.lib_type("ReadonlyArray") != NO_SYM { return c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) }
@@ -363,6 +364,8 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             .None
         }
         .Mapped { .. } => {
+            let least = c.mapped_least(a, ty)
+            if least != ty { return c.prop_for(a, least, name, self_ty) }
             if c.is_generic_mapped(a, ty) { return .None }
             c.mapped_prop(a, ty, name)
         }
@@ -589,7 +592,11 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
             }
             out
         }
-        .Mapped { .. } => if c.is_generic_mapped(a, ty) { [] } else { c.mapped_indexes(a, ty) }
+        .Mapped { .. } => {
+            let least = c.mapped_least(a, ty)
+            if least != ty { return c.indexes_of(a, least) }
+            if c.is_generic_mapped(a, ty) { [] } else { c.mapped_indexes(a, ty) }
+        }
         .Tuple { .. } => c.indexes_of(a, c.apparent(a, ty))
         .Inter(items) => {
             let out: Vec<Index> = []

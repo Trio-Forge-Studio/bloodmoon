@@ -91,6 +91,20 @@ pub fn Checker.mapped_type(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u
     c.t.union(out)
 }
 
+/// What `Readonly<T>` is at the least where `T` can only be an array or a tuple: a mapped type
+/// over the bound of `T`. Any other type is itself.
+pub fn Checker.mapped_least(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let .Mapped { node, args } = c.t.kinds[ty].clone() else { return ty }
+    let root = c.map_root(a, node)
+    let .Some(i) = root.over else { return ty }
+    if root.renamed is .Some(_) || !(c.t.kinds[args[i]] is .Param { .. } | .Access { .. } | .Cond { .. }) { return ty }
+    let .Some(limit) = c.base_bound(a, args[i]) else { return ty }
+    if limit == NEVER || !c.t.parts(limit).all({ p => c.is_list(p) }) { return ty }
+    let given = args.clone()
+    given[i] = limit
+    c.mapped_type(a, node, given)
+}
+
 /// Maps the members of `ty`, one member of the union its keys come from.
 priv fn Checker.map_over(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoot, args: Vec<u32>, i: u64, ty: u32) -> u32 {
     let one = args.clone()
