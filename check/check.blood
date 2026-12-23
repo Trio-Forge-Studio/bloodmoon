@@ -635,7 +635,9 @@ pub fn Checker.shape_of(mut c: Checker, a: syntax.Ast, members: Vec<u32>) -> Sha
             .MIndex { key, value } => {
                 let by = c.type_node(a, key)
                 let ty = c.type_node(a, value)
-                if by == STR { shape.str_index = .Some(ty) } else { shape.num_index = .Some(ty) }
+                for part in c.t.parts(by) {
+                    if part == STR { shape.str_index = .Some(ty) } else { shape.num_index = .Some(ty) }
+                }
             }
             _ => {}
         }
@@ -916,6 +918,7 @@ pub fn Checker.element_type(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
         .Space { sym, .. } => c.space_element(a, sym)
         .Object(shape) => c.t.shapes[shape].num_index
         .Param { bound: .Some(b), .. } => c.element_type(a, b)
+        .Str | .StrLit { .. } | .EnumLit { value: .Text(_), .. } => if c.string_sym == NO_SYM { .None } else { c.element_type(a, c.t.reference(c.string_sym, "String", [])) }
         .Ref { sym, args, .. } => {
             let own = c.own_shape(a, sym)
             if c.t.shapes[own].num_index is .Some(raw) {
@@ -1203,7 +1206,7 @@ pub fn Checker.excess_props(mut c: Checker, a: syntax.Ast, node: u32, wanted: u3
     for part in c.t.parts(wanted) {
         if part == ANY || part == UNKNOWN || part == DEFINED || part == NON_PRIMITIVE || c.t.kinds[part] is .Param { .. } { return }
         if c.string_index(a, part) is .Some(_) { return }
-        if c.element_type(a, part) is .Some(_) { listed = true }
+        if !c.t.is_stringy(part) && c.element_type(a, part) is .Some(_) { listed = true }
         targets.push(part)
     }
     for p in props {
@@ -1731,7 +1734,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
     }
     if c.assignable(a, by, NUM) && c.element_type(a, base) is .Some(ty) { return ty }
-    if c.assignable(a, by, STR) && c.string_index(a, base) is .Some(ty) { return ty }
+    if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.string_index(a, base) is .Some(ty) { return ty }
     if c.t.is_union(by) {
         let types: Vec<u32> = []
         for part in c.t.parts(by) { types.push(c.index_type(a, id, base, index, part)) }
@@ -1751,7 +1754,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wan
             if kind is .Tuple(parts) {
                 tuple = parts.clone()
                 is_tuple = true
-            } else if elem_wanted is .None {
+            } else if elem_wanted is .None && !c.t.is_stringy(part) {
                 elem_wanted = c.element_type(a, part)
             }
         }
@@ -2286,6 +2289,8 @@ pub fn Checker.infer(mut c: Checker, a: syntax.Ast, slot: u32, given: u32, forma
             for i in items { c.infer(a, i, left, formal, mut found) }
         }
         .Ref { sym, args, .. } => {
+            // Its members can name the parameters of the very function that is called.
+            if !c.t.mentions(slot, formal) { return }
             if have is .Ref { sym: other, args: mine, .. } {
                 if sym == other {
                     for i in 0..args.len() { c.infer(a, args[i], mine[i], formal, mut found) }
