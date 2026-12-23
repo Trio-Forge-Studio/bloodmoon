@@ -1,0 +1,340 @@
+namespace check
+
+// Mapped types: `{ [K in Keys]: T }`.
+
+/// What a mapped type's node says, before anything around it is known.
+pub struct MapRoot {
+    /// The type parameter its keys are given to.
+    pub key: u32
+    /// The type its keys come from.
+    pub keys: u32
+    pub outer: Vec<u32>
+    /// `keyof T` with a bare `T`: which of `outer` it maps member by member.
+    pub over: Option<u64>
+    /// The type whose optional and read-only marks its members keep.
+    pub from: Option<u32>
+    /// Its keys are written as `keyof ...`.
+    pub lists: bool
+    pub renamed: Option<u32>
+    pub ty: u32
+    pub readonly: syntax.Change
+    pub opt: syntax.Change
+}
+
+/// One member of a mapped type.
+pub struct MapSlot {
+    pub name: str
+    pub key: u32
+    /// The key, or keys, it was made for.
+    pub made_for: u32
+    pub opt: bool
+    pub readonly: bool
+    /// `-?` took the mark away, and `undefined` with it.
+    pub strip: bool
+    pub decl: u32
+    pub ty: Option<u32>
+    pub busy: bool
+}
+
+pub struct Slots {
+    pub props: Vec<MapSlot> = []
+    pub at: Map<str, u64> = Map.new()
+    pub indexes: Vec<Index> = []
+}
+
+pub fn Checker.map_root(mut c: Checker, a: syntax.Ast, node: u32) -> MapRoot {
+    if c.ops.maps.lookup(node) is .Some(known) { return known }
+    let root = MapRoot { key: ANY, keys: NEVER, outer: c.outer_params(a, node), over: .None, from: .None, lists: false, renamed: .None, ty: ANY, readonly: .Keep, opt: .Keep }
+    let .TMapped { param, renamed, ty, readonly, opt } = a.nodes[node].data else { return root }
+    root.readonly = readonly
+    root.opt = opt
+    root.key = c.type_param(a, param)
+    if a.nodes[param].data is .TypeParam { bound: .Some(b), .. } {
+        root.keys = c.written(a, b)
+        if a.nodes[b].data is .TKeyof(of) {
+            root.lists = true
+            root.from = .Some(c.written(a, of))
+        }
+    }
+    let kind = c.t.kinds[root.keys].clone()
+    if kind is .Keyof(of) { root.over = root.outer.find_index { p => p == of } }
+    if root.from is .None && kind is .Param { bound: .Some(b), .. } && c.t.kinds[b] is .Keyof(of) { root.from = .Some(of) }
+    if root.from is .None && kind is .Keyof(of) { root.from = .Some(of) }
+    if renamed is .Some(r) { root.renamed = .Some(c.written(a, r)) }
+    // The type of its members may lead back here, which must find the rest already known.
+    c.ops.maps.insert(node, root.clone())
+    if ty is .Some(t) { root.ty = c.written(a, t) }
+    c.ops.maps.insert(node, root.clone())
+    root
+}
+
+/// The mapped type at `node` with `args` for the type parameters around it.
+pub fn Checker.mapped_type(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -> u32 {
+    let root = c.map_root(a, node)
+    let .Some(i) = root.over else { return c.t.mapped(node, args.clone()) }
+    if args[i] == root.outer[i] { return c.t.mapped(node, args.clone()) }
+    let out: Vec<u32> = []
+    for p in c.t.parts(args[i]) { out.push(c.map_over(a, node, root, args, i, p)) }
+    c.t.union(out)
+}
+
+/// Maps the members of `ty`, one member of the union its keys come from.
+priv fn Checker.map_over(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoot, args: Vec<u32>, i: u64, ty: u32) -> u32 {
+    let one = args.clone()
+    one[i] = ty
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Later(_) => { return ty }
+        .Any => {
+            // A parameter that can only be an array or a tuple still maps to an array.
+            let limit = c.t.kinds[root.outer[i]].clone()
+            if root.renamed is .None && limit is .Param { bound: .Some(b), .. } && c.t.parts(b).all({ p => c.is_list(p) }) && b != NEVER {
+                return c.map_array(a, root, one, ANY, false)
+            }
+        }
+        .Unknown | .Param { .. } | .Access { .. } | .Cond { .. } | .Object(_) | .Mapped { .. } => {}
+        .Ref { name, .. } => {
+            if root.renamed is .None && c.is_list(ty) && name != "ArrayLike" { return c.map_array(a, root, one, ty, name == "ReadonlyArray") }
+        }
+        .Tuple { items, form } => {
+            if root.renamed is .None { return c.map_tuple(a, node, root, args, i, ty, items, form) }
+        }
+        .Inter(items) => {
+            if root.renamed is .None && items.any({ p => c.is_list(p) }) {
+                let out: Vec<u32> = []
+                for p in items { out.push(c.map_over(a, node, root, args, i, p)) }
+                return c.t.intersection(out)
+            }
+        }
+        _ => { return ty }
+    }
+    c.t.mapped(node, move one)
+}
+
+priv fn turned(state: bool, how: syntax.Change) -> bool {
+    match how {
+        .Add => true
+        .Remove => false
+        .Keep => state
+    }
+}
+
+/// The type of the member for `key`, where `was_opt` says its origin is optional.
+priv fn Checker.mapped_value(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, key: u32, was_opt: bool) -> u32 {
+    let params = root.outer.clone()
+    let actual = args.clone()
+    params.push(root.key)
+    actual.push(key)
+    let ty = c.subst(a, root.ty, params, actual)
+    if root.opt is .Remove && was_opt { c.defined_part(ty) } else { ty }
+}
+
+/// `ty` without `undefined`.
+priv fn Checker.defined_part(mut c: Checker, ty: u32) -> u32 {
+    if !c.t.is_union(ty) { return if ty == UNDEFINED { NEVER } else { ty } }
+    c.t.union([p for p in c.t.parts(ty) if p != UNDEFINED])
+}
+
+priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, ty: u32, was_readonly: bool) -> u32 {
+    let elem = c.mapped_value(a, root, args, NUM, true)
+    if root.opt is .Add { elem = c.t.union([elem, UNDEFINED]) }
+    if c.t.kinds[elem] is .Later(_) { return elem }
+    let _ = ty
+    if turned(was_readonly, root.readonly) { c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) } else { c.array_of(elem) }
+}
+
+priv fn Checker.map_tuple(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoot, args: Vec<u32>, i: u64, whole: u32, items: Vec<u32>, form: u32) -> u32 {
+    let fixed = c.tuple_fixed(items, form)
+    let types: Vec<u32> = []
+    let made = c.t.forms[form].clone()
+    made.flags = []
+    for n in 0..items.len() {
+        let flag = c.t.elem(form, n)
+        let one = args.clone()
+        if n < fixed {
+            one[i] = whole
+            types.push(c.mapped_value(a, root, one, c.t.str_lit("$n", false), flag is .Opt))
+        } else if flag is .Variadic {
+            one[i] = items[n]
+            types.push(c.mapped_type(a, node, one))
+        } else {
+            one[i] = c.array_of(items[n])
+            let list = c.mapped_type(a, node, one)
+            types.push(c.element_type(a, list) ?? UNKNOWN)
+        }
+        if c.t.kinds[types[n]] is .Later(_) { return types[n] }
+        made.flags.push(match root.opt {
+            .Add => if flag is .Req { Elem.Opt } else { flag }
+            .Remove => if flag is .Opt { Elem.Req } else { flag }
+            .Keep => flag
+        })
+    }
+    made.readonly = turned(made.readonly, root.readonly)
+    c.tuple_type(a, types, made)
+}
+
+// ---- Its members ----
+
+/// The keys of the mapped type `ty`, before renaming.
+pub fn Checker.map_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return NEVER }
+    let root = c.map_root(a, node)
+    c.subst(a, root.keys, root.outer, args)
+}
+
+/// What the mapped type names the member for `key`.
+priv fn Checker.name_for(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, key: u32) -> u32 {
+    let .Some(renamed) = root.renamed else { return key }
+    let params = root.outer.clone()
+    let actual = args.clone()
+    params.push(root.key)
+    actual.push(key)
+    c.subst(a, renamed, params, actual)
+}
+
+/// Whether the members of a mapped type wait for a type parameter.
+pub fn Checker.is_generic_mapped(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return false }
+    let keys = c.map_keys(a, ty)
+    if c.is_generic_index(a, keys) { return true }
+    let root = c.map_root(a, node)
+    if root.renamed is .None { return false }
+    let name = c.name_for(a, root, args, keys)
+    c.is_generic_index(a, name)
+}
+
+/// The members of a mapped type whose keys are known: its place in `ops.slots`.
+priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
+    if c.ops.mapped.lookup(ty) is .Some(at) { return at }
+    let out = Slots {}
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Mapped { node, args } {
+        let root = c.map_root(a, node)
+        let from = UNKNOWN
+        if root.from is .Some(f) { from = c.subst(a, f, root.outer, args) }
+        let keys: Vec<u32> = []
+        if root.lists {
+            if from == ANY {
+                keys.push(STR)
+            } else {
+                for p in c.prop_names(a, from) { keys.push(c.key_type(p)) }
+                for i in c.indexes_of(a, from) { keys.push(i.key) }
+            }
+        } else {
+            keys = c.t.parts(c.subst(a, root.keys, root.outer, args))
+        }
+        for key in keys {
+            let name = c.name_for(a, root, args, key)
+            for n in c.t.parts(name) { c.add_slot(a, root, args, from, key, n, mut out) }
+        }
+    }
+    c.ops.slots.push(move out)
+    let at = c.ops.slots.len() - 1
+    c.ops.mapped.insert(ty, at)
+    at
+}
+
+priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, mut out: Slots) {
+    let has_from = from != UNKNOWN && from != ANY
+    if c.key_from(name) is .Some(named) {
+        if out.at.lookup(named.0) is .Some(i) {
+            out.props[i].made_for = c.t.union([out.props[i].made_for, key])
+            return
+        }
+        let origin: Option<Prop> = .None
+        if has_from && c.key_from(key) is .Some(k) { origin = c.has_prop(a, from, k.0) }
+        let slot = MapSlot { name: named.0.clone(), key: named.1, made_for: key, opt: root.opt is .Add, readonly: root.readonly is .Add, strip: false, decl: 0, ty: .None, busy: false }
+        if origin is .Some(p) {
+            slot.opt = turned(p.opt, root.opt)
+            slot.readonly = turned(p.readonly, root.readonly)
+            slot.strip = p.opt && !slot.opt
+            slot.decl = p.decl
+        }
+        out.at.insert(named.0.clone(), out.props.len())
+        out.props.push(move slot)
+        return
+    }
+    let by: u32 = if name == ANY { STR } else { name }
+    if !(by == STR || by == NUM || by == SYMBOL || c.t.is_pattern(by)) { return }
+    let ty = c.mapped_value(a, root, args, key, false)
+    if root.opt is .Add { ty = c.t.union([ty, UNDEFINED]) }
+    let readonly = root.readonly is .Add
+    if root.readonly is .Keep && has_from && c.index_for(a, from, by) is .Some(i) { readonly = i.readonly }
+    for i in 0..out.indexes.len() {
+        if out.indexes[i].key == by {
+            out.indexes[i].ty = c.t.union([out.indexes[i].ty, ty])
+            return
+        }
+    }
+    out.indexes.push(Index { key: by, ty, readonly })
+}
+
+/// The member at `i` of the mapped type `ty`.
+priv fn Checker.map_prop(mut c: Checker, a: syntax.Ast, ty: u32, at: u64, i: u64, typed: bool) -> Prop {
+    let slot = c.ops.slots[at].props[i].clone()
+    let out = Prop { name: slot.name.clone(), ty: UNKNOWN, opt: slot.opt, decl: slot.decl, readonly: slot.readonly, key: slot.key }
+    if !typed { return out }
+    if slot.ty is .Some(known) {
+        out.ty = known
+        return out
+    }
+    if slot.busy {
+        // Its own type needs it: TypeScript's error 2615.
+        c.report(c.site, 2615, "Type of property '${slot.name}' circularly references itself in mapped type '${c.t.show(ty)}'.")
+        out.ty = ANY
+        return out
+    }
+    c.ops.slots[at].props[i].busy = true
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Mapped { node, args } {
+        let root = c.map_root(a, node)
+        out.ty = c.mapped_value(a, root, args, slot.made_for, slot.strip)
+    }
+    c.ops.slots[at].props[i].busy = false
+    c.ops.slots[at].props[i].ty = .Some(out.ty)
+    out
+}
+
+pub fn Checker.mapped_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    let at = c.slots_of(a, ty)
+    let .Some(i) = c.ops.slots[at].at.lookup(name) else { return .None }
+    .Some(c.map_prop(a, ty, at, i, true))
+}
+
+pub fn Checker.mapped_props(mut c: Checker, a: syntax.Ast, ty: u32, typed: bool) -> Vec<Prop> {
+    let at = c.slots_of(a, ty)
+    let out: Vec<Prop> = []
+    for i in 0..c.ops.slots[at].props.len() { out.push(c.map_prop(a, ty, at, i, typed)) }
+    out
+}
+
+pub fn Checker.mapped_indexes(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> {
+    let at = c.slots_of(a, ty)
+    c.ops.slots[at].indexes.clone()
+}
+
+/// `keyof` a mapped type.
+pub fn Checker.mapped_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return NEVER }
+    let root = c.map_root(a, node)
+    let keys = c.map_keys(a, ty)
+    if root.renamed is .None { return keys }
+    if c.is_generic_mapped(a, ty) { return c.t.keyof(ty) }
+    let out: Vec<u32> = []
+    for k in c.t.parts(keys) { out.push(c.name_for(a, root, args, k)) }
+    c.t.union(out)
+}
+
+/// The member for `index` of a mapped type whose keys are not known yet.
+pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return .None }
+    let root = c.map_root(a, node)
+    if root.renamed is .Some(_) { return .None }
+    let held = c.mapped_value(a, root, args, index, false)
+    if root.opt is .Add { held = c.t.union([held, UNDEFINED]) }
+    .Some(held)
+}

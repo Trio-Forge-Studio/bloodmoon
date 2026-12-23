@@ -45,8 +45,8 @@ print(<Frame on="yes" />); // differs: the message or its place
 print(<Frame nope={1} />); // differs: the message or its place
 print(<Frame no-pe={1} />);
 print(<Frame size={undefined} />);
-print(<Need />);
-print(<Need id={1} />);
+print(<Need />); // wording: a type written in place, or an alias, is shown in short
+print(<Need id={1} />); // wording: a type written in place, or an alias, is shown in short
 print(<Need id={1} kind="c" />); // differs: the message or its place
 print(<Need id={1} kind="b" />);
 print(<Need {...whole} />);
@@ -84,7 +84,7 @@ print(<List items={["a"]} draw={x => <Frame size={x} />} />); // differs: the me
 print(<List<string> items={["a"]} draw={x => <Frame text={x} />} />);
 print(<List<number> items={["a"]} draw={x => <Bare />} />); // differs: the message or its place
 print(<List<number, string> items={[1]} draw={x => <Bare />} />); // differs: the message or its place
-print(<List items={[1]} />);
+print(<List items={[1]} />); // wording: a type written in place, or an alias, is shown in short
 print(<Two size={1} />);
 print(<Three size={1} />);
 print(<Kids><Bare /></Kids>);
@@ -113,5 +113,5 @@ print(<Made size="a" />); // differs: the message or its place
 print(<Made nope={1} />); // differs: the message or its place
 print(<Held item={1} draw={x => print(x + 1)} />);
 print(<Held item={["a"]} draw={x => print(x.nope)} />); // differs: the message or its place
-print(<Held item={1} />);
+print(<Held item={1} />); // wording: a type written in place, or an alias, is shown in short
 print(<Held size="a" />); // differs: the message or its place

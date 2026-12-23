@@ -19,7 +19,7 @@ new NamedPoint("a");
 new NamedPoint();
 NamedPoint.made;
 NamedPoint.missing; // differs: the message or its place
-Named(1); // differs: the message or its place
+Named(1); // wording: a type written in place, or an alias, is shown in short
 class A1 extends Named(Point) { show() { return this.label + this.x; } }
 class A2 extends Named(Point) { constructor() { super("a"); } }
 class A3 extends Named(Point) { label = 1; } // wording: the message

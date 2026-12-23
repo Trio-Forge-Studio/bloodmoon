@@ -1,10 +1,9 @@
 namespace check
 
-/// Several values at once, from `core.d.ts` and `callMacros.d.ts`. The brand is a literal
-/// here, for want of `unique symbol`.
+/// Several values at once, from `core.d.ts` and `callMacros.d.ts`.
 const LIB_TUPLES: str = r##"
 type LuaTuple<T extends Array<any>> = T & {
-	readonly _nominal_LuaTuple: "@@LuaTuple";
+	readonly _nominal_LuaTuple: unique symbol;
 };
 declare function $tuple<T extends Array<any>>(...values: T): LuaTuple<T>;
 declare function select(index: number, ...args: Array<unknown>): LuaTuple<Array<unknown>>;
@@ -50,7 +49,7 @@ pub fn Types.branded(t: Types, ty: u32) -> Option<u32> {
     let marked = false
     let rest: Option<u32> = .None
     for i in items {
-        if t.kinds[i] is .Object(shape) && t.shapes[shape].props.len() == 1 && t.shapes[shape].props[0].name == "_nominal_LuaTuple" { marked = true } else { rest = .Some(i) }
+        if t.brands.contains(i) || t.kinds[i] is .Object(shape) && t.shapes[shape].props.len() == 1 && t.shapes[shape].props[0].name == "_nominal_LuaTuple" { marked = true } else { rest = .Some(i) }
     }
     if marked { rest } else { .None }
 }
@@ -84,8 +83,9 @@ pub fn Checker.passed(mut c: Checker, a: syntax.Ast, args: Vec<u32>) -> Vec<Arg>
         }
         let list = c.expr(a, expr, hint)
         c.node_ty[x] = list
-        if c.t.kinds[list] is .Tuple { items, .. } {
-            for i in items.clone() { out.push(Arg { node: x, ty: .Some(i), open: false }) }
+        if c.t.kinds[list] is .Tuple { items, form } {
+            let types = c.tuple_reads(a, items.clone(), form)
+            for i in 0..types.len() { out.push(Arg { node: x, ty: .Some(types[i]), open: c.t.elem(form, i) is .Rest | .Variadic }) }
         } else if c.iterated(a, list) is .Some(elem) {
             c.check_sent(a, expr, list, 2764)
             out.push(Arg { node: x, ty: .Some(elem), open: true })
@@ -98,9 +98,10 @@ pub fn Checker.passed(mut c: Checker, a: syntax.Ast, args: Vec<u32>) -> Vec<Arg>
 }
 
 /// Reports a number of arguments the signature cannot take.
-pub fn Checker.arity_fits(mut c: Checker, id: u32, sig: u32, given: Vec<Arg>) -> bool {
-    let n = c.t.sigs[sig].params.len()
-    let has_rest = n > 0 && c.t.sigs[sig].params[n - 1].rest
+pub fn Checker.arity_fits(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<Arg>) -> bool {
+    let list = c.param_list(a, sig)
+    let n = list.len()
+    let has_rest = n > 0 && list[n - 1].rest
     let least = c.required(sig)
     for i in 0..given.len() {
         if !given[i].open { continue }

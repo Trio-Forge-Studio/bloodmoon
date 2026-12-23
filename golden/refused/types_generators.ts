@@ -61,7 +61,7 @@ interface Node { value: number; left?: Node }
 { function* f(): Generator<"a" | "b"> { yield "a"; } }
 { function* f(): Generator<"a" | "b"> { yield "c"; } }
 { function* f(): Generator<{ k: "a" }> { yield { k: "a" }; } }
-{ function* f(): Generator<{ k: "a" }> { yield { k: "a", z: 1 }; } }
+{ function* f(): Generator<{ k: "a" }> { yield { k: "a", z: 1 }; } } // wording: a type written in place, or an alias, is shown in short
 { function* f(): Generator<(n: number) => number> { yield n => n + 1; } }
 { function* f(): Generator<number, (n: number) => number> { return n => n + 1; } }
 { function* f(): Generator<number> | undefined { yield 1; } }
