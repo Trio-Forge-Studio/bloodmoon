@@ -47,7 +47,8 @@ constructors, `throw`, `try`, and `export`ed declarations.
 
 ## What does not yet
 
-- Imports, projects, `tsconfig.json` and Rojo.
+- `import`, `export default`, `export =`, `export { }` and `export *`, which parse but are refused.
+- Projects, `tsconfig.json` and Rojo.
 - The real `@rbxts` declarations load with `--project DIR`, but do not check yet;
   `check/lib.blood` stands in for a small part of them.
 - Classes, namespaces, `async`, generators and JSX.

@@ -68,6 +68,8 @@ pub enum Change { Keep, Add, Remove }
 pub struct Mods {
     pub exported: bool = false
     pub declared: bool = false
+    /// `export default`.
+    pub is_default: bool = false
     pub is_abstract: bool = false
 }
 
@@ -182,6 +184,20 @@ pub enum Data {
     ExportEquals { expr: u32 }
     /// `export as namespace name`.
     ExportAs { name: u32 }
+    /// `import name, * as space from "spec"`, or `items`, which are `Specifier`s. `bare` is
+    /// `import "spec"`, without anything to name.
+    Import { spec: u32, name: Option<u32>, space: Option<u32>, items: Vec<u32>, type_only: bool, bare: bool }
+    /// `import name = require("spec")`.
+    ImportRequire { name: u32, spec: u32, type_only: bool, mods: Mods }
+    /// `from as name` in an import or export list.
+    Specifier { name: u32, from: Option<u32>, type_only: bool }
+    ExportList { items: Vec<u32>, spec: Option<u32>, type_only: bool }
+    /// `export * from "spec"`, or `export * as name`.
+    ExportAll { spec: u32, name: Option<u32>, type_only: bool }
+    /// `export default expr`.
+    ExportDefault { expr: u32 }
+    /// `import("spec")`.
+    ImportCall { args: Vec<u32> }
     Empty
     File { stmts: Vec<u32> }
 
@@ -514,6 +530,28 @@ pub fn Ast.children(a: Ast, id: u32) -> Vec<u32> {
         }
         .Namespace { name, body, .. } => { out.push(name)
             out.push(body) }
+        .Import { spec, name, space, items, .. } => {
+            add(mut out, name)
+            add(mut out, space)
+            out.append_copy(items)
+            out.push(spec)
+        }
+        .ImportRequire { name, spec, .. } => { out.push(name)
+            out.push(spec) }
+        .Specifier { name, from, .. } => {
+            add(mut out, from)
+            out.push(name)
+        }
+        .ExportList { items, spec, .. } => {
+            out.append_copy(items)
+            add(mut out, spec)
+        }
+        .ExportAll { spec, name, .. } => {
+            add(mut out, name)
+            out.push(spec)
+        }
+        .ExportDefault(expr) => out.push(expr)
+        .ImportCall(args) => out.append_copy(args)
         .ImportAlias { name, target, .. } => { out.push(name)
             out.push(target) }
         .Global(body) => out.push(body)
