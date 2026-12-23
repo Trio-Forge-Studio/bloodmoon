@@ -113,7 +113,8 @@ that are copied or removed. Nothing but `include` is written when the code is wr
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
-that change.
+that change. `declare global` in a module, or in one the program imports or refers to, adds to the names and
+interfaces every file sees.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, mapped types,
 indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`

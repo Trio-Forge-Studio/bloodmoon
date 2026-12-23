@@ -2,16 +2,17 @@ declare global {
 	interface GlobalRefused {
 		own: number;
 	}
-	function refuseGlobally(value: number): GlobalRefused;
+	interface GlobalRefusals {
+		make(this: void, value: number): GlobalRefused;
+	}
+	var refusals: GlobalRefusals;
 }
 // ---
-const text: string = refuseGlobally(1).own;
-refuseGlobally("one");
-refuseLocally(1);
+const text: string = refusals.make(1).own; // differs: the message or its place
+const missing = refusals.other; // differs: the message or its place
+zzUnknown(1);
 function inner() { declare global { const innerGlobal: number; } }
+namespace Inside { declare global { const nestedGlobal: number; } }
 global { const looseGlobal: number; }
 declare global { const wrongGlobal: Missing; }
-declare global { const twiceGlobal: number; const twiceGlobal: string; }
-declare global { interface GlobalRefused { own: string; } }
-declare global { const globalValue = refuseLocally; }
-declare global { let undefined: number; }
+declare global { const globalValue = zzUnknown; }

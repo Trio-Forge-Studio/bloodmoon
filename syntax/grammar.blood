@@ -67,13 +67,13 @@ pub fn Ast.is_top(a: Ast, up: u32) -> bool {
 }
 
 /// Whether nothing at `id` runs: it or something around it is declared.
-priv fn Ast.is_declared(a: Ast, id: u32) -> bool {
+priv fn Ast.is_declared(a: Ast, text: str, id: u32) -> bool {
     let at = id
     loop {
         let found = match a.nodes[at].data {
             .Var { mods, .. } | .Func { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } | .Enum { mods, .. } => mods.declared
             .CMethod { mods, .. } => mods.declared
-            .Global(_) => true
+            .Global(_) => a.says_declare(text, at)
             _ => false
         }
         if found { return true }
@@ -93,7 +93,7 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         .Func { kind, params, body, mods, .. } => {
             if kind == FuncKind.Decl && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
             a.check_params(text, params, mut f)
-            if body is .Some(b) && kind != FuncKind.Arrow && kind != FuncKind.Expr && a.is_declared(id) { f.late((a.nodes[b].start, a.nodes[b].start + 1), 1183, "An implementation cannot be declared in ambient contexts.") }
+            if body is .Some(b) && kind != FuncKind.Arrow && kind != FuncKind.Expr && a.is_declared(text, id) { f.late((a.nodes[b].start, a.nodes[b].start + 1), 1183, "An implementation cannot be declared in ambient contexts.") }
         }
         .Class { name, mods, is_expr, .. } => {
             if !is_expr && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
@@ -115,6 +115,9 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         .Enum { name, mods, .. } => {
             if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
             a.check_name(name, 2431, "Enum name", mut f)
+        }
+        .Global(_) => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1234, "An ambient module declaration is only allowed at the top level in a file.") }
         }
         .TypeParam { name, .. } => a.check_name(name, 2368, "Type parameter name", mut f)
         .Import { name, items, space, type_only, .. } => {
@@ -227,7 +230,7 @@ priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls
         }
         return
     }
-    let declared = a.is_declared(id)
+    let declared = a.is_declared(text, id)
     for d in decls {
         let .Decl { name, ty, init } = a.nodes[d].data else { continue }
         if declared {
@@ -241,9 +244,9 @@ priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls
             }
         } else if init is .None {
             if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
-                f.late(a.range(d), 1182, "A destructuring declaration must have an initializer.")
+                f.late(a.range(name), 1182, "A destructuring declaration must have an initializer.")
             } else if kind == VarKind.Const {
-                f.late(a.range(d), 1155, "'const' declarations must be initialized.")
+                f.late(a.range(name), 1155, "'const' declarations must be initialized.")
             }
         }
     }

@@ -89,7 +89,7 @@ declare module "own-2" { const b: number b; } // differs: the message or its pla
 declare module a.b
 declare global
 declare global { const leaked: ; }
-global { } // differs: the message or its place
+global { }
 if (true) { import a from "b"; }
 if (true) { export const a = 1; }
 if (true) { export { a }; }
