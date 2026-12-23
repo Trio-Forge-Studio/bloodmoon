@@ -341,7 +341,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
 }
 
 /// The arguments of `(x => x)(1)`: a function called where it is written.
-priv fn called_at_once(a: syntax.Ast, id: u32) -> Option<Vec<u32>> {
+pub fn called_at_once(a: syntax.Ast, id: u32) -> Option<Vec<u32>> {
     let at = id
     while a.nodes[a.parent(at)].data is .Paren(_) { at = a.parent(at) }
     let .Call { callee, args, .. } = a.nodes[a.parent(at)].data else { return .None }
@@ -581,23 +581,15 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32, asking: bool) -> u
     let .Func { params, ret, body: .Some(body), .. } = a.nodes[func].data else { return ANY }
     let outer = c.flow.clone()
     let wanted: Option<u32> = .None
-    // Inside a function, only what can never change is still known.
-    let kept: Map<str, u32> = Map.new()
     let start: Option<Flow> = .None
+    let kept = Flow { dead: false, facts: Map.new(), unset: Set.new() }
     if c.f.made.get_view(sig) is .Some(made) {
         wanted = made.wanted
-        if made.inline { start = .Some(made.flow.clone()) }
-        for key in made.flow.facts.keys_view() {
-            let dot = key.find(".") ?? key.len()
-            let root = key[0..dot].clone()
-            let sym = symbol_of(root)
-            if !made.flow.dead && sym != NO_SYM && !c.b.syms[sym].assigned && root == key { kept.insert(key.clone(), made.flow.facts.lookup(key) ?? ANY) }
-        }
+        // A declaration, or a class's method, may run at any other time.
+        if made.inline { start = .Some(made.flow.clone()) } else if keeps_facts(a, func) { kept = c.captured(a, made.flow, func) }
     }
-    // A declaration, or a class's method, may run at any other time.
-    if !keeps_facts(a, func) { kept = Map.new() }
     let inline = start is .Some(_)
-    c.flow = start ?? Flow { dead: false, facts: move kept, unset: Set.new() }
+    c.flow = start ?? move kept
     let loops = std.mem.take(mut c.loops)
     let throws = std.mem.replace(mut c.throws, .None)
     let leaves = std.mem.replace(mut c.leaves, if inline { .Some(nowhere()) } else { .None })

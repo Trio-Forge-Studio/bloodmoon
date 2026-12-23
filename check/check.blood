@@ -13,8 +13,11 @@ pub struct Flow {
     pub unset: Set<u32>
 }
 
+/// What is known at each `break` and `continue` of a loop, or `break` of a `switch`.
 pub struct LoopFrame {
     pub breaks: Vec<Flow>
+    pub continues: Vec<Flow>
+    pub is_switch: bool = false
 }
 
 pub struct FuncFrame {
@@ -224,19 +227,6 @@ pub fn Checker.forget(mut c: Checker, key: str) {
     for k in gone {
         let _ = c.flow.facts.remove(k)
     }
-}
-
-/// Forgets everything the code under `id` assigns, before a loop runs it again.
-pub fn Checker.forget_writes(mut c: Checker, a: syntax.Ast, id: u32) {
-    match a.nodes[id].data {
-        .Assign { left, .. } => c.forget_target(a, left)
-        .ForOf { init, .. } => c.forget_target(a, init)
-        .Step { expr, .. } => {
-            if c.ref_key(a, expr) is .Some(key) { c.forget(key) }
-        }
-        _ => {}
-    }
-    for child in a.children(id) { c.forget_writes(a, child) }
 }
 
 /// The type of a reference here: what flow knows, or what was declared.
@@ -949,17 +939,6 @@ pub fn Checker.condition(mut c: Checker, a: syntax.Ast, cond: u32) -> (Flow, Flo
     (yes, c.flow.clone())
 }
 
-/// Runs a loop's body; afterwards the flow is that of leaving the loop.
-pub fn Checker.loop_body(mut c: Checker, a: syntax.Ast, body: u32, update: Option<u32>, exit: Flow) {
-    c.loops.push(LoopFrame { breaks: [] })
-    c.statement(a, body)
-    if update is .Some(u) { let _ = c.expr(a, u, .None) }
-    let out = exit.clone()
-    for b in c.loops[c.loops.len() - 1].breaks.clone() { out = c.join(out, b) }
-    c.loops.truncate(c.loops.len() - 1)
-    c.flow = move out
-}
-
 pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.is_lib(id) { c.site = id }
     match a.nodes[id].data {
@@ -967,10 +946,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             for d in decls {
                 let .Decl { name, ty, init, definite } = a.nodes[d].data else { continue }
                 let given = c.declare(a, name, ty, init, kind is .Const)
-                if init is .None && !definite && !mods.declared && !is_ambient(a, d) && a.nodes[name].data is .Ident(_) {
-                    let declared = c.symbol_type(a, c.b.of[name])
-                    if declared != ANY && declared != UNKNOWN && !c.is_nullish(declared) { let _ = c.flow.unset.insert(c.b.of[name]) }
-                }
+                if init is .None && a.nodes[name].data is .Ident(_) && c.starts_empty(a, id, d, c.b.of[name]) { let _ = c.flow.unset.insert(c.b.of[name]) }
                 // `let x: string | undefined = "a"` starts as a string.
                 if given is .Some(g) && (kind is .Let || ty is .Some(_)) && a.nodes[name].data is .Ident(_) {
                     let sym = c.b.of[name]
@@ -996,56 +972,18 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let second = c.flow.clone()
             c.flow = c.join(first, second)
         }
-        .While { cond, body } => {
-            c.forget_writes(a, cond)
-            c.forget_writes(a, body)
-            let ways = c.condition(a, cond)
-            c.flow = ways.0.clone()
-            c.loop_body(a, body, .None, ways.1)
-        }
-        .Do { body, cond } => {
-            c.forget_writes(a, body)
-            c.forget_writes(a, cond)
-            c.loops.push(LoopFrame { breaks: [] })
-            c.statement(a, body)
-            let ways = c.condition(a, cond)
-            let out = ways.1.clone()
-            for b in c.loops[c.loops.len() - 1].breaks.clone() { out = c.join(out, b) }
-            c.loops.truncate(c.loops.len() - 1)
-            c.flow = move out
-        }
-        .For { init, cond, update, body } => {
+        .While { .. } | .Do { .. } => c.loop_statement(a, id)
+        .For { init, .. } => {
             if init is .Some(i) { c.initializer(a, i) }
-            if cond is .Some(e) { c.forget_writes(a, e) }
-            if update is .Some(e) { c.forget_writes(a, e) }
-            c.forget_writes(a, body)
-            let exit = Flow { dead: true, facts: Map.new(), unset: Set.new() }
-            if cond is .Some(e) {
-                let ways = c.condition(a, e)
-                c.flow = ways.0.clone()
-                exit = ways.1.clone()
-            }
-            c.loop_body(a, body, update, exit)
+            c.loop_statement(a, id)
         }
-        .ForOf { init, expr, body } => {
+        .ForOf { expr, .. } => {
             let list = c.expr(a, expr, .None)
-            let elem: u32 = ANY
-            if c.iterated(a, list) is .Some(e) {
-                elem = e
-            } else {
+            if c.iterated(a, list) is .None {
                 c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
             c.check_sent(a, expr, list, 2763)
-            c.forget_writes(a, body)
-            c.forget_target(a, init)
-            // Without a single turn, a variable from outside is as it was.
-            let exit = c.flow.clone()
-            if a.nodes[init].data is .Var { decls, .. } {
-                if a.nodes[decls[0]].data is .Decl { name, .. } { c.bind_types(a, name, elem) }
-            } else {
-                c.assign_part(a, init, init, .None, elem, .None)
-            }
-            c.loop_body(a, body, .None, exit)
+            c.loop_statement(a, id)
         }
         .Throw(expr) => {
             let _ = c.expr(a, expr, .None)
@@ -1063,6 +1001,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         }
         .Continue => {
             if !in_loop(a, id) { c.report(id, 1104, "A 'continue' statement can only be used within an enclosing iteration statement.") }
+            c.continues()
             c.stop()
         }
         .Block(stmts) => c.statements(a, stmts)
@@ -1106,7 +1045,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
     // What holds when no case so far has matched.
     let rest = c.flow.clone()
     let entry = c.flow.clone()
-    c.loops.push(LoopFrame { breaks: [] })
+    c.loops.push(LoopFrame { breaks: [], continues: [], is_switch: true })
     c.flow = Flow { dead: true, facts: Map.new(), unset: Set.new() }
     let has_default = false
     for id in cases {
@@ -1275,8 +1214,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
             if c.ref_key(a, expr) is .Some(key) {
-                c.forget(key)
-                c.mutated()
+                c.recomputed(key)
             }
             NUM
         }
@@ -1319,7 +1257,7 @@ pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         c.report(id, 2448, "Block-scoped variable '$name' used before its declaration.")
         return
     }
-    if !c.flow.dead && c.flow.unset.contains(sym) && func_of(a, id) == func_of(a, decl) { c.report(id, 2454, "Variable '$name' is used before being assigned.") }
+    if !c.flow.dead && (c.flow.unset.contains(sym) || func_of(a, id) != func_of(a, decl) && c.stays_empty(a, sym)) { c.report(id, 2454, "Variable '$name' is used before being assigned.") }
 }
 
 /// The narrowed type of a member access, if flow knows one.
@@ -1768,6 +1706,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         c.node_ty[left] = slot
         return given
     }
+    if a.nodes[target].data is .Ident(_) && changes(op) && c.b.of[target] != NO_SYM { c.too_early(a, target, c.b.of[target]) }
     let now = known ?? slot
     c.node_ty[target] = now
     now = c.reread(a, left, now)
@@ -1783,7 +1722,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let given = c.expr(a, right, .None)
     let result = c.operator(a, id, op, left, now, right, given)
     if !c.assignable(a, result, slot) { c.report(left, 2322, "Type '${c.t.show(result)}' is not assignable to type '${c.t.show(slot)}'.") }
-    if key is .Some(k) { c.assigned(a, k, slot, result) }
+    if key is .Some(k) { c.recomputed(k) }
     result
 }
 
