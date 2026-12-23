@@ -74,6 +74,8 @@ pub fn Bound.symbol(mut b: Bound, name: str, kind: SymKind, decl: u32, exported:
     sym
 }
 
+pub const CONST_ENUM_MERGES: str = "Enum declarations can only merge with namespace or other enum declarations."
+
 /// The statements a namespace holds. That of `namespace A.B` holds `B`.
 pub fn space_body(a: syntax.Ast, body: u32) -> Vec<u32> {
     if a.nodes[body].data is .Block(stmts) { stmts.clone() } else { [body] }
@@ -110,7 +112,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         let real = is_value(a, id)
         sym = b.held(text, .Space) ?? NO_SYM
         let value = b.held(text, .Value)
-        if sym == NO_SYM && real && value is .Some(func) && (b.syms[func].kind is .Func || (b.syms[func].kind is .Class && (ambient || !has_values(a, id)))) {
+        if sym == NO_SYM && value is .Some(func) && (b.syms[func].kind is .Func | .Class) {
             // What a function or class holds is its own.
             sym = func
             b.put(text, .Space, sym)
@@ -132,13 +134,13 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
         if b.syms[sym].kind is .ImportAlias { b.report(name, 2440, "Import declaration conflicts with local declaration of '$text'.") }
         if real {
             if value is .Some(old) {
-                let joined = b.syms[old].kind is .Class && sym == old && (ambient || !has_values(a, id))
-                if !joined && (has_values(a, id) || !(b.syms[old].kind is .Namespace | .Func)) { b.no_merging(a, name, old, ambient) }
+                b.check_merging(a, name, old, sym)
             } else {
                 b.put(text, .Value, sym)
             }
         }
         b.of[name] = sym
+        if !ambient && has_values(a, id) { b.leaves_table(a, id, sym) }
     }
     b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient, lists: has_list(a, space_body(a, body)) })
     b.hoist(a, space_body(a, body))
@@ -167,41 +169,38 @@ pub fn leaves_value(a: syntax.Ast, decl: u32) -> bool {
     }
 }
 
-/// Reports a namespace declared again under a name that already has a value.
-priv fn Bound.no_merging(mut b: Bound, a: syntax.Ast, name: u32, old: u32, ambient: bool) {
+/// Reports a namespace declared under a name whose value it cannot add to. `sym` is what
+/// the namespace now belongs to.
+priv fn Bound.check_merging(mut b: Bound, a: syntax.Ast, name: u32, old: u32, sym: u32) {
     let text = b.syms[old].name.clone()
     match b.syms[old].kind {
-        .Namespace | .Func => {
-            if ambient { return }
-            for d in b.syms[old].decls {
-                if d != a.parent(name) && leaves_value(a, d) {
-                    b.refuse_merging(a, name, old)
-                    return
-                }
-            }
+        .Namespace | .Func | .Class | .Enum => {
+            if sym != old { b.report(name, 0, "Bloodmoon does not support a namespace whose class or function stands between its declarations") }
         }
-        .Class => {
-            if ambient || !has_values(a, a.parent(name)) { b.report(name, 0, "Bloodmoon does not support a namespace merged with a class") } else { b.refuse_merging(a, name, old) }
-        }
-        .Enum | .ConstEnum => {
-            let counted = !ambient && has_values(a, a.parent(name)) && [d for d in b.syms[old].decls if leaves_value(a, d)].len() > 0
-            if counted { b.refuse_merging(a, name, old) } else { b.report(name, 0, "Bloodmoon does not support a namespace merged with an enum") }
+        .ConstEnum => {
+            b.report(name, 2567, CONST_ENUM_MERGES.clone())
+            b.report(name_of_space(a, b.syms[old].decls[0]), 2567, CONST_ENUM_MERGES.clone())
         }
         _ => b.report(name, 2451, "Cannot redeclare block-scoped variable '$text'.")
     }
 }
 
-/// Refuses the first namespace with values of those `name` and `sym` declare, as roblox-ts does.
-pub fn Bound.refuse_merging(mut b: Bound, a: syntax.Ast, name: u32, sym: u32) {
-    let first = a.parent(name)
-    for d in b.syms[sym].decls {
-        let earlier = !(a.nodes[first].data is .Namespace { .. }) || a.nodes[d].start < a.nodes[first].start
-        if a.nodes[d].data is .Namespace { .. } && leaves_value(a, d) && earlier { first = d }
+/// The name of an enum or a namespace, or the declaration itself when it is neither.
+pub fn name_of_space(a: syntax.Ast, decl: u32) -> u32 {
+    if a.nodes[decl].data is .Enum { .. } | .Namespace { .. } { a.children(decl)[0] } else { decl }
+}
+
+/// Notes a namespace that leaves a table at run time. roblox-ts refuses the first of them when
+/// anything else under its name leaves a value too, which lowering reports.
+priv fn Bound.leaves_table(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) {
+    if b.tables.lookup(sym) is .Some(first) {
+        let _ = b.unmerged.insert(first)
+        return
     }
-    for d in b.diags {
-        if d.node == first && d.code == syntax.RBXTS { return }
+    b.tables.insert(sym, id)
+    for d in b.syms[sym].decls.clone() {
+        if d != id && leaves_value(a, d) { let _ = b.unmerged.insert(id) }
     }
-    b.report(first, syntax.RBXTS, rbxts.NO_NAMESPACE_MERGING.clone())
 }
 
 /// Resolves what a namespace holds.

@@ -56,7 +56,7 @@ in `f<T>` without a call. Not yet: `$tuple(1, ...list)` with an array.
 
 Namespaces work as roblox-ts has them: nested, dotted, declared, with exports that change, with
 `import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or
-one with a function, class, interface or enum, when at most one of them has values. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
+one with a function, class, interface or enum, when at most one of them leaves a value at run time. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
 
 `as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
@@ -74,7 +74,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 - In projects: declaration files (`declaration`, `composite`), project references, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
-- `declare module`, and an exported `let` in a namespace written `module A`.
+- `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
+  function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.

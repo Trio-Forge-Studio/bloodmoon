@@ -60,9 +60,9 @@ const enum F7 { A = "x".size() }
 const enum F8 { A = 1 / 0 }
 const enum F9 { A = 0 / 0 }
 declare enum G1 { A = "x".size() }
-enum G2 { A } const enum G2 { B = 1 } // differs: the message or its place
+enum G2 { A } const enum G2 { B = 1 }
 enum G3 { A } enum G3 { B }
-const G4 = 1; enum G4 { A } // differs: the message or its place
+const G4 = 1; enum G4 { A }
 enum G5 { A } interface G5 { a: number } // differs: the message or its place
 enum number { A }
 print(G6.A); enum G6 { A }
@@ -109,3 +109,10 @@ const k2: { A: string } = Other;
 const k3 = num || 5, k4 = str && 1;
 function k5<T extends Other>(x: T): T { return x; } const k6: Other.A = k5(Other.A);
 delete Num.A; // differs: the message or its place
+const enum L { A } declare namespace L { const v: number; } print(L.A);
+declare namespace L { const v: number; } const enum L { A } print(L.v);
+namespace M1 { export const x = 1; } namespace M1 { export const y = 1; } const s1: string = 1;
+enum M2 { A } namespace M2 { export const A = 1; } print(M2.A); // differs: the message or its place
+enum M3 { A } declare namespace M3 { const v: number; } M3.v = 1; // differs: the message or its place
+enum M4 { A } declare namespace M4 { const v: number; } print(M4.w); // differs: the message or its place
+enum M5 { A } declare namespace M5 { const v: number; } const m5: M5 = M5.v; const m6: M5.v = 1;

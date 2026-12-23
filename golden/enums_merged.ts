@@ -1,0 +1,11 @@
+export {};
+const v = 2; enum Out { A = 3, B = v, C = A } declare namespace Out { const v: string; } print(Out.B, Out.C, Out.v);
+enum E { A, B = 5 } declare namespace E { const v: number; function f(): string; } print(E.A, E.v, E.f(), E.B, E[0]);
+enum F { A = "x" } namespace F { export const enum K { P = 3 } export type T = F.A; } const f: F.T = F.A; print(f, F.K.P);
+declare namespace G { const v: number; } enum G { A } print(G.v, G.A);
+namespace H { export const enum K { P = 3 } } enum H { A } print(H.K.P, H.A);
+declare enum I { A } declare namespace I { const v: number; } print(I.v, I.A);
+declare enum J { A } namespace J { export const v = 1; } print(J.v, J.A);
+const all: E[] = [E.A, E.B]; print(all);
+function name(e: E) { switch (e) { case E.A: return "a"; case E.B: return "b"; } } print(name(E.A));
+type KE = keyof typeof E; const k: KE = "v"; print(E[k]);
