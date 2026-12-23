@@ -2,29 +2,20 @@ namespace lower
 
 pub const NO_TUPLE: str = "$$tuple() macro is only valid as an expression of a return statement!"
 
-/// Whether the value of the call `id`, a `LuaTuple`, is used as the several values it is.
-priv fn Lower.takes_several(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
-    let child = a.skip_up(id)
-    match a.nodes[a.parent(child)].data {
-        .Eval(_) | .Index { .. } | .Return(_) | .Unary { op: .Void, .. } => true
-        .For { cond, .. } => !(cond is .Some(e) && e == child)
-        .Decl { name, .. } => a.nodes[name].data is .ArrPat(items) && !l.holds_hoists(a, items)
-        .Assign { op: .Set, left, .. } => a.nodes[a.skip_down(left)].data is .Array(_)
-        _ => false
-    }
-}
-
-/// The value of the call `id`, in a table when it gives several values where one goes.
+/// The value of the call `id`, in a table when it gives several values. Whoever can use them
+/// without the table finds the call in it with `tuple_call`.
 pub fn Lower.gathered(mut l: Lower, a: syntax.Ast, id: u32, move value: luau.Expr) -> luau.Expr {
-    if !l.c.is_lua_tuple(l.bound(l.type_of(a, id))) { return value }
-    if value.is_call() && l.takes_several(a, id) { return value }
-    .Array([move value])
+    // Not the type of `id`, which a cast or a chain that may stop has changed.
+    let ty = l.type_of(a, id)
+    if l.c.node_sig.lookup(id) is .Some(sig) { ty = l.c.t.sigs[sig].ret }
+    if is_chained(a, id) { ty = l.c.non_null(ty) }
+    if l.c.is_lua_tuple(l.bound(ty)) { .Array([move value]) } else { value }
 }
 
 /// `f()[n]` of a `LuaTuple`, as `(select(n + 1, f()))`.
 pub fn Lower.pick(l: Lower, move from: luau.Expr, move by: luau.Expr) -> luau.Expr {
     if !(by is .Num(text) && is_zero(text)) { from = luau.call(luau.name("select"), [luau.offset(by, 1), move from]) }
-    .Paren(Box.new(move from))
+    luau.paren(move from)
 }
 
 /// The values a `return` of `expr` gives. Those before it go to `out`.
@@ -41,39 +32,6 @@ pub fn Lower.returned(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, expr
 priv fn Lower.is_tuple_macro(l: Lower, a: syntax.Ast, callee: u32) -> bool {
     let at = a.skip_down(callee)
     a.nodes[at].data is .Ident(name) && name == "$$tuple" && l.c.b.of[at] != check.NO_SYM && l.c.b.syms[l.c.b.of[at]].lib
-}
-
-/// `...t` as the last argument of a macro: a variable for each item of the tuple `t`.
-pub fn Lower.spread_across(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, callee: u32, args: Vec<u32>) -> Vec<luau.Expr> {
-    let last = args[args.len() - 1]
-    let .Spread(expr) = a.nodes[last].data else { return [] }
-    let ty = l.c.non_null(l.type_of(a, callee))
-    let sigs = l.c.calls_of(a, ty)
-    let params = if sigs.len() > 0 { l.c.t.sigs[sigs[0]].params.clone() } else { [] }
-    // Enough for the macro to go on after an error.
-    let failed: Vec<luau.Expr> = [luau.Expr.None for _ in params]
-    if params.len() == 0 || params[params.len() - 1].rest {
-        l.report(last, "Macros which use variadic arguments do not support spread expressions!")
-        return failed
-    }
-    if args.len() > 1 {
-        l.report(last, "roblox-ts loses arguments of a macro that come before a spread")
-        return failed
-    }
-    let values = l.args(a, mut out, args)
-    let .Tuple { items, .. } = l.c.t.kinds[l.type_of(a, expr)] else {
-        l.report(last, "roblox-ts can only spread a plain tuple into a macro")
-        return failed
-    }
-    let spread = values.pop() ?? luau.Expr.None
-    let names: Vec<luau.Expr> = []
-    for i in values.len()..items.len() {
-        let one = l.temp("spread$i")
-        names.push(one.clone())
-        values.push(move one)
-    }
-    out.push(.Local { names: move names, values: [move spread] })
-    values
 }
 
 // ---- Iterable functions that give several values ----

@@ -56,7 +56,7 @@ priv fn Printer.stmts(mut p: Printer, body: Vec<Stmt>) {
 
 priv fn open_right(e: Expr) -> bool {
     match e {
-        .Name(_) | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren(_) => true
+        .Name { .. } | .Temp { .. } | .Prop { .. } | .Index { .. } | .Call { .. } | .Method { .. } | .Paren { .. } => true
         .Bin { right, .. } => open_right(right.view())
         .Un { expr, .. } => open_right(expr.view())
         .If { no, .. } => open_right(no.view())
@@ -76,7 +76,7 @@ priv fn ends_open(s: Stmt) -> bool {
 
 priv fn paren_left(e: Expr) -> bool {
     match e {
-        .Paren(_) => true
+        .Paren { .. } => true
         .Call { callee, .. } => paren_left(callee.view())
         .Method { base, .. } => paren_left(base.view())
         .Prop { base, .. } => paren_left(base.view())
@@ -299,9 +299,9 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
         .Num(text) => p.out.push(if text.starts_with("0o") || text.starts_with("0O") { syntax.plain_number(text) } else { text.clone() })
         .Str { text, quote } => p.string(text, quote, false)
         .VarArgs => p.out.push("...")
-        .Name(name) => p.out.push(name)
+        .Name { name, .. } => p.out.push(name)
         .Temp { id, .. } => p.out.push(p.names.of[id])
-        .Prop { base, name } => {
+        .Prop { base, name, .. } => {
             p.expr(base.view())
             if is_name(name) {
                 p.out.push(".")
@@ -312,17 +312,17 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push("]")
             }
         }
-        .Index { base, index } => {
+        .Index { base, index, .. } => {
             p.expr(base.view())
             p.key(index.view(), ".")
         }
-        .Call { callee, args } => {
+        .Call { callee, args, .. } => {
             p.expr(callee.view())
             p.out.push("(")
             p.list(args)
             p.out.push(")")
         }
-        .Method { base, name, args } => {
+        .Method { base, name, args, .. } => {
             p.expr(base.view())
             p.out.push(":")
             p.out.push(name)
@@ -330,7 +330,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
             p.list(args)
             p.out.push(")")
         }
-        .Paren(expr) => {
+        .Paren { expr, .. } => {
             if innermost(expr.view()) {
                 p.expr(expr.view())
             } else {
@@ -339,7 +339,7 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push(")")
             }
         }
-        .Func { params, varargs, body } => {
+        .Func { params, varargs, body, .. } => {
             p.head("function", params, varargs)
             if body.len() == 0 {
                 p.out.push(" end")
@@ -350,19 +350,19 @@ priv fn Printer.expr(mut p: Printer, e: Expr) {
                 p.out.push("end")
             }
         }
-        .Bin { op, left, right } => {
+        .Bin { op, left, right, .. } => {
             let mine = precedence(e)
             p.operand(left.view(), mine, false)
             p.sign(op)
             p.operand(right.view(), mine, true)
         }
-        .Un { op, expr } => {
+        .Un { op, expr, .. } => {
             p.out.push(op)
             // `--` would open a comment.
             if op == "not" || (op == "-" && expr.view() is .Un { op: inner, .. } && inner == "-") { p.out.push(" ") }
             p.operand(expr.view(), 7, false)
         }
-        .If { cond, yes, no } => {
+        .If { cond, yes, no, .. } => {
             p.out.push("if ")
             p.operand(cond.view(), 1, false)
             p.out.push(" then ")
@@ -452,7 +452,7 @@ priv fn Printer.key(mut p: Printer, key: Expr, dot: str) {
 /// Whether parentheses around `e` would hold nothing but a simple expression.
 priv fn innermost(e: Expr) -> bool {
     match e {
-        .Paren(inner) => innermost(inner.view())
+        .Paren { expr: inner, .. } => innermost(inner.view())
         _ => e.is_simple()
     }
 }
@@ -525,7 +525,7 @@ test "operators keep their grouping" {
 test "temporaries avoid the names around them" {
     let body: Vec<Stmt> = [
         .Local { names: [.Temp { id: 1, name: "v" }], values: [number(1)] },
-        .Local { names: [.Name("_v")], values: [] },
+        .Local { names: [name("_v")], values: [] },
         .Do([.Local { names: [.Temp { id: 2, name: "v" }], values: [.Temp { id: 1, name: "v" }] }]),
         .Local { names: [.Temp { id: 3, name: "" }], values: [] }
     ]

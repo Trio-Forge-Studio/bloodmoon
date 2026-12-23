@@ -1,0 +1,65 @@
+namespace luau
+
+pub fn paren(move expr: Expr) -> Expr { .Paren { expr: Box.new(move expr) } }
+
+/// What is marked on `e` itself.
+pub fn Expr.facts(e: Expr) -> u32 {
+    match e {
+        .Name { facts, .. } | .Temp { facts, .. } | .Prop { facts, .. } | .Index { facts, .. } | .Call { facts, .. } | .Method { facts, .. } | .Paren { facts, .. } | .Func { facts, .. } | .Bin { facts, .. } | .Un { facts, .. } | .If { facts, .. } => facts
+        .Interp(_) => PRIMITIVE
+        _ => 0
+    }
+}
+
+/// `e` with `facts` marked on it as well. What calling it does replaces what was marked.
+pub fn Expr.with(move e: Expr, facts: u32) -> Expr {
+    let old = e.facts()
+    if old | facts == old { return e }
+    let kept = if facts >= CALLED { old % CALLED } else { old }
+    let all = kept | facts
+    match move e {
+        .Name { name, sym, .. } => .Name { name: move name, sym, facts: all }
+        .Temp { id, name, sym, .. } => .Temp { id, name: move name, sym, facts: all }
+        .Prop { base, name, .. } => .Prop { base: move base, name: move name, facts: all }
+        .Index { base, index, .. } => .Index { base: move base, index: move index, facts: all }
+        .Call { callee, args, .. } => .Call { callee: move callee, args: move args, facts: all }
+        .Method { base, name, args, .. } => .Method { base: move base, name: move name, args: move args, facts: all }
+        .Paren { expr, .. } => .Paren { expr: move expr, facts: all }
+        .Func { params, varargs, body, .. } => .Func { params: move params, varargs, body: move body, facts: all }
+        .Bin { op, left, right, .. } => .Bin { op: move op, left: move left, right: move right, facts: all }
+        .Un { op, expr, .. } => .Un { op: move op, expr: move expr, facts: all }
+        .If { cond, yes, no, .. } => .If { cond: move cond, yes: move yes, no: move no, facts: all }
+        other => move other
+    }
+}
+
+/// `to` with the facts that are about the value of `from`, which `to` now holds.
+pub fn Expr.holding(move to: Expr, from: Expr) -> Expr {
+    let facts = from.facts()
+    to.with(facts - (facts & STABLE))
+}
+
+/// Whether comparing `e` or taking its length runs no code of the program.
+pub fn Expr.holds_primitive(e: Expr) -> bool {
+    if e.is_primitive() || e.facts() & PRIMITIVE != 0 { return true }
+    if e is .Paren { expr, .. } { expr.view().holds_primitive() } else { false }
+}
+
+/// Whether Luau can wait to read `e`, a variable, until the instruction that uses it.
+pub fn Expr.is_late_read(e: Expr) -> bool {
+    if e is .Paren { expr, .. } { expr.view().is_late_read() } else { e.is_id() }
+}
+
+/// The call that is all there is in the table `{ f() }`: every value `f` gives.
+pub fn Expr.tuple_call(e: Expr) -> Option<Expr> {
+    if e is .Array(items) && items.len() == 1 && items[0].is_call() { .Some(items[0].clone()) } else { .None }
+}
+
+test "facts stay with a value and not with a lookup" {
+    let e = prop(name("a"), "b").with(PRIMITIVE | STABLE | 3 * CALLED)
+    assert e.holds_primitive() && e.facts() / CALLED == 3
+    assert e.clone().with(5 * CALLED).facts() == PRIMITIVE | STABLE | 5 * CALLED
+    assert name("t").holding(e).facts() == PRIMITIVE | 3 * CALLED
+    assert paren(paren(name("x"))).is_late_read() && !paren(e.clone()).is_late_read()
+    assert paren(e.clone()).facts() == 0 && paren(move e).holds_primitive()
+}

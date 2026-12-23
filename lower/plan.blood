@@ -1,0 +1,296 @@
+namespace lower
+
+/// Macros, and anything else that uses its operands in an order of its own. Three steps:
+///
+///     let p = l.plan(move operands)
+///     let result = ...            // uses `p.refs`, and puts its statements in `body`
+///     l.settle(mut out, move p, move body, move result)
+///
+/// `refs` are names without a meaning yet, so the middle step neither copies nor keeps an
+/// operand: `settle` sees where each is used, and only keeps in a variable the operands that
+/// would otherwise run twice, too late, or not at all.
+pub struct Plan {
+    /// What to write for each operand. A literal is itself.
+    pub refs: Vec<luau.Expr>
+    priv operands: Vec<Operand>
+    priv effects: Vec<Effects>
+    /// By temporary in `refs`: its operand.
+    priv places: Map<u32, u32>
+}
+
+/// Something the finished Luau does, in the order it does it.
+priv struct Event {
+    effects: Effects
+    /// The operand this is the use of.
+    operand: Option<u32>
+    /// It may not happen, or happen again.
+    maybe: bool
+}
+
+pub fn Lower.plan(mut l: Lower, move operands: Vec<Operand>) -> Plan {
+    let refs: Vec<luau.Expr> = []
+    let effects: Vec<Effects> = []
+    let places: Map<u32, u32> = Map.new()
+    for i in 0..operands.len() {
+        effects.push(l.effects(operands[i].expr))
+        if operands[i].expr.is_primitive() || operands[i].expr is .None {
+            refs.push(operands[i].expr.clone())
+            continue
+        }
+        let id = l.temp("operand")
+        if id is .Temp { id: key, .. } { places.insert(key, i.to_u32()) }
+        refs.push(id.holding(operands[i].expr))
+    }
+    Plan { refs: move refs, operands: move operands, effects: move effects, places: move places }
+}
+
+/// Writes the operands into `body` and `result`. The answer is `result`, after what went to
+/// `out`.
+pub fn Lower.settle(mut l: Lower, mut out: Vec<luau.Stmt>, move p: Plan, move body: Vec<luau.Stmt>, move result: luau.Expr) -> luau.Expr {
+    let w = Walk { events: [], left: false }
+    for s in body { l.walk_statement(mut w, p, s, false) }
+    l.walk(mut w, p, result, false)
+
+    let kept: Vec<bool> = Vec.filled(p.operands.len(), false)
+    let used: Vec<bool> = Vec.filled(p.operands.len(), false)
+    // What runs before all of `body`.
+    let hoisted = Effects {}
+    let i = p.operands.len()
+    while i > 0 {
+        i -= 1
+        let uses: u64 = 0
+        let last: u64 = 0
+        let maybe = false
+        for j in 0..w.events.len() {
+            if w.events[j].operand is .Some(at) && at.to_u64() == i {
+                uses += 1
+                last = j
+                if w.events[j].maybe { maybe = true }
+            }
+        }
+        // What would run before the last use although it comes after the operand.
+        let between = hoisted.clone()
+        let end = if maybe { w.events.len() } else { last }
+        for j in 0..end {
+            // Those before this one get their own turn, and those kept are in `hoisted`.
+            if w.events[j].operand is .Some(at) && (at.to_u64() <= i || kept[at]) { continue }
+            between.add(w.events[j].effects)
+        }
+        kept[i] = if uses == 0 {
+            !p.effects[i].can_discard()
+        } else {
+            (uses > 1 || maybe) && !p.effects[i].can_repeat() || !l.commute(p.effects[i], between)
+        }
+        if kept[i] {
+            hoisted.add(p.effects[i])
+        }
+        hoisted.add(l.effects_of(p.operands[i].before))
+        used[i] = uses > 0
+    }
+
+    let values: Map<u32, luau.Expr> = Map.new()
+    let at: u64 = 0
+    let operands = std.mem.take(mut p.operands)
+    for item in move operands {
+        let Operand { expr, before } = move item
+        out.append_move(move before)
+        let value: luau.Expr = .None
+        if !kept[at] {
+            value = move expr
+        } else if !used[at] {
+            out.append_move(l.dropped(move expr))
+        } else {
+            let name = if at == 0 { "exp" } else { "arg${at - 1}" }
+            let from = expr.facts()
+            value = l.keep(mut out, move expr, name).with(from - (from & luau.STABLE))
+        }
+        if p.refs[at] is .Temp { id, .. } { values.insert(id, move value) }
+        at += 1
+    }
+    for s in move body { out.push(luau.replaced_in(move s, values)) }
+    luau.replaced(move result, values)
+}
+
+/// The statements `e` leaves when its value is dropped.
+pub fn Lower.dropped(mut l: Lower, move e: luau.Expr) -> Vec<luau.Stmt> {
+    let value = move e
+    if value.tuple_call() is .Some(call) { return [.Call(move call)] }
+    if value is .Temp { .. } | .None { return [] }
+    if value.is_call() { return [.Call(move value)] }
+    [.Local { names: [l.temp("")], values: [move value] }]
+}
+
+// ---- The order in which Luau does things ----
+
+priv struct Walk {
+    events: Vec<Event>
+    /// A `break` may already have ended it.
+    left: bool
+}
+
+priv fn Lower.use_of(l: Lower, p: Plan, e: luau.Expr) -> Option<u32> {
+    if e is .Temp { id, .. } { p.places.lookup(id) } else { .None }
+}
+
+/// Whether Luau can read `e` from its register once the rest is there.
+priv fn Lower.reads_late(l: Lower, p: Plan, e: luau.Expr) -> bool {
+    if l.use_of(p, e) is .Some(at) { p.operands[at].expr.is_late_read() } else { e.is_late_read() }
+}
+
+priv fn Lower.walk_all(l: Lower, mut w: Walk, p: Plan, list: Vec<luau.Expr>, maybe: bool) {
+    for e in list { l.walk(mut w, p, e, maybe) }
+}
+
+priv fn Lower.walk_body(l: Lower, mut w: Walk, p: Plan, body: Vec<luau.Stmt>) {
+    for s in body { l.walk_statement(mut w, p, s, true) }
+}
+
+/// The parts of a call: plain variables come last.
+priv fn Lower.walk_args(l: Lower, mut w: Walk, p: Plan, args: Vec<luau.Expr>, maybe: bool) {
+    for e in args {
+        if !l.reads_late(p, e) { l.walk(mut w, p, e, maybe) }
+    }
+    for e in args {
+        if l.reads_late(p, e) { l.walk(mut w, p, e, maybe) }
+    }
+}
+
+priv fn Walk.happens(mut w: Walk, move effects: Effects) { w.events.push(Event { effects: move effects, operand: .None, maybe: false }) }
+
+priv fn Lower.walk(l: Lower, mut w: Walk, p: Plan, e: luau.Expr, maybe: bool) {
+    if l.use_of(p, e) is .Some(at) {
+        w.events.push(Event { effects: p.effects[at].clone(), operand: .Some(at), maybe: maybe || w.left })
+        return
+    }
+    if l.is_fixed(e) { return }
+    match e {
+        .Bin { op, left, right, .. } => {
+            let short = op == "and" || op == "or"
+            if !short && op != ".." && l.reads_late(p, left.view()) {
+                l.walk(mut w, p, right.view(), maybe)
+                l.walk(mut w, p, left.view(), maybe)
+            } else {
+                l.walk(mut w, p, left.view(), maybe)
+                l.walk(mut w, p, right.view(), maybe || short)
+            }
+        }
+        .Index { base, index, .. } => {
+            if l.reads_late(p, base.view()) {
+                l.walk(mut w, p, index.view(), maybe)
+                l.walk(mut w, p, base.view(), maybe)
+            } else {
+                l.walk(mut w, p, base.view(), maybe)
+                l.walk(mut w, p, index.view(), maybe)
+            }
+        }
+        .Call { callee, args, .. } => {
+            l.walk(mut w, p, callee.view(), maybe)
+            l.walk_args(mut w, p, args, maybe)
+        }
+        .Method { base, args, .. } => {
+            let late = l.reads_late(p, base.view())
+            if !late { l.walk(mut w, p, base.view(), maybe) }
+            for x in args {
+                if !l.reads_late(p, x) { l.walk(mut w, p, x, maybe) }
+            }
+            if late { l.walk(mut w, p, base.view(), maybe) }
+            for x in args {
+                if l.reads_late(p, x) { l.walk(mut w, p, x, maybe) }
+            }
+        }
+        .If { cond, yes, no, .. } => {
+            l.walk(mut w, p, cond.view(), maybe)
+            l.walk(mut w, p, yes.view(), true)
+            l.walk(mut w, p, no.view(), true)
+        }
+        .Prop { base, .. } => l.walk(mut w, p, base.view(), maybe)
+        .Paren { expr, .. } | .Un { expr, .. } => l.walk(mut w, p, expr.view(), maybe)
+        .Interp(parts) => {
+            for part in parts {
+                if part is .Value(value) { l.walk(mut w, p, value, maybe) }
+            }
+        }
+        .Array(items) | .Set(items) => l.walk_all(mut w, p, items, maybe)
+        .Table(fields) => {
+            for f in fields {
+                l.walk(mut w, p, f.key, maybe)
+                l.walk(mut w, p, f.value, maybe)
+                w.happens(key_effects(f.key))
+            }
+        }
+        // Not known when, or how often, it runs.
+        .Func { body, .. } => {
+            l.walk_body(mut w, p, body)
+            w.happens(unknown())
+            return
+        }
+        .None | .Nil | .True | .False | .Num(_) | .Str { .. } | .VarArgs | .Name { .. } | .Temp { .. } => {}
+    }
+    w.happens(l.own_effects(e))
+}
+
+priv fn Lower.walk_statement(l: Lower, mut w: Walk, p: Plan, s: luau.Stmt, maybe: bool) {
+    match s {
+        .Local { names, values } => {
+            l.walk_all(mut w, p, values, maybe)
+            for n in names { w.happens(l.write_effects(n)) }
+        }
+        .AssignAll { targets, values } => {
+            l.walk_all(mut w, p, targets, maybe)
+            l.walk_all(mut w, p, values, maybe)
+            for t in targets { w.happens(l.write_effects(t)) }
+        }
+        .Assign { target, op, value } => {
+            // A plain variable is read when the value is stored.
+            let late: Vec<luau.Expr> = []
+            match target {
+                .Index { base, index, .. } => {
+                    if l.reads_late(p, base.view()) { late.push(base.get()) } else { l.walk(mut w, p, base.view(), maybe) }
+                    if l.reads_late(p, index.view()) { late.push(index.get()) } else { l.walk(mut w, p, index.view(), maybe) }
+                }
+                .Prop { base, .. } => { if l.reads_late(p, base.view()) { late.push(base.get()) } else { l.walk(mut w, p, base.view(), maybe) } }
+                _ => {}
+            }
+            if op != "=" { l.walk(mut w, p, target, maybe) }
+            l.walk(mut w, p, value, maybe)
+            l.walk_all(mut w, p, late, maybe)
+            w.happens(l.write_effects(target))
+        }
+        .Call(expr) => l.walk(mut w, p, expr, maybe)
+        .Return(values) => {
+            l.walk_all(mut w, p, values, maybe)
+            w.left = true
+        }
+        .Do(body) => {
+            for inner in body { l.walk_statement(mut w, p, inner, maybe) }
+        }
+        .If { cond, yes, no, .. } => {
+            l.walk(mut w, p, cond, maybe)
+            l.walk_body(mut w, p, yes)
+            l.walk_body(mut w, p, no)
+        }
+        .For { names: _, expr, body } => {
+            l.walk(mut w, p, expr, maybe)
+            l.walk_body(mut w, p, body)
+            w.happens(unknown())
+        }
+        .NumFor { range, body } => {
+            l.walk(mut w, p, range.view().from, maybe)
+            l.walk(mut w, p, range.view().to, maybe)
+            if range.view().step is .Some(step) { l.walk(mut w, p, step, maybe) }
+            l.walk_body(mut w, p, body)
+            w.happens(throwing())
+        }
+        .While { cond, body } | .Repeat { cond, body } => {
+            l.walk(mut w, p, cond, true)
+            l.walk_body(mut w, p, body)
+            w.happens(unknown())
+        }
+        .Func { body, .. } => {
+            l.walk_body(mut w, p, body)
+            w.happens(unknown())
+        }
+        .Break | .Continue => { w.left = true }
+        .Comment(_) => {}
+    }
+}
