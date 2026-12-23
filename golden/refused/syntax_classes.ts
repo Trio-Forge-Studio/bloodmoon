@@ -28,7 +28,7 @@ class A { let b = 1; }
 class A { var b = 1 }
 class A { let b; }
 class A { f(); }
-class A { this.b = 1; } // differs: the message or its place
+class A { this.b = 1; }
 class A { return 1; }
 class A { if (true) { } }
 class A { 1 }

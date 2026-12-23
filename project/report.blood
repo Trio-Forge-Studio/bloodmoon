@@ -1,7 +1,76 @@
 namespace project
 
-/// A problem at a byte offset of a file, as a line of its own.
-pub fn problem(path: str, text: str, at: u32, code: u32, why: str) -> str {
-    let file = syntax.SourceFile { path: path.clone(), text: text.clone(), root: 0, first: 0, origin: .Module }
-    report.plain([move file], [syntax.Problem { file: 0, start: at, end: at, code, text: why.clone() }])
+/// Why a project was not built: `text` for what has no place in a file, then the problems of
+/// `files`.
+pub struct Refused {
+    pub text: str
+    pub files: Vec<syntax.SourceFile> = []
+    pub problems: Vec<syntax.Problem> = []
+}
+
+/// Everything there is to say, without a line break at the end.
+pub fn Refused.show(r: Refused, style: report.Style) -> str {
+    if style == report.Style.Json && r.text != "" {
+        // There, what has no place is about a file without a name.
+        let all = Problems { files: r.files.clone(), problems: r.problems.clone() }
+        all.at("", "", 0, 0, syntax.OWN, r.text)
+        return report.write(all.files, all.problems, style).trim_end().clone()
+    }
+    if r.problems.len() == 0 && style != report.Style.Json { return r.text.clone() }
+    let shown = report.write(r.files, r.problems, style)
+    if r.text == "" { return shown.trim_end().clone() }
+    "${r.text.trim_end()}\n${shown.trim_end()}"
+}
+
+/// What was found wrong so far.
+pub struct Problems {
+    text: str = ""
+    files: Vec<syntax.SourceFile> = []
+    problems: Vec<syntax.Problem> = []
+}
+
+/// Adds lines about no place in particular.
+pub fn Problems.say(mut f: Problems, lines: str) {
+    if lines != "" { f.text.push("${lines.trim_end()}\n") }
+}
+
+/// Adds problems of the files of `a`.
+pub fn Problems.add(mut f: Problems, a: syntax.Ast, problems: Vec<syntax.Problem>) {
+    for p in problems {
+        let old = a.files[p.file].clone()
+        let at = f.place(old.path, old.text)
+        f.problems.push(syntax.Problem { file: at, start: p.start, end: p.end, code: p.code, text: p.text.clone() })
+    }
+}
+
+/// Adds a problem at the bytes from `start` to `end` of a file.
+pub fn Problems.at(mut f: Problems, path: str, text: str, start: u32, end: u32, code: u32, why: str) {
+    let at = f.place(path, text)
+    f.problems.push(syntax.Problem { file: at, start, end, code, text: why.clone() })
+}
+
+pub fn Problems.join(mut f: Problems, more: Problems) {
+    f.text.push(more.text)
+    for p in more.problems {
+        let from = more.files[p.file].clone()
+        f.at(from.path, from.text, p.start, p.end, p.code, p.text)
+    }
+}
+
+/// Where a file is in `files`.
+priv fn Problems.place(mut f: Problems, path: str, text: str) -> u64 {
+    for i in 0..f.files.len() {
+        if f.files[i].path == path { return i }
+    }
+    f.files.push(syntax.SourceFile { path: path.clone(), text: text.clone(), root: 0, first: 0, origin: .Module })
+    f.files.len() - 1
+}
+
+/// The problems as lines, one after the other.
+pub fn Problems.lines(f: Problems) -> str { report.plain(f.files, f.problems) }
+
+/// Stops the build if anything was found.
+pub fn Problems.settle(f: Problems) fails { Refused } {
+    if f.text == "" && f.problems.len() == 0 { return }
+    fail Refused { text: f.text.trim().clone(), files: f.files.clone(), problems: f.problems.clone() }
 }

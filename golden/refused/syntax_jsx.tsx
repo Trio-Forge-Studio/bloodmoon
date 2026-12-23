@@ -50,8 +50,8 @@ print(<n.B></n.C>); // differs: the message or its place
 print(<1></1>); // differs: the message or its place
 print(<A:b />);
 print(<a:b.c />);
-print(<p x:y />); // wording: the message
-print(<p x: />); // wording: the message
+print(<p x:y />);
+print(<p x: />);
 print(<A<number> />);
 print(<A<> />);
 print(<A x x />);

@@ -593,7 +593,14 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
         .Union(items) => {
             let out: Vec<str> = []
             let whole_bool = items.contains(TRUE) && items.contains(FALSE)
+            // TypeScript made `void` after the other primitive types.
+            let owed = items.contains(VOID)
             for i in items {
+                if i == VOID { continue }
+                if owed && !(t.kinds[i] is .Undefined | .Null | .Str | .Num | .BoolLit { .. }) {
+                    out.push("void")
+                    owed = false
+                }
                 if t.show_member(items, i) is .Some(text) {
                     if text != "" { out.push(text.clone()) }
                     continue
@@ -607,6 +614,7 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
                     out.push(t.show_at(i, next))
                 }
             }
+            if owed { out.push("void") }
             if items.contains(NULL) { out.push("null") }
             if items.contains(UNDEFINED) { out.push("undefined") }
             std.text.join(out, " | ")
@@ -627,9 +635,17 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             "$front[${std.text.join(out, ", ")}]"
         }
         .Ref { name, args, .. } => {
-            if name == "Array" {
+            if (name == "Array" || name == "ReadonlyArray") && args.len() > 0 {
                 let elem = t.show_at(args[0], next)
-                return if t.kinds[args[0]] is .Union(_) | .Object(_) && !elem.starts_with("{") { "($elem)[]" } else { "$elem[]" }
+                let joined = match t.kinds[args[0]] {
+                    .Union(_) => elem.contains(" | ")
+                    .Inter(_) => t.branded(args[0]) is .None
+                    .Object(_) => !elem.starts_with("{")
+                    .Ref { name: "ReadonlyArray", .. } => true
+                    _ => false
+                }
+                let list = if joined { "($elem)[]" } else { "$elem[]" }
+                return if name == "Array" { move list } else { "readonly $list" }
             }
             if name == "" { return if t.drawn.lookup(id) is .Some(shape) { t.show_shape(shape, next) } else { "{ ... }" } }
             if args.len() == 0 { return name.clone() }
@@ -679,8 +695,35 @@ priv fn Types.show_shape(t: Types, at: u32, depth: u64) -> str {
     if t.shapes[at].num_index is .Some(ty) { out.push("[x: number]: ${t.show_at(ty, depth)};") }
     if t.shapes[at].str_index is .Some(ty) { out.push("[x: string]: ${t.show_at(ty, depth)};") }
     for i in t.shapes[at].more_index { out.push("[x: ${t.show_at(i.key, depth)}]: ${t.show_at(i.ty, depth)};") }
-    for p in t.shapes[at].props { out.push(if p.opt { "${p.name}?: ${t.show_optional(p.ty, depth)};" } else { "${p.name}: ${t.show_at(p.ty, depth)};" }) }
+    for p in t.shapes[at].props {
+        let front = if p.readonly { "readonly " } else { "" }
+        let name = "${t.prop_name(p)}${if p.opt { "?" } else { "" }}"
+        if !p.readonly && t.is_method_type(p.ty) is .Some(calls) {
+            for c in calls { out.push("$name${t.show_params(c, depth)}: ${t.show_ret(c, depth)};") }
+            continue
+        }
+        out.push("$front$name: ${if p.opt { t.show_optional(p.ty, depth) } else { t.show_at(p.ty, depth) }};")
+    }
     if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, " ")} }" }
+}
+
+/// The signatures of a method, when `ty` is what declaring one gives.
+priv fn Types.is_method_type(t: Types, ty: u32) -> Option<Vec<u32>> {
+    let .Object(at) = t.kinds[ty] else { return .None }
+    let shape = t.shapes[at]
+    if shape.calls.len() == 0 || shape.props.len() + shape.news.len() > 0 { return .None }
+    for c in shape.calls {
+        if !t.sigs[c].is_method { return .None }
+    }
+    .Some(shape.calls.clone())
+}
+
+/// A property's name as TypeScript writes it: `[key]` for a symbol, quoted if it is no word.
+pub fn Types.prop_name(t: Types, p: Prop) -> str {
+    if p.key != 0 && t.kinds[p.key] is .UniqueSym { name, .. } { return "[$name]" }
+    if p.name.starts_with("@@") { return "[Symbol.${p.name[2..]}]" }
+    if is_plain_name(p.name) || is_numeric(p.name) || p.name.starts_with("[") { return p.name.clone() }
+    "\"${p.name}\""
 }
 
 /// The types an intersection is made of, however deep, or the type itself.
@@ -699,7 +742,15 @@ priv fn Types.show_optional(t: Types, ty: u32, depth: u64) -> str {
     if is_function { "($text) | undefined" } else { "$text | undefined" }
 }
 
+/// A signature on its own: `(x: number): string`.
+pub fn Types.show_sig(t: Types, sig: u32, built: bool) -> str { "${if built { "new " } else { "" }}${t.show_params(sig, 0)}: ${t.show_ret(sig, 0)}" }
+
 priv fn Types.show_ret(t: Types, sig: u32, depth: u64) -> str {
+    if t.sigs[sig].guard is .Some(g) && (g.param == THIS_PARAM || g.param < t.sigs[sig].params.len()) {
+        let asserts = if t.sigs[sig].ret == VOID { "asserts " } else { "" }
+        let name = if g.param == THIS_PARAM { "this" } else { t.sigs[sig].params[g.param].name.clone() }
+        return "$asserts$name is ${t.show_at(g.ty, depth)}"
+    }
     if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
     t.show_at(t.sigs[sig].ret, depth)
 }
@@ -716,6 +767,16 @@ priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
     let out: Vec<str> = []
     if t.sigs[sig].this_ty is .Some(ty) { out.push("this: ${t.show_at(ty, depth)}") }
     for p in t.sigs[sig].params {
+        if p.rest && t.kinds[p.ty] is .Tuple { items, form } {
+            for i in 0..items.len() {
+                let how = t.elem(form, i)
+                let label = t.forms[form].names.get_cloned(i) ?? ""
+                if label == "" { label = "${p.name}_$i" }
+                let more = how is .Rest | .Variadic
+                out.push("${if more { "..." } else { "" }}$label${if how is .Opt { "?" } else { "" }}: ${t.show_at(items[i], depth)}${if how is .Rest { "[]" } else { "" }}")
+            }
+            continue
+        }
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
         out.push("$dots${p.name}$mark: ${t.show_at(p.ty, depth)}")

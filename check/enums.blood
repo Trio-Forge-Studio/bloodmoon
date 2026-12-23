@@ -149,19 +149,15 @@ pub fn Checker.enum_value(mut c: Checker, a: syntax.Ast, member: u32) -> Const {
     c.constants.lookup(member) ?? Const.Unknown
 }
 
-/// Works out the members of one enum declaration, each from the one before it.
+/// Works out the members of one enum declaration, each from the one before it. What is wrong
+/// with them is kept for `check_enum`: this may first be asked for while trying something out.
 priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.valued.insert(id) { return }
     let .Enum { members, is_const, .. } = a.nodes[id].data else { return }
-    let next: Option<f64> = .Some(0.0)
     let before = c.diags.len()
+    let next: Option<f64> = .Some(0.0)
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
-        if member_name(a, key) is .Some(name) {
-            if is_numeric_name(name) { c.report(key, 2452, "An enum member cannot have a numeric name.") }
-        } else {
-            c.report(key, 1164, "Computed property names are not allowed in enums.")
-        }
         let value: Const = .Unknown
         if init is .Some(e) {
             value = c.member_value(a, m, e, is_const)
@@ -175,8 +171,7 @@ priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
         next = if value is .Number(n) { .Some(n + 1.0) } else { .None }
         c.constants.insert(m, move value)
     }
-    // This happens once, perhaps on a pass over a function whose problems are dropped.
-    for i in before..c.diags.len() { c.later.push(c.diags[i].clone()) }
+    c.enum_said.insert(id, c.diags.slice(before, c.diags.len()))
     c.diags.truncate(before)
 }
 
@@ -418,6 +413,8 @@ pub fn Checker.rules_out(mut c: Checker, a: syntax.Ast, part: u32, ty: u32) -> b
 
 pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
     let .Enum { name, members, .. } = a.nodes[id].data else { return }
+    c.enum_values(a, id)
+    for d in c.enum_said.lookup(id) ?? [] { c.diags.push(d.clone()) }
     let sym = c.b.of[name]
     if sym == NO_SYM || !(c.b.syms[sym].kind is .Enum | .ConstEnum) { return }
     let text = c.b.syms[sym].name.clone()
@@ -425,6 +422,11 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
     let _ = c.enum_type(a, sym)
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
+        if member_name(a, key) is .Some(name) {
+            if is_numeric_name(name) { c.report(key, 2452, "An enum member cannot have a numeric name.") }
+        } else {
+            c.report(key, 1164, "Computed property names are not allowed in enums.")
+        }
         if a.nodes[key].data is .Computed(by) { let _ = c.expr(a, by, .None) }
         let .Some(value) = init else { continue }
         let given = c.expr(a, value, .None)

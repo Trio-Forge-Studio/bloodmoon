@@ -18,13 +18,13 @@ declare const named: Named;
 { const x: Named = { 1: "a" }; }
 { const x: number = { [at]: 1 }[at]; }
 { const x: string = { [at]: 1 }[at]; }
-{ const x: number = { [key]: 1, b: "" }[key]; } // wording: the lines that say why
+{ const x: number = { [key]: 1, b: "" }[key]; }
 { const x: number = { [at]: 1, b: "" }[at]; }
-{ const x: number = { [at]: 1, 2: "" }[at]; } // wording: the lines that say why
-{ const x: number = { ...maybe }.a; } // wording: the lines that say why
+{ const x: number = { [at]: 1, 2: "" }[at]; }
+{ const x: number = { ...maybe }.a; }
 { const x: number | undefined = { ...maybe }.a; }
 { const x: number = { a: 1, ...maybe }.a; }
-{ const x: number = { a: "", ...maybe }.a; } // wording: the lines that say why
+{ const x: number = { a: "", ...maybe }.a; }
 { const x = { a: 1, ...plain }; }
 { const x = { ...wide }; } // differs: the message or its place
 { const x = { ...text }; } // differs: the message or its place

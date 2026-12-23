@@ -221,29 +221,7 @@ pub fn Checker.blame(mut c: Checker, a: syntax.Ast, at: u32, given: u32, wanted:
 }
 
 /// The code and the words for `given` where `target` was asked for. It does not fit.
-pub fn Checker.why_not(mut c: Checker, a: syntax.Ast, given: u32, target: u32, code: u32) -> (u32, str) {
-    let from = c.shown(a, given)
-    let to = c.shown(a, target)
-    if !c.is_fresh(given) && !c.t.is_union(given) && !c.t.is_union(target) && c.nothing_shared(a, given, target) {
-        let calls = c.calls_of(a, given)
-        if calls.len() > 0 && c.assignable(a, c.ret_of(a, calls[0]), target) {
-            return (2560, "Value of type '$from' has no properties in common with type '$to'. Did you mean to call it?")
-        }
-        return (2559, "Type '$from' has no properties in common with type '$to'.")
-    }
-    if code == 2322 && c.members_off(a, given, target) is .Some(why) { return why }
-    let shown = c.show_given(a, given, target)
-    if code == 2345 { return (2345, "Argument of type '$shown' is not assignable to parameter of type '$to'.") }
-    if code == 1360 { return (1360, "Type '$shown' does not satisfy the expected type '$to'.") }
-    if c.t.kinds[given] is .StrLit { value, .. } && c.t.is_union(target) {
-        let words: Vec<str> = []
-        for p in c.t.parts(target) {
-            if c.t.kinds[p] is .StrLit { value: word, .. } { words.push(word.clone()) }
-        }
-        if nearest(value, words) is .Some(word) { return (2820, "Type '$shown' is not assignable to type '$to'. Did you mean '\"$word\"'?") }
-    }
-    (2322, "Type '$shown' is not assignable to type '$to'.")
-}
+pub fn Checker.why_not(mut c: Checker, a: syntax.Ast, given: u32, target: u32, code: u32) -> (u32, str) { c.explain(a, given, target, code) }
 
 /// The first member of the union `given` that does not fit.
 priv fn Checker.unfit_part(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> Option<u32> {
@@ -254,9 +232,12 @@ priv fn Checker.unfit_part(mut c: Checker, a: syntax.Ast, given: u32, target: u3
 }
 
 /// How an error names `given`: a literal by its general type, unless `target` holds literals.
-pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str {
+pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str { c.shown(a, c.general(a, given, target)) }
+
+/// What an error names in place of `given`.
+pub fn Checker.general(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> u32 {
     let general = target != NEVER && c.t.parts(given).all({ p => c.t.is_unit(p) }) && !c.takes_literals(a, target)
-    c.shown(a, if general { c.t.widen(c.fresh_of(given)) } else { given })
+    if general { c.t.widen(c.fresh_of(given)) } else { given }
 }
 
 /// The type itself with every literal in it free to widen.
@@ -316,43 +297,5 @@ priv fn Checker.report_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u3
         c.report(key, 2561, "Object literal may only specify known properties, but '${p.name}' does not exist in type '${c.shown(a, to)}'. Did you mean to write '$word'?")
     } else {
         c.report(key, 2353, "Object literal may only specify known properties, and '$named' does not exist in type '${c.shown(a, to)}'.")
-    }
-}
-
-/// Which properties `given` lacks, or that it is an array that can only be read.
-priv fn Checker.members_off(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32) -> Option<(u32, str)> {
-    if !c.t.is_object(wanted) || !(c.t.is_object(given) || c.t.kinds[given] is .Inter(_)) { return .None }
-    let from = c.shown(a, given)
-    let to = c.shown(a, wanted)
-    if c.is_fixed_array(given) && (c.t.kinds[wanted] is .Tuple { .. } | .Ref { .. }) && c.is_list(wanted) && !c.is_fixed_array(wanted) {
-        return .Some((4104, "The type '$from' is 'readonly' and cannot be assigned to the mutable type '$to'."))
-    }
-    if c.is_list(given) && c.t.kinds[wanted] is .Tuple { .. } { return .None }
-    if c.t.kinds[given] is .Ref { sym, name, .. } && c.t.kinds[wanted] is .Ref { sym: other, .. } && sym == other && name != "" { return .None }
-    // What can be called or constructed lacks that first.
-    let calls = c.calls_of(a, given).len() > 0
-    let news = c.news_of(a, given).len() > 0
-    if (calls || news) && c.prop_names(a, given).len() == 0 && !(calls && c.calls_of(a, wanted).len() > 0) && !(news && c.news_of(a, wanted).len() > 0) { return .None }
-    let missing: Vec<str> = []
-    for p in c.prop_names(a, wanted) {
-        if !p.opt && c.function_prop(a, given, p.name) is .None { missing.push(p.name.clone()) }
-    }
-    if missing.len() == 0 { return .None }
-    if missing.len() == 1 {
-        return .Some((2741, "Property '${missing[0]}' is missing in type '$from' but required in type '$to'."))
-    }
-    if c.t.kinds[given] is .Tuple { .. } && !c.is_list(wanted) { return .None }
-    if c.t.kinds[wanted] is .Tuple { .. } { return .None }
-    let shown = std.text.join([m.clone() for m in missing[..std.num.min(missing.len(), if missing.len() > 5 { 4 } else { 5 })]], ", ")
-    if missing.len() > 5 { return .Some((2740, "Type '$from' is missing the following properties from type '$to': $shown, and ${missing.len() - 4} more.")) }
-    .Some((2739, "Type '$from' is missing the following properties from type '$to': $shown"))
-}
-
-/// Whether `ty` is an array or a tuple that can only be read.
-priv fn Checker.is_fixed_array(c: Checker, ty: u32) -> bool {
-    match c.t.kinds[ty] {
-        .Tuple { form, .. } => c.t.forms[form].readonly
-        .Ref { sym, .. } => sym == c.readonly_sym
-        _ => false
     }
 }

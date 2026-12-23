@@ -4,8 +4,8 @@ declare const s: symbol;
 interface Tagged { [tag]: number; readonly [other]: string }
 declare const t: Tagged;
 // ---
-const a1 = Symbol(); print(a1); // wording: the message
-const a2 = Symbol("a"); print(a2); // wording: the message
+const a1 = Symbol(); print(a1);
+const a2 = Symbol("a"); print(a2);
 const a3 = Symbol.for("a"); print(a3); // differs: the message or its place
 print(`${s}`);
 print(`${tag}`);
@@ -19,7 +19,7 @@ let a4: unique symbol; // differs: the message or its place
 declare let a5: unique symbol; // differs: the message or its place
 print(s.toString()); // differs: the message or its place
 print(s.description); // differs: the message or its place
-const b1: typeof tag = other; // wording: how a type is shown
+const b1: typeof tag = other;
 const b2: typeof tag = s;
 const b3: symbol = tag; print(b3);
 let b4 = tag; b4 = other; print(b4);
@@ -30,7 +30,7 @@ t[tag] = "a";
 t[other] = "a"; // differs: the message or its place
 print(t[s]);
 const c1: Tagged = { [tag]: 1, [other]: "a" }; print(c1);
-const c2: Tagged = { [tag]: 1 }; // wording: how a type is shown
+const c2: Tagged = { [tag]: 1 };
 const c3: Tagged = { [tag]: "a", [other]: "a" }; // differs: the message or its place
 const c4: { a: number } = { a: 1, [tag]: 1 };
 const c5: string = s;
@@ -45,7 +45,7 @@ const d5: { [k: symbol]: number } = { [tag]: "a" }; // differs: the message or i
 const { [tag]: e1 } = t; print(e1 + 1);
 const { [other]: e2 } = t; print(e2 + 1);
 const e3: { a: symbol } = { a: tag }; print(e3);
-const e4 = { a: tag }; const e5: { a: typeof tag } = e4; print(e5); // wording: the lines that say why
+const e4 = { a: tag }; const e5: { a: typeof tag } = e4; print(e5);
 const e6 = tag; const e7: typeof tag = e6;
 function e8() { return tag; } const e9: typeof tag = e8();
 interface F1 { x: unique symbol } // differs: the message or its place

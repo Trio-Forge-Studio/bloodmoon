@@ -61,6 +61,8 @@ pub struct Checker {
     /// By enum member: its value. `valued` holds the enums whose members are all there.
     pub constants: Map<u32, Const>
     pub valued: Set<u32>
+    /// By enum: what is wrong with its members.
+    pub enum_said: Map<u32, Vec<Diag>>
     pub flow: Flow
     /// What evaluating types remembers.
     pub ops: Ops
@@ -120,7 +122,7 @@ pub fn check(a: syntax.Ast) -> Checker {
         t: Types.new(), b: bind(a), diags: [], later: [], site: 0, node_ty: Vec.filled(a.nodes.len(), ANY), node_prop: Map.new(), node_want: Map.new(), ops: Ops {},
         flow: Flow { dead: false, facts: Map.new(), unset: Set.new() }, sym_ty: Map.new(), busy: Set.new(), shapes: Map.new(),
         bases: Map.new(), statics: Map.new(), class_bases: Map.new(), class_made: Map.new(), this_types: Map.new(), loops: [], funcs: [], guards: Map.new(),
-        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new()
+        array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
@@ -1098,12 +1100,12 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> u32 
 /// The type a member is read from. Reports a nullish one unless the access is optional.
 pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32, opt: bool) -> u32 {
     if ty == UNKNOWN {
-        c.report(object, 18046, "'${a.text(object)}' is of type 'unknown'.")
+        c.not_solid(a, object, ty)
         return ANY
     }
     if !c.is_nullish(ty) { return ty }
     if !opt && !c.in_chain(a, object) {
-        c.report(object, 18048, "'${a.text(object)}' is possibly 'undefined'.")
+        c.not_solid(a, object, ty)
         let solid = c.non_null(ty)
         // The one problem is enough.
         return if solid == NEVER { ANY } else { solid }
@@ -1157,7 +1159,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
         c.report(node, 2576, "Property '$name' does not exist on type '${c.t.show(base)}'. Did you mean to access the static member '$owner.$name' instead?")
         return ANY
     }
-    if name != "" { c.report(node, 2339, "Property '$name' does not exist on type '${c.t.show(base)}'.") }
+    if name != "" { c.report(node, 2339, c.no_such_prop(a, node, base, name)) }
     ANY
 }
 
@@ -1483,17 +1485,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
 
 /// Whether an operand is known to be there. Reports it when it is not.
 pub fn Checker.is_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool {
-    let named = c.ref_key(a, id) is .Some(_)
-    if ty == UNKNOWN {
-        if named { c.report(id, 18046, "'${a.text(id)}' is of type 'unknown'.") } else { c.report(id, 2571, "Object is of type 'unknown'.") }
-        return false
-    }
-    if ty == ANY || !c.is_nullish(ty) { return true }
-    if a.nodes[id].data is .Null || a.text(id) == "undefined" {
-        c.report(id, 18050, "The value '${a.text(id)}' cannot be used here.")
-        return false
-    }
-    if named { c.report(id, 18048, "'${a.text(id)}' is possibly 'undefined'.") } else { c.report(id, 2532, "Object is possibly 'undefined'.") }
+    if ty == ANY || (ty != UNKNOWN && !c.is_nullish(ty)) { return true }
+    c.not_solid(a, id, ty)
     false
 }
 
@@ -1536,7 +1529,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     }
     let given = c.expr(a, right, .None)
     let result = c.operator(a, id, op, left, now, right, given)
-    if !c.assignable(a, result, slot) { c.report(left, 2322, "Type '${c.t.show(result)}' is not assignable to type '${c.t.show(slot)}'.") }
+    if !c.assignable(a, result, slot) { c.misfit(a, left, .None, result, slot, 2322) }
     if key is .Some(k) { c.recomputed(k) }
     result
 }
@@ -1586,8 +1579,12 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
         return ANY
     }
     let sigs = c.calls_of(a, base)
-    if sigs.len() == 0 {
-        if c.news_of(a, base).len() > 0 { c.report(callee, 2348, "Value of type '${c.t.show(base)}' is not callable. Did you mean to include 'new'?") } else { c.report(callee, 2349, "This expression is not callable. Type '${c.t.show(base)}' has no call signatures.") }
+    if sigs.len() == 0 || !c.all_callable(a, base) {
+        if c.news_of(a, base).len() > 0 {
+            c.report(id, 2348, "Value of type '${c.t.show(base)}' is not callable. Did you mean to include 'new'?")
+        } else {
+            c.not_callable(a, id, callee, base, false)
+        }
         for x in args { let _ = c.expr(a, x, .None) }
         return ANY
     }
@@ -1605,72 +1602,8 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
     c.chain_result(a, id, ret, from)
 }
 
-/// Calls the first of `sigs` that takes `args`.
-pub fn Checker.overloads(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let before = c.diags.len()
-    let start = c.flow.clone()
-    for i in 0..sigs.len() {
-        let ret = c.try_call(a, id, sigs[i], given, args, wanted)
-        if c.diags.len() == before || sigs.len() == 1 { return ret }
-        if i + 1 < sigs.len() {
-            c.diags.truncate(before)
-            c.flow = start.clone()
-        }
-    }
-    c.diags.truncate(before)
-    c.report(id, 2769, "No overload matches this call.")
-    ANY
-}
-
-/// Calls one signature, reporting what does not fit.
-pub fn Checker.try_call(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, given: Vec<u32>, args: Vec<u32>, wanted: Option<u32>) -> u32 {
-    let passed = c.passed(a, args)
-    if !c.arity_fits(a, id, sig, passed) {
-        for x in args { let _ = c.expr(a, x, .None) }
-        return c.ret_of(a, sig)
-    }
-    let formal = c.t.sigs[sig].type_params.clone()
-    let actual: Vec<u32> = given.clone()
-    let chosen = sig
-    if formal.len() > 0 {
-        if actual.len() == 0 {
-            actual = c.infer_args(a, id, sig, formal, args, wanted)
-        } else if actual.len() != formal.len() {
-            c.report(id, 2558, "Expected ${formal.len()} type arguments, but got ${actual.len()}.")
-            return ANY
-        }
-        c.check_bounds(a, id, formal, actual)
-        let _ = c.ret_of(a, sig)
-        chosen = c.subst_sig(a, sig, formal, actual)
-    }
-    c.check_this(a, id, chosen)
-    c.open_among(sig, passed)
-    let quiet = c.diags.len()
-    for i in 0..passed.len() {
-        let slot = c.param_at(a, chosen, i) ?? ANY
-        if passed[i].ty is .Some(item) {
-            if !c.assignable(a, item, slot) { c.report(passed[i].node, 2345, "Argument of type '${c.t.show(item)}' is not assignable to parameter of type '${c.t.show(slot)}'.") }
-            continue
-        }
-        let ty = c.expr(a, passed[i].node, .Some(slot))
-        // The message names the parameter's own type, without the `undefined` of `?`.
-        c.expect_assignable(a, passed[i].node, passed[i].node, ty, slot, 2345)
-    }
-    if c.diags.len() == quiet { c.fits_lists(a, id, chosen, passed) }
-    c.node_sig.insert(id, chosen)
-    if formal.len() > 0 { c.node_generic.insert(id, Generic { sig, args: actual }) } else { let _ = c.node_generic.remove(id) }
-    if c.t.sigs[chosen].guard is .Some(g) && guard_target(a, id, args, g) is .Some(target) {
-        c.guards.insert(id, (target, g.ty))
-        if asserts_this(a, c.t.sigs[chosen].node) { c.narrow_ref(a, target, .Guard(g.ty)) }
-    }
-    if asserted(a, c.t.sigs[chosen].node) is .Some(i) && i < args.len() {
-        if c.t.sigs[chosen].guard is .Some(g) { c.narrow_ref(a, args[i], .Guard(g.ty)) } else { c.narrow(a, args[i], true) }
-    }
-    c.ret_of(a, chosen)
-}
-
 /// The parameter an `asserts x` function vouches for.
-priv fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
+pub fn asserted(a: syntax.Ast, func: u32) -> Option<u64> {
     let .Func { params, ret: .Some(ret), .. } = a.nodes[func].data else { return .None }
     let .TAsserts { name: wanted, .. } = a.nodes[ret].data else { return .None }
     let at: u64 = 0
@@ -1725,19 +1658,6 @@ pub fn Checker.infer_args(mut c: Checker, a: syntax.Ast, call: u32, sig: u32, fo
         }
     }
     c.settle(a, formal, found)
-}
-
-/// Reports type arguments that do not fit their parameters' bounds.
-pub fn Checker.check_bounds(mut c: Checker, a: syntax.Ast, id: u32, formal: Vec<u32>, actual: Vec<u32>) {
-    for i in 0..formal.len() {
-        let kind = c.t.kinds[formal[i]].clone()
-        if kind is .Param { bound: .Some(b), .. } {
-            let limit = c.subst(a, b, formal, actual)
-            if !c.assignable(a, actual[i], limit) {
-                c.report(id, 2344, "Type '${c.t.show(actual[i])}' does not satisfy the constraint '${c.t.show(limit)}'.")
-            }
-        }
-    }
 }
 
 /// The default of the type parameter `param`, as it is declared.

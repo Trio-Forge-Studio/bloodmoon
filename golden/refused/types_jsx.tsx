@@ -50,11 +50,11 @@ print(<Need id={1} />);
 print(<Need id={1} kind="c" />);
 print(<Need id={1} kind="b" />);
 print(<Need {...whole} />);
-print(<Need {...loose} kind="a" />); // wording: the message
+print(<Need {...loose} kind="a" />);
 print(<Need id={1} {...loose} kind="a" />);
 print(<Need id={1} {...whole} />);
 print(<Need {...whole} id={1} />);
-print(<Frame {...wrong} />); // wording: the message
+print(<Frame {...wrong} />);
 print(<Frame {...wrong} size={1} />);
 print(<Frame {...whole} />);
 print(<Frame {...whole} on />);
@@ -99,12 +99,12 @@ print(<Over text="a" />);
 print(<Over />); // wording: the message
 print(<Over size={1} text="a" />); // wording: the message
 print(<Frame click={x => print(x.nope)} />); // differs: the message or its place
-print(<Frame click={(x: string) => print(x)} />); // wording: the lines under the message
+print(<Frame click={(x: string) => print(x)} />);
 print(<Frame click={() => {}} />);
 print(<Frame child=<Bare /> />);
 print(<Frame child="a" />);
 print(<Frame {...{ size: 1 }} />);
-print(<Frame {...{ size: "a" }} />); // wording: the message
+print(<Frame {...{ size: "a" }} />);
 print(<Frame {...{ nope: 1 }} />);
 print(<Frame size={1} {...{ size: 2 }} />);
 count = <Frame />;
@@ -121,7 +121,7 @@ print(<List items={[1]} draw={x => (x, "a")} />);
 print(<Frame child={Bare} />);
 print(<Frame size={1} {...{ text: "a" }} on={1} />);
 print(<Frame size={1} {...{ text: "a" }} no={1} />);
-print(<Frame {...{ size: 1, text: 2 }} />); // wording: the lines under the message
+print(<Frame {...{ size: 1, text: 2 }} />);
 print(<Frame {...{ size: 1, more: 2 }} />);
 print(<Frame {...count} size={1} />);
 print(<Frame<number, string> size={1} />);
@@ -130,6 +130,6 @@ print(<Need id={1} />);
 print(<Need />);
 print(<Need id="a" kind={2} />);
 print(<Need id={undefined} kind="a" />);
-print(<Need id={maybe} kind="a" />); // wording: the lines under the message
-print(<Frame size={count > 1 ? "a" : 1} />); // wording: the lines under the message
+print(<Need id={maybe} kind="a" />);
+print(<Frame size={count > 1 ? "a" : 1} />);
 print(<Frame⏎	size="a"⏎	on={2}⏎/>);

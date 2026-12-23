@@ -34,7 +34,7 @@ declare const arr: Array<number | undefined>;
 { const f = () => { u! += 1; }; }
 { const f = () => { u!++; }; }
 { const f = () => { u++; }; } // differs: the message or its place
-{ const f = () => { arr[0] += 1; }; } // differs: the message or its place
+{ const f = () => { arr[0] += 1; }; }
 { const f = () => { arr[0]! += 1; }; }
 { const f = () => { o.a! |= 1; }; }
 { const f = () => { s -= 1; }; } // differs: the message or its place
@@ -47,9 +47,9 @@ declare const arr: Array<number | undefined>;
 { const f = () => { u ||= n(); }; }
 { const f = () => { u ??= 1; const x: number = u; }; }
 { const f = () => { u ||= 1; const x: number = u; }; }
-{ const f = () => { u &&= 1; const x: number = u; }; } // wording: the lines that say why
+{ const f = () => { u &&= 1; const x: number = u; }; }
 { const f = () => { const x: number = (u ??= 1); }; }
-{ const f = () => { const x: string = (u &&= 1); }; } // wording: the lines that say why
+{ const f = () => { const x: string = (u &&= 1); }; }
 { const f = () => { o.r ??= 1; }; }
 { const f = () => { o.q = 1; }; } // differs: the message or its place
 { const f = () => { o.q ??= 1; }; } // differs: the message or its place

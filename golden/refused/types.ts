@@ -12,7 +12,7 @@ declare function g(...xs: number[]): void;
 declare function h<T extends { id: number }>(x: T): T;
 // ---
 { const a: number = "s"; }
-{ const a: string = p.y; } // wording: the lines that say why
+{ const a: string = p.y; }
 { const a: string | undefined = p.y; }
 { p.x = "1"; }
 { p.z = true; } // differs: the message or its place
@@ -20,9 +20,9 @@ declare function h<T extends { id: number }>(x: T): T;
 { const a: P = { x: 1 }; }
 { const a: P = { x: 1, z: true }; }
 { const a: P = { x: 1, z: true, q: 1 }; }
-{ f(); } // differs: the message or its place
+{ f(); }
 { f(1, 2); }
-{ f(1, "a", 3); } // differs: the message or its place
+{ f(1, "a", 3); }
 { f("a"); }
 { f(1, undefined); }
 { g(1, 2, "3"); }
@@ -45,13 +45,13 @@ declare function h<T extends { id: number }>(x: T): T;
 { let c = 1; c = "2"; }
 { nope; }
 { nope(); }
-{ p.x(); } // differs: the message or its place
+{ p.x(); }
 { xs.map(v => v.size()); } // differs: the message or its place
 { xs.map(v => v + 1).push("a"); }
 { xs.push("a"); }
 { xs[0] = "a"; }
 { xs["a"]; } // differs: the message or its place
-{ const a: string[] = xs; } // wording: the lines that say why
+{ const a: string[] = xs; }
 { const a = (q) => q; }
 { const a: (q: number) => string = q => q; }
 { const a: (q: number) => string = q => `${q}`; }
@@ -67,14 +67,14 @@ declare function h<T extends { id: number }>(x: T): T;
 { lsn = "a"; lsn.size(); }
 { if (typeIs(lsn, "string")) lsn.size(); else lsn + 1; }
 { if (typeIs(lsn, "string")) lsn + 1; else lsn.size(); } // differs: the message or its place
-{ ln = lsn; } // wording: the lines that say why
+{ ln = lsn; }
 { ln < "a"; }
 { ln - "a"; }
 { "a" - 1; }
 { ln === "a"; }
 { const t: [number, string] = [1, "a"]; t[0] + 1; }
 { const t: [number, string] = ["a", 1]; }
-{ const t: [number, string] = [1]; } // wording: the lines that say why
+{ const t: [number, string] = [1]; }
 { const a: "x" | "y" = "z"; }
 { const a: "x" | "y" = "x"; }
 { const a: { [k: string]: number } = { a: "1" }; }
@@ -88,8 +88,8 @@ declare function h<T extends { id: number }>(x: T): T;
 { for (const v of 5) print(v); }
 { for (const v of xs) v.size(); } // differs: the message or its place
 { function z() { break; } } // differs: the message or its place
-{ xs.sort((a, b) => a - b); } // wording: the message
-{ xs.filter(v => v); } // differs: the message or its place
+{ xs.sort((a, b) => a - b); }
+{ xs.filter(v => v); }
 { xs.reduce((a, b) => a + b, "s"); }
 { xs.find(v => v > 1) + 1; }
 { const a = ms!; a.size(); }
@@ -107,14 +107,14 @@ declare function h<T extends { id: number }>(x: T): T;
 { let z2 = z3; let z3 = 1; } // differs: the message or its place
 { const w = { a: 1, a: 2 }; } // differs: the message or its place
 { const n1: number = f; } // wording: the message
-{ const n1: number = ln as number | undefined; } // wording: the lines that say why
+{ const n1: number = ln as number | undefined; }
 { const n1: object = 1; }
 { const n1: {} = 1; }
 { const n1: { x: number } = p; }
 { const n1: P = { x: 1, y: undefined, z: false }; }
-{ const fn: (a: number) => void = (a: number, b: number) => {}; } // wording: the lines that say why
+{ const fn: (a: number) => void = (a: number, b: number) => {}; }
 { const fn: (a: number, b: number) => void = (a: number) => {}; }
-{ const fn: (a: number) => void = (a: string) => {}; } // wording: the lines that say why
+{ const fn: (a: number) => void = (a: string) => {}; }
 { let q: number; if (ln > 1) q = 1; q + 1; }
 { let q: number; if (ln > 1) q = 1; else q = 2; q + 1; }
 { let q: number; while (ln > 1) { q = 1; } q + 1; }
@@ -131,7 +131,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { throw "a"; }
 { function z(): number { throw "a"; } }
 { f(...xs); }
-{ xs.push(ms); } // wording: the message
+{ xs.push(ms); }
 { const a = { b: 1 }; a.b = "s"; }
 { const a = [1, "a"]; a[0].size(); } // differs: the message or its place
 { let a = "x"; a = "y"; }

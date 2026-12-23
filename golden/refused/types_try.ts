@@ -54,11 +54,11 @@ declare const o: { a(): void } | undefined;
 { try { break; } catch {} }
 { try { continue; } catch {} }
 { while (b) { try { break; } catch { continue; } } }
-{ const f = () => { try { return 1; } catch { return "a"; } }; const x: number = f(); } // wording: the lines that say why
+{ const f = () => { try { return 1; } catch { return "a"; } }; const x: number = f(); }
 { const f = () => { try { return 1; } catch { return "a"; } }; const x: number | string = f(); }
-{ const f = () => { try { return 1; } catch {} }; const x: number = f(); } // wording: the lines that say why
+{ const f = () => { try { return 1; } catch {} }; const x: number = f(); }
 { const f = () => { try { return 1; } finally { print(1); } }; const x: number = f(); }
-{ const f = () => { try { return 1; } finally { return "a"; } }; const x: string = f(); } // wording: the lines that say why
+{ const f = () => { try { return 1; } finally { return "a"; } }; const x: string = f(); }
 { function f(o: { a?: string }) { o.a = "x"; delete o.a; } }
 { function f(o: { a: string | undefined }) { o.a = undefined; delete o.a; } }
 { function f(o: { a: string }) { o.a = "x"; delete o.a; } }

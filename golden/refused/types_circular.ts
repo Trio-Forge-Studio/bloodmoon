@@ -21,10 +21,10 @@ declare const flag: boolean;
 { const o = { v: 1, f() { return this.v; }, g: function () { return this.v; } }; const s: string = o.g(); }
 { const o = { v: 1, f() { return this.w; } }; } // differs: the message or its place
 { const o = { v: 1, f() { return () => this.v; } }; const s: string = o.f()(); }
-{ const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; } // wording: the lines under the message
+{ const o: { v: number; f(): string } = { v: 1, f() { return this.v; } }; }
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.q; } }; }
 { const o: { f(): string } & ThisType<{ q: string }> = { f() { return this.z; } }; } // differs: the message or its place
-{ const o: { i: { f(): string } } & ThisType<{ q: number }> = { i: { f() { return this.q; } } }; } // wording: the lines under the message
+{ const o: { i: { f(): string } } & ThisType<{ q: number }> = { i: { f() { return this.q; } } }; }
 { function f() { return this; } f(); }
 { const f = function () { return this; }; f(); }
 { const f: (this: Box) => number = function () { return this.v; }; }
@@ -34,16 +34,16 @@ declare const flag: boolean;
 { function f(this: Box) { return this.v; } const o = { w: 1, f }; o.f(); } // differs: the message or its place
 { function f(this: void) { return 1; } const o = { w: 1, f }; o.f(); }
 { const o = { v: 1, f(): void {} }; o.f = function () { const s: string = this.v; }; }
-{ function f(a: number): number; function f(a: string): string; function f(a: unknown): unknown { return a; } f(true); } // differs: the message or its place
+{ function f(a: number): number; function f(a: string): string; function f(a: unknown): unknown { return a; } f(true); }
 { function f(a: number): number; function f(a: string): string; function f(a: number | string): number | string { return a; } const s: string = f(1); }
 { function f() { return; } const s: string = f(); }
-{ function f() { if (flag) return; return 1; } const n: number = f(); } // wording: the lines that say why
+{ function f() { if (flag) return; return 1; } const n: number = f(); }
 { const f: () => undefined = () => { return; }; }
 { const f: () => undefined = () => {}; }
-{ const f: (a: number) => void = (a, b) => {}; } // wording: how a type is shown
+{ const f: (a: number) => void = (a, b) => {}; }
 { const f: ((a: number) => void) | ((a: string) => void) = (a) => {}; }
 { const f: ((a: number) => number) | ((a: number) => string) | undefined = (a) => a; }
-{ const f: { (a: number): void; (a: string): void } = (a) => { const n: number = a; }; } // wording: the lines that say why
+{ const f: { (a: number): void; (a: string): void } = (a) => { const n: number = a; }; }
 { const f: (...a: number[]) => void = (...a) => { const s: string = a; }; }
 { const f: (a: number, b: string) => void = (...a) => { const s: string = a[1]; }; }
 { const f: (a: number, b: string) => void = (...a) => { const s: string = a[0]; }; }

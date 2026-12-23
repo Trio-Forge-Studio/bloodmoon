@@ -5,8 +5,8 @@ pub struct Program {
     pub ast: syntax.Ast
     /// The files to compile, among `ast.files`, in TypeScript's order: each after what it imports.
     pub order: Vec<u64> = []
-    /// What is wrong already, a line each.
-    pub problems: str = ""
+    /// What is wrong already.
+    pub problems: Problems = Problems {}
     /// By file and module name, with a line break between: the path the module was found at.
     pub shown: Map<str, str> = Map.new()
     /// By file: the string that asks for it first.
@@ -29,7 +29,7 @@ priv struct Reader {
     index: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
-    problems: str = ""
+    problems: Problems = Problems {}
     /// By file: what a transformer made of it, to read instead.
     changed: Map<str, str> = Map.new()
     /// Whether a file that cannot be read is left out, instead of ending it all.
@@ -97,7 +97,12 @@ priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
 
 priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
     r.ast = try { syntax.parse_as(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin)? } catch {
-        syntax.Syntax { at, text: why } => fail Refused { text: problem(path, text, at, 0, why).trim() }
+        syntax.Syntax { at, text: why } => {
+            let wrong = Problems {}
+            wrong.at(path, text, at, at, 0, why)
+            wrong.settle()?
+            syntax.Ast.new()
+        }
     }
     let at = r.ast.files.len() - 1
     r.index.insert(path.clone(), at.to_u32())
@@ -117,7 +122,10 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     let declares = source_ext(path) == ".d.ts"
     for ref in library.refs(text) {
         r.loader.follow(path, ref) catch {
-            library.Missing { code, text: why } => { r.problems.push(problem(path, text, (text.find(ref.name) ?? 0).to_u32(), code, why)) }
+            library.Missing { code, text: why } => {
+                let at = (text.find(ref.name) ?? 0).to_u32()
+                r.problems.at(path, text, at, at + ref.name.len().to_u32(), code, why)
+            }
         }
     }
     if declares {
@@ -133,7 +141,9 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     if r.lenient {
         let alone = syntax.parse_file(syntax.Ast.new(), path, text) catch {
             syntax.Syntax { at, text: why } => {
-                r.unread.insert(path.clone(), problem(path, text, at, 0, why))
+                let wrong = Problems {}
+                wrong.at(path, text, at, at, 0, why)
+                r.unread.insert(path.clone(), wrong.lines())
                 return
             }
         }
