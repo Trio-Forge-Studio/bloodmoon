@@ -1,7 +1,6 @@
 // node golden/conformance.mjs [--save] [--no-build] [--refresh] [TEXT]
 // Compiles every file of roblox-ts's own test suite with Bloodmoon, as one program over the real
-// @rbxts declarations, and says how many come out as stock roblox-ts 3.0.0-dev-d850993 has them.
-// Exits with 1 when a file that `conformance.txt` counts as
+// @rbxts declarations, and says how many come out as stock roblox-ts has them. Exits with 1 when a file that `conformance.txt` counts as
 // the same no longer is. The cases are the `it(...)` of the tests, each compiled on its own.
 //   --save      write the numbers to `conformance.txt`
 //   --no-build  use the `bloodmoon.exe` that is there
@@ -40,12 +39,17 @@ const sources = walk(path.join(suite, "src"))
 	.map(f => slashes(path.relative(path.join(suite, "src"), f)))
 	.filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts"));
 
+const projects = ["common", "external", "shared"].flatMap(p => walk(path.join(suite, "projects", p)).filter(f => !/[\\/](out|node_modules)[\\/]/.test(f)));
+
 // Each case becomes a module of the suite, `tests/cases/NAME.spec/LINE.ts`.
 const compiler = path.join(root, "oracle/node_modules/roblox-ts/package.json");
 const cases = [];
 fs.rmSync(caseDir, { recursive: true, force: true });
 for (const f of sources.filter(f => f.startsWith("tests/"))) {
-	const text = fs.readFileSync(path.join(suite, "src", f), "utf8").replace(/\r\n/g, "\n");
+	// A case is two folders further down than its file, and so are the modules that it imports.
+	const text = fs.readFileSync(path.join(suite, "src", f), "utf8")
+		.replace(/\r\n/g, "\n")
+		.replace(/(\bfrom |\bimport |\bimport\(|\brequire\()"(\.\.?\/)/g, '$1"../../$2');
 	const name = path.basename(f).replace(/\.tsx?$/, "");
 	fs.mkdirSync(path.join(caseDir, name), { recursive: true });
 	for (const c of casesOf(text, f, compiler)) {
@@ -61,7 +65,7 @@ for (const f of sources.filter(f => f.startsWith("tests/"))) {
 const heading = /^-- CASE (\d+)\n/m;
 const inputs = () => {
 	const hash = crypto.createHash("sha256");
-	for (const f of [...walk(path.join(suite, "src")), path.join(here, "cases.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")]) {
+	for (const f of [...walk(path.join(suite, "src")), ...projects, path.join(here, "cases.mjs"), path.join(suite, "tsconfig.json"), path.join(suite, "default.project.json")]) {
 		hash.update(slashes(path.relative(suite, f))).update(fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n"));
 	}
 	const version = dir => JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
@@ -74,17 +78,18 @@ const inputs = () => {
 	].join("\n");
 };
 
-/// What `src/CLI/test.ts` of roblox-ts does, keeping what each file gave.
+/// What `tests/compiler/compile.test.ts` of roblox-ts does, keeping what each file gave.
 const refresh = () => {
 	const require = createRequire(import.meta.url);
 	const out = path.join(root, "oracle/node_modules/roblox-ts/out");
 	const load = name => require(path.join(out, name));
 	const ts = createRequire(path.join(out, "x.js"))("typescript");
-	const { DEFAULT_PROJECT_OPTIONS } = load("Shared/constants.js");
-	const data = load("Project/functions/createProjectData.js").createProjectData(
-		path.join(suite, "tsconfig.json"),
-		{ ...DEFAULT_PROJECT_OPTIONS, allowCommentDirectives: true, optimizedLoops: true },
-	);
+	// The suite imports from two projects that it refers to, which have to be built first.
+	const { ProjectBuild } = load("Project/classes/ProjectBuild.js");
+	const build = new ProjectBuild(path.join(suite, "tsconfig.json"), { allowCommentDirectives: true, optimizedLoops: true });
+	const references = build.build(undefined, true);
+	if (references.emitSkipped) throw new Error(ts.formatDiagnostics(references.diagnostics, ts.createCompilerHost({})));
+	const { data } = build.graph.root;
 	const program = load("Project/functions/createProjectProgram.js").createProjectProgram(data);
 	const translator = load("Project/functions/createPathTranslator.js").createPathTranslator(program, data);
 	const { compileFiles } = load("Project/functions/compileFiles.js");
@@ -127,6 +132,7 @@ const refresh = () => {
 	}
 	fs.mkdirSync(path.join(wantedDir, "cases"));
 	for (const [dir, text] of together) fs.writeFileSync(path.join(wantedDir, "cases", `${path.basename(dir)}.luau`), text);
+	build.close();
 	fs.writeFileSync(path.join(wantedDir, "inputs.txt"), inputs());
 };
 const stamp = path.join(wantedDir, "inputs.txt");

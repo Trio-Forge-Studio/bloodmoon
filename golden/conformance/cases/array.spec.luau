@@ -1,13 +1,58 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local values = { false, 0 }
+		local calls = 0
+		local iterator = (function()
+			calls += 1
+			assert(calls <= 3, "iterator was called after its first return became nil")
+			return if calls <= 2 then values[calls] else nil, calls * 10
+		end)
+		local _array = {}
+		local _length = #_array
+		local _iterFunc = iterator
+		while true do
+			local _results = { _iterFunc() }
+			if _results[1] == nil then
+				break
+			end
+			_length += 1
+			_array[_length] = _results
+		end
+		local result = _array
+		expect(#result).to.equal(2)
+		expect(result[1][1]).to.equal(false)
+		expect(result[2][1]).to.equal(0)
+		expect(result[2][2]).to.equal(20)
+		expect(calls).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 20
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local values = { 1, nil, 3 }
+		expect(values[1]).to.equal(1)
+		expect(values[2]).to.equal(nil)
+		expect(values[3]).to.equal(3)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 28
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local v = {
 			onEnd = { function()
 				assert(false, "first member should not be called")
 			end, function(arg)
-				local _arg0 = arg == "foo"
-				assert(_arg0)
+				assert(arg == "foo")
 			end },
 		}
 		local n = 1
@@ -21,16 +66,15 @@ end
 return {
 	test = test,
 }
--- CASE 20
--- Compiled with roblox-ts v3.0.0
+-- CASE 46
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local v = {
 			onEnd = { function(self)
 				assert(false, "first member should not be called")
 			end, function(self, arg)
-				local _arg0 = arg == "foo"
-				assert(_arg0)
+				assert(arg == "foo")
 			end },
 		}
 		local n = 1
@@ -39,15 +83,15 @@ local function test()
 		if _result ~= nil then
 			_result(_self, "foo")
 		end
-		local _onEnd = v.onEnd
-		_onEnd[n + 1](_onEnd, "foo")
+		local _self_1 = v.onEnd
+		_self_1[n + 1](_self_1, "foo")
 	end
 end
 return {
 	test = test,
 }
--- CASE 38
--- Compiled with roblox-ts v3.0.0
+-- CASE 64
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local arr = { 1, 2, 3 }
@@ -67,20 +111,20 @@ local function test()
 		local i = 2
 		local a = arr[i + 1]
 		local b = arr[3]
-		local _binding = arr
-		local c = _binding[i + 1]
-		local _binding_1 = arr
-		local d = _binding_1[3]
+		local _key = i
+		local c = arr[_key + 1]
+		local d = arr[3]
 		expect(a).to.equal(3)
 		expect(b).to.equal(3)
 		expect(c).to.equal(3)
 		expect(d).to.equal(3)
 		a = arr[i + 1]
 		b = arr[3]
-		local _binding_2 = arr
-		c = _binding_2[i + 1]
-		local _binding_3 = arr
-		d = _binding_3[3]
+		local _binding = arr
+		local _key_1 = i
+		c = _binding[_key_1 + 1]
+		local _binding_1 = arr
+		d = _binding_1[3]
 		expect(a).to.equal(3)
 		expect(b).to.equal(3)
 		expect(c).to.equal(3)
@@ -111,10 +155,65 @@ end
 return {
 	test = test,
 }
--- CASE 93
--- Compiled with roblox-ts v3.0.0
+-- CASE 119
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
+		local values = {}
+		values[11] = 123
+		values[-9] = 456
+		expect(values[11]).to.equal(123)
+		-- prettier-ignore
+		expect(values[11]).to.equal(123)
+		expect(values[11]).to.equal(123)
+		expect(values[11]).to.equal(123)
+		expect(values[11]).to.equal(123)
+		expect(values[-9]).to.equal(456)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 132
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local values = {}
+		values[2] = 123
+		values[11] = 456
+		values[22] = 789
+		local index = 11
+		expect(values[index + 11]).to.equal(789)
+		expect(values[index - 9]).to.equal(123)
+		expect(values[index + -9]).to.equal(123)
+		expect(values[index]).to.equal(456)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 144
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local values = { 1, 2, 3, 2 }
+		table.insert(values, 2, 9)
+		expect(table.concat(values, ",")).to.equal("1,9,2,3,2")
+		expect(table.remove(values, 2)).to.equal(9)
+		expect(table.find(values, 2, 3) ~= nil).to.equal(true)
+		expect((table.find(values, 2, 3) or 0) - 1).to.equal(3)
+		table.move(values, 2, 3, 1)
+		expect(table.concat(values, ",")).to.equal("2,3,3,2")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 155
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local _ = #{ 1, 2, 3 }
 		expect(#{}).to.equal(0)
 		expect(#{ 1 }).to.equal(1)
 		expect(#{ 1, 2 }).to.equal(2)
@@ -124,8 +223,8 @@ end
 return {
 	test = test,
 }
--- CASE 100
--- Compiled with roblox-ts v3.0.0
+-- CASE 164
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = {}
@@ -148,48 +247,46 @@ local function test()
 			end
 		end
 		local noodle = Noodle.new()
-		local _exp = noodle.strings
-		table.insert(_exp, "Rigatoni")
+		table.insert(noodle.strings, "Rigatoni")
 		local strings = noodle.strings
 		table.insert(strings, "Spaghetti")
 		table.insert(strings, "Lasagna")
 		local _value = #strings
 		if _value ~= 0 and _value == _value and _value then
 		end
-		local _exp_1 = noodle.strings
-		table.insert(_exp_1, "Penne")
-		expect(#_exp_1).to.equal(4)
+		local _exp = noodle.strings
+		table.insert(_exp, "Penne")
+		expect(#_exp).to.equal(4)
 		expect(noodle.strings[1]).to.equal("Rigatoni")
 		expect(noodle.strings[2]).to.equal("Spaghetti")
 		expect(noodle.strings[3]).to.equal("Lasagna")
 		expect(noodle.strings[4]).to.equal("Penne")
 		local arr = { 0 }
-		local _arr = arr
 		local _arg2 = arr[2]
 		-- ▼ Array.push ▼
-		table.insert(_arr, 1)
-		table.insert(_arr, 2)
-		table.insert(_arr, _arg2)
+		table.insert(arr, 1)
+		table.insert(arr, 2)
+		table.insert(arr, _arg2)
 		-- ▲ Array.push ▲
 		expect(arr[1]).to.equal(0)
 		expect(arr[2]).to.equal(1)
 		expect(arr[3]).to.equal(2)
 		expect(arr[4]).to.equal(nil)
 		expect(#{ 1, 2 }).to.equal(2)
-		local _exp_2 = { 1, 2, 3 }
+		local _exp_1 = { 1, 2, 3 }
 		-- ▼ Array.push ▼
-		table.insert(_exp_2, 4)
-		table.insert(_exp_2, 5)
-		table.insert(_exp_2, 6)
+		table.insert(_exp_1, 4)
+		table.insert(_exp_1, 5)
+		table.insert(_exp_1, 6)
 		-- ▲ Array.push ▲
-		expect(#_exp_2).to.equal(6)
+		expect(#_exp_1).to.equal(6)
 	end
 end
 return {
 	test = test,
 }
--- CASE 135
--- Compiled with roblox-ts v3.0.0
+-- CASE 199
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 456 }
@@ -207,8 +304,8 @@ end
 return {
 	test = test,
 }
--- CASE 143
--- Compiled with roblox-ts v3.0.0
+-- CASE 207
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
@@ -243,16 +340,15 @@ end
 return {
 	test = test,
 }
--- CASE 153
--- Compiled with roblox-ts v3.0.0
+-- CASE 217
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
 		local b = { 0 }
 		table.move(a, 2, 3, 1)
 		expect(table.concat(a, ", ")).to.equal("2, 3, 3")
-		local _b = b
-		table.move(a, 1, 3, 2, _b)
+		table.move(a, 1, 3, 2, b)
 		expect(table.concat(b, ", ")).to.equal("0, 2, 3, 3")
 		table.move(b, 1, 2, 3)
 		expect(table.concat(b, ", ")).to.equal("0, 2, 0, 2")
@@ -261,8 +357,8 @@ end
 return {
 	test = test,
 }
--- CASE 164
--- Compiled with roblox-ts v3.0.0
+-- CASE 228
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
@@ -276,8 +372,8 @@ end
 return {
 	test = test,
 }
--- CASE 173
--- Compiled with roblox-ts v3.0.0
+-- CASE 237
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local x = { 4, 2, 6, 2, 1 }
@@ -310,8 +406,8 @@ end
 return {
 	test = test,
 }
--- CASE 195
--- Compiled with roblox-ts v3.0.0
+-- CASE 259
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
@@ -329,8 +425,8 @@ end
 return {
 	test = test,
 }
--- CASE 207
--- Compiled with roblox-ts v3.0.0
+-- CASE 271
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 7, 1, 8, 1, 9 }
@@ -341,8 +437,8 @@ end
 return {
 	test = test,
 }
--- CASE 213
--- Compiled with roblox-ts v3.0.0
+-- CASE 277
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function even(value)
@@ -419,31 +515,31 @@ end
 return {
 	test = test,
 }
--- CASE 235
--- Compiled with roblox-ts v3.0.0
+-- CASE 299
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
-		-- ▼ ReadonlyArray.some ▼
-		local _result = false
-		local _callback = function(v)
+		local _arg0 = function(v)
 			return v == 2
 		end
+		-- ▼ ReadonlyArray.some ▼
+		local _result = false
 		for _k, _v in a do
-			if _callback(_v, _k - 1, a) then
+			if _arg0(_v, _k - 1, a) then
 				_result = true
 				break
 			end
 		end
 		-- ▲ ReadonlyArray.some ▲
 		expect(_result).to.equal(true)
-		-- ▼ ReadonlyArray.some ▼
-		local _result_1 = false
-		local _callback_1 = function(v)
+		local _arg0_1 = function(v)
 			return v == 4
 		end
+		-- ▼ ReadonlyArray.some ▼
+		local _result_1 = false
 		for _k, _v in a do
-			if _callback_1(_v, _k - 1, a) then
+			if _arg0_1(_v, _k - 1, a) then
 				_result_1 = true
 				break
 			end
@@ -455,39 +551,38 @@ end
 return {
 	test = test,
 }
--- CASE 241
--- Compiled with roblox-ts v3.0.0
+-- CASE 305
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local bin = { 1, 2, 3 }
 		local str = ""
-		-- ▼ ReadonlyArray.forEach ▼
-		local _callback = function(v)
+		local _arg0 = function(v)
 			str ..= tostring(v)
 			return str
 		end
 		for _k, _v in bin do
-			_callback(_v, _k - 1, bin)
+			_arg0(_v, _k - 1, bin)
 		end
-		-- ▲ ReadonlyArray.forEach ▲
+		expect(nil).to.equal(nil)
 		expect(str).to.equal("123")
 	end
 end
 return {
 	test = test,
 }
--- CASE 248
--- Compiled with roblox-ts v3.0.0
+-- CASE 312
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
-		-- ▼ ReadonlyArray.map ▼
-		local _newValue = table.create(#a)
-		local _callback = function(v)
+		local _arg0 = function(v)
 			return v + 1
 		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#a)
 		for _k, _v in a do
-			_newValue[_k] = _callback(_v, _k - 1, a)
+			_newValue[_k] = _arg0(_v, _k - 1, a)
 		end
 		-- ▲ ReadonlyArray.map ▲
 		local b = _newValue
@@ -500,19 +595,19 @@ end
 return {
 	test = test,
 }
--- CASE 257
--- Compiled with roblox-ts v3.0.0
+-- CASE 321
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3, 4, 5 }
-		-- ▼ ReadonlyArray.filter ▼
-		local _newValue = {}
-		local _callback = function(v)
+		local _arg0 = function(v)
 			return v % 2 == 0
 		end
+		-- ▼ ReadonlyArray.filter ▼
+		local _newValue = {}
 		local _length = 0
 		for _k, _v in a do
-			if _callback(_v, _k - 1, a) == true then
+			if _arg0(_v, _k - 1, a) == true then
 				_length += 1
 				_newValue[_length] = _v
 			end
@@ -528,8 +623,8 @@ end
 return {
 	test = test,
 }
--- CASE 266
--- Compiled with roblox-ts v3.0.0
+-- CASE 330
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function reducer(accum, value)
@@ -547,9 +642,8 @@ local function test()
 			error("Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue.")
 		end
 		local _result = _exp[1]
-		local _callback = reducer
 		for _i = 2, #_exp do
-			_result = _callback(_result, _exp[_i], _i - 1, _exp)
+			_result = reducer(_result, _exp[_i], _i - 1, _exp)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		local a = _result
@@ -564,34 +658,34 @@ end
 return {
 	test = test,
 }
--- CASE 283
--- Compiled with roblox-ts v3.0.0
+-- CASE 347
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(function()
 			local _exp = {}
+			local _arg0 = function(previous, current, index, arr)
+				return previous .. current
+			end
 			-- ▼ ReadonlyArray.reduce ▼
 			if #_exp == 0 then
 				error("Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue.")
 			end
 			local _result = _exp[1]
-			local _callback = function(previous, current, index, arr)
-				return previous .. current
-			end
 			for _i = 2, #_exp do
-				_result = _callback(_result, _exp[_i], _i - 1, _exp)
+				_result = _arg0(_result, _exp[_i], _i - 1, _exp)
 			end
 			-- ▲ ReadonlyArray.reduce ▲
 			return _result
 		end).to.throw()
 		local _exp = {}
-		-- ▼ ReadonlyArray.reduce ▼
-		local _result = "a"
-		local _callback = function(previous, current, index, arr)
+		local _arg0 = function(previous, current, index, arr)
 			error("This should never run! [1]")
 		end
+		-- ▼ ReadonlyArray.reduce ▼
+		local _result = "a"
 		for _i = 1, #_exp do
-			_result = _callback(_result, _exp[_i], _i - 1, _exp)
+			_result = _arg0(_result, _exp[_i], _i - 1, _exp)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result).to.equal("a")
@@ -600,8 +694,8 @@ end
 return {
 	test = test,
 }
--- CASE 292
--- Compiled with roblox-ts v3.0.0
+-- CASE 356
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _array = {}
@@ -610,29 +704,28 @@ local function test()
 			_length += 1
 			_array[_length] = _char
 		end
-		-- ▼ ReadonlyArray.reduce ▼
-		local _result = nil
-		local _callback = function(previous, current, index, arr)
-			local _exp = index
+		local _arg0 = function(previous, current, index, arr)
 			local _condition = previous
 			if not (_condition ~= 0 and _condition == _condition and _condition) then
 				_condition = index
 			end
-			return _exp + _condition
+			return index + _condition
 		end
+		-- ▼ ReadonlyArray.reduce ▼
+		local _result = nil
 		for _i = 1, #_array do
-			_result = _callback(_result, _array[_i], _i - 1, _array)
+			_result = _arg0(_result, _array[_i], _i - 1, _array)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result).to.equal(16)
 		local _exp = {}
-		-- ▼ ReadonlyArray.reduce ▼
-		local _result_1 = nil
-		local _callback_1 = function()
+		local _arg0_1 = function()
 			error("Should not call the reducer function on an empty array! [1]")
 		end
+		-- ▼ ReadonlyArray.reduce ▼
+		local _result_1 = nil
 		for _i = 1, #_exp do
-			_result_1 = _callback_1(_result_1, _exp[_i], _i - 1, _exp)
+			_result_1 = _arg0_1(_result_1, _exp[_i], _i - 1, _exp)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result_1).to.equal(nil)
@@ -641,21 +734,21 @@ end
 return {
 	test = test,
 }
--- CASE 306
--- Compiled with roblox-ts v3.0.0
+-- CASE 370
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = { 4 }
+		local _arg0 = function()
+			error("Should not call the reducer function on a single-element array with no initialValue! [1]")
+		end
 		-- ▼ ReadonlyArray.reduce ▼
 		if #_exp == 0 then
 			error("Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue.")
 		end
 		local _result = _exp[1]
-		local _callback = function()
-			error("Should not call the reducer function on a single-element array with no initialValue! [1]")
-		end
 		for _i = 2, #_exp do
-			_result = _callback(_result, _exp[_i], _i - 1, _exp)
+			_result = _arg0(_result, _exp[_i], _i - 1, _exp)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result).to.equal(4)
@@ -664,8 +757,8 @@ end
 return {
 	test = test,
 }
--- CASE 314
--- Compiled with roblox-ts v3.0.0
+-- CASE 378
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _array = {}
@@ -674,16 +767,16 @@ local function test()
 			_length += 1
 			_array[_length] = _char
 		end
+		local _arg0 = function(previous, current)
+			return previous .. current
+		end
 		-- ▼ ReadonlyArray.reduce ▼
 		if #_array == 0 then
 			error("Attempted to call `ReadonlyArray.reduce()` on an empty array without an initialValue.")
 		end
 		local _result = _array[1]
-		local _callback = function(previous, current)
-			return previous .. current
-		end
 		for _i = 2, #_array do
-			_result = _callback(_result, _array[_i], _i - 1, _array)
+			_result = _arg0(_result, _array[_i], _i - 1, _array)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result).to.equal("abcdef")
@@ -693,13 +786,13 @@ local function test()
 			_length_1 += 1
 			_array_1[_length_1] = _char
 		end
-		-- ▼ ReadonlyArray.reduce ▼
-		local _result_1 = " "
-		local _callback_1 = function(previous, current)
+		local _arg0_1 = function(previous, current)
 			return previous .. current
 		end
+		-- ▼ ReadonlyArray.reduce ▼
+		local _result_1 = " "
 		for _i = 1, #_array_1 do
-			_result_1 = _callback_1(_result_1, _array_1[_i], _i - 1, _array_1)
+			_result_1 = _arg0_1(_result_1, _array_1[_i], _i - 1, _array_1)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result_1).to.equal(" " .. "abcdef")
@@ -708,18 +801,18 @@ end
 return {
 	test = test,
 }
--- CASE 319
--- Compiled with roblox-ts v3.0.0
+-- CASE 383
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3, 4, 5 }
-		-- ▼ ReadonlyArray.find ▼
-		local _callback = function(v)
+		local _arg0 = function(v)
 			return v % 2 == 0
 		end
+		-- ▼ ReadonlyArray.find ▼
 		local _result
 		for _i, _v in a do
-			if _callback(_v, _i - 1, a) == true then
+			if _arg0(_v, _i - 1, a) == true then
 				_result = _v
 				break
 			end
@@ -727,13 +820,13 @@ local function test()
 		-- ▲ ReadonlyArray.find ▲
 		local b = _result
 		expect(b).to.equal(2)
-		-- ▼ ReadonlyArray.find ▼
-		local _callback_1 = function(v)
+		local _arg0_1 = function(v)
 			return v == 6
 		end
+		-- ▼ ReadonlyArray.find ▼
 		local _result_1
 		for _i, _v in a do
-			if _callback_1(_v, _i - 1, a) == true then
+			if _arg0_1(_v, _i - 1, a) == true then
 				_result_1 = _v
 				break
 			end
@@ -741,13 +834,13 @@ local function test()
 		-- ▲ ReadonlyArray.find ▲
 		local c = _result_1
 		expect(c).never.to.be.ok()
-		-- ▼ ReadonlyArray.find ▼
-		local _callback_2 = function(v)
+		local _arg0_2 = function(v)
 			return v % 2 ~= 0
 		end
+		-- ▼ ReadonlyArray.find ▼
 		local _result_2
 		for _i, _v in a do
-			if _callback_2(_v, _i - 1, a) == true then
+			if _arg0_2(_v, _i - 1, a) == true then
 				_result_2 = _v
 				break
 			end
@@ -760,8 +853,8 @@ end
 return {
 	test = test,
 }
--- CASE 332
--- Compiled with roblox-ts v3.0.0
+-- CASE 396
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
@@ -786,11 +879,11 @@ end
 return {
 	test = test,
 }
--- CASE 344
--- Compiled with roblox-ts v3.0.0
+-- CASE 408
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
-		local _array = {}
+		local _array = { 0 }
 		local _length = #_array
 		local _array_1 = { 1 }
 		local _Length = #_array_1
@@ -799,15 +892,106 @@ local function test()
 		local _array_2 = { 2 }
 		table.move(_array_2, 1, #_array_2, _length + 1, _array)
 		local c = _array
-		expect(c[1]).to.equal(1)
-		expect(c[2]).to.equal(2)
+		expect(c[1]).to.equal(0)
+		expect(c[2]).to.equal(1)
+		expect(c[3]).to.equal(2)
 	end
 end
 return {
 	test = test,
 }
--- CASE 350
--- Compiled with roblox-ts v3.0.0
+-- CASE 415
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local _array = {}
+		local _length = #_array
+		local _array_1 = { { "a" } }
+		local _Length = #_array_1
+		table.move(_array_1, 1, _Length, _length + 1, _array)
+		_length += _Length
+		_array[_length + 1] = { "b" }
+		local _iterFunc = string.gmatch("cd", ".")
+		_length += 1
+		while true do
+			local _results = { _iterFunc() }
+			if _results[1] == nil then
+				break
+			end
+			_length += 1
+			_array[_length] = _results
+		end
+		_array[_length + 1] = { "e" }
+		local chunks = _array
+		local _arg0 = function(chunk)
+			return chunk[1]
+		end
+		-- ▼ ReadonlyArray.map ▼
+		local _newValue = table.create(#chunks)
+		for _k, _v in chunks do
+			_newValue[_k] = _arg0(_v, _k - 1, chunks)
+		end
+		-- ▲ ReadonlyArray.map ▲
+		expect(table.concat(_newValue, "")).to.equal("abcde")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 421
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local _array = { 0 }
+		local _length = #_array
+		for _v in {
+			[1] = true,
+		} do
+			_length += 1
+			_array[_length] = _v
+		end
+		_array[_length + 1] = 2
+		_length += 1
+		for _v in {
+			[3] = true,
+		} do
+			_length += 1
+			_array[_length] = _v
+		end
+		_array[_length + 1] = 4
+		local values = _array
+		expect(table.concat(values, ",")).to.equal("0,1,2,3,4")
+		local _array_1 = {}
+		local _length_1 = #_array_1
+		local _array_2 = { 1 }
+		local _Length = #_array_2
+		table.move(_array_2, 1, _Length, _length_1 + 1, _array_1)
+		_length_1 += _Length
+		_array_1[_length_1 + 1] = 2
+		local _array_3 = { 3 }
+		local _Length_1 = #_array_3
+		table.move(_array_3, 1, _Length_1, _length_1 + 2, _array_1)
+		_length_1 += _Length_1
+		_array_1[_length_1 + 2] = 4
+		_length_1 += 2
+		for _v in {} do
+			_length_1 += 1
+			_array_1[_length_1] = _v
+		end
+		local _array_4 = { 5 }
+		local _Length_2 = #_array_4
+		table.move(_array_4, 1, _Length_2, _length_1 + 1, _array_1)
+		_length_1 += _Length_2
+		_array_1[_length_1 + 1] = 6
+		local mixed = _array_1
+		expect(table.concat(mixed, ",")).to.equal("1,2,3,4,5,6")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 429
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local oldArr = { 2 }
@@ -825,8 +1009,8 @@ end
 return {
 	test = test,
 }
--- CASE 358
--- Compiled with roblox-ts v3.0.0
+-- CASE 437
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local counter = 0
@@ -849,8 +1033,8 @@ end
 return {
 	test = test,
 }
--- CASE 367
--- Compiled with roblox-ts v3.0.0
+-- CASE 446
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local counter = 0
@@ -873,8 +1057,8 @@ end
 return {
 	test = test,
 }
--- CASE 374
--- Compiled with roblox-ts v3.0.0
+-- CASE 453
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local counter = 0
@@ -899,8 +1083,8 @@ end
 return {
 	test = test,
 }
--- CASE 383
--- Compiled with roblox-ts v3.0.0
+-- CASE 462
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -930,8 +1114,8 @@ end
 return {
 	test = test,
 }
--- CASE 394
--- Compiled with roblox-ts v3.0.0
+-- CASE 473
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local a = { 1, 2, 3 }
@@ -941,16 +1125,28 @@ local function test()
 		local b = _array
 		expect(a).never.to.equal(b)
 		expect(#a).to.equal(#b)
-		for i = 0, #a - 1 do
-			expect(b[i + 1]).to.equal(a[i + 1])
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < #a) then
+					break
+				end
+				expect(b[i + 1]).to.equal(a[i + 1])
+			end
 		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 404
--- Compiled with roblox-ts v3.0.0
+-- CASE 483
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function foo(...)
@@ -965,8 +1161,8 @@ end
 return {
 	test = test,
 }
--- CASE 413
--- Compiled with roblox-ts v3.0.0
+-- CASE 492
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _exp = { "March", "Jan", "Feb", "Dec" }
@@ -989,8 +1185,8 @@ end
 return {
 	test = test,
 }
--- CASE 428
--- Compiled with roblox-ts v3.0.0
+-- CASE 507
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _ = #{} == 0
@@ -1006,17 +1202,15 @@ end
 return {
 	test = test,
 }
--- CASE 440
--- Compiled with roblox-ts v3.0.0
+-- CASE 519
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local arr = { 0, 1, 2, 3, 4, 5, 6, 7 }
 		local i = 2
-		local value
 		i *= 2
-		local _i = i
 		-- ▼ Array.unorderedRemove ▼
-		local _index = _i + 1
+		local _index = i + 1
 		local _length = #arr
 		local _value = arr[_index]
 		if _value ~= nil then
@@ -1025,16 +1219,27 @@ local function test()
 		end
 		-- ▲ Array.unorderedRemove ▲
 		expect(_value).to.equal(4)
+		expect(i).to.equal(4)
 		expect(#arr).to.equal(7)
 		expect(arr[5]).to.equal(7)
 		expect(arr[7]).to.equal(6)
+		-- ▼ Array.unorderedRemove ▼
+		local _length_1 = #arr
+		local _value_1 = arr[1]
+		if _value_1 ~= nil then
+			arr[1] = arr[_length_1]
+			arr[_length_1] = nil
+		end
+		-- ▲ Array.unorderedRemove ▲
+		expect(#arr).to.equal(6)
+		expect(arr[1]).to.equal(6)
 	end
 end
 return {
 	test = test,
 }
--- CASE 451
--- Compiled with roblox-ts v3.0.0
+-- CASE 533
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function f(arr)
@@ -1049,8 +1254,8 @@ end
 return {
 	test = test,
 }
--- CASE 508
--- Compiled with roblox-ts v3.0.0
+-- CASE 590
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(#table.create(10, nil) == 0).to.equal(true)
@@ -1059,8 +1264,8 @@ end
 return {
 	test = test,
 }
--- CASE 512
--- Compiled with roblox-ts v3.0.0
+-- CASE 594
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local A
@@ -1086,27 +1291,27 @@ local function test()
 			A.i = 0
 		end
 		local arr = { A.new(), A.new(), A.new(), A.new(), A.new(), A.new(), A.new(), A.new() }
-		-- ▼ ReadonlyArray.mapFiltered ▼
-		local _newValue = {}
-		local _callback = function(a)
+		local _arg0 = function(a)
 			return a:f()
 		end
+		-- ▼ ReadonlyArray.mapFiltered ▼
+		local _newValue = {}
 		local _length = 0
 		for _k, _v in arr do
-			local _result = _callback(_v, _k - 1, arr)
+			local _result = _arg0(_v, _k - 1, arr)
 			if _result ~= nil then
 				_length += 1
 				_newValue[_length] = _result
 			end
 		end
 		-- ▲ ReadonlyArray.mapFiltered ▲
-		-- ▼ ReadonlyArray.reduce ▼
-		local _result = 0
-		local _callback_1 = function(a, c)
+		local _arg0_1 = function(a, c)
 			return a + c.x
 		end
+		-- ▼ ReadonlyArray.reduce ▼
+		local _result = 0
 		for _i = 1, #_newValue do
-			_result = _callback_1(_result, _newValue[_i], _i - 1, _newValue)
+			_result = _arg0_1(_result, _newValue[_i], _i - 1, _newValue)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		expect(_result).to.equal(21)
@@ -1115,8 +1320,8 @@ end
 return {
 	test = test,
 }
--- CASE 525
--- Compiled with roblox-ts v3.0.0
+-- CASE 607
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function foo(...)
@@ -1149,8 +1354,23 @@ end
 return {
 	test = test,
 }
--- CASE 536
--- Compiled with roblox-ts v3.0.0
+-- CASE 617
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local values = { 42, 99 }
+		local large = 1e16
+		local fraction = -0.13
+		expect((table.find(values, 42, large - 1e16 + 1) or 0) - 1).to.equal(0)
+		expect((table.find(values, 42, fraction + 0.13 + 1) or 0) - 1).to.equal(0)
+		expect(values[fraction + 0.13 + 1]).to.equal(42)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 628
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local arr = { 1, 2, 3 }
@@ -1167,18 +1387,21 @@ local function test()
 		expect(arr[zero - -1]).to.equal(1)
 		expect(arr[zero - -2]).to.equal(2)
 		expect(arr[zero - -3]).to.equal(3)
-		expect(arr[zero + 0.1 - -0.9]).to.equal(1)
-		expect(arr[zero + 1.1 - -0.9]).to.equal(2)
-		expect(arr[zero + 2.1 - -0.9]).to.equal(3)
-		expect(arr[#arr - 1.1 + 1.1]).to.equal(3)
-		expect(arr[#arr - 2.1 + 1.1]).to.equal(2)
-		expect(arr[#arr - 3.1 + 1.1]).to.equal(1)
-		expect(arr[zero - -0.1 + 0.9]).to.equal(1)
-		expect(arr[zero - -1.1 + 0.9]).to.equal(2)
-		expect(arr[zero - -2.1 + 0.9]).to.equal(3)
-		expect(arr[#arr + -1.1 - -1.1]).to.equal(3)
-		expect(arr[#arr + -2.1 - -1.1]).to.equal(2)
-		expect(arr[#arr + -3.1 - -1.1]).to.equal(1)
+		expect(arr[zero + 0.1 - 0.1 + 1]).to.equal(1)
+		expect(arr[zero + 1.1 - 0.1 + 1]).to.equal(2)
+		expect(arr[zero + 2.1 - 0.1 + 1]).to.equal(3)
+		expect(arr[#arr - 1.1 + 0.1 + 1]).to.equal(3)
+		expect(arr[#arr - 2.1 + 0.1 + 1]).to.equal(2)
+		expect(arr[#arr - 3.125 + 0.125 + 1]).to.equal(1)
+		expect(arr[zero - -0.1 + -0.1 + 1]).to.equal(1)
+		expect(arr[zero - -1.1 + -0.1 + 1]).to.equal(2)
+		expect(arr[zero - -2.1 + -0.1 + 1]).to.equal(3)
+		expect(arr[#arr + -1.1 - -0.1 + 1]).to.equal(3)
+		expect(arr[#arr + -2.1 - -0.1 + 1]).to.equal(2)
+		expect(arr[#arr + -3.125 - -0.125 + 1]).to.equal(1)
+		-- 3 - 3.1 + 0.1 rounds slightly below zero
+		expect(arr[#arr - 3.1 + 0.1 + 1]).to.equal(nil)
+		expect(arr[#arr + -3.1 - -0.1 + 1]).to.equal(nil)
 	end
 end
 return {

@@ -1,5 +1,16 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
+	it("should inspect method types without calling the methods", function()
+		local calls = 0
+		local object = {
+			method = function(self)
+				calls += 1
+			end,
+		}
+		expect(type(object.method) == "function").to.equal(true)
+		expect(typeof(object.method)).to.equal("function")
+		expect(calls).to.equal(0)
+	end)
 	it("should support typeOf", function()
 		expect(typeof({})).to.equal("table")
 		expect(typeof(nil)).to.equal("nil")
@@ -7,8 +18,7 @@ return function()
 		expect(typeof("foo")).to.equal("string")
 		expect(typeof(true)).to.equal("boolean")
 		expect(typeof({})).to.equal("table")
-		local _vector2 = Vector2.new()
-		expect(typeof(_vector2)).to.equal("Vector2")
+		expect(typeof(Vector2.new())).to.equal("Vector2")
 	end)
 	it("should support typeIs", function()
 		expect(type({}) == "table").to.equal(true)
@@ -17,8 +27,7 @@ return function()
 		expect(type("foo") == "string").to.equal(true)
 		expect(type(true) == "boolean").to.equal(true)
 		expect(type({}) == "table").to.equal(true)
-		local _vector2 = Vector2.new()
-		expect(typeof(_vector2) == "Vector2").to.equal(true)
+		expect(typeof(Vector2.new()) == "Vector2").to.equal(true)
 		-- make sure this doesn't produce invalid Lua
 		local _ = type("Hello, world!") == "string"
 		local _1 = type("Hello, world!") == "string"

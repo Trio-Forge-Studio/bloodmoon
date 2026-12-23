@@ -1,5 +1,160 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local Base
+		do
+			Base = {}
+			function Base:constructor()
+				self.value = 41
+			end
+		end
+		local Derived
+		do
+			local super = Base
+			Derived = setmetatable({}, {
+				__tostring = function()
+					return "Derived"
+				end,
+				__index = super,
+			})
+			Derived.__index = Derived
+			function Derived.new(...)
+				local self = setmetatable({}, Derived)
+				return self:constructor(...) or self
+			end
+			function Derived:constructor(...)
+				super.constructor(self, ...)
+			end
+			function Derived:read()
+				return self.value + 1
+			end
+		end
+		expect(Derived.new():read()).to.equal(42)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 16
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local Base
+		do
+			Base = setmetatable({}, {
+				__tostring = function()
+					return "Base"
+				end,
+			})
+			Base.__index = Base
+			function Base.new(...)
+				local self = setmetatable({}, Base)
+				return self:constructor(...) or self
+			end
+			function Base:constructor()
+				self.value = 42
+			end
+			function Base:read()
+				return self.value
+			end
+		end
+		local Derived
+		do
+			local super = Base
+			Derived = setmetatable({}, {
+				__tostring = function()
+					return "Derived"
+				end,
+				__index = super,
+			})
+			Derived.__index = Derived
+			function Derived.new(...)
+				local self = setmetatable({}, Derived)
+				return self:constructor(...) or self
+			end
+			function Derived:constructor(...)
+				super.constructor(self, ...)
+			end
+			function Derived:read()
+				return super.read(self) + 1
+			end
+		end
+		expect(Derived.new():read()).to.equal(43)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 32
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local function test()
+	do
+		local Base
+		do
+			Base = setmetatable({}, {
+				__tostring = function()
+					return "Base"
+				end,
+			})
+			Base.__index = Base
+			function Base.new(...)
+				local self = setmetatable({}, Base)
+				return self:constructor(...) or self
+			end
+			function Base:constructor()
+			end
+			function Base:method(value)
+				return self.value + value
+			end
+			Base.value = 1
+			Base.callback = function(value)
+				return value + 1
+			end
+		end
+		local Derived
+		do
+			local super = Base
+			Derived = setmetatable({}, {
+				__tostring = function()
+					return "Derived"
+				end,
+				__index = super,
+			})
+			Derived.__index = Derived
+			function Derived.new(...)
+				local self = setmetatable({}, Derived)
+				return self:constructor(...) or self
+			end
+			function Derived:constructor(...)
+				super.constructor(self, ...)
+			end
+			function Derived:check()
+				expect(super.callback(41)).to.equal(42)
+				expect(super.callback(41)).to.equal(42)
+				expect(super.callback(41)).to.equal(42)
+				local _result = super.callback
+				if _result ~= nil then
+					_result = _result(41)
+				end
+				expect(_result).to.equal(42)
+				expect(super.method(self, 40)).to.equal(42)
+				expect(super.method(self, 40)).to.equal(42)
+			end
+			function Derived.withoutReceiver()
+				return super.callback(41) + super.callback(41)
+			end
+			Derived.value = 2
+		end
+		Derived:check()
+		expect(Derived.withoutReceiver()).to.equal(84)
+	end
+end
+return {
+	test = test,
+}
+-- CASE 61
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local X
@@ -29,35 +184,8 @@ end
 return {
 	test = test,
 }
--- CASE 14
--- Compiled with roblox-ts v3.0.0
-local function test()
-	do
-		local Foo
-		do
-			Foo = setmetatable({}, {
-				__tostring = function()
-					return "Foo"
-				end,
-			})
-			Foo.__index = Foo
-			function Foo.new(...)
-				local self = setmetatable({}, Foo)
-				return self:constructor(...) or self
-			end
-			function Foo:constructor(bar)
-				self.bar = bar
-			end
-		end
-		local foo = Foo.new("baz!")
-		expect(foo.bar).to.equal("baz!")
-	end
-end
-return {
-	test = test,
-}
--- CASE 26
--- Compiled with roblox-ts v3.0.0
+-- CASE 74
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Vector
@@ -100,8 +228,8 @@ end
 return {
 	test = test,
 }
--- CASE 46
--- Compiled with roblox-ts v3.0.0
+-- CASE 94
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local order = {}
@@ -144,16 +272,28 @@ local function test()
 			end
 		end
 		Class.new()
-		for i = 0, #order - 1 do
-			expect(order[i + 1]).to.equal(i)
+		do
+			local i = 0
+			local _shouldIncrement = false
+			while true do
+				if _shouldIncrement then
+					i += 1
+				else
+					_shouldIncrement = true
+				end
+				if not (i < #order) then
+					break
+				end
+				expect(order[i + 1]).to.equal(i)
+			end
 		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 72
--- Compiled with roblox-ts v3.0.0
+-- CASE 120
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -185,8 +325,8 @@ end
 return {
 	test = test,
 }
--- CASE 92
--- Compiled with roblox-ts v3.0.0
+-- CASE 140
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Animal
@@ -241,8 +381,8 @@ end
 return {
 	test = test,
 }
--- CASE 118
--- Compiled with roblox-ts v3.0.0
+-- CASE 166
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -273,8 +413,8 @@ end
 return {
 	test = test,
 }
--- CASE 131
--- Compiled with roblox-ts v3.0.0
+-- CASE 179
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -319,8 +459,8 @@ end
 return {
 	test = test,
 }
--- CASE 142
--- Compiled with roblox-ts v3.0.0
+-- CASE 190
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -346,39 +486,8 @@ end
 return {
 	test = test,
 }
--- CASE 150
--- Compiled with roblox-ts v3.0.0
-local function test()
-	do
-		local Foo
-		do
-			Foo = setmetatable({}, {
-				__tostring = function()
-					return "Foo"
-				end,
-			})
-			Foo.__index = Foo
-			function Foo.new(...)
-				local self = setmetatable({}, Foo)
-				return self:constructor(...) or self
-			end
-			function Foo:constructor()
-			end
-			function Foo:toString()
-				return "Foo"
-			end
-			function Foo:__tostring()
-				return self:toString()
-			end
-		end
-		expect(tostring(Foo.new())).to.equal("Foo")
-	end
-end
-return {
-	test = test,
-}
--- CASE 159
--- Compiled with roblox-ts v3.0.0
+-- CASE 198
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -423,14 +532,15 @@ local function test()
 				return self:toString()
 			end
 		end
+		expect(tostring(Foo.new())).to.equal("Foo")
 		expect(tostring(Bar.new())).to.equal("Foo")
 	end
 end
 return {
 	test = test,
 }
--- CASE 170
--- Compiled with roblox-ts v3.0.0
+-- CASE 211
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local A
@@ -482,8 +592,8 @@ end
 return {
 	test = test,
 }
--- CASE 179
--- Compiled with roblox-ts v3.0.0
+-- CASE 220
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -513,8 +623,8 @@ end
 return {
 	test = test,
 }
--- CASE 196
--- Compiled with roblox-ts v3.0.0
+-- CASE 237
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -542,8 +652,8 @@ end
 return {
 	test = test,
 }
--- CASE 206
--- Compiled with roblox-ts v3.0.0
+-- CASE 247
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local A
@@ -592,8 +702,8 @@ end
 return {
 	test = test,
 }
--- CASE 224
--- Compiled with roblox-ts v3.0.0
+-- CASE 265
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _class
@@ -641,8 +751,8 @@ end
 return {
 	test = test,
 }
--- CASE 235
--- Compiled with roblox-ts v3.0.0
+-- CASE 276
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -652,8 +762,8 @@ end
 return {
 	test = test,
 }
--- CASE 239
--- Compiled with roblox-ts v3.0.0
+-- CASE 280
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -678,8 +788,8 @@ end
 return {
 	test = test,
 }
--- CASE 246
--- Compiled with roblox-ts v3.0.0
+-- CASE 287
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -704,8 +814,8 @@ end
 return {
 	test = test,
 }
--- CASE 253
--- Compiled with roblox-ts v3.0.0
+-- CASE 294
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -730,8 +840,8 @@ end
 return {
 	test = test,
 }
--- CASE 260
--- Compiled with roblox-ts v3.0.0
+-- CASE 301
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -756,8 +866,8 @@ end
 return {
 	test = test,
 }
--- CASE 267
--- Compiled with roblox-ts v3.0.0
+-- CASE 308
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -787,8 +897,8 @@ end
 return {
 	test = test,
 }
--- CASE 278
--- Compiled with roblox-ts v3.0.0
+-- CASE 319
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local Foo
@@ -816,8 +926,8 @@ end
 return {
 	test = test,
 }
--- CASE 288
--- Compiled with roblox-ts v3.0.0
+-- CASE 329
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local _class
@@ -841,8 +951,8 @@ local function test()
 			end
 			_class = A
 		end
-		local _ = _class.new()
-		expect(_["$"](_)).to.equal(3)
+		local _self = _class.new()
+		expect(_self["$"](_self)).to.equal(3)
 		local _class_1
 		do
 			_class_1 = setmetatable({}, {
@@ -905,8 +1015,8 @@ local function test()
 				return super["$"](self)
 			end
 		end
-		local _1 = _class_2.new()
-		expect(_1["$"](_1)).to.equal(0)
+		local _self_1 = _class_2.new()
+		expect(_self_1["$"](_self_1)).to.equal(0)
 		local _class_3
 		do
 			local _class_4
@@ -954,8 +1064,8 @@ end
 return {
 	test = test,
 }
--- CASE 334
--- Compiled with roblox-ts v3.0.0
+-- CASE 375
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -1000,24 +1110,42 @@ end
 return {
 	test = test,
 }
--- CASE 345
--- Compiled with roblox-ts v3.0.0
+-- CASE 386
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local i = 0
+		local Base
+		do
+			Base = setmetatable({}, {
+				__tostring = function()
+					return "Base"
+				end,
+			})
+			Base.__index = Base
+			function Base.new(...)
+				local self = setmetatable({}, Base)
+				return self:constructor(...) or self
+			end
+			function Base:constructor()
+			end
+		end
 		local A
 		do
+			local super = Base
 			A = setmetatable({}, {
 				__tostring = function()
 					return "A"
 				end,
+				__index = super,
 			})
 			A.__index = A
 			function A.new(...)
 				local self = setmetatable({}, A)
 				return self:constructor(...) or self
 			end
-			function A:constructor()
+			function A:constructor(...)
+				super.constructor(self, ...)
 			end
 			i += 1
 			A[i] = function(self)

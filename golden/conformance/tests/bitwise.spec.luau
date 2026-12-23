@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 return function()
 	it("should support bitwise operations", function()
 		local a = 0b101
@@ -57,5 +57,23 @@ return function()
 		local x = -5
 		x = bit32.arshift(x, 1)
 		expect(x).to.equal(4294967293)
+	end)
+	it("should support variadic bitwise operations", function()
+		local a = 0b101
+		local b = 0b100
+		local c = 0b011
+		local d = 0b010
+		local e = 0b001
+		expect(bit32.band(a, b, c, d, e)).to.equal(0b000)
+		expect(bit32.bor(a, b, c, d, e)).to.equal(0b111)
+		expect(bit32.bor(bit32.band(a, b), 0b001)).to.equal(0b101)
+		expect(bit32.bxor(a, b, c, d, e)).to.equal(0b001)
+		expect(bit32.bxor(a, b, c)).to.equal(0b010)
+		expect(bit32.bor(bit32.band(a, b), c, bit32.bxor(d, e))).to.equal(0b111)
+		expect(bit32.bor(bit32.band(a, b), bit32.band(c, d + 0b110, e))).to.equal(0b100)
+		expect(bit32.bor(bit32.band(a, b), bit32.band(c, (0b110 + 0b110) + d, e))).to.equal(0b100)
+		expect(bit32.bxor(bit32.band(a, b + (bit32.bor(0b101, 0b110)), c), d * e)).to.equal(0b011)
+		expect(bit32.bor(bit32.band(bit32.bnot(a), b), bit32.bxor(c + bit32.bnot(d), e))).to.equal(0b001)
+		expect(bit32.bor(bit32.band(bit32.bnot(a), b), bit32.bxor(c + d, e))).to.equal(0b100)
 	end)
 end

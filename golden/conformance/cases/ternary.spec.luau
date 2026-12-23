@@ -1,5 +1,5 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		expect(if true then 1 else 0).to.equal(1)
@@ -12,7 +12,7 @@ return {
 	test = test,
 }
 -- CASE 9
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local value = 123
@@ -29,7 +29,7 @@ return {
 	test = test,
 }
 -- CASE 21
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local value = 123
@@ -76,7 +76,7 @@ return {
 	test = test,
 }
 -- CASE 36
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		local function getColorStr(on)

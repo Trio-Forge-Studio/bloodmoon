@@ -1,6 +1,6 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
-local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src")
+local Roact = TS.import(script, game:GetService("ReplicatedStorage"), "include", "node_modules", "@rbxts", "roact", "src", "ts")
 local _result = game:GetService("ReplicatedStorage"):FindFirstChild("include")
 if _result ~= nil then
 	_result = _result:FindFirstChild("node_modules")
@@ -24,30 +24,6 @@ assert(TypeModule, "Unable to find Type module in @rbxts/roact!")
 local Type = require(TypeModule)
 return function()
 	describe("should support Roact.Component", function()
-		it("should construct a roact class", function()
-			local RoactClass
-			do
-				local super = Roact.Component
-				RoactClass = setmetatable({}, {
-					__tostring = function()
-						return "RoactClass"
-					end,
-					__index = super,
-				})
-				RoactClass.__index = RoactClass
-				function RoactClass.new(...)
-					local self = setmetatable({}, RoactClass)
-					return self:constructor(...) or self
-				end
-				function RoactClass:constructor(...)
-					super.constructor(self, ...)
-				end
-				function RoactClass:render()
-					return Roact.jsx("frame")
-				end
-			end
-			expect(Type.of(RoactClass)).to.equal(Type.StatefulComponentClass)
-		end)
 		it("should construct a roact pure component class", function()
 			local RoactPureClass
 			do
@@ -128,7 +104,7 @@ return function()
 			end
 			expect(RoactClass.getDerivedStateFromProps).to.be.a("function")
 		end)
-		it("should mount a roact object", function()
+		it("should construct and mount a roact class", function()
 			local RoactClass
 			do
 				local super = Roact.Component
@@ -150,6 +126,7 @@ return function()
 					return Roact.jsx("frame")
 				end
 			end
+			expect(Type.of(RoactClass)).to.equal(Type.StatefulComponentClass)
 			local element = Roact.jsx(RoactClass)
 			expect(Type.of(element)).to.equal(Type.Element)
 			local handle = Roact.mount(element)
@@ -207,11 +184,7 @@ return function()
 			expect(eventElementProps[ChangeHack.AbsoluteSize]).to.be.a("function")
 		end)
 		describe("should support [Roact.Ref]", function()
-			--[[
-				
-								These are based basically off the Roact tests.
-							
-			]]
+			-- These are based basically off the Roact tests.
 			it("should handle object references properly", function()
 				local frameRef = Roact.createRef()
 				Roact.mount(Roact.jsx("frame", {
@@ -344,19 +317,9 @@ return function()
 			Roact.mount(test)
 			Roact.mount(test2)
 			expect(ref).to.be.ok()
-			local _ref = ref
-			local _condition = typeof(_ref) == "Instance"
-			if _condition then
-				_condition = ref:IsA("TextLabel")
-			end
-			expect(_condition).to.equal(true)
+			expect(typeof(ref) == "Instance" and ref:IsA("TextLabel")).to.equal(true)
 			expect(ref2).to.be.ok()
-			local _ref2 = ref2
-			local _condition_1 = typeof(_ref2) == "Instance"
-			if _condition_1 then
-				_condition_1 = ref2:IsA("Frame")
-			end
-			expect(_condition_1).to.equal(true)
+			expect(typeof(ref2) == "Instance" and ref2:IsA("Frame")).to.equal(true)
 		end)
 	end)
 	it("should support nesting maps", function()
@@ -375,12 +338,7 @@ return function()
 		expect((element.props)[Roact.Children].Testing).to.equal(testLabel)
 		Roact.mount(element)
 		expect(ref).to.be.ok()
-		local _ref = ref
-		local _condition = typeof(_ref) == "Instance"
-		if _condition then
-			_condition = ref:IsA("TextLabel") and ref.Text == "Texty"
-		end
-		expect(_condition).to.equal(true)
+		expect(typeof(ref) == "Instance" and ref:IsA("TextLabel") and ref.Text == "Texty").to.equal(true)
 	end)
 	it("should support implicit true in JSX elements", function()
 		local element = Roact.jsx("textlabel", {
@@ -393,6 +351,7 @@ return function()
 			Active = false,
 			BackgroundColor3 = Color3.fromRGB(220, 0, 0),
 		}
+		local _fn = Roact.jsx
 		local _attributes = {
 			Active = true,
 		}
@@ -400,7 +359,7 @@ return function()
 			_attributes[_k] = _v
 		end
 		_attributes.BackgroundColor3 = Color3.new(0, 0, 0)
-		local element = (Roact.jsx("frame", _attributes))
+		local element = (_fn("frame", _attributes))
 		local props = element.props
 		expect(props.Active).to.equal(false)
 		expect(props.BackgroundColor3).to.equal(Color3.new(0, 0, 0))

@@ -1,5 +1,30 @@
 -- CASE 2
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
+local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
+local function test()
+	do
+		local events = {}
+		local function run()
+			local _exitType, _returns = TS.try(function()
+				table.insert(events, "try")
+				return TS.TRY_RETURN, table.pack(nil)
+			end, nil, function()
+				table.insert(events, "finally")
+			end)
+			if _exitType then
+				return unpack(_returns, 1, _returns.n)
+			end
+			table.insert(events, "after")
+		end
+		expect(run()).to.equal(nil)
+		expect(table.concat(events, ",")).to.equal("try,finally")
+	end
+end
+return {
+	test = test,
+}
+-- CASE 18
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -13,8 +38,8 @@ end
 return {
 	test = test,
 }
--- CASE 10
--- Compiled with roblox-ts v3.0.0
+-- CASE 26
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -34,8 +59,8 @@ end
 return {
 	test = test,
 }
--- CASE 24
--- Compiled with roblox-ts v3.0.0
+-- CASE 40
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -54,17 +79,17 @@ end
 return {
 	test = test,
 }
--- CASE 37
--- Compiled with roblox-ts v3.0.0
+-- CASE 53
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local function foo()
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { "foo" }
+				return TS.TRY_RETURN, table.pack("foo")
 			end, function(e) end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal("foo")
@@ -73,8 +98,8 @@ end
 return {
 	test = test,
 }
--- CASE 46
--- Compiled with roblox-ts v3.0.0
+-- CASE 62
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -82,10 +107,10 @@ local function test()
 			local _exitType, _returns = TS.try(function()
 				error(nil)
 			end, function()
-				return TS.TRY_RETURN, { "foo" }
+				return TS.TRY_RETURN, table.pack("foo")
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal("foo")
@@ -94,19 +119,19 @@ end
 return {
 	test = test,
 }
--- CASE 57
--- Compiled with roblox-ts v3.0.0
+-- CASE 73
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local function foo()
 			local _exitType, _returns = TS.try(function()
-				return TS.TRY_RETURN, { 1 }
+				return TS.TRY_RETURN, table.pack(1)
 			end, nil, function()
-				return TS.TRY_RETURN, { 2 }
+				return TS.TRY_RETURN, table.pack(2)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal(2)
@@ -115,8 +140,8 @@ end
 return {
 	test = test,
 }
--- CASE 68
--- Compiled with roblox-ts v3.0.0
+-- CASE 84
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -136,8 +161,8 @@ end
 return {
 	test = test,
 }
--- CASE 79
--- Compiled with roblox-ts v3.0.0
+-- CASE 95
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -159,8 +184,8 @@ end
 return {
 	test = test,
 }
--- CASE 92
--- Compiled with roblox-ts v3.0.0
+-- CASE 108
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -179,8 +204,8 @@ end
 return {
 	test = test,
 }
--- CASE 105
--- Compiled with roblox-ts v3.0.0
+-- CASE 121
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -201,8 +226,8 @@ end
 return {
 	test = test,
 }
--- CASE 120
--- Compiled with roblox-ts v3.0.0
+-- CASE 136
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -219,22 +244,22 @@ end
 return {
 	test = test,
 }
--- CASE 131
--- Compiled with roblox-ts v3.0.0
+-- CASE 147
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
 		local function foo()
 			local _exitType, _returns = TS.try(function()
 				local _exitType_1, _returns_1 = TS.try(function()
-					return TS.TRY_RETURN, { "foo" }
+					return TS.TRY_RETURN, table.pack("foo")
 				end, function(e) end)
 				if _exitType_1 then
 					return _exitType_1, _returns_1
 				end
 			end, function(e) end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.be.a("string")
@@ -243,8 +268,8 @@ end
 return {
 	test = test,
 }
--- CASE 142
--- Compiled with roblox-ts v3.0.0
+-- CASE 158
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -269,8 +294,8 @@ end
 return {
 	test = test,
 }
--- CASE 155
--- Compiled with roblox-ts v3.0.0
+-- CASE 171
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -297,8 +322,8 @@ end
 return {
 	test = test,
 }
--- CASE 170
--- Compiled with roblox-ts v3.0.0
+-- CASE 186
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -307,14 +332,14 @@ local function test()
 			for i = 0, 9 do
 				local _exitType, _returns = TS.try(function()
 					if i == 5 then
-						return TS.TRY_RETURN, { x }
+						return TS.TRY_RETURN, table.pack(x)
 					elseif i % 2 == 0 then
 						return TS.TRY_CONTINUE
 					end
 					x += 1
 				end, function() end)
 				if _exitType == TS.TRY_RETURN then
-					return unpack(_returns)
+					return unpack(_returns, 1, _returns.n)
 				elseif _exitType then
 					continue
 				end
@@ -326,8 +351,8 @@ end
 return {
 	test = test,
 }
--- CASE 188
--- Compiled with roblox-ts v3.0.0
+-- CASE 204
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -337,7 +362,7 @@ local function test()
 				for i = 0, 9 do
 					local _exitType_1, _returns_1 = TS.try(function()
 						if i == 5 then
-							return TS.TRY_RETURN, { x }
+							return TS.TRY_RETURN, table.pack(x)
 						elseif i % 2 == 0 then
 							return TS.TRY_CONTINUE
 						end
@@ -351,7 +376,7 @@ local function test()
 				end
 			end, function() end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 		end
 		expect(foo()).to.equal(2)
@@ -360,8 +385,8 @@ end
 return {
 	test = test,
 }
--- CASE 208
--- Compiled with roblox-ts v3.0.0
+-- CASE 224
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -378,8 +403,8 @@ end
 return {
 	test = test,
 }
--- CASE 219
--- Compiled with roblox-ts v3.0.0
+-- CASE 235
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -406,8 +431,8 @@ end
 return {
 	test = test,
 }
--- CASE 239
--- Compiled with roblox-ts v3.0.0
+-- CASE 255
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -431,8 +456,8 @@ end
 return {
 	test = test,
 }
--- CASE 256
--- Compiled with roblox-ts v3.0.0
+-- CASE 272
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -452,8 +477,8 @@ end
 return {
 	test = test,
 }
--- CASE 271
--- Compiled with roblox-ts v3.0.0
+-- CASE 287
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -470,8 +495,8 @@ end
 return {
 	test = test,
 }
--- CASE 282
--- Compiled with roblox-ts v3.0.0
+-- CASE 298
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local function test()
 	do
@@ -479,10 +504,10 @@ local function test()
 			local _exitType, _returns = TS.try(function()
 				error("try error")
 			end, nil, function()
-				return TS.TRY_RETURN, { true }
+				return TS.TRY_RETURN, table.pack(true)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 			return false
 		end
@@ -493,10 +518,10 @@ local function test()
 			end, function()
 				error("catch error")
 			end, function()
-				return TS.TRY_RETURN, { true }
+				return TS.TRY_RETURN, table.pack(true)
 			end)
 			if _exitType then
-				return unpack(_returns)
+				return unpack(_returns, 1, _returns.n)
 			end
 			return false
 		end

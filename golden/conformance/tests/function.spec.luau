@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local N = {}
 do
@@ -33,6 +33,221 @@ do
 	_container.g = g
 end
 return function()
+	it("should honor instantiated void receivers", function()
+		local function original(value)
+			return value + 1
+		end
+		local assigned = original
+		local callback = function(value)
+			return value + 1
+		end
+		local plain = callback
+		expect(assigned(41)).to.equal(42)
+		expect(callback(41)).to.equal(42)
+		expect(plain(41)).to.equal(42)
+		local object = {
+			value = 10,
+			callback = callback,
+			method = function(self, value)
+				return self.value + value
+			end,
+		}
+		expect(object.callback(41)).to.equal(42)
+		expect(object:method(32)).to.equal(42)
+		expect(object.callback(41)).to.equal(42)
+		expect(object.method(object, 32)).to.equal(42)
+		local optional = (function()
+			return object
+		end)()
+		local _result = optional
+		if _result ~= nil then
+			_result = _result.callback(41)
+		end
+		expect(_result).to.equal(42)
+		local _result_1 = optional
+		if _result_1 ~= nil then
+			_result_1 = _result_1:method(32)
+		end
+		expect(_result_1).to.equal(42)
+	end)
+	it("should preserve receivers in instantiated generic classes", function()
+		local Example
+		do
+			Example = setmetatable({}, {
+				__tostring = function()
+					return "Example"
+				end,
+			})
+			Example.__index = Example
+			function Example.new(...)
+				local self = setmetatable({}, Example)
+				return self:constructor(...) or self
+			end
+			function Example:constructor()
+			end
+			function Example:method(value)
+				return value + 1
+			end
+		end
+		local object = Example.new()
+		local optional = (function()
+			return object
+		end)()
+		expect(object:method(41)).to.equal(42)
+		expect(object.method(object, 41)).to.equal(42)
+		local _result = optional
+		if _result ~= nil then
+			_result = _result:method(41)
+		end
+		expect(_result).to.equal(42)
+		local _self = object
+		local _result_1 = _self.method
+		if _result_1 ~= nil then
+			_result_1 = _result_1(_self, 41)
+		end
+		expect(_result_1).to.equal(42)
+	end)
+	it("should preserve receivers in methods returned from generic factories", function()
+		local function make()
+			return {
+				method = function(self, value)
+					return value + 1
+				end,
+			}
+		end
+		local object = make()
+		expect(object:method(41)).to.equal(42)
+	end)
+	it("should preserve receivers in callbacks returned from generic factories", function()
+		local function make()
+			local callback = function(self, value)
+				return value + 1
+			end
+			return {
+				callback = callback,
+			}
+		end
+		local object = make()
+		expect(object:callback(41)).to.equal(42)
+	end)
+	it("should preserve receivers in generic callback aliases", function()
+		local function make()
+			local callback = function(self, value)
+				return value + 1
+			end
+			return {
+				callback = callback,
+			}
+		end
+		local object = make()
+		expect(object:callback(41)).to.equal(42)
+	end)
+	it("should allow generic factories with explicit void receivers", function()
+		local function make(result)
+			local callback = function()
+				return result
+			end
+			return {
+				callback = callback,
+			}
+		end
+		local object = make(42)
+		expect(object.callback()).to.equal(42)
+	end)
+	it("should preserve generic receivers with a fixed non-void union member", function()
+		local function make()
+			return {
+				method = function(self, value)
+					return value + 1
+				end,
+			}
+		end
+		local object = make()
+		expect(object:method(41)).to.equal(42)
+	end)
+	it("should preserve generic receivers that exclude void", function()
+		local function make()
+			return {
+				method = function(self, value)
+					return value + 1
+				end,
+				wrapped = function(self, value)
+					return value + 1
+				end,
+			}
+		end
+		local object = make()
+		expect(object:method(41)).to.equal(42)
+		expect(object.method(object, 41)).to.equal(42)
+		local _self = object
+		local _result = _self.method
+		if _result ~= nil then
+			_result = _result(_self, 41)
+		end
+		expect(_result).to.equal(42)
+		expect(object:wrapped(41)).to.equal(42)
+	end)
+	it("should evaluate direct generic callees before their arguments", function()
+		local order = {}
+		local callback = function(...)
+			local values = { ... }
+			return values[1] + values[2]
+		end
+		local function getCallback()
+			table.insert(order, "callee")
+			return callback
+		end
+		local function getValues()
+			table.insert(order, "arguments")
+			return 20, 22
+		end
+		expect(getCallback()(getValues())).to.equal(42)
+		expect(table.concat(order, ",")).to.equal("callee,arguments")
+		local absent = (function()
+			return nil
+		end)()
+		local _result = absent
+		if _result ~= nil then
+			_result = _result(getValues())
+		end
+		expect(_result).to.equal(nil)
+		expect(table.concat(order, ",")).to.equal("callee,arguments")
+	end)
+	it("should destructure nested rest parameters without defaults", function()
+		local function add(_param, _param_1)
+			local first = _param[1]
+			local second = _param_1.second
+			return first + second
+		end
+		expect(add({ 1 }, {
+			second = 2,
+		})).to.equal(3)
+	end)
+	it("should preserve a constrained generic callback in an object property", function()
+		local function call(callback)
+			local object = {
+				callback = callback,
+			}
+			return object.callback()
+		end
+		expect(call(function()
+			return 42
+		end)).to.equal(42)
+	end)
+	it("should preserve omitted rest parameters and evaluate defaults lazily", function()
+		local defaults = 0
+		local function read(_, value)
+			if value == nil then
+				defaults += 1
+				value = defaults
+			end
+			return value
+		end
+		expect(read(10, 42)).to.equal(42)
+		expect(defaults).to.equal(0)
+		expect(read(10)).to.equal(1)
+		expect(defaults).to.equal(1)
+	end)
 	it("should support function declarations", function()
 		local function foo()
 			return true
@@ -256,8 +471,7 @@ return function()
 				return if n == n and n > 0 then n else 0
 			end,
 		}
-		local _binding = obj
-		local saferNum = _binding.saferNum
+		local saferNum = obj.saferNum
 		expect(saferNum(5)).to.equal(5)
 	end)
 	it("should optimize array spread paramters", function()
@@ -286,9 +500,8 @@ return function()
 		local _spread0, _spread1 = unpack(args)
 		-- ▼ ReadonlyArray.reduce ▼
 		local _result = _spread1
-		local _callback = _spread0
 		for _i = 1, #array do
-			_result = _callback(_result, array[_i], _i - 1, array)
+			_result = _spread0(_result, array[_i], _i - 1, array)
 		end
 		-- ▲ ReadonlyArray.reduce ▲
 		local sum = _result

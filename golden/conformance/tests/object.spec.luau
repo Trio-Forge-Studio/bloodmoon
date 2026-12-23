@@ -1,4 +1,4 @@
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("include"):WaitForChild("RuntimeLib"))
 local N = {}
 do
@@ -12,8 +12,31 @@ do
 	_container.p = p
 end
 return function()
+	it("should preserve methods in directly spread object literals", function()
+		local _object = table.clone({
+			value = function(self)
+				return 42
+			end,
+		})
+		setmetatable(_object, nil)
+		local object = _object
+		expect(object:value()).to.equal(42)
+	end)
+	it("should spread objects with optional nominal properties", function()
+		local function copy(value)
+			local _object = table.clone(value)
+			setmetatable(_object, nil)
+			return _object
+		end
+		local original = {
+			value = 42,
+		}
+		local result = copy(original)
+		expect(result.value).to.equal(42)
+		expect(result).never.to.equal(original)
+	end)
 	it("should support object literal brackets", function()
-		-- prettier-ignore 
+		-- prettier-ignore
 		local obj = {
 			test = 1,
 			["2"] = 2,
@@ -30,20 +53,20 @@ return function()
 		local i = 2
 		local a = obj[i]
 		local b = obj[2]
-		local _binding = obj
-		local c = _binding[i]
-		local _binding_1 = obj
-		local d = _binding_1[2]
+		local _key = i
+		local c = obj[_key]
+		local d = obj[2]
 		expect(a).to.equal(1)
 		expect(b).to.equal(1)
 		expect(c).to.equal(1)
 		expect(d).to.equal(1)
 		a = obj[i]
 		b = obj[2]
-		local _binding_2 = obj
-		c = _binding_2[i]
-		local _binding_3 = obj
-		d = _binding_3[2]
+		local _binding = obj
+		local _key_1 = i
+		c = _binding[_key_1]
+		local _binding_1 = obj
+		d = _binding_1[2]
 		expect(a).to.equal(1)
 		expect(b).to.equal(1)
 		expect(c).to.equal(1)
@@ -137,6 +160,11 @@ return function()
 		expect(bar.d).to.equal(4)
 		expect(bar.e).to.equal(5)
 		expect(bar.f).to.equal(6)
+		local _object_1 = table.clone(foo)
+		setmetatable(_object_1, nil)
+		local narrowed = _object_1
+		expect(narrowed.a).to.equal(1)
+		expect(narrowed.b ~= nil).to.equal(true)
 	end)
 	it("should support spread with non-objects", function()
 		local foo1 = {
@@ -307,8 +335,8 @@ return function()
 			local b = {
 				k = o,
 			}
-			local _k = b.k
-			expect(_k[i](_k, 5)).to.equal(1)
+			local _self = b.k
+			expect(_self[i](_self, 5)).to.equal(1)
 			expect(o[i](o, 5)).to.equal(2)
 			expect(o:f(5)).to.equal(3)
 			expect(o.g(5)).to.equal(4)
@@ -349,8 +377,8 @@ return function()
 		o["$v"] += 1
 		local y = o["$v"]
 		expect(y).to.equal(6)
-		local _o = k.o
-		expect(_o["$"](_o)).to.equal(7)
+		local _self = k.o
+		expect(_self["$"](_self)).to.equal(7)
 		local _exp = k.o
 		local _original_2 = _exp["$v"]
 		_exp["$v"] += 1
@@ -367,8 +395,8 @@ return function()
 		_exp_3["$v"] += 1
 		local b = _exp_3["$v"]
 		expect(b).to.equal(11)
-		local _ = fo()
-		expect(_["$"](_)).to.equal(12)
+		local _self_1 = fo()
+		expect(_self_1["$"](_self_1)).to.equal(12)
 		local _exp_4 = fo()
 		local _original_4 = _exp_4["$v"]
 		_exp_4["$v"] += 1
@@ -386,8 +414,8 @@ return function()
 		local d = _exp_7["$v"]
 		expect(d).to.equal(16)
 		expect(i).to.equal(5)
-		local _o_1 = fk().o
-		expect(_o_1["$"](_o_1)).to.equal(17)
+		local _self_2 = fk().o
+		expect(_self_2["$"](_self_2)).to.equal(17)
 		local _exp_8 = fk().o
 		local _original_6 = _exp_8["$v"]
 		_exp_8["$v"] += 1
@@ -417,9 +445,8 @@ return function()
 		local _object = {}
 		local _left = a
 		i += 1
-		local _exp = i
 		a = 9
-		_object[_left] = `{_exp}{a}`
+		_object[_left] = `{i}{a}`
 		local b = _object
 		local c = {
 			[a] = 1,
@@ -439,8 +466,9 @@ return function()
 	end)
 	it("should support composing objects with methods and callbacks", function()
 		local function add(self, n)
-			self.n += n
-			return self.n
+			local _result = self.n + n
+			self.n = _result
+			return _result
 		end
 		local mul = function(self, n)
 			self.n *= n

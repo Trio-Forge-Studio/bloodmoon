@@ -1,18 +1,21 @@
 -- CASE 3
--- Compiled with roblox-ts v3.0.0
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
 			expect(1 + 5).to.equal(6)
 			expect(22 + 44).to.equal(66)
+			local a = 1
+			local b = 1
+			expect(a + b).to.equal(2)
 		end
 	end
 end
 return {
 	test = test,
 }
--- CASE 8
--- Compiled with roblox-ts v3.0.0
+-- CASE 12
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -24,8 +27,8 @@ end
 return {
 	test = test,
 }
--- CASE 13
--- Compiled with roblox-ts v3.0.0
+-- CASE 17
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -37,8 +40,8 @@ end
 return {
 	test = test,
 }
--- CASE 18
--- Compiled with roblox-ts v3.0.0
+-- CASE 22
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -50,8 +53,8 @@ end
 return {
 	test = test,
 }
--- CASE 23
--- Compiled with roblox-ts v3.0.0
+-- CASE 27
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -63,8 +66,8 @@ end
 return {
 	test = test,
 }
--- CASE 28
--- Compiled with roblox-ts v3.0.0
+-- CASE 32
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -76,8 +79,8 @@ end
 return {
 	test = test,
 }
--- CASE 35
--- Compiled with roblox-ts v3.0.0
+-- CASE 39
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -94,8 +97,8 @@ end
 return {
 	test = test,
 }
--- CASE 43
--- Compiled with roblox-ts v3.0.0
+-- CASE 47
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -111,8 +114,8 @@ end
 return {
 	test = test,
 }
--- CASE 51
--- Compiled with roblox-ts v3.0.0
+-- CASE 55
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -129,8 +132,8 @@ end
 return {
 	test = test,
 }
--- CASE 59
--- Compiled with roblox-ts v3.0.0
+-- CASE 63
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -146,8 +149,8 @@ end
 return {
 	test = test,
 }
--- CASE 69
--- Compiled with roblox-ts v3.0.0
+-- CASE 73
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -162,8 +165,8 @@ end
 return {
 	test = test,
 }
--- CASE 76
--- Compiled with roblox-ts v3.0.0
+-- CASE 80
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -178,8 +181,8 @@ end
 return {
 	test = test,
 }
--- CASE 83
--- Compiled with roblox-ts v3.0.0
+-- CASE 87
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -194,8 +197,8 @@ end
 return {
 	test = test,
 }
--- CASE 90
--- Compiled with roblox-ts v3.0.0
+-- CASE 94
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -210,8 +213,8 @@ end
 return {
 	test = test,
 }
--- CASE 97
--- Compiled with roblox-ts v3.0.0
+-- CASE 101
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
@@ -226,8 +229,8 @@ end
 return {
 	test = test,
 }
--- CASE 104
--- Compiled with roblox-ts v3.0.0
+-- CASE 108
+-- Compiled with roblox-ts v3.0.0-dev-d850993
 local function test()
 	do
 		do
