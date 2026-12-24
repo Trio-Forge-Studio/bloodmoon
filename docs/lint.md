@@ -98,22 +98,34 @@ Other differences:
 
 ## General rules
 
-Those of [ESLint](https://github.com/eslint/eslint) 10.17.0 and
-[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 that are here, held to the
-real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 and
+[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 that are here,
+held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
 
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
+| `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `no-ex-assign` | error | | | |
 | `no-unassigned-vars` | error | | | |
 | `no-undef-init` | off | | yes | |
 | `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
+| `unused-imports/no-unused-imports` | off | | yes | see below |
+| `unused-imports/no-unused-vars` | off | | | see below |
 
 `@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
 refuses the usual name for it, `self`.
+
+`unused-imports/no-unused-imports` says of imports what `@typescript-eslint/no-unused-vars` does, and takes them out.
+`unused-imports/no-unused-vars` says the rest. Who has these two switches the first off. All three take `vars`,
+`varsIgnorePattern`, `args`, `argsIgnorePattern`, `caughtErrors`, `caughtErrorsIgnorePattern`,
+`destructuredArrayIgnorePattern` and `ignoreRestSiblings`, or the word `all` or `local`. They have four more there, which
+are refused here: `enableAutofixRemoval`, `ignoreClassWithStaticInitBlock`, `ignoreUsingDeclarations` and
+`reportUsedIgnorePattern`. A pattern may hold characters, `.`, `[...]`, `(...)`, `|`, `^`, `$`, `*`, `+`, `?`, `\w`, `\d`
+and `\s`. Any other is refused. Nothing is said here of names that only a comment `/* global name */` declares.
 
 ## Where our fix is not the plugin's
 
@@ -140,6 +152,8 @@ same, also in its spaces.
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
   what it reports, and there it comes to as many as it counts parts of the declaration.
+- `unused-imports/no-unused-imports`: `import a, { b }from "c"` becomes `import a from "c"`, not `import afrom "c"`. None
+  between a statement that ends without a semicolon and a line that would then belong to it, such as `(a as F)()`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule

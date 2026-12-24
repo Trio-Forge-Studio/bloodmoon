@@ -111,6 +111,11 @@ priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Uncl
         if value.as_str() is .Some(word) && words.contains(word) { return }
         fail Unclear { text: "takes ${std.text.join(["\"$w\"" for w in words], " or ")} as \"$name\"" }
     }
+    if rule.patterns.contains(name) {
+        let .Some(text) = value.as_str() else { fail Unclear { text: "takes a pattern as \"$name\"" } }
+        let _ = pattern_of(text) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
+        return
+    }
     if value.as_bool() is .None { fail Unclear { text: "takes true or false as \"$name\"" } }
 }
 
@@ -198,6 +203,10 @@ test "settings that mean nothing are refused" {
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": [1, { \"a\": 1 }] } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" has no option \"a\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"destructuring\": \"some\" }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes \"any\" or \"all\" as \"destructuring\""
     assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"ignoreReadBeforeAssign\": 1 }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes true or false as \"ignoreReadBeforeAssign\""
+    let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"a{2}\"")).contains("cannot read \"argsIgnorePattern\": a pattern may hold characters")
+    assert shown(unused.replace("OPTION", "\"reportUsedIgnorePattern\": true")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" has no option \"reportUsedIgnorePattern\""
 }
 
 test "rules that are not here are told of, but for those the compiler stands in for" {
