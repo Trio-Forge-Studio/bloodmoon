@@ -73,7 +73,7 @@ the real one says of the files in `golden/lint`, and the tests compare.
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
 | `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
-| `roblox-ts/no-any` | error | | yes |
+| `roblox-ts/no-any` | error | | with `fixToUnknown` |
 | `roblox-ts/no-array-pairs` | error | yes | |
 | `roblox-ts/no-enum-merging` | off, refused | | |
 | `roblox-ts/no-export-assignment-let` | off, refused | | |
@@ -102,9 +102,10 @@ Of undeclared scopes the compiler lets imports pass that leave no Luau, such as 
 `[a, ...b] = list`, which `no-unsupported-syntax` is against, and a namespace of types beside a value of its
 name, which `no-namespace-merging` and `no-enum-merging` are against.
 
-Options, as in the plugin:
+Options, as in the plugin but for `fixToUnknown`:
 
-- `roblox-ts/no-any`: `{ "fixToUnknown": false }` to have no fix.
+- `roblox-ts/no-any`: `{ "fixToUnknown": true }` to have the fix. The plugin has it without being asked, but
+  `unknown` leaves code that does not compile wherever such a value is used.
 - `roblox-ts/no-user-defined-lua-tuple`: `{ "shouldFix": false }` to have no fix, and
   `{ "allowTupleMacro": true }` to allow `$tuple`.
 - `roblox-ts/prefer-get-players`: `{ "validateType": true }`, to go by the type and not by the name `Players`.
@@ -135,9 +136,9 @@ same, also in its spaces.
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
   `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
-- `no-any`: none where `unknown` does not do for `any`: in the parameters of a function type, as in
-  `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and `any extends T ? A : B`,
-  and for a cast to `any` in a place that asks for a type.
+- `no-any`: none without `fixToUnknown`, and none where `unknown` does not do for `any`: in the parameters of a
+  function type, as in `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and
+  `any extends T ? A : B`, and for a cast to `any` in a place that asks for a type.
 - `no-for-in`: `for ((k) in (o))` becomes `for ((k) of (o))`, not `for ((k of o))`, and `for (k in a, b)` becomes
   `for (k of (a, b))`. Comments between the two stay.
 - `no-function-expression-name`: none for a function that uses its own name, such as one that calls itself.
@@ -180,3 +181,5 @@ same, also in its spaces.
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
    reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
+4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
+   `golden/public.json`: rule, place and text of every problem.

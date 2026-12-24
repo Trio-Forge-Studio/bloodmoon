@@ -18,6 +18,7 @@ export function flagged() {
 	const h = Players.GetChildren?.();
 	const i = Players[(GetChildren)]();
 	Players.GetChildren(1, Players.GetChildren());
+	Players . /* all */ GetCh\u0069ldren();
 	return [a, b, c, d, e, f, g, h, i];
 }
 
