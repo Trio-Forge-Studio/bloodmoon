@@ -1,0 +1,37 @@
+// What `typeof this.x` finds in the types that functions and members are written with.
+interface Sig<F extends (...args: any) => any = () => void> { fire(this: Sig<F>, ...args: Parameters<F>): void }
+interface SigMaker { new <F extends (...args: any) => any = () => void>(): Sig<F> }
+declare const Sig: SigMaker;
+interface Has { n: number }
+declare const none: never;
+// ---
+class A { a = 1; s = <Sig<(x: typeof this.a) => void>>new Sig(); }⏎new A().s.fire("");
+class A { a = 1; s = new Sig<(x: typeof this.a) => void>(); }⏎new A().s.fire("");
+class A { a = 1; s: Sig<(x: typeof this.a) => void> = new Sig(); }⏎new A().s.fire("");
+class A { a = 1; s = new Sig() as Sig<(x: typeof this.a) => void>; }⏎new A().s.fire("");
+class A { a = 1; s: (x: typeof this.a) => typeof this.a = none; }⏎const e: never = new A().s;
+class A { a = 1; s: (x: (y: typeof this.a) => void) => void = none; }⏎const e: never = new A().s;
+class A { a = 1; s: new (x: typeof this.a) => Has = none; }⏎const e: never = new A().s;
+class A { static a = 1; static s: (x: typeof this.a) => void = none; }⏎const e: never = A.s;
+class A { a = 1; s: { f: typeof this.a } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { f: (x: typeof this.a) => void } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { f(x: typeof this.a): void } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { (x: typeof this.a): void } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { new (x: typeof this.a): Has } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { [key: string]: typeof this.a } = none; }⏎const e: never = new A().s;
+class A { a = 1; m(x: (y: typeof this.a) => void) { const e: never = x; } }⏎print(A);
+class A { a = 1; m() { const e: (y: typeof this.a) => void = none; const f: never = e; } }⏎print(A);
+class A { a = 1; m() { type T = (y: typeof this.a) => void; const f: never = none as T; } }⏎print(A);
+class A { a = 1; m() { const f = (x: (y: typeof this.a) => void) => x; const e: never = f; } }⏎print(A);
+class A { a = 1; constructor(readonly x: (y: typeof this.a) => void) {} }⏎const e: never = new A(none).x;
+class A { a = 1; s: Array<typeof this.a> = none; t: [typeof this.a, string] = none; }⏎const e: never = new A().s, f: never = new A().t;
+function f(this: Has, x: (y: typeof this.n) => void) { const e: never = x; }⏎print(f);
+function f(this: Has) { const x: (y: typeof this.n) => typeof this.n = none; const e: never = x; }⏎print(f);
+function f(this: Has) { const x: { a: typeof this.n } = none; const e: never = x; }⏎print(f);
+function f() { const x: (y: typeof this) => void = none; return x; }⏎print(f);
+let f: (this: Has, y: typeof this.n) => void = none;⏎print(f);
+const o = { n: 1, f(this: Has, x: (y: typeof this.n) => void) { const e: never = x; } };⏎print(o);
+interface I { n: number; f: (x: typeof this.n) => void }⏎const e: never = (none as I).f;
+type I = { n: number; f: (x: typeof this.n) => void };⏎const e: never = (none as I).f;
+class A { a = 1; s: (x: this) => void = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { f: (x: this) => void } = none; }⏎const e: never = new A().s;
