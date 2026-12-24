@@ -47,26 +47,26 @@ function theme(name, type, c) {
 
 export const lightTheme = theme("bloodmoon-light", "light", {
 	bg: "#f3ede7",
-	text: "#1b1517",
-	comment: "#6b6062",
-	keyword: "#93172e",
+	text: "#1a1514",
+	comment: "#6b6362",
+	keyword: "#a8201f",
 	string: "#4d6420",
 	number: "#8a4b0f",
 	function: "#2a4f80",
 	type: "#1d6964",
-	punct: "#5a4f52",
+	punct: "#5a5150",
 	selection: "#e6ded8",
 });
 
 export const darkTheme = theme("bloodmoon-dark", "dark", {
-	bg: "#1f0e26",
-	text: "#ece4de",
-	comment: "#a894a6",
-	keyword: "#f58b4f",
+	bg: "#141010",
+	text: "#ece6e1",
+	comment: "#968d8a",
+	keyword: "#e9a29c",
 	string: "#b5c785",
-	number: "#e7a867",
+	number: "#d9bf8f",
 	function: "#9cbbe6",
 	type: "#82c9c2",
-	punct: "#b4a9a7",
-	selection: "#3a1e3e",
+	punct: "#b4aba8",
+	selection: "#2e2625",
 });
