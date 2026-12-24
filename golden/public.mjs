@@ -106,6 +106,9 @@ const sorted = text => {
 	return print.printFile(done.transformed[0]);
 };
 
+/// Luau without its comments and blank lines, to tell those apart from code that differs.
+const bare = text => text.replace(/--\[(=*)\[[\s\S]*?\]\1\]|--[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\[(=*)\[[\s\S]*?\]\2\]/g, m => (m.startsWith("--") ? "" : m)).split("\n").map(l => l.trimEnd()).filter(l => l).join("\n");
+
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
 /// What a compiler says against a project, one line each: `path:line:col: CODE: text`.
 const problems = (text, dir) => {
@@ -180,12 +183,13 @@ const judge = p => {
 			if (i < 0 && a.length === b.length) continue;
 			const n = i < 0 ? a.length : i;
 			const moved = f.endsWith(".d.ts") && sorted(a.join("\n")) === sorted(b.join("\n"));
-			add(moved ? "declarations in another order" : `different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
+			const told = /\.luau?$/.test(f) && bare(a.join("\n")) === bare(b.join("\n"));
+			add(moved ? "declarations in another order" : told ? "different comments" : `different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
 		}
 		for (const f of made) add(`extra: ${path.extname(f)}`, `extra ${f}`);
-		const luau = [...r.causes.keys()].some(why => !/^(different declarations|declarations in another order|(missing|extra): \.ts)$/.test(why));
+		const luau = [...r.causes.keys()].some(why => !/^(different comments|different declarations|declarations in another order|(missing|extra): \.ts)$/.test(why));
 		const moved = [...r.causes.keys()].every(why => why === "declarations in another order");
-		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : "different declarations" };
+		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : r.causes.has("different comments") ? "different comments" : "different declarations" };
 	}
 	if (ours.ok) { add("accepted, though roblox-ts refuses it", right.said.trim().slice(0, 600)); return { ...r, is: "accepted" }; }
 	stops();

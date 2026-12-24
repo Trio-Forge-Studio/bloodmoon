@@ -1,0 +1,100 @@
+namespace check
+
+// What TypeScript asks of a project whose `target` is older than ES2022: the values of class
+// fields are then set in the constructor, after its parameters are declared.
+
+/// Whether the project of the file that holds `id` compiles class fields the old way.
+pub fn sets_fields(a: syntax.Ast, id: u32) -> bool { a.files[a.file_of(id)].rules.sets_fields }
+
+/// Reports the name `id` in the value of a field when the constructor, which that value moves
+/// into, has a variable of that name. `sym` is what it means where it stands.
+pub fn Bound.check_moved(mut b: Bound, a: syntax.Ast, id: u32, name: str, sym: u32) -> bool {
+    if !sets_fields(a, id) { return false }
+    let at = id
+    while !(a.nodes[at].data is .File(_)) {
+        let up = a.parent(at)
+        if a.nodes[up].data is .CField { key, init: .Some(e), mods, .. } && e == at && !mods.is_static {
+            // It may stand for something declared inside that value.
+            if sym != NO_SYM && a.within(b.syms[sym].decls[0], e) { return false }
+            if ctor_declares(a, a.parent(up), name) {
+                b.report(id, 2301, "Initializer of instance member variable '${a.text(key)}' cannot reference identifier '$name' declared in the constructor.")
+                return true
+            }
+        }
+        at = up
+    }
+    false
+}
+
+/// Whether the constructor of `class` has a parameter or a variable called `name`.
+priv fn ctor_declares(a: syntax.Ast, class: u32, name: str) -> bool {
+    let .Class { members, .. } = a.nodes[class].data else { return false }
+    for m in members {
+        let .Ctor { func, .. } = a.nodes[m].data else { continue }
+        let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { continue }
+        for p in params {
+            if a.nodes[p].data is .Param { name: held, .. } && holds_name(a, held, name) { return true }
+        }
+        for s in a.children(body) {
+            match a.nodes[s].data {
+                .Var { .. } => {
+                    for d in a.children(s) {
+                        if a.nodes[d].data is .Decl { name: held, .. } && holds_name(a, held, name) { return true }
+                    }
+                }
+                .Func { name: .Some(n), .. } | .Class { name: .Some(n), .. } => {
+                    if holds_name(a, n, name) { return true }
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+priv fn holds_name(a: syntax.Ast, held: u32, name: str) -> bool {
+    match a.nodes[held].data {
+        .Ident(text) => text == name
+        .ObjPat(items) | .ArrPat(items) => items.any({ i => a.nodes[i].data is .PatItem { name: inner, .. } && holds_name(a, inner, name) })
+        _ => false
+    }
+}
+
+/// Checks where the constructor `m` of a derived class calls `super`, which has to come first
+/// when values of fields move in after it.
+pub fn Checker.super_first(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) {
+    if !sets_fields(a, m) { return }
+    let .Ctor { func, .. } = a.nodes[m].data else { return }
+    let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { return }
+    let moved = members.any({ f => a.nodes[f].data is .CField { init: .Some(_), mods, .. } && !mods.is_static }) || params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } })
+    if !moved { return }
+    let .Some(call) = first_super(a, body) else { return }
+    let up = a.parent(a.skip_up(call))
+    if !(a.nodes[up].data is .Eval(_)) || a.parent(up) != body {
+        c.report(call, 2401, "A 'super' call must be a root-level statement within a constructor of a derived class that contains initialized properties, parameter properties, or private identifiers.")
+        return
+    }
+    for s in a.children(body) {
+        if a.nodes[s].data is .Eval(e) && a.nodes[a.skip_down(e)].data is .Call { callee, .. } && a.nodes[callee].data is .Super { return }
+        if uses_this(a, s) { break }
+    }
+    c.report(m, 2376, "A 'super' call must be the first statement in the constructor to refer to 'super' or 'this' when a derived class contains initialized properties, parameter properties, or private identifiers.")
+}
+
+priv fn first_super(a: syntax.Ast, id: u32) -> Option<u32> {
+    if a.nodes[id].data is .Call { callee, .. } && a.nodes[callee].data is .Super { return .Some(id) }
+    if a.nodes[id].data is .Func { .. } | .Class { .. } { return .None }
+    for child in a.children(id) {
+        if first_super(a, child) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// Whether `this` or `super` stands under `id`, and not in a function of its own.
+priv fn uses_this(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .This | .Super => true
+        .Func { .. } | .Class { .. } => false
+        _ => a.children(id).any({ k => uses_this(a, k) })
+    }
+}
