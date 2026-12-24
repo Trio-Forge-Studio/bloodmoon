@@ -389,19 +389,50 @@ local function make(host)
 			and not class_name(received)
 	end
 
-	local function split(value, partner, step: string): { string }
-		return string.split(write(show.state(LINES, step), value, partner, "", 0), "\n")
-	end
-
-	-- What changes between two tables, without a heading; nil when both read the same.
-	function show.changes(expected, received): ({ string }?, number, number)
+	-- What changes between two tables, without a heading; nil when both read the same. The last value
+	-- says whether there was more than what is compared.
+	function show.changes(expected, received): ({ string }?, number, number, boolean)
+		local cut = false
+		local function split(value, partner, step: string): { string }
+			local state = show.state(LINES, step)
+			local lines = string.split(write(state, value, partner, "", 0), "\n")
+			cut = cut or state.values < 0
+			return lines
+		end
 		-- Compared without indent, a value that only moved one level deeper is not a change.
-		return compare(
+		local lines, removed, added = compare(
 			split(expected, received, "  "),
 			split(received, expected, "  "),
 			split(expected, received, ""),
 			split(received, expected, "")
 		)
+		return lines, removed, added, cut
+	end
+
+	-- For values too large to compare as text: the keys to the first place where they differ, and both sides.
+	local function first_difference(a, b, seen): (string?, any, any)
+		if a == b or (a ~= a and b ~= b) or seen[a] then
+			return nil
+		elseif not show.has_lines(a, b) then
+			local matcher, other = if asymmetric(a) then a else b, if asymmetric(a) then b else a
+			if asymmetric(matcher) and matcher:asymmetricMatch(other) then
+				return nil
+			end
+			return "", a, b
+		end
+		seen[a] = true
+		for key, value in next, a do
+			local path, left, right = first_difference(value, rawget(b, key), seen)
+			if path then
+				return `[{show.line(key, BRIEF)}]{path}`, left, right
+			end
+		end
+		for key, value in next, b do
+			if rawget(a, key) == nil then
+				return `[{show.line(key, BRIEF)}]`, nil, value
+			end
+		end
+		return nil
 	end
 
 	local function heading(expected_label, received_label, removed: number, added: number): string
@@ -428,7 +459,14 @@ local function make(host)
 				return `{wanted}: {quoted(expected, from)}\n{came}: {quoted(received, from)}`
 			end
 		elseif show.has_lines(expected, received) then
-			lines, removed, added = show.changes(expected, received)
+			local cut
+			lines, removed, added, cut = show.changes(expected, received)
+			if not lines and cut then
+				local path, a, b = first_difference(expected, received, {})
+				if path then
+					return `Both are long, and first differ at {path}\n\n{wanted}: {show.line(a)}\n{came}: {show.line(b)}`
+				end
+			end
 		end
 		if lines then
 			return heading(wanted, came, removed, added) .. table.concat(lines, "\n")

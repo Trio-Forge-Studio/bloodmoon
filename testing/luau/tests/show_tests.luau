@@ -235,6 +235,19 @@ function tests.difference_of_large_values_ends()
 	assert(string.find(text, "… 11802 more lines$"), string.sub(text, -100))
 end
 
+function tests.difference_beyond_what_is_compared()
+	local expected, received = {}, {}
+	for number = 1, 30000 do
+		expected[number] = { x = number }
+		received[number] = { x = number }
+	end
+	received[29000].x = 0
+	is(
+		show.difference(expected, received),
+		'Both are long, and first differ at [29000]["x"]\n\nExpected: 29000\nReceived: 0'
+	)
+end
+
 -- Against a slow and simple count of the lines two lists share.
 function tests.difference_is_the_shortest()
 	local random = 7
