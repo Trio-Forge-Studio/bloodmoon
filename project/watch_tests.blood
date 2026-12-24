@@ -1,0 +1,52 @@
+namespace project
+
+const HOME: str = "/work/game"
+
+priv fn write_at(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$HOME/$name"
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+test "a change to what a build read is seen, and none to what it wrote or to packages" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null } {
+        write_at("package.json", "{ \"name\": \"game\" }")?
+        write_at("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
+        write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+        for p in ["types", "compiler-types"] { write_at("node_modules/@rbxts/$p/index.d.ts", "")? }
+        write_at("src/a.ts", "export const a = 1;\n")?
+        write_at("src/deep/b.txt", "copied")?
+        let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
+        let args: Vec<str> = ["-p", HOME.clone()]
+        let built = watched_build(args, "/work", .Plain, mut held)
+        assert built.1 == 0
+        assert std.sys.Fs.exists("$HOME/out/a.luau")?
+        assert !look(mut built.0, true)
+        for name in ["out/a.luau", "out/old.luau", "include/Promise.lua", "node_modules/@rbxts/types/index.d.ts", "node_modules/added/index.d.ts"] {
+            write_at(name, "changed")?
+            assert !look(mut built.0, true)
+        }
+        for name in ["src/a.ts", "src/new.ts", "src/deep/new.txt", "src/deep/b.txt", "tsconfig.json", "default.project.json", "package.json"] {
+            write_at(name, "{ }")?
+            assert look(mut built.0, true)
+            assert !look(mut built.0, true)
+        }
+        std.sys.Fs.remove("$HOME/src/new.ts")?
+        assert look(mut built.0, true)
+        // A project that cannot be read is watched too.
+        let broken = watched_build(args, "/work", .Plain, mut held)
+        assert broken.1 > 0
+        write_at("tsconfig.json", "{ \"compilerOptions\": { } }")?
+        assert look(mut broken.0, true)
+    }
+}
+
+test "the words for watching" {
+    assert is_watch(["-w"]) && is_watch(["build", "--watch", "--usePolling"])
+    assert !is_watch([]) && !is_watch(["--watch=false"])
+    let why = try {
+        let _ = command(["--usePolling"], ".")?
+        ""
+    } catch { Refused { text, .. } => text }
+    assert why.contains("usePolling -> watch")
+}

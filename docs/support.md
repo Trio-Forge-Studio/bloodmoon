@@ -91,7 +91,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   type out.
 - In projects: `.d.ts` files among the sources together with `declaration`,
   `declarationMap`, Flamework in projects that refer to each other, transformers but Flamework's,
-  watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
+  `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,

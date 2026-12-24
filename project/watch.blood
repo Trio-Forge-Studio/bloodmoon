@@ -1,0 +1,154 @@
+namespace project
+
+// Building again after each change, as roblox-ts does with `--watch`. What to look at is what the
+// last build asked about files, but for its output and for packages, which roblox-ts does not
+// watch either; the build itself still sees what changed there.
+
+/// How long to wait between two looks, in milliseconds: at first, and when nothing has changed
+/// for LISTED looks, as each asks the system about every file. A save is seen within 0.3 s.
+const SOON: i64 = 100
+const PAUSE: i64 = 240
+/// How long files have to stay as they are before a build: an editor may write several.
+const QUIET: i64 = 50
+/// Every how many looks folders are listed: not all file systems tell when names in one change.
+const LISTED: u64 = 20
+
+/// Whether `args` ask to build again after each change.
+pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } catch { Refused { .. } => false } }
+
+/// Builds the project that `args` name, now and after each change. Returns, with an exit status,
+/// only when the project cannot be read to begin with.
+pub fn watch(args: Vec<str>, here: str, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    try { try_project(args, here)? } catch {
+        why => {
+            std.sys.Stdio.eprintln(why.show(style))
+            return 1
+        }
+    }
+    let held = Held { is_kept: true }
+    let news = "Starting compilation in watch mode..."
+    loop {
+        if !say(news, style) { return 1 }
+        let eyes = watched_build(args, here, style, mut held)
+        let wrong = eyes.1
+        if !say("Found $wrong error${if wrong == 1 { "" } else { "s" }}. Watching for file changes.", style) { return 1 }
+        wait(mut eyes.0)
+        news = "File change detected. Starting incremental compilation..."
+    }
+}
+
+/// Reads the project, but not its code.
+priv fn try_project(args: Vec<str>, here: str) needs { std.sys.Fs } fails { Refused } {
+    let cmd = command(args, here)?
+    let notes = ""
+    try { let _ = read_graph(find_config(cmd)?, cmd, real_path(here), mut notes)? } catch {
+        Refused { text, files, problems } => fail Refused { text, files, problems }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
+    }
+}
+
+/// One build: what to look at after it, and how many errors it has.
+pub fn watched_build(args: Vec<str>, here: str, style: report.Style, mut held: Held) -> (Vec<Asked>, u64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+    held.before = std.time.wall_ns() - STEP
+    let state = blank_trace()
+    let wrong: u64 = 0
+    let text = provide { Traced(state.share()) } {
+        try { build_with(command(args, here)?, mut held)? } catch {
+            why => {
+                wrong = why.count()
+                why.show(style)
+            }
+        }
+    }
+    let t = trace_in(move state)
+    if text != "" { std.sys.Stdio.eprintln(text.trim()) }
+    let _ = t.settle()
+    (eyes_of(t, held), wrong)
+}
+
+/// How many errors there are.
+priv fn Refused.count(r: Refused) -> u64 {
+    let n = r.problems.len()
+    for line in r.text.lines() {
+        if line.starts_with("error") || line.contains(": error") { n += 1 }
+    }
+    std.num.max(n, 1)
+}
+
+/// Says a line the way TypeScript's watch does. Answers whether anyone can still hear it.
+priv fn say(text: str, style: report.Style) -> bool needs { std.sys.Stdio, std.sys.Clock } {
+    let at = std.sys.Clock.wall()
+    let now = std.time.local(at) catch { std.sys.IoError { .. } => std.time.utc(at) }
+    let hour = (now.time.hour + 11) % 12 + 1
+    let time = std.time.format_civil(now, "$hour:%M:%S ${if now.time.hour < 12 { "AM" } else { "PM" }}")
+    let shown = if style == report.Style.Color { "[\x1b[90m$time\x1b[0m]" } else { "[$time]" }
+    try {
+        std.sys.Stdio.write_out("$shown $text\n\n")?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// The questions of `t` whose answers a change to the project can change, with none that another
+/// of them settles.
+priv fn eyes_of(t: Trace, held: Held) -> Vec<Asked> {
+    let texts: Set<str> = Set.new()
+    // By folder: the links in it.
+    let folders: Map<str, Set<str>> = Map.new()
+    for q in t.asked {
+        if q.ask == Ask.Text { texts.insert(q.path.clone()) }
+        if q.ask == Ask.Names && q.answer.starts_with("=") {
+            let links: Set<str> = Set.new()
+            for n in q.names {
+                if n.starts_with("l") { links.insert(n[1..].clone()) }
+            }
+            folders.insert(q.path.clone(), links)
+        }
+    }
+    let out: Vec<Asked> = []
+    for q in t.asked {
+        if is_unwatched(q.path, held.made) || q.ask == Ask.Real { continue }
+        if q.ask != Ask.Text && q.ask != Ask.Names {
+            if texts.contains(q.path) { continue }
+            // Its folder says that it is there or not.
+            if folders.get_view(rojo.parent(q.path)) is .Some(links) && !links.contains(rojo.base_name(q.path)) { continue }
+        }
+        out.push(q.clone())
+    }
+    out
+}
+
+priv fn is_unwatched(path: str, made: Vec<str>) -> bool {
+    let at = rojo.clean(path)
+    "$at/".contains("/node_modules/") || "$at/".contains("/.git/") || is_in(at, made)
+}
+
+/// Waits until something changes, then until it stays as it is.
+priv fn wait(mut eyes: Vec<Asked>) needs { std.sys.Fs, std.sys.Clock } {
+    let looks: u64 = 0
+    while !look(mut eyes, looks % LISTED == 0) {
+        std.sys.Clock.sleep(std.time.millis(if looks < LISTED { SOON } else { PAUSE }))
+        looks += 1
+    }
+    std.sys.Clock.sleep(std.time.millis(QUIET))
+    while look(mut eyes, false) { std.sys.Clock.sleep(std.time.millis(QUIET)) }
+}
+
+/// Whether any answer is another one than at the last look. `is_whole` when folders are to be
+/// listed whatever they show of themselves.
+pub fn look(mut eyes: Vec<Asked>, is_whole: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let limit = std.time.wall_ns() - STEP
+    let is_other = false
+    for i in 0..eyes.len() {
+        let stamp = stamp_of(eyes[i].path, std.i64.MAX) ?? ""
+        if stamp != "" && stamp == eyes[i].stamp && !(is_whole && eyes[i].ask == Ask.Names) { continue }
+        let now = answer_now(eyes[i].ask, eyes[i].path).0
+        if now != eyes[i].answer {
+            eyes[i].answer = now
+            is_other = true
+        }
+        // The same as before it was read, and old enough that a change will show.
+        let settled = stamp_of(eyes[i].path, limit) ?? ""
+        eyes[i].stamp = if settled == stamp { settled } else { "" }
+    }
+    is_other
+}

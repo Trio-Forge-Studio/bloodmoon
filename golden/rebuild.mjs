@@ -1,11 +1,12 @@
-// node golden/rebuild.mjs EXE [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--steps N] [--seed N] [NAME...]
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
+// With --watch, one EXE that goes on watching builds the first copy instead.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -15,6 +16,8 @@ const option = (name, otherwise) => {
 	const at = args.indexOf(name);
 	return at < 0 ? otherwise : Number(args.splice(at, 2)[1]);
 };
+const watches = args.includes("--watch");
+if (watches) args.splice(args.indexOf("--watch"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -47,11 +50,47 @@ function files(dir) {
 	return out;
 }
 
+const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8" });
-	const said = slashes(`${done.stdout}${done.stderr}`.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
-	return `${done.status}\n${said}`;
+	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
 };
+const pause = ms => new Promise(done => setTimeout(done, ms));
+
+/** A compiler that builds `dir` after each change to it. */
+class Watcher {
+	builds = 0;
+	#out = "";
+	#said = "";
+	constructor(dir, words) {
+		this.dir = dir;
+		this.process = spawn(exe, [...words, "-w"], { cwd: dir });
+		this.process.stdout.setEncoding("utf8").on("data", d => {
+			this.#out += d;
+			for (let at; (at = this.#out.indexOf("\n\n")) >= 0; this.#out = this.#out.slice(at + 2)) {
+				this.is_busy = !this.#out.slice(0, at).endsWith("Watching for file changes.");
+				this.found = Number(/Found (\d+)/.exec(this.#out.slice(0, at))?.[1]);
+				if (this.is_busy) [this.#said, this.builds] = ["", this.builds + 1];
+			}
+		});
+		this.process.stderr.setEncoding("utf8").on("data", d => (this.#said += d));
+	}
+	/** What it says once it has had the time to see a change, and has built. */
+	async rest() {
+		for (let quiet = 0; quiet < 60 && this.process.exitCode === null; quiet++) {
+			if (this.is_busy !== false) quiet = 0;
+			await pause(10);
+		}
+		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
+		return `${this.found === 0 ? 0 : 1}\n${plain(this.dir, this.#said)}`;
+	}
+	async end() {
+		if (this.process.exitCode !== null) return;
+		const ended = new Promise(done => this.process.on("exit", done));
+		this.process.kill();
+		await ended;
+	}
+}
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n) {
@@ -169,29 +208,52 @@ for (const name of fs.readdirSync(here)) {
 		return { title: title.trim(), files: rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
+	const watcher = watches ? new Watcher(again, usual) : undefined;
+	await watcher?.rest();
 	const past = [];
 	let stood = 0;
 	let good = 0;
 	for (let n = 1; n <= steps; n++) {
 		const [what, apply] = edit(again, first, cases, n);
-		const words = below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
+		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
+		const changed = watches && files(again);
 		sides.forEach(apply);
+		if (watches) {
+			// Nobody watches packages and output: the next build sees to them.
+			const now = files(again);
+			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
+			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && now.get(f) !== "a folder" && !f.includes("node_modules"));
+			if (other.some(f => /^(out|include|dist|node_modules|src\/node_modules|flamework.build)(\/|$)/.test(f)) && code.length > 0) {
+				past[past.length - 1] += ` and ${code[0]}`;
+				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);
+			}
+		}
 		fs.rmSync(path.join(fresh, "node_modules/.cache"), { recursive: true, force: true });
 		const kept = path.join(again, "node_modules/.cache/bloodmoon");
 		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => fs.statSync(path.join(kept, f)).mtimeMs).join() : "");
 		const before = stamps();
-		const said = sides.map(side => run(side, words));
-		if (before === stamps()) stood++;
+		const builds = watcher?.builds;
+		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
+		const compare = () => {
+			const [a, b] = sides.map(files);
+			return [...new Set([...a.keys(), ...b.keys()])].filter(f => a.get(f) !== b.get(f));
+		};
+		let differs = compare();
+		// The machine may be busy with other things.
+		for (let i = 0; watches && i < 10 && (said[0] !== said[1] || differs.length > 0); i++) {
+			said[0] = await watcher.rest();
+			differs = compare();
+		}
+		if (watches ? builds === watcher.builds : before === stamps()) stood++;
 		if (said[1].startsWith("0\n")) good++;
-		const [a, b] = sides.map(files);
-		const differs = [...new Set([...a.keys(), ...b.keys()])].filter(f => a.get(f) !== b.get(f));
 		if (said[0] === said[1] && differs.length === 0) continue;
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
 		if (said[0] !== said[1]) console.log(`leaning on the last build: ${said[0].slice(0, 600)}\nin full: ${said[1].slice(0, 600)}`);
 		break;
 	}
+	await watcher?.end();
 	console.log(`${name}: ${past.length} steps, ${good} of them right, ${stood} without a build`);
 }
 fs.rmSync(temp, { recursive: true, force: true });
