@@ -123,7 +123,7 @@ declare const c: C;
 { declare const [a]: number[]; }
 { declare const { a }: { a: number }; }
 { let [a]; }
-{ for (const [a] in ab) {} } // differs: the place or code
+{ for (const [a] in ab) {} }
 { const h = ([a], b: number) => a; }
 { const h = function ({ x }: typeof o, { x: y }: typeof o) { const z: string = x + y; }; }
 { void ([n] = [""]); }

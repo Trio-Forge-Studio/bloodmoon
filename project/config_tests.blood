@@ -52,5 +52,22 @@ test "wrong options are refused as TypeScript does" {
         assert read(r#"{"include":["nope"]}"#)? == r#"error TS18003: No inputs were found in config file '/p/tsconfig.json'. Specified 'include' paths were '["nope"]' and 'exclude' paths were '[]'."#
         assert read(r#"{"extends":"./tsconfig.json"}"#)?.contains("TS18000: Circularity detected")
         assert read(r#"{"include":["src/**"]}"#)?.contains("TS5010")
+        // To leave out a folder that way is right.
+        put("/p/t/b.ts", "")?
+        put("/p/u/t/c.ts", "")?
+        assert read(r#"{"exclude":["t/**"]}"#)? == "/p/a.ts /p/u/t/c.ts" && read(r#"{"exclude":["**/t/**"]}"#)? == "/p/a.ts"
+    }
+}
+
+test "an extended package gives what it exports" {
+    provide { std.sys.MemFs } {
+        put("/p/a.ts", "")?
+        put("/p/node_modules/@s/cfg/package.json", r#"{"exports":{"./game":"./all/game.json"}}"#)?
+        put("/p/node_modules/@s/cfg/all/game.json", r#"{"compilerOptions":{"strict":true,"outDir":"${configDir}/out"}}"#)?
+        put("/p/node_modules/@s/cfg/hidden.json", "{}")?
+        assert read(r#"{"extends":"@s/cfg/game"}"#)? == "/p/a.ts"
+        let c = load("/p/tsconfig.json")?
+        assert c.is_on("strict") && c.text("outDir") == "/p/out"
+        assert read(r#"{"extends":"@s/cfg/hidden.json"}"#)?.contains("TS6053: File '@s/cfg/hidden.json' not found.")
     }
 }

@@ -207,7 +207,7 @@ priv fn body_of(a: syntax.Ast, m: u32) -> Option<u32> {
 
 /// A member's name, after `static` when it is one. Every constructor has the same.
 pub fn Checker.full_name(mut c: Checker, a: syntax.Ast, m: u32) -> str {
-    if a.nodes[m].data is .Ctor { .. } { return "constructor()" }
+    if a.nodes[m].data is .Ctor { mods, .. } { return if mods.is_static { "static constructor()" } else { "constructor()" } }
     let .Some(key) = key_of(a, m) else { return "" }
     let .Some(name) = c.key_name(a, key) else { return "" }
     if is_static(a, m) { "static $name" } else { name }
@@ -247,12 +247,11 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
     }
     let is_ctor = a.nodes[group[0]].data is .Ctor { .. }
     if whole.len() > 1 {
-        for m in whole {
+        for m in group {
             if is_ctor { c.report(m, 2392, "Multiple constructor implementations are not allowed.") } else { c.report(key_of(a, m) ?? m, 2393, "Duplicate function implementation.") }
         }
-        return
     }
-    if group.len() == 1 { return }
+    if group.len() == whole.len() || group.len() == 1 { return }
     let model = if whole.len() > 0 { whole[0] } else { group[0] }
     for m in group {
         if access_of_any(a, m) != access_of_any(a, model) { c.report(key_of(a, m) ?? m, 2385, "Overload signatures must all be public, private or protected.") }
@@ -262,7 +261,7 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
     if whole.len() == 0 || declared { return }
     let mine = c.func_sig(a, whole[0])
     for m in group {
-        if m == whole[0] { continue }
+        if body_of(a, m) is .Some(_) { continue }
         if !c.implements(a, mine, c.func_sig(a, m)) {
             c.report(m, 2394, "This overload signature is not compatible with its implementation signature.")
             return
@@ -300,6 +299,8 @@ priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u6
             }
         }
     }
+    // Nor for a name that only the running program knows.
+    if !is_ctor && a.nodes[label].data is .Computed(_) && c.key_name(a, label) is .None { return }
     if is_ctor { c.report(m, 2390, "Constructor implementation is missing.") } else { c.report(label, 2391, "Function implementation is missing or not immediately following the declaration.") }
 }
 

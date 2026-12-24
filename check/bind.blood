@@ -185,6 +185,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
             b.declare_imports(a, stmts)
             b.note_lists(a, stmts)
             b.exports.push(b.list_exports(a, i, stmts))
+            if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
         } else {
             b.exports.push(Exports {})
         }
@@ -457,6 +458,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
     if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
+            // One that is missing has been told of.
+            if name == "" { return }
             if name.starts_with("#") { return b.check_private(a, id) }
             let found = b.find(name, .Value)
             if sets_fields(a, id) && b.check_moved(a, id, name, found ?? NO_SYM) { return }
@@ -488,11 +491,12 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .MField { key, ty, .. } => {
             b.untyped_field(a, id)
-            b.visit_key(a, key)
+            b.check_mapping(a, id, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit_opt(a, ty)
         }
         .MMethod { key, func, .. } => {
-            b.visit_key(a, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit(a, func)
         }
         .Func { kind, name: own, type_params, params, ret, body, .. } => {
@@ -580,12 +584,15 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             // What it goes over sees the names of the loop, though it may not use them yet.
             b.push()
             b.hoist(a, [init, body])
+            if keyed_object(a, id) is .Some(object) { b.visit(a, object) }
             b.visit(a, expr)
             b.visit(a, init)
             if !(a.nodes[init].data is .Var { .. }) { b.write(a, init) }
             b.visit(a, body)
             b.pop()
         }
+        // The loop itself looks at the object, which sees its names.
+        .Refused { why, kids } if why == rbxts.NO_FOR_IN_STATEMENT => b.visit(a, kids[1])
         .Catch { .. } => b.catch_clause(a, id)
         .Interface { name, type_params, bases, members, .. } => {
             b.push()
@@ -616,6 +623,11 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, expr)
             b.strict_name(a, a.skip_down(expr))
             b.write(a, expr)
+        }
+        .ShortInit { name, init } => {
+            // Of a value TypeScript only reads what is behind the `=`, which is an error there.
+            if target_kind(a, name) != 0 { b.visit(a, name) }
+            b.visit(a, init)
         }
         .TCond { check, bound, yes, no } => b.visit_conditional(a, check, bound, yes, no)
         .TMapped { param, renamed, ty, .. } => {

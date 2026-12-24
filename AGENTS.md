@@ -3,8 +3,8 @@
 The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
 transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
 5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
-same programs refused. Read `docs/architecture.md` for the layout and the `blood` skill before writing
-Blood.
+same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
+the `blood` skill, if you have it, before writing Blood.
 
 ## Rules
 
@@ -19,9 +19,10 @@ Blood.
 
 ## Setup and checks
 
-`blood` is on the `PATH` of the Windows user, and `BLOOD_CC` is set there. In Git Bash, if
-either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and read
-`BLOOD_CC` from the user environment.
+`blood` must be on the `PATH`, and `BLOOD_CC` must name a C compiler (on Linux, Clang 16 or
+newer). In Git Bash on Windows, if either is missing:
+`export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and read `BLOOD_CC` from the user
+environment.
 
 ```sh
 blood pkg fetch               # once per machine: the packages of package.lock
@@ -43,7 +44,8 @@ Lowering reads those types, so a difference there is often wrong Luau elsewhere.
 node, name it in `syntax/dump.blood` and there. `node oracle/declarations.mjs --compare [FILE.ts]` does
 it for the `.d.ts` files of `dts/`. `node oracle/order.mjs --compare [--moments] [FILE.ts]` does it for the
 order types are made in, which is that of a union's members: the checker looks at things when
-TypeScript does, also where only that order tells.
+TypeScript does, also where only that order tells. With `--save FILE` it keeps the counts, and
+`--against FILE` says which fixtures got worse, better or stayed, and exits with 1 when one got worse.
 
 - `golden/NAME.ts` with `NAME.luau`: output fixtures. Add your own files, named after your
   area, rather than growing someone else's.
@@ -78,6 +80,9 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
+- `main` takes only pull requests, squashed, whose last commit has "blood check, lint, test" green on
+  GitHub (`.github/workflows/checks.yml`). It runs by itself at each push, in about two minutes, on Linux.
+  Conformance, Windows and timings are not in it.
 - Before merging: rebase on `origin/main`, then run `blood test`, `blood check`,
   `blood lint` and `node golden/conformance.mjs` on the result. `blood test` does not see what
   the last one does: when it says LOST for something `main` still has right, fix it first, or

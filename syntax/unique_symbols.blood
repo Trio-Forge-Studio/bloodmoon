@@ -1,0 +1,28 @@
+namespace syntax
+
+/// Reports a `unique symbol` whose place cannot have one: only a `const`, a `static readonly` field
+/// and a `readonly` property do. `of` is what follows `unique`.
+pub fn Ast.check_unique(a: Ast, text: str, id: u32, of: u32, mut f: Findings) {
+    if text[a.nodes[of].start.to_u64()..a.nodes[of].end.to_u64()] != "symbol" { return f.late(a.range(of), 1005, "'symbol' expected.") }
+    let up = a.nodes[id].parent
+    while a.nodes[up].data is .TParen(_) { up = a.nodes[up].parent }
+    match a.nodes[up].data {
+        .Decl { name, .. } => {
+            let list = a.nodes[up].parent
+            if !(a.nodes[name].data is .Ident(_)) {
+                f.late(a.range(id), 1333, "'unique symbol' types may not be used on a variable declaration with a binding name.")
+            } else if a.nodes[a.nodes[list].parent].data is .For { .. } | .ForOf { .. } {
+                f.late(a.range(id), 1334, "'unique symbol' types are only allowed on variables in a variable statement.")
+            } else if !(a.nodes[list].data is .Var { kind: .Const, .. }) {
+                f.late(a.range(name), 1332, "A variable whose type is a 'unique symbol' type must be 'const'.")
+            }
+        }
+        .CField { key, mods, .. } => {
+            if !mods.is_static || !mods.readonly { f.late(a.range(key), 1331, "A property of a class whose type is a 'unique symbol' type must be both 'static' and 'readonly'.") }
+        }
+        .MField { key, readonly, .. } => {
+            if !readonly { f.late(a.range(key), 1330, "A property of an interface or type literal whose type is a 'unique symbol' type must be 'readonly'.") }
+        }
+        _ => f.late(a.range(id), 1335, "'unique symbol' types are not allowed here.")
+    }
+}

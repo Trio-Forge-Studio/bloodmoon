@@ -42,7 +42,7 @@ priv fn logical(op: Op) -> str {
 }
 
 /// The first word or mark of a node.
-priv fn Ast.first_token(a: Ast, text: str, id: u32) -> (u32, u32) {
+pub fn Ast.first_token(a: Ast, text: str, id: u32) -> (u32, u32) {
     let start = a.nodes[id].start
     let i = start.to_u64()
     if i >= text.len() { return (start, start) }
@@ -97,11 +97,21 @@ priv fn Ast.no_default(a: Ast, text: str, id: u32, mods: Mods, mut f: Findings) 
 
 priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
     a.check_placement(text, id, mut f)
+    if a.nodes[id].data is .Namespace { mods: Mods { declared: true, .. }, .. } | .Func { mods: Mods { declared: true, .. }, .. } | .Class { mods: Mods { declared: true, .. }, .. } | .Global(_) { a.check_ambient(text, id, mut f) }
     let up = a.nodes[id].parent
     match a.nodes[id].data {
+        .TUnique(of) => a.check_unique(text, id, of, mut f)
         .Var { kind, decls, mods } => {
             if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
-            a.check_vars(text, id, up, kind, decls, mut f)
+            let using = if kind == VarKind.Const { a.using_word(text, decls) } else { "" }
+            if using != "" { a.check_using(text, id, up, using, mut f) }
+            a.check_vars(text, id, up, kind, decls, using != "", mut f)
+            if mods.exported && !mods.declared {
+                for d in decls {
+                    let name = a.nodes[d].data is .Decl { name: n, .. } && a.nodes[n].data is .Ident("__esModule")
+                    if name { f.late(a.range(a.children(d)[0]), 1216, "Identifier expected. '__esModule' is reserved as an exported marker when transforming ECMAScript modules.") }
+                }
+            }
         }
         .Func { kind, params, body, mods, .. } => {
             if kind == FuncKind.Decl && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
@@ -148,6 +158,9 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
                 }
                 a.check_types_only(text, items, "import", mut f)
             }
+        }
+        .ImportAlias { .. } | .ImportRequire { .. } => {
+            if !a.is_top(up) { f.late(a.first_token(text, id), 1232, "An import declaration can only be used at the top level of a namespace or module.") }
         }
         .ExportList { items, type_only, .. } => {
             if !a.is_top(up) { f.late(a.first_token(text, id), 1233, "An export declaration can only be used at the top level of a namespace or module.") } else if type_only { a.check_types_only(text, items, "export", mut f) }
@@ -203,9 +216,6 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
                 f.note(a.range(id), 17013, "Meta-property 'new.target' is only allowed in the body of a function declaration, function expression, or constructor.")
             }
         }
-        .TUnique(ty) => {
-            if !(a.nodes[ty].data is .TName { name: "symbol", .. }) { f.late(a.range(ty), 1005, "'symbol' expected.") }
-        }
         .TInfer(_) => {
             let at = id
             loop {
@@ -250,17 +260,21 @@ priv fn Ast.check_types_only(a: Ast, text: str, items: Vec<u32>, word: str, mut 
     }
 }
 
-priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls: Vec<u32>, mut f: Findings) {
+priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls: Vec<u32>, using: bool, mut f: Findings) {
     if a.nodes[up].data is .ForOf { init, .. } && init == id {
         // The loop of a `for in` goes over an empty string instead.
         let is_in = a.nodes[up].parent != 0 && a.nodes[a.nodes[up].parent].data is .Refused { why, .. } && why == rbxts.NO_FOR_IN_STATEMENT
         let shown = if is_in { "for...in" } else { "for...of" }
         if decls.len() > 1 {
+            for d in decls {
+                if kind != VarKind.Var && a.nodes[d].data is .Decl { name, .. } { a.no_let(name, mut f) }
+            }
             f.late(a.first_token(text, decls[1]), if is_in { 1091 } else { 1188 }, "Only a single variable declaration is allowed in a '$shown' statement.")
             return
         }
         if decls.len() == 0 { return }
         let .Decl { name, ty, init: given } = a.nodes[decls[0]].data else { return }
+        if kind != VarKind.Var { a.no_let(name, mut f) }
         if given is .Some(_) {
             f.late(a.range(name), if is_in { 1189 } else { 1190 }, "The variable declaration of a '$shown' statement cannot have an initializer.")
         } else if ty is .Some(_) {
@@ -281,7 +295,7 @@ priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls
             } else {
                 f.late(a.range(value), 1039, "Initializers are not allowed in ambient contexts.")
             }
-        } else if init is .None {
+        } else if init is .None && !using {
             if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
                 f.late(a.range(name), 1182, "A destructuring declaration must have an initializer.")
             } else if kind == VarKind.Const {
@@ -344,7 +358,8 @@ priv fn Ast.check_tuple(a: Ast, text: str, items: Vec<u32>, mut f: Findings) {
         }
         if name != "" {
             if opt && rest { return f.late(a.range(i), 5085, "A tuple member cannot be both optional and rest.") }
-            if a.nodes[ty].data is .TJsdoc { mark: "?", .. } {
+            // After a `...` that stands before the type, that is the error.
+            if a.nodes[ty].data is .TJsdoc { mark: "?", .. } && !text[0..a.nodes[ty].start.to_u64()].trim().ends_with("...") {
                 return f.late(a.range(ty), 5086, "A labeled tuple element is declared as optional with a question mark after the name and before the colon, rather than after the type.")
             }
         }

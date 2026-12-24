@@ -15,6 +15,8 @@ Open an issue with the smallest TypeScript that shows it, what roblox-ts writes 
 what Bloodmoon writes or says. `node oracle/diagnose.mjs FILE.ts` prints what roblox-ts says
 of a file. Report security problems as [SECURITY.md](SECURITY.md) says instead.
 
+We read everything, but make no promise on how fast we answer.
+
 ## Setting up
 
 You need [Blood](https://github.com/anomalyco/blood) with `BLOOD_CC` set, and Node.js for the
