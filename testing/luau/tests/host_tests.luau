@@ -178,6 +178,28 @@ tests["TestEZ: an init.spec is around all specs of its folder"] = function()
 	end
 end
 
+-- `--watch` runs a spec again when one of these files has changed.
+tests["a spec names the files it has loaded, and no others"] = function()
+	local files = {
+		["out/data.json"] = "[1]",
+		["out/broken.luau"] = "error('no')",
+		["out/unused.luau"] = "return 1",
+		["out/a.spec.luau"] = "return function() it('a', function() require(script.Parent.data) end) end",
+		["out/b.spec.luau"] = "return require(script.Parent.broken)",
+	}
+	local done = run(files, { "out/a.spec.luau", "out/b.spec.luau" })[1]
+	for name, wanted in { a = "TS.a.spec TS.data", b = "TS.b.spec TS.broken" } do
+		local names = {}
+		for module, file in done[name].file.names do
+			local place = string.match(module, "^ReplicatedStorage%.(.*)$") :: string
+			table.insert(names, place)
+			assert(string.find(file, string.sub(place, 4), 1, true), file)
+		end
+		table.sort(names)
+		help.list(names, wanted)
+	end
+end
+
 tests["what one spec changes is not there for the next"] = function()
 	local files = {}
 	for _, name in { "a", "b" } do
