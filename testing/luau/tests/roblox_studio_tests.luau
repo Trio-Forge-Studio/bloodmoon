@@ -257,19 +257,17 @@ tests["a Humanoid dies as in Play mode"] = function()
 	end
 end
 
-tests["nobody dies in a place that is not playing"] = function()
+-- The usual world of a spec. A place that is open in Studio and not playing most likely differs: `testing/notes/differences.md`.
+tests["a Humanoid dies on a server that is a client too"] = function()
 	local w = help.world(false, { is_client = true })
-	local env, died = w.env, false
+	local env = w.env
 	local model, root, human = env.Instance.new("Model"), env.Instance.new("Part"), env.Instance.new("Humanoid")
 	root.Name, root.Parent, human.Parent, model.Parent = "HumanoidRootPart", model, model, env.workspace
-	human.Died:Connect(function()
-		died = true
-	end)
 	human.Health = 0
-	help.run(w, function()
-		env.task.wait(1)
-	end)
-	help.same(died, false)
+	help.same(help.run(w, function()
+		human.Died:Wait()
+	end), "done")
+	help.same(env.game:GetService("RunService"):IsRunning(), false)
 end
 
 tests["a Humanoid that is hurt twice in a frame dies once"] = function()

@@ -145,8 +145,6 @@ return function(parts: any)
 
 	-- Humanoid ----------------------------------------------------------------------------------------------------
 
-	-- In a place that is open but not playing nothing moves, and nobody dies.
-	local is_edit = parts.is_server and parts.is_client
 	-- Those without health that did not die yet.
 	local dying: { any } = {}
 
@@ -162,7 +160,7 @@ return function(parts: any)
 		end
 		instances.set(self, "Health", now)
 		instances.fire(self, "HealthChanged", now)
-		if now == 0 and not is_edit and not instances.kept(self).dead and not table.find(dying, self) then
+		if now == 0 and not instances.kept(self).dead and not table.find(dying, self) then
 			table.insert(dying, self)
 		end
 	end

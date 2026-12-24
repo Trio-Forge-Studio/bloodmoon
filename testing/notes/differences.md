@@ -17,6 +17,8 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
   error while loading" to them, which matters to a test that looks at that text.
 - With fake timers, a thread given to `task.delay` runs, `runAllTimers` runs in order what timers add before others, and stops
   after 100000 timers. On Roblox the first fails, the second can skip or repeat a timer, and the third never ends.
+- `Humanoid.Died` fires in the usual world of a spec, where `RunService:IsRunning()` is false. A place that is open in
+  Studio but not playing has no physics, so there it most likely never fires: run such a spec in Run or Play mode.
 
 ## Fails here, can pass on Roblox
 

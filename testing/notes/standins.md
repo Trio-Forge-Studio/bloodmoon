@@ -53,7 +53,7 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `CollectionService` | real | |
-| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, but not in a world that is both server and client: that one does not play. It never walks or heals |
+| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, also in a world that is both server and client, though `IsRunning()` is false there. It never walks or heals |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
 | `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
@@ -135,15 +135,15 @@ With all of the database (505 KB) the last two do not change, and loading takes 
   `{"m":null,"t":"numeric","v":"inf"}` and reads it back, and `null` for functions, instances and all types of Roblox.
 - An `IntValue` rounds half away from zero, as `UDim2:Lerp`; properties of 32 bits (`ZIndex`) and `UDim2.fromOffset` cut off.
 - A tween waits before each of its turns, and is `Delayed` then. `Elastic` is `sin(13π/2 · t) · 2^(10(t − 1))`.
-- A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`.
+- A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`. That was
+  asked in Play mode. In an open place that does not play there are no physics, so there it most likely lives on (not asked); here it dies.
 - One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
 
 **Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 
 ## Still guessed
-
 Seldom met, so not asked a third time. Without a word: that a bad text gives the number 0; 1e-7 in JSON; the order of `Lerp`'s steps where
-no digit told; NaN as an offset; that nobody dies in a place that is not playing; other methods given no argument.
+no digit told; NaN as an offset; other methods given no argument.
 
 Raises: a tween of a boolean or an enum (Roblox takes them, but when they change on the way is not known), a call of a callback that is no
 function, a `CFrame` or `Color3` as a key in a bindable, a buffer in JSON.
