@@ -20,7 +20,7 @@ constructor or a static block leaves in it. Fields and methods whose names are o
 act as an index signature. A declared class can be a function as well. A function can have properties
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
-Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
+Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
@@ -111,6 +111,13 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## Known differences
 
+Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) names, and it is checked against what
+roblox-ts and Flamework write. Where roblox-ts does something
+surprising, Bloodmoon does the same, since its output is defined as roblox-ts's. The
+exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
+Bloodmoon refuses those.
+
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
   TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
   still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
@@ -161,6 +168,47 @@ project, so Bloodmoon refuses the four with an error at their place, and `golden
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
 
+## The command
+
+Bloodmoon reads a roblox-ts project as it is: `tsconfig.json`, the Rojo project file and
+`node_modules`, with your `@rbxts` packages where npm put them. It matches `roblox-ts@next`
+and the `@rbxts/compiler-types` that goes with it. Run it where you would run `rbxtsc`:
+
+```sh
+bloodmoon                      # build the project in this folder
+bloodmoon -p path/to/project   # build another one
+bloodmoon -w                   # go on, and build again after each change
+bloodmoon --json               # print problems as JSON
+bloodmoon --cores 1            # use one core: less memory, but longer for a large project
+bloodmoon --version            # its own version, and that of the roblox-ts it matches
+```
+
+It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
+`--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
+`--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
+`--allowCommentDirectives`. A file that would not change is never written again, with or without
+`--writeOnlyChanged`.
+
+With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
+change to `node_modules` or to the output does not start a build, but the next one takes it in.
+
+The system tells it of changes. Where the system does not, as on some network drives or for Windows
+folders seen from WSL, the first save can take ten seconds to be seen. `--usePolling` asks for the
+files' times instead, which sees every save at once but keeps the processor busy: 4% of one core for
+150 files on a Windows laptop, and 14% for 600, where being told takes less than 1%.
+
+When nothing changed since the last build, Bloodmoon says what that one said and stops. After a
+change it compiles only the files the change can reach, but for projects with `declaration`.
+For this it keeps two small files in `node_modules/.cache/bloodmoon`, which you can delete at any time.
+
+To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
+`node_modules` has `@rbxts/compiler-types`:
+
+```sh
+bloodmoon src/shared/module.ts               # print the Luau
+bloodmoon src/shared/module.ts -o out.luau   # or write it to a file
+```
+
 ## Problems
 
 As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
@@ -174,6 +222,10 @@ roblox-ts's warnings show as well, and stop nothing: a call of the runtime libra
 asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
+Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
+What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
+say less than TypeScript does: roblox-ts takes none of them.
+A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.
 An unknown name or property says what TypeScript says of it: the name close to it that exists, the

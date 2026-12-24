@@ -64,7 +64,7 @@ export function writeReport(results) {
 		"",
 		`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`,
 		"",
-		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each watcher took a turn of the machine alone, through `bm-slot.sh measure`, which waits for the other threads' builds and keeps new ones out; what they run outside it can still be there." : ""}`,
+		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each watcher ran while the machine's queue held back every other build; work outside the queue could still run." : ""}`,
 		"",
 	);
 	lines.push(...summary(results));

@@ -1,0 +1,40 @@
+namespace syntax
+
+// The lines that a merge leaves in a file where both sides changed the same, which TypeScript
+// steps over like comments, each with an error.
+
+/// Whether such a line begins at `i`.
+priv fn at_conflict(s: [u8], i: u64) -> bool {
+    if i > 0 && !(s[i - 1] is '\n' | '\r') { return false }
+    if i + 7 >= s.len() { return false }
+    for n in 1..7 {
+        if s[i + n] != s[i] { return false }
+    }
+    s[i] == '=' || s[i + 7] == ' '
+}
+
+/// The end of what such a line at `i` hides, or `i` when none is there: of the old text and of the
+/// other side, all of it.
+pub fn conflict_end(s: [u8], i: u64) -> u64 {
+    let mark = s[i]
+    if !(mark is '<' | '=' | '>' | '|') || !at_conflict(s, i) { return i }
+    let end = i
+    if mark is '<' | '>' {
+        while end < s.len() && !(s[end] is '\n' | '\r') { end += 1 }
+        return end
+    }
+    while end < s.len() {
+        if s[end] is '=' | '>' && s[end] != mark && at_conflict(s, end) { break }
+        end += 1
+    }
+    end
+}
+
+test "the lines of a merge are found" {
+    let text = "a\n<<<<<<< b\nc\n||||||| d\ne\n=======\nf\n>>>>>>> g\nh"
+    assert conflict_end(text, 2) == 11
+    assert conflict_end(text, 14) == 26
+    assert conflict_end(text, 26) == 36
+    assert conflict_end(text, 36) == 45
+    assert conflict_end("a <<<<<<< b", 2) == 2
+}

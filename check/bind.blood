@@ -96,6 +96,10 @@ pub struct Bound {
     pub mixed: Vec<Mixed> = []
     /// By alias of what is not there: the first name on its right, when nothing has it.
     pub adrift: Map<u32, u32> = Map.new()
+    /// Those of them whose first name is a namespace, but no value.
+    pub barred: Set<u32> = Set.new()
+    /// By alias that cannot be followed: the one it waits for.
+    pub alias_waits: Map<u32, u32> = Map.new()
     /// By symbol: the first of its namespaces that leaves a table at run time.
     pub tables: Map<u32, u32> = Map.new()
     /// The namespaces roblox-ts refuses to merge.
@@ -185,6 +189,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
             b.declare_imports(a, stmts)
             b.note_lists(a, stmts)
             b.exports.push(b.list_exports(a, i, stmts))
+            if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
         } else {
             b.exports.push(Exports {})
         }
@@ -457,6 +462,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
     if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
+            // One that is missing has been told of.
+            if name == "" { return }
             if name.starts_with("#") { return b.check_private(a, id) }
             let found = b.find(name, .Value)
             if sets_fields(a, id) && b.check_moved(a, id, name, found ?? NO_SYM) { return }
@@ -488,26 +495,26 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .MField { key, ty, .. } => {
             b.untyped_field(a, id)
-            b.visit_key(a, key)
+            b.check_mapping(a, id, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit_opt(a, ty)
         }
         .MMethod { key, func, .. } => {
-            b.visit_key(a, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit(a, func)
         }
         .Func { kind, name: own, type_params, params, ret, body, .. } => {
             for p in params {
-                if a.nodes[p].data is .Param { name, decorators, is_prop, .. } {
+                if a.nodes[p].data is .Param { decorators, is_prop, .. } {
                     b.visit_all(a, decorators)
                     if decorators.len() > 0 && !takes_decorators(a, id, p) {
-                        if a.nodes[name].data is .This { b.report(decorators[0], 1433, "Neither decorators nor modifiers may be applied to 'this' parameters.") } else {
-                            let at = a.at_sign(decorators[0])
-                            b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
-                        }
+                        let at = a.at_sign(decorators[0])
+                        b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
                     }
                     if is_prop && !(kind is .Ctor && body is .Some(whole) && !a.is_absent(whole)) { b.report(p, 2369, "A parameter property is only allowed in a constructor implementation.") }
                 }
             }
+            b.check_this_twice(a, params)
             b.push()
             if kind is .Expr && own is .Some(named) {
                 // A parameter may have the name of its function.
@@ -580,12 +587,15 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             // What it goes over sees the names of the loop, though it may not use them yet.
             b.push()
             b.hoist(a, [init, body])
+            if keyed_object(a, id) is .Some(object) { b.visit(a, object) }
             b.visit(a, expr)
             b.visit(a, init)
             if !(a.nodes[init].data is .Var { .. }) { b.write(a, init) }
             b.visit(a, body)
             b.pop()
         }
+        // The loop itself looks at the object, which sees its names.
+        .Refused { why, kids } if why == rbxts.NO_FOR_IN_STATEMENT => b.visit(a, kids[1])
         .Catch { .. } => b.catch_clause(a, id)
         .Interface { name, type_params, bases, members, .. } => {
             b.push()
@@ -616,6 +626,11 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit(a, expr)
             b.strict_name(a, a.skip_down(expr))
             b.write(a, expr)
+        }
+        .ShortInit { name, init } => {
+            // Of a value TypeScript only reads what is behind the `=`, which is an error there.
+            if target_kind(a, name) != 0 { b.visit(a, name) }
+            b.visit(a, init)
         }
         .TCond { check, bound, yes, no } => b.visit_conditional(a, check, bound, yes, no)
         .TMapped { param, renamed, ty, .. } => {

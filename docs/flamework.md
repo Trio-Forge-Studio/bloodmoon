@@ -41,7 +41,12 @@ the project, or that go through links.
 
 **Macros.** A function or method whose JSDoc says `@metadata macro` gets its missing
 arguments filled in, each cast with `as never`. A parameter asks for a value through marker
-properties of its type, once the call's type arguments are known:
+properties of its type, once the call's type arguments are known.
+
+What counts is the symbol of what is called, by its own name (`f()`, `x.f()`, `new C()`): it is a macro
+when any of its declarations says so, one of its overloads being enough. The tag can also come from a
+class, from a decorator of it or an interface it implements, but not from a constructor or a call
+signature. So `(f)()`, `f!()`, `x["f"]()` and `super()` are left as they are.
 
 | Property of the parameter's type | Value |
 |---|---|
@@ -111,7 +116,8 @@ own `flamework.build`.
 `Reflect.defineMetadata` calls: `identifier`, `flamework:implements`, `flamework:parameters`
 for dependency injection, and for members and constructors the types, names and guards that
 the decorators' own `@metadata` requests. Its Flamework decorators are removed, and become
-`Reflect.decorate` calls after it, last first. `@metadata {@link T constraint}` is an
+`Reflect.decorate` calls after it, last first. Other decorators stay, with the macros in them filled
+in; those in what the class extends are not. `@metadata {@link T constraint}` is an
 assignability check.
 
 A comment beside a decorator that leaves goes with it. One on a line of its own under it stays,

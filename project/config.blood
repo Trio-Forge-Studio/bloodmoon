@@ -161,8 +161,21 @@ priv fn extended(dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
         if rojo.is_file(path) || name.ends_with(".json") { return .Some(path) }
         return .Some("$path.json")
     }
+    let (package, rest) = package_of(name)
     let at = dir.clone()
     loop {
+        let home = "$at/node_modules/$package"
+        if rojo.is_file("$home/package.json") {
+            let about = try { read_json("$home/package.json")? } catch { Refused { .. } => std.json.Value.Null }
+            // What a package exports is all that can be had from it.
+            if about.get_view("exports") is .Some(v) && !(v is .Null) {
+                if exported(v, rest) is .Some(p) && p.ends_with(".json") && rojo.is_file(rojo.join(home, p)) { return .Some(rojo.join(home, p)) }
+                let above = rojo.parent(at)
+                if above == at || above == "." { return .None }
+                at = above
+                continue
+            }
+        }
         let base = "$at/node_modules/$name"
         if rojo.is_file(base) { return .Some(base) }
         if rojo.is_file("$base.json") { return .Some("$base.json") }
@@ -241,7 +254,7 @@ priv fn layers(path: str, stack: Vec<str>) -> Layers needs { std.sys.Fs } fails 
         }
         let paths: Vec<str> = [whole_path(main, dir, p) for p in texts(given)]
         for p in paths {
-            if key != "files" && p.ends_with("/**") {
+            if key == "include" && p.ends_with("/**") {
                 out.problems.push("$path: error TS5010: File specification cannot end in a recursive directory wildcard ('**'): '${rojo.relative(dir, p)}'.")
             }
         }

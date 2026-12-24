@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // Calls: which signature is meant, and what is wrong when there is none. TypeScript tries
@@ -358,10 +359,12 @@ priv fn Checker.infer_from_place(mut c: Checker, a: syntax.Ast, node: u32, sig: 
     }
     let source = wanted
     if c.i.at is .Some(outer) {
-        let back = c.i.open[outer].back.clone()
-        if back is .Some(s) { source = c.subst(a, wanted, s.from, s.to) }
-        // Then what the call around it knows so far, without settling it there.
+        if c.i.open[outer].early is .None { c.i.open[outer].early = .Some(Early { found: c.i.open[outer].found.clone(), back: c.i.open[outer].back.clone() }) }
         let copy = c.i.open[outer].clone()
+        let .Some(early) = copy.early.clone() else { return }
+        if early.back is .Some(s) { source = c.subst(a, wanted, s.from, s.to) }
+        // Then what the call around it knew, without settling it there.
+        copy.found = early.found.clone()
         copy.sites = []
         c.i.open.push(move copy)
         let at = c.i.open.len() - 1
@@ -599,29 +602,52 @@ priv fn Checker.resolve(mut c: Checker, a: syntax.Ast, mut call: Call, listed: V
     (sig, false)
 }
 
+/// What tells the symbol of a signature apart from others: that of the function, or that of
+/// the interface or class it is a member of with the member's name. In a type written in place
+/// it is the node.
+@derive(Eq)
+priv struct Written {
+    is_node: bool
+    at: u32
+    member: str
+}
+
+/// The symbol the function `node` is written for, and what it is written in.
+priv fn Checker.written_for(c: Checker, a: syntax.Ast, node: u32) -> (Written, u32) {
+    let up = a.parent(node)
+    let member = match a.nodes[up].data {
+        .MMethod { key, .. } | .CMethod { key, .. } => a.text(key).clone()
+        .MCall { .. } | .MNew { .. } | .Ctor { .. } => ""
+        _ => {
+            if a.nodes[node].data is .Func { name: .Some(n), .. } && c.b.of[n] != NO_SYM {
+                return (Written { is_node: false, at: c.b.of[n], member: "" }, up)
+            }
+            return (Written { is_node: true, at: up, member: "" }, up)
+        }
+    }
+    let home = a.parent(up)
+    let sym = match a.nodes[home].data {
+        .Interface { .. } => c.b.of[a.children(home)[0]]
+        .Class { .. } => c.b.of[home]
+        _ => NO_SYM
+    }
+    (if sym == NO_SYM { Written { is_node: true, at: home, member } } else { Written { is_node: false, at: sym, member } }, home)
+}
+
 /// The signatures in the order they are tried: those that ask for literals come first, and
-/// the ones declared last before others of the same name.
+/// the ones declared last before others of the same symbol.
 priv fn Checker.in_order(c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> Vec<u32> {
     if sigs.len() < 2 { return sigs.clone() }
     let out: Vec<u32> = []
     let owner: Option<u32> = .None
-    let name: Option<str> = .None
+    let last: Option<Written> = .None
     let cut: u64 = 0
     let index: u64 = 0
     let special: u64 = 0
     for s in sigs {
         let node = c.t.sigs[s].node
-        let up = a.parent(node)
-        let mine = if a.nodes[node].data is .Func { name: .Some(n), .. } { a.text(n).clone() } else { "" }
-        match a.nodes[up].data {
-            .MMethod { key, .. } | .CMethod { key, .. } => {
-                mine = a.text(key).clone()
-                up = a.parent(up)
-            }
-            .MCall { .. } | .MNew { .. } | .Ctor { .. } => { up = a.parent(up) }
-            _ => {}
-        }
-        if name is .None || name == Option<str>.Some(mine.clone()) {
+        let (mine, up) = c.written_for(a, node)
+        if last is .None || last == Option<Written>.Some(mine.clone()) {
             if owner == Option<u32>.Some(up) {
                 index += 1
             } else {
@@ -633,7 +659,7 @@ priv fn Checker.in_order(c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> Vec<u32> 
             cut = out.len()
             owner = .Some(up)
         }
-        name = .Some(move mine)
+        last = .Some(move mine)
         let to = index
         if asks_literal(a, node) {
             to = special
@@ -815,7 +841,9 @@ pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     let call = Call { node: id, args: move listed, given: move given, given_at: type_args.clone(), wanted }
     let known = c.i.open.len()
     let unread = c.fl.unread
+    c.i.choosing.push(id)
     let found = c.resolve(a, mut call, sigs)
+    let _ = c.i.choosing.pop() ?? id
     c.i.open.truncate(known)
     if !found.1 { c.leftover_args(a, args, found.0) }
     let ret = c.ret_of(a, found.0)

@@ -133,8 +133,9 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.spec(a, path)
             w.put(")")
             for name in names { w.put(".${a.text(name)}") }
+            let again = !w.copies || w.has_other_name(a, path)
             w.inside += 1
-            w.type_args(a, args)
+            w.type_args_of(a, args, again)
             w.inside -= 1
         }
         .TPred { name, ty } => {
@@ -196,13 +197,40 @@ priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
 
 pub fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
     if args.len() == 0 { return }
-    w.put("<")
-    // A generic function that comes first gets parentheses, so that no `<<` is written.
-    let wrap = match a.nodes[args[0]].data {
+    w.type_args_of(a, args, !w.copies || (generic_first(a, args) && w.renames_in(a, args)))
+}
+
+/// Whether the type that comes first is a generic function.
+priv fn generic_first(a: syntax.Ast, args: Vec<u32>) -> bool {
+    match a.nodes[args[0]].data {
         .TFunc(func) | .TNew { func, .. } => a.nodes[func].data is .Func { type_params, .. } && a.list(type_params).len() > 0
         _ => false
     }
-    if wrap {
+}
+
+/// Whether an `import()` in these types gets another name for its module. The types in the
+/// `<>` of an `import()` stay as they are.
+priv fn Writer.renames_in(w: Writer, a: syntax.Ast, args: Vec<u32>) -> bool {
+    if w.inside > 0 || w.naming.modules.len() == 0 { return false }
+    let from = a.nodes[args[0]].start
+    let to = a.nodes[args[args.len() - 1]].end
+    let found: Vec<u32> = []
+    let kept: Vec<(u32, u32)> = []
+    for id in 0..a.nodes.len() {
+        let .TImport { path, args: own, .. } = a.nodes[id].data else { continue }
+        if a.nodes[id].start < from || a.nodes[id].end > to { continue }
+        if own.len() > 0 { kept.push((a.nodes[own[0]].start, a.nodes[id].end)) }
+        if w.has_other_name(a, path) { found.push(a.nodes[id].start) }
+    }
+    found.any { at => !(kept.any { k => k.0 <= at && at < k.1 }) }
+}
+
+/// `again` when TypeScript makes the type anew, and does not print the one it read.
+priv fn Writer.type_args_of(mut w: Writer, a: syntax.Ast, args: Vec<u32>, again: bool) {
+    if args.len() == 0 { return }
+    w.put("<")
+    // A generic function that comes first gets parentheses then, so that no `<<` is written.
+    if again && generic_first(a, args) {
         w.put("(")
         w.written(a, args[0])
         w.put(")")

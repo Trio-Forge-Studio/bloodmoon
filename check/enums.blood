@@ -81,7 +81,11 @@ pub fn Bound.visit_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     }
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
+        // TypeScript does not look into `[key]`, which no member can have. Lowering still asks for
+        // its names, where a comment lets it pass.
+        let known = b.diags.len()
         b.visit_key(a, key)
+        if a.nodes[key].data is .Computed(_) { b.diags.truncate(known) }
         b.visit_opt(a, init)
     }
     b.pop()
@@ -94,6 +98,7 @@ pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
     let owner = b.visit_space(a, space)
     if owner == NO_SYM { return }
     let found = b.member_of(owner, name, .Type)
+    if found is .Some(held) && b.is_adrift(held) { return }
     if found is .Some(held) && b.through(held, .Type) is .Some(sym) {
         b.of[id] = sym
         return
@@ -118,7 +123,10 @@ pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
         .Member { object, name, .. } => {
             let owner = b.visit_space(a, object)
             if owner == NO_SYM { return NO_SYM }
-            if b.member_of(owner, name, .Space) is .Some(held) { found = b.through(held, .Space) }
+            if b.member_of(owner, name, .Space) is .Some(held) {
+                if b.is_adrift(held) { return NO_SYM }
+                found = b.through(held, .Space)
+            }
             if found is .None { b.no_export(a, id, object, owner, name, .Space) }
         }
         _ => {}
@@ -351,6 +359,7 @@ pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 
 /// The property `name` of what an enum's name gives.
 pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
     let .Some(sym) = c.b.member_of(owner, name, .Value) else { return .None }
+    if c.b.is_adrift(sym) { return .Some(Prop { name: name.clone(), ty: ANY, opt: false, decl: c.b.syms[sym].decls[0] }) }
     // What an alias stands for may only be a type.
     if c.b.value_of(sym) == NO_SYM { return .None }
     if owner == c.b.global_this && is_hidden_global(c.b, a, sym) { return .None }
@@ -458,7 +467,12 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
         } else {
             c.report(key, 1164, "Computed property names are not allowed in enums.")
         }
-        if a.nodes[key].data is .Computed(by) { let _ = c.expr(a, by, .None) }
+        if a.nodes[key].data is .Computed(by) {
+            // Its type is for lowering alone.
+            let known = c.diags.len()
+            let _ = c.expr(a, by, .None)
+            c.diags.truncate(known)
+        }
         let .Some(value) = init else { continue }
         let given = c.expr(a, value, .None)
         if is_const_enum(a, id) || is_ambient(a, m) || !(c.enum_value(a, m) is .Unknown) { continue }

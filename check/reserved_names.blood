@@ -1,0 +1,39 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Names that a module's own scope cannot have, because CommonJS gives it `require` and `exports`.
+
+/// Reports the names that the statements of a module declare and CommonJS takes.
+pub fn Bound.check_reserved(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        let at = match a.nodes[s].data {
+            .For { init: .Some(init), .. } | .ForOf { init, .. } => init
+            _ => s
+        }
+        let declared = match a.nodes[at].data {
+            .Import { name, space, items, type_only, .. } => {
+                let names: Vec<u32> = []
+                if type_only { continue }
+                if name is .Some(n) { names.push(n) }
+                if space is .Some(n) { names.push(n) }
+                for i in items {
+                    if a.nodes[i].data is .Specifier { name: n, type_only: false, .. } { names.push(n) }
+                }
+                names
+            }
+            .Interface { .. } | .Alias { .. } | .ImportRequire { type_only: true, .. } => { continue }
+            .Namespace { .. } if !has_values(a, at) => { continue }
+            _ => {
+                let (names, mods) = declares(a, at)
+                if mods.declared { continue }
+                names
+            }
+        }
+        for n in declared {
+            let name = a.text(n)
+            if name == "require" || name == "exports" {
+                b.report(n, 2441, "Duplicate identifier '$name'. Compiler reserves name '$name' in top level scope of a module.")
+            }
+        }
+    }
+}
