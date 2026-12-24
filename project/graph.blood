@@ -1,0 +1,265 @@
+// Translated from roblox-ts's ProjectGraph.ts and ProjectBuild.ts (MIT, (c) roblox-ts), and changed.
+namespace project
+
+/// A project of a build: the one that was asked for, or one it refers to.
+pub struct Node {
+    pub site: Site
+    /// The places in the graph of the projects it refers to itself.
+    pub needs_: Vec<u64> = []
+    /// Whether it has no code of its own, only references.
+    pub is_solution: bool = false
+    /// Whether the runtime library is its to copy.
+    pub has_runtime: bool = false
+}
+
+/// The project files a build takes, each after those it refers to.
+priv struct Order {
+    configs: Vec<Config> = []
+    done: Set<str> = Set.new()
+    /// Those on the way to the one being read.
+    stack: Vec<str> = []
+    circular: Vec<str> = []
+}
+
+priv fn Order.visit(mut o: Order, path: str) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let key = rojo.key(path)
+    if o.done.contains(key) { return }
+    for s in o.stack {
+        if rojo.key(s) != key { continue }
+        o.circular.push("error TS6202: Project references may not form a circular graph. Cycle detected: ${std.text.join(o.stack, "\n")}")
+        return
+    }
+    o.stack.push(path.clone())
+    let c = load(path)?
+    for to in c.references { o.visit(to)? }
+    o.stack.truncate(o.stack.len() - 1)
+    let _ = o.done.insert(move key)
+    o.configs.push(move c)
+}
+
+/// Every project of a build of the one at `path`, which comes last.
+priv fn read_graph(path: str, cmd: Command, here: str, mut notes: str) -> Vec<Node> needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let order = Order {}
+    order.visit(path)?
+    if order.circular.len() > 0 { fail stop(std.text.join(order.circular, "\n")) }
+    let last = order.configs.len() - 1
+    let top = order.configs[last].clone()
+    for c in order.configs { notes.push(c.notes) }
+    let root = make_site(top, options_of(top.rbxts, cmd.given)?, here, mut notes)?
+    // A project of references alone deploys nothing of its own, unless Rojo has a project for it.
+    let shared = !top.is_solution() || root.options.rojo != "" || (!root.is_package && root.rojo is .Some(_))
+    let own = top.rbxts.clone()
+    let given = cmd.given.clone()
+    if !shared {
+        own = own.filter { o => !one_of(DEPLOYMENT, o.0) }
+        given = given.filter { o => !one_of(DEPLOYMENT, o.0) }
+        root.rojo = .None
+    }
+    let nodes: Vec<Node> = []
+    let places: Map<str, u64> = Map.new()
+    for i in 0..order.configs.len() {
+        let c = order.configs[i].clone()
+        let site = root.clone()
+        if i != last {
+            let all = own.clone()
+            all.append_cloned(c.rbxts)
+            let options = options_of(all, given)?
+            if shared {
+                options.no_include = true
+                options.include_path = root.include.clone()
+                options.rojo = ""
+                for o in c.rbxts {
+                    if o.0 == "rojo" { options.rojo = o.1.as_str() ?? "" }
+                }
+            }
+            site = make_site(c, options, here, mut notes)?
+            // Packages find the runtime through whoever uses them.
+            if shared && !c.has_rojo() && !site.acts_as_package() { site.rojo = root.rojo.clone() }
+            if c.is_solution() { site.rojo = .None }
+        }
+        let n = Node { site: move site, is_solution: c.is_solution() }
+        n.has_runtime = if shared { i == last } else { !n.is_solution }
+        for to in c.references {
+            if places.lookup(rojo.key(to)) is .Some(at) { n.needs_.push(at) }
+        }
+        places.insert(rojo.key(c.path), i)
+        nodes.push(move n)
+    }
+    check_graph(nodes, shared, cmd.is_survey)?
+    nodes
+}
+
+const DEPLOYMENT: [str; 3] = ["type", "rojo", "includePath"]
+
+/// All the projects that `at` refers to, also through others.
+priv fn behind(nodes: Vec<Node>, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in nodes[at].needs_ {
+        for deep in behind(nodes, i) {
+            if !out.contains(deep) { out.push(deep) }
+        }
+        if !out.contains(i) { out.push(i) }
+    }
+    out
+}
+
+/// The folders a build of the project writes to, besides that of the runtime library.
+pub fn Site.outputs(s: Site) -> Vec<str> {
+    if s.config.is_solution() { return [] }
+    let out: Vec<str> = [s.out.clone()]
+    let types = s.config.text("declarationDir")
+    if types != "" && s.config.declares() && types != s.out { out.push(types) }
+    out
+}
+
+priv fn check_graph(nodes: Vec<Node>, shared: bool, is_survey: bool) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    for n in nodes {
+        for i in n.needs_ {
+            let c = nodes[i].site.config.clone()
+            if nodes[i].is_solution { continue }
+            if !c.is_on("composite") { fail stop("error TS6306: Referenced project '${c.path}' must have setting \"composite\": true.") }
+            if c.is_on("noEmit") || c.is_off("declaration") { fail stop("error TS6310: Referenced project '${c.path}' may not disable emit.") }
+        }
+    }
+    let outs: Vec<str> = []
+    for n in nodes {
+        for dir in n.site.outputs() {
+            if link_in(dir)? is .Some(link) { fail stop("error: Remove the symbolic link or junction \"$link\" from the compiler output (outDir or declarationDir) before building.") }
+            outs.push(dir.clone())
+        }
+    }
+    let why = "outside all compiler output directories (outDir and declarationDir)."
+    for n in nodes {
+        if n.site.rojo is .Some(path) && is_in(path, outs) { fail stop("error: Move the selected Rojo project \"$path\" $why") }
+    }
+    for n in nodes {
+        if n.has_runtime && n.site.options.no_include && !n.site.acts_as_package() && is_in(n.site.include, outs) {
+            fail stop("error: Move the --noInclude runtime folder (includePath) \"${n.site.include}\" $why")
+        }
+    }
+    let resolvers: Map<str, rojo.Resolver> = Map.new()
+    for n in nodes {
+        if n.site.rojo is .Some(path) && !resolvers.contains(rojo.key(path)) { resolvers.insert(rojo.key(path), read_rojo(n.site)?) }
+    }
+    for at in 0..nodes.len() {
+        if nodes[at].is_solution && !(shared && at == nodes.len() - 1) { continue }
+        for i in behind(nodes, at) { check_mounts(nodes, at, i, resolvers)? }
+    }
+    check_outputs(nodes)?
+    for n in nodes {
+        if n.is_solution { continue }
+        check_supported(n.site.config, is_survey)?
+        if (nodes.len() > 1) && n.site.config.transformers.len() > 0 { fail stop("${n.site.config.path}: error: Bloodmoon does not support Flamework in projects that refer to each other yet") }
+    }
+}
+
+/// The Rojo project a project has, among those that were read.
+priv fn resolver_of(s: Site, read: Map<str, rojo.Resolver>) -> Option<rojo.Resolver> {
+    let .Some(path) = s.rojo else { return .None }
+    read.lookup(rojo.key(path))
+}
+
+priv fn mount(r: Option<rojo.Resolver>, path: str) -> Option<Vec<str>> {
+    let .Some(tree) = r else { return .None }
+    tree.place(path)
+}
+
+/// Refuses a project that another, whose code it runs with, has at other places than itself.
+priv fn check_mounts(nodes: Vec<Node>, user_at: u64, used_at: u64, read: Map<str, rojo.Resolver>) fails { Refused } {
+    if nodes[used_at].is_solution { return }
+    let user = nodes[user_at].site.clone()
+    let used = nodes[used_at].site.clone()
+    let is_package = used.acts_as_package()
+    let .Some(from) = used.rojo else { return }
+    if !used.config.has_rojo() && is_package { return }
+    let same_runtime = rojo.key(used.include) == rojo.key(user.include)
+    if user.rojo is .Some(path) && rojo.key(path) == rojo.key(from) && (is_package || same_runtime) { return }
+    let owner = resolver_of(used, read)
+    let consumer = resolver_of(user, read)
+    let translator = used.translator()
+    let paths: Vec<str> = []
+    for f in used.config.files {
+        if source_ext(f) == ".d.ts" && !rojo.is_under(f, translator.root) { continue }
+        paths.push(translator.imported(f, false))
+    }
+    // It may be among those of a project of references alone, and not deployed here.
+    if !nodes[user_at].needs_.contains(used_at) && !(paths.any { p => mount(consumer, p) is .Some(_) }) { return }
+    behind_of(nodes, used_at).luau.for_each { _, to => paths.push(to.clone()) }
+    paths.push(rojo.join(used.include, "RuntimeLib.lua"))
+    for p in paths {
+        let there = mount(owner, p)
+        if there == mount(consumer, p) { continue }
+        if user.acts_as_package() && !user.config.has_rojo() && !is_package {
+            fail stop("error: Package project \"${user.config.path}\" references non-package project \"${used.config.path}\". Set rbxts.rojo on the package or compile the reference as a package.")
+        }
+        let place = if there is .Some(at) { std.text.join(at, ".") } else { "unmapped" }
+        fail stop("error: Project \"${user.config.path}\" must mount \"$p\" at the same Roblox path as \"$from\" ($place). Referenced projects with their own rbxts.rojo require consistent module and runtime mounts.")
+    }
+    if !is_package && !same_runtime && !user.acts_as_package() {
+        fail stop("error: Project \"${user.config.path}\" and referenced project \"${used.config.path}\" must use the same runtime folder. Compile reusable libraries as packages to share them between independent deployments.")
+    }
+}
+
+/// Refuses projects that would write over each other, or over their sources.
+priv fn check_outputs(nodes: Vec<Node>) fails { Refused } {
+    let owners: Vec<(str, u64)> = []
+    let infos: Vec<(str, u64)> = []
+    for i in 0..nodes.len() {
+        for dir in nodes[i].site.outputs() {
+            for n in nodes {
+                if n.is_solution { continue }
+                for r in n.site.config.root_dirs() {
+                    if rojo.is_under(r, dir) { fail stop("error: Output directory \"$dir\" contains source directory \"$r\".") }
+                }
+            }
+            for o in owners {
+                if o.1 != i && (rojo.is_under(dir, o.0) || rojo.is_under(o.0, dir)) {
+                    fail stop("error: Projects \"${nodes[o.1].site.config.path}\" and \"${nodes[i].site.config.path}\" have overlapping output directories. Use separate outDir and declarationDir paths.")
+                }
+            }
+            owners.push((dir.clone(), i))
+        }
+        if nodes[i].is_solution { continue }
+        for f in build_infos(nodes[i].site.config, nodes[i].site.out) {
+            if !f.ends_with(".rbxtsc.tsbuildinfo") { continue }
+            for o in infos {
+                if rojo.key(o.0) == rojo.key(f) { fail stop("error: Multiple projects write \"$f\". Set a unique tsBuildInfoFile for each project.") }
+            }
+            infos.push((f.clone(), i))
+        }
+    }
+    for f in infos {
+        for o in owners {
+            if o.1 != f.1 && rojo.is_under(f.0, o.0) { fail stop("error: Build info \"${f.0}\" is inside another project's output directory \"${o.0}\".") }
+        }
+    }
+}
+
+/// What the projects behind the one at `at` gave: where their Luau is, and the declarations that
+/// stand for their sources.
+priv struct Behind {
+    /// By source file, and by its declarations: the Luau an import of it loads.
+    luau: Map<str, str> = Map.new()
+    others: Vec<Other> = []
+}
+
+priv fn behind_of(nodes: Vec<Node>, at: u64) -> Behind {
+    let out = Behind {}
+    for i in behind(nodes, at) {
+        if nodes[i].is_solution { continue }
+        let s = nodes[i].site.clone()
+        let t = s.translator()
+        let sources: Map<str, str> = Map.new()
+        for f in s.config.files {
+            if source_ext(f) == ".d.ts" && !rojo.is_under(f, t.root) { continue }
+            let to = t.imported(f, false)
+            out.luau.insert(rojo.key(f), to.clone())
+            if source_ext(f) == ".d.ts" { continue }
+            let types = declarations_at(s.config, f)
+            out.luau.insert(rojo.key(types), to)
+            sources.insert(f.clone(), types)
+        }
+        out.others.push(Other { finder: Finder.new(s.config), sources: move sources })
+    }
+    out
+}

@@ -22,7 +22,13 @@ act as an index signature. Not yet: static index signatures, and a function merg
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
-that are copied or removed. Nothing but `include` is written when the code is wrong.
+that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
+the types of Roblox are known by where they are: those that a link or a folder further up brings in
+are types like any other, so `math.clamp` is a value there and not a builtin.
+
+The projects under `references` are built first, each with its own options, and a project sees only
+the declarations of those it refers to. They can be `composite`, have a `declarationDir`, and share a
+Rojo project or have their own. When the code of one is wrong, those that need it are not built.
 
 With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
 TypeScript prints them, only what others can see, and imports by the path of the file they mean. A
@@ -83,8 +89,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   object or a union of several named types nobody wrote, or that waits for a type parameter, a class
   that extends an expression, class expressions, computed names and comments inside types. Write the
   type out.
-- In projects: `.d.ts` files among the sources together with `declaration`, `declarationDir`,
-  `declarationMap`, `composite`, project references, transformers but Flamework's,
+- In projects: `.d.ts` files among the sources together with `declaration`,
+  `declarationMap`, Flamework in projects that refer to each other, transformers but Flamework's,
   watch mode, `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.

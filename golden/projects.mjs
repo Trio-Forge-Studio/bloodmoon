@@ -33,7 +33,7 @@ function files(dir) {
 		const file = path.join(e.parentPath, e.name);
 		const name = slashes(path.relative(dir, file));
 		// What it keeps of a build for the next one is not Bloodmoon's to write.
-		if (e.isFile() && !name.startsWith("node_modules/") && !name.endsWith(".rbxtsc.tsbuildinfo")) out.set(name, fs.readFileSync(file, "utf8"));
+		if (e.isFile() && !name.startsWith("node_modules/") && !name.endsWith(".tsbuildinfo")) out.set(name, fs.readFileSync(file, "utf8"));
 	}
 	return new Map([...out].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
