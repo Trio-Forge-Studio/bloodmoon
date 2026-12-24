@@ -3,8 +3,8 @@
 The goal is a complete replacement for roblox-ts written in Blood, then Flamework's
 transformer. The version to match is `roblox-ts@next`, pinned to 3.0.0-dev-d850993 (TypeScript
 5.9.3). Correct means what that stock roblox-ts does: the same Luau byte for byte, and the
-same programs refused. Read `docs/architecture.md` for the layout and the `blood` skill before writing
-Blood.
+same programs refused. Read `docs/architecture.md` for the layout, and `blood guide` or
+the `blood` skill, if you have it, before writing Blood.
 
 ## Rules
 
@@ -19,9 +19,10 @@ Blood.
 
 ## Setup and checks
 
-`blood` is on the `PATH` of the Windows user, and `BLOOD_CC` is set there. In Git Bash, if
-either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and read
-`BLOOD_CC` from the user environment.
+`blood` must be on the `PATH`, and `BLOOD_CC` must name a C compiler (on Linux, Clang 16 or
+newer). In Git Bash on Windows, if either is missing:
+`export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and read `BLOOD_CC` from the user
+environment.
 
 ```sh
 blood pkg fetch               # once per machine: the packages of package.lock
