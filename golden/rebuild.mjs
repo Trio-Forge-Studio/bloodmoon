@@ -236,6 +236,8 @@ function edit(dir, first, cases, n, isWrong, given) {
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
 		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
+		// As long as before: only its times tell that the file changed.
+		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number")),
 		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
 		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
 		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),

@@ -2,6 +2,7 @@
 // Holds that golden/rebuild.mjs notices a Bloodmoon that keeps files it should make anew. Builds
 // one with each mistake below, and expects the random edits to find it. Run it after a change to
 // golden/rebuild.mjs. It changes a source file while it builds, and puts it back.
+// node golden/rebuild-check.mjs [TEXT]: only the mistakes with TEXT in their title.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +40,7 @@ const mistakes = [
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
 let missed = 0;
 for (const [n, m] of mistakes.entries()) {
+	if (!m.title.includes(process.argv[2] ?? "")) continue;
 	const file = path.join(root, m.file);
 	const text = fs.readFileSync(file, "utf8");
 	if (text.split(m.from).length !== 2) throw new Error(`${m.file} has changed: write "${m.title}" anew`);
