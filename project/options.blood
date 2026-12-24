@@ -23,13 +23,15 @@ pub struct Command {
     /// The folder that paths on the command line start from.
     pub here: str = "."
     pub given: Vec<(str, std.json.Value)> = []
+    /// Whether to go on, and build again after each change.
+    pub is_watch: bool = false
     /// For `Survey`: nothing is written.
     pub is_survey: bool = false
 }
 
-const FLAGS: [str; 9] = [
+const FLAGS: [str; 10] = [
     "verbose", "noInclude", "logTruthyChanges", "writeOnlyChanged", "writeTransformedFiles", "optimizedLoops",
-    "allowCommentDirectives", "luau", "watch"
+    "allowCommentDirectives", "luau", "watch", "usePolling"
 ]
 const VALUES: [str; 3] = ["type", "includePath", "rojo"]
 
@@ -48,6 +50,7 @@ priv fn camel(name: str) -> str {
 /// Reads the command line of a build run from the folder `here`.
 pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
     let c = Command { here: here.clone() }
+    let polls = false
     let i: u64 = 0
     if args.len() > 0 && args[0] == "build" { i = 1 }
     while i < args.len() {
@@ -86,7 +89,12 @@ pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
                 on = args[i] == "true"
                 i += 1
             }
-            c.given.push((name, std.json.Value.Bool(on)))
+            match name {
+                "watch" => { c.is_watch = on }
+                // Bloodmoon never watches in another way.
+                "usePolling" => { polls = on }
+                _ => c.given.push((name, std.json.Value.Bool(on)))
+            }
             continue
         }
         if name != "project" && !one_of(VALUES, name) { fail Refused { text: "Unknown argument: $arg" } }
@@ -97,6 +105,7 @@ pub fn command(args: Vec<str>, here: str) -> Command fails { Refused } {
         let text = value ?? ""
         if name == "project" { c.dir = move text } else { c.given.push((name, std.json.Value.Str(text))) }
     }
+    if polls && !c.is_watch { fail Refused { text: "Missing dependent arguments:\n usePolling -> watch" } }
     c
 }
 
@@ -122,7 +131,7 @@ priv fn Options.put(mut o: Options, name: str, v: std.json.Value) fails { Refuse
             }
         }
         "writeTransformedFiles" => { o.write_transformed = on }
-        "watch" | "logTruthyChanges" => {
+        "logTruthyChanges" => {
             if on { fail Refused { text: "Bloodmoon does not support `$name`" } }
         }
         _ => {}
@@ -141,7 +150,7 @@ pub fn read_own(path: str, v: std.json.Value, mut into: Vec<(str, std.json.Value
             if at != "" { held = .Str(rojo.join(rojo.parent(path), at)) }
         } else if name == "type" {
             if !one_of(["game", "model", "package"], held.as_str() ?? "") { return "\"type\" must be \"game\", \"model\", or \"package\"" }
-        } else if one_of(FLAGS, name) && !one_of(["watch", "verbose"], name) {
+        } else if one_of(FLAGS, name) && !one_of(["watch", "usePolling", "verbose"], name) {
             if !held.is_bool() { return "\"$name\" must be a boolean" }
         } else {
             notes.push("Ignoring unsupported \"rbxts\" option \"$name\" in \"$path\".\n")

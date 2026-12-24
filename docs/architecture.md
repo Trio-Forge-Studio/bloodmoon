@@ -106,6 +106,18 @@ do for the next one, and to say the same.
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
 
+### Watching
+
+`project.watch` in `project/watch.blood` is `-w`. Each round is a whole build, but for the
+declarations of packages: `project.Held` keeps them for as long as each file they were read from,
+and each place looked in, gives the same answer. What to look at between rounds is what `Traced`
+noted, without packages and output, which roblox-ts does not watch either. `wait` asks for the time
+of each such file four times a second, and is the one place that would change to be told by
+the system instead.
+
+`node golden/rebuild.mjs ./bloodmoon.exe --watch` does the random edits with a compiler that goes on
+watching.
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that

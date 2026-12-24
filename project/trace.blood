@@ -37,7 +37,13 @@ pub struct Asked {
     pub answer: str
     /// For `Names`: them, each after the letter of its kind.
     pub names: Vec<str> = []
+    /// What the file showed of itself when the answer was known to be right; see [[stamp_of]].
+    pub stamp: str = ""
 }
+
+/// Clocks of file systems go in steps: a file that changed this long ago cannot change again
+/// without showing it.
+pub const STEP: i64 = 2000000000
 
 pub struct Trace {
     pub asked: Vec<Asked> = []
@@ -88,6 +94,19 @@ pub fn answer_now(ask: Ask, path: str) -> (str, Vec<str>) needs { std.sys.Fs } {
         }
     } catch { std.sys.IoError { kind, .. } => failed(kind) }
     (move said, move names)
+}
+
+/// What changes with a file or folder, if it last did so before `limit`.
+pub fn stamp_of(path: str, limit: i64) -> Option<str> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => { return .None } }
+    if s.changed.ns <= 0 || s.changed.ns >= limit { return .None }
+    .Some("${s.len} ${s.modified.ns} ${s.changed.ns} ${s.dev} ${s.inode} ${s.inode_hi}")
+}
+
+/// Whether the answer is still the same.
+pub fn Asked.stands(q: Asked) -> bool needs { std.sys.Fs } {
+    if q.stamp != "" && stamp_of(q.path, std.i64.MAX) == .Some(q.stamp.clone()) { return true }
+    answer_now(q.ask, q.path).0 == q.answer
 }
 
 /// Whether `path` was written or removed, or a folder around it, or anything in it.
@@ -144,6 +163,14 @@ priv fn Trace.note_filled(mut t: Trace, holds: str) {
     t.note_write(path, holds)
 }
 
+/// Notes what each file read shows of itself, where it last changed before `limit`: a time
+/// before the build began.
+pub fn Trace.stamp(mut t: Trace, limit: i64) needs { std.sys.Fs } {
+    for i in 0..t.asked.len() {
+        if t.asked[i].ask == Ask.Text && t.asked[i].answer.starts_with("=") { t.asked[i].stamp = stamp_of(t.asked[i].path, limit) ?? "" }
+    }
+}
+
 /// Brings the answers up to date with what the build itself wrote. Answers whether they hold
 /// for the next one: not when anyone else has written in the same places.
 pub fn Trace.settle(mut t: Trace) -> bool needs { std.sys.Fs } {
@@ -174,6 +201,16 @@ pub fn Trace.settle(mut t: Trace) -> bool needs { std.sys.Fs } {
         if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
     }
     true
+}
+
+/// Where [[Traced]] keeps its notes.
+pub fn blank_trace() -> std.sync.Shared<std.sync.Mutex<Trace>> { std.sync.Shared.new_mutex<Trace>(Trace {}) }
+
+/// The notes, once nothing writes them any more.
+pub fn trace_in(move state: std.sync.Shared<std.sync.Mutex<Trace>>) -> Trace {
+    let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+    std.sync.Shared.release_mutex(move state)
+    t
 }
 
 /// Notes everything asked and written. What reads or writes in a way that is not noted here

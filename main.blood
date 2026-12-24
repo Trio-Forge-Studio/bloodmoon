@@ -8,7 +8,7 @@ pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
     }
 }
 
-const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau] [--json]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --declarations FILE.ts\n       bloodmoon --batch DIR\n\n  --json         print the problems as a JSON array\n  --types        print the type of everything in the file\n  --tree         print the tree of the file\n  --declarations print the declarations of the file, as a .d.ts file has them\n  --project DIR  with one file: use the packages in DIR/node_modules, not those of the\n                 nearest folder that has @rbxts/compiler-types\n"
+const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau] [--json] [-w]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --declarations FILE.ts\n       bloodmoon --batch DIR\n\n  -w, --watch    go on, and build again after each change\n  --json         print the problems as a JSON array\n  --types        print the type of everything in the file\n  --tree         print the tree of the file\n  --declarations print the declarations of the file, as a .d.ts file has them\n  --project DIR  with one file: use the packages in DIR/node_modules, not those of the\n                 nearest folder that has @rbxts/compiler-types\n"
 
 /// Whether the command line asks for a whole project rather than for one file.
 priv fn wants_project(args: Vec<str>) -> bool {
@@ -20,15 +20,17 @@ priv fn wants_project(args: Vec<str>) -> bool {
 }
 
 /// Compiles a project into its `outDir`.
-priv fn compile_project(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } {
+priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random } {
     let words = [arg.clone() for arg in args if arg != "--json"]
-    let said = project.build_again(words, ".", if args.contains("--json") { .Json } else { style }, project.own_stamp(), .None)
+    if args.contains("--json") { style = .Json }
+    if project.is_watch(words) { return project.watch(words, ".", style) }
+    let said = project.build_again(words, ".", style, project.own_stamp(), .None)
     if said.text != "" || !said.is_ok { std.sys.Stdio.eprintln(said.text) }
     if said.is_ok { 0 } else { 1 }
 }
 
 /// Compiles a project, or one TypeScript file, printing the Luau or writing it to `-o`.
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Random } {
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--each" { return compile_each(args.slice(1, args.len())) }
     let style: report.Style = if !std.sys.Stdio.is_tty(2) { .Plain } else if std.sys.Env.var("NO_COLOR") is .Some(_) { .Pretty } else { .Color }

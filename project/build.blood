@@ -14,8 +14,14 @@ pub struct Site {
 /// Compiles the project `cmd` names into its `outDir`. Answers warnings, a line each.
 /// `shared` stands for the declarations of its packages when it is given.
 pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+    let held = Held { given: shared.clone() }
+    build_with(cmd, mut held)?
+}
+
+/// [[build]], taking over what is in `held`, and leaving there what the next build can use.
+pub fn build_with(cmd: Command, mut held: Held) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let notes = ""
-    try { run(cmd, shared, mut notes)? } catch {
+    try { run(cmd, mut held, mut notes)? } catch {
         Refused { text, files, problems } => fail Refused { text, files, problems }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
@@ -79,7 +85,7 @@ pub fn ancestor(dirs: Vec<str>) -> str {
     at
 }
 
-priv fn read_library(c: Config, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } fails { Refused } {
+pub fn read_library(c: Config, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } fails { Refused } {
     try {
         loader.packages()?
         loader.parse()?
@@ -93,15 +99,19 @@ priv fn read_library(c: Config, mut loader: library.Loader) -> syntax.Ast needs 
 priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refused } {
     let name = site.rojo.clone() ?? site.out
     try { if site.rojo is .Some(path) { rojo.from_config(path)? } else { rojo.synthetic(site.out)? } } catch {
+        std.sys.IoError { kind: .Invalid, path } => fail Refused { text: "error: Unable to read Rojo project \"$name\": the folders of $path have it in them" }
         std.sys.IoError { path, .. } => fail Refused { text: "error: Unable to read Rojo project \"$name\": cannot read $path" }
         std.Malformed { .. } => fail Refused { text: "error: Unable to read Rojo project \"$name\": not UTF-8" }
         std.json.Bad { .. } => fail Refused { text: "error: Unable to read Rojo project \"$name\": not JSON" }
     }
 }
 
-priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run(cmd: Command, mut held: Held, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+    held.made = []
     for n in nodes {
+        held.made.append_move(n.site.outputs())
+        held.made.push(n.site.include.clone())
         if n.has_runtime && !n.site.options.no_include && !n.site.acts_as_package() { put_include(n.site.include, n.site.ext())? }
     }
     let wrong = Problems {}
@@ -110,7 +120,7 @@ priv fn run(cmd: Command, shared: Option<syntax.Ast>, mut notes: str) needs { st
     for i in 0..nodes.len() {
         failed.push(nodes[i].needs_.any({ d => failed[d] }))
         if failed[i] || nodes[i].is_solution { continue }
-        run_one(nodes, i, shared, mut notes) catch {
+        run_one(nodes, i, mut held, mut notes) catch {
             Refused { text, files, problems } => {
                 // What is wrong with the code of one project does not keep others from being built.
                 if nodes.len() == 1 || problems.len() == 0 { fail Refused { text, files, problems } }
@@ -150,15 +160,16 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
 priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, true)?
-    compile(site, behind_of(nodes, at), unwritten, site.translator(), .None, mut o, mut notes)?.files
+    let held = Held {}
+    compile(site, behind_of(nodes, at), unwritten, site.translator(), mut held, mut o, mut notes)?.files
 }
 
 /// Builds the project at `at`, after those it refers to.
-priv fn run_one(nodes: Vec<Node>, at: u64, shared: Option<syntax.Ast>, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
-    let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), shared, mut o, mut notes)? } catch {
+    let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), mut held, mut o, mut notes)? } catch {
         Refused { text, files, problems } => {
             o.set_configs(false)?
             fail Refused { text, files, problems }
@@ -180,17 +191,12 @@ pub fn Site.translator(s: Site) -> rojo.Translator {
     rojo.Translator { root: ancestor(holders), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
 }
 
-/// The declarations of the project's packages, unless `shared` has them, and what reads more.
+/// The declarations of the project's packages, and what reads more.
 ///
 /// `roblox` is where `@rbxts/types` has to be, as `library.Options` has it.
-priv fn library_of(c: Config, move roblox: Option<str>, shared: Option<syntax.Ast>) -> (syntax.Ast, library.Loader) needs { std.sys.Fs } fails { Refused } {
+priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (syntax.Ast, library.Loader) needs { std.sys.Fs } fails { Refused } {
     let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
-    let loader = library.Loader.new(library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox })
-    let lib = match shared {
-        .Some(given) => given.clone()
-        .None => read_library(c, mut loader)?
-    }
-    (move lib, move loader)
+    held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox })?
 }
 
 /// The text of every file a build makes, and what it removes besides old output.
@@ -200,9 +206,9 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file.
-priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, shared: Option<syntax.Ast>, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let c = site.config.clone()
-    let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), shared)?
+    let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), mut held)?
     // A transformer has the program read again.
     let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((known.0.clone(), known.1.clone())) } else { .None }
     let finder = Finder.new(c)
