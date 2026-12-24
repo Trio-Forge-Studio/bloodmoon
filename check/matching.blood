@@ -121,8 +121,6 @@ pub fn Checker.is_stub(c: Checker, ty: u32) -> bool {
     // A delayed reference may lead back to itself, and was not written in place.
     if c.t.delayed.contains(ty) { return false }
     if ty == ANY_FUNC || ty == SILENT { return true }
-    // An alias that leads back to itself holds none.
-    if c.t.delayed.contains(ty) { return false }
     match c.t.kinds[ty] {
         .Object(at) => c.t.shapes[at].stub || (c.t.shapes[at].literal != 0 && c.t.shapes[at].props.any({ p => c.is_stub(p.ty) }))
         .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } => items.any { i => c.is_stub(i) }
@@ -391,12 +389,12 @@ priv fn Checker.match_cond(mut c: Checker, a: syntax.Ast, source: u32, target: u
     }
     let saved = m.priority
     if m.contra { m.priority += CONTRA_COND }
-    for t in [ways.0, ways.1] {
-        if !m.params.contains(t) { c.match_in(a, source, t, mut m) }
-    }
-    for t in [ways.0, ways.1] {
-        if m.params.contains(t) { c.match_with(a, source, t, NAKED, mut m) }
-    }
+    // `T` in `T extends string ? T : 1` is no bare `T`: it is a string as well.
+    let known = m.params.contains(ways.0) && c.taken(a, target) != ways.0
+    if known || !m.params.contains(ways.0) { c.match_in(a, source, ways.0, mut m) }
+    if !m.params.contains(ways.1) { c.match_in(a, source, ways.1, mut m) }
+    if !known && m.params.contains(ways.0) { c.match_with(a, source, ways.0, NAKED, mut m) }
+    if m.params.contains(ways.1) { c.match_with(a, source, ways.1, NAKED, mut m) }
     m.priority = saved
 }
 
@@ -581,7 +579,16 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
             done
         }
         .Keyof(of) => {
-            if m.params.contains(of) && c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }, mut m) }
+            let .Some(at) = m.params.find_index({ p => p == of }) else { return true }
+            if !c.can_unmap(a, source) { return true }
+            let more = if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }
+            // What was found already may be worth more: then nothing looks at this one.
+            let worth = if m.priority / more % 2 == 0 { m.priority + more } else { m.priority }
+            if m.found[at].fixed || m.found[at].priority < worth {
+                m.best = std.num.min(m.best, worth)
+                return true
+            }
+            if c.unmapped(a, source, target, of) is .Some(back) { c.match_with(a, back, of, more, mut m) }
             true
         }
         .Param { bound, .. } => {
@@ -608,8 +615,28 @@ priv fn Checker.map_template(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     c.subst(a, c.map_body(a, root), root.outer, args)
 }
 
+/// Whether a mapped type can come from something `ty` tells.
+priv fn Checker.can_unmap(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.is_list(ty) || c.indexes_of(a, ty).len() > 0 || (c.all_props(a, ty).len() > 0 && c.tells_some(a, ty))
+}
+
+/// How many mapped types are undone inside one another. TypeScript undoes each when something
+/// looks at it, so that a type which leads back to itself needs no end.
+const UNMAP_DEPTH: u64 = 5
+
 /// What `slot` must be for `held` to be `given`.
 priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
+    if c.ops.unmapping >= UNMAP_DEPTH { return UNKNOWN }
+    let key = "$given,$held,$slot,${c.ops.unmapping}"
+    if c.ops.solved.lookup(key) is .Some(known) { return known }
+    c.ops.unmapping += 1
+    let out = c.solve_now(a, given, held, slot)
+    c.ops.unmapping -= 1
+    c.ops.solved.insert(key, out)
+    out
+}
+
+priv fn Checker.solve_now(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
     // The key counts as one as well: `slot` may stand inside a type that only names its parts.
     let params: Vec<u32> = [slot]
     if c.t.kinds[slot] is .Access { index, .. } { params.push(index) }
@@ -617,10 +644,20 @@ priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot
 }
 
 /// The type whose mapping by `target` is `source`: what `T` is, given a `Partial<T>`.
-pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, target: u32, of: u32) -> Option<u32> {
+pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target: u32, given_of: u32) -> Option<u32> {
+    let target = given_target
+    let of = given_of
     let mapped = c.t.kinds[target].clone()
-    let .Mapped { node, .. } = mapped else { return .None }
+    let .Mapped { node, args } = mapped else { return .None }
     let root = c.map_root(a, node)
+    // `T[K]` does as well as `T`: a type inside itself is then the same at every depth.
+    if c.t.kinds[of] is .Access { object, index } && c.t.kinds[object] is .Param { .. } && c.t.kinds[index] is .Param { .. } {
+        let left = [x for x in args if x != of]
+        if left.len() < args.len() && !left.any({ x => c.t.mentions(x, [object, index]) }) {
+            target = c.t.mapped(node, [if x == of { object } else { x } for x in args])
+            of = object
+        }
+    }
     let held = c.map_template(a, target)
     let slot = c.t.access(of, root.key)
     let kind = c.t.kinds[source].clone()
@@ -641,8 +678,6 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, target: u32,
     }
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
-    if props.len() == 0 && indexes.len() == 0 { return .None }
-    if indexes.len() == 0 && !c.tells_some(a, source) { return .None }
     let out = Shape {}
     for p in props {
         let back = c.solve(a, p.ty, held, slot)

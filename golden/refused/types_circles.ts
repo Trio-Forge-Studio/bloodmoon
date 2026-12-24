@@ -46,7 +46,7 @@ class C2 { a: C2["b"]; b: C2["a"]; constructor() { this.a = 1; this.b = 1; } }
 class C3 { get p(): C3["p"] { return 1; } }
 class C4 { m() { return this.m(); } }
 class C5 { m() { return this.n(); } n() { return this.m(); } }
-class C6 extends C7 {} class C7 extends C6 {} // differs: only the circle is reported
+class C6 extends C7 {} class C7 extends C6 {}
 class C8 { static a = C8.b; static b = C8.a; }
 class C9 { a = () => this.b(); b = () => this.a(); }
 function d1<T extends T>(x: T) {}

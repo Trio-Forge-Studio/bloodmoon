@@ -396,6 +396,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     let k = c.i.at
     if model is .Some(m) && c.i.mode & INFERRING != 0 && type_params.len() == 0 && (sensitive || c.t.sigs[m].params.len() > next.params.len()) { c.infer_written(a, id, next, m) }
     let loose = if model is .Some(m) && c.i.mode & INFERRING != 0 { c.open_rest(a, m) is .Some(rest) && c.t.kinds[rest] is .Param { .. } } else { false }
+    if model is .Some(m) && k is .Some(n) && sensitive && type_params.len() == 0 { model = .Some(c.rebound_in(a, n, m, loose)) }
     let at: u64 = 0
     for p in params {
         let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
@@ -459,6 +460,29 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
     if !c.unsure() { c.i.settled.insert(id, ty) }
     ty
+}
+
+/// `model`, whose own type parameters are bounded by what the call `k` makes of the bounds:
+/// `<K extends keyof T>` for a function passed where `T` is known by now.
+priv fn Checker.rebound_in(mut c: Checker, a: syntax.Ast, k: u64, model: u32, loose: bool) -> u32 {
+    let own = c.t.sigs[model].type_params.clone()
+    let open = c.formals_of(k)
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    for p in own {
+        let kind = c.t.kinds[p].clone()
+        let .Param { sym, name, bound: .Some(b) } = kind else { continue }
+        if !c.t.mentions(b, open) && !c.t.mentions(b, from) { continue }
+        let held = if loose { c.peek_in(a, k, b) } else { c.fix_in(a, k, b) }
+        let limit = c.subst(a, held, from, to)
+        from.push(p)
+        to.push(c.t.rebound(sym, name, .Some(limit)))
+    }
+    if from.len() == 0 { return model }
+    let made = c.t.sigs[c.applied(a, model, from, to)].clone()
+    made.type_params = []
+    for p in own { made.type_params.push(if from.find_index({ x => x == p }) is .Some(i) { to[i] } else { p }) }
+    c.t.sig(move made)
 }
 
 /// Learns from the parameters a function argument has written types for.

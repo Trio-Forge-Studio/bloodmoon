@@ -59,3 +59,57 @@ export function listeners() {
 	out.push(all.names.tick ?? "none");
 	return out;
 }
+
+class Square {
+	constructor(private side: number) {}
+	area() {
+		return this.side * this.side;
+	}
+}
+
+class Label {
+	constructor(
+		private text: string,
+		private times = 1,
+	) {}
+	area() {
+		return this.text.size() * this.times;
+	}
+}
+
+const shapes = { square: Square, label: Label };
+type Shapes = typeof shapes;
+
+function create<K extends keyof Shapes>(kind: K, ...rest: ConstructorParameters<Shapes[K]>) {
+	const make = shapes[kind] as unknown as new (...rest: defined[]) => InstanceType<Shapes[K]>;
+	return new make(...(rest as defined[]));
+}
+
+type Event = { kind: "hit"; damage: number } | { kind: "say"; text: string };
+type ByKind = { [E in Event as E["kind"]]: (event: E) => string };
+
+const handlers: ByKind = {
+	hit: event => `hit ${event.damage}`,
+	say: event => `say ${event.text}`,
+};
+
+const verbs = {
+	add: (a: number, b: number) => a + b,
+	size: (text: string) => text.size(),
+};
+
+function send<K extends keyof typeof verbs>(verb: K, ...rest: Parameters<(typeof verbs)[K]>) {
+	return (verbs[verb] as unknown as (...rest: defined[]) => number)(...(rest as defined[]));
+}
+
+export function renamed() {
+	return [
+		create("square", 3).area(),
+		create("label", "abc").area(),
+		create("label", "abc", 2).area(),
+		send("add", 1, 2),
+		send("size", "four"),
+		handlers.hit({ kind: "hit", damage: 3 }),
+		handlers.say({ kind: "say", text: "hello" }),
+	];
+}

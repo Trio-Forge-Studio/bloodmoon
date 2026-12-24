@@ -100,7 +100,88 @@ local function listeners()
 	table.insert(out, _condition)
 	return out
 end
+local Square
+do
+	Square = setmetatable({}, {
+		__tostring = function()
+			return "Square"
+		end,
+	})
+	Square.__index = Square
+	function Square.new(...)
+		local self = setmetatable({}, Square)
+		return self:constructor(...) or self
+	end
+	function Square:constructor(side)
+		self.side = side
+	end
+	function Square:area()
+		return self.side * self.side
+	end
+end
+local Label
+do
+	Label = setmetatable({}, {
+		__tostring = function()
+			return "Label"
+		end,
+	})
+	Label.__index = Label
+	function Label.new(...)
+		local self = setmetatable({}, Label)
+		return self:constructor(...) or self
+	end
+	function Label:constructor(text, times)
+		if times == nil then
+			times = 1
+		end
+		self.text = text
+		self.times = times
+	end
+	function Label:area()
+		return #self.text * self.times
+	end
+end
+local shapes = {
+	square = Square,
+	label = Label,
+}
+local function create(kind, ...)
+	local rest = { ... }
+	local make = shapes[kind]
+	return make.new(unpack(rest))
+end
+local handlers = {
+	hit = function(event)
+		return `hit {event.damage}`
+	end,
+	say = function(event)
+		return `say {event.text}`
+	end,
+}
+local verbs = {
+	add = function(a, b)
+		return a + b
+	end,
+	size = function(text)
+		return #text
+	end,
+}
+local function send(verb, ...)
+	local rest = { ... }
+	return verbs[verb](unpack(rest))
+end
+local function renamed()
+	return { create("square", 3):area(), create("label", "abc"):area(), create("label", "abc", 2):area(), send("add", 1, 2), send("size", "four"), handlers.hit({
+		kind = "hit",
+		damage = 3,
+	}), handlers.say({
+		kind = "say",
+		text = "hello",
+	}) }
+end
 return {
 	reducers = reducers,
 	listeners = listeners,
+	renamed = renamed,
 }
