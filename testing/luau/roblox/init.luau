@@ -10,6 +10,7 @@ local make_instances = require("@self/instance")
 local make_datamodel = require("@self/datamodel")
 local make_runservice = require("@self/runservice")
 local make_collection = require("@self/collection")
+local make_bindables = require("@self/bindable")
 local make_spatial = require("@self/spatial")
 local enum = require("@self/enum")
 local vectors = require("@self/vector")
@@ -115,6 +116,15 @@ return function(options: Options): World
 	})
 	collection = make_collection({ instances = instances, clock = clock, is_deferred = is_deferred })
 	make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
+	make_bindables({
+		instances = instances,
+		clock = clock,
+		is_server = is_server,
+		is_client = is_client,
+		local_player = function(): any
+			return nil
+		end,
+	})
 	make_spatial({ instances = instances })
 	local datamodel = make_datamodel({ classes = classes, instances = instances })
 
