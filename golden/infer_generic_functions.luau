@@ -154,9 +154,78 @@ local function wanted(flag, choose)
 	end))
 	return { either, other }
 end
+local Box
+do
+	Box = setmetatable({}, {
+		__tostring = function()
+			return "Box"
+		end,
+	})
+	Box.__index = Box
+	function Box.new(...)
+		local self = setmetatable({}, Box)
+		return self:constructor(...) or self
+	end
+	function Box:constructor()
+		self.made = {}
+	end
+	function Box:add(key, make)
+		self.made[key.name] = (make())
+		return self
+	end
+	function Box:with(key, make)
+		self.made[key.name] = (make(self))
+		return self
+	end
+	function Box:get(key)
+		return self.made[key.name]
+	end
+end
+local CLIENT = {
+	name = "client",
+}
+local OTHER = {
+	name = "other",
+}
+local function keyed()
+	local box = Box.new():add(CLIENT, function()
+		return {
+			call = function(path)
+				return #path
+			end,
+		}
+	end):with(OTHER, function(from)
+		return {
+			call = function(path)
+				return from:get(CLIENT).call(path) + 1
+			end,
+		}
+	end)
+	print(box:get(CLIENT).call("four"), box:get(OTHER).call("four"))
+end
+local function copied(...)
+	local items = { ... }
+	local out = {}
+	local _arg0 = function(item)
+		table.insert(out, item)
+		return #out
+	end
+	for _k, _v in items do
+		_arg0(_v, _k - 1, items)
+	end
+	return out
+end
+local function elements()
+	local _binding = copied(1, "b")
+	local first = _binding[1]
+	local second = _binding[2]
+	print(first, second, copied(1, 2)[2] + 1)
+end
 return {
 	functions = functions,
 	classes = classes,
 	options = options,
 	wanted = wanted,
+	keyed = keyed,
+	elements = elements,
 }

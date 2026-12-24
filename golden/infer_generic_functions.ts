@@ -91,3 +91,44 @@ export function wanted(flag: boolean, choose: typeof pick) {
 	const other: number = choose(run(<T>(x?: T) => 1));
 	return [either, other];
 }
+
+interface Client {
+	call: (path: string) => number;
+}
+interface Key<T> {
+	readonly name: string;
+	readonly held?: T;
+}
+class Box {
+	private readonly made = new Map<string, unknown>();
+	add<T>(key: Key<T>, make: () => T) {
+		this.made.set(key.name, make());
+		return this;
+	}
+	with<T>(key: Key<T>, make: (box: Box) => T) {
+		this.made.set(key.name, make(this));
+		return this;
+	}
+	get<T>(key: Key<T>) {
+		return this.made.get(key.name) as T;
+	}
+}
+const CLIENT: Key<Client> = { name: "client" };
+const OTHER: Key<Client> = { name: "other" };
+
+export function keyed() {
+	const box = new Box()
+		.add(CLIENT, () => ({ call: (path) => path.size() }))
+		.with(OTHER, (from) => ({ call: (path) => from.get(CLIENT).call(path) + 1 }));
+	print(box.get(CLIENT).call("four"), box.get(OTHER).call("four"));
+}
+
+function copied<A extends defined[]>(...items: A): Array<A[number]> {
+	const out = new Array<A[number]>();
+	items.forEach((item) => out.push(item));
+	return out;
+}
+export function elements() {
+	const [first, second] = copied(1, "b");
+	print(first, second, copied(1, 2)[1] + 1);
+}
