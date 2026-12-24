@@ -13,10 +13,12 @@ local EVENTS = {
 	"Heartbeat",
 }
 
--- parts: instances, clock, is_server
+-- parts: instances, clock, is_server, is_client
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
-	local is_server: boolean = parts.is_server
+	local is_server: boolean, is_client: boolean = parts.is_server, parts.is_client
+	-- Both at once is a place open in Studio, not playing.
+	local is_edit = is_server and is_client
 	local service: any = nil
 
 	local function answer(value: boolean)
@@ -28,7 +30,7 @@ return function(parts: any)
 	-- A server has no screen: Roblox refuses these there.
 	local function client_only(name: string)
 		return function()
-			if is_server then
+			if not is_client then
 				error(`{name} event can only be used from local scripts`, 4)
 			end
 		end
@@ -37,11 +39,11 @@ return function(parts: any)
 	instances.define("RunService", {
 		methods = {
 			IsServer = answer(is_server),
-			IsClient = answer(not is_server),
-			IsRunning = answer(true),
-			IsStudio = answer(false),
+			IsClient = answer(is_client),
+			IsRunning = answer(not is_edit),
+			IsStudio = answer(is_edit),
 			IsRunMode = answer(false),
-			IsEdit = answer(false),
+			IsEdit = answer(is_edit),
 		},
 		guard = {
 			PreRender = client_only("PreRender"),
@@ -88,5 +90,4 @@ return function(parts: any)
 		end
 		return functions, threads
 	end)
-
 end

@@ -3,24 +3,53 @@
 
 local kind = require("./kind")
 local missing = require("./missing")
+local property = require("./property")
 local signal = require("./signal")
 
 local STATE = {}
 -- Roblox warns of a `WaitForChild` without a time limit after this long.
 local LONG_WAIT = 5
 
+-- The types an attribute can have.
+local ATTRIBUTES = {}
+for name in
+	string.gmatch(
+		"string boolean number UDim UDim2 BrickColor Color3 Vector2 Vector3 CFrame NumberSequence ColorSequence"
+			.. " NumberRange Rect Font EnumItem",
+		"%S+"
+	)
+do
+	ATTRIBUTES[name] = true
+end
+
+-- A new instance has the name of its class, except these.
+local NAMES: { [string]: string } = { BlockMesh = "Mesh", CylinderMesh = "Mesh", SpecialMesh = "Mesh" }
+for name in
+	string.gmatch(
+		"BinaryString Bool BrickColor CFrame Color3 DoubleConstrained Int IntConstrained Number Object Ray String Vector3",
+		"%S+"
+	)
+do
+	NAMES[`{name}Value`] = "Value"
+end
+
 export type Behavior = {
 	-- Called as methods; the first argument is the instance, already checked.
 	methods: { [string]: (...any) -> ...any }?,
-	-- A property that is worked out when it is read.
+	-- A property that is worked out when it is read, and what is done when it is set.
 	get: { [string]: (any) -> any }?,
+	set: { [string]: (any, any) -> () }?,
 	-- Called when one of the class is made.
 	begin: ((any) -> ())?,
 	-- Called when somebody connects to the event; may raise.
 	guard: { [string]: () -> () }?,
+	-- Called after somebody connected to the event.
+	opened: { [string]: (any) -> () }?,
+	-- What a callback may be set to: called with the instance and the function, or nil.
+	callback: { [string]: (any, any) -> () }?,
 }
 
--- parts: classes(name), members(class, name), clock, is_deferred(), warn(text)
+-- parts: classes, members(class, name), clock, is_deferred(), warn(text), tagged(object, tag, is_in)
 return function(parts: any)
 	local classes, members, clock = parts.classes, parts.members, parts.clock
 	local instances = {}
@@ -50,10 +79,10 @@ return function(parts: any)
 			if at == nil then
 				return nil
 			end
-			local class = classes(at)
+			local class = classes.class(at)
 			-- A class of the project that we do not know still is an Instance.
 			if class == nil then
-				class = { name = at, superclass = "Instance", properties = {}, partial = true, unknown = true }
+				class = { name = at, superclass = "Instance", properties = {}, defaults = {}, unknown = true }
 			end
 			at = class.superclass
 			return class
@@ -70,13 +99,77 @@ return function(parts: any)
 		return nil
 	end
 
-	local function find_property(class: string, name: string): any
+	-- What a script can see as a property, and its name: an old name may stand for another.
+	local function search_property(class: string, name: string): any
 		for above in each_class(class) do
-			if above.properties[name] then
-				return above.properties[name]
+			local found = above.properties[name]
+			if found then
+				if found.access == "-" then
+					return nil
+				elseif string.sub(found.stored, 1, 1) == "@" then
+					local real = search_property(class, string.sub(found.stored, 2))
+					if real then
+						return real
+					end
+				end
+				return {
+					name = name,
+					kind = found.kind,
+					access = found.access,
+					stored = found.stored,
+					-- Only what is kept in files has a value of its own; the rest the engine works out.
+					class = above.name,
+				}
 			end
 		end
 		return nil
+	end
+
+	local properties: { [string]: { [string]: any } } = {}
+
+	local function find_property(class: string, name: string): any
+		local known = properties[class]
+		if not known then
+			known = {}
+			properties[class] = known
+		end
+		local found = known[name]
+		if found == nil then
+			found = search_property(class, name) or false
+			known[name] = found
+		end
+		return found or nil
+	end
+
+	-- The default in the database is that of the class itself; one that cannot be created has them of those above it.
+	local function default_of(class: string, found: any): any
+		for above in each_class(class) do
+			if above.defaults[found.name] then
+				return property.default(found.kind, classes.default(above, found.name))
+			end
+		end
+		return nil
+	end
+
+	local function read_property(object: any, found: any, level: number): any
+		local state = rawget(object, STATE)
+		local value = state.values[found.name]
+		if value ~= nil then
+			return value
+		elseif found.kind == "Ref" and found.access == "rw" then
+			return nil
+		end
+		value = default_of(state.class, found)
+		if value == nil then
+			missing.raise(
+				`The value of {found.class}.{found.name}`,
+				if found.stored == "-" then "Roblox's engine works it out" else nil,
+				level + 1
+			)
+		end
+		-- Kept, so that a table or a value is made once.
+		state.values[found.name] = value
+		return value
 	end
 
 	local function find_member(class: string, name: string): (string?, string?)
@@ -95,6 +188,16 @@ return function(parts: any)
 				return true
 			elseif class.unknown and name ~= "Instance" then
 				missing.raise(`The class {class.name}`, `so IsA("{name}") cannot be answered`, 3)
+			end
+		end
+		return false
+	end
+
+	-- What an unknown class is above Instance nobody asked here, so it is no reason to stop.
+	local function is_value(state: any): boolean
+		for class in each_class(state.class) do
+			if class.name == "ValueBase" then
+				return true
 			end
 		end
 		return false
@@ -138,7 +241,17 @@ return function(parts: any)
 			local label = if state.class == "DataModel" or state.class == "RunService"
 				then `{state.class}.{name}`
 				else `{full_name(object)}.{name}`
-			found = signal.new(name, clock, parts.is_deferred, find_behavior(state.class, "guard", name), label)
+			local opened = find_behavior(state.class, "opened", name)
+			found = signal.new(
+				name,
+				clock,
+				parts.is_deferred,
+				find_behavior(state.class, "guard", name),
+				label,
+				opened and function()
+					opened(object)
+				end
+			)
 			state.signals[name] = found
 			if state.destroyed then
 				signal.disconnect_all(found)
@@ -160,17 +273,21 @@ return function(parts: any)
 		if signals[name] then
 			signal.fire(signals[name])
 		end
-		fire(object, "Changed", name)
+		if is_value(state_of(object)) then
+			-- The values tell what they are now, and only that.
+			if name == "Value" then
+				fire(object, "Changed", object.Value)
+			end
+		else
+			fire(object, "Changed", name)
+		end
 	end
 
 	local function not_member(object: any, name: any, level: number): never
 		local state = state_of(object)
 		local text = `{tostring(name)} is not a valid member of {state.class} "{full_name(object)}"`
-		local class = classes(state.class)
-		if class == nil or class.partial then
-			-- Our table is not whole. Do not say that Roblox lacks it when we only do not know.
-			text ..= `\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`
-		end
+		-- The names of methods and events are not all known. Do not say that Roblox lacks it when we only do not know.
+		text ..= `\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`
 		error(text, level + 1)
 	end
 
@@ -182,6 +299,26 @@ return function(parts: any)
 				if waiter.name == state_of(child).name then
 					waiter.wake(child)
 				end
+			end
+		end
+	end
+
+	local function in_game(object: any): boolean
+		local at = object
+		while at do
+			if state_of(at).class == "DataModel" then
+				return true
+			end
+			at = state_of(at).parent
+		end
+		return false
+	end
+
+	-- Tells CollectionService of the tags of those that came into the game or left it.
+	local function tell_tags(moved: { any }, is_in: boolean)
+		for _, one in moved do
+			for _, tag in table.clone(state_of(one).tags) do
+				parts.tagged(one, tag, is_in)
 			end
 		end
 	end
@@ -217,6 +354,7 @@ return function(parts: any)
 			table.insert(moved, child)
 			return false
 		end)
+		local was_in = old ~= nil and in_game(old)
 		if old then
 			above = old
 			while above do
@@ -240,6 +378,10 @@ return function(parts: any)
 		if old then
 			fire(old, "ChildRemoved", object)
 		end
+		local is_in = parent ~= nil and in_game(parent)
+		if was_in and not is_in then
+			tell_tags(moved, false)
+		end
 		-- A handler may have moved it again: then the rest was told already.
 		if parent and state.parent == parent then
 			fire(parent, "ChildAdded", object)
@@ -252,6 +394,9 @@ return function(parts: any)
 				end
 				above = state_of(above).parent
 			end
+		end
+		if is_in and not was_in then
+			tell_tags(moved, true)
 		end
 		for _, one in moved do
 			fire(one, "AncestryChanged", object, parent)
@@ -266,7 +411,7 @@ return function(parts: any)
 		local object = setmetatable({}, meta)
 		rawset(object, STATE, {
 			class = class,
-			name = class,
+			name = NAMES[class] or class,
 			parent = nil,
 			children = {},
 			values = {},
@@ -274,7 +419,9 @@ return function(parts: any)
 			property_signals = {},
 			attributes = {},
 			attribute_signals = {},
+			-- In the order they were added.
 			tags = {},
+			callbacks = {},
 			locked = false,
 			destroyed = false,
 		})
@@ -505,8 +652,7 @@ return function(parts: any)
 		local state = self_of(self, "GetPropertyChangedSignal")
 		kind.check(name, "string", 1, "GetPropertyChangedSignal")
 		if not find_property(state.class, name) and not find_behavior(state.class, "get", name) then
-			local class = classes(state.class)
-			if class and not class.partial then
+			if classes.class(state.class) then
 				error(`{name} is not a valid property name.`, 2)
 			end
 			missing.raise(`The property {state.class}.{name}`, nil, 2)
@@ -518,6 +664,147 @@ return function(parts: any)
 		end
 		return found
 	end
+
+	-- Attributes --------------------------------------------------------------------------------------------------
+
+	local function check_attribute(name: any, method: string)
+		kind.check(name, "string", 1, method, 2)
+		if #name > 100 then
+			error("Attribute name is longer than 100 characters", 3)
+		elseif not string.match(name, "^[%w_%.%-/]+$") then
+			error(`"{name}" is not a name for an attribute: only letters, digits and _ . - / are`, 3)
+		elseif string.sub(name, 1, 3) == "RBX" then
+			error("Attribute names cannot begin with RBX", 3)
+		end
+	end
+
+	function base.GetAttribute(self: any, name: any): any
+		local state = self_of(self, "GetAttribute")
+		kind.check(name, "string", 1, "GetAttribute")
+		return state.attributes[name]
+	end
+
+	function base.GetAttributes(self: any): { [string]: any }
+		return table.clone(self_of(self, "GetAttributes").attributes)
+	end
+
+	function base.SetAttribute(self: any, name: any, value: any)
+		local state = self_of(self, "SetAttribute")
+		check_attribute(name, "SetAttribute")
+		if value ~= nil and not ATTRIBUTES[kind.typeof(value)] then
+			error(`{kind.typeof(value)} is not a supported attribute type`, 2)
+		elseif state.attributes[name] == value then
+			return
+		end
+		state.attributes[name] = value
+		if state.attribute_signals[name] then
+			signal.fire(state.attribute_signals[name])
+		end
+		fire(self, "AttributeChanged", name)
+	end
+
+	function base.GetAttributeChangedSignal(self: any, name: any): any
+		local state = self_of(self, "GetAttributeChangedSignal")
+		kind.check(name, "string", 1, "GetAttributeChangedSignal")
+		local found = state.attribute_signals[name]
+		if not found then
+			local label = `{full_name(self)}:GetAttributeChangedSignal("{name}")`
+			found = signal.new(name, clock, parts.is_deferred, nil, label)
+			state.attribute_signals[name] = found
+		end
+		return found
+	end
+
+	-- Tags --------------------------------------------------------------------------------------------------------
+
+	function base.AddTag(self: any, tag: any)
+		local state = self_of(self, "AddTag")
+		kind.check(tag, "string", 1, "AddTag")
+		if not table.find(state.tags, tag) then
+			table.insert(state.tags, tag)
+			if in_game(self) then
+				parts.tagged(self, tag, true)
+			end
+		end
+	end
+
+	function base.RemoveTag(self: any, tag: any)
+		local state = self_of(self, "RemoveTag")
+		kind.check(tag, "string", 1, "RemoveTag")
+		local at = table.find(state.tags, tag)
+		if at then
+			table.remove(state.tags, at)
+			if in_game(self) then
+				parts.tagged(self, tag, false)
+			end
+		end
+	end
+
+	function base.HasTag(self: any, tag: any): boolean
+		local state = self_of(self, "HasTag")
+		kind.check(tag, "string", 1, "HasTag")
+		return table.find(state.tags, tag) ~= nil
+	end
+
+	function base.GetTags(self: any): { string }
+		return table.clone(self_of(self, "GetTags").tags)
+	end
+
+	-- Clone -------------------------------------------------------------------------------------------------------
+
+	local function clone(object: any, copies: { [any]: any }): any
+		local state = state_of(object)
+		if state.values.Archivable == false then
+			return nil
+		end
+		local made = create(state.class)
+		local new = state_of(made)
+		copies[object] = made
+		new.name = state.name
+		new.values = table.clone(state.values)
+		new.attributes = table.clone(state.attributes)
+		new.tags = table.clone(state.tags)
+		if state.kept then
+			new.kept = { source = state.kept.source }
+		end
+		for _, child in state.children do
+			local copied = clone(child, copies)
+			if copied then
+				state_of(copied).parent = made
+				table.insert(new.children, copied)
+			end
+		end
+		return made
+	end
+
+	function base.Clone(self: any): any
+		local state = self_of(self, "Clone")
+		local class = classes.class(state.class)
+		if class and (class.service or class.name == "DataModel" or class.name == "Player") then
+			missing.raise(`Cloning a {state.class}`, nil, 2)
+		end
+		local copies = {}
+		local made = clone(self, copies)
+		-- What pointed at one that was copied now points at the copy.
+		for _, copied in copies do
+			local values = state_of(copied).values
+			for name, value in values do
+				if copies[value] then
+					values[name] = copies[value]
+				end
+			end
+		end
+		return made
+	end
+
+	-- The old names.
+	base.children = base.GetChildren
+	base.getChildren = base.GetChildren
+	base.findFirstChild = base.FindFirstChild
+	base.isDescendantOf = base.IsDescendantOf
+	base.clone = base.Clone
+	base.destroy = base.Destroy
+	base.isA = base.IsA
 
 	meta.__index = function(object: any, key: any): any
 		local state = state_of(object)
@@ -538,10 +825,10 @@ return function(parts: any)
 		if get then
 			return get(object)
 		end
-		local property = find_property(state.class, key)
-		if property then
-			local value = state.values[key]
-			return if value == nil then property.default else value
+		local found = find_property(state.class, key)
+		if found and found.access ~= "c" then
+			local above = if found.name ~= key then find_behavior(state.class, "get", found.name) else nil
+			return if above then above(object) else read_property(object, found, 2)
 		end
 		local member, class = find_member(state.class, key)
 		if member == "event" then
@@ -558,41 +845,62 @@ return function(parts: any)
 		not_member(object, key, 2)
 	end
 
-	-- The types that `typeof` names otherwise than the property's own type.
-	local function fits(value: any, wanted: string): boolean
-		return kind.typeof(value) == wanted or (value == nil and wanted == "Instance")
-	end
-
 	meta.__newindex = function(object: any, key: any, value: any)
 		local state = state_of(object)
-		local property = if type(key) == "string" then find_property(state.class, key) else nil
-		if not property then
-			local member = if type(key) == "string" then find_member(state.class, key) else nil
-			if member then
+		if type(key) ~= "string" then
+			not_member(object, key, 2)
+		end
+		local found = find_property(state.class, key)
+		if not found then
+			local member, class = find_member(state.class, key)
+			if member == "callback" then
+				if value ~= nil and type(value) ~= "function" then
+					error(`Unable to assign property {key}. Function expected, got {kind.typeof(value)}`, 2)
+				end
+				local set = find_behavior(state.class, "callback", key)
+				if not set then
+					missing.raise(`{class}.{key}`, nil, 2)
+				end
+				set(object, value)
+				return
+			elseif member then
 				error(`{key} cannot be assigned to`, 2)
 			end
 			not_member(object, key, 2)
-		elseif property.read_only then
+		elseif found.access == "r" then
 			error(`Unable to assign property {key}. Property is read only`, 2)
-		elseif property.type == "string" and type(value) == "number" then
-			value = tostring(value)
+		elseif found.access == "c" then
+			missing.raise(`Setting {found.class}.{key}`, nil, 2)
 		end
-		if not fits(value, property.type) then
-			error(`Unable to assign property {key}. {property.type} expected, got {kind.typeof(value)}`, 2)
+		local kept, wanted = property.convert(found.kind, found.stored, value)
+		if wanted then
+			error(`Unable to assign property {key}. {wanted} expected, got {kind.typeof(value)}`, 2)
 		end
-		if key == "Parent" then
-			set_parent(object, value, 2)
-		elseif key == "Name" then
-			if state.name ~= value then
-				state.name = value
+		local name = found.name
+		if name == "Parent" then
+			set_parent(object, kept, 2)
+		elseif name == "Name" then
+			if state.name ~= kept then
+				state.name = kept
 				changed(object, "Name")
 				if state.parent then
 					wake(state.parent, object)
 				end
 			end
-		elseif object[key] ~= value then
-			state.values[key] = value
-			changed(object, key)
+		else
+			local set = find_behavior(state.class, "set", name)
+			if set then
+				set(object, kept)
+				return
+			end
+			local before = state.values[name]
+			if before == nil and found.kind ~= "Ref" then
+				before = default_of(state.class, found)
+			end
+			if before ~= kept then
+				state.values[name] = kept
+				changed(object, name)
+			end
 		end
 	end
 
@@ -606,7 +914,7 @@ return function(parts: any)
 	instances.library = table.freeze({
 		new = function(class: any, parent: any): any
 			kind.check(class, "string", 1, "new")
-			local found = classes(class)
+			local found = classes.class(class)
 			if not found then
 				error(
 					`Unable to create an Instance of type "{class}"\nIf Roblox has this class: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`,
@@ -638,7 +946,7 @@ return function(parts: any)
 	function instances.define(class: string, behavior: Behavior)
 		local known: any = behaviors[class] or {}
 		behaviors[class] = known
-		for _, field in { "methods", "get", "guard" } do
+		for _, field in { "methods", "get", "set", "guard", "opened", "callback" } do
 			known[field] = known[field] or {}
 			for name, value in (behavior :: any)[field] or {} do
 				known[field][name] = value
@@ -653,13 +961,52 @@ return function(parts: any)
 		state_of(object).locked = true
 	end
 
-	-- A value a program cannot see or set.
-	function instances.get(object: any, key: any): any
-		return state_of(object).values[key]
+	-- The value of a property without its hooks, and what a program may not set.
+	function instances.get(object: any, name: string): any
+		return state_of(object).values[name]
 	end
 
-	function instances.set(object: any, key: any, value: any)
-		state_of(object).values[key] = value
+	function instances.set(object: any, name: string, value: any)
+		local state = state_of(object)
+		if state.values[name] ~= value then
+			state.values[name] = value
+			changed(object, name)
+		end
+	end
+
+	-- Without telling anybody: for one that several names stand for.
+	function instances.set_quiet(object: any, name: string, value: any)
+		state_of(object).values[name] = value
+	end
+
+	function instances.listeners(found: any): number
+		local functions, threads = signal.count(found)
+		return functions + threads
+	end
+
+	instances.changed = changed
+	instances.in_game = in_game
+	instances.destroy = destroy
+
+	-- What one part keeps with an instance; a clone has it too when `key` is "source".
+	function instances.kept(object: any): any
+		local state = state_of(object)
+		state.kept = state.kept or {}
+		return state.kept
+	end
+
+	function instances.is_a(object: any, name: string): boolean
+		return is_a(state_of(object), name)
+	end
+
+	-- The kind of a property a script can set, for tweens.
+	function instances.kind_of(object: any, name: string): string?
+		local found = find_property(state_of(object).class, name)
+		return if found then found.kind else nil
+	end
+
+	function instances.tags(object: any): { string }
+		return state_of(object).tags
 	end
 
 	return instances

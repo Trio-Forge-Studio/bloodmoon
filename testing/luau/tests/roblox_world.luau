@@ -4,10 +4,10 @@ local make = require("../roblox")
 
 local help = {}
 
--- `said` has what was printed, `thrown` the errors of threads nobody waits for.
-function help.world(client: boolean?): any
+-- `said` has what was printed, `thrown` the errors of threads nobody waits for. `more` are other options of the world.
+function help.world(client: boolean?, more: { [string]: any }?): any
 	local said, thrown = {}, {}
-	local world: any = make({
+	local options: any = {
 		is_server = not client,
 		now = function()
 			return 1_700_000_000
@@ -15,7 +15,11 @@ function help.world(client: boolean?): any
 		print = function(kind, text)
 			table.insert(said, `{kind}: {text}`)
 		end,
-	})
+	}
+	for name, value in more or {} do
+		options[name] = value
+	end
+	local world: any = make(options)
 	world.on_error = function(value)
 		table.insert(thrown, tostring(value))
 	end

@@ -1,9 +1,9 @@
--- `Enum`: made from the lists of `enums`, one at a time when it is asked for.
+-- `Enum`: made from the class database, one at a time when it is asked for.
 
 local kind = require("./kind")
 local missing = require("./missing")
 local value = require("./value")
-local lists = require("./enums")
+local classes = require("./classes")
 
 local enum = {}
 
@@ -77,7 +77,7 @@ local function find(name: string): any
 	if made[name] then
 		return made[name]
 	end
-	local list = lists(name)
+	local list = classes.enum(name)
 	if not list then
 		return nil
 	end
@@ -117,6 +117,8 @@ all_meta.__tostring = function(): string
 end
 
 enum.library = setmetatable({}, all_meta) :: any
+
+enum.find = find
 
 -- An argument that names an item: the item, its name or its number, as Roblox takes them.
 function enum.item(given: any, name: string, position: number, called: string, default: string?): any

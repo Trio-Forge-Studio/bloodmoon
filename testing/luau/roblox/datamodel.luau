@@ -23,12 +23,11 @@ local NAMES: { [string]: string } = {
 
 export type Node = { name: string, class: string, children: { Node }?, source: any? }
 
--- parts: classes(name), instances
+-- parts: classes, instances
 return function(parts: any)
 	local classes, instances = parts.classes, parts.instances
 	local datamodel = {}
 	local services: { [string]: any } = {}
-	local sources: { [any]: any } = {}
 	local game: any
 
 	local function get_service(name: string): any
@@ -43,7 +42,7 @@ return function(parts: any)
 	end
 
 	local function is_service(name: string): boolean
-		local class = classes(name)
+		local class = classes.class(name)
 		return class ~= nil and class.service
 	end
 
@@ -52,7 +51,7 @@ return function(parts: any)
 			error(`invalid argument #1 to '{method}' (string expected, got {typeof(name)})`, 3)
 		elseif not is_service(name) then
 			local text = `'{name}' is not a valid Service name`
-			if classes(name) == nil then
+			if classes.class(name) == nil then
 				text ..= "\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox."
 			end
 			error(text, 3)
@@ -108,7 +107,9 @@ return function(parts: any)
 
 	local function fill(object: any, node: Node)
 		object.Name = node.name
-		sources[object] = node.source
+		if node.source ~= nil then
+			instances.kept(object).source = node.source
+		end
 		for _, child in node.children or {} do
 			local made
 			if object == game and is_service(child.class) then
@@ -131,7 +132,7 @@ return function(parts: any)
 	end
 
 	function datamodel.source_of(object: any): any
-		return sources[object]
+		return instances.kept(object).source
 	end
 
 	return datamodel

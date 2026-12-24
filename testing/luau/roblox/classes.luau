@@ -1,132 +1,106 @@
--- The classes we know, by hand. A database of all of Roblox's classes takes this file's place later: nothing else
--- may know how the table looks, only `class(name)`.
+-- Reads the class database, a class at a time when it is first asked for: most runs meet few of them.
+--
+-- `database.classes` has a text for each class: a line with its name, its superclass and its tags; a line for each
+-- property (name, kind, what a script may do, how it is stored); an empty line; and its defaults as JSON, those of its
+-- superclasses included, where `*` stands for the usual ones. Tabs are between the parts of a line. `database.enums` has
+-- a text for each enum: its name, then a line for each item with its number.
 
-type Property = { type: string, default: any?, read_only: boolean? }
+local database = require("./database")
+local json = require("./json")
+
+export type Property = {
+	-- "Bool", "Float32", "Vector3", ... as rbx-dom calls them, or "Enum.Material".
+	kind: string,
+	-- "rw", "r", "w", "c" for one that has methods of its own, "-" for one that scripts do not see.
+	access: string,
+	stored: string,
+}
+
 export type Class = {
 	name: string,
 	superclass: string?,
 	creatable: boolean,
 	service: boolean,
 	properties: { [string]: Property },
-	-- Only some of its properties are listed: a name we do not find may still be Roblox's.
-	partial: boolean,
+	-- Still as JSON.
+	defaults: { [string]: string },
 }
 
-local classes: { [string]: Class } = {}
+local texts: { [string]: string } = {}
+for _, text in database.classes do
+	texts[string.match(text, "^%w+") :: string] = text
+end
 
-local function add(name: string, superclass: string?, what: string, properties: { [string]: Property }?)
-	classes[name] = {
-		name = name,
-		superclass = superclass,
-		creatable = what == "creatable",
-		service = what == "service",
-		properties = properties or {},
-		partial = true,
+local lists: { [string]: string } = {}
+for _, text in database.enums do
+	lists[string.match(text, "^%w+") :: string] = text
+end
+
+local read: { [string]: Class } = {}
+
+local function add_defaults(line: string, to: { [string]: string })
+	local name, value = string.match(line, "^([^\t]+)\t(.*)$")
+	if name then
+		to[name :: string] = value :: string
+	end
+end
+
+local function read_class(text: string): Class
+	local lines = string.split(text, "\n")
+	local head = string.split(lines[1], "\t")
+	local class: Class = {
+		name = head[1],
+		superclass = if head[2] == "-" then nil else head[2],
+		creatable = not table.find(head, "NotCreatable", 3),
+		service = table.find(head, "Service", 3) ~= nil,
+		properties = {},
+		defaults = {},
 	}
+	local at = 2
+	while lines[at] and lines[at] ~= "" do
+		local words = string.split(lines[at], "\t")
+		class.properties[words[1]] = { kind = words[2], access = words[3], stored = words[4] }
+		at += 1
+	end
+	for rest = at + 1, #lines do
+		if lines[rest] == "*" then
+			for _, line in string.split(database.usual, "\n") do
+				add_defaults(line, class.defaults)
+			end
+		else
+			add_defaults(lines[rest], class.defaults)
+		end
+	end
+	return class
 end
 
-add("Instance", nil, "abstract", {
-	Archivable = { type = "boolean", default = true },
-	ClassName = { type = "string", read_only = true },
-	Name = { type = "string" },
-	Parent = { type = "Instance" },
-})
+local classes = {}
 
-add("ServiceProvider", "Instance", "abstract")
-add("DataModel", "ServiceProvider", "abstract", {
-	GameId = { type = "number", default = 0, read_only = true },
-	JobId = { type = "string", default = "", read_only = true },
-	PlaceId = { type = "number", default = 0, read_only = true },
-	PlaceVersion = { type = "number", default = 0, read_only = true },
-	PrivateServerId = { type = "string", default = "", read_only = true },
-	Workspace = { type = "Instance", read_only = true },
-})
-
-add("PVInstance", "Instance", "abstract")
-add("BasePart", "PVInstance", "abstract")
-add("FormFactorPart", "BasePart", "abstract")
-add("TriangleMeshPart", "BasePart", "abstract")
-add("Part", "FormFactorPart", "creatable")
-add("WedgePart", "FormFactorPart", "creatable")
-add("MeshPart", "TriangleMeshPart", "creatable")
-add("Model", "PVInstance", "creatable")
-add("Actor", "Model", "creatable")
-add("WorldRoot", "Model", "abstract")
-add("Folder", "Instance", "creatable")
-add("Configuration", "Instance", "creatable")
-add("Tool", "BackpackItem", "creatable")
-add("BackpackItem", "Model", "abstract")
-
-add("LuaSourceContainer", "Instance", "abstract")
-add("BaseScript", "LuaSourceContainer", "abstract")
-add("Script", "BaseScript", "creatable")
-add("LocalScript", "Script", "creatable")
-add("ModuleScript", "LuaSourceContainer", "creatable")
-
-add("Workspace", "WorldRoot", "service")
-add("StarterGui", "BasePlayerGui", "service")
-add("BasePlayerGui", "Instance", "abstract")
-add("StarterPlayer", "Instance", "service")
-add("StarterPlayerScripts", "Instance", "abstract")
-add("StarterCharacterScripts", "StarterPlayerScripts", "abstract")
-
-for _, name in
-	{
-		"AnalyticsService",
-		"AssetService",
-		"AvatarEditorService",
-		"BadgeService",
-		"Chat",
-		"CollectionService",
-		"ContentProvider",
-		"ContextActionService",
-		"CoreGui",
-		"DataStoreService",
-		"Debris",
-		"GamepadService",
-		"GroupService",
-		"GuiService",
-		"HapticService",
-		"HttpService",
-		"InsertService",
-		"KeyframeSequenceProvider",
-		"Lighting",
-		"LocalizationService",
-		"LogService",
-		"MarketplaceService",
-		"MaterialService",
-		"MemoryStoreService",
-		"MessagingService",
-		"PathfindingService",
-		"PhysicsService",
-		"Players",
-		"PolicyService",
-		"ProximityPromptService",
-		"ReflectionService",
-		"ReplicatedFirst",
-		"ReplicatedStorage",
-		"RunService",
-		"ScriptContext",
-		"ServerScriptService",
-		"ServerStorage",
-		"SocialService",
-		"SoundService",
-		"StarterPack",
-		"Stats",
-		"Teams",
-		"TeleportService",
-		"TestService",
-		"TextChatService",
-		"TextService",
-		"TweenService",
-		"UserInputService",
-		"UserService",
-		"VRService",
-	}
-do
-	add(name, "Instance", "service")
+function classes.class(name: string): Class?
+	local known = read[name]
+	if not known and texts[name] then
+		known = read_class(texts[name])
+		read[name] = known
+	end
+	return known
 end
 
-return function(name: string): Class?
-	return classes[name]
+-- The items of an enum in Roblox's order.
+function classes.enum(name: string): { { name: string, value: number } }?
+	local text = lists[name]
+	if not text then
+		return nil
+	end
+	local items = {}
+	for item, number in string.gmatch(text, "\n([^\t\n]+)\t(%d+)") do
+		table.insert(items, { name = item, value = tonumber(number) :: number })
+	end
+	return items
 end
+
+function classes.default(class: Class, name: string): any
+	local text = class.defaults[name]
+	return if text then json.decode(text) else nil
+end
+
+return classes

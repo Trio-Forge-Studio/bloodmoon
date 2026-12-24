@@ -9,6 +9,8 @@ local make_clock = require("@self/clock")
 local make_instances = require("@self/instance")
 local make_datamodel = require("@self/datamodel")
 local make_runservice = require("@self/runservice")
+local make_collection = require("@self/collection")
+local make_spatial = require("@self/spatial")
 local enum = require("@self/enum")
 local vectors = require("@self/vector")
 local udims = require("@self/udim")
@@ -16,11 +18,17 @@ local colors = require("@self/color")
 local ranges = require("@self/range")
 local cframe = require("@self/cframe")
 local tweeninfo = require("@self/tweeninfo")
+local font = require("@self/font")
 local make_random = require("@self/random")
 local make_datetime = require("@self/datetime")
 
 export type Options = {
 	is_server: boolean,
+	-- Unless it says otherwise, a world is one of the two. One that is both is as a place open in Studio that is not playing,
+	-- which is where most tests run: there a remote reaches its own computer.
+	is_client: boolean?,
+	-- "Immediate" when absent, which is what a place without the setting has. Studio's templates have "Deferred".
+	signal_behavior: ("Immediate" | "Deferred")?,
 	-- Seconds since 1970, asked once: the world's time goes on from there by itself.
 	now: () -> number,
 	print: (kind: "print" | "warn" | "error", text: string) -> (),
@@ -45,7 +53,6 @@ local ABSENT = {
 	"DockWidgetPluginGuiInfo",
 	"Faces",
 	"FloatCurveKey",
-	"Font",
 	"OverlapParams",
 	"PathWaypoint",
 	"PhysicalProperties",
@@ -87,17 +94,28 @@ return function(options: Options): World
 		options.print("warn", join(...))
 	end
 
+	local is_server = options.is_server
+	local is_client = if options.is_client == nil then not is_server else options.is_client
+	assert(is_server or is_client, "a world is a server or a client, or both")
+	local deferred = options.signal_behavior == "Deferred"
+	local function is_deferred(): boolean
+		return deferred
+	end
+
+	local collection: any
 	local instances = make_instances({
 		classes = classes,
 		members = members,
 		clock = clock,
-		-- `SignalBehavior.Default` is `Immediate` today, and a place without the setting has it.
-		is_deferred = function(): boolean
-			return false
-		end,
+		is_deferred = is_deferred,
 		warn = warn,
+		tagged = function(object: any, tag: string, is_in: boolean)
+			collection.tagged(object, tag, is_in)
+		end,
 	})
-	make_runservice({ instances = instances, clock = clock, is_server = options.is_server })
+	collection = make_collection({ instances = instances, clock = clock, is_deferred = is_deferred })
+	make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
+	make_spatial({ instances = instances })
 	local datamodel = make_datamodel({ classes = classes, instances = instances })
 
 	local env: { [string]: any } = {}
@@ -106,6 +124,7 @@ return function(options: Options): World
 	end
 	env.game = datamodel.game
 	env.workspace = datamodel.get_service("Workspace")
+	instances.set(env.workspace, "SignalBehavior", enum.library.SignalBehavior[if deferred then "Deferred" else "Default"])
 	env.Instance = instances.library
 	env.Enum = enum.library
 	env.Vector2 = vectors.Vector2
@@ -116,6 +135,7 @@ return function(options: Options): World
 	env.Color3 = colors.Color3
 	env.CFrame = cframe
 	env.TweenInfo = tweeninfo
+	env.Font = font
 	env.Random = make_random()
 	env.DateTime = make_datetime(clock.date)
 	for name, library in ranges do

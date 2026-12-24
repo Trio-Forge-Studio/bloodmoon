@@ -16,7 +16,8 @@ add(
 	"Instance",
 	"method",
 	[[
-	AddTag ClearAllChildren Clone Destroy FindFirstAncestor FindFirstAncestorOfClass FindFirstAncestorWhichIsA
+	AddTag children ClearAllChildren clone Clone destroy Destroy FindFirstAncestor FindFirstAncestorOfClass
+	FindFirstAncestorWhichIsA findFirstChild getChildren isA isDescendantOf remove Remove
 	FindFirstChild FindFirstChildOfClass FindFirstChildWhichIsA FindFirstDescendant GetActor GetAttribute
 	GetAttributeChangedSignal GetAttributes GetChildren GetDebugId GetDescendants GetFullName GetPropertyChangedSignal
 	GetStyled GetStyledPropertyChangedSignal GetTags HasTag IsA IsAncestorOf IsDescendantOf IsPropertyModified
@@ -46,6 +47,46 @@ add(
 	"RunService",
 	"event",
 	"Heartbeat PostSimulation PreAnimation PreRender PreSimulation RenderStepped Stepped"
+)
+
+add("BindableEvent", "method", "Fire")
+add("BindableEvent", "event", "Event")
+add("BindableFunction", "method", "Invoke")
+add("BindableFunction", "callback", "OnInvoke")
+for _, class in { "RemoteEvent", "UnreliableRemoteEvent" } do
+	add(class, "method", "FireAllClients FireClient FireServer")
+	add(class, "event", "OnClientEvent OnServerEvent")
+end
+add("RemoteFunction", "method", "InvokeClient InvokeServer")
+add("RemoteFunction", "callback", "OnClientInvoke OnServerInvoke")
+add(
+	"CollectionService",
+	"method",
+	[[
+	AddTag CreateCollection GetAllTags GetCollection GetCollections GetInstanceAddedSignal GetInstanceRemovedSignal
+	GetTagged GetTags HasTag RemoveTag
+]]
+)
+add("CollectionService", "event", "ItemAdded ItemRemoved TagAdded TagRemoved")
+add("PVInstance", "method", "GetPivot PivotTo")
+add(
+	"BasePart",
+	"method",
+	[[
+	ApplyAngularImpulse ApplyImpulse ApplyImpulseAtPosition CanCollideWith CanSetNetworkOwnership GetClosestPointOnSurface
+	GetConnectedParts GetJoints GetMass GetNetworkOwner GetNetworkOwnershipAuto GetNoCollisionConstraints
+	GetPartsObscuringTarget GetRenderCFrame GetTouchingParts GetVelocityAtPosition IntersectAsync IsGrounded MakeJoints
+	BreakJoints Resize SetNetworkOwner SetNetworkOwnershipAuto SubtractAsync TorqueToAngularAcceleration UnionAsync
+]]
+)
+add("BasePart", "event", "Touched TouchEnded")
+add(
+	"Model",
+	"method",
+	[[
+	AddPersistentPlayer BreakJoints GetBoundingBox GetExtentsSize GetModelCFrame GetModelSize GetPersistentPlayers
+	GetPrimaryPartCFrame GetScale MakeJoints MoveTo RemovePersistentPlayer ScaleTo SetPrimaryPartCFrame TranslateBy
+]]
 )
 
 return function(class: string, name: string): Kind?

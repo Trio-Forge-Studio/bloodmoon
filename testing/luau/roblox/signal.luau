@@ -64,6 +64,9 @@ local function connect(self: any, method: string, work: any, once: boolean): any
 	end
 	local link = { signal = state, connected = true, dropped = false, ran = false, once = once, work = work }
 	table.insert(state.links, link)
+	if state.opened then
+		state.opened()
+	end
 	return setmetatable({ [STATE] = link }, connection_meta)
 end
 
@@ -84,6 +87,10 @@ function methods.Wait(self: any): ...any
 	local link = { signal = state, connected = true, dropped = false, ran = false, once = true, thread = thread }
 	table.insert(state.links, link)
 	state.clock.sleeps(`{state.label}:Wait()`)
+	if state.opened then
+		-- Not before this thread sleeps: what is waiting for a listener would wake it too early.
+		state.clock.defer(state.opened)
+	end
 	return coroutine.yield()
 end
 
@@ -130,7 +137,8 @@ function signal.new(
 	clock: any,
 	is_deferred: () -> boolean,
 	guard: (() -> ())?,
-	label: string?
+	label: string?,
+	opened: (() -> ())?
 ): any
 	return setmetatable({
 		[STATE] = {
@@ -140,6 +148,8 @@ function signal.new(
 			clock = clock,
 			is_deferred = is_deferred,
 			guard = guard,
+			-- Called after a connection was made.
+			opened = opened,
 		},
 	}, signal_meta)
 end
