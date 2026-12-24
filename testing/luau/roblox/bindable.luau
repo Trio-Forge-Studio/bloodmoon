@@ -50,7 +50,7 @@ return function(parts: any)
 
 	local function self_of(object: any, class: string, method: string)
 		if not instances.is_instance(object) or not instances.is_a(object, class) then
-			error(`Expected ':' not '.' calling member function {method}`, 3)
+			error(`Expected ':' not '.' calling member function {method}`, 0)
 		end
 	end
 

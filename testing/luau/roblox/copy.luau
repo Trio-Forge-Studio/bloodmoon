@@ -2,14 +2,25 @@
 -- is a list. From Roblox's documentation, "Argument limitations".
 
 local kind = require("./kind")
+local missing = require("./missing")
 
 local copy = {}
 
-local function key_text(key: any): string
-	if type(key) ~= "number" then
-		error("Invalid table key type used", 0)
+-- A key as the text it becomes. JSON does the same.
+function copy.key(key: any): string
+	local found = kind.typeof(key)
+	if found == "string" then
+		return key
+	elseif found == "number" then
+		return tostring((if key < 0 then math.ceil(key) else math.floor(key)) + 0)
+	elseif found == "Instance" or found == "Vector3" then
+		return `<{found}> ({key})`
+	elseif found == "EnumItem" then
+		return `<token> ({key})`
+	elseif kind.type(key) == "userdata" and found ~= "userdata" then
+		missing.raise(`A {found} as a key of a table that is copied`, "how Roblox writes it as a text is not known", 0)
 	end
-	return tostring(key)
+	error("Invalid table key type used", 0)
 end
 
 local function one(value: any, far: boolean, open: { [any]: boolean }): any
@@ -37,7 +48,7 @@ local function one(value: any, far: boolean, open: { [any]: boolean }): any
 		end
 	else
 		for key, held in next, value do
-			made[if type(key) == "string" then key else key_text(key)] = one(held, far, open)
+			made[copy.key(key)] = one(held, far, open)
 		end
 	end
 	open[value] = nil

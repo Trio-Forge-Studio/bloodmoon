@@ -37,6 +37,10 @@ local item_meta = value.define("EnumItem", {
 	tostring = function(raw)
 		return `Enum.{value.raw(raw.enum).name}.{raw.name}`
 	end,
+	unknown = function(raw, key: string): string
+		return `{key} is not a valid member of "Enum.{value.raw(raw.enum).name}.{raw.name}"`
+	end,
+	closed = true,
 })
 
 function item_methods.IsA(self: any, name: any): boolean

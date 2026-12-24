@@ -1,5 +1,6 @@
 -- JSON, for HttpService and for the class database.
 
+local copy = require("./copy")
 local kind = require("./kind")
 local missing = require("./missing")
 
@@ -20,7 +21,7 @@ local function quote(text: string): string
 		error("Can't convert to JSON", 0)
 	end
 	return '"'
-		.. string.gsub(text, '[%c"\\]', function(char)
+		.. string.gsub(text, '[%z\1-\31"\\]', function(char)
 			return ESCAPES[char] or string.format("\\u%04x", string.byte(char))
 		end)
 		.. '"'
@@ -39,10 +40,9 @@ local function write(value: any, out: { string }, open: { [any]: boolean })
 			local text = if value ~= value then "nan" elseif value > 0 then "inf" else "-inf"
 			table.insert(out, `\{"m":null,"t":"numeric","v":"{text}"}`)
 		else
-			table.insert(out, tostring(value))
+			-- 1e100, where Luau writes 1e+100. That 1e-7 has no 0 either is a guess.
+			table.insert(out, (string.gsub(string.gsub(tostring(value), "e%+", "e"), "e%-0", "e-")))
 		end
-	elseif found == "Vector3" then
-		table.insert(out, "null")
 	elseif found == "table" then
 		if open[value] then
 			error("tables cannot be cyclic", 0)
@@ -62,28 +62,22 @@ local function write(value: any, out: { string }, open: { [any]: boolean })
 			local first = true
 			table.insert(out, "{")
 			for key, one in value do
-				if type(key) ~= "string" then
-					missing.raise(
-						`A table in JSON with the key {tostring(key)} but no list from 1`,
-						"how Roblox writes it is not known",
-						0
-					)
-				end
 				if not first then
 					table.insert(out, ",")
 				end
 				first = false
-				table.insert(out, quote(key))
+				table.insert(out, quote(copy.key(key)))
 				table.insert(out, ":")
 				write(one, out, open)
 			end
 			table.insert(out, "}")
 		end
 		open[value] = nil
-	elseif found == "function" or found == "thread" then
-		error("Can't convert to JSON", 0)
+	elseif found == "buffer" then
+		missing.raise("A buffer in JSON", "how Roblox writes it is not known", 0)
 	else
-		missing.raise(`A {found} in JSON`, "how Roblox writes it is not known", 0)
+		-- Functions, instances, items of enums and all other types.
+		table.insert(out, "null")
 	end
 end
 
@@ -139,6 +133,7 @@ local function read_text(text: string, at: number): (string, number)
 	end
 end
 
+local NUMBERS: { [any]: number } = { inf = math.huge, ["-inf"] = -math.huge, nan = 0 / 0 }
 local WORDS: { { any } } = { { "true", true }, { "false", false }, { "null", nil } }
 
 function read(text: string, from: number): (any, number)
@@ -167,7 +162,9 @@ function read(text: string, from: number): (any, number)
 			at += 1
 		end
 	elseif char == "{" then
-		local map = {}
+		local map: { [string]: any } = {}
+		-- What has no number in JSON comes back from the form it was written in.
+		local is_number = false
 		at = skip(text, at + 1)
 		if string.sub(text, at, at) == "}" then
 			return map, at + 1
@@ -185,10 +182,12 @@ function read(text: string, from: number): (any, number)
 			end
 			value, at = read(text, at + 1)
 			map[key] = value
+			is_number = is_number or key == "m" and value == nil
 			at = skip(text, at)
 			local after = string.sub(text, at, at)
 			if after == "}" then
-				return map, at + 1
+				local number = if is_number and map.t == "numeric" then NUMBERS[map.v] else nil
+				return number or map, at + 1
 			elseif after ~= "," then
 				fail()
 			end

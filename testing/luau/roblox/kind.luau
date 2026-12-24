@@ -48,4 +48,19 @@ function kind.check(value: any, expected: string, position: number, called: stri
 	end
 end
 
+-- The same for a method of an instance: what is missing is told in other words, and without a place.
+function kind.argument(value: any, expected: string, position: number, called: string, level: number?)
+	if value == nil then
+		error(`Argument {position} missing or nil`, 0)
+	end
+	kind.check(value, expected, position, called, (level or 1) + 1)
+end
+
+-- For a method called with a point in place of the colon.
+function kind.itself(value: any, called: string)
+	if kind.typeof(value) ~= "Instance" then
+		error(`Expected ':' not '.' calling member function {called}`, 0)
+	end
+end
+
 return kind

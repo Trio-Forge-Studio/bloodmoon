@@ -82,9 +82,9 @@ return function(parts: any)
 	-- Actions are taken and never happen. What asks about them is absent.
 	local function bind(method: string)
 		return function(_: any, name: any, work: any, button: any)
-			kind.check(name, "string", 1, method)
-			kind.check(work, "function", 2, method)
-			kind.check(button, "boolean", 3, method)
+			kind.argument(name, "string", 1, method)
+			kind.argument(work, "function", 2, method)
+			kind.argument(button, "boolean", 3, method)
 		end
 	end
 	instances.define("ContextActionService", {
@@ -92,7 +92,7 @@ return function(parts: any)
 			BindAction = bind("BindAction"),
 			BindActionAtPriority = bind("BindActionAtPriority"),
 			UnbindAction = function(_: any, name: any)
-				kind.check(name, "string", 1, "UnbindAction")
+				kind.argument(name, "string", 1, "UnbindAction")
 			end,
 			UnbindAllActions = function() end,
 		},

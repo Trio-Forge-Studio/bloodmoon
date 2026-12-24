@@ -95,7 +95,8 @@ function methods.NextNumber(self: any, low: any, high: any): number
 		return fraction(state)
 	end
 	local a, b = value.number(low, 1, "NextNumber"), value.number(high, 2, "NextNumber")
-	return a + (b - a) * fraction(state)
+	-- The wrong way round it turns them, as `NextInteger` does.
+	return math.min(a, b) + math.abs(b - a) * fraction(state)
 end
 
 function methods.NextUnitVector(self: any): any

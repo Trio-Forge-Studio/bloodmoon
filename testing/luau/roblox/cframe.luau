@@ -1,5 +1,5 @@
 -- CFrame. The place and the three rows of the rotation are held in Luau's vectors, 32 bits each. Roblox's own steps are
--- not public. `Angles`, `Inverse` and `Lerp` give its digits where they were compared; elsewhere the last one can differ.
+-- not public. Those here are rounded in the one order of many tried that gives its digits, in all that Studio was asked.
 
 local enum = require("./enum")
 local kind = require("./kind")
@@ -94,72 +94,85 @@ local function to_yxz(raw: Raw): (number, number, number)
 	return float(math.asin(sine)), float(math.atan2(raw.x.z, raw.z.z)), float(math.atan2(raw.y.x, raw.y.y))
 end
 
+local function float_dot(a: vector, b: vector): number
+	return float(float(float(a.x * b.x) + float(a.y * b.y)) + float(a.z * b.z))
+end
+
 local function from_axis_angle(axis: vector, angle: number, at: vector): any
-	local unit = if axis == vector.zero then X else vector.normalize(axis)
-	local c, s = circle(angle)
-	local t = 1 - c
+	local size = float(math.sqrt(float_dot(axis, axis)))
+	local unit = if axis == vector.zero then X else create(axis.x / size, axis.y / size, axis.z / size)
+	local cosine, sine = circle(angle)
+	local c, s = float(cosine), float(sine)
+	local t = float(1 - c)
 	local x, y, z = unit.x, unit.y, unit.z
+	local function part(a: number, b: number): number
+		return float(float(a * b) * t)
+	end
 	return cframe(
 		at,
-		create(t * x * x + c, t * x * y - s * z, t * x * z + s * y),
-		create(t * x * y + s * z, t * y * y + c, t * y * z - s * x),
-		create(t * x * z - s * y, t * y * z + s * x, t * z * z + c)
+		create(part(x, x) + c, part(x, y) - float(z * s), part(x, z) + float(y * s)),
+		create(part(x, y) + float(z * s), part(y, y) + c, part(y, z) - float(x * s)),
+		create(part(x, z) - float(y * s), part(y, z) + float(x * s), part(z, z) + c)
 	)
 end
 
-local function from_quaternion(at: vector, x: number, y: number, z: number, w: number): any
-	local size = x * x + y * y + z * z + w * w
-	local s = if size == 0 then 0 else 2 / size
+type Quaternion = { number }
+
+local function dot4(p: Quaternion, q: Quaternion): number
+	return float(
+		float(float(float(p[1] * q[1]) + float(p[2] * q[2])) + float(p[3] * q[3])) + float(p[4] * q[4])
+	)
+end
+
+local function unit4(q: Quaternion): Quaternion
+	local size = dot4(q, q)
+	if size == 0 then
+		return { 0, 0, 0, 1 }
+	end
+	local by = float(1 / float(math.sqrt(size)))
+	return { float(q[1] * by), float(q[2] * by), float(q[3] * by), float(q[4] * by) }
+end
+
+local function from_quaternion(at: vector, q: Quaternion): any
+	local unit = unit4(q)
+	local x, y, z, w = unit[1], unit[2], unit[3], unit[4]
+	-- Twice the sum of two products.
+	local function twice(a: number, b: number, c: number, d: number): number
+		return 2 * float(float(a * b) + float(c * d))
+	end
 	return cframe(
 		at,
-		create(1 - s * (y * y + z * z), s * (x * y - z * w), s * (x * z + y * w)),
-		create(s * (x * y + z * w), 1 - s * (x * x + z * z), s * (y * z - x * w)),
-		create(s * (x * z - y * w), s * (y * z + x * w), 1 - s * (x * x + y * y))
+		create(1 - twice(y, y, z, z), twice(x, y, -w, z), twice(x, z, w, y)),
+		create(twice(x, y, w, z), 1 - twice(x, x, z, z), twice(y, z, -w, x)),
+		create(twice(x, z, -w, y), twice(y, z, w, x), 1 - twice(x, x, y, y))
 	)
 end
 
 -- Starts from the largest part, so that nothing is divided by almost zero.
-local function to_quaternion(raw: Raw): (number, number, number, number)
+local function to_quaternion(raw: Raw): Quaternion
 	local a, b, c = raw.x, raw.y, raw.z
-	local trace = a.x + b.y + c.z
-	if trace > 0 then
-		local s = math.sqrt(trace + 1) * 2
-		return (c.y - b.z) / s, (a.z - c.x) / s, (b.x - a.y) / s, s / 4
-	elseif a.x > b.y and a.x > c.z then
-		local s = math.sqrt(1 + a.x - b.y - c.z) * 2
-		return s / 4, (a.y + b.x) / s, (a.z + c.x) / s, (c.y - b.z) / s
-	elseif b.y > c.z then
-		local s = math.sqrt(1 + b.y - a.x - c.z) * 2
-		return (a.y + b.x) / s, s / 4, (b.z + c.y) / s, (a.z - c.x) / s
+	-- `size` is four times the square of the largest part, the others are divided by four times that part.
+	local function made(size: number): (number, number)
+		local root = float(math.sqrt(size))
+		return float(0.5 * root), float(0.5 / root)
 	end
-	local s = math.sqrt(1 + c.z - a.x - b.y) * 2
-	return (a.z + c.x) / s, (b.z + c.y) / s, s / 4, (b.x - a.y) / s
+	if a.x + b.y + c.z > 0 then
+		local w, by = made(float(float(float(a.x + b.y) + c.z) + 1))
+		return { float(float(c.y - b.z) * by), float(float(a.z - c.x) * by), float(float(b.x - a.y) * by), w }
+	elseif a.x >= b.y and a.x >= c.z then
+		local x, by = made(float(float(float(a.x - b.y) - c.z) + 1))
+		return { x, float(float(b.x + a.y) * by), float(float(c.x + a.z) * by), float(float(c.y - b.z) * by) }
+	elseif b.y >= c.z then
+		local y, by = made(float(float(float(b.y - c.z) - a.x) + 1))
+		return { float(float(a.y + b.x) * by), y, float(float(c.y + b.z) * by), float(float(a.z - c.x) * by) }
+	end
+	local z, by = made(float(float(float(c.z - a.x) - b.y) + 1))
+	return { float(float(a.z + c.x) * by), float(float(b.z + c.y) * by), z, float(float(b.x - a.y) * by) }
 end
 
--- Between two rotations by their quaternions. Every step is rounded to 32 bits, in the one order of those tried that gives
--- the same digits as Roblox.
+-- Between two rotations by their quaternions.
 local function between(at: vector, a: Raw, b: Raw, part: number): any
-	local function quaternion(raw: Raw): { number }
-		local x, y, z = raw.x, raw.y, raw.z
-		if x.x + y.y + z.z <= 0 then
-			return { to_quaternion(raw) }
-		end
-		local root = float(math.sqrt(float(float(float(1 + x.x) + y.y) + z.z)))
-		local by = float(0.5 / root)
-		return {
-			float(float(z.y - y.z) * by),
-			float(float(x.z - z.x) * by),
-			float(float(y.x - x.y) * by),
-			float(0.5 * root),
-		}
-	end
-	-- (a + b) + (c + d), of the products of the parts.
-	local function dot4(p: { number }, q: { number }): number
-		return float(
-			float(float(p[1] * q[1]) + float(p[2] * q[2])) + float(float(p[3] * q[3]) + float(p[4] * q[4]))
-		)
-	end
-	local from, to = quaternion(a), quaternion(b)
+	local from, to = unit4(to_quaternion(a)), unit4(to_quaternion(b))
 	local cosine = dot4(from, to)
 	local sign = if cosine < 0 then -1 else 1
 	cosine *= sign
@@ -174,45 +187,36 @@ local function between(at: vector, a: Raw, b: Raw, part: number): any
 	for i = 1, 4 do
 		q[i] = float(float(old * from[i]) + float(new * to[i] * sign))
 	end
-	local size = float(math.sqrt(dot4(q, q)))
-	local x, y, z, w = float(q[1] / size), float(q[2] / size), float(q[3] / size), float(q[4] / size)
-	local x2, y2, z2 = 2 * x, 2 * y, 2 * z
-	return cframe(
-		at,
-		create(1 - float(float(y * y2) + float(z * z2)), float(x * y2) - float(w * z2), float(x * z2) + float(w * y2)),
-		create(float(x * y2) + float(w * z2), 1 - float(float(x * x2) + float(z * z2)), float(y * z2) - float(w * x2)),
-		create(float(x * z2) - float(w * y2), float(y * z2) + float(w * x2), 1 - float(float(x * x2) + float(y * y2)))
-	)
+	return from_quaternion(at, q)
 end
 
 local function to_axis_angle(raw: Raw): (vector, number)
-	local x, y, z, w = to_quaternion(raw)
+	local q = to_quaternion(raw)
+	local x, y, z = q[1], q[2], q[3]
 	local length = math.sqrt(x * x + y * y + z * z)
 	if length < 1e-7 then
 		return X, 0
 	end
-	local angle = 2 * math.atan2(length, w)
-	local axis = create(x / length, y / length, z / length)
+	local a, b, c = raw.x, raw.y, raw.z
+	local out = create(c.y - b.z, a.z - c.x, b.x - a.y)
+	local angle = math.atan2(float(math.sqrt(float_dot(out, out))), float(float(float(a.x + b.y) + c.z) - 1))
 	-- The short way round.
-	if angle > math.pi then
-		return -axis, 2 * math.pi - angle
-	end
-	return axis, angle
+	local way = if q[4] < 0 then -length else length
+	return create(x / way, y / way, z / way), angle
 end
 
-local function look(at: vector, direction: vector, up: vector, called: string): any
+local function look(at: vector, direction: vector, up: vector): any
+	local size = vector.magnitude(direction)
+	if not (size > 0) then
+		-- Roblox divides by zero.
+		local nothing = create(0 / 0, 0 / 0, 0 / 0)
+		return cframe(at, nothing, nothing, nothing)
+	end
 	local forward = vector.normalize(direction)
 	local right = vector.cross(forward, up)
-	local size = vector.magnitude(right)
-	if forward == Y and up == Y then
-		-- What Roblox gives there, with its zeros below zero.
-		return cframe(at, create(0, 1, -0), create(0, -0, -1), create(-1, 0, -0))
-	elseif not (size > 1e-6) then
-		missing.raise(
-			`{called} along its own up direction, or to where it stands,`,
-			"which way Roblox then turns is not known",
-			3
-		)
+	if not (vector.magnitude(right) > 1e-6) then
+		-- Up or down: then it takes X as up, and along X it takes Y.
+		right = vector.cross(forward, if math.abs(forward.x) > 0.99 then Y else X)
 	end
 	right = vector.normalize(right)
 	return from_columns(at, right, vector.cross(right, forward), -forward)
@@ -255,10 +259,14 @@ end
 
 function methods.Orthonormalize(self: any): any
 	local raw = self_of(self, "Orthonormalize")
-	local x, y = columns(raw)
-	x = vector.normalize(x)
-	y = vector.normalize(y - x * dot(x, y))
-	return from_columns(raw.at, x, y, vector.cross(x, y))
+	local function unit(v: vector): vector
+		return v * float(1 / float(math.sqrt(float_dot(v, v))))
+	end
+	local x, y, z = columns(raw)
+	x = unit(x)
+	y = unit(y - x * float_dot(x, y))
+	z -= x * float_dot(x, z)
+	return from_columns(raw.at, x, y, unit(z - y * float_dot(y, z)))
 end
 
 function methods.GetComponents(self: any): ...number
@@ -446,7 +454,7 @@ local function make(...: any): any
 			return cframe(raw_of(first), X, Y, Z)
 		end
 		local at, target = raw_of(first), expect(second, V3, "Vector3", 2, "new")
-		return look(at, target - at, Y, "CFrame.new")
+		return look(at, target - at, Y)
 	elseif count ~= 3 and count ~= 7 and count ~= 12 then
 		if count == 1 then
 			expect(first, V3, "Vector3", 1, "new")
@@ -461,7 +469,7 @@ local function make(...: any): any
 	if count == 3 then
 		return cframe(at, X, Y, Z)
 	elseif count == 7 then
-		return from_quaternion(at, n[4], n[5], n[6], n[7])
+		return from_quaternion(at, { float(n[4]), float(n[5]), float(n[6]), float(n[7]) })
 	end
 	return cframe(at, create(n[4], n[5], n[6]), create(n[7], n[8], n[9]), create(n[10], n[11], n[12]))
 end
@@ -499,14 +507,13 @@ return value.library("CFrame", {
 	lookAt = function(at: any, target: any, above: any): any
 		local from = expect(at, V3, "Vector3", 1, "lookAt")
 		local direction = expect(target, V3, "Vector3", 2, "lookAt") - from
-		return look(from, direction, if above == nil then Y else expect(above, V3, "Vector3", 3, "lookAt"), "CFrame.lookAt")
+		return look(from, direction, if above == nil then Y else expect(above, V3, "Vector3", 3, "lookAt"))
 	end,
 	lookAlong = function(at: any, direction: any, above: any): any
 		return look(
 			expect(at, V3, "Vector3", 1, "lookAlong"),
 			expect(direction, V3, "Vector3", 2, "lookAlong"),
-			if above == nil then Y else expect(above, V3, "Vector3", 3, "lookAlong"),
-			"CFrame.lookAlong"
+			if above == nil then Y else expect(above, V3, "Vector3", 3, "lookAlong")
 		)
 	end,
 }, "fromRotationBetweenVectors")

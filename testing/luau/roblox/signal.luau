@@ -10,7 +10,7 @@ local connection_meta: any = kind.define("RBXScriptConnection", {})
 
 local function of(value: any, name: string, method: string): any
 	if kind.typeof(value) ~= name then
-		error(`Expected ':' not '.' calling member function {method}`, 3)
+		error(`Expected ':' not '.' calling member function {method}`, 0)
 	end
 	return rawget(value, STATE)
 end

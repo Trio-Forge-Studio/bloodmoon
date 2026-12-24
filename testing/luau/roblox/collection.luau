@@ -15,7 +15,7 @@ return function(parts: any)
 
 	local function listen(signals: { [string]: any }, method: string)
 		return function(_: any, tag: any): any
-			kind.check(tag, "string", 1, method)
+			kind.argument(tag, "string", 1, method)
 			if not signals[tag] then
 				signals[tag] = signal.new(
 					tag,
@@ -56,7 +56,7 @@ return function(parts: any)
 	-- The service has the methods of instances once more, with the instance as an argument.
 	local function forward(method: string)
 		return function(_: any, object: any, ...: any): ...any
-			kind.check(object, "Instance", 1, method)
+			kind.argument(object, "Instance", 1, method)
 			return object[method](object, ...)
 		end
 	end
@@ -68,7 +68,7 @@ return function(parts: any)
 			HasTag = forward("HasTag"),
 			GetTags = forward("GetTags"),
 			GetTagged = function(_: any, tag: any): { any }
-				kind.check(tag, "string", 1, "GetTagged")
+				kind.argument(tag, "string", 1, "GetTagged")
 				return table.clone(tagged[tag] or {})
 			end,
 			GetAllTags = function(): { string }

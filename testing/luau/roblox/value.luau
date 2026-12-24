@@ -16,6 +16,10 @@ export type Definition = {
 	absent: string?,
 	tostring: (any) -> string,
 	lua_type: string?,
+	-- What it says of a name it does not have, where Roblox has other words than usual.
+	unknown: ((raw: any, key: string) -> string)?,
+	-- Its properties, too, are not members when one is assigned to.
+	closed: boolean?,
 }
 
 function value.define(name: string, given: Definition): any
@@ -34,13 +38,20 @@ function value.define(name: string, given: Definition): any
 		elseif absent[key] then
 			missing.raise(`{name}.{key}`, nil, 2)
 		end
-		error(`{tostring(key)} is not a valid member of {name}`, 0)
+		error(
+			if given.unknown
+				then given.unknown(rawget(self, RAW), tostring(key))
+				else `{tostring(key)} is not a valid member of {name}`,
+			0
+		)
 	end
 	meta.__newindex = function(_, key: any)
 		error(
 			if lua_type == "vector"
 				then `{tostring(key)} cannot be assigned to`
-				else `{tostring(key)} member of {name} is read-only and cannot be assigned to`,
+				elseif get[key] and not given.closed
+				then `{tostring(key)} member of {name} is read-only and cannot be assigned to`
+				else `{tostring(key)} is not a valid member of {name}`,
 			0
 		)
 	end
@@ -99,6 +110,14 @@ function value.number(given: any, position: number, called: string, default: num
 	return number
 end
 
+-- A whole number of 32 bits: a fraction is cut off, and what is too large, or no number, becomes the lowest of all, as the
+-- processor does it.
+function value.int32(number: number): number
+	local whole = if number < 0 then math.ceil(number) else math.floor(number)
+	-- `+ 0` makes 0 of -0.
+	return if whole >= -2147483648 and whole <= 2147483647 then whole + 0 else -2147483648
+end
+
 function value.is(given: any, meta: any): boolean
 	return type(given) == "table" and getmetatable(given) == meta
 end
@@ -114,7 +133,12 @@ end
 
 -- A 32-bit number as Roblox writes it in most types: nine digits are enough to read the same one back.
 function value.text(number: number): string
-	return if number ~= number then "NAN" else (string.format("%.9g", number))
+	if number ~= number then
+		return "NAN"
+	elseif math.abs(number) == math.huge then
+		return if number > 0 then "INF" else "-INF"
+	end
+	return (string.format("%.9g", number))
 end
 
 -- As ranges, sequences and TweenInfo write it.

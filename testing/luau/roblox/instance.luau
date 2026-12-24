@@ -1,6 +1,7 @@
 -- Instances: the tree, names, parents, and the signals that tell of changes.
 -- What one class has more is its behavior, given with `define` by the part that knows it.
 
+local creation = require("./creation")
 local kind = require("./kind")
 local missing = require("./missing")
 local property = require("./property")
@@ -23,26 +24,6 @@ for name in
 	)
 do
 	ATTRIBUTES[name] = true
-end
-
--- A new instance has the name of its class, except these.
-local NAMES: { [string]: string } = {
-	BindableEvent = "Event",
-	BindableFunction = "Function",
-	BlockMesh = "Mesh",
-	CornerWedgePart = "CornerWedge",
-	CylinderMesh = "Mesh",
-	SpecialMesh = "Mesh",
-	TrussPart = "Truss",
-	WedgePart = "Wedge",
-}
-for name in
-	string.gmatch(
-		"BinaryString Bool BrickColor CFrame Color3 DoubleConstrained Int IntConstrained Number Object Ray String Vector3",
-		"%S+"
-	)
-do
-	NAMES[`{name}Value`] = "Value"
 end
 
 export type Behavior = {
@@ -94,7 +75,7 @@ return function(parts: any)
 	-- The first argument of a method: `part.Destroy()` in place of `part:Destroy()` has none.
 	local function self_of(value: any, method: string): any
 		if not is_instance(value) then
-			error(`Expected ':' not '.' calling member function {method}`, 3)
+			error(`Expected ':' not '.' calling member function {method}`, 0)
 		end
 		return state_of(value)
 	end
@@ -442,7 +423,7 @@ return function(parts: any)
 		local object = setmetatable({}, meta)
 		rawset(object, STATE, {
 			class = class,
-			name = NAMES[class] or class,
+			name = creation.names[class] or class,
 			parent = nil,
 			children = NOTHING,
 			values = NOTHING,
@@ -503,7 +484,7 @@ return function(parts: any)
 
 	function base.IsA(self: any, name: any): boolean
 		local state = self_of(self, "IsA")
-		kind.check(name, "string", 1, "IsA")
+		kind.argument(name, "string", 1, "IsA")
 		return is_a(state, name)
 	end
 
@@ -559,7 +540,12 @@ return function(parts: any)
 		if type(value) == "number" then
 			return tostring(value)
 		end
-		kind.check(value, "string", 1, method, 2)
+		if value ~= nil and type(value) ~= "string" then
+			-- Roblox only prints this, and finds nothing.
+			clock.say(`argument #1 expects a string, but {kind.typeof(value)} was passed`)
+			return ""
+		end
+		kind.argument(value, "string", 1, method, 2)
 		return value
 	end
 
@@ -632,13 +618,13 @@ return function(parts: any)
 
 	function base.IsAncestorOf(self: any, other: any): boolean
 		self_of(self, "IsAncestorOf")
-		kind.check(other, "Instance", 1, "IsAncestorOf")
+		kind.argument(other, "Instance", 1, "IsAncestorOf")
 		return is_above(self, other)
 	end
 
 	function base.IsDescendantOf(self: any, other: any): boolean
 		self_of(self, "IsDescendantOf")
-		kind.check(other, "Instance", 1, "IsDescendantOf")
+		kind.argument(other, "Instance", 1, "IsDescendantOf")
 		return is_above(other, self)
 	end
 
@@ -646,7 +632,7 @@ return function(parts: any)
 		local state = self_of(self, "WaitForChild")
 		local text = text_of(name, "WaitForChild")
 		if limit ~= nil then
-			kind.check(limit, "number", 2, "WaitForChild")
+			kind.argument(limit, "number", 2, "WaitForChild")
 		end
 		local found = find_child(state, text)
 		if found then
@@ -680,7 +666,7 @@ return function(parts: any)
 
 	function base.GetPropertyChangedSignal(self: any, name: any): any
 		local state = self_of(self, "GetPropertyChangedSignal")
-		kind.check(name, "string", 1, "GetPropertyChangedSignal")
+		kind.argument(name, "string", 1, "GetPropertyChangedSignal")
 		if not find_property(state.class, name) and not find_behavior(state.class, "get", name) then
 			if classes.class(state.class) then
 				error(`{name} is not a valid property name.`, 0)
@@ -698,7 +684,7 @@ return function(parts: any)
 	-- Attributes --------------------------------------------------------------------------------------------------
 
 	local function check_attribute(name: any, method: string)
-		kind.check(name, "string", 1, method, 2)
+		kind.argument(name, "string", 1, method, 2)
 		local illegal = string.match(name, "[^%w_%.%-/]")
 		if name == "" then
 			error('Attribute name cannot be empty ("")', 0)
@@ -713,7 +699,7 @@ return function(parts: any)
 
 	function base.GetAttribute(self: any, name: any): any
 		local state = self_of(self, "GetAttribute")
-		kind.check(name, "string", 1, "GetAttribute")
+		kind.argument(name, "string", 1, "GetAttribute")
 		return state.attributes[name]
 	end
 
@@ -728,6 +714,8 @@ return function(parts: any)
 			local found = kind.typeof(value)
 			if found == "table" then
 				found = if #value > 0 or next(value) == nil then "Array" else "Dictionary"
+			elseif found == "function" then
+				found = "Function"
 			end
 			error(`{found} is not a supported attribute type`, 0)
 		elseif state.attributes[name] == value then
@@ -742,7 +730,7 @@ return function(parts: any)
 
 	function base.GetAttributeChangedSignal(self: any, name: any): any
 		local state = self_of(self, "GetAttributeChangedSignal")
-		kind.check(name, "string", 1, "GetAttributeChangedSignal")
+		kind.argument(name, "string", 1, "GetAttributeChangedSignal")
 		local found = state.attribute_signals[name]
 		if not found then
 			local label = `{full_name(self)}:GetAttributeChangedSignal("{name}")`
@@ -756,7 +744,7 @@ return function(parts: any)
 
 	function base.AddTag(self: any, tag: any)
 		local state = self_of(self, "AddTag")
-		kind.check(tag, "string", 1, "AddTag")
+		kind.argument(tag, "string", 1, "AddTag")
 		if not table.find(state.tags, tag) then
 			table.insert(own(state, "tags"), tag)
 			if in_game(self) then
@@ -767,7 +755,7 @@ return function(parts: any)
 
 	function base.RemoveTag(self: any, tag: any)
 		local state = self_of(self, "RemoveTag")
-		kind.check(tag, "string", 1, "RemoveTag")
+		kind.argument(tag, "string", 1, "RemoveTag")
 		local at = table.find(state.tags, tag)
 		if at then
 			table.remove(own(state, "tags"), at)
@@ -779,7 +767,7 @@ return function(parts: any)
 
 	function base.HasTag(self: any, tag: any): boolean
 		local state = self_of(self, "HasTag")
-		kind.check(tag, "string", 1, "HasTag")
+		kind.argument(tag, "string", 1, "HasTag")
 		return table.find(state.tags, tag) ~= nil
 	end
 
@@ -899,8 +887,8 @@ return function(parts: any)
 				end
 				set(object, value)
 				return
-			elseif member then
-				error(`{key} cannot be assigned to`, 0)
+			elseif member == "closed" then
+				missing.raise(`{class}.{key}`, "only Roblox itself or plugins may use it", 2)
 			end
 			not_member(object, key)
 		elseif found.access == "r" then
@@ -908,8 +896,12 @@ return function(parts: any)
 		elseif found.access == "c" then
 			missing.raise(`Setting {found.class}.{key}`, nil, 2)
 		end
-		local kept, wanted = property.convert(found.kind, found.stored, value)
-		if wanted then
+		local kept, wanted, said = property.convert(found.kind, found.stored, value)
+		if said then
+			clock.say(said)
+		elseif wanted and found.kind == "Ref" then
+			error(`invalid argument #3 (Instance expected, got {kind.typeof(value)})`, 2)
+		elseif wanted then
 			local is_sentence = string.sub(wanted, -1) == "."
 			error(
 				`Unable to assign property {key}. `
@@ -953,8 +945,15 @@ return function(parts: any)
 
 	-- What the global `Instance` is.
 	instances.library = table.freeze({
-		new = function(class: any, parent: any): any
+		new = function(...: any): any
+			local class, parent = ...
+			if select("#", ...) == 0 then
+				error("missing argument #1 to 'new' (string expected)", 2)
+			end
 			kind.check(class, "string", 1, "new")
+			if creation.refused[class] then
+				error(creation.refused[class], 0)
+			end
 			local found = classes.class(class)
 			if not found then
 				error(
@@ -1069,10 +1068,13 @@ return function(parts: any)
 		return is_a(state_of(object), name)
 	end
 
-	-- The kind of a property a script can set, for tweens.
-	function instances.kind_of(object: any, name: string): string?
+	-- The kind of a property a script can see and what a script may do with it, for tweens.
+	function instances.kind_of(object: any, name: string): (string?, string?)
 		local found = find_property(state_of(object).class, name)
-		return if found then found.kind else nil
+		if found then
+			return found.kind, found.access
+		end
+		return nil, nil
 	end
 
 	return instances

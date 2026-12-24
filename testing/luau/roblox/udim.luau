@@ -4,15 +4,8 @@ local value = require("./value")
 
 local new, raw_of, expect, number, float, text = value.new, value.raw, value.expect, value.number, value.float, value.text
 
--- The offset is a whole number of 32 bits. A fraction is cut off, but `Lerp` rounds.
-local function whole(given: number): number
-	if given ~= given then
-		return 0
-	end
-	local cut = if given < 0 then math.ceil(given) else math.floor(given)
-	-- `+ 0` makes 0 of -0.
-	return math.clamp(cut, -2147483648, 2147483647) + 0
-end
+-- The offset is a whole number: a fraction is cut off, but `Lerp` rounds.
+local whole = value.int32
 
 type Raw = { scale: number, offset: number }
 
@@ -27,6 +20,9 @@ local U: any = value.define("UDim", {
 	},
 	tostring = function(raw: Raw): string
 		return `{text(raw.scale)}, {raw.offset}`
+	end,
+	unknown = function(_, key: string): string
+		return `'{key}' is not a valid member of UDim`
 	end,
 })
 

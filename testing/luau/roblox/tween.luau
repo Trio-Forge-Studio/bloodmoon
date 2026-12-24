@@ -33,7 +33,15 @@ local MIX: { [string]: (any, any, number) -> any } = {
 	end,
 }
 
--- parts: instances, clock, on_frame(run, count)
+-- What the message calls a kind of property.
+local NAMES: { [string]: string } = {
+	Float32 = "float",
+	Float64 = "double",
+	Int32 = "int",
+	Int64 = "int64",
+}
+
+-- parts: instances, clock, on_frame(point, run, count)
 return function(parts: any)
 	local instances, clock = parts.instances, parts.clock
 	-- Those that go on, in the order they were played.
@@ -92,29 +100,40 @@ return function(parts: any)
 		local info = tween.info
 		tween.elapsed += clock.now() - tween.seen
 		tween.seen = clock.now()
-		local along = tween.elapsed - info.DelayTime
-		if along < 0 then
+		-- It waits before each turn, not only before the first.
+		local turn = info.DelayTime + if info.Reverses then info.Time * 2 else info.Time
+		local last = if info.Reverses then 0 else 1
+		-- A hair less than the whole is the whole: frames do not add up to round numbers.
+		local turns = if turn > 0 then (tween.elapsed + 1e-6) // turn else math.huge
+		local along = if turn > 0 then math.max(tween.elapsed - turns * turn, 0) - info.DelayTime else 0
+		if tween.elapsed + 1e-6 < info.DelayTime then
 			return
 		elseif not tween.start then
 			begin(tween)
 		end
-		local turn = if info.Reverses then info.Time * 2 else info.Time
-		-- A hair less than the whole is the whole: frames do not add up to round numbers.
-		if info.RepeatCount >= 0 and along >= turn * (info.RepeatCount + 1) - 1e-6 then
-			put(tween, if info.Reverses then 0 else 1)
+		if info.RepeatCount >= 0 and turns >= info.RepeatCount + 1 then
+			put(tween, last)
 			if table.find(active, tween) then
 				finish(tween, STATE.Completed)
 			end
 			return
 		end
-		local at = if turn > 0 then along % turn else 0
-		if at > info.Time then
-			at = turn - at
+		if along < -1e-6 then
+			put(tween, last)
+			if table.find(active, tween) then
+				instances.set(tween.object, "PlaybackState", STATE.Delayed)
+			end
+			return
 		end
-		put(tween, easing.value(if turn > 0 then at / info.Time else 1, info.EasingStyle, info.EasingDirection))
+		instances.set(tween.object, "PlaybackState", STATE.Playing)
+		local at = math.max(along, 0)
+		if at > info.Time then
+			at = info.Time * 2 - at
+		end
+		put(tween, easing.value(if info.Time > 0 then at / info.Time else 1, info.EasingStyle, info.EasingDirection))
 	end
 
-	parts.on_frame(function()
+	parts.on_frame("PreAnimation", function()
 		for _, tween in table.clone(active) do
 			-- One before it may have ended it.
 			if table.find(active, tween) then
@@ -134,7 +153,7 @@ return function(parts: any)
 
 	local function of(self: any, method: string): any
 		if not instances.is_instance(self) or not instances.is_a(self, "TweenBase") then
-			error(`Expected ':' not '.' calling member function {method}`, 3)
+			error(`Expected ':' not '.' calling member function {method}`, 0)
 		end
 		return instances.kept(self).tween
 	end
@@ -188,31 +207,36 @@ return function(parts: any)
 	})
 
 	local function create(_: any, target: any, info: any, goals: any): any
-		kind.check(target, "Instance", 1, "Create")
-		kind.check(info, "TweenInfo", 2, "Create")
-		kind.check(goals, "table", 3, "Create")
+		kind.argument(target, "Instance", 1, "Create")
+		kind.argument(info, "TweenInfo", 2, "Create")
+		kind.argument(goals, "table", 3, "Create")
 		if not easing.has(info.EasingStyle) then
 			missing.raise(`The easing style {info.EasingStyle.Name}`, nil, 2)
-		elseif info.DelayTime > 0 and info.RepeatCount ~= 0 then
-			missing.raise(
-				"A tween with both DelayTime and RepeatCount",
-				"it is not known whether Roblox waits before each turn",
-				2
-			)
 		end
 		for name, goal in goals do
-			if type(name) ~= "string" or not instances.kind_of(target, name) then
+			local of, access = nil, nil
+			if type(name) == "string" then
+				of, access = instances.kind_of(target, name)
+			end
+			if not of then
 				error(`TweenService:Create no property named '{tostring(name)}' for object '{target.Name}'`, 0)
+			elseif access == "r" then
+				error(`TweenService:Create property named '{name}' on object '{target.Name}' is read only`, 0)
 			end
 			local has, given = kind.typeof(target[name]), kind.typeof(goal)
-			if has ~= given then
+			if has == "boolean" or has == "EnumItem" then
+				missing.raise(`A tween of a {has}`, "when it changes on the way is not known", 2)
+			elseif not MIX[has] then
 				error(
-					`TweenService:Create property named '{name}' cannot be tweened due to type mismatch `
-						.. `(property is a '{has}', but given type is '{given}')`,
+					`TweenService:Create property named '{name}' on object '{target.Name}' is not a data type that can be tweened`,
 					0
 				)
-			elseif not MIX[has] then
-				missing.raise(`A tween of a {has}`, nil, 2)
+			elseif has ~= given then
+				error(
+					`TweenService:Create property named '{name}' cannot be tweened due to type mismatch `
+						.. `(property is a '{NAMES[of] or has}', but given type is '{given}')`,
+					0
+				)
 			end
 		end
 		local object = instances.create("Tween")

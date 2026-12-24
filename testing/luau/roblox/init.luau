@@ -136,7 +136,8 @@ return function(options: Options): World
 	make_httpservice({ instances = instances, random = new_random.new(1) })
 	make_input({ instances = instances })
 	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
-	local players = make_players({ instances = instances, is_server = is_server, is_client = is_client })
+	local players =
+		make_players({ instances = instances, on_frame = on_frame, is_server = is_server, is_client = is_client })
 	make_bindables({
 		instances = instances,
 		clock = clock,

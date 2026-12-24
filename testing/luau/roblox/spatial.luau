@@ -75,12 +75,12 @@ return function(parts: any)
 	instances.define("PVInstance", {
 		methods = {
 			GetPivot = function(self: any): any
-				kind.check(self, "Instance", 1, "GetPivot")
+				kind.itself(self, "GetPivot")
 				return pivot(self)
 			end,
 			PivotTo = function(self: any, target: any)
-				kind.check(self, "Instance", 1, "PivotTo")
-				kind.check(target, "CFrame", 1, "PivotTo")
+				kind.itself(self, "PivotTo")
+				kind.argument(target, "CFrame", 1, "PivotTo")
 				if instances.is_a(self, "BasePart") then
 					self.CFrame = target * self.PivotOffset:Inverse()
 					return

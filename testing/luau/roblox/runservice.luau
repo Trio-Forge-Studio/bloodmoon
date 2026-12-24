@@ -49,11 +49,11 @@ return function(parts: any)
 
 	local function bind(_: any, name: any, priority: any, work: any)
 		check_client("BindToRenderStep")
-		kind.check(name, "string", 1, "BindToRenderStep")
-		kind.check(work, "function", 3, "BindToRenderStep")
+		kind.argument(name, "string", 1, "BindToRenderStep")
+		kind.argument(work, "function", 3, "BindToRenderStep")
 		-- An item of Enum.RenderPriority counts as its number.
 		local number = if kind.typeof(priority) == "EnumItem" then priority.Value else priority
-		kind.check(number, "number", 2, "BindToRenderStep")
+		kind.argument(number, "number", 2, "BindToRenderStep")
 		local at = #steps + 1
 		while at > 1 and steps[at - 1].priority > number do
 			at -= 1
@@ -63,7 +63,7 @@ return function(parts: any)
 
 	local function unbind(_: any, name: any)
 		check_client("UnbindFromRenderStep")
-		kind.check(name, "string", 1, "UnbindFromRenderStep")
+		kind.argument(name, "string", 1, "UnbindFromRenderStep")
 		for at = #steps, 1, -1 do
 			if steps[at].name == name then
 				table.remove(steps, at)
@@ -73,6 +73,13 @@ return function(parts: any)
 
 	-- What other parts do in each frame.
 	local extras: { any } = {}
+	local function run(point: string)
+		for _, extra in extras do
+			if extra.point == point then
+				extra.run()
+			end
+		end
+	end
 
 	instances.define("RunService", {
 		methods = {
@@ -112,9 +119,7 @@ return function(parts: any)
 			fire("RenderStepped", FRAME)
 		end,
 		PreAnimation = function()
-			for _, extra in extras do
-				extra.run()
-			end
+			run("PreAnimation")
 			fire("PreAnimation", FRAME)
 		end,
 		PreSimulation = function()
@@ -122,6 +127,7 @@ return function(parts: any)
 			fire("Stepped", clock.now(), FRAME)
 		end,
 		PostSimulation = function()
+			run("PostSimulation")
 			fire("PostSimulation", FRAME)
 		end,
 		Heartbeat = function()
@@ -145,7 +151,7 @@ return function(parts: any)
 	end)
 
 	-- `count` gives how many of them may go on for ever, and how many are sure to end.
-	return function(run: () -> (), count: () -> (number, number))
-		table.insert(extras, { run = run, count = count })
+	return function(point: string, work: () -> (), count: () -> (number, number))
+		table.insert(extras, { point = point, run = work, count = count })
 	end
 end

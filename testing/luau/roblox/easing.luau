@@ -1,5 +1,4 @@
--- How far a tween is, by its style. Each step is rounded to 32 bits where Roblox does it, so `Exponential`, `Elastic`, `Back`,
--- `Bounce` and `Circular` give its digits; the others are done the same way, and were not compared.
+-- How far a tween is, by its style. Each step is rounded to 32 bits where Roblox does it, so all of them give its digits.
 
 local missing = require("./missing")
 local value = require("./value")
@@ -15,16 +14,16 @@ local STYLES: { [string]: (number) -> number } = {
 		return t * t
 	end,
 	Cubic = function(t)
-		return float(t * t) * t
+		return t * t * t
 	end,
 	Quart = function(t)
-		return float(float(t * t) * t) * t
+		return t * t * t * t
 	end,
 	Quint = function(t)
-		return float(float(float(t * t) * t) * t) * t
+		return t * t * t * t * t
 	end,
 	Sine = function(t)
-		return 1 - float(math.cos(float(t * float(math.pi / 2))))
+		return 1 - math.cos(t * math.pi / 2)
 	end,
 	Circular = function(t)
 		return 1 - float(math.sqrt(float(1 - float(t * t))))

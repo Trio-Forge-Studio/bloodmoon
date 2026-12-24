@@ -118,15 +118,15 @@ local function check(points: { any }, meta: any, name: string)
 	if #points < 2 then
 		error(`{name}: requires at least 2 keypoints`, 0)
 	elseif #points > 20 then
-		error(`{name}: table is too long.`, 0)
+		error(`{name}.new(): table is too long.`, 0)
 	end
 	local last = 0
 	for at, point in points do
 		local time = expect(point, meta, `{name}Keypoint`, at, "new").time
 		if at == 1 and time ~= 0 then
-			error(`{name} must begin at time=0.0`, 0)
+			error(`{name} must start at time=0.0`, 0)
 		elseif time < last then
-			error(`{name}: all timestamps must be in order`, 0)
+			error(`{name}: all keypoints must be ordered by time`, 0)
 		end
 		last = time
 	end

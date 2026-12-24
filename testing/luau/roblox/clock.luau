@@ -177,7 +177,11 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	function task.spawn(work: any, ...: any): thread
 		local thread = to_thread(work, "spawn")
 		if coroutine.status(thread) ~= "suspended" then
-			error("cannot spawn non-suspended coroutine with arguments", 2)
+			-- Without arguments Roblox says nothing.
+			if select("#", ...) > 0 then
+				error("cannot spawn non-suspended coroutine with arguments", 2)
+			end
+			return thread
 		end
 		resume(thread, ...)
 		return thread

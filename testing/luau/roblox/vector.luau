@@ -220,6 +220,9 @@ end
 local function operand2(given: any, position: number): any
 	if type(given) == "number" then
 		return vector.create(given, given, 1)
+	elseif type(given) == "string" and tonumber(given) then
+		local number = tonumber(given) :: number
+		return vector.create(number, number, 1)
 	end
 	return expect(given, V2, "Vector2", position, nil, 4)
 end

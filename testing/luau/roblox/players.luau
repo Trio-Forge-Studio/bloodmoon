@@ -3,7 +3,7 @@
 local kind = require("./kind")
 local missing = require("./missing")
 
--- parts: instances, is_server, is_client
+-- parts: instances, on_frame(point, run, count), is_server, is_client
 return function(parts: any)
 	local instances = parts.instances
 	local service: any = nil
@@ -38,7 +38,7 @@ return function(parts: any)
 	end
 
 	local function by_character(_: any, character: any): any
-		kind.check(character, "Instance", 1, "GetPlayerFromCharacter")
+		kind.argument(character, "Instance", 1, "GetPlayerFromCharacter")
 		return find(function(player)
 			return player.Character == character
 		end)
@@ -50,7 +50,7 @@ return function(parts: any)
 			getPlayers = all,
 			players = all,
 			GetPlayerByUserId = function(_: any, id: any): any
-				kind.check(id, "number", 1, "GetPlayerByUserId")
+				kind.argument(id, "number", 1, "GetPlayerByUserId")
 				return find(function(player)
 					return player.UserId == id
 				end)
@@ -74,10 +74,13 @@ return function(parts: any)
 		end,
 		leaves = function(self: any, child: any)
 			if child:IsA("Player") then
-				instances.fire(self, "PlayerRemoving", child)
-				if child.Character then
-					instances.fire(child, "CharacterRemoving", child.Character)
+				-- The character goes first.
+				local character = child.Character
+				child.Character = nil
+				if character then
+					character.Parent = nil
 				end
+				instances.fire(self, "PlayerRemoving", child)
 			end
 		end,
 	})
@@ -85,7 +88,7 @@ return function(parts: any)
 	instances.define("Player", {
 		methods = {
 			Kick = function(self: any)
-				kind.check(self, "Instance", 1, "Kick")
+				kind.itself(self, "Kick")
 				if not parts.is_server then
 					missing.raise("Player:Kick on the client", "it would end the game", 2)
 				end
@@ -142,6 +145,11 @@ return function(parts: any)
 
 	-- Humanoid ----------------------------------------------------------------------------------------------------
 
+	-- In a place that is open but not playing nothing moves, and nobody dies.
+	local is_edit = parts.is_server and parts.is_client
+	-- Those without health that did not die yet.
+	local dying: { any } = {}
+
 	local function health(self: any): number
 		return instances.get(self, "Health") or 100
 	end
@@ -154,14 +162,50 @@ return function(parts: any)
 		end
 		instances.set(self, "Health", now)
 		instances.fire(self, "HealthChanged", now)
-		-- `Died` does not fire: Roblox does not do it for a Humanoid alone in a model, and what makes it do so are the physics.
+		if now == 0 and not is_edit and not instances.kept(self).dead and not table.find(dying, self) then
+			table.insert(dying, self)
+		end
 	end
+
+	-- One that has no HumanoidRootPart, or is not in Workspace, does not die.
+	local function can_die(human: any): boolean
+		local model = human.Parent
+		local root = model and model:FindFirstChild("HumanoidRootPart")
+		return health(human) <= 0
+			and root ~= nil
+			and root:IsA("BasePart")
+			and model:FindFirstAncestorOfClass("Workspace") ~= nil
+	end
+
+	-- It is the next step of the physics that finds it dead, once: one that got health again does not die a second time.
+	parts.on_frame("PostSimulation", function()
+		for _, human in table.clone(dying) do
+			if can_die(human) then
+				instances.kept(human).dead = true
+				instances.fire(human, "Died")
+			end
+			if instances.kept(human).dead or health(human) > 0 then
+				local at = table.find(dying, human)
+				if at then
+					table.remove(dying, at)
+				end
+			end
+		end
+	end, function(): (number, number)
+		local count = 0
+		for _, human in dying do
+			if can_die(human) then
+				count += 1
+			end
+		end
+		return 0, count
+	end)
 
 	instances.define("Humanoid", {
 		methods = {
 			TakeDamage = function(self: any, amount: any)
-				kind.check(self, "Instance", 1, "TakeDamage")
-				kind.check(amount, "number", 1, "TakeDamage")
+				kind.itself(self, "TakeDamage")
+				kind.argument(amount, "number", 1, "TakeDamage")
 				local model = self.Parent
 				if not (model and model:FindFirstChildOfClass("ForceField")) then
 					self.Health -= amount

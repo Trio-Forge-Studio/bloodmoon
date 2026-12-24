@@ -5,7 +5,6 @@ local colors = require("./color")
 local enum = require("./enum")
 local font = require("./font")
 local kind = require("./kind")
-local missing = require("./missing")
 local ranges = require("./range")
 local udims = require("./udim")
 local value = require("./value")
@@ -25,17 +24,12 @@ do
 end
 
 -- What a property of this kind keeps of `given`. nil and what is wrong when it does not take it: the type it expects, or a
--- whole sentence with a point.
-function property.convert(of: string, stored: string, given: any): (any, string?)
+-- whole sentence with a point. Last, what Roblox only prints.
+function property.convert(of: string, stored: string, given: any): (any, string?, string?)
 	local found = kind.typeof(given)
 	if of == "Bool" then
-		if found == "number" then
-			if given == 0 then
-				missing.raise("Setting a boolean property to 0", "Roblox takes numbers, but what 0 is there is not known", 0)
-			end
-			return true, nil
-		end
-		return given, if found == "boolean" then nil else "boolean"
+		-- As in an `if`: 0 is true, and so is "false".
+		return if given then true else false, nil
 	elseif of == "String" or of == "ContentId" then
 		if found == "number" then
 			return tostring(given), nil
@@ -44,24 +38,31 @@ function property.convert(of: string, stored: string, given: any): (any, string?
 	elseif of == "Float32" or of == "Float64" or of == "Int32" or of == "Int64" then
 		local number = if found == "string" then tonumber(given) elseif found == "number" then given else nil
 		if number == nil then
-			return nil, "number"
+			return 0, nil, `value of type {found} cannot be converted to a number`
 		elseif of == "Float32" then
 			return value.float(number), nil
+		elseif of == "Int32" then
+			return value.int32(number), nil
 		end
 		return if of == "Float64" then number else math.round(number), nil
 	elseif of == "Ref" then
 		return given, if given == nil or found == "Instance" then nil else "Instance"
 	elseif string.sub(of, 1, 5) == "Enum." then
-		local list = enum.find(string.sub(of, 6))
+		local name = string.sub(of, 6)
+		local list = enum.find(name)
 		if not list then
 			return given, if found == "EnumItem" then nil else of
 		elseif found == "string" then
 			local item = list:FromName(given)
-			return item, if item then nil else `Invalid value "{given}" for enum {string.sub(of, 6)}.`
+			return item, if item then nil else `Invalid value "{given}" for enum {name}.`
 		elseif found == "number" then
-			return list:FromValue(given), if list:FromValue(given) then nil else of
+			return list:FromValue(given), if list:FromValue(given) then nil else `Invalid value {given} for enum {name}.`
+		elseif found ~= "EnumItem" then
+			return nil, "EnumItem, number, or string"
+		elseif given.EnumType ~= list then
+			return nil, `EnumItem of type {name} expected, got an EnumItem of type {given.EnumType}.`
 		end
-		return given, if found == "EnumItem" and given.EnumType == list then nil else of
+		return given, nil
 	elseif of == "Color3" and stored == ">Color3uint8" then
 		if found ~= "Color3" then
 			return nil, "Color3"
