@@ -39,7 +39,7 @@ interface Waits<A extends ReadonlyArray<unknown>> {
 { function f<T extends ReadonlyArray<unknown>>(t: Readonly<T>) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: { [K in keyof T]: number }) { const p: never = list(...t); } }
 { function f<T extends ReadonlyArray<unknown>>(t: { [K in keyof T]: number }) { const p: never = numbers(...t); } }
-{ function f<K extends string>(t: { [P in K]: ReadonlyArray<number> }[K]) { const p: never = list(...t); } }
+{ function f<K extends string>(t: { [P in K]: ReadonlyArray<number> }[K]) { const p: never = list(...t); } } // wording: TypeScript writes the type in its simplest form, after comparing it
 { function f<C>(t: C extends string ? readonly [C] : ReadonlyArray<C>) { const p: never = list(...t); } }
 { function f<F extends (...args: Array<any>) => void>(t: Parameters<F>) { const p: never = list(...t); } }
 { const t = {} as Own; const p: never = list(...t); }
