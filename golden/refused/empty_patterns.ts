@@ -40,7 +40,7 @@ const f = ([]) => 1;
 const f: (x: { a: number } | undefined) => void = ({}) => {};
 const f: (x: number | undefined) => void = ([]) => {};
 for (const {} of nus) {}
-for (const [] of nus) {} // differs: TypeScript reports a union once, and roblox-ts asked first
+for (const [] of nus) {}
 for (const [] of numbers) {}
 for (let {} = nu; ;) {}
 class C { constructor({}: undefined) {} }
@@ -52,7 +52,7 @@ let x; ({} = un);
 ([] = nu);
 [{}] = nus;
 ({ n: {} } = o);
-[[]] = nus; // differs: TypeScript reports a union once, and roblox-ts asked first
+[[]] = nus;
 for ({} of nus) {}
 try {} catch ({}) {}
 function f<T>(t: T) { const [] = t; }

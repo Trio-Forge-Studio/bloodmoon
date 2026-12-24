@@ -10,7 +10,7 @@ function f(a = f()) { return () => a; }
 function f(x = 1 || f(1)): number { return x; }
 function f(x = 1, y = f(2)): number { return x + y; }
 const f = (a = f()) => a;
-class C { m(a = this.m()) { return a; } } // differs: only the first circle is reported, as the method's own type
+class C { m(a = this.m()) { return a; } }
 function g(of: unknown) { return "a"; } function f(a = g(f())) { return a; }
 function f(a = (f())) { return a; }
 function f(a = f(1).size()): string { return a; }

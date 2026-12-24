@@ -1,5 +1,64 @@
 namespace check
 
+/// Makes what TypeScript has before it checks anything: the two values it asks of every type, the
+/// words `typeof` gives, and the interfaces behind its own syntax.
+pub fn Checker.meet_first(mut c: Checker, a: syntax.Ast) {
+    let _ = c.template_type(["", ""], [NUM])
+    let _ = c.t.str_lit("", false)
+    let _ = c.t.num_lit("0", false)
+    let _ = c.t.big_lit("0", false)
+    for word in ["string", "number", "bigint", "boolean", "symbol", "undefined", "object", "function"] { let _ = c.t.str_lit(word, false) }
+    for name in ["IArguments", "Array", "Object", "Function", "CallableFunction", "NewableFunction", "String", "Iterable", "Number", "Boolean", "RegExp", "ReadonlyArray", "ThisType"] {
+        let sym = c.b.lib_type(name)
+        if sym != NO_SYM { c.meet(a, sym) }
+    }
+    c.meet_macros(a)
+}
+
+/// Where roblox-ts has macros for methods, in the order of its `PROPERTY_CALL_MACROS`.
+const MACRO_TYPES: [str; 18] = ["CFrame", "UDim", "UDim2", "Vector2", "Vector2int16", "Vector3", "Vector3int16", "vector", "Number", "String", "ArrayLike", "ReadonlyArray", "Array", "ReadonlySet", "Set", "ReadonlyMap", "Map", "Promise"]
+
+/// Makes what roblox-ts asks for before it checks a file, in its `MacroManager`: the type of
+/// each method of an interface it has macros for, and the mark of a `LuaTuple`, for which
+/// TypeScript goes through the members of an array.
+priv fn Checker.meet_macros(mut c: Checker, a: syntax.Ast) {
+    for name in MACRO_TYPES {
+        let sym = c.b.lib_type(name)
+        if sym == NO_SYM { continue }
+        let seen: Set<str> = Set.new()
+        for d in c.b.syms[sym].decls.clone() {
+            let .Interface { members, .. } = a.nodes[d].data else { continue }
+            for m in members {
+                if a.nodes[m].data is .MMethod { key, .. } && a.nodes[key].data is .Ident(method) && seen.insert(method.clone()) { let _ = c.func_place(m) }
+            }
+        }
+    }
+    let tuple = c.b.lib_type("LuaTuple")
+    if tuple == NO_SYM { return }
+    let .Alias { ty, .. } = a.nodes[c.b.syms[tuple].decls[0]].data else { return }
+    let _ = c.formal(a, tuple)
+    let _ = c.type_node(a, ty)
+    for name in ["ReadonlyArray", "Array", "ArrayLike", "Iterable"] {
+        let sym = c.b.lib_type(name)
+        if sym != NO_SYM { let _ = c.list_members(a, sym) }
+    }
+}
+
+/// The type of the function or method first declared at `decl`, still without its signatures.
+/// TypeScript makes it before the types they are written with.
+pub fn Checker.func_place(mut c: Checker, decl: u32) -> u32 {
+    if c.ops.func_places.lookup(decl) is .Some(ty) { return ty }
+    let ty = c.t.object(Shape {})
+    c.ops.func_places.insert(decl, ty)
+    ty
+}
+
+/// Gives the type that `func_place` made its signatures.
+pub fn Checker.func_filled(mut c: Checker, ty: u32, move calls: Vec<u32>) -> u32 {
+    if c.t.kinds[ty] is .Object(shape) { c.t.shapes[shape].calls = move calls }
+    ty
+}
+
 /// Makes the type `sym` declares, if nothing did yet. The members of a union are read in the
 /// order their types were made, which in TypeScript is when each is first met, and declaring
 /// one meets it.
@@ -7,10 +66,43 @@ pub fn Checker.meet(mut c: Checker, a: syntax.Ast, sym: u32) {
     if sym == NO_SYM { return }
     let decl = c.b.syms[sym].decls[0]
     if a.nodes[decl].data is .Alias { ty, .. } && !(a.nodes[ty].data is .TObject(_)) { return }
+    if !c.ops.met.insert(sym) { return }
     let args = c.formal(a, sym)
+    let plain = args.len() == 0
     let name = c.b.syms[sym].name.clone()
     let _ = c.t.reference(sym, name, move args)
+    if plain { let _ = c.uses_this(a, sym) }
 }
+
+/// Whether the class or interface `sym` has a type for its `this`: TypeScript's
+/// `isThislessInterface`, which meets what an interface extends to tell.
+priv fn Checker.uses_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if c.ops.thisful.lookup(sym) is .Some(known) { return known }
+    // What leads back here goes on with this.
+    c.ops.thisful.insert(sym, false)
+    let answer = c.formal(a, sym).len() > 0 || c.finds_this(a, sym)
+    c.ops.thisful.insert(sym, answer)
+    answer
+}
+
+priv fn Checker.finds_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    let decls = c.b.syms[sym].decls.clone()
+    if decls.any({ d => a.nodes[d].data is .Class { .. } }) { return true }
+    for d in decls {
+        let .Interface { bases, members, .. } = a.nodes[d].data else { continue }
+        if members.any({ m => a.text(m).contains("this") && writes_this(a, m) }) { return true }
+        for base in a.list(bases) {
+            let up = c.b.of[base]
+            if up == NO_SYM || !c.b.syms[up].decls.any({ x => a.nodes[x].data is .Interface { .. } }) { return true }
+            c.meet(a, up)
+            if c.uses_this(a, up) { return true }
+        }
+    }
+    false
+}
+
+/// Whether the type `this` is written under `id`.
+priv fn writes_this(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .TThis || a.children(id).any { x => writes_this(a, x) } }
 
 /// Makes the types written in the declaration of an alias or an interface, those of members
 /// too. Bloodmoon reads members when something needs them, but TypeScript checks a declaration
@@ -34,9 +126,13 @@ pub fn Checker.meet_declared(mut c: Checker, a: syntax.Ast, ty: Option<u32>) {
 
 /// As `meet_written`, for what a function says of its parameters and result.
 pub fn Checker.meet_params(mut c: Checker, a: syntax.Ast, func: u32) {
-    let .Func { params, ret, .. } = a.nodes[func].data else { return }
+    let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
+    let written: Vec<u32> = []
     for p in params {
-        if a.nodes[p].data is .Param { ty, .. } { c.meet_declared(a, ty) }
+        if a.nodes[p].data is .Param { ty: .Some(ty), .. } { written.push(ty) }
     }
-    c.meet_declared(a, ret)
+    if ret is .Some(r) { written.push(r) }
+    if !written.any({ ty => holds_members(a, ty) }) { return }
+    let _ = c.type_param_types(a, a.list(type_params))
+    for ty in written { c.meet_written(a, ty) }
 }

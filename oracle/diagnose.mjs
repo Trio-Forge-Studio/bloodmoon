@@ -1,6 +1,10 @@
 // What stock roblox-ts says about each of some files, compiled on its own.
 //   node oracle/diagnose.mjs FILE.ts...   prints it
 //   diagnose({ "a.ts": text })            answers { "a.ts": [{ start, length, code, text }] }
+//
+// Each file is a program of its own, and only the library is read once for all. In one program they
+// would see each other's globals, and a union in a text lists its members in the order their types
+// were first made, also by the files checked before.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -18,23 +22,34 @@ export function diagnose(files) {
 	const { createProjectProgram } = load("Project/functions/createProjectProgram.js");
 	const { createPathTranslator } = load("Project/functions/createPathTranslator.js");
 	const { compileFiles } = load("Project/functions/compileFiles.js");
+	const { RojoResolver } = require("@roblox-ts/rojo-resolver");
 	const { DEFAULT_PROJECT_OPTIONS } = load("Shared/constants.js");
 	const { DiagnosticService } = load("TSTransformer/classes/DiagnosticService.js");
 	const src = path.join(here, "src");
 	fs.rmSync(src, { recursive: true, force: true });
 	fs.mkdirSync(src, { recursive: true });
-	for (const name in files) fs.writeFileSync(path.join(src, name), files[name]);
+	const first = path.join(src, "first.ts").replaceAll("\\", "/");
+	fs.writeFileSync(first, "");
 	const before = process.cwd();
 	process.chdir(here);
 	try {
 		const data = createProjectData(path.join(here, "tsconfig.json"), { ...DEFAULT_PROJECT_OPTIONS });
+		// It would go through all the folders again for each file.
+		data.rojoResolver ??= RojoResolver.fromPath(data.rojoConfigPath);
 		const builder = createProjectProgram(data);
 		const paths = createPathTranslator(builder, data);
-		const program = builder.getProgram();
+		const library = builder.getProgram();
+		const options = library.getCompilerOptions();
+		const host = ts.createCompilerHost(options, true);
+		const read = host.getSourceFile;
+		host.getSourceFile = (name, ...rest) => library.getSourceFile(name) ?? read(name, ...rest);
+		const roots = library.getRootFileNames().filter(f => path.resolve(f) !== path.resolve(first));
 		const out = {};
 		for (const name in files) {
-			// One file at a time: an error in one would keep roblox-ts from checking the next.
-			const file = program.getSourceFile(path.join(src, name).replaceAll("\\", "/"));
+			const at = path.join(src, name).replaceAll("\\", "/");
+			fs.writeFileSync(at, files[name]);
+			const program = ts.createProgram([...roots, at], options, host);
+			const file = program.getSourceFile(at);
 			const seen = new Set();
 			out[name] = [];
 			let diagnostics;

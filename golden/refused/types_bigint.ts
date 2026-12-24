@@ -187,9 +187,9 @@ declare const l: { k: 1n; a: string } | { k: 2n; b: number }; if (l.k === 1n) { 
 declare const l: 0n | 1n; if (l) { const x: string = l; } else { const y: string = l; }
 if (a) { const x: string = a; } else { const y: string = a; }
 if (opt) { const x: string = opt; } else { const y: string = opt; }
-const x: string = a && 1; // wording: looks at another member first
+const x: string = a && 1;
 const x: string = a || 1;
-const x: number = a && "x"; // wording: looks at another member first
+const x: number = a && "x";
 const x: string = !0n;
 const x: string = !1n;
 1n && print(1);

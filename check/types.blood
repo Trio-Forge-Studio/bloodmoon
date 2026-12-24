@@ -193,24 +193,25 @@ pub struct Put {
     pub args: Vec<u32>
 }
 
+// In the order TypeScript makes them, which is that of the members of a union.
 pub const ANY: u32 = 0
 pub const UNKNOWN: u32 = 1
-pub const NEVER: u32 = 2
-pub const UNDEFINED: u32 = 3
-pub const NULL: u32 = 4
-pub const VOID: u32 = 5
-pub const STR: u32 = 6
-pub const NUM: u32 = 7
-pub const BIGINT: u32 = 8
-pub const NON_PRIMITIVE: u32 = 9
+pub const UNDEFINED: u32 = 2
+pub const NULL: u32 = 3
+pub const STR: u32 = 4
+pub const NUM: u32 = 5
+pub const BIGINT: u32 = 6
+pub const FRESH_FALSE: u32 = 7
+pub const FALSE: u32 = 8
+pub const FRESH_TRUE: u32 = 9
 pub const TRUE: u32 = 10
-pub const FALSE: u32 = 11
-pub const FRESH_TRUE: u32 = 12
-pub const FRESH_FALSE: u32 = 13
-pub const BOOL: u32 = 14
+pub const BOOL: u32 = 11
+pub const SYMBOL: u32 = 12
+pub const VOID: u32 = 13
+pub const NEVER: u32 = 14
+pub const NON_PRIMITIVE: u32 = 15
 /// `{}`, which roblox-ts calls `defined`.
-pub const DEFINED: u32 = 15
-pub const SYMBOL: u32 = 16
+pub const DEFINED: u32 = 16
 /// `string | number | symbol`: every key there can be.
 pub const ANY_KEY: u32 = 17
 /// A function whose type waits for its context. It fits every signature.
@@ -240,6 +241,8 @@ pub struct Types {
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
     pub forms: Vec<Form>
+    /// By number: whether some tuple is that long.
+    priv lengths: Vec<bool> = []
     /// By reference without a name of its own: its members, once they were worked out.
     pub drawn: Map<u32, u32>
     /// References standing for a type node of a recursive alias: the node, and what the
@@ -287,21 +290,21 @@ pub fn Types.new() -> Types {
     let t = Types { kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new(), pairs: Map.new(), names: Map.new(), origins: Map.new(), labels: ["x"] }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
-    t.kinds.push(.Never)
     t.kinds.push(.Undefined)
     t.kinds.push(.Null)
-    t.kinds.push(.Void)
     t.kinds.push(.Str)
     t.kinds.push(.Num)
     t.kinds.push(.BigInt)
-    t.kinds.push(.NonPrimitive)
-    t.kinds.push(.BoolLit { value: true, fresh: false })
+    t.kinds.push(.BoolLit { value: false, fresh: true })
     t.kinds.push(.BoolLit { value: false, fresh: false })
     t.kinds.push(.BoolLit { value: true, fresh: true })
-    t.kinds.push(.BoolLit { value: false, fresh: true })
-    let _ = t.union([TRUE, FALSE])
-    let _ = t.object(Shape {})
+    t.kinds.push(.BoolLit { value: true, fresh: false })
+    let _ = t.union([FALSE, TRUE])
     t.kinds.push(.Symbol)
+    t.kinds.push(.Void)
+    t.kinds.push(.Never)
+    t.kinds.push(.NonPrimitive)
+    let _ = t.object(Shape {})
     let _ = t.union([STR, NUM, SYMBOL])
     let _ = t.object(Shape {})
     let _ = t.param(MARKS, "T", .None)
@@ -327,11 +330,14 @@ pub fn Types.intern(mut t: Types, move key: str, move kind: Kind) -> u32 {
     id
 }
 
+/// The type of a string. Like TypeScript, it makes the one of a value, `fresh`, after the plain one.
 pub fn Types.str_lit(mut t: Types, value: str, fresh: bool) -> u32 {
+    if fresh { let _ = t.str_lit(value, false) }
     t.intern("s$fresh:$value", .StrLit { value: value.clone(), fresh })
 }
 
 pub fn Types.num_lit(mut t: Types, text: str, fresh: bool) -> u32 {
+    if fresh { let _ = t.num_lit(text, false) }
     let plain = syntax.plain_number(text)
     t.intern("n$fresh:$plain", .NumLit { text: plain.clone(), fresh })
 }
@@ -456,7 +462,26 @@ pub fn Types.tuple(mut t: Types, move items: Vec<u32>) -> u32 { t.tuple_in(move 
 
 pub fn Types.tuple_in(mut t: Types, move items: Vec<u32>, form: u32) -> u32 {
     let key = list_key("t$form:", items)
+    if t.interned.lookup(key) is .Some(id) { return id }
+    let least: u64 = 0
+    for i in 0..items.len() {
+        if t.elem(form, i) is .Req | .Variadic { least += 1 }
+    }
+    if !t.forms[form].flags.any({ f => f is .Rest | .Variadic }) { t.meet_lengths(least, items.len()) }
     t.intern(move key, .Tuple { items: move items, form })
+}
+
+/// Makes the lengths a tuple can have, which TypeScript does before it reads the elements.
+pub fn Types.meet_lengths(mut t: Types, least: u64, most: u64) {
+    let i = least
+    while i <= most {
+        while t.lengths.len() <= i { t.lengths.push(false) }
+        if !t.lengths[i] {
+            t.lengths[i] = true
+            let _ = t.num_lit("$i", false)
+        }
+        i += 1
+    }
 }
 
 pub fn Types.form(mut t: Types, move form: Form) -> u32 {
@@ -561,8 +586,8 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     // Fresh or not, both booleans together are `boolean`.
     if (kept.contains(TRUE) || kept.contains(FRESH_TRUE)) && (kept.contains(FALSE) || kept.contains(FRESH_FALSE)) {
         let rest = [p for p in kept if !(t.kinds[p] is .BoolLit { .. })]
-        rest.push(TRUE)
         rest.push(FALSE)
+        rest.push(TRUE)
         kept = move rest
     }
     kept.sort()

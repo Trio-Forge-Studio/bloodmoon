@@ -64,45 +64,69 @@ test "output matches roblox-ts byte for byte" {
 /// `// missed: why` when only one of the two refuses it, `// differs: why` when both do but
 /// for different reasons or places, and `// wording: why` when only a message differs.
 test "the same cases are refused, for the same reasons" {
-    provide { std.sys.Host } {
-        let waiting = pending()?
-        let wrong: u64 = 0
-        let sources: Vec<Source> = []
-        // What is declared before each case, the case with its mark, and what roblox-ts says.
-        let before: Vec<u64> = []
-        let marks: Vec<(str, str)> = []
-        let wanted: Vec<str> = []
-        for entry in std.sys.Fs.list("golden/refused")? {
-            let .Some(name) = source_stem(entry.name) else { continue }
-            let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
-            for line in std.sys.Fs.read_text("golden/refused/$name.txt")?.lines() { wanted.push(line.clone()) }
-            let start = source.find("// ---\n")?
-            let shared = source[0..start].clone()
-            let cases = source[start + 7..].lines()
-            for case in cases {
-                let marked = split_mark(case)
-                sources.push(Source { path: entry.name.clone(), text: "$shared${marked.0.replace("⏎", "\n")}\n" })
-                before.push(shared.len())
-                marks.push(move marked)
-            }
-            assert marks.len() == wanted.len()
+    provide { std.sys.Host } { assert misjudged(0)? == 0 }
+}
+
+test "the same cases are refused, for the same reasons: the second quarter" {
+    provide { std.sys.Host } { assert misjudged(1)? == 0 }
+}
+
+test "the same cases are refused, for the same reasons: the third quarter" {
+    provide { std.sys.Host } { assert misjudged(2)? == 0 }
+}
+
+test "the same cases are refused, for the same reasons: the last quarter" {
+    provide { std.sys.Host } { assert misjudged(3)? == 0 }
+}
+
+/// Says which cases of one quarter come out otherwise than their comment says, and counts them.
+priv fn misjudged(quarter: u64) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, NotFound, NotInstalled } {
+    let waiting = pending()?
+    let wrong: u64 = 0
+    let sources: Vec<Source> = []
+    // What is declared before each case, the case with its mark, and what roblox-ts says.
+    let before: Vec<u64> = []
+    let marks: Vec<(str, str)> = []
+    let wanted: Vec<str> = []
+    let turn: u64 = 0
+    for entry in std.sys.Fs.list("golden/refused")? {
+        let .Some(name) = source_stem(entry.name) else { continue }
+        turn += 1
+        if turn % 4 != quarter { continue }
+        let source = std.sys.Fs.read_text("golden/refused/${entry.name}")?
+        for line in std.sys.Fs.read_text("golden/refused/$name.txt")?.lines() { wanted.push(line.clone()) }
+        let start = source.find("// ---\n")?
+        let shared = source[0..start].clone()
+        let cases = source[start + 7..].lines()
+        for case in cases {
+            let marked = split_mark(case)
+            sources.push(Source { path: entry.name.clone(), text: "$shared${marked.0.replace("⏎", "\n")}\n" })
+            before.push(shared.len())
+            marks.push(move marked)
         }
-        let made = compile_apart(installed()?, sources)
-        for i in 0..marks.len() {
-            let said = verdict(made[i], before[i])
-            let key = "refused/${sources[i].path}: ${marks[i].0}"
-            if waiting.contains(key) {
-                // Until it is ported, what Bloodmoon says against it is not held to anything.
-                if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
-                continue
-            }
-            let found = compare(said, wanted[i])
-            if found == marks[i].1 { continue }
-            std.sys.Stdio.eprintln("golden/$key\n  marked: ${marks[i].1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
-            wrong += 1
-        }
-        assert wrong == 0
+        assert marks.len() == wanted.len()
     }
+    let library = installed()?
+    let made = compile_apart(library.clone(), sources)
+    for i in 0..marks.len() {
+        let said = verdict(made[i], before[i])
+        let key = "refused/${sources[i].path}: ${marks[i].0}"
+        if waiting.contains(key) {
+            // Until it is ported, what Bloodmoon says against it is not held to anything.
+            if !as_listed((said == "ok") == (wanted[i] == "ok"), key, waiting, "") { wrong += 1 }
+            continue
+        }
+        let found = compare(said, wanted[i])
+        if found == marks[i].1 { continue }
+        // All cases share a checker, so one can see what another declared for all files, and
+        // finds types made that it would make itself. roblox-ts was asked about it alone.
+        said = verdict(compile_apart(library.clone(), [sources[i].clone()])[0], before[i])
+        found = compare(said, wanted[i])
+        if found == marks[i].1 { continue }
+        std.sys.Stdio.eprintln("golden/$key\n  marked: ${marks[i].1}, but ${found}\n  roblox-ts: ${wanted[i]}\n  Bloodmoon: $said")
+        wrong += 1
+    }
+    wrong
 }
 
 /// A case and what its comment says of it: `same` without one.
@@ -114,8 +138,8 @@ priv fn split_mark(line: str) -> (str, str) {
     (line.clone(), "same")
 }
 
-/// How two verdicts relate. TypeScript orders the members of a union by when it first met
-/// each, which depends on the other files it was given, so their order does not count.
+/// How two verdicts relate. The members of a union are in the order their types were first made,
+/// which depends on the cases before, so their order does not count.
 priv fn compare(ours: str, theirs: str) -> str {
     if ours == theirs || unordered(ours) == unordered(theirs) { return "same" }
     if (ours == "ok") != (theirs == "ok") { return "missed" }
@@ -226,31 +250,6 @@ test "what roblox-ts turns into Luau that does not load is refused" {
     }
 }
 
-/// Files of `golden/declarations` with a union nobody wrote whose members TypeScript has in another
-/// order, which docs/support.md lists as a difference. `oracle/declarations.mjs` has the same list.
-const REORDERED: [str; 1] = ["order.ts"]
-
-/// `text` with the members of the union at the end of each line in one order, and the rest as it is.
-priv fn by_members(text: str) -> str {
-    let out = ""
-    for line in text.split("\n") {
-        let parts = line.split(" | ")
-        let last = parts.len() - 1
-        if last > 0 && line.ends_with(";") {
-            let start = parts[0].split(": ")
-            let head = parts[0][0..parts[0].len() - start[start.len() - 1].len()].clone()
-            let members: Vec<str> = [start[start.len() - 1].clone()]
-            for i in 1..last { members.push(parts[i].clone()) }
-            members.push(parts[last][0..parts[last].len() - 1].clone())
-            members.sort()
-            out.push("$head${std.text.join(members, " | ")};\n")
-        } else {
-            out.push("$line\n")
-        }
-    }
-    out
-}
-
 /// Each `golden/declarations/NAME.d.ts` is what TypeScript writes for `NAME.ts`.
 /// `node oracle/declarations.mjs --write` writes them.
 test "declarations match TypeScript byte for byte" {
@@ -266,10 +265,7 @@ test "declarations match TypeScript byte for byte" {
             seen += 1
             match declarations_of(shared.clone(), entry.name, source) {
                 .Ok(text) => {
-                    let is_listed = syntax.one_of(REORDERED, entry.name)
-                    let fits = if is_listed { text != wanted && by_members(text) == by_members(wanted) } else { text == wanted }
-                    if fits { continue }
-                    if is_listed && text == wanted { std.sys.Stdio.eprintln("${entry.name} is the same now: take it off `REORDERED`, here and in oracle/declarations.mjs") }
+                    if text == wanted { continue }
                     std.sys.Stdio.eprintln("golden/declarations/$stem.d.ts differs:\n$text")
                 }
                 .Err(why) => std.sys.Stdio.eprintln("golden/declarations/${entry.name} is refused:\n$why")
