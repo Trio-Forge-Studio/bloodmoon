@@ -44,3 +44,8 @@ for (const later of [() => later]) print(later);
 
 const enum Whole { A }
 export default Whole;
+// A loop over `$range` goes by the type of what is called.
+declare const ranged: typeof $range;
+for (const i of [$range][0](1, 2)) print(i);
+for (const i of ({ r: $range }).r(3, 1, -1)) print(i);
+for (const i of ranged(1, 2)) print(i);

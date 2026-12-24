@@ -220,11 +220,15 @@ pub fn Lower.for_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: 
 
 priv fn each_char(move of: luau.Expr) -> luau.Expr { luau.lib_call("string", "gmatch", [move of, luau.prop(luau.name("utf8"), "charpattern")]) }
 
-/// The arguments when `expr` is a call to `$range`.
-priv fn Lower.range_args(l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<u32>> {
+/// The arguments when `expr` is a call to `$range`. What is called only has to have its type:
+/// `[$range][0](1, 9)` is one, and `($range as F)(1, 9)` is not.
+priv fn Lower.range_args(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<u32>> {
     let .Call { callee, args, .. } = a.nodes[a.skip_down(expr)].data else { return .None }
-    let at = a.skip_down(callee)
-    if a.nodes[at].data is .Ident(name) && name == "$$range" && l.c.b.of[at] != check.NO_SYM && l.c.b.syms[l.c.b.of[at]].lib { .Some(args.clone()) } else { .None }
+    let sigs = l.c.calls_of(a, l.type_of(a, callee))
+    if sigs.len() != 1 { return .None }
+    let func = l.c.t.sigs[sigs[0]].node
+    let .Func { name: .Some(name), kind: .Decl, .. } = a.nodes[func].data else { return .None }
+    if a.text(name) == "$$range" && l.c.b.of[name] != check.NO_SYM && l.c.b.syms[l.c.b.of[name]].lib { .Some(args.clone()) } else { .None }
 }
 
 priv fn Lower.range_loop(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, init: u32, args: Vec<u32>, body: u32) {

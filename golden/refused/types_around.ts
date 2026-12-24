@@ -20,3 +20,4 @@ class C { static ["a" as "a"] = 1; }
 class C { ["a" + "b"] = 1; }
 function f<T extends (...a: any) => any>(x: ReturnType<T>) { return x === 1; }
 function f<T extends (...a: any) => any>(x: ReturnType<T> | undefined) { return x || 1; }
+for (const i of ($range as (a: number, b: number) => Iterable<number>)(1, 2)) print(i);
