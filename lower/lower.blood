@@ -8,6 +8,7 @@ namespace lower
 pub struct Lower {
     pub c: check.Checker
     pub diags: Vec<check.Diag>
+    pub warnings: Vec<check.Diag> = []
     pub next_temp: u32
     /// Variables that go by a temporary's name for now.
     pub renamed: Map<u32, luau.Expr>
@@ -71,6 +72,8 @@ const HEADER: str = " Compiled with roblox-ts v3.0.0-dev-d850993"
 pub struct Done {
     pub code: str
     pub diags: Vec<check.Diag>
+    /// What roblox-ts warns of, without refusing the file.
+    pub warnings: Vec<check.Diag>
     pub checker: check.Checker
 }
 
@@ -78,13 +81,15 @@ pub struct Done {
 pub struct Tree {
     pub body: Vec<luau.Stmt>
     pub diags: Vec<check.Diag>
+    /// What roblox-ts warns of, without refusing the file.
+    pub warnings: Vec<check.Diag>
     pub checker: check.Checker
 }
 
 /// The Luau for file `at` of `a`.
 pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Done {
     let t = tree(move c, a, at, move place)
-    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), checker: move t.checker }
+    Done { code: luau.print(t.body), diags: std.mem.take(mut t.diags), warnings: std.mem.take(mut t.warnings), checker: move t.checker }
 }
 
 pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) -> Tree {
@@ -106,7 +111,7 @@ pub fn tree(move c: check.Checker, a: syntax.Ast, at: u64, move place: Place) ->
         i += 1
     }
     if i == first { l.header(mut out) }
-    Tree { body: move out, diags: std.mem.take(mut l.diags), checker: move l.c }
+    Tree { body: move out, diags: std.mem.take(mut l.diags), warnings: std.mem.take(mut l.warnings), checker: move l.c }
 }
 
 priv fn Lower.header(l: Lower, mut out: Vec<luau.Stmt>) {
@@ -119,6 +124,11 @@ pub fn Lower.report(mut l: Lower, node: u32, text: str) { l.note(node, syntax.OW
 
 /// Reports something roblox-ts refuses, by its text in `rbxts`.
 pub fn Lower.refuse(mut l: Lower, node: u32, text: str) { l.note(node, syntax.RBXTS, text) }
+
+/// Warns of something as roblox-ts does, by its text in `rbxts`.
+pub fn Lower.warn(mut l: Lower, node: u32, text: str) {
+    l.warnings.push(check.Diag { node, code: syntax.WARNING, text: text.clone() })
+}
 
 priv fn Lower.note(mut l: Lower, node: u32, code: u32, text: str) {
     for d in l.diags {
@@ -341,6 +351,13 @@ pub fn Lower.truthy(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, move e
     let empty = l.maybe(ty, .EmptyStr)
     let value = move e
     if zero || nan || empty { value = l.keep_if_complex(mut out, move value, "value") }
+    if l.place.logs_truthy && (zero || nan || empty) {
+        let against: Vec<str> = []
+        if zero { against.push("0") }
+        if zero || nan { against.push("NaN") }
+        if empty { against.push("\"\"") }
+        l.warn(node, rbxts.truthy_change(against))
+    }
     let checks: Vec<luau.Expr> = []
     if zero { checks.push(luau.binary(value.clone(), "~=", luau.number(0))) }
     if zero || nan { checks.push(luau.binary(value.clone(), "==", value.clone())) }
@@ -458,7 +475,8 @@ pub fn Lower.variable(mut l: Lower, a: syntax.Ast, id: u32) -> luau.Expr {
     if l.c.b.syms[sym].lib {
         if name == "undefined" { return .Nil }
         if sym == l.c.b.global_this { l.refuse(id, rbxts.NO_GLOBAL_THIS) }
-        if name == "Promise" { return l.ts("Promise") }
+        if sym == l.c.b.arguments { l.refuse(id, rbxts.NO_ARGUMENTS) }
+        if name == "Promise" { return l.ts(id, "Promise") }
         if is_call_macro(name) {
             let up = a.parent(a.skip_up(id))
             let called = a.nodes[up].data is .Call { callee, .. } && a.skip_down(callee) == id
@@ -600,7 +618,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             let sides = l.in_order(a, mut out, [left, right])
             let x = luau.take(mut sides[0])
             let y = luau.take(mut sides[1])
-            if op is .InstanceOf { return l.instance_test(a, right, move x, move y) }
+            if op is .InstanceOf { return l.instance_test(a, id, right, move x, move y) }
             if op == syntax.Op.In { return luau.binary(luau.index(move y, move x), "~=", .Nil) }
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
@@ -625,7 +643,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
 pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, op: syntax.UnaryOp, expr: u32) -> luau.Expr {
     if op is .Not | .Minus | .BitNot { l.not_any(a, expr) }
     match op {
-        .Await => luau.call(l.ts("await"), [l.expr(a, mut out, a.skip_down(expr))])
+        .Await => luau.call(l.ts(id, "await"), [l.expr(a, mut out, a.skip_down(expr))])
         .Not => {
             let value = l.expr(a, mut out, expr)
             luau.unary("not", l.truthy(a, mut out, move value, expr))

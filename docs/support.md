@@ -123,6 +123,10 @@ In a terminal, problems show with the source line, underlined; anywhere else, on
 only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
 
+roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
+`ReplicatedFirst`, a transformer that is not installed, and with `--logTruthyChanges` each test that
+asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
+
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.

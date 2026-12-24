@@ -8,7 +8,8 @@
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
 // NAME/cases.out.txt   written: for each case what is wrong, or `ok` and the files that differ,
-//                      then `wrote PATH` after what is wrong and `removed PATH` for old files
+//                      then `wrote PATH` after what is wrong and `removed PATH` for old files,
+//                      and `warns of WHAT` for each warning the project itself does not give
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -110,11 +111,16 @@ async function build(name, extra) {
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
 	if (crashed) wrong.add("crash");
-	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*)*)$/gm)) {
+	for (const [, at, line, code, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?error (TS[ @/\w-]+): (.*(?:\n- .*|\nhttps.*|\nSuggestion: .*|\nFull path: .*)*)$/gm)) {
 		const where = at === undefined ? "" : `${at}:${line}: `;
 		// The reason is JavaScript's own.
 		const told = why.replaceAll("\n", " ").replace(/^(Unable to read Rojo project "[^"]*"): .*/, "$1");
 		wrong.add(`${where}${code.startsWith("TS ") ? told : code}`);
+	}
+	const warned = [];
+	for (const [, at, line, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?warning TS [@/\w-]+: (.*(?:\n(?!\s*$).*)*)$/gm)) {
+		const told = why.replaceAll(/\s*\n/g, " ").replaceAll(`'${slashes(dir)}'`, "'.'");
+		warned.push(`warns of ${at === undefined ? "" : `${at}:${line}: `}${told}\n`);
 	}
 	if (done.status !== 0 && wrong.size === 0) {
 		// Why a file does not fit its schema is a library's to say, and the rest is laid out in lines.
@@ -128,7 +134,7 @@ async function build(name, extra) {
 	if (wrong.size > 0) for (const f of made.keys()) if (/(^|\/)flamework(\.build$|\/)/.test(f)) made.delete(f);
 	if (process.env.SAY) console.log(said);
 	const removed = [...before.keys()].filter(f => !after.has(f)).map(f => `removed ${f}\n`);
-	return { wrong: [...wrong].sort(), made, removed, said };
+	return { wrong: [...wrong].sort(), warned: warned.sort(), made, removed, said };
 }
 /** What goes in a list of files, each on lines of its own. */
 const listed = text => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
@@ -157,17 +163,17 @@ for (const name of fs.readdirSync(here)) {
 			continue;
 		}
 		const extra = rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]);
-		const { wrong, made, removed } = await build(name, extra);
+		const { wrong, warned, made, removed } = await build(name, extra);
 		out += `=== ${title}`;
 		if (wrong.length > 0) {
 			out += wrong.map(w => `${w}\n`).join("");
 			for (const f of made.keys()) if (!is_library(f)) out += `wrote ${f}\n`;
-			out += removed.join("");
+			out += removed.join("") + warned.filter(w => !base.warned.includes(w)).join("");
 			continue;
 		}
 		out += "ok\n";
 		for (const [f, text] of made) if (base.made.get(f) !== text) out += `--- ${f}\n${is_library(f) ? "" : listed(text)}`;
-		out += removed.join("");
+		out += removed.join("") + warned.filter(w => !base.warned.includes(w)).join("");
 	}
 	fs.writeFileSync(written, out);
 }

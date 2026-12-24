@@ -6,20 +6,23 @@ pub struct Refused {
     pub text: str
     pub files: Vec<syntax.SourceFile> = []
     pub problems: Vec<syntax.Problem> = []
+    /// Warnings about no file.
+    pub notes: str = ""
 }
 
 /// Everything there is to say, without a line break at the end.
 pub fn Refused.show(r: Refused, style: report.Style) -> str {
-    if style == report.Style.Json && r.text != "" {
+    if style == report.Style.Json && (r.text != "" || r.notes != "") {
         // There, what has no place is about a file without a name.
         let all = Problems { files: r.files.clone(), problems: r.problems.clone() }
-        all.at("", "", 0, 0, syntax.OWN, r.text)
+        if r.notes != "" { all.at("", "", 0, 0, syntax.WARNING, r.notes.trim()) }
+        if r.text != "" { all.at("", "", 0, 0, syntax.OWN, r.text) }
         return report.write(all.files, all.problems, style).trim_end().clone()
     }
-    if r.problems.len() == 0 && style != report.Style.Json { return r.text.clone() }
+    if r.problems.len() == 0 && style != report.Style.Json { return "${r.notes}${r.text}" }
     let shown = report.write(r.files, r.problems, style)
-    if r.text == "" { return shown.trim_end().clone() }
-    "${r.text.trim_end()}\n${shown.trim_end()}"
+    if r.text == "" { return "${r.notes}${shown.trim_end()}" }
+    "${r.notes}${r.text.trim_end()}\n${shown.trim_end()}"
 }
 
 /// What was found wrong so far.
@@ -27,6 +30,12 @@ pub struct Problems {
     text: str = ""
     files: Vec<syntax.SourceFile> = []
     problems: Vec<syntax.Problem> = []
+}
+
+/// The warnings of a build that went well, or "", without a line break at the end.
+pub fn Problems.show(f: Problems, style: report.Style) -> str {
+    if f.text == "" && f.problems.len() == 0 { return "" }
+    Refused { text: "", files: f.files.clone(), problems: f.problems.clone(), notes: f.text.clone() }.show(style).trim_end().clone()
 }
 
 /// Adds lines about no place in particular.
@@ -69,10 +78,10 @@ priv fn Problems.place(mut f: Problems, path: str, text: str) -> u64 {
 /// The problems as lines, one after the other.
 pub fn Problems.lines(f: Problems) -> str { report.plain(f.files, f.problems) }
 
-/// Whether nothing was found so far.
-pub fn Problems.is_clear(f: Problems) -> bool { f.text == "" && f.problems.len() == 0 }
+/// Whether nothing was found so far but warnings.
+pub fn Problems.is_clear(f: Problems) -> bool { f.text == "" && !f.problems.any({ p => p.code != syntax.WARNING }) }
 
-/// Stops the build if anything was found.
+/// Stops the build if anything was found but warnings.
 pub fn Problems.settle(f: Problems) fails { Refused } {
     if f.is_clear() { return }
     fail Refused { text: f.text.trim().clone(), files: f.files.clone(), problems: f.problems.clone() }

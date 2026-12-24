@@ -105,8 +105,9 @@ bloodmoon --json               # print problems as JSON
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
-`--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. A file that
-would not change is never written again, with or without `--writeOnlyChanged`.
+`--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges` and
+`--allowCommentDirectives`. A file that would not change is never written again, with or without
+`--writeOnlyChanged`.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
 change to `node_modules` or to the output does not start a build, but the next one takes it in. It

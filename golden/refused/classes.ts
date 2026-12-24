@@ -47,8 +47,8 @@ class A22 extends Base { make() {} }
 class A23 { get x() { return 1; } }
 class A24 { set x(value: number) {} }
 class A25 { static get x() { return 1; } }
-class A26 { accessor x = 1; } // differs: the message or its place
-class A27 { static accessor x = 1; } // differs: the message or its place
+class A26 { accessor x = 1; }
+class A27 { static accessor x = 1; }
 class A28 extends Base { method = () => 1; }
 class A29 extends Base { method = function (this: Base) { return 1; }; }
 class A31 extends Base { callback = () => 2; }

@@ -11,18 +11,22 @@ pub struct Site {
     out: str
 }
 
-/// Compiles the project `cmd` names into its `outDir`. Answers warnings, a line each.
+/// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
 /// `shared` stands for the declarations of its packages when it is given.
-pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> Problems needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let held = Held { given: shared.clone() }
     build_with(cmd, mut held)?
 }
 
 /// [[build]], taking over what is in `held`, and leaving there what the next build can use.
-pub fn build_with(cmd: Command, mut held: Held) -> str needs { std.sys.Fs, std.sys.Random } fails { Refused } {
-    let notes = ""
+pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+    let notes = Problems {}
     try { run(cmd, mut held, mut notes)? } catch {
-        Refused { text, files, problems } => fail Refused { text, files, problems }
+        Refused { text, files, problems } => {
+            let said = notes.text.clone()
+            notes.join(Problems { files, problems })
+            fail Refused { text, files: notes.files.clone(), problems: notes.problems.clone(), notes: move said }
+        }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
     }
@@ -55,7 +59,7 @@ pub fn find_config(cmd: Command) -> str needs { std.sys.Fs } fails { Refused } {
 }
 
 /// `here` is the folder that paths on the command line start from.
-priv fn make_site(c: Config, options: Options, here: str, mut notes: str) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -> Site needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     let dir = c.dir.clone()
     let .Some(about) = find_up(dir, "package.json") else { fail stop("Unable to find package.json") }
     let named = try { read_json(about)? } catch { Refused { .. } => std.json.Value.Null }
@@ -67,7 +71,7 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: str) -> Sit
     } else {
         let found = rojo.find_config(dir)?
         config = found.0.clone()
-        if found.1 is .Some(why) { notes.push("$why\n") }
+        if found.1 is .Some(why) { notes.say(why) }
     }
     if !c.is_solution() { check_options(c, dir)? }
     Site { config: c.clone(), options: options.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
@@ -106,7 +110,7 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
     }
 }
 
-priv fn run(cmd: Command, mut held: Held, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
     held.made = []
     for n in nodes {
@@ -157,7 +161,7 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
 }
 
 /// What a build of the project at `at` would write. `unwritten` is what those before it gave.
-priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: str) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: Problems) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, true)?
     let held = Held {}
@@ -165,7 +169,7 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
 }
 
 /// Builds the project at `at`, after those it refers to.
-priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: str) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
@@ -206,7 +210,7 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file.
-priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: str) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let c = site.config.clone()
     let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), mut held)?
     // A transformer has the program read again.
@@ -280,8 +284,11 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     for i in in_turn(p, turns) {
         wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives)))
         if !wrong.is_clear() { continue }
-        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
+        let place = router.place(p.ast, i)
+        place.logs_truthy = site.options.log_truthy
+        let done = lower.file(move checker, p.ast, i, move place)
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
+        wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
         made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
         checker = move done.checker
     }
@@ -302,6 +309,8 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         }
         wrong.settle()?
     }
+    // Nothing else is left in it.
+    notes.join(wrong)
     made
 }
 
@@ -362,9 +371,9 @@ priv fn needs_jsx(a: syntax.Ast, at: u64, given: str, mut wrong: Problems) {
 }
 
 /// Works out where everything goes in Roblox.
-priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>, mut notes: str) -> Router needs { std.sys.Fs } fails { Refused } {
+priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
     let resolver = read_rojo(site)?
-    for w in resolver.warnings { notes.push("$w\n") }
+    for w in resolver.warnings { notes.say(w) }
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
         kind, translator: translator.clone(), resolver: move resolver, shown: shown.clone(), dir: site.config.dir.clone(),
@@ -407,7 +416,7 @@ priv fn misplaced(r: Router, site: Site, p: Program) -> str {
             if !has_source { continue }
             let from = rojo.relative(base, part.fs)
             let to = rojo.relative(base, r.translator.output(part.fs))
-            out.push("error: Invalid Rojo configuration. $$path fields should be relative to out directory. Change the value of $$path from \"$from\" to \"$to\".\n")
+            out.push("error: ${rbxts.rojo_path_in_src(from, to)}\n")
         }
     }
     for i in 0..p.ast.files.len() {
@@ -415,7 +424,7 @@ priv fn misplaced(r: Router, site: Site, p: Program) -> str {
         let name = rojo.base_name(p.ast.files[i].path)
         for middle in [".server", ".client", ""] {
             for ext in [".ts", ".tsx", ".d.ts"] {
-                if name == "init$middle$ext" { out.push("${p.ast.files[i].path}: error: Incorrect file name: `$name`! Change `$name` to `index$middle$ext`.\n") }
+                if name == "init$middle$ext" { out.push("error: ${rbxts.incorrect_file_name(name, "index$middle$ext", p.ast.files[i].path)}\n") }
             }
         }
     }
