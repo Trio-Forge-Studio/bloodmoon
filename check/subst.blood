@@ -66,6 +66,11 @@ pub struct Ops {
     pub open: u64 = 0
     /// What the interfaces of a symbol extend, as `listed_bases` gives it.
     pub listed: Map<u32, Vec<u32>> = Map.new()
+    /// By declared type: what `formal` gives.
+    pub formal: Map<u32, Vec<u32>> = Map.new()
+    /// By a hash of a type and what was put in it: its place in `mades`.
+    priv made: Map<u64, u64> = Map.new()
+    priv mades: Vec<Made> = []
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -85,18 +90,45 @@ pub fn Checker.too_deep(mut c: Checker) -> u32 {
 
 /// `id` with each of `params` replaced by the argument beside it.
 pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
-    if params.len() == 0 || !c.t.mentions(id, params) { return id }
+    if params.len() == 0 || c.t.is_closed(id) || !c.t.mentions(id, params) { return id }
     for i in 0..params.len() {
         // Declarations that do not agree on their parameters are an error already.
         if params[i] == id { return args.get_cloned(i) ?? ANY }
     }
     if c.ops.depth >= MAX_DEPTH || c.ops.count >= MAX_COUNT { return c.too_deep() }
+    let key = put_key(id, params, args)
+    if c.ops.made.lookup(key) is .Some(at) {
+        let known: view Made = c.ops.mades[at]
+        if known.id == id && known.params == params && known.args == args { return known.ty }
+    }
+    let told = c.diags.len() + c.later.len()
     c.ops.depth += 1
     c.ops.count += 1
     let out = c.subst_kind(a, id, params, args)
     out = c.keep_alias(a, id, out, params, args)
     c.ops.depth -= 1
+    // While an alias or a signature is being worked out, the answer may still change.
+    if c.ops.open == 0 && c.ops.nested == 0 && c.t.filling == 0 && c.busy.len() == 0 && c.diags.len() + c.later.len() == told {
+        c.ops.made.insert(key, c.ops.mades.len())
+        c.ops.mades.push(Made { id, params: params.clone(), args: args.clone(), ty: out })
+    }
     out
+}
+
+/// What a type came to with `args` for `params`.
+priv struct Made {
+    id: u32
+    params: Vec<u32>
+    args: Vec<u32>
+    ty: u32
+}
+
+@overflow(wrap)
+priv fn put_key(id: u32, params: Vec<u32>, args: Vec<u32>) -> u64 {
+    let key: u64 = id.to_u64() + 0x9E3779B97F4A7C15
+    for p in params { key = (key ^ p.to_u64()) * 0xFF51AFD7ED558CCD }
+    for x in args { key = ((key ^ (key >> 29)) ^ x.to_u64()) * 0xC4CEB9FE1A85EC53 }
+    key
 }
 
 priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
