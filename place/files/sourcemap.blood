@@ -9,8 +9,45 @@ pub struct Mapping {
     pub is_absolute: bool = false
 }
 
-/// The sourcemap of a project's tree, as `rojo sourcemap` prints it.
+/// The sourcemap of a project's tree, as `rojo sourcemap` prints it, without the line's end.
 pub fn sourcemap(root: place.Node, how: Mapping) -> str {
-    let _ = (root.id, how.has_all)
-    ""
+    let out = std.bytes.Bytes.new()
+    if !push_node(mut out, root, how, rojo.parts_of(how.home)) { return "null" }
+    out.to_str() ?? "null"
+}
+
+/// Writes `n`, unless neither it nor anything below it is asked for.
+priv fn push_node(mut out: std.bytes.Bytes, n: place.Node, how: Mapping, home: Vec<str>) -> bool {
+    let start = out.len()
+    out.push_str("{\"name\":")
+    std.json.push_str(mut out, n.name)
+    out.push_str(",\"className\":")
+    std.json.push_str(mut out, n.class)
+    for i in 0..n.origin.files.len() {
+        out.push_str(if i == 0 { ",\"filePaths\":[" } else { "," })
+        let path = if how.is_absolute { n.origin.files[i].clone() } else { way_to(home, n.origin.files[i]) }
+        std.json.push_str(mut out, path.replace("\\", "/"))
+    }
+    if n.origin.files.len() > 0 { out.push_byte(']') }
+    let kids: u64 = 0
+    for child in n.children {
+        let before = out.len()
+        out.push_str(if kids == 0 { ",\"children\":[" } else { "," })
+        if push_node(mut out, child, how, home) { kids += 1 } else { out.truncate(before) }
+    }
+    if kids > 0 { out.push_byte(']') }
+    out.push_byte('}')
+    let is_kept = how.has_all || kids > 0 || n.class == "Script" || n.class == "LocalScript" || n.class == "ModuleScript"
+    if !is_kept { out.truncate(start) }
+    is_kept
+}
+
+/// The way to `path` from the folder with these names. A `..` within it stays.
+priv fn way_to(home: Vec<str>, path: str) -> str {
+    let to = rojo.parts_of(path)
+    let same: u64 = 0
+    while same < home.len() && same < to.len() && home[same] == to[same] { same += 1 }
+    let out: Vec<str> = [".." for _ in same..home.len()]
+    for i in same..to.len() { out.push(to[i].clone()) }
+    std.text.join(out, "/")
 }

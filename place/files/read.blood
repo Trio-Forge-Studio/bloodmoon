@@ -1,0 +1,198 @@
+namespace place.files
+
+// What a file or a folder becomes.
+
+/// The files that make their folder a script or a table, instead of being in it, as a sourcemap has
+/// them. The first one counts, but `init.luau` before `init.lua`.
+const INITS: [(str, Kind); 9] = [
+    ("init.lua", .Module), ("init.luau", .Module), ("init.server.lua", .Server), ("init.server.luau", .Server), ("init.client.lua", .Client)
+    ("init.client.luau", .Client), ("init.plugin.lua", .Plugin), ("init.plugin.luau", .Plugin), ("init.csv", .Csv)
+]
+
+/// The ends of the names of files that say more of what a file or folder becomes.
+const METAS: [str; 2] = [".meta.json", ".meta.jsonc"]
+
+/// What stands in a folder, by name.
+priv struct Listing { names: Vec<str>, kinds: Vec<std.sys.FileKind> }
+
+/// The node that the file or folder at `path` becomes. `.None` when nothing is there, or nothing that
+/// Rojo knows. This is all that a change below `path` can touch, but for references by attributes.
+pub fn read_path(path: str, how: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let .Some(kind) = kind_at(path)? else { return .None }
+    if kind is .Dir { return read_folder(path, real_path(path)?, how, mut notes, mut kit)? }
+    let dir = folder_of(path)
+    let name = last_of(path)
+    // One of them alone is nothing: it says what its folder is.
+    if is_init(name) { return .None }
+    let (_, title) = how.kind_of(path, name)
+    let metas: Vec<str> = []
+    for end in METAS {
+        if kind_at(under(dir, "$title$end"))? is .Some(_) { metas.push(under(dir, "$title$end")) }
+    }
+    read_file(path, real_path(path)?, metas, how, mut notes, mut kit)?
+}
+
+priv fn is_init(name: str) -> bool { name.starts_with("init.") && INITS.any({ init => init.0 == name }) }
+
+priv fn list(dir: str) -> Listing needs { std.sys.Fs } fails { place.Problem } {
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, .. } => fail place.Problem { path: dir.clone(), text: "${kind.message()}" } }
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    Listing { names: [e.name.clone() for e in all], kinds: [e.kind for e in all] }
+}
+
+priv fn Listing.has(l: Listing, name: str) -> bool {
+    let i = std.slice.partition_point(l.names.view_of()) { known => known < name }
+    i < l.names.len() && l.names[i] == name
+}
+
+/// The folder at `path`, which is `real` without links.
+priv fn read_folder(path: str, real: str, how: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let name = last_of(path)
+    if name == ".." { fail place.Problem { path: path.clone(), text: "a $$path should not end in .." } }
+    let source = place.Source { path: path.clone(), rules: how.number }
+    let l = list(path)?
+    for file in DEFAULTS {
+        if !l.has(file) { continue }
+        let .Some(n) = read_project(under(path, file), name, how, mut notes, mut kit)? else { return .None }
+        n.origin.source = .Some(move source)
+        return .Some(n)
+    }
+    let n = kit.pool.node(name, "Folder")
+    for (init, kind) in INITS {
+        if !l.has(init) { continue }
+        if n.origin.files.len() == 0 {
+            // `init.server.luau` counts before `init.server.lua`.
+            let better = "${init}u"
+            fill(mut n, under(path, if init.ends_with(".lua") && l.has(better) { better } else { init.clone() }), kind, how)?
+        }
+        n.origin.files.push(under(real, init))
+    }
+    for end in METAS {
+        if l.has("init$end") { apply_meta(mut n, under(path, "init$end"), true, mut notes, mut kit)? }
+    }
+    n.origin.source = .Some(move source)
+    for i in 0..l.names.len() {
+        if is_init(l.names[i]) { continue }
+        let at = under(path, l.names[i])
+        if how.ignored.len() > 0 && how.ignores(at) { continue }
+        if read_entry(l, i, at, real, how, mut notes, mut kit)? is .Some(child) { n.children.push(child) }
+    }
+    .Some(n)
+}
+
+/// Whether this is a file or a folder, and no link or device.
+priv fn is_plain(kind: std.sys.FileKind) -> bool { kind is .File || kind is .Dir }
+
+/// The entry number `i` of a folder that is `real` without links.
+priv fn read_entry(l: Listing, i: u64, path: str, real: str, how: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let kind = l.kinds[i]
+    let whole = under(real, l.names[i])
+    if !is_plain(kind) {
+        kind = kind_at(path)? ?? return .None
+        if !is_plain(kind) { return .None }
+        whole = real_path(path)?
+        // Rojo goes round until the system has enough of it.
+        if kind is .Dir && (real == whole || real.starts_with(under(whole, ""))) { fail place.Problem { path: path.clone(), text: "this link leads to a folder that it is in" } }
+    }
+    if kind is .Dir { return read_folder(path, whole, how, mut notes, mut kit)? }
+    let (is, title) = how.kind_of(path, l.names[i])
+    if is == .Ignore { return .None }
+    let metas: Vec<str> = [under(folder_of(path), "$title$end") for end in METAS if l.has("$title$end")]
+    read_file(path, whole, metas, how, mut notes, mut kit)?
+}
+
+/// The file at `path`, which is `real` without links. `metas` are the files that say more of it.
+priv fn read_file(path: str, real: str, metas: Vec<str>, how: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let (kind, name) = how.kind_of(path, last_of(path))
+    let source = place.Source { path: path.clone(), rules: how.number }
+    let n = match kind {
+        .Ignore => return .None
+        .Project => read_project(path, name, how, mut notes, mut kit)? ?? return .None
+        .Model | .XmlModel | .JsonModel => {
+            // Rojo makes nothing of an empty one.
+            if kind == .JsonModel && read_text(path)?.trim() == "" { return .None }
+            let n = read_whole(path, kind, name, mut kit)?
+            n.origin.files = [real.clone()]
+            n
+        }
+        _ => {
+            let n = kit.pool.node(name, "Folder")
+            fill(mut n, path, kind, how)?
+            n.origin.files.push(real.clone())
+            for meta in metas { apply_meta(mut n, meta, false, mut notes, mut kit)? }
+            n
+        }
+    }
+    n.origin.source = .Some(move source)
+    .Some(n)
+}
+
+/// A file with a model in it, whose one instance has the name of the file.
+priv fn read_whole(path: str, kind: Kind, name: str, mut kit: place.Kit) -> place.Node needs { std.sys.Fs } fails { place.Problem } {
+    try {
+        if kind == .JsonModel { return json_model(read_text(path)?, name, mut kit)? }
+        let roots = if kind == .Model { place.binary.read(std.sys.Fs.read(path)?, mut kit)? } else { place.xml.read(std.sys.Fs.read(path)?, mut kit)? }
+        if roots.len() != 1 { fail place.Wrong { text: "a model in a project should have one instance at its top, not ${roots.len()}" } }
+        let n = roots.pop() ?? fail place.Wrong { text: "a model in a project should have one instance at its top" }
+        n.name = name.clone()
+        n
+    } catch {
+        place.Wrong { text } => fail place.Problem { path: path.clone(), text }
+        std.sys.IoError { kind: why, .. } => fail place.Problem { path: path.clone(), text: "${why.message()}" }
+        _ => ?
+    }
+}
+
+/// Makes `n` what the text at `path` is.
+priv fn fill(mut n: place.Node, path: str, kind: Kind, how: Rules) needs { std.sys.Fs } fails { place.Problem } {
+    let text = read_text(path)?
+    try {
+        match kind {
+            .Json => as_module(mut n, module_of("json", text)?)
+            .Toml => as_module(mut n, module_of("toml", text)?)
+            .Yaml => as_module(mut n, module_of("yaml", text)?)
+            .Csv => {
+                n.class = "LocalizationTable"
+                n.set("Contents", .String(table_of(text)?))
+            }
+            .Text => {
+                n.class = "StringValue"
+                n.set("Value", .String(move text))
+            }
+            _ => {
+                as_module(mut n, if text.contains("\r") { text.replace("\r\n", "\n") } else { text })
+                n.class = class_of(kind, how.is_legacy)
+                if context_of(kind, how.is_legacy) is .Some(context) { n.set("RunContext", .Enum(context)) }
+            }
+        }
+    } catch {
+        place.Wrong { text } => fail place.Problem { path: path.clone(), text }
+    }
+}
+
+priv fn as_module(mut n: place.Node, move code: str) {
+    n.class = "ModuleScript"
+    n.set("Source", .String(move code))
+}
+
+priv fn class_of(kind: Kind, is_legacy: bool) -> str {
+    match kind {
+        .Module => "ModuleScript"
+        .LegacyClient => "LocalScript"
+        .Client if is_legacy => "LocalScript"
+        _ => "Script"
+    }
+}
+
+/// The `RunContext` that Rojo writes for a script, an item of the enum of that name.
+priv fn context_of(kind: Kind, is_legacy: bool) -> Option<u32> {
+    match kind {
+        .Module | .LegacyClient => .None
+        .Client => if is_legacy { .None } else { .Some(2) }
+        .Server => .Some(if is_legacy { 0 } else { 1 })
+        .LegacyServer => .Some(0)
+        .ContextServer => .Some(1)
+        .ContextClient => .Some(2)
+        _ => .Some(3)
+    }
+}

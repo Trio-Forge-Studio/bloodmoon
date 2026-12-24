@@ -24,7 +24,7 @@ pub struct Asked {
 pub fn is_command(word: str) -> bool { word == "pack" || word == "sourcemap" || word == "serve" }
 
 /// Runs the command that `args` begins with. Answers the exit status.
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.os.Libc } {
     let asked = match read_words(args) {
         .Ok(asked) => asked
         .Err(why) => {
@@ -32,7 +32,17 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             return 2
         }
     }
-    std.sys.Stdio.eprintln("error bloodmoon: ${args[0]} ${asked.project} is not there yet")
+    let why = try {
+        if args[0] == "serve" { fail Failed { text: "serve is not there yet" } }
+        let to = output_of(asked)?
+        let made = make(args[0], asked, to)?
+        deliver(made, to)?
+        if asked.is_watch { keep_making(args[0], asked, to, move made)? }
+        return 0
+    } catch {
+        Failed { text } => text
+    }
+    std.sys.Stdio.eprintln("error bloodmoon: $why")
     1
 }
 
