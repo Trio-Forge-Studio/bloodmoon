@@ -4,7 +4,8 @@
 //
 // A fixture `golden/lint/NAME.ts` (or `.tsx`) is linted with one rule, `roblox-ts/NAME`, unless its
 // first line names others: `// rules: roblox-ts/no-null, roblox-ts/lua-truthiness`. Every rule is an
-// error there. Two files are written beside it:
+// error there. After that line, `// fixes differ: WHY` says that ours are not the plugin's fixes there: only
+// the problems are compared. Two files are written beside it:
 //   NAME.txt       one line for each problem: `LINE:COL-LINE:COL SEVERITY RULE MESSAGE`, and when it
 //                  has a fix ` => LINE:COL-LINE:COL "TEXT"`, its place and its text, in the source.
 //   NAME.fixed.ts  what `eslint --fix` leaves of the file, only when that is another text.
@@ -72,7 +73,7 @@ for (const f of fixtures) {
 	// Comments may name rules of other plugins, which only this ESLint does not have.
 	const lines = plain.messages.filter(m => !m.message.startsWith("Definition for rule ")).map(m => {
 		const rule = m.ruleId ?? "eslint";
-		let line = `${m.line}:${m.column}-${m.endLine ?? m.line}:${m.endColumn ?? m.column} ${m.severity === 2 ? "error" : "warning"} ${rule} ${m.message.replaceAll("\n", "⏎")}`;
+		let line = `${m.line}:${m.column}-${m.endLine ?? m.line}:${m.endColumn ?? m.column} ${m.severity === 2 ? "error" : "warning"} ${rule} ${m.message.replaceAll(here + path.sep, "").replaceAll("\n", "⏎")}`;
 		if (m.fix) line += ` => ${placeOf(text, m.fix.range[0])}-${placeOf(text, m.fix.range[1])} ${JSON.stringify(m.fix.text)}`;
 		return line;
 	});

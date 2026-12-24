@@ -15,11 +15,3 @@ export function calls() {
 	task.wait?.();
 	return elapsed;
 }
-
-export function shadowed(wait: () => void) {
-	task.wait();
-}
-
-function spawn(callback: () => void) {
-	callback();
-}

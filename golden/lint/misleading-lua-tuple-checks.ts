@@ -1,0 +1,294 @@
+declare const tuple: LuaTuple<[number, string]>;
+declare const maybe: LuaTuple<[number]> | undefined;
+declare const plain: [number, string];
+declare const cond: boolean;
+declare const either: LuaTuple<[number]> | LuaTuple<[string]>;
+declare const anything: any;
+declare const obj: { tuple: LuaTuple<[number]>; get: () => LuaTuple<[number]>; inner?: { get: () => LuaTuple<[number]>; tuple: LuaTuple<[number]> } };
+declare const event: RBXScriptSignal<(player: Player) => void>;
+declare const crossed: LuaTuple<[number]> & { extra: number };
+type Pair = LuaTuple<[number, number]>;
+type Box<T extends Array<unknown>> = LuaTuple<T>;
+interface Row extends LuaTuple<[number]> {}
+declare const pair: Pair;
+declare const box: Box<[number]>;
+declare const row: Row;
+declare function get(): LuaTuple<[number, string]>;
+declare function many<T extends Array<unknown>>(...args: T): LuaTuple<T>;
+declare function same<T>(value: T): T;
+
+export function tests() {
+	if (tuple) {
+	}
+	if (get()) {
+	}
+	if ((get())) {
+	}
+	if (!get()) {
+	}
+	if (!!tuple) {
+	}
+	if (get()[0]) {
+	}
+	if (plain) {
+	}
+	if (maybe) {
+	}
+	if (either) {
+	}
+	if (anything) {
+	}
+	if (crossed) {
+	}
+	if (pair) {
+	}
+	if (box) {
+	}
+	if (row) {
+	}
+	while (event.Wait()) {
+	}
+	do {
+	} while (event.Wait());
+	for (let i = 0; get(); i++) {
+	}
+	for (;;) {
+		break;
+	}
+	const a = get() ? 1 : 2;
+	const b = cond ? get() : 1;
+	return [a, b];
+}
+
+export function logic() {
+	const a = get() && cond;
+	const b = cond && get();
+	const c = get() || get();
+	const d = maybe ?? get();
+	const e = get() ?? 1;
+	if (cond && get()) {
+	}
+	if (get() || (get() && cond)) {
+	}
+	return [a, b, c, d, e];
+}
+
+export function equality() {
+	return [
+		get() === undefined,
+		undefined === get(),
+		get() !== tuple,
+		get() == undefined,
+		get() != undefined,
+		get() < 5,
+		get() + 1,
+		get()[0] === 1,
+		tuple === plain,
+		maybe === undefined,
+	];
+}
+
+export function candidates() {
+	let copy: LuaTuple<[number, string]>;
+	if (obj.tuple) {
+	}
+	if (obj["tuple"]) {
+	}
+	if (obj.get()) {
+	}
+	if (obj?.get()) {
+	}
+	if (obj.inner?.get()) {
+	}
+	if (obj.inner!.get()) {
+	}
+	if (obj.inner?.tuple) {
+	}
+	if (tuple!) {
+	}
+	if (tuple as LuaTuple<[number, string]>) {
+	}
+	if (<LuaTuple<[number, string]>>tuple) {
+	}
+	if (tuple satisfies LuaTuple<[number, string]>) {
+	}
+	if ((copy = get())) {
+	}
+	if (cond ? get() : get()) {
+	}
+	if ((cond, get())) {
+	}
+	if (many(1, 2)) {
+	}
+	if (same(tuple)) {
+	}
+	if ((get() as unknown) as LuaTuple<[number]>) {
+	}
+	if (undefined) {
+	}
+	return copy;
+}
+
+export function declared() {
+	const a = get();
+	const b: LuaTuple<[number, string]> = get();
+	let c = get(),
+		d = tuple;
+	const [e] = get();
+	const { size } = get();
+	const f = get()[0];
+	let g: [number, string];
+	g = get();
+	let h: LuaTuple<[number, string]>;
+	h = get();
+	[c] = get();
+	obj.tuple = event.Wait();
+	const i = (get());
+	const j : (LuaTuple<[number, string]>) = get();
+	const k = cond ? get() : get();
+	const l = maybe;
+	const m = maybe!;
+	const n = many(1);
+	const o = obj?.get();
+	const p = obj.inner?.get();
+	const q = event.Wait();
+	const r = pair;
+	let s: number | LuaTuple<[number, string]>;
+	s = get();
+	let t: unknown = get();
+	t = get();
+	let v: any;
+	v = get();
+	let w;
+	w = get();
+	print((g = get()));
+	const x = (g = get());
+	const y = () => get();
+	return [a, b, c, d, e, size, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, v, w, x, y];
+}
+const top = get();
+export let shown = get();
+export { top };
+
+declare const words: IterableFunction<LuaTuple<[string, number]>>;
+declare const single: IterableFunction<string>;
+declare const maybeWords: IterableFunction<LuaTuple<[string]>> | undefined;
+declare const twoWords: IterableFunction<LuaTuple<[string]>> | IterableFunction<LuaTuple<[number]>>;
+declare const brandedWords: IterableFunction<LuaTuple<[string]>> & { extra: number };
+interface World extends IterableFunction<LuaTuple<[string]>> {}
+interface Query<T> extends IterableFunction<LuaTuple<[T]>> {}
+interface Rows<T> extends IterableFunction<T> {}
+declare const world: World;
+declare const query: Query<string>;
+declare const rows: Rows<LuaTuple<[string]>>;
+declare const lists: Array<LuaTuple<[string]>>;
+
+export function loops() {
+	let x;
+	let y: LuaTuple<[string, number]>;
+	for (const w of words) {
+	}
+	for (const [w] of words) {
+	}
+	for (let w of words) {
+	}
+	for (x of words) {
+	}
+	for (y of words) {
+	}
+	for ([x] of words) {
+	}
+	for (obj.tuple of words) {
+	}
+	for (const w of "a b".gmatch("%S+")) {
+	}
+	for (const w of pairs({ a: 1 })) {
+	}
+	for (const w of single) {
+	}
+	for (const w of maybeWords) {
+	}
+	for (const w of maybeWords!) {
+	}
+	for (const w of twoWords) {
+	}
+	for (const w of brandedWords) {
+	}
+	for (const w of world) {
+	}
+	for (const w of query) {
+	}
+	for (const w of rows) {
+	}
+	for (const w of lists) {
+	}
+	for (const w of get()) {
+	}
+	for (const w of (get())) {
+	}
+	for (const w of tuple) {
+	}
+	for (const w of plain) {
+	}
+	for (const w of many(1, 2)) {
+	}
+}
+
+export function generic<T extends LuaTuple<[number]>, U extends Array<string>, V extends IterableFunction<LuaTuple<[number]>>, W>(t: T, u: LuaTuple<U>, v: V, w: W, x: T | undefined) {
+	if (t) {
+	}
+	if (u) {
+	}
+	if (w) {
+	}
+	if (x) {
+	}
+	for (const i of v) {
+	}
+	for (const i of t) {
+	}
+	const a = t;
+	const b = u;
+	return [a, b];
+}
+
+export function narrowed(value: LuaTuple<[number]> | string) {
+	if (typeIs(value, "string")) {
+		if (value) {
+		}
+	} else {
+		if (value) {
+		}
+	}
+}
+
+export async function waits(promise: Promise<LuaTuple<[number]>>, done: Promise<number>) {
+	if (await promise) {
+	}
+	if (done.await()) {
+	}
+	const a = await promise;
+	const b = done.await();
+	return [a, b];
+}
+
+export function* yields(): Generator<number, void, LuaTuple<[number]>> {
+	if (yield 1) {
+	}
+	const a = yield 2;
+	print(a);
+}
+
+export function dead() {
+	return 0;
+	const a = get();
+	if (get()) {
+	}
+}
+
+export class Holder {
+	field = get();
+	method(value = get()) {
+		return this.field || value;
+	}
+}

@@ -22,27 +22,51 @@ priv fn rules_in(stem: str, text: str) -> Config {
         let listed = first.replace("// rules: ", "").replace(" ", "")
         for n in listed.split(",") { names.push(n.clone()) }
     }
-    Config { active: [Active { rule: r, level: .Error } for r in RULES if names.contains(r.about().name)] }
+    just(names)
+}
+
+/// The rules `names`, each an error.
+priv fn just(names: Vec<str>) -> Config {
+    // What `oracle-lint/tsconfig.json` says.
+    let scopes = Scopes { listed: [("@rbxts", "node_modules/@rbxts", true), ("@missing", "node_modules/@missing", false)], aliases: ["@shared"] }
+    Config { active: [Active { rule: r, level: .Error } for r in RULES if names.contains(r.about().name)], scopes }
 }
 
 priv fn read_with(library: syntax.Ast, path: str, text: str) -> syntax.Ast {
     syntax.parse_file(library.clone(), path, text) catch { syntax.Syntax { .. } => syntax.Ast.new() }
 }
 
-/// What differs between two texts first, line by line.
+/// The lines that only one of two texts has.
 priv fn apart(made: str, wanted: str) -> str {
-    let x = made.lines()
-    let y = wanted.lines()
-    for i in 0..std.num.max(x.len(), y.len()) {
-        let one = if i < x.len() { x[i].clone() } else { "nothing" }
-        let two = if i < y.len() { y[i].clone() } else { "nothing" }
-        if one != two { return "line ${i + 1}\n  ours:   $one\n  ESLint: $two" }
+    let out = ""
+    for x in made.lines() {
+        if !wanted.lines().contains(x) { out.push("\n  ours:   $x") }
     }
-    "the end"
+    for y in wanted.lines() {
+        if !made.lines().contains(y) { out.push("\n  ESLint: $y") }
+    }
+    if out == "" { "the order of the lines" } else { out }
+}
+
+/// Whether the comments at the top of a fixture say that the plugin's fixes are wrong there.
+priv fn fixes_differ(text: str) -> bool {
+    for line in text.lines() {
+        if !line.starts_with("//") { return false }
+        if line.starts_with("// fixes differ: ") { return true }
+    }
+    false
+}
+
+/// The lines of a `.txt` file without the fixes.
+priv fn without_fixes(text: str) -> str {
+    let out = ""
+    for line in text.lines() { out.push("${line[0..line.find(" => ") ?? line.len()]}\n") }
+    out
 }
 
 /// Each `golden/lint/NAME.txt` is what ESLint said of `golden/lint/NAME.ts` with the real
-/// eslint-plugin-roblox-ts, and `NAME.fixed.ts` what its `--fix` left.
+/// eslint-plugin-roblox-ts, and `NAME.fixed.ts` what its `--fix` left. Of a fixture that says
+/// `// fixes differ: WHY` only the problems are compared; `lint/repairs_tests.blood` has the fixes.
 test "the linter says what ESLint says, and repairs what it repairs" {
     provide { std.sys.Host } {
         let library = bloodmoon.installed()?
@@ -59,6 +83,11 @@ test "the linter says what ESLint says, and repairs what it repairs" {
             let shown = ""
             for round in 0..=ROUNDS {
                 let a = read_with(library, entry.name, now)
+                if round > 0 && a.problems.len() > 0 {
+                    wrong += 1
+                    std.sys.Stdio.eprintln("golden/lint/${entry.name}: a fix broke the code: ${a.problems[0].text}")
+                    break
+                }
                 let at = a.files.len() - 1
                 let c = check.check(a)
                 let found = file(a, mut c, at, config)
@@ -68,6 +97,16 @@ test "the linter says what ESLint says, and repairs what it repairs" {
             }
             // One text of the plugin says where its settings are, and ours are elsewhere.
             let wanted = std.sys.Fs.read_text("golden/lint/$stem.txt")?.replace("your eslint.config file", "your bloodmoon.json file")
+            if fixes_differ(text) {
+                if without_fixes(shown) != without_fixes(wanted) {
+                    wrong += 1
+                    std.sys.Stdio.eprintln("golden/lint/${entry.name}: ${apart(without_fixes(shown), without_fixes(wanted))}")
+                } else if shown == wanted {
+                    wrong += 1
+                    std.sys.Stdio.eprintln("golden/lint/${entry.name}: the fixes are the same, so it need not say that they differ")
+                }
+                continue
+            }
             if shown != wanted {
                 wrong += 1
                 std.sys.Stdio.eprintln("golden/lint/${entry.name}: ${apart(shown, wanted)}")

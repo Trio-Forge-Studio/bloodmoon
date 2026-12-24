@@ -1,0 +1,235 @@
+namespace lint
+
+/// `roblox-ts/no-object-math`: operators on data types such as `Vector3`, which have methods for
+/// what Luau does with operators.
+priv fn no_object_math(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Unary { op: .Minus, expr } => {
+            let .Some(ty) = data_type(mut c, a, expr) else { return }
+            if ty.name == "CFrame" {
+                l.report(a, id, cannot("-"), .None)
+            } else {
+                l.report(a, id, instead_of("-", "UNKNOWN"), if ty.is_own { .None } else { instead(a, id, "${subject(a, expr)}.mul(-1)") })
+            }
+        }
+        .Binary { op, left, right } => {
+            if op is .Eq | .Ne | .And | .Or | .Nullish | .Comma { return }
+            let x = data_type(mut c, a, left)
+            let y = data_type(mut c, a, right)
+            if x is .None && y is .None { return }
+            let method = method_for(op)
+            let .Some(how) = worked_out(method, x, y) else {
+                l.report(a, id, cannot(mark_of(op)), .None)
+                return
+            }
+            let whole = a.files[l.file].text
+            // A type of the program's own that is only called so need not have the method.
+            if how.ty.is_own {
+                l.report(a, id, instead_of(mark_of(op), method), .None)
+                return
+            }
+            let fix = if how.is_swapped { swapped(a, left, right, method) } else { called(a, whole, left, right, mark_of(op), method) }
+            l.report(a, id, instead_of(mark_of(op), method), .Some(fix))
+        }
+        _ => {}
+    }
+}
+
+priv fn cannot(mark: str) -> str { "Cannot use $mark on this Roblox Datatype." }
+
+priv fn instead_of(mark: str, method: str) -> str { "'$mark' is not supported for Roblox DataType math operations. Use .$method() instead." }
+
+// ESLint has no node for parentheses, and the plugin's fixes forget them. Where they come out right all
+// the same, these are the same.
+
+/// `left.method(right)`
+priv fn called(a: syntax.Ast, whole: str, left: u32, right: u32, mark: str, method: str) -> Edit {
+    let x = bare(a, left)
+    let y = bare(a, right)
+    // An operator on the left is repaired first, since the two fixes touch.
+    if left == x && is_loose(a, x) && !(a.nodes[x].data is .Binary { .. }) {
+        return up_to(a, left, a.nodes[right].end, "(${a.text(x)}).$method(${argument_of(a, right)})")
+    }
+    let from = a.nodes[x].end
+    let to = a.nodes[y].start
+    let between = whole[from..to]
+    let is_right = right == y
+    if between.contains(")") {
+        // Where the plugin sees a parenthesis, it keeps what is on both sides of what it takes for the
+        // operator. That may be in a comment, and so may be what it writes.
+        let at = between.find(mark) ?? 0
+        let operator = a.nodes[right].full - mark.len().to_u32()
+        is_right = from + at.to_u32() == operator && !whole[a.nodes[left].end..operator].contains("//")
+        from += between[0..at].trim_end().len().to_u32()
+        to -= between[at + mark.len()..].trim_start().len().to_u32()
+    }
+    if !is_right { return Edit { start: a.nodes[left].end, end: a.nodes[right].end, text: ".$method(${argument_of(a, right)})" } }
+    Edit { start: from, end: a.nodes[y].end, text: ".$method(${whole[to..a.nodes[y].end]})" }
+}
+
+/// `right.method(left)`
+priv fn swapped(a: syntax.Ast, left: u32, right: u32, method: str) -> Edit {
+    let text = "${subject(a, right)}.$method(${argument_of(a, left)})"
+    // The plugin leaves the parentheses at both ends, which make a pair when there are as many.
+    if depth(a, left) == depth(a, right) { up_to(a, bare(a, left), a.nodes[bare(a, right)].end, text) } else { up_to(a, left, a.nodes[right].end, text) }
+}
+
+/// `id` as an argument, without the parentheses around it unless a comma needs them.
+priv fn argument_of(a: syntax.Ast, id: u32) -> str {
+    let at = bare(a, id)
+    if a.nodes[at].data is .Binary { op: .Comma, .. } { "(${a.text(at)})" } else { a.text(at) }
+}
+
+/// How many parentheses are around `id`.
+priv fn depth(a: syntax.Ast, id: u32) -> u64 { if a.nodes[id].data is .Paren(inner) { depth(a, inner) + 1 } else { 0 } }
+
+/// A data type, by its name as in the plugin.
+priv struct Data {
+    name: str
+    /// It is not the library's, but the program has one of that name.
+    is_own: bool
+}
+
+/// How the method for an operator is called.
+priv struct Worked {
+    /// The type of the operand whose method it is, which it also gives.
+    ty: Data
+    /// It is the right one.
+    is_swapped: bool
+}
+
+/// `method` of one of the two operands, when it takes the other. `None` stands for what is no data
+/// type, which the plugin takes for a number.
+priv fn worked_out(method: str, left: Option<Data>, right: Option<Data>) -> Option<Worked> {
+    let is_own = (left is .Some(x) && x.is_own) || (right is .Some(y) && y.is_own)
+    if left is .Some(ty) && takes(ty.name, method, right) { return .Some(Worked { ty: Data { name: ty.name.clone(), is_own }, is_swapped: false }) }
+    if right is .Some(ty) && method == "mul" && (ty.name == "Vector2" || ty.name == "Vector3") && takes(ty.name, method, left) { return .Some(Worked { ty: Data { name: ty.name.clone(), is_own }, is_swapped: true }) }
+    .None
+}
+
+priv fn takes(ty: str, method: str, other: Option<Data>) -> bool {
+    let listed = taken(ty, method)
+    let name = if other is .Some(ty) { ty.name.clone() } else { "number" }
+    for one in listed.split(" ") {
+        if one == name { return true }
+    }
+    false
+}
+
+/// What `method` of the data type `ty` takes, or "" when there is none.
+priv fn taken(ty: str, method: str) -> str {
+    match method {
+        "add" | "sub" => if ty == "CFrame" { "Vector3" } else { ty.clone() }
+        "mul" | "div" => match ty {
+            "CFrame" => if method == "mul" { "CFrame Vector3" } else { "" }
+            "Vector2" | "Vector3" => "$ty number"
+            "Vector2int16" | "Vector3int16" => ty.clone()
+            _ => ""
+        }
+        _ => ""
+    }
+}
+
+priv fn method_for(op: syntax.Op) -> str {
+    match op {
+        .Add => "add"
+        .Sub => "sub"
+        .Mul => "mul"
+        .Div => "div"
+        _ => ""
+    }
+}
+
+priv fn mark_of(op: syntax.Op) -> str {
+    match op {
+        .BitOr => "|"
+        .BitXor => "^"
+        .BitAnd => "&"
+        .LooseEq => "=="
+        .LooseNe => "!="
+        .Lt => "<"
+        .Gt => ">"
+        .Le => "<="
+        .Ge => ">="
+        .In => "in"
+        .InstanceOf => "instanceof"
+        .Shl => "<<"
+        .Shr => ">>"
+        .UShr => ">>>"
+        .Add => "+"
+        .Sub => "-"
+        .Mul => "*"
+        .Div => "/"
+        .Mod => "%"
+        .Pow => "**"
+        _ => ""
+    }
+}
+
+/// The data type the expression `id` gives. What the checker cannot tell, since the operator is a
+/// mistake, follows from the operands.
+priv fn data_type(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<Data> {
+    let at = bare(a, id)
+    if named_type(mut c, a, at) is .Some(ty) { return .Some(ty) }
+    if a.in_chain(at) { return .None }
+    match a.nodes[at].data {
+        .Call { callee, .. } => {
+            let on = bare(a, callee)
+            match a.nodes[on].data {
+                .Member { object, name, .. } => method_type(mut c, a, object, name)
+                .Index { object, index, .. } => if a.nodes[bare(a, index)].data is .Ident(name) { method_type(mut c, a, object, name) } else { .None }
+                _ => .None
+            }
+        }
+        .Binary { op, left, right } => {
+            let method = method_for(op)
+            if method == "" { return .None }
+            let x = data_type(mut c, a, left)
+            let y = data_type(mut c, a, right)
+            let .Some(how) = worked_out(method, x, y) else { return .None }
+            .Some(how.ty.clone())
+        }
+        _ => .None
+    }
+}
+
+/// The data type of `object`, when `method` is one of those for operators.
+priv fn method_type(mut c: check.Checker, a: syntax.Ast, object: u32, method: str) -> Option<Data> {
+    let .Some(ty) = named_type(mut c, a, object) else { return .None }
+    if taken(ty.name, method) == "" { .None } else { .Some(ty) }
+}
+
+priv fn named_type(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<Data> {
+    let .Some(ty) = type_of(mut c, a, id) else { return .None }
+    data_name(c, ty)
+}
+
+const DATA_TYPES: [str; 7] = ["CFrame", "UDim", "UDim2", "Vector2", "Vector2int16", "Vector3", "Vector3int16"]
+
+/// The data type `ty` is named after, or the first of its parts that is. The plugin takes any type
+/// with such a name, whoever declares it.
+priv fn data_name(c: check.Checker, ty: u32) -> Option<Data> {
+    let is_own = true
+    let name = match c.t.kinds[ty] {
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if data_name(c, i) is .Some(found) { return .Some(found) }
+            }
+            return .None
+        }
+        // An alias of an object type has no name of its own.
+        .Ref { sym, .. } if c.b.syms[sym].kind is .Alias => { return .None }
+        .Ref { sym, .. } | .ClassOf { sym, .. } | .Space { sym, .. } => {
+            is_own = !c.b.syms[sym].lib
+            c.b.syms[sym].name.clone()
+        }
+        // It is `Kind.UDim` here.
+        .EnumLit { member, .. } => {
+            let names = member.split(".")
+            names[names.len() - 1].clone()
+        }
+        .Param { name, .. } => name.clone()
+        _ => { return .None }
+    }
+    if project.one_of(DATA_TYPES, name) { .Some(Data { name, is_own }) } else { .None }
+}
