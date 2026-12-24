@@ -162,7 +162,7 @@ priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
     }
     if ty == STR {
         // Which element it is stays unknown, so only what `JSX` gives to all is.
-        let target = c.jsx_context(a, id, ty, UNKNOWN)
+        let target = c.jsx_context(a, id, ty, UNKNOWN, .None)
         let made = c.jsx_attributes(a, id, attrs, children, .Some(target))
         c.jsx_fits(a, id, tag, attrs, made, target)
         if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, ANY, .Either) }
@@ -213,7 +213,7 @@ priv fn Checker.jsx_literal(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, na
     let target: Option<u32> = .None
     if c.jsx_type(a, id, "IntrinsicElements", []) is .Some(_) {
         if c.jsx_named(a, id, name) is .Some(p) {
-            target = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p))
+            target = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p, .None))
         } else {
             c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
         }
@@ -248,7 +248,7 @@ priv fn Checker.jsx_intrinsic(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
         c.at_ends(a, id, 7026, "JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.")
     }
     let context: Option<u32> = .None
-    if props is .Some(p) { context = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p)) }
+    if props is .Some(p) { context = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p, .None)) }
     let made = c.jsx_attributes(a, id, attrs, children, context)
     if props is .Some(p) { c.jsx_fits(a, id, tag, attrs, made, p) }
     let literal = c.t.str_lit(name, false)
@@ -294,9 +294,11 @@ priv fn Checker.jsx_makes(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, made
 }
 
 /// What an element's attributes may be: those of its component, which has the type `maker`,
-/// as `JSX.LibraryManagedAttributes` changes them, and those `JSX` gives to all.
-priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, maker: u32, own: u32) -> u32 {
+/// as `JSX.LibraryManagedAttributes` changes them, those `JSX` gives to every class, for one
+/// that makes an `instance`, and those it gives to all.
+priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, maker: u32, own: u32, instance: Option<u32>) -> u32 {
     let ty = c.jsx_type(a, id, "LibraryManagedAttributes", [maker, own]) ?? own
+    if instance is .Some(made) && c.jsx_type(a, id, "IntrinsicClassAttributes", [made]) is .Some(all) { ty = c.t.intersection([all, ty]) }
     let .Some(all) = c.jsx_type(a, id, "IntrinsicAttributes", []) else { return ty }
     c.t.intersection([all, ty])
 }
@@ -320,9 +322,9 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
     let from = c.diags.len()
     let chosen = sig
     let own = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { c.param_at(a, sig, 0) ?? UNKNOWN }
-    let slot = if is_class && own == UNKNOWN { own } else { c.jsx_context(a, id, ty, own) }
     let ret = c.ret_of(a, sig)
-    if is_class && slot != UNKNOWN && c.jsx_type(a, id, "IntrinsicClassAttributes", [ret]) is .Some(all) { slot = c.t.intersection([all, slot]) }
+    let instance: Option<u32> = if is_class { .Some(ret) } else { .None }
+    let slot = if is_class && own == UNKNOWN { own } else { c.jsx_context(a, id, ty, own, instance) }
     if given.len() > 0 {
         if !c.takes_types(a, given.len(), sig) {
             if a.nodes[id].data is .Jsx { type_args, .. } { c.jsx_type_args(a, a.list(type_args), formal.len()) }
