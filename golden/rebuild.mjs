@@ -116,6 +116,15 @@ function edit(dir, first, cases, n) {
 		const at = pick(digits).index;
 		return [`a digit of ${f}`, put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`)];
 	};
+	/** Puts something else for one match of `what` in some file. */
+	const swap = (title, what, by) => {
+		const places = code.flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		if (places.length === 0) return ["nothing", () => {}];
+		const [f, m] = pick(places);
+		const text = all.get(f);
+		const to = by(m[0]);
+		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
+	};
 	const kinds = [
 		() => ["nothing", () => {}],
 		() => ["nothing", () => {}],
@@ -129,6 +138,14 @@ function edit(dir, first, cases, n) {
 		},
 		() => change(pick(own)),
 		() => change(pick(own)),
+		// What other files see of one: a type, a name, or what a function gives.
+		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
+		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
+		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
+		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
+		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
+		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
+		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 		() => {
 			const f = pick(own);
 			return [`touch ${f}`, side => fs.utimesSync(path.join(side, f), n, n)];
@@ -226,7 +243,7 @@ for (const name of fs.readdirSync(here)) {
 			// Nobody watches packages and output: the next build sees to them.
 			const now = files(again);
 			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
-			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && now.get(f) !== "a folder" && !f.includes("node_modules"));
+			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && !f.endsWith(".d.ts") && now.get(f) !== "a folder" && !f.includes("node_modules"));
 			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$/.test(f)) && code.length > 0) {
 				past[past.length - 1] += ` and ${code[0]}`;
 				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);

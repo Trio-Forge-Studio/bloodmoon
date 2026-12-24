@@ -1,0 +1,187 @@
+namespace project
+
+// Which files a change can reach. The Luau of a file follows from its own text, from what the
+// files it imports show of themselves, from what those import, and from what every file sees.
+// The files a change does not reach keep the Luau of the last build that was right.
+
+/// What a build that was right knew of a project.
+pub struct Past {
+    /// Tells apart all that every file depends on: options, routes, global declarations.
+    pub world: str
+    pub files: Map<str, Known> = Map.new()
+}
+
+/// What tells a file from what it was.
+pub struct Known {
+    pub text: str
+    /// What it shows to the files that import it. See [[shape]].
+    pub shape: str
+    /// The files its imports mean.
+    pub links: str
+    /// The Luau made of it.
+    pub made: str = ""
+}
+
+priv fn known_digest(text: str) -> str { "${std.hash.xxh64(std.bytes.of_str(text), 0)}" }
+
+/// Whether every file can see something of the file at `i`.
+priv fn is_seen_by_all(a: syntax.Ast, i: u64) -> bool {
+    if a.files[i].origin is .Global | .Roblox { return true }
+    a.children(a.files[i].root).any { s => a.nodes[s].data is .Global(_) | .Namespace { .. } | .ExportAs(_) && !is_named_space(a, s) }
+}
+
+/// A namespace with a name of its own, not `declare module "x"`.
+priv fn is_named_space(a: syntax.Ast, s: u32) -> bool {
+    let .Namespace { name, .. } = a.nodes[s].data else { return false }
+    a.nodes[name].data is .Ident(_)
+}
+
+/// What a build would leave as the past of the next one, but for the Luau.
+pub fn past_of(site: Site, r: Router, p: Program) -> Past {
+    let h = std.hash.Xxh64.new(0)
+    let say = std.bytes.Bytes.new()
+    site.tell(mut say)
+    r.tell(mut say)
+    h.update(say)
+    let out = Past { world: "" }
+    for i in 0..p.ast.files.len() {
+        let path = p.ast.files[i].path.clone()
+        let links = std.bytes.Bytes.new()
+        for name in p.ast.files[i].links.keys_view() {
+            let to = p.ast.files[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].path.clone()
+            links.push_str("$name\n$to\n${p.shown.lookup("$path\n$name") ?? ""}\n")
+        }
+        if is_seen_by_all(p.ast, i) {
+            h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
+            h.update(std.bytes.of_str(p.ast.files[i].text))
+            h.update(links)
+            continue
+        }
+        let text = known_digest(p.ast.files[i].text)
+        let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
+        out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}" })
+    }
+    out.world = "${h.finish()}"
+    out
+}
+
+/// Says all of a project that has a part in the Luau of its files.
+priv fn Site.tell(s: Site, mut out: std.bytes.Bytes) {
+    let o = s.options.clone()
+    out.push_str("${s.config.path}\n${s.modules}\n${s.include}\n${s.out}\n${s.is_package}\n")
+    out.push_str("${o.luau} ${o.optimized_loops} ${o.comment_directives} ${o.no_include}\n")
+    for name in s.config.options.keys_view() {
+        out.push_str("$name ")
+        match s.config.options.lookup(name) ?? Setting.Null {
+            .Null => out.push_str("null")
+            .Flag(on) => out.push_str("$on")
+            .Text(value) => out.push_str("text $value")
+            .Texts(items) => out.push_str("texts ${items.len()} ${std.text.join(items, "\n")}")
+            .Json(value) => out.push_str(value.encode())
+        }
+        out.push_str("\n")
+    }
+}
+
+/// Says all of the routes.
+priv fn Router.tell(r: Router, mut out: std.bytes.Bytes) {
+    let kind = match r.kind {
+        .Game => "game"
+        .Model => "model"
+        .Package => "package"
+    }
+    out.push_str("$kind\n${r.dir}\n${r.modules}\n${std.text.join(r.type_roots, "\n")}\n${std.text.join(r.runtime, "\n")}\n")
+    out.push_str("${r.translator.root}\n${r.translator.out}\n${r.translator.ext}\n")
+    for all in [r.mains.clone(), r.others.clone(), r.links.clone()] {
+        out.push_str("${all.len()}\n")
+        for key in all.keys_view() { out.push_str("$key\n${all.lookup(key) ?? ""}\n") }
+    }
+    tell_resolver(r.resolver, mut out)
+    for p in r.packages { tell_resolver(p, mut out) }
+}
+
+priv fn tell_resolver(r: rojo.Resolver, mut out: std.bytes.Bytes) {
+    out.push_str("resolver ${r.is_game} ${r.partitions.len()} ${r.files.len()}\n")
+    for p in r.partitions { out.push_str("${p.fs}\n${p.rbx.len()}\n${std.text.join(p.rbx, "\n")}\n") }
+    for file in r.files.keys_view() { out.push_str("$file\n${std.text.join(r.files.lookup(file) ?? [], "\n")}\n") }
+}
+
+/// The files to compile that differ from those of `old`, and those that import, in however many
+/// steps, one that shows something else. Nothing when that is not known.
+pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
+    if now.world != old.world || p.ast.problems.len() > 0 { return .None }
+    let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
+    let out: Set<u64> = Set.new()
+    let next: Vec<u64> = []
+    for i in 0..p.ast.files.len() {
+        for name in p.ast.files[i].links.keys_view() { importers[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].push(i) }
+        let .Some(has) = now.files.lookup(p.ast.files[i].path) else { continue }
+        if old.files.lookup(p.ast.files[i].path) is .Some(was) && was.links == has.links {
+            if was.text == has.text { continue }
+            out.insert(i)
+            if was.shape == has.shape { continue }
+        }
+        out.insert(i)
+        next.push(i)
+    }
+    let seen: Set<u64> = Set.new()
+    while next.len() > 0 {
+        let i = next.pop() ?? 0
+        if !seen.insert(i) { continue }
+        out.insert(i)
+        next.append_copy(importers[i])
+    }
+    .Some(out)
+}
+
+/// The Luau of every file in the order of `p`, of which only what a change reached is made anew.
+/// Nothing when something is wrong, or an output is not what the last build made: a full build
+/// tells what.
+pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, silencing: bool) -> Option<Vec<(str, str)>> needs { std.sys.Fs } {
+    let .Some(old) = held.pasts.lookup(config) else { return .None }
+    let .Some(reached) = now.reached(old, p) else { return .None }
+    let made: Vec<(str, str)> = []
+    let anew: Vec<u64> = []
+    for i in p.order {
+        let to = router.translator.output(p.ast.files[i].path)
+        if reached.contains(i) {
+            anew.push(i)
+            made.push((move to, ""))
+            continue
+        }
+        let text = std.sys.Fs.read_text(to) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
+        let .Some(was) = old.files.lookup(p.ast.files[i].path) else { return .None }
+        if known_digest(text) != was.made { return .None }
+        made.push((move to, move text))
+    }
+    held.anew = anew.len()
+    if anew.len() == 0 {
+        held.note(config, now, p, made)
+        return .Some(made)
+    }
+    let checker = check.check_some(p.ast, anew)
+    if checker.diags.len() > 0 { return .None }
+    for n in 0..p.order.len() {
+        let i = p.order[n]
+        if !reached.contains(i) { continue }
+        if report.before_lowering(p.ast, i, [], silencing).len() > 0 { return .None }
+        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
+        if done.diags.len() > 0 { return .None }
+        made[n].1 = done.code.clone()
+        checker = move done.checker
+    }
+    held.note(config, now, p, made)
+    .Some(made)
+}
+
+/// Keeps what a build that was right made of `p`, a text for each file in its order.
+pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(str, str)>) {
+    let kept = now.clone()
+    for n in 0..p.order.len() {
+        let path = p.ast.files[p.order[n]].path.clone()
+        let .Some(k) = kept.files.lookup(path) else { continue }
+        k.made = known_digest(made[n].1)
+        kept.files.insert(move path, move k)
+    }
+    held.pasts.insert(config.clone(), move kept)
+}

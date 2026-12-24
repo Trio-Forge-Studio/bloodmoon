@@ -18,19 +18,23 @@ pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } c
 
 /// Builds the project that `args` name, now and after each change. Returns, with an exit status,
 /// only when the project cannot be read to begin with.
-pub fn watch(args: Vec<str>, here: str, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
+/// `own` tells this Bloodmoon from any other.
+pub fn watch(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random } {
     try { try_project(args, here)? } catch {
         why => {
             std.sys.Stdio.eprintln(why.show(style))
             return 1
         }
     }
-    let held = Held { is_kept: true }
+    let held = Held { is_kept: true, is_partial: true }
+    let files = pasts_path(args, here)
+    if files is .Some(path) && own is .Some(me) { held.load(path, me) }
     let news = "Starting compilation in watch mode..."
     loop {
         if !say(news, style) { return 1 }
         let eyes = watched_build(args, here, style, mut held)
         let wrong = eyes.1
+        if wrong == 0 && files is .Some(path) && own is .Some(me) { held.save(path, me) }
         if !say("Found $wrong error${if wrong == 1 { "" } else { "s" }}. Watching for file changes.", style) { return 1 }
         wait(mut eyes.0)
         news = "File change detected. Starting incremental compilation..."

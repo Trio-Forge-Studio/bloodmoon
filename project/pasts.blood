@@ -1,0 +1,58 @@
+namespace project
+
+// What a build knew of its files, kept beside what [[build_again]] keeps, so that another process
+// can leave alone what a change does not reach.
+
+/// Changes with the way it is written down, and with what it means.
+const PASTS_FORM: str = "bloodmoon files 1"
+
+/// Where builds of the project that `args` name keep it, when it has packages.
+pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs } {
+    let config = try { find_config(command(args, here)?)? } catch { Refused { .. } => { return .None } }
+    let .Some(about) = find_up(rojo.parent(config), "package.json") else { return .None }
+    let modules = rojo.join(rojo.parent(about), "node_modules")
+    if !rojo.is_dir(modules) { return .None }
+    .Some(rojo.join(modules, ".cache/bloodmoon/${std.hash.xxh64(std.bytes.of_str(config), 0)}.files"))
+}
+
+/// Keeps what is known of each project in the file at `path`, for this same Bloodmoon, `own`.
+pub fn Held.save(held: Held, path: str, own: str) needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("$PASTS_FORM\n$own\n")
+    for config in held.pasts.keys_view() {
+        let .Some(past) = held.pasts.get_view(config) else { continue }
+        if config.contains("\n") { return }
+        out.push_str("project\t$config\t${past.world}\n")
+        for file in past.files.keys_view() {
+            let .Some(k) = past.files.get_view(file) else { continue }
+            if file.contains("\n") || file.contains("\t") { return }
+            out.push_str("$file\t${k.text}\t${k.shape}\t${k.links}\t${k.made}\n")
+        }
+    }
+    let whole = std.bytes.Bytes.new()
+    whole.push_str("${std.hash.xxh64(out, 0)}\n")
+    whole.push_bytes(out)
+    // Without it the next build makes every file.
+    put_file(path, std.bytes.Bytes.into_vec(move whole)) catch { std.sys.IoError { .. } => {} }
+}
+
+/// Takes up what [[Held.save]] kept, if it is whole and from the same Bloodmoon.
+pub fn Held.load(mut held: Held, path: str, own: str) needs { std.sys.Fs } {
+    let whole = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return } }
+    let cut = whole.find("\n") catch { NotFound { .. } => { return } }
+    let head = "$PASTS_FORM\n$own\n"
+    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(whole[cut + 1..].clone()), 0)}" || !whole[cut + 1..].starts_with(head) { return }
+    let config = ""
+    let past = Past { world: "" }
+    for line in whole[cut + 1 + head.len()..].clone().split("\n") {
+        let parts = line.split("\t")
+        if parts.len() == 3 {
+            if config != "" { held.pasts.insert(config.clone(), past.clone()) }
+            config = parts[1].clone()
+            past = Past { world: parts[2].clone() }
+        } else if parts.len() == 5 {
+            past.files.insert(parts[0].clone(), Known { text: parts[1].clone(), shape: parts[2].clone(), links: parts[3].clone(), made: parts[4].clone() })
+        }
+    }
+    if config != "" { held.pasts.insert(move config, move past) }
+}
