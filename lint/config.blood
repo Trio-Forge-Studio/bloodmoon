@@ -8,9 +8,11 @@ namespace lint
 ///         "recommended": true
 ///     }
 ///
-/// A rule that `rules` does not name is as eslint-plugin-roblox-ts recommends it, or off when
-/// `recommended` is false.
+/// A rule that `rules` does not name is as `lint/presets.blood` has it, or off when `recommended` is
+/// false.
 pub struct Config {
+    /// The rules that a preset or the settings name, also those that are off: ESLint asks them in the
+    /// order they were first named, whatever switches them on.
     pub active: Vec<Active>
     /// What to tell the user, one line each: rules that ESLint may have and that are not here.
     pub notes: Vec<str> = []
@@ -24,7 +26,13 @@ pub struct Config {
 /// The rules as they are without any settings.
 pub fn usual() -> Config { Config { active: usual_rules() } }
 
-priv fn usual_rules() -> Vec<Active> { [Active { rule: r, level: r.about().usual } for r in RULES if r.about().usual != Level.Off] }
+priv fn usual_rules() -> Vec<Active> {
+    let out: Vec<Active> = []
+    for (name, level) in PRESETS {
+        if rule_named(name) is .Some(rule) { out.push(Active { rule, level: if rule.about().refused { Level.Off } else { level } }) }
+    }
+    out
+}
 
 pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
     let .Some(own) = s.section("lint") else { return usual() }
@@ -73,13 +81,10 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
         if v.at_view(0) is .Some(first) { given = first.to_owned() }
     }
     let .Some(level) = level_of(given) else { fail Unclear { text: "needs \"off\", \"warn\" or \"error\"" } }
+    let at = active.find_index({ one => one.rule == rule })
     let options: Vec<std.json.Value> = []
-    if !v.is_array() || v.len() < 2 {
-        // A level alone leaves the options that were given before.
-        for one in active {
-            if one.rule == rule { options = one.options.clone() }
-        }
-    }
+    // A level alone leaves the options that were given before.
+    if (!v.is_array() || v.len() < 2) && at is .Some(i) { options = active[i].options.clone() }
     for i in 1..std.num.max(v.len(), 1) {
         if !v.is_array() { break }
         let .Some(more) = v.at_view(i) else { break }
@@ -94,16 +99,9 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
         }
         options.push(more.to_owned())
     }
-    let out: Vec<Active> = []
-    for r in RULES {
-        if r == rule {
-            if level != Level.Off { out.push(Active { rule, level, options: options.clone() }) }
-            continue
-        }
-        for one in active {
-            if one.rule == r { out.push(one.clone()) }
-        }
-    }
+    let out = move active
+    let now = Active { rule, level, options: move options }
+    if at is .Some(i) { out[i] = move now } else { out.push(move now) }
     out
 }
 
@@ -116,8 +114,8 @@ priv fn level_of(v: std.json.Value) -> Option<Level> {
     }
 }
 
-/// The rules for one file, whose comments may set some. ESLint knows more rules than are here, so
-/// what a comment says of others is no mistake.
+/// The rules that run on one file, whose comments may set some. ESLint knows more rules than are here,
+/// so what a comment says of others is no mistake.
 pub fn Config.rules_for(c: Config, d: Directives) -> Vec<Active> {
     let out = c.active.clone()
     for (name, v) in d.sets {
@@ -125,6 +123,7 @@ pub fn Config.rules_for(c: Config, d: Directives) -> Vec<Active> {
         // ESLint says so when the comment gives a level that is none. Here it changes nothing.
         out = set(out.clone(), rule, v) catch { Unclear { .. } => out.clone() }
     }
+    out.retain { r => r.level != Level.Off }
     out
 }
 
@@ -154,15 +153,26 @@ pub fn Look.has_word(l: Look, word: str) -> bool {
 priv fn shown(text: str) -> str {
     try {
         let c = config_of(settings.parse("/p/bloodmoon.json", text)?)?
-        std.text.join(["${a.rule.about().name[10..]}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.active], " ")
+        std.text.join(["${a.rule.about().name}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.rules_for(Directives {})], " ")
     } catch { settings.Bad { text: why } => why.clone() }
 }
 
 test "rules are as recommended until the settings say otherwise" {
     assert shown("{}") == shown("{ \"lint\": {} }")
     assert shown("{ \"lint\": { \"recommended\": false } }") == ""
-    assert shown("{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": 1, \"roblox-ts/lua-truthiness\": [\"error\"] } } }") == "lua-truthiness:error no-null:warn"
+    assert shown("{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": 1, \"roblox-ts/lua-truthiness\": [\"error\"] } } }") == "roblox-ts/no-null:warn roblox-ts/lua-truthiness:error"
     assert !shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": \"off\" } } }").contains("no-null")
+}
+
+test "general rules are as the presets have them, and those the compiler stands in for are off" {
+    assert shown("{}").contains("@typescript-eslint/prefer-as-const:error") && !shown("{}").contains("no-undeclared-scope")
+}
+
+test "a rule keeps the place where it was first named" {
+    let given = "{ \"lint\": { \"rules\": { \"roblox-ts/lua-truthiness\": \"off\" } } }"
+    let c = config_of(settings.parse("/p/bloodmoon.json", given)?)?
+    let on = c.rules_for(reading("/* eslint roblox-ts/lua-truthiness: 2 */"))
+    assert [r.rule.about().name.clone() for r in on] == [r.rule.about().name.clone() for r in usual().rules_for(Directives {})]
 }
 
 test "settings that mean nothing are refused" {
@@ -177,8 +187,8 @@ test "rules that are not here are told of, but for those the compiler stands in 
 }
 
 test "a level alone keeps the options" {
-    let before: Vec<Active> = [Active { rule: .NoNull, level: .Error, options: [std.json.Value.parse("{ \"a\": true }")?] }]
-    let after = set(before.clone(), .NoNull, std.json.Value.parse("[1]")?)?
+    let before: Vec<Active> = [Active { rule: .Roblox(.NoNull), level: .Error, options: [std.json.Value.parse("{ \"a\": true }")?] }]
+    let after = set(before.clone(), .Roblox(.NoNull), std.json.Value.parse("[1]")?)?
     assert after.len() == 1 && after[0].level == Level.Warn && after[0].options.len() == 1
 }
 

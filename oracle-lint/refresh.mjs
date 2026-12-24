@@ -1,11 +1,15 @@
 // node oracle-lint/refresh.mjs [NAME...]
-// Rewrites what the real ESLint and eslint-plugin-roblox-ts say of each fixture of golden/lint,
-// which `lint/golden_tests.blood` holds `bloodmoon lint` to. NAMEs leave the other fixtures alone.
+// Rewrites what the real ESLint, with its own rules, those of typescript-eslint and those of
+// eslint-plugin-roblox-ts, says of each fixture of golden/lint, which `lint/golden_tests.blood` holds
+// `bloodmoon lint` to. NAMEs leave the other fixtures alone. It also writes `lint/presets.blood`: the
+// rules that are on when nobody says otherwise.
 //
 // A fixture `golden/lint/NAME.ts` (or `.tsx`) is linted with one rule, `roblox-ts/NAME`, unless its
 // first line names others: `// rules: roblox-ts/no-null, roblox-ts/lua-truthiness`. Every rule is an
-// error there. After that line, `// fixes differ: WHY` says that ours are not the plugin's fixes there: only
-// the problems are compared. Two files are written beside it:
+// error there, and ESLint asks them in the order they are listed. Options stand in brackets behind the
+// name: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
+// After that line, `// fixes differ: WHY` says that ours are not the rule's fixes there: only the
+// problems are compared. Two files are written beside it:
 //   NAME.txt       one line for each problem: `LINE:COL-LINE:COL SEVERITY RULE MESSAGE`, and when it
 //                  has a fix ` => LINE:COL-LINE:COL "TEXT"`, its place and its text, in the source.
 //   NAME.fixed.ts  what `eslint --fix` leaves of the file, only when that is another text.
@@ -23,7 +27,29 @@ if (!Object.keys(wanted).every(isCurrent)) execSync("npm ci --no-audit --no-fund
 
 const { ESLint } = await import("eslint");
 const parser = (await import("@typescript-eslint/parser")).default;
+const js = (await import("@eslint/js")).default;
+const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
 const plugin = (await import("eslint-plugin-roblox-ts")).default;
+
+// What the project generator sets up. A rule keeps the place where it was first named, as in ESLint.
+const presets = new Map();
+for (const { rules = {} } of [js.configs.recommended, ...typescript.configs["flat/recommended"], plugin.configs.recommended]) {
+	for (const [name, level] of Object.entries(rules)) {
+		if (!["off", "warn", "error"].includes(level)) throw new Error(`${name} has options in a preset, which lint/presets.blood cannot hold yet`);
+		presets.set(name, level);
+	}
+}
+fs.writeFileSync(path.join(here, "../lint/presets.blood"), `namespace lint
+
+// Written by oracle-lint/refresh.mjs. Do not edit.
+
+/// The rules of \`eslint:recommended\` ${wanted["@eslint/js"]}, of typescript-eslint's \`recommended\` ${wanted["@typescript-eslint/eslint-plugin"]} and of the
+/// \`recommended\` of eslint-plugin-roblox-ts ${wanted["eslint-plugin-roblox-ts"]}, with the level they have after all three, in the
+/// order ESLint asks them. Not all of them are here.
+const PRESETS: [(str, Level); ${presets.size}] = [
+${[...presets].map(([name, level]) => `    ("${name}", .${level[0].toUpperCase()}${level.slice(1)})`).join(",\n")}
+]
+`);
 
 const only = process.argv.slice(2);
 const isFixture = f => /\.tsx?$/.test(f) && !/\.fixed\.tsx?$/.test(f) && (only.length === 0 || only.includes(f.replace(/\.tsx?$/, "")));
@@ -33,10 +59,28 @@ const src = path.join(here, "src");
 fs.rmSync(src, { recursive: true, force: true });
 fs.mkdirSync(src);
 
-/** The rules a fixture asks for. */
+/** The parts of a list with commas between them. Commas inside brackets and quotes belong to a part. */
+const partsOf = list => {
+	const parts = [""];
+	let depth = 0;
+	let quoted = false;
+	for (const c of list) {
+		if (c === '"') quoted = !quoted;
+		if (!quoted && "[{".includes(c)) depth++;
+		if (!quoted && "]}".includes(c)) depth--;
+		if (c === "," && depth === 0 && !quoted) parts.push("");
+		else parts[parts.length - 1] += c;
+	}
+	return parts.map(part => part.trim());
+};
+
+/** The rules a fixture asks for, as ESLint's settings have them. */
 const rulesOf = (name, text) => {
 	const first = text.split("\n")[0].match(/^\/\/ rules: (.*)$/);
-	return first ? first[1].split(",").map(r => r.trim()) : [`roblox-ts/${name}`];
+	return Object.fromEntries((first ? partsOf(first[1]) : [`roblox-ts/${name}`]).map(part => {
+		const [, rule, options] = part.match(/^(\S+)\s*(.*)$/);
+		return [rule, ["error", ...(options ? JSON.parse(options) : [])]];
+	}));
 };
 
 const linter = (rules, fix) => new ESLint({
@@ -50,8 +94,8 @@ const linter = (rules, fix) => new ESLint({
 			parserOptions: { ecmaVersion: 2018, jsx: true, projectService: { allowDefaultProject: ["*.ts"], defaultProject: "./tsconfig.json" }, tsconfigRootDir: here },
 		},
 		linterOptions: { reportUnusedDisableDirectives: "off" },
-		plugins: { "roblox-ts": plugin },
-		rules: Object.fromEntries(rules.map(r => [r, "error"])),
+		plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin },
+		rules,
 	}],
 });
 
