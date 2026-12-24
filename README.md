@@ -14,13 +14,14 @@ Flamework included, from one native program.
 
 ## Why Bloodmoon
 
-- **The same output as roblox-ts.** Bloodmoon follows `roblox-ts@next`, pinned to
-  3.0.0-dev-d850993, with TypeScript 5.9.3. It aims at the same Luau byte for byte, and at
-  refusing the same programs with the same errors. Since the output is the same, you can go
-  back to roblox-ts at any time.
+- **The same output as roblox-ts.** Bloodmoon follows `roblox-ts@next`, with TypeScript
+  5.9.3. It aims at the same Luau byte for byte, and at refusing the same programs with the
+  same errors. Since the output is the same, you can go back to roblox-ts at any time.
 - **One program.** Bloodmoon is a native executable written in
   [Blood](https://github.com/anomalyco/blood). It compiles your project without Node.js or
   the TypeScript compiler, and reads your packages from `node_modules` as roblox-ts does.
+- **Nothing to change in your game.** Your packages, your types and your `tsconfig.json` stay
+  as they are: only the command changes, from `rbxtsc` to `bloodmoon`.
 - **Flamework built in.** It does what `rbxts-transformer-flamework` 1.3.2 does to your code,
   with no transformer to install.
 - **Errors, not wrong code.** What Bloodmoon cannot compile yet is an error at its place in
@@ -35,9 +36,11 @@ benchmark has them.
 
 ## An example
 
-Part of [`golden/roblox_services.ts`](golden/roblox_services.ts):
+`src/server/players.ts`:
 
 ```ts
+const Players = game.GetService("Players");
+
 export function greet(player: Player) {
 	print(player.Name, player.UserId + 1);
 	const character = player.Character ?? player.CharacterAdded.Wait()[0];
@@ -51,10 +54,11 @@ export function greet(player: Player) {
 for (const player of Players.GetPlayers()) greet(player);
 ```
 
-What Bloodmoon writes for it, the same as roblox-ts
-([`golden/roblox_services.luau`](golden/roblox_services.luau)):
+`out/server/players.luau`, below the comment that heads every file. Bloodmoon and roblox-ts
+both write this:
 
 ```luau
+local Players = game:GetService("Players")
 local function greet(player)
 	print(player.Name, player.UserId + 1)
 	local character = player.Character or (player.CharacterAdded:Wait())
@@ -69,10 +73,10 @@ end
 for _, player in Players:GetPlayers() do
 	greet(player)
 end
+return {
+	greet = greet,
+}
 ```
-
-Each `.luau` file in `golden/` is what stock roblox-ts writes for the `.ts` file beside it,
-and the tests check that Bloodmoon writes the same.
 
 ## Install
 
@@ -89,8 +93,8 @@ blood build -o bloodmoon.exe
 ## Use
 
 Bloodmoon reads a roblox-ts project as it is: `tsconfig.json`, the Rojo project file and
-`node_modules`. It matches `roblox-ts@next` and the `@rbxts/compiler-types` that goes with it.
-Run it where you would run `rbxtsc`:
+`node_modules`, with your `@rbxts` packages where npm put them. It matches `roblox-ts@next`
+and the `@rbxts/compiler-types` that goes with it. Run it where you would run `rbxtsc`:
 
 ```sh
 bloodmoon                      # build the project in this folder
@@ -101,8 +105,10 @@ bloodmoon --json               # print problems as JSON
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
 `--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. A file that
-would not change is never written again, with or without `--writeOnlyChanged`. Watch mode is not
-supported yet.
+would not change is never written again, with or without `--writeOnlyChanged`.
+
+Watch mode (`-w`), and builds that stop at once when nothing changed, are on their way.
+[`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
 
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:
@@ -124,7 +130,7 @@ come first.
 | Output | Luau | the same Luau |
 | Flamework | `rbxts-transformer-flamework`, a transformer you install | built in, as of 1.3.2 |
 | Other transformers | yes | refused |
-| Watch mode | yes | not yet |
+| Watch mode | yes | on its way |
 
 Bloodmoon is not a fork. It is written anew in Blood from a reading of roblox-ts's and
 Flamework's source, and checked against what they write. Where roblox-ts does something
@@ -137,11 +143,10 @@ Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `
 
 ## Not supported yet
 
-- Watch mode, and transformers other than Flamework's.
+- Transformers other than Flamework's.
 - `declarationMap`, and Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow when it meets it.
-- `declare module`, `import("x")` types, `const` type parameters, and a getter and setter of
-  different types.
+- `declare module`, `import("x")` types, and a getter and setter of different types.
 - `jsx` other than `react`, and `jsxImportSource`.
 - From Flamework: some globs and constraints, and `guardGenerationDedupLimit`.
 - Some refusals give another message or place than roblox-ts's.
