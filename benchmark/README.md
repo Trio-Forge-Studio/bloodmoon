@@ -10,6 +10,7 @@ node benchmark/run.mjs --sizes small,medium,large --runs 5 --watch --lune
 node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference is added
 node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
 node benchmark/run.mjs --slot ~/dev/bm-slot.sh ...   # on a machine shared with other threads that build
+node benchmark/run.mjs --scenarios leaf --watch --watch-edits leaf   # only the leaf, in builds and in watch mode
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
