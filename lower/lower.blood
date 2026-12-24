@@ -202,9 +202,14 @@ pub fn Lower.bound(l: Lower, ty: u32) -> u32 {
 /// The members of `ty`, or of its bound when it waits for a type parameter.
 pub fn Lower.bounded_parts(l: Lower, ty: u32) -> Vec<u32> {
     // The whole has a bound only when each of its members has one.
-    if l.c.ops.bounds.lookup(ty) is .Some(known) { return l.c.t.parts(known ?? ty) }
+    let holds_bare = l.c.t.parts(ty).any { p => l.c.ops.bare.contains(p) }
+    if !holds_bare && l.c.ops.bounds.lookup(ty) is .Some(known) { return l.c.t.parts(known ?? ty) }
     let out: Vec<u32> = []
     for part in l.c.t.parts(ty) {
+        if l.c.ops.bare.contains(part) {
+            out.push(part)
+            continue
+        }
         let bound = if l.c.t.kinds[part] is .Param { bound: .Some(b), .. } { b } else if l.c.t.kinds[part] is .Access { .. } | .Cond { .. } { l.bound(part) } else { part }
         if bound != part { out.append_copy(l.bounded_parts(bound)) } else { out.push(part) }
     }
@@ -287,8 +292,8 @@ pub fn Lower.has_nothing(l: Lower, ty: u32) -> bool {
 }
 
 pub fn Lower.maybe_part(l: Lower, part: u32, what: Is) -> bool {
-    if part == check.ANY || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) { return true }
-    if part == check.DEFINED || l.has_nothing(part) { return what != Is.Undefined }
+    if part == check.ANY || part == check.UNKNOWN || l.c.t.kinds[part] is .Param { .. } | .Access { .. } { return true }
+    if part == check.DEFINED || l.c.ops.bare.contains(part) || l.has_nothing(part) { return what != Is.Undefined }
     l.part_is(part, what)
 }
 
@@ -375,11 +380,24 @@ const TAKEN: [str; 27] = [
     "tostring", "type", "typeof", "unpack", "game"
 ]
 
+/// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
+/// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
+priv fn is_element(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.skip_down(id)].data {
+        .Jsx { .. } | .JsxFragment(_) => true
+        .Cond { yes, no, .. } => is_element(a, yes) || is_element(a, no)
+        .Binary { op: .And | .Or | .Nullish, left, right } => is_element(a, left) || is_element(a, right)
+        _ => false
+    }
+}
+
 /// Reports a value of type `any`, once for each variable.
 pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     let ty = l.type_of(a, id)
     if !l.c.is_lua_tuple(ty) && l.always(ty, .Array, .None) && !l.c.has_error_any(ty) { ty = l.c.element_type(a, ty) ?? ty }
-    if ty != check.ANY { return }
+    // `ReturnType<T>` of any function.
+    if l.c.t.parts(ty).any({ p => l.c.t.kinds[p] is .Cond { .. } }) { ty = l.bound(ty) }
+    if ty != check.ANY || is_element(a, id) { return }
     let at = a.skip_down(id)
     if a.nodes[at].data is .Ident(_) && !l.any_seen.insert(l.c.b.of[at]) { return }
     l.refuse(id, rbxts.NO_ANY)
@@ -500,6 +518,17 @@ priv fn in_default_of(a: syntax.Ast, id: u32, name: u32) -> bool {
     false
 }
 
+/// Whether `id` is anywhere in a parameter. roblox-ts declares nothing early there, not even
+/// what a function in a default declares for itself.
+priv fn in_param(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        if a.nodes[at].data is .Param { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
 /// Declares a variable early when `id` reads it before its declaration.
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
@@ -511,7 +540,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         // A default can make a function that reads a name the loop declares after it.
         let name = l.c.b.syms[sym].decls[0]
         if a.nodes[name].data is .PatItem { name: inner, .. } { name = inner }
-        if a.within(id, statement) && (a.nodes[id].start < a.nodes[name].start || in_default_of(a, id, name)) { let _ = l.hoisted.insert(sym) }
+        if !in_param(a, name) && a.within(id, statement) && (a.nodes[id].start < a.nodes[name].start || in_default_of(a, id, name)) { let _ = l.hoisted.insert(sym) }
         return
     }
     if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
@@ -532,6 +561,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
         if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
+    if in_param(a, statement) { return }
     let _ = l.hoisted.insert(sym)
     l.hoist_at(at, sym)
 }

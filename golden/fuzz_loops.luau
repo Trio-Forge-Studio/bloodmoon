@@ -153,4 +153,14 @@ for _2, later in { function()
 end } do
 	print(later)
 end
+-- A loop over `$range` goes by the type of what is called.
+for i = 1, 2 do
+	print(i)
+end
+for i = 3, 1, -1 do
+	print(i)
+end
+for i = 1, 2 do
+	print(i)
+end
 return nil
