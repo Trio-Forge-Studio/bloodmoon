@@ -1,0 +1,116 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `#name`: a member that only the class it is written in knows. roblox-ts refuses them all, after
+// the errors here. The `#x` of a class and that of one it extends are two members.
+
+/// Whether the member `decl` is named `#x`.
+pub fn is_private_member(a: syntax.Ast, decl: u32) -> bool { key_of(a, decl) is .Some(key) && a.is_private_name(key) }
+
+/// The class around `id`, unless there is none. A decorator stands outside of what it decorates.
+priv fn class_outside(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    while a.parent(at) != at {
+        let from = at
+        at = a.parent(at)
+        if a.nodes[at].data is .Class { decorators, .. } && !a.list(decorators).to_vec().contains(from) { return .Some(at) }
+    }
+    .None
+}
+
+/// The member `name` that a class around `id` declares, the nearest first.
+pub fn private_decl(a: syntax.Ast, id: u32, name: str) -> Option<u32> {
+    let from = id
+    loop {
+        let .Some(class) = class_outside(a, from) else { return .None }
+        if a.nodes[class].data is .Class { members, .. } {
+            for m in members {
+                if key_of(a, m) is .Some(key) && a.nodes[key].data is .Ident(own) && own == name { return .Some(m) }
+            }
+        }
+        from = class
+    }
+}
+
+/// Reports the expression `#x`, which only stands before `in`, and in a class.
+pub fn Bound.check_private(mut b: Bound, a: syntax.Ast, id: u32) {
+    if class_outside(a, id) is .None { return b.report(id, 18016, "Private identifiers are not allowed outside class bodies.") }
+    if a.nodes[a.parent(id)].data is .Binary { op: .In, left, .. } && left == id { return }
+    b.report(id, 1451, "Private identifiers are only allowed in class bodies and may only be used as part of a class member declaration, property access, or on the left-hand-side of an 'in' expression")
+}
+
+/// The type of `base.#x`, which only the class that declares it can read.
+pub fn Checker.private_member(mut c: Checker, a: syntax.Ast, node: u32, base: u32, name: str, site: Option<u32>) -> u32 {
+    let known = private_decl(a, node, name)
+    if name == "#constructor" { c.report_name(a, node, 18012, "'#constructor' is a reserved word.") }
+    if base == ANY || base == SILENT {
+        if known is .None && class_outside(a, node) is .None { c.report_name(a, node, 18016, "Private identifiers are not allowed outside class bodies.") }
+        return base
+    }
+    let found = c.prop(a, base, name)
+    // Those of the class itself are not handed down.
+    if found is .Some(p) && is_static(a, p.decl) && !(c.t.kinds[base] is .ClassOf { sym, .. } && sym == c.home_of(a, p.decl)) { found = .None }
+    if known is .Some(decl) {
+        let own = found.clone()
+        if found is .Some(p) && p.decl != decl && !is_static(a, decl) {
+            // One that extends the class may have a `#x` too, which hides nothing.
+            let home = c.home_of(a, decl)
+            if c.is_within(a, c.home_of(a, p.decl), home) { own = c.prop(a, c.instance_of(a, home), name) }
+        }
+        if own is .Some(p) && p.decl == decl {
+            if site is .Some(s) { c.node_prop.insert(s, decl) }
+            return c.read_type(p)
+        }
+    }
+    let .Some(p) = found else {
+        let what = c.no_such_prop(a, node, base, name)
+        c.report_name(a, node, what.0, what.1.clone())
+        return ANY
+    }
+    let home = a.parent(p.decl)
+    if known is .Some(decl) && a.within(a.parent(decl), home) {
+        c.report_name(a, node, 18014, "The property '$name' cannot be accessed on type '${c.shown(a, base)}' within this class because it is shadowed by another private identifier with the same spelling.")
+        return ANY
+    }
+    let said = if a.nodes[home].data is .Class { name: .Some(n), .. } { a.text(n) } else { "(anonymous)" }
+    c.report_name(a, node, 18013, "Property '$name' is not accessible outside class '$said' because it has a private identifier.")
+    ANY
+}
+
+/// Reports a write to a method `#x`.
+pub fn Checker.fixed_method(mut c: Checker, a: syntax.Ast, target: u32) {
+    let .Member { name, .. } = a.nodes[target].data else { return }
+    if !name.starts_with("#") { return }
+    let .Some(decl) = private_decl(a, target, name) else { return }
+    if a.nodes[decl].data is .CMethod { .. } { c.report_name(a, target, 2803, "Cannot assign to private method '$name'. Private methods are not writable.") }
+}
+
+/// Reports `delete a.#x`.
+pub fn Checker.kept_private(mut c: Checker, a: syntax.Ast, gone: u32) {
+    if a.nodes[gone].data is .Member { name, .. } && name.starts_with("#") { c.report(gone, 18011, "The operand of a 'delete' operator cannot be a private identifier.") }
+}
+
+/// Reports `#x in value` where no class around has an `#x`.
+pub fn Checker.private_in(mut c: Checker, a: syntax.Ast, left: u32, held: u32) {
+    let .Ident(name) = a.nodes[left].data else { return }
+    if !name.starts_with("#") || private_decl(a, left, name) is .Some(_) || class_outside(a, left) is .None { return }
+    let what = c.no_such_prop(a, left, held, name)
+    c.report(left, what.0, what.1.clone())
+}
+
+/// Reports a `#x` that is both of the class and of what it makes, and the name `#constructor`.
+pub fn Checker.private_members(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let first: Map<str, bool> = Map.new()
+    for m in members {
+        let .Some(key) = key_of(a, m) else { continue }
+        if !a.is_private_name(key) { continue }
+        let name = a.text(key)
+        if name == "#constructor" { c.report(key, 18012, "'#constructor' is a reserved word.") }
+        let fixed = is_static(a, m)
+        if first.lookup(name) is .Some(before) {
+            if before != fixed { c.report(key, 2804, "Duplicate identifier '$name'. Static and instance elements cannot share the same private name.") }
+        } else {
+            first.insert(name, fixed)
+        }
+    }
+}

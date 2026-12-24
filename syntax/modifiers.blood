@@ -120,7 +120,9 @@ pub fn has_mark(marks: Vec<ModAt>, kind: Modifier) -> bool {
 pub fn Parser.check_marks(mut p: Parser, marks: Vec<ModAt>, on: Marked, name: (u32, u32), open: bool) {
     let seen: Vec<ModAt> = []
     for m in marks {
-        if p.wrong_mark(m, seen, on, open) is .Some(why) {
+        let wrong = p.wrong_mark(m, seen, on, open)
+        if wrong is .None { wrong = p.wrong_private(m, on, name.0) }
+        if wrong is .Some(why) {
             // `const` is reported where the member is named.
             let at = if m.kind == Modifier.Const { name } else { (p.toks[m.at].start, p.toks[m.at].end) }
             return p.late(at.0, at.1, why.0, why.1)
@@ -149,6 +151,16 @@ pub fn Parser.no_marks(mut p: Parser, marks: Vec<ModAt>, is_method: bool) {
     }
     if is_method && marks.len() > 0 && !(marks.len() == 1 && marks[0].kind == Modifier.Async) {
         p.late(p.toks[marks[0].at].start, p.toks[marks[0].at].end, 1184, "Modifiers cannot appear here.")
+    }
+}
+
+/// What is wrong with the modifier `m` before a member called `#x`, whose name starts at `name`.
+priv fn Parser.wrong_private(p: Parser, m: ModAt, on: Marked, name: u32) -> Option<(u32, str)> {
+    if !(on is .Field | .Method | .Accessor) || p.src.byte(name.to_u64()) != '#' { return .None }
+    match m.kind {
+        .Public | .Private | .Protected => .Some((18010, "An accessibility modifier cannot be used with a private identifier."))
+        .Declare | .Abstract => .Some((18019, "'${p.text_at(m.at)}' modifier cannot be used with a private identifier."))
+        _ => .None
     }
 }
 
