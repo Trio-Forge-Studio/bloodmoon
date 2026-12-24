@@ -300,6 +300,7 @@ pub fn Checker.enum_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let decls = c.b.syms[sym].decls.clone()
     let types: Vec<u32> = []
     let named: Vec<(u32, u32)> = []
+    let listed: Vec<(str, EnumValue)> = []
     for d in decls { c.enum_values(a, d) }
     for d in decls {
         let .Enum { members, .. } = a.nodes[d].data else { continue }
@@ -313,6 +314,7 @@ pub fn Checker.enum_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
                 .Unknown => .Computed(m)
             }
             let name = shown_member(owner, c.b.syms[member].name)
+            listed.push((name.clone(), value.clone()))
             types.push(c.t.enum_lit(sym, name, value, false))
             named.push((member, c.t.enum_lit(sym, name, value, true)))
         }
@@ -321,6 +323,7 @@ pub fn Checker.enum_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let _ = c.t.space(sym, owner)
     let ty = if types.len() == 0 { c.t.enum_lit(sym, owner, .Computed(decls[0]), false) } else { c.t.union(types) }
     c.t.enums.insert(sym, ty)
+    c.t.enum_parts.insert(sym, move listed)
     for pair in named { c.sym_ty.insert(pair.0, pair.1) }
     ty
 }
@@ -383,7 +386,10 @@ pub fn Checker.member_fits(c: Checker, from: u32, to: u32) -> bool {
             .Num => !(value is .Text(_))
             .StrLit { value: text, .. } => value is .Text(mine) && mine == text
             .NumLit { text, .. } => value is .Number(mine) && mine == literal_text(text)
-            .EnumLit { owner: other, value: wanted, .. } => owner == other && member_key(0, value, false) == member_key(0, wanted, false)
+            .EnumLit { owner: other, value: wanted, .. } => {
+                let open = value is .Computed(_) && wanted is .Computed(_) && owner != other && c.t.show(from) == c.t.show(to)
+                (open || member_key(0, value, false) == member_key(0, wanted, false)) && c.enum_fits(owner, other)
+            }
             _ => false
         }
     }
@@ -393,6 +399,32 @@ pub fn Checker.member_fits(c: Checker, from: u32, to: u32) -> bool {
         .NumLit { text, .. } => value is .Computed(_) || (value is .Number(wanted) && wanted == literal_text(text))
         _ => false
     }
+}
+
+/// Whether the enum `owner` is `other`, or one of the same name with the same members: two
+/// versions of a package give the same enum twice.
+priv fn Checker.enum_fits(c: Checker, owner: u32, other: u32) -> bool {
+    if owner == other { return true }
+    if c.b.syms[owner].name != c.b.syms[other].name || !(c.b.syms[owner].kind is .Enum) || !(c.b.syms[other].kind is .Enum) { return false }
+    let .Some(mine) = c.t.enum_parts.lookup(owner) else { return false }
+    let .Some(theirs) = c.t.enum_parts.lookup(other) else { return false }
+    for m in mine {
+        let .Some(at) = theirs.find_index({ t => t.0 == m.0 }) else { return false }
+        let wanted = theirs[at].1
+        let same = member_key(0, m.1, false) == member_key(0, wanted, false)
+        // Of a number that nobody knows, TypeScript hopes for the best.
+        let open = (m.1 is .Computed(_) || wanted is .Computed(_)) && !(m.1 is .Text(_)) && !(wanted is .Text(_))
+        if !same && !open { return false }
+    }
+    true
+}
+
+/// Whether two whole enums are the same in this way.
+pub fn Checker.enums_fit(c: Checker, from: u32, to: u32) -> bool {
+    if !c.is_enum_type(from) || !c.is_enum_type(to) { return false }
+    let .EnumLit { owner, .. } = c.t.kinds[c.t.parts(from)[0]] else { return false }
+    let .EnumLit { owner: other, .. } = c.t.kinds[c.t.parts(to)[0]] else { return false }
+    c.enum_fits(owner, other)
 }
 
 /// The text of a number literal type as JavaScript writes the number.

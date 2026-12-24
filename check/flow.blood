@@ -37,6 +37,8 @@ pub struct FlowState {
     pub implied: Set<u32>
     /// Above zero while something is read on the side, before or after its statement is checked.
     pub aside: u64
+    /// How many elements and bodies of classes were passed over meanwhile.
+    pub unread: u64 = 0
     /// By node: its statement was checked, so its type is known for good.
     pub seen: Vec<bool>
     /// Problems of declarations, which are typed once, whoever asks first.
@@ -126,12 +128,10 @@ pub fn Checker.flow_wanted(mut c: Checker, a: syntax.Ast, reference: u32, declar
         reference, declared: c.reduced(a, declared), initial: c.reduced(a, initial), container, wanted, written, shared_from: c.fl.shared.len()
     }
     let depth = c.fl.depth
-    let inlined = c.fl.inlined
+    // `inlined` goes on counting: what a test calls may ask for the same test again.
     c.fl.depth = 0
-    c.fl.inlined = 0
     let found = c.type_at(q, a, at)
     c.fl.depth = depth
-    c.fl.inlined = inlined
     c.fl.shared.truncate(q.shared_from)
     let ty = if c.t.kinds[found.ty] is .Evolving(_) && c.grows_array(a, reference) { c.auto_array } else { c.final_array(a, found.ty) }
     if ty == UNREACHED { return declared }
@@ -145,6 +145,7 @@ priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> 
     match a.nodes[id].data {
         .Ident(_) => if c.b.of[id] == NO_SYM { .None } else { .Some("${c.b.of[id]}") }
         .This => .Some("this")
+        .Super => .Some("super")
         // A field stands for `this` and its name.
         .CField { key, .. } => if c.key_name(a, key) is .Some(name) { .Some("this.$name") } else { .None }
         .Paren(e) | .NonNull(e) => c.path_key(a, e)
@@ -172,7 +173,7 @@ pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<s
     match a.nodes[id].data {
         .Member { name, .. } => .Some(name.clone())
         .Index { index, .. } => match a.nodes[index].data {
-            .Str(raw) | .TplText(raw) => .Some(raw.clone())
+            .Str(raw) | .TplText(raw) => .Some(cooked(raw))
             .Num(text) => .Some(syntax.plain_number(text))
             .Member { .. } => c.member_key_name(a, index)
             _ => c.constant_name(a, index)
@@ -319,6 +320,7 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
             }
         }
         .This => a.nodes[target].data is .This
+        .Super => a.nodes[target].data is .Super
         .CField { key, .. } => {
             if !(a.nodes[target].data is .Member { .. } | .Index { .. }) || !(a.nodes[chain_object(a, target)].data is .This) { return false }
             let mine = c.key_name(a, key)

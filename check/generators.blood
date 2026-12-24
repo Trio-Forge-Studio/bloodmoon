@@ -43,6 +43,7 @@ pub fn Checker.iteration(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Itera
 /// An `Iterable<T>` returns nothing and is sent nothing.
 priv fn Checker.plain_iteration(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Iteration> {
     let .Some(yields) = c.iterated(a, ty) else { return .None }
+    if c.own_iteration(a, ty) is .Some(own) { return .Some(Iteration { yields, returns: own.returns, next: own.next }) }
     .Some(Iteration { yields, returns: VOID, next: UNDEFINED })
 }
 
@@ -118,19 +119,33 @@ pub fn Checker.check_generator_type(mut c: Checker, a: syntax.Ast, node: u32, ty
         c.report(node, 2505, "A generator cannot have a 'void' type annotation.")
         return
     }
-    let of = c.generated(a, ty) ?? Iteration { yields: ANY, returns: ANY, next: UNKNOWN }
-    let made = c.generator_of(of)
+    let made = c.generator_for(a, ty)
     if !c.assignable(a, made, ty) { c.blame(a, node, made, ty, 2322) }
+}
+
+/// The generator that goes through what `ty` does.
+priv fn Checker.generator_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let of = c.generated(a, ty) ?? Iteration { yields: ANY, returns: ANY, next: UNKNOWN }
+    c.generator_of(of)
+}
+
+/// Whether a generator can be a `ty`.
+pub fn Checker.takes_generator(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let made = c.generator_for(a, ty)
+    c.assignable(a, made, ty)
 }
 
 /// What a call of the generator `func` gives, when its body returns `returns`.
 pub fn Checker.generator_type(mut c: Checker, a: syntax.Ast, func: u32, returns: u32) -> u32 {
     let had = c.f.yielded.remove(func) ?? Yielded {}
-    let asked = c.generated_part(a, c.context_return(a, func))
+    let whole = c.context_return(a, func)
+    let asked = c.generated_part(a, if whole is .Some(to) { c.returnable(a, func, to) } else { .None })
+    // Literals stay when all of what the place allows says so.
+    let kept: Option<Iteration> = if whole is .Some(to) { c.generated(a, to) } else { .None }
     let yields: u32 = NEVER
-    if had.yields.len() > 0 { yields = c.returned(a, c.t.union(had.yields), if asked is .Some(of) { .Some(of.yields) } else { .None }) }
+    if had.yields.len() > 0 { yields = c.returned(a, c.t.union(had.yields), if kept is .Some(of) { .Some(of.yields) } else { .None }) }
     let next: u32 = if asked is .Some(of) { of.next } else { UNKNOWN }
-    if had.nexts.len() > 0 { next = c.returned(a, c.t.intersection(had.nexts), if asked is .Some(of) { .Some(of.next) } else { .None }) }
+    if had.nexts.len() > 0 { next = c.returned(a, c.t.intersection(had.nexts), if kept is .Some(of) { .Some(of.next) } else { .None }) }
     c.generator_of(Iteration { yields, returns, next })
 }
 
@@ -149,7 +164,8 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         return ANY
     }
     let written: Option<u32> = if ret is .Some(r) { .Some(c.type_node(a, r)) } else { .None }
-    let asked = c.generated_part(a, if written is .Some(_) { written } else { c.context_return(a, func) })
+    let place = c.context_return(a, func)
+    let asked = c.generated_part(a, if written is .Some(_) { written } else if place is .Some(to) { c.returnable(a, func, to) } else { .None })
     let given: u32 = UNDEFINED
     if expr is .Some(e) {
         let want: Option<u32> = if asked is .Some(of) { .Some(of.yields) } else { .None }

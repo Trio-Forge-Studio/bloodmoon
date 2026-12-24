@@ -129,7 +129,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
-  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's and `rbxts-transform-debug`,
+  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
+  and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
@@ -148,6 +149,10 @@ Luau that does not load; Bloodmoon refuses both. Two mistakes of roblox-ts with 
 since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
+
+Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
+hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
+project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
 

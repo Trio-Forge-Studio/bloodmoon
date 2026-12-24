@@ -151,6 +151,13 @@ priv fn Checker.may_be_primitive(c: Checker, ty: u32) -> bool {
 /// The literals of `ty` as the primitives they belong to, fresh or not.
 pub fn Checker.base_of(mut c: Checker, ty: u32) -> u32 { c.t.widen(c.fresh_of(ty)) }
 
+/// The same, where a template is text as well.
+priv fn Checker.literal_base(mut c: Checker, ty: u32) -> u32 {
+    if !c.t.parts(ty).any({ p => c.t.kinds[p] is .Tpl { .. } | .Casing { .. } }) { return c.base_of(ty) }
+    let parts = [if c.t.kinds[p] is .Tpl { .. } | .Casing { .. } { STR } else { p } for p in c.t.parts(ty)]
+    c.base_of(c.t.union(parts))
+}
+
 /// One of `types` that covers the others, if there is one.
 priv fn Checker.common_super(mut c: Checker, a: syntax.Ast, types: Vec<u32>) -> u32 {
     if types.len() == 1 { return types[0] }
@@ -166,7 +173,7 @@ priv fn Checker.common_super(mut c: Checker, a: syntax.Ast, types: Vec<u32>) -> 
     let base: Option<u32> = .None
     let alike = for t in solid {
         if t == NEVER { continue }
-        let mine = c.base_of(t)
+        let mine = c.literal_base(t)
         if mine == t || (base is .Some(b) && b != mine) { break false }
         base = .Some(mine)
     } else {
@@ -295,7 +302,10 @@ pub fn Checker.default_of(mut c: Checker, a: syntax.Ast, param: u32) -> Option<u
     let .Param { sym, .. } = c.t.kinds[param] else { return .None }
     let .Some(decl) = c.param_decl(a, sym) else { return .None }
     let .Some(ty) = c.fallback_of(a, decl) else { return .None }
-    .Some(c.default_type(a, decl, ty))
+    let out = c.default_type(a, decl, ty)
+    if !(c.t.outer.get_view(param) is .Some(_)) { return .Some(out) }
+    let from: Vec<u32> = if c.t.outer.get_view(param) is .Some(o) { o.from.clone() } else { [] }
+    .Some(c.subst(a, out, from, c.t.outer_of(param)))
 }
 
 /// What parameter `i` of `own` is when nothing says so. `own` may stand apart from the
@@ -501,7 +511,7 @@ priv fn Checker.renamed(mut c: Checker, a: syntax.Ast, k: u64, own: Vec<u32>) ->
                 n += 1
             }
             changed = true
-            out.push(c.t.renamed_param(sym, word, bound))
+            out.push(c.t.renamed_param(p, sym, word, bound))
         } else {
             out.push(p)
         }

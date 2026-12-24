@@ -79,7 +79,7 @@ export {};
 { const v = undefined! as { o: [number, string]; p: 1 }; print(v as { o: [number] }); }
 { const v = undefined! as { o: [number, string]; p: 1 }; print(v as { o: [number, string, number?] }); }
 { const v = undefined! as { o?: number; p: 1 }; print(v as { o: number }); }
-{ const v = undefined! as { (): 1; p: 1 }; print(v as IterableFunction<number>); } // wording: what in the types differs
+{ const v = undefined! as { (): 1; p: 1 }; print(v as IterableFunction<number>); }
 { const v = undefined! as { (): LuaTuple<[number | undefined, undefined]> }; print(v as IterableFunction<LuaTuple<[number, number?]>>); }
 { const v = undefined! as { (): LuaTuple<[number | undefined, undefined]> }; print(v as IterableFunction<LuaTuple<[number, number | undefined]>>); }
 { const v = undefined! as { o: LuaTuple<[number, string?]>; p: 1 }; print(v as { o: LuaTuple<[number, string]> }); }

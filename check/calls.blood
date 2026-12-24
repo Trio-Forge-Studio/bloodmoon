@@ -13,6 +13,8 @@ pub struct Resolved {
     /// What was reported on the way.
     pub said: Vec<Diag>
     pub failed: bool
+    /// Whether an element in it was not read, since only its type was asked for.
+    pub rough: bool = false
     /// The generic signature that was called, and what it was given.
     pub generic: Option<Generic> = .None
 }
@@ -115,7 +117,7 @@ pub fn Checker.argument(mut c: Checker, a: syntax.Ast, x: Arg, want: u32, k: Opt
 }
 
 /// The arguments from `from` on as the tuple or array a rest parameter of type `rest` gets.
-priv fn Checker.rest_given(mut c: Checker, a: syntax.Ast, call: Call, from: u64, rest: u32, k: Option<u64>, mode: u8) -> u32 {
+pub fn Checker.rest_given(mut c: Checker, a: syntax.Ast, call: Call, from: u64, rest: u32, k: Option<u64>, mode: u8) -> u32 {
     let n = call.args.len()
     let fixed = c.is_const_param(a, rest)
     if from + 1 >= n && n > 0 && is_spread(a, call.args[n - 1]) {
@@ -137,6 +139,8 @@ priv fn Checker.rest_given(mut c: Checker, a: syntax.Ast, call: Call, from: u64,
         let kind = c.t.kinds[rest].clone()
         let slot = if kind is .Tuple { items, form: held } {
             c.nth_wanted(a, items, held, i - from, n - from)
+        } else if c.t.is_union(rest) && c.wanted_prop(a, .Some(rest), "${i - from}") is .Some(asked) {
+            asked
         } else {
             c.access(a, rest, key) ?? UNKNOWN
         }
@@ -403,7 +407,7 @@ priv fn Checker.own_params(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     for p in own {
         let kind = c.t.kinds[p].clone()
         let .Param { sym, name, bound } = kind else { return sig }
-        to.push(c.t.inner_param(sym, name, bound))
+        to.push(c.t.inner_param(p, sym, name, bound))
     }
     for i in 0..to.len() {
         let kind = c.t.kinds[to[i]].clone()
@@ -721,7 +725,8 @@ pub fn Checker.untyped_args(mut c: Checker, a: syntax.Ast, args: Vec<u32>) {
 
 pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_args: Vec<u32>, args: Vec<u32>, opt: bool, wanted: Option<u32>) -> u32 {
     if a.nodes[callee].data is .Super { return c.super_call(a, id, callee, args, wanted) }
-    if c.i.calls.contains(id) { return c.called_before(a, id) }
+    if c.was_called(id) { return c.called_before(a, id) }
+    let unread = c.fl.unread
     let said = c.diags.len()
     // What is wanted of the call is wanted of a function called where it is written.
     let inner = a.skip_down(callee)
@@ -757,7 +762,20 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
             }
         }
     }
-    c.call_one_of(a, id, sigs, type_args, args, wanted, link.stops, said)
+    let ty = c.call_one_of(a, id, sigs, type_args, args, wanted, link.stops, said)
+    c.mark_rough(id, unread)
+    ty
+}
+
+/// Notes that the call `id` is to be read again when something in what is called was not read
+/// for good since there was `unread` of that.
+pub fn Checker.mark_rough(mut c: Checker, id: u32, unread: u64) {
+    if c.fl.aside == 0 || c.fl.unread == unread { return }
+    if c.i.calls.remove(id) is .Some(r) {
+        let made = move r
+        made.rough = true
+        c.i.calls.insert(id, move made)
+    }
 }
 
 /// Works out the call `id` of one of `sigs`. The chain it is in may have stopped before it
@@ -768,6 +786,7 @@ pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     let listed = c.arguments(a, args)
     let call = Call { node: id, args: move listed, given: move given, given_at: type_args.clone(), wanted }
     let known = c.i.open.len()
+    let unread = c.fl.unread
     let found = c.resolve(a, mut call, sigs)
     c.i.open.truncate(known)
     if !found.1 { c.leftover_args(a, args, found.0) }
@@ -775,7 +794,7 @@ pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     if !c.unsure() {
         let words: Vec<Diag> = []
         for i in std.num.min(said, c.diags.len())..c.diags.len() { words.push(c.diags[i].clone()) }
-        c.i.calls.insert(id, Resolved { sig: found.0, ty: ret, stops, said: move words, failed: !found.1, generic: call.generic.clone() })
+        c.i.calls.insert(id, Resolved { sig: found.0, ty: ret, stops, said: move words, failed: !found.1, rough: c.fl.aside > 0 && c.fl.unread > unread, generic: call.generic.clone() })
     }
     c.note_generic(id, if found.1 { call.generic.clone() } else { .None })
     c.node_sig.insert(id, found.0)
@@ -790,6 +809,9 @@ priv fn Checker.leftover_args(mut c: Checker, a: syntax.Ast, args: Vec<u32>, sig
     }
 }
 
+/// Whether the call `id` was worked out already, as far as it has to be now.
+pub fn Checker.was_called(c: Checker, id: u32) -> bool { c.i.calls.get_view(id) is .Some(r) && !(r.rough && c.fl.aside == 0) }
+
 /// The type of a call that was worked out already.
 pub fn Checker.called_before(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let .Some(r) = c.i.calls.get_view(id) else { return ANY }
@@ -798,6 +820,7 @@ pub fn Checker.called_before(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let stops = r.stops
     let sig = r.sig
     let failed = r.failed
+    if r.rough { c.fl.unread += 1 }
     let generic = r.generic.clone()
     for d in said { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.note_generic(id, if failed { .None } else { generic })

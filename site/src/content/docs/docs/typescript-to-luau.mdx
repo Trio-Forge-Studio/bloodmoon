@@ -1,0 +1,123 @@
+---
+title: How TypeScript becomes Luau
+description: "What roblox-ts, and so Bloodmoon, makes of modules, truthiness, arrays, optional chains, switch, classes, async functions and try, with real output."
+---
+
+import { Compiled, RepoFile } from "../../../components/docs";
+
+Bloodmoon writes what roblox-ts writes, so this page is about roblox-ts's output as much as about
+Bloodmoon's. Seeing it helps when you read a stack trace in Studio, or when you wonder what a line
+costs.
+
+## Every file is a module
+
+A file returns a table of what it exports. An exported `let` lives in that table, so that other
+modules see it change. Types and interfaces leave nothing behind:
+
+<RepoFile path="golden/projects/game/project/src/shared/counter.ts" title="src/shared/counter.ts" />
+<RepoFile path="golden/projects/game/made/out/shared/counter.luau" title="out/shared/counter.luau" lang="luau" lines={{ drop: ["-- Compiled with roblox-ts"] }} />
+
+A file that imports it gets that table with `TS.import`, as in
+[Your first project](/docs/first-project/).
+
+## What counts as false
+
+In TypeScript, `0`, `NaN` and `""` are false. In Luau, only `false` and `nil` are. When a test
+could see one of those values, roblox-ts spells the difference out. Here `x.qty` is a number and
+`x.tag` a string:
+
+<Compiled
+	name="basics"
+	as={["src/shared/inventory.ts", "out/shared/inventory.luau"]}
+	source={{ from: "for (const x of xs) {", to: /^\t}$/ }}
+	luau={{ from: "for _, x in xs do", to: /^\tend$/ }}
+/>
+
+`_value == _value` is false only for `NaN`. When the type says the value cannot be `0`, `NaN` or
+`""`, as for an object, the test stays short.
+
+## Array methods are macros
+
+`map`, `filter`, `push` and the other methods of arrays, strings, `Map` and `Set` are not
+functions that exist at run time. They are written out where you call them, between markers
+that name them.
+
+<Compiled
+	name="arrays"
+	as={["src/shared/scores.ts", "out/shared/scores.luau"]}
+	source={{ from: "const doubled = xs.map", count: 1 }}
+	luau={{ from: "local _arg0 = function(v)", to: "local doubled = _newValue" }}
+/>
+
+Arrays count from 0 in TypeScript and from 1 in Luau. The macro passes `_k - 1` as the index, and
+`xs[i]` becomes `xs[i + 1]`.
+
+## Optional chains
+
+Each `?.` becomes a test for `nil`, nested as deep as the chain goes. A method called through a
+chain keeps its object in a variable, to pass it as `self`.
+
+<Compiled
+	name="chains"
+	as={["src/shared/tree.ts", "out/shared/tree.luau"]}
+	source={{ from: "export function deep", to: /^}$/ }}
+	luau={{ from: "local function deep", to: /^end$/ }}
+/>
+
+## `switch`
+
+A `switch` becomes a `repeat … until true` block, so that `break` still works. Each case is an
+`if`.
+
+<Compiled
+	name="switches"
+	as={["src/shared/shapes.ts", "out/shared/shapes.luau"]}
+	source={{ from: "export function area", to: /^}$/ }}
+	luau={{ from: "local function area", to: /^end$/ }}
+/>
+
+## Classes
+
+A class is a table with a metatable. `new Point(1, 2)` becomes `Point.new(1, 2)`, which calls
+`constructor`. Methods take `self`, and are called with `:`. Statics are fields of the table.
+`toString` also becomes `__tostring`.
+
+<Compiled
+	name="classes_basic"
+	as={["src/shared/point.ts", "out/shared/point.luau"]}
+	source={{ from: "export class Point", to: /^}$/ }}
+	luau={{ from: "local Point", to: /^end$/ }}
+/>
+
+## `async` and `await`
+
+An `async` function is wrapped by `TS.async`, from the runtime library, and returns a Promise.
+`await` becomes `TS.await`, which yields the running thread until the Promise settles.
+
+<Compiled
+	name="async_functions"
+	as={["src/server/data.ts", "out/server/data.luau"]}
+	source={{ from: "export async function first", to: /^}$/ }}
+	luau={{ from: "local first = TS.async", to: /^end\)$/ }}
+/>
+
+## `try`, `catch` and `finally`
+
+`TS.try` runs the block, then the `catch` function if it threw, then `finally`.
+
+<Compiled
+	name="try_basics"
+	as={["src/server/save.ts", "out/server/save.luau"]}
+	source={{ from: "try {", count: 5 }}
+	luau={{ from: "TS.try(function()", to: /^end\)$/ }}
+/>
+
+## See what your code becomes
+
+To see what any code of yours becomes, compile one file:
+
+```sh
+bloodmoon file.ts
+```
+
+The Luau goes to the terminal. See [Command line](/docs/command-line/#one-file).

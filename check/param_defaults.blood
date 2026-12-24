@@ -21,14 +21,24 @@ pub fn Checker.open_default(mut c: Checker, a: syntax.Ast, func: u32, param: u32
     let quick = c.quick_call(a, init)
     if quick is .Some(_) { c.f.defaults[at].quiet = true }
     let whole = c.param_default(a, name, init)
-    // A pattern may ask a literal for what it does not have.
-    let ty = if a.nodes[name].data is .Ident(_) { c.widened(a, quick ?? whole) } else { quick ?? whole }
+    let ty = c.widened(a, quick ?? whole)
+    // Where a context may type the parameter, its type is settled before the pattern is read.
+    if ty != whole && !(a.nodes[name].data is .Ident(_)) && !has_context(a, func) { c.f.raw_defaults.insert(param, (ty, whole)) }
     let circular = c.f.defaults[at].circular
     c.f.defaults.truncate(at)
     if !takes_context(a, func) { c.tell_circled(param) }
     if !circular { return ty }
     c.param_circles(a, param)
     ANY
+}
+
+/// Notes that parameter `i` was asked for. A pattern that is only read later takes apart the type
+/// its default has for the callers.
+pub fn Checker.asked_first(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) {
+    let .Func { params, .. } = a.nodes[c.t.sigs[sig].node].data else { return }
+    let at = i
+    if params.len() > 0 && a.nodes[params[0]].data is .Param { name, .. } && a.nodes[name].data is .This { at += 1 }
+    if at < params.len() { let _ = c.f.raw_defaults.remove(params[at]) }
 }
 
 /// Reports the names in the pattern of `param` whose types go in a circle, once it is known that

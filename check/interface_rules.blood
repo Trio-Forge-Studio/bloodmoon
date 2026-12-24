@@ -71,16 +71,43 @@ priv fn Checker.leads_to(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut s
     false
 }
 
+/// The same by what the interfaces on the way got as their bases: in a circle, the one that is
+/// asked for last keeps its own.
+priv fn Checker.has_as_base(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    if c.b.syms[at].kind is .Class || c.b.syms[sym].kind is .Class { return c.leads_to(a, at, sym, mut seen) }
+    if !(c.b.syms[at].kind is .Interface) || !seen.insert(at) { return false }
+    if c.bases.lookup(at) is .None { let _ = c.bases_of(a, at, c.formal(a, at)) }
+    for base in c.bases.lookup(at) ?? [] {
+        if c.t.kinds[base] is .Ref { sym: up, .. } && (up == sym || c.has_as_base(a, up, sym, mut seen)) { return true }
+    }
+    false
+}
+
+/// The interface of the circle `sym` is in that is declared first, or `sym`. TypeScript checks
+/// that one first, so it is the one that loses its base, whatever was asked for before.
+pub fn Checker.first_of_circle(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if !(c.b.syms[sym].kind is .Interface) { return sym }
+    let round: Set<u32> = Set.new()
+    if !c.leads_to(a, sym, sym, mut round) { return sym }
+    let first = sym
+    let near: Set<u32> = Set.new()
+    let _ = c.leads_to(a, sym, NO_SYM, mut near)
+    for other in near.items_view() {
+        let back: Set<u32> = Set.new()
+        if c.b.syms[other].kind is .Interface && c.b.syms[other].decls[0] < c.b.syms[first].decls[0] && c.leads_to(a, other, sym, mut back) { first = other }
+    }
+    first
+}
+
 /// What the interfaces declared as `sym` extend, without what leads back to `sym`.
 pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
-    let all = c.listed_bases(a, sym)
-    let decl = c.b.syms[sym].decls[0]
-    if c.b.syms[sym].lib || a.origin(decl) != syntax.Origin.Module { return all }
     let out: Vec<u32> = []
-    for base in all {
+    // In a declaration file nobody is told: `interface Workspace extends Workspace`, which adds
+    // to the one of the library.
+    for base in c.listed_bases(a, sym) {
         if c.t.kinds[base] is .Ref { sym: up, .. } {
             let seen: Set<u32> = Set.new()
-            if up == sym || c.leads_to(a, up, sym, mut seen) { continue }
+            if up == sym || c.has_as_base(a, up, sym, mut seen) { continue }
         }
         out.push(base)
     }
@@ -221,8 +248,23 @@ priv fn Checker.agree_on(mut c: Checker, a: syntax.Ast, x: Prop, y: Prop) -> boo
 
 // ---- Several declarations ----
 
+/// Reports the overloads of a method that are optional where its first is not, or the reverse.
+priv fn Checker.optional_alike(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let first: Map<str, bool> = Map.new()
+    for m in members {
+        let .MMethod { key, opt, .. } = a.nodes[m].data else { continue }
+        let .Some(name) = c.key_name(a, key) else { continue }
+        if first.lookup(name) is .Some(model) {
+            if model != opt { c.report(key, 2386, "Overload signatures must all be optional or required.") }
+        } else {
+            first.insert(name, opt)
+        }
+    }
+}
+
 /// Reports the properties one declaration writes twice.
 priv fn Checker.twice_written(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    c.optional_alike(a, members)
     let seen: Map<str, u32> = Map.new()
     for m in members {
         let .MField { key, .. } = a.nodes[m].data else { continue }

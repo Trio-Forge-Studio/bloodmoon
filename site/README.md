@@ -1,0 +1,85 @@
+# Bloodmoon's website
+
+The landing page and the documentation, built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build) on the [DocKit](https://github.com/themefisher/dockit-astro)
+theme by Themefisher. `LICENSE` keeps DocKit's MIT notice. The site is fully static: no server
+code, no analytics, no tracking, and the fonts are served from the site itself.
+
+```sh
+npm ci
+npm run dev       # http://localhost:4321, reloads as you edit
+npm run build     # the site, in dist/
+npm run serve     # build, then serve dist/ as Cloudflare would, with wrangler dev
+npx astro check   # type-check the site
+```
+
+It needs Node 22.23 or later.
+
+## Where things are
+
+| Where | What |
+|---|---|
+| `src/pages/index.astro` | The landing page |
+| `src/pages/404.astro` | The page for an address that does not exist |
+| `src/content/docs/docs/` | The documentation, one MDX file a page. The sidebar is in `astro.config.mjs` |
+| `src/styles/tokens.css` | Every color and typeface. Change them there and nowhere else |
+| `src/assets/brand/`, `public/` | Copies of the files of `brand/`: the mark, the lockups and the icons |
+| `src/lib/golden.ts` | Reads the compiler's fixtures in `../golden` |
+| `src/components/docs/` | DocKit's layout for Starlight, and the components the pages use |
+| `wrangler.jsonc`, `public/_headers` | Cloudflare: static assets, the 404 page, cache headers |
+
+## The moon
+
+The landing page's moon is the painting of `brand/source/logo.png`, never retouched.
+`npm run moon -- ../brand/source/logo.png` crops its transparent margin and writes AVIF and WebP
+at 400 to 1040 pixels into `src/assets/brand/moon/`, with `moon.json`: the size of the crop and
+the line between the bulb and the falling drop. The page shows the picture twice, cut at that
+line, so that only the drop falls; with reduced motion, the painting shows whole and still. The
+same script draws the dry grain of the night (`grain.png`).
+
+## Examples come from the tests
+
+The code on the site is never typed in by hand. `src/lib/golden.ts` reads the fixtures of
+`golden/` while the site is built: the TypeScript of each fixture, and the Luau that roblox-ts
+makes of it, which Bloodmoon's tests require byte for byte. In a page:
+
+```mdx
+import { Compiled, Refused } from "../../../components/docs";
+
+<Compiled name="chains" as={["src/shared/tree.ts", "out/shared/tree.luau"]}
+          source={{ from: "export function deep", to: /^}$/ }}
+          luau={{ from: "local function deep", to: /^end$/ }} />
+<Refused name="luau" text="const x = n == 1;" as="src/shared/rules.ts" />
+```
+
+`from` and `to` pick the lines that contain a text or match a pattern. When a fixture changes,
+the page changes with it. When the lines can no longer be found, the build fails and says where,
+so the documentation cannot show output that is out of date.
+
+`as` is required: it names the files as a game would have them. A reader sees game code, never
+the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`
+comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
+
+### What a page may not show
+
+The pages speak of roblox-ts@next, never of the exact version, and never of the test folders.
+`src/lib/no-plumbing.mjs` fails the build when the HTML of a page holds `golden/` or `oracle/`
+(allowed in `how-it-works` and `contributing`) or `3.0.0-dev` (allowed in `contributing`).
+
+## Speed
+
+Right after the hero, the landing page shows a full build of the benchmark's medium game,
+without and with Flamework: time and peak memory, roblox-ts against Bloodmoon, and the time of
+a build again with nothing changed (the `noop` scenario), when every variant shown has it. Watch
+mode's figures are not shown. `Speed.astro`
+reads every `benchmark/results/*.json` while building, and takes each variant from the newest
+run that has it. A variant shows only when both builds finished and Bloodmoon wrote the same
+Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
+the smallest of the variants shown, rounded down.
+
+## Deploying
+
+Not yet: the owner decides when, and on which domain. `wrangler.jsonc` describes a Worker with
+static assets and no script. When the time comes, set `SITE_URL` to the address while building
+(it makes the social preview's link absolute), add a `routes` entry for the domain, and run
+`npx wrangler deploy`.

@@ -1,7 +1,7 @@
 // node oracle-transformers/setup.mjs
-// Installs rbxts-transform-debug, in this checkout. It is GitHub's main, which npm builds here:
-// npm's own 2.2.0 crashes on a `$dbg` whose value is used. `golden/projects.mjs` runs it with
-// the TypeScript of roblox-ts, as its own crashes with that.
+// Installs rbxts-transform-debug and rbxts-transform-env, in this checkout. The first is GitHub's
+// main, which npm builds here: npm's own 2.2.0 crashes on a `$dbg` whose value is used.
+// `golden/projects.mjs` runs them with the TypeScript of roblox-ts, as their own crashes with that.
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";

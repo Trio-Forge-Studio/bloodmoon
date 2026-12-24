@@ -24,6 +24,7 @@ pub fn Pass.error(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.s
     if args.len() == 0 { fail Refused { text: "$$error needs a message" } }
     let at = w.prefix(a, id)
     let first = args[0]
+    w.stays_whole(a, first)?
     let whole = operand_wraps(a, .Add, .Same(first), false, 2)
     w.edit(a.nodes[id].start, a.nodes[first].start, "error($at + ${if whole { "(" } else { "" }}")
     for x in args { w.visit(a, x) }
@@ -97,10 +98,14 @@ pub fn Pass.dbg(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys
     let end = a.nodes[id].end
     if !w.s.enabled {
         if is_alone && !(a.nodes[value].data is .Call { .. }) { return w.replace(a, id, "void undefined", .Void) }
+        w.stays_whole(a, value)?
         let around = w.wrapped(a, id, .Same(value), a.text(value))
         w.edit(start, a.nodes[value].start, around.0.clone())
+        w.edits.append_cloned(w.beside.place(value))
+        let from = w.edits.len()
         // Like the original, a macro that is all of the value is not looked at.
         w.visit_below(a, value)
+        if w.beside.fit(a, value, mut w.edits, from) is .Some(text) { fail Refused { text } }
         w.edit(a.nodes[value].end, end, around.1.clone())
         return
     }
@@ -123,6 +128,12 @@ pub fn Pass.dbg(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys
     w.edit(start, a.nodes[value].start, "$name(")
     w.visit(a, value)
     w.edit(a.nodes[value].end, end, ")")
+}
+
+/// Refuses an expression that rbxts-transform-env makes one of another shape, where parentheses
+/// depend on that.
+priv fn Pass.stays_whole(w: Pass, a: syntax.Ast, id: u32) fails { Refused } {
+    if w.beside.has(id) && !(a.nodes[id].data is .Call { .. }) { fail Refused { text: flamework.CLASH.clone() } }
 }
 
 /// The body of a function that prints its parameter `value`.

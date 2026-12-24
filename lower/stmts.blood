@@ -12,7 +12,7 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
     for id in ids {
         let before: Vec<luau.Stmt> = []
         let done = l.statement(a, mut before, id)
-        for text in syntax.leading_comments(a.files[file].text, a.nodes[id].full) { out.push(.Comment(comment_text(text))) }
+        for text in syntax.leading_comments(a.files[file].text, a.nodes[id].full) { out.push(.Comment(comment_text(if l.place.is_printed { printed_comment(a, id, false, text) } else { text }))) }
         l.push_hoists(mut out, id)
         out.append_move(move before)
         let stops = ends_final(done)
@@ -23,19 +23,21 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
     // Comments before the closing brace, or the end of the file.
     if a.nodes[parent].data is .Block(_) | .File(_) {
         // `ids` may be only the first of its statements.
-        last_comments(a, parent, mut out)
+        last_comments(a, parent, l.place, mut out)
     }
     out
 }
 
-/// Adds the comments before the last token of `id`.
-priv fn last_comments(a: syntax.Ast, id: u32, mut out: Vec<luau.Stmt>) {
+/// Adds the comments before the last token of `id`. Flamework makes a new list of the statements of a
+/// file, and the printer only writes what comes after them for the old one.
+priv fn last_comments(a: syntax.Ast, id: u32, place: Place, mut out: Vec<luau.Stmt>) {
     let all = a.children(id)
     let from: u32 = if all.len() > 0 { a.nodes[all[all.len() - 1]].end } else if a.nodes[id].data is .Block(_) { a.nodes[id].start + 1 } else { 0 }
     match a.nodes[id].data {
-        .Block(_) | .File(_) => {}
+        .Block(_) => {}
+        .File(_) => if place.cuts_end { return }
         .While { .. } | .For { .. } | .ForOf { .. } | .If { .. } | .Try { .. } | .Catch { .. } => {
-            if all.len() > 0 { last_comments(a, all[all.len() - 1], mut out) }
+            if all.len() > 0 { last_comments(a, all[all.len() - 1], place, mut out) }
             return
         }
         // `foo() /* here */;`
@@ -44,7 +46,7 @@ priv fn last_comments(a: syntax.Ast, id: u32, mut out: Vec<luau.Stmt>) {
         }
         _ => { return }
     }
-    for text in syntax.leading_comments(a.files[a.file_of(id)].text, from) { out.push(.Comment(comment_text(text))) }
+    for text in syntax.leading_comments(a.files[a.file_of(id)].text, from) { out.push(.Comment(comment_text(if place.is_printed { printed_comment(a, id, a.nodes[id].data is .Block(_), text) } else { text }))) }
 }
 
 /// Declares the variables used before the statement that declares them.
@@ -62,7 +64,7 @@ pub fn Lower.nested(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
     let up = a.parent(id)
     let out = l.statements(a, up, [id])
     // roblox-ts looks at the last token of the statement around it, which may be an `else`'s.
-    if a.nodes[up].data is .If { no: .Some(no), .. } && no != id && !ends_final(out) { last_comments(a, no, mut out) }
+    if a.nodes[up].data is .If { no: .Some(no), .. } && no != id && !ends_final(out) { last_comments(a, no, l.place, mut out) }
     out
 }
 

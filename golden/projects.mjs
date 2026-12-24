@@ -4,7 +4,8 @@
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
-// NAME/env.txt         environment variables, a line `NAME=VALUE` for each
+// NAME/env.txt         environment variables, a line `NAME=VALUE` for each. `dot-env` in the project
+//                      stands for its `.env`
 // NAME/cases.txt       `=== a case`, then files that replace or join the project's: `--- PATH`
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
@@ -123,8 +124,10 @@ async function build(name, extra) {
 		// It remembers what it read, for as long as it is loaded.
 		for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
 	}
-	// Git does not keep a folder of its own name.
-	if (fs.existsSync(path.join(dir, "dot-git"))) fs.renameSync(path.join(dir, "dot-git"), path.join(dir, ".git"));
+	// Git does not keep a folder of its own name, and a file of the other could be a real one.
+	for (const own of ["git", "env"]) {
+		if (fs.existsSync(path.join(dir, `dot-${own}`))) fs.renameSync(path.join(dir, `dot-${own}`), path.join(dir, `.${own}`));
+	}
 	const read = file => (fs.existsSync(path.join(here, name, file)) ? fs.readFileSync(path.join(here, name, file), "utf8") : "");
 	let args = read("args.txt");
 	let env = read("env.txt");
@@ -134,7 +137,7 @@ async function build(name, extra) {
 		else put(path.join(dir, file), text);
 	}
 	const variables = env.split("\n").filter(line => line !== "").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
-	const other = configs().match(/rbxts-transform-debug/g);
+	const other = configs().match(/rbxts-transform-(?:debug|env)\b/g);
 	for (const one of new Set(other)) {
 		if (!fs.existsSync(path.join(others, one))) throw new Error("run `node oracle-transformers/setup.mjs` first");
 		// What it declares is in the project, for `blood test` too.
@@ -142,14 +145,18 @@ async function build(name, extra) {
 	}
 	if (other !== null) {
 		// They remember what they read as well, `package.json` included.
-		for (const f of Object.keys(load.cache)) if (/rbxts-transform-|git-repo-info/.test(f) || f.endsWith(`${path.sep}package.json`)) delete load.cache[f];
+		for (const f of Object.keys(load.cache)) if (/rbxts-transform-|git-repo-info|dotenv/.test(f) || f.endsWith(`${path.sep}package.json`)) delete load.cache[f];
 		globalThis.Date = Then;
 	}
+	// `.env` ends up there too, and nothing of this machine's may count.
+	const around = { ...process.env };
+	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
 	const done = await rbxtsc(args.split(/\s+/).filter(a => a !== ""));
 	globalThis.Date = realDate;
-	for (const [k] of variables) delete process.env[k];
+	for (const k of Object.keys(process.env)) delete process.env[k];
+	Object.assign(process.env, around);
 	const said = slashes(done.said.replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(new RegExp(`${slashes(dir)}/`, "gi"), "");
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);

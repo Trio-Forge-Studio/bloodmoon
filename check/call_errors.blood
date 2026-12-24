@@ -76,6 +76,16 @@ pub fn Checker.no_overload(mut c: Checker, a: syntax.Ast, id: u32, failed: Vec<T
     if together { c.report_over(at, place, 2769, move text) } else { c.report_over(id, call_place(a, id), 2769, move text) }
 }
 
+/// Whether the arguments of the call `id` lack their `)`.
+priv fn is_cut_short(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Call { .. } => !a.text(id).ends_with(")")
+        // `new A` has none, which is as good as `new A()`.
+        .New { callee, .. } => a.text(id).ends_with("(") || (a.text(id).len() > (a.nodes[callee].end - a.nodes[id].start).to_u64() && !a.text(id).ends_with(")") && !a.text(id).ends_with(">"))
+        _ => false
+    }
+}
+
 /// Reports a number of arguments that none of `sigs` can take.
 pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32>, given: Vec<Arg>) {
     for g in given {
@@ -88,7 +98,7 @@ pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     }
     let n = given.len()
     // TypeScript waits for the end of a list that lacks its `)`.
-    if a.nodes[id].data is .Call { .. } && !a.text(id).ends_with(")") && sigs.any({ s => n <= c.param_count(s) }) { return }
+    if is_cut_short(a, id) && sigs.any({ s => n <= c.param_count(s) }) { return }
     let least = c.min_args(a, sigs[0])
     let most: u64 = 0
     // The nearest counts that would do, below and above.

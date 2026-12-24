@@ -96,7 +96,10 @@ pub fn Parser.inside(p: Parser, i: u64, end: u64) -> str {
     let from = p.toks[i].start.to_u64() + 1
     // One that is never closed can be shorter than its marks.
     if p.toks[i].end.to_u64() < from + end { return "" }
-    p.src[from..p.toks[i].end.to_u64() - end].clone()
+    let to = p.toks[i].end.to_u64()
+    // One that the end of the file cuts off has no quote there.
+    if end == 1 && to == p.src.len() && !(p.src.byte(to - 1) is '`' | '"' | '\'') { return p.src[from..to].clone() }
+    p.src[from..to - end].clone()
 }
 
 /// Whether token `i` is the word `w`. The length alone tells most words apart.
@@ -662,7 +665,7 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
     while p.more() {
         let from = p.pos
         let decorators = p.decorators()?
-        let marks = p.modifiers(true)
+        let marks = p.modifiers(true, false)
         let made = member_mods_of(marks)
         let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
         let rest = p.eat(.Ellipsis)
@@ -674,7 +677,7 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
         } else {
             name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
             // A word that cannot be a name is stepped over when it could have been a modifier.
-            if p.ast.is_missing(name) && marks.len() == 0 && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
+            if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
         }
         let opt = p.eat(.Question)
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
@@ -1090,8 +1093,14 @@ pub fn Parser.template(mut p: Parser) -> u32 fails { Syntax } {
         if p.eat(.TplMid) {
             texts.push(p.inside(at, 2))
         } else {
-            texts.push(if p.at(.TplTail) { p.inside(at, 1) } else { "" })
-            p.expect(.TplTail, "}")
+            if p.eat(.TplTail) {
+                texts.push(p.inside(at, 1))
+                break
+            }
+            texts.push("")
+            p.leave_template(from)
+            p.reach(p.pos)
+            p.lacks("}")
             break
         }
     }

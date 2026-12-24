@@ -1,0 +1,62 @@
+namespace bloodmoon
+
+const ENV_PACKAGE: str = "export namespace $$env {\n\texport function string(name: string): string | undefined;\n\texport function string(name: string, defaultValue: string): string;\n\texport function boolean(name: string): boolean;\n\texport function number(name: string): number | undefined;\n}\nexport const $$NODE_ENV: string;\n"
+const ENV_OPTIONS: str = "\"allowSyntheticDefaultImports\": true, \"downlevelIteration\": true, \"module\": \"commonjs\", \"moduleDetection\": \"force\", \"moduleResolution\": \"Node\", \"noLib\": true, \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
+
+/// What a project of one file says, when the environment has `TOKEN` and `PIN` and `.env` has
+/// `FILE`.
+priv fn said_with_env(plugin: str, text: str, style: report.Style) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, NotInstalled } {
+    let shared = installed()?
+    let variables = std.sys.EnvMap.from([("TOKEN", "hush-hush"), ("PIN", "4242")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move variables), std.sys.Clock.Test } {
+        put("/work/project/tsconfig.json", "{ \"compilerOptions\": { $ENV_OPTIONS, \"plugins\": [$plugin] } }")?
+        put("/work/project/package.json", "{ \"name\": \"@me/package\" }")?
+        put("/work/project/.env", "FILE=\"also a secret\"\n")?
+        for p in ["types", "compiler-types"] { put("/work/project/node_modules/@rbxts/$p/index.d.ts", "")? }
+        put("/work/project/node_modules/rbxts-transform-env/package.json", "{ \"types\": \"index.d.ts\" }")?
+        put("/work/project/node_modules/rbxts-transform-env/index.d.ts", ENV_PACKAGE)?
+        put("/work/project/src/a.ts", text)?
+        let held = project.Held { given: .Some(shared.clone()) }
+        try { project.build_with(project.command(["--type", "package"], "/work/project")?, mut held)?.show(style) } catch { why => why.show(style) }
+    }
+}
+
+priv fn default_env(text: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, NotInstalled } { said_with_env("{ \"transform\": \"rbxts-transform-env\" }", text, .Pretty)? }
+
+test "no problem shows what the environment has" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let said = default_env("import { $$env } from \"rbxts-transform-env\";\nclass A { readonly a = $$env.string(\"TOKEN\"); readonly b = $$env.number(\"PIN\"); readonly c = $$env.string(\"FILE\") }\nconst all = new A();\nif (all.a === \"x\" || all.b === 1 || all.c === \"y\") print($$env.string(\"TOKEN\"));\n")?
+        assert said.contains("types '\"***\"' and '\"x\"' have no overlap")
+        assert said.contains("types '***' and '1' have no overlap")
+        for secret in ["hush", "4242", "also a secret"] { assert !said.contains(secret) }
+    }
+}
+
+test "what rbxts-transform-env cannot do is told where it is" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for text in [
+            "import { $$NODE_ENV } from \"rbxts-transform-env\";\nexport { $$NODE_ENV };",
+            "import { $$env } from \"rbxts-transform-env\";\nif ($$env.string(\"GONE\", `$${$$env.string(\"TOKEN\") ?? 1}`)) print(1);",
+            "import { $$env } from \"rbxts-transform-env\";\nprint($$env.string(1 as never as string));",
+        ] {
+            let said = default_env(text)?
+                assert said.contains("src/a.ts:")
+            assert said.contains("Bloodmoon does not support") || said.contains("Not supported: ")
+            assert !said.contains("hush")
+        }
+    }
+}
+
+test "a variable that is asked for and not there is named" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let options = "{ \"transform\": \"rbxts-transform-env\", \"expectedVariables\": { \"TOKEN\": \"error\", \"FILE\": \"error\", \"GONE\": [\"error\", \"ask Ada\"], \"LOST\": \"errorOnProduction\", \"SPARE\": \"warn\" } }"
+        let said = said_with_env(options, "import { $$env } from \"rbxts-transform-env\";\nprint($$env.string(\"TOKEN\"));\n", .Plain)?
+        assert said == "error: rbxts-transform-env expects the environment variable \"GONE\": ask Ada\nerror: rbxts-transform-env expects the environment variable \"LOST\""
+    }
+}
+
+test "a file of variables is read as dotenv reads it" {
+    let found = env.parse("A=1\n# B=2\n  C = \" two \\n\" \r\nD='x' # y\rE=\"\nF='\\n'\nexport G=1\nH I=1\nA=3\nJ=\nK==a=b")
+    let shown = std.text.join(["${v.0}[${v.1}]" for v in found], " ")
+    assert shown == "A[3] C[\" two \\n\"] D['x' # y] E[\"] F[\\n] J[] K[=a=b]"
+}

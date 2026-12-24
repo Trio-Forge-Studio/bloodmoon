@@ -154,6 +154,23 @@ test "only what a change reaches is made anew" {
     }
 }
 
+test "a change to what a global declaration imports reaches every file" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/src/m.ts", "export type M = number;\n")?
+        write_at("$HOME/src/g.ts", "import type { M } from \"./m\";\ndeclare global {\n\tinterface Kept { m: M }\n}\nexport {};\n")?
+        write_at("$HOME/src/u.ts", "export const twice = (k: Kept) => k.m + k.m;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/u.luau")?.contains("k.m + k.m")
+        write_at("$HOME/src/m.ts", "export type M = string;\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/u.luau")?.contains("k.m .. k.m")
+    }
+}
+
 /// Whether nothing is kept for the next build: a build begins by taking away what there was.
 priv fn forgot() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { kept()? == "building\n" }
 
@@ -186,6 +203,22 @@ test "what a macro reads counts for the next build" {
         write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"plugins\": [{ \"transform\": \"rbxts-transform-debug\", \"environmentRequires\": { \"STAGE\": true } }] } }")?
         assert again(shared).is_ok
         assert forgot()?
+        // Nothing of the environment stays, wherever it is from.
+        write_at("$HOME/node_modules/rbxts-transform-env/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$HOME/node_modules/rbxts-transform-env/index.d.ts", "export namespace $$env { export function string(name: string): string | undefined }\nexport const $$NODE_ENV: string;\n")?
+        write_at("/work/.env", "TOKEN=hush-hush\n")?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"plugins\": [{ \"transform\": \"rbxts-transform-env\" }] } }")?
+        write_at("$HOME/src/a.ts", "import { $$env } from \"rbxts-transform-env\";\nexport const a = $$env.string(\"TOKEN\");\n")?
+        assert again(shared).is_ok
+        assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("\"hush-hush\"")
+        assert forgot()?
+        write_at("/work/.env", "TOKEN=other\n")?
+        assert again(shared).is_ok
+        assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("\"other\"")
+        // Where nothing asks for it, builds are kept as ever.
+        write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+        assert again(shared).is_ok
+        assert stands(shared)?
     }
 }
 

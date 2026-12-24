@@ -172,3 +172,42 @@ print(guard<Bank>());
 		"plugins": [{ "transform": "rbxts-transformer-flamework", "salt": "bloodmoon" }]
 	}
 }
+=== the metadata of a serializer, by conditional types of a declaration file
+--- src/shared/meta.d.ts
+type Mask<V, T> = T extends object ? V & Reconstruct<T> : V;
+type IsLiteral<T> = T extends undefined ? true : T extends string ? (Mask<string, T> extends T ? false : true) : T extends number ? (Mask<number, T> extends T ? false : true) : T extends boolean ? true : false;
+type IsUnion<T, U = T> = true extends (T extends T ? (U extends T ? never : true) : never) ? true : false;
+type Single<T> = { [K in keyof T]: true extends IsUnion<T[K]> ? never : K }[keyof T];
+type Literal<T> = { [K in keyof T]: true extends IsLiteral<T[K]> ? K : never }[keyof T];
+type Shared<T> = UnionToIntersection<T extends T ? [Single<T> & Literal<T>] : never>[never];
+type Unique<T, D extends keyof T, U extends T = T> = D extends D ? ((T extends T ? (T[D] extends Exclude<U, T>[D] ? unknown : D) : never) extends D ? D : never) : never;
+type Tag<T> = Unique<T, Shared<T>>;
+type AllLiteral<T> = [boolean, NonNullable<T>] extends [NonNullable<T>, boolean] ? false : (T extends T ? (T extends undefined ? true : IsLiteral<T> extends true ? true : false) : never) extends true ? true : false;
+export type Meta<T> = AllLiteral<T> extends true
+	? ["literal", NonNullable<T>[], undefined extends T ? 1 : 0]
+	: undefined extends T ? ["optional", Meta<NonNullable<T>>]
+	: [T] extends [boolean] ? ["boolean"]
+	: [T] extends [number] ? ["number"]
+	: [T] extends [string] ? ["string"]
+	: [T] extends [[...infer A]] ? ["tuple", { [K in keyof A]: Meta<A[K]> }]
+	: [T] extends [(infer V)[]] ? ["array", Meta<V>]
+	: [T] extends [ReadonlyMap<infer K, infer V>] ? ["map", Meta<K>, Meta<V>]
+	: true extends IsUnion<T> ? (Tag<T> extends never ? ["either", (T extends T ? Meta<T> : never)[]] : ["union", Tag<T>, (Tag<T> extends infer D ? (T extends T ? [T[D & keyof T], Meta<Omit<T, D & keyof T>>] : never) : never)[]])
+	: ["object", { [K in keyof T]-?: [K, Meta<T[K]>] }[keyof T][]];
+export {};
+--- src/shared/uses.ts
+import { Meta } from "./meta";
+
+type Many<T> = T & { _flamework_macro_many: T };
+
+/** @metadata macro */
+function serializer<T>(meta?: Many<Meta<T>>) {
+	return meta;
+}
+type Change = { type: "set"; key: string; value: number } | { type: "delete"; key: string };
+
+print(serializer<boolean>(), serializer<"x" | "y">(), serializer<"x" | undefined>(), serializer<boolean | undefined>());
+print(serializer<{ full: boolean; changes: Change[] }>());
+print(serializer<{ on: boolean; mode: "a" | "b" | "c"; level?: 1 | 2; name: string }>());
+print(serializer<[value: boolean, by: Change]>(), serializer<Map<string, boolean>>());
+print(serializer<{ a: number } | { b: string }>());

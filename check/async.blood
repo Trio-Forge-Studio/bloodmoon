@@ -154,6 +154,30 @@ pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option
     if mods_of(a, func).is_async { .Some(c.unpromised(a, outer)) } else { ty }
 }
 
+/// The members of `ty`, which the context asks `func` to return, that an async function or a
+/// generator can return.
+pub fn Checker.returnable(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> Option<u32> {
+    let steps = is_generator(a, func)
+    if !c.t.is_union(ty) || !(steps || mods_of(a, func).is_async) { return .Some(ty) }
+    let kept: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let open = p == ANY || p == UNKNOWN || p == VOID || c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. }
+        if open || (if steps { c.takes_generator(a, p) } else { c.unpromised(a, p) != p }) { kept.push(p) }
+    }
+    if kept.len() == 0 { .None } else { .Some(c.t.union(kept)) }
+}
+
+/// Which literals the callers of `sig` see, where its body may return `wanted`. A context that
+/// allows more than what `sig` makes says nothing of them.
+pub fn Checker.literals_wanted(mut c: Checker, a: syntax.Ast, sig: u32, wanted: Option<u32>) -> Option<u32> {
+    let func = c.t.sigs[sig].node
+    let whole: Option<u32> = if c.f.made.get_view(sig) is .Some(made) { made.wanted } else { .None }
+    let .Some(to) = whole else { return wanted }
+    if !c.t.is_union(to) { return wanted }
+    if is_generator(a, func) { return if c.generated(a, to) is .Some(of) { .Some(of.returns) } else { .None } }
+    if mods_of(a, func).is_async { .None } else { wanted }
+}
+
 /// Reports `node` when a promise cannot settle to `ty`, because that has a method `then`.
 /// Answers whether it can.
 priv fn Checker.no_then(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> bool {

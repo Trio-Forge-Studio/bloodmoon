@@ -1,0 +1,118 @@
+---
+title: Command line
+description: "Every option of the bloodmoon command, for a whole project and for one file."
+---
+
+import { Usage } from "../../../components/docs";
+
+`bloodmoon` builds a project, as `rbxtsc` does, or compiles one file. This is what it prints
+about itself:
+
+<Usage />
+
+## A project
+
+```sh
+bloodmoon [build] [-p DIR] [OPTIONS]
+```
+
+With no arguments, Bloodmoon builds the project of the current folder. `build` in front is
+accepted and changes nothing.
+
+| Option | What it does | Default |
+|---|---|---|
+| `-p DIR`, `--project DIR` | The project: a folder, or a `tsconfig.json` file. For a folder, Bloodmoon uses the nearest `tsconfig.json` in it or above it | `.` |
+| `--type game\|model\|package` | What the project is. See [project types](/docs/configuration/#project-types) | worked out |
+| `-i DIR`, `--includePath DIR` | Where to write the runtime library | `include` beside `tsconfig.json` |
+| `--rojo FILE` | The Rojo project to use | found, see [Rojo projects](/docs/rojo/) |
+| `--noInclude` | Do not write the runtime library | off |
+| `--luau` | Name the output files `.luau`. `--no-luau` names them `.lua` | on |
+| `--writeOnlyChanged` | Leave a file alone when its new content is the same | off |
+| `--writeTransformedFiles` | When a transformer runs, also write what it made of each file, as `NAME.transformed.ts` | off |
+| `--allowCommentDirectives` | Accept `@ts-ignore`, `@ts-expect-error` and `@ts-nocheck` | off |
+| `--optimizedLoops` | Turn simple `for` loops into numeric Luau loops. It cannot be turned off yet | on |
+| `--logTruthyChanges` | Warn of each test that asks more of a value than Luau does, such as `if (n)` for a number | off |
+| `-w`, `--watch` | Go on, and build again after each change. See [watch mode](#watch-mode) | off |
+| `--usePolling` | With `-w`: look at the files' times, instead of being told of changes | off |
+| `--cores N` | Check and compile on `N` cores. One takes less memory, but longer for a large project | up to 4 on Windows for a large project; 1 otherwise |
+| `--verbose` | Accepted. It prints nothing more yet | off |
+| `--json` | Print the problems as JSON, see [Error messages](/docs/errors/#json) | off |
+
+Paths given on the command line start from the current folder.
+
+When nothing changed since the last build, Bloodmoon prints what that build printed and stops.
+After a change, it compiles only the files the change can reach. Projects with `declaration` are
+still compiled whole. For this it keeps two small files in
+`node_modules/.cache/bloodmoon`, which you can delete at any time.
+
+### How options are written
+
+They are spelled as in `rbxtsc`:
+
+- in camel case or with dashes: `--noInclude` and `--no-include` are the same;
+- a switch takes `--x`, `--x=true`, `--x false`, or `--no-x` to turn it off;
+- a value takes `--x=VALUE` or `--x VALUE`;
+- the short forms are `-p`, `-i` and `-w`.
+
+The command line wins over the `rbxts` section of `tsconfig.json`. Any other option stops the
+build with `Unknown argument: …`.
+
+### Not yet
+
+| Option | What happens |
+|---|---|
+| `--no-optimizedLoops` | Refused: ``Bloodmoon does not support turning `optimizedLoops` off`` |
+| `--version` | `Unknown argument` |
+
+## Watch mode
+
+```sh
+bloodmoon -w
+```
+
+With `-w`, Bloodmoon builds, then waits, and builds again each time you save. It prints what
+`rbxtsc -w` prints, and sees a save within a third of a second. As with `rbxtsc`, a change to
+`node_modules` or to the output does not start a build, but the next build takes it in.
+
+Bloodmoon is told of changes by the system. Where the system does not tell, as on some network
+drives or for Windows folders seen from WSL, the first save can take ten seconds to be seen.
+`--usePolling` looks at the files' times instead: it sees every save at once, but keeps the
+processor busier.
+
+## One file
+
+```sh
+bloodmoon FILE.ts [-o FILE.luau] [--project DIR] [--json]
+```
+
+Compiles one file without a project. The Luau goes to `FILE.luau` with `-o`, or to the terminal
+without it. This is useful to see what a piece of code becomes.
+
+- The declarations come from the nearest folder around the file whose `node_modules` has
+  `@rbxts/compiler-types`. `--project DIR` names another folder.
+- No `tsconfig.json` is read.
+- Imports of the runtime library point at `ReplicatedStorage.rbxts_include.RuntimeLib`.
+- `@ts-ignore` and its kind are always refused.
+
+If no folder has the packages:
+
+```txt
+error bloodmoon: no folder around DIR has @rbxts/compiler-types in its node_modules
+```
+
+`--types`, `--order`, `--tree` and `--declarations` print the type of everything in a file, its
+unions and where their members came from, its syntax tree, and its declarations as a `.d.ts`
+file has them. `--batch` is for the compiler's own
+tests. They are there for work on the compiler itself.
+
+## What it prints, and exit codes
+
+In a terminal, problems show with the line of code they are about, underlined, in color. Set
+`NO_COLOR` to turn the colors off. When the output is not a terminal, each problem is one line.
+[Error messages](/docs/errors/) shows both, and the JSON form.
+
+| Code | Meaning |
+|---|---|
+| `0` | Built. Warnings, if any, went to the error output |
+| `1` | The program has problems, or a file could not be read or written |
+| `2` | The command line was wrong; the usage was printed |

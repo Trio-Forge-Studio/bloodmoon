@@ -9,6 +9,7 @@ priv fn Checker.wants_tuple(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
         // A type mapped over a parameter keeps what it is given apart.
         if c.t.kinds[p] is .Mapped { .. } && c.is_generic_mapped(a, p) && c.t.kinds[c.map_keys(a, p)] is .Keyof(_) { return true }
         if c.t.is_object(p) && c.prop(a, p, "0") is .Some(_) { return true }
+        if !c.t.is_primitive(p) && c.prop(a, p, "length") is .Some(size) && c.t.parts(c.read_type(size)).all({ n => c.t.kinds[n] is .NumLit { .. } }) { return true }
     }
     false
 }
@@ -21,6 +22,10 @@ priv fn Checker.element_want(mut c: Checker, a: syntax.Ast, wanted: Option<u32>,
     let out: Vec<u32> = []
     for part in c.t.parts(w) {
         if c.t.is_primitive(part) { continue }
+        if i < (first ?? n) && c.t.kinds[part] is .Inter(_) && c.wanted_prop(a, .Some(part), "$i") is .Some(ty) {
+            out.push(ty)
+            continue
+        }
         let kind = c.t.kinds[c.list_of(part)].clone()
         if kind is .Tuple { items, form } {
             let fixed = c.tuple_fixed(items, form)
@@ -55,7 +60,14 @@ priv fn Checker.element_want(mut c: Checker, a: syntax.Ast, wanted: Option<u32>,
             out.push(ty)
         }
     }
-    if out.len() == 0 || out.contains(PATTERN_ANY) { .None } else { .Some(c.t.union(out)) }
+    if out.len() == 0 || out.contains(PATTERN_ANY) { .None } else { .Some(c.asked_by_any(out)) }
+}
+
+/// What the members of a union ask for between them. Beside what others ask for, a member that
+/// takes anything asks for nothing.
+priv fn Checker.asked_by_any(mut c: Checker, types: Vec<u32>) -> u32 {
+    let asked = [ty for ty in types if ty != UNKNOWN && ty != ANY]
+    c.t.union_kept(if asked.len() > 0 { asked } else { types })
 }
 
 pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<u32>, wanted: Option<u32>) -> u32 {
@@ -63,7 +75,8 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
     let for_funcs = c.want_of_funcs(a, id, wanted)
     let bounded = for_funcs is .Some(_)
     if for_funcs is .Some(w) { for_funcs = .Some(c.members_wanted(a, w, true)) }
-    let is_tuple = a.nodes[a.parent(id)].data is .Spread(_) && a.nodes[a.parent(a.parent(id))].data is .Call { .. } | .New { .. }
+    let up = a.parent(a.skip_up(id))
+    let is_tuple = a.nodes[up].data is .Spread(_) && a.nodes[a.parent(up)].data is .Call { .. } | .New { .. }
     if target is .Some(t) && c.wants_tuple(a, t) { is_tuple = true }
     let fixed = c.in_const(a, id, wanted)
     let first: Option<u64> = .None
@@ -156,7 +169,7 @@ pub fn Checker.add_site(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, want:
 }
 
 /// Whether the type of `expr` alone can tell the members of a union apart.
-priv fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
+pub fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
     match a.nodes[expr].data {
         .Str(_) | .Num(_) | .TplText(_) | .Tpl { .. } | .True | .False | .Null | .Ident(_) => true
         .Member { object, .. } => tells_apart(a, object)
@@ -171,7 +184,11 @@ pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wa
     let .Some(w) = wanted else { return .None }
     let whole = c.members_wanted(a, w, as_sig)
     if whole == ANY { return .None }
-    if !c.t.is_union(whole) { return .Some(whole) }
+    if !c.t.is_union(whole) {
+        // To TypeScript, `T | undefined` is a union some member of which has none of them.
+        if c.t.parts(w).len() > 1 { c.meet_keys(a, props) }
+        return .Some(whole)
+    }
     let names: Vec<str> = []
     let types: Vec<u32> = []
     let there: Vec<str> = []
@@ -225,9 +242,7 @@ pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, n
         }
     }
     if types.len() == 0 || types.contains(PATTERN_ANY) { return .None }
-    // Beside what others ask for, a member that takes anything asks for nothing.
-    let asked = [ty for ty in types if ty != UNKNOWN && ty != ANY]
-    .Some(c.t.union(if asked.len() > 0 { asked } else { types }))
+    .Some(c.asked_by_any(types))
 }
 
 /// What `name` is asked to be by an intersection. An index signature has a say only when no
@@ -302,7 +317,10 @@ priv fn Checker.optional_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<st
     for p in c.all_props(a, parts[0]) {
         let opt = p.opt
         let every = for i in 1..parts.len() {
-            let .Some(q) = c.prop(a, parts[i], p.name) else { break false }
+            let .Some(q) = c.prop(a, parts[i], p.name) else {
+                c.meet_text(p.name)
+                break false
+            }
             opt = opt || q.opt
         } else {
             true

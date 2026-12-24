@@ -163,7 +163,10 @@ pub fn Checker.member_slot(mut c: Checker, a: syntax.Ast, sym: u32, i: u64) -> u
         .MField { ty: written, .. } => {
             if written is .Some(t) { ty = c.type_node(a, t) }
             // The library writes `iterator: symbol`, and TypeScript knows better.
-            if ty == SYMBOL && c.is_lib(decls[0]) && c.b.syms[sym].name == "SymbolConstructor" { ty = c.t.unique_symbol(decls[0], c.ops.members[m].slots[i].name) }
+            if ty == SYMBOL && c.is_lib(decls[0]) && c.b.syms[sym].name == "SymbolConstructor" {
+                ty = c.t.unique_symbol(decls[0], c.ops.members[m].slots[i].name)
+                let _ = c.t.well_known.insert(ty)
+            }
         }
         .MAccessor { .. } => { ty = c.accessor_pair(a, decls) }
         _ => {}
@@ -254,6 +257,10 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     if c.b.syms[sym].kind is .Class { let _ = c.own_shape(a, sym) }
+    if c.bases.lookup(sym) is .None {
+        let first = c.first_of_circle(a, sym)
+        if first != sym && c.bases.lookup(first) is .None { let _ = c.bases_of(a, first, c.formal(a, first)) }
+    }
     if c.bases.lookup(sym) is .None {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
@@ -465,6 +472,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             let some = false
             for i in items {
                 let .Some(p) = c.prop_for(a, i, name, i) else {
+                    c.meet_text(name)
                     let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
                     types.push(ty)
                     continue
@@ -562,7 +570,10 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
                 }
                 let whole = p.clone()
                 let shared = for other in items {
-                    let .Some(q) = c.has_prop(a, other, p.name) else { break false }
+                    let .Some(q) = c.has_prop(a, other, p.name) else {
+                        c.meet_text(p.name)
+                        break false
+                    }
                     whole.opt = whole.opt || q.opt
                     whole.readonly = whole.readonly || q.readonly
                 } else {
@@ -608,7 +619,10 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
         .Union(items) => {
             let whole: Option<Prop> = .None
             for i in items {
-                let .Some(p) = c.has_prop(a, i, name) else { return .None }
+                let .Some(p) = c.has_prop(a, i, name) else {
+                    c.meet_text(name)
+                    return .None
+                }
                 let out = whole ?? p.clone()
                 out.opt = out.opt || p.opt
                 out.readonly = out.readonly || p.readonly

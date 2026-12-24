@@ -9,6 +9,13 @@ declare class Pair {
 }
 interface Pair extends LuaTuple<[number, string]> {}
 
+export function more(x: Several & { extra: number }) {
+	const give = () => x;
+	const [a] = give();
+	print(a, give(), give()[1], ...give());
+	return x;
+}
+
 export function lists(x: Kept, i: number) {
 	x[0] = x[i] + x[i - 1];
 	for (const v of x) print(v, ...x);

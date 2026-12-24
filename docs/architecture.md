@@ -37,6 +37,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
+| `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
 | `pkg/watch/` | Blood's own package that tells of changes in a folder, copied. `package.blood` there says why, and until when |
@@ -171,6 +172,11 @@ A TEXT argument shows the first difference of those whose path has it.
 their exact commits into `oracle/public/`, about 1.2 GB, and runs both compilers on each. `golden/public.txt`
 says which come out the same, and what stops the others, by how many projects. `node golden/public.mjs NAME`
 shows everything that differs in one.
+
+`node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
+`oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
+`golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
+hand and is no part of the checks before a merge.
 
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.

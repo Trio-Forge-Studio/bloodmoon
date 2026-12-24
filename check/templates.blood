@@ -20,11 +20,12 @@ pub fn is_number_text(s: str, exact: bool) -> bool {
         return dot <= 15 && (dot == digits.len() || digits.byte(digits.len() - 1) != '0')
     }
     let lower = std.text.lower(text)
-    if lower.starts_with("0x") {
+    let top: Option<u8> = if lower.starts_with("0b") { .Some('1') } else if lower.starts_with("0o") { .Some('7') } else if lower.starts_with("0x") { .Some('9') } else { .None }
+    if top is .Some(last) {
         if lower.len() == 2 { return false }
         for i in 2..lower.len() {
             let c = lower.byte(i)
-            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+            if !(c >= '0' && c <= last || last == '9' && c >= 'a' && c <= 'f') { return false }
         }
         return true
     }
@@ -97,7 +98,12 @@ pub fn Types.text_fits(t: Types, value: str, id: u32) -> bool {
         .Null => value == "null"
         .Union(items) => items.any { i => t.text_fits(value, i) }
         .Inter(items) => items.all { i => i == DEFINED || t.text_fits(value, i) }
-        .Casing { how, of } => apply_casing(how, value) == value && t.text_fits(value, of)
+        .Casing { .. } => {
+            // All that is asked for is applied before the text is compared.
+            let core = id
+            while t.kinds[core] is .Casing { of, .. } { core = of }
+            t.cased(value, id) == value && t.text_fits(value, core)
+        }
         .Tpl { texts, types } => {
             let .Some(cut) = match_texts(value, texts) else { return false }
             for i in 0..types.len() {
@@ -107,6 +113,12 @@ pub fn Types.text_fits(t: Types, value: str, id: u32) -> bool {
         }
         _ => false
     }
+}
+
+/// `value` as `Uppercase<Lowercase<T>>` and the like have it.
+priv fn Types.cased(t: Types, value: str, id: u32) -> str {
+    let .Casing { how, of } = t.kinds[id] else { return value.clone() }
+    apply_casing(how, t.cased(value, of))
 }
 
 /// Cuts `value` along the fixed texts of a template: what each hole holds.

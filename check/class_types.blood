@@ -40,16 +40,33 @@ pub fn Checker.self_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     ty
 }
 
+/// Whether `id` is a member of a class, an interface or an object type.
+priv fn is_member(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .CField { .. } | .CMethod { .. } | .Ctor { .. } | .Accessor { .. } | .StaticBlock(_) | .MField { .. } | .MMethod { .. } | .MCall { .. } | .MNew { .. } | .MAccessor { .. } | .MIndex { .. }
+}
+
 /// The type `this` written as a type.
 pub fn Checker.this_node(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let at = id
     loop {
         let up = a.parent(at)
         if up == at { break }
-        if a.nodes[up].data is .Interface { name, .. } { return c.self_type(a, c.b.of[name]) }
-        if a.nodes[up].data is .Class { .. } {
-            if is_static(a, at) || a.nodes[at].data is .Ctor { .. } { break }
-            return c.self_type(a, c.b.of[up])
+        match a.nodes[up].data {
+            .Interface { name, .. } => {
+                if is_member(a, at) || c.is_lib(id) { return c.self_type(a, c.b.of[name]) }
+                break
+            }
+            .Class { .. } => {
+                let outside = a.nodes[at].data is .Ctor { func, .. } && !(a.nodes[func].data is .Func { body: .Some(body), .. } && a.within(id, body))
+                if !is_member(a, at) || is_static(a, at) || outside { break }
+                return c.self_type(a, c.b.of[up])
+            }
+            // A member of an object type has no `this` of its own.
+            .TObject(_) => {
+                if is_member(a, at) && !c.is_lib(id) { break }
+            }
+            .Func { kind: .Decl, .. } => { break }
+            _ => {}
         }
         at = up
     }
@@ -146,7 +163,7 @@ pub fn Checker.end_once(mut c: Checker, a: syntax.Ast, root: u32, before: Once) 
 pub fn Checker.named_base(c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
     let .Class { base: .Some(from), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
     let .Extends { expr, .. } = a.nodes[from].data else { return .None }
-    let to = c.b.of[a.skip_down(expr)]
+    let to = c.b.entity(a, a.skip_down(expr))
     if to != NO_SYM && c.b.syms[to].kind is .Class { .Some(to) } else { .None }
 }
 
@@ -297,7 +314,11 @@ priv fn find_prop(shape: Shape, name: str) -> Option<u64> {
 priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: bool) -> Shape {
     let shape = Shape {}
     let .Class { members, .. } = a.nodes[decl].data else { return shape }
+    // A name in brackets may ask for the very members: it gets those with a plain name.
+    let place = decl * 2 + (if statics { 1 } else { 0 })
+    let again = !c.named_now.insert(place)
     for m in members {
+        if again && key_of(a, m) is .Some(k) && a.nodes[k].data is .Computed(_) { continue }
         if a.nodes[m].data is .Ctor { func, .. } {
             let .Func { params, body: .Some(_), .. } = a.nodes[func].data else { continue }
             if statics { continue }
@@ -341,6 +362,7 @@ priv fn Checker.member_names(mut c: Checker, a: syntax.Ast, decl: u32, statics: 
         let symbol = if name.starts_with("@@") { c.node_ty[a.children(key)[0]] } else { 0 }
         if find_prop(shape, name) is .None { shape.props.push(Prop { name, ty: ANY, opt: optional, decl: m, lazy: true, readonly, key: symbol }) }
     }
+    if !again { let _ = c.named_now.remove(place) }
     shape
 }
 
