@@ -131,7 +131,7 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let text = a.text(key)
     let _ = name
     if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
-        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier 'prototype'.") }
+        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier '$text'.") }
         c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.")
     }
     if !plain && a.nodes[key].data is .Str(_) && (text == "\"constructor\"" || text == "'constructor'") { c.report(key, 18006, "Classes may not have a field named 'constructor'.") }
@@ -149,8 +149,12 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
         c.report(key, 4127, "This member cannot have an 'override' modifier because its name is dynamic.")
         return
     }
-    if mods.declared && a.nodes[m].data is .CField { ty, init: .Some(value), .. } && !(mods.readonly && ty is .None && is_fixed_value(a, value)) {
-        c.report(value, 1039, "Initializers are not allowed in ambient contexts.")
+    if a.nodes[m].data is .CField { ty, init: .Some(value), .. } && (mods.declared || is_ambient(a, a.parent(m))) {
+        if !mods.readonly || ty is .Some(_) {
+            c.report(value, 1039, "Initializers are not allowed in ambient contexts.")
+        } else if !is_fixed_value(a, value) {
+            c.report(value, 1254, "A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference.")
+        }
     }
     if mods.is_override {
         if c.key_name(a, key) is .Some(real) { c.check_override(a, m, sym, base is .Some(_), real, mods.is_static) }
