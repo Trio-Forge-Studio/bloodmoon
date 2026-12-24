@@ -1,4 +1,5 @@
 // node golden/rebuild.mjs EXE [--watch] [--steps N] [--seed N] [NAME...]
+// A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
@@ -24,6 +25,7 @@ const [given, ...only] = args;
 if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
+let isOther = false;
 let state = 0;
 /** The next random number below `n`. */
 const below = n => {
@@ -41,7 +43,7 @@ function files(dir) {
 	const walk = at => {
 		for (const e of fs.readdirSync(path.join(dir, at), { withFileTypes: true })) {
 			const name = at === "" ? e.name : `${at}/${e.name}`;
-			if (name === "node_modules/.cache" || /^node_modules\/@rbxts\/(compiler-)?types$/.test(name)) continue;
+			if (name === "node_modules/.cache" || (isOther && name === "node_modules") || /^node_modules\/@rbxts\/(compiler-)?types$/.test(name)) continue;
 			out.set(name, e.isDirectory() ? "a folder" : fs.readFileSync(path.join(dir, name), "latin1"));
 			if (e.isDirectory()) walk(name);
 		}
@@ -60,40 +62,43 @@ const pause = ms => new Promise(done => setTimeout(done, ms));
 /** A compiler that builds `dir` after each change to it. */
 class Watcher {
 	builds = 0;
-	#out = "";
 	#said = "";
-	constructor(dir, words) {
+	constructor(dir, words, log) {
 		this.dir = dir;
-		this.process = spawn(exe, [...words, "-w"], { cwd: dir });
-		this.process.stdout.setEncoding("utf8").on("data", d => {
-			this.#out += d;
-			for (let at; (at = this.#out.indexOf("\n\n")) >= 0; this.#out = this.#out.slice(at + 2)) {
-				this.isBusy = !this.#out.slice(0, at).endsWith("Watching for file changes.");
-				this.found = Number(/Found (\d+)/.exec(this.#out.slice(0, at))?.[1]);
-				if (this.isBusy) [this.#said, this.builds] = ["", this.builds + 1];
-			}
-		});
-		this.process.stderr.setEncoding("utf8").on("data", d => (this.#said += d));
+		this.path = log;
+		// One file for both streams keeps their order.
+		this.log = fs.openSync(log, "w+");
+		this.process = spawn(exe, [...words, "-w"], { cwd: dir, stdio: ["ignore", this.log, this.log] });
+	}
+	#read() {
+		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);
+		const last = parts.findLastIndex(p => !p.startsWith("Found "));
+		this.builds = parts.filter(p => !p.startsWith("Found ")).length;
+		this.isBusy = last === parts.length - 1;
+		this.found = Number(/^Found (\d+)/.exec(parts.at(-1))?.[1]);
+		this.#said = last < 0 ? "" : parts[last].slice(parts[last].indexOf("\n\n") + 2);
 	}
 	/** What it says once it has had the time to see a change, and has built. */
 	async rest() {
 		for (let quiet = 0; quiet < 60 && this.process.exitCode === null; quiet++) {
-			if (this.isBusy !== false) quiet = 0;
+			this.#read();
+			if (this.isBusy) quiet = 0;
 			await pause(10);
 		}
 		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
 		return `${this.found === 0 ? 0 : 1}\n${plain(this.dir, this.#said)}`;
 	}
 	async end() {
-		if (this.process.exitCode !== null) return;
+		if (this.process.exitCode !== null) return fs.closeSync(this.log);
 		const ended = new Promise(done => this.process.on("exit", done));
 		this.process.kill();
 		await ended;
+		fs.closeSync(this.log);
 	}
 }
 
 /** Whether a build wrote it. */
-const isMade = f => /(^|\/)(out|include|dist|build|runtime)\//.test(f);
+const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n) {
@@ -116,6 +121,15 @@ function edit(dir, first, cases, n) {
 		const at = pick(digits).index;
 		return [`a digit of ${f}`, put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`)];
 	};
+	/** Puts something else for one match of `what` in some file. */
+	const swap = (title, what, by) => {
+		const places = code.flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		if (places.length === 0) return ["nothing", () => {}];
+		const [f, m] = pick(places);
+		const text = all.get(f);
+		const to = by(m[0]);
+		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
+	};
 	const kinds = [
 		() => ["nothing", () => {}],
 		() => ["nothing", () => {}],
@@ -129,6 +143,14 @@ function edit(dir, first, cases, n) {
 		},
 		() => change(pick(own)),
 		() => change(pick(own)),
+		// What other files see of one: a type, a name, or what a function gives.
+		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
+		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
+		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
+		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
+		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
+		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
+		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 		() => {
 			const f = pick(own);
 			return [`touch ${f}`, side => fs.utimesSync(path.join(side, f), n, n)];
@@ -185,14 +207,15 @@ function edit(dir, first, cases, n) {
 }
 
 let wrong = 0;
-for (const name of fs.readdirSync(here)) {
-	if (only.length > 0 && !only.includes(name)) continue;
-	const project = path.join(here, name, "project");
+for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
+	isOther = /[\\/]/.test(name);
+	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
 	state = seed;
 	const [again, fresh] = sides;
 	const lay = side => {
 		fs.rmSync(side, { recursive: true, force: true });
 		fs.cpSync(project, side, { recursive: true });
+		if (isOther) return;
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
 		// Bloodmoon does the transformer's work itself, but asks for its version.
@@ -211,7 +234,7 @@ for (const name of fs.readdirSync(here)) {
 		return { title: title.trim(), files: rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
-	const watcher = watches ? new Watcher(again, usual) : undefined;
+	const watcher = watches ? new Watcher(again, usual, path.join(temp, "log")) : undefined;
 	await watcher?.rest();
 	const past = [];
 	let stood = 0;
@@ -226,7 +249,7 @@ for (const name of fs.readdirSync(here)) {
 			// Nobody watches packages and output: the next build sees to them.
 			const now = files(again);
 			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
-			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && now.get(f) !== "a folder" && !f.includes("node_modules"));
+			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && !f.endsWith(".d.ts") && now.get(f) !== "a folder" && !f.includes("node_modules"));
 			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$/.test(f)) && code.length > 0) {
 				past[past.length - 1] += ` and ${code[0]}`;
 				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);
