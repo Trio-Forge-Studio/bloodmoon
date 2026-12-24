@@ -31,7 +31,7 @@ t[other] = "a";
 print(t[s]);
 const c1: Tagged = { [tag]: 1, [other]: "a" }; print(c1);
 const c2: Tagged = { [tag]: 1 };
-const c3: Tagged = { [tag]: "a", [other]: "a" }; // differs: the message or its place
+const c3: Tagged = { [tag]: "a", [other]: "a" };
 const c4: { a: number } = { a: 1, [tag]: 1 };
 const c5: string = s;
 const c6: object = s;
@@ -41,7 +41,7 @@ const d1: { [K in typeof tag | typeof other]: number } = { [tag]: 1, [other]: 2 
 const d2: keyof Tagged = tag; print(d2);
 const d3: keyof Tagged = s;
 const d4: { [k: symbol]: number } = { [tag]: 1 }; print(d4[s], d4[tag]);
-const d5: { [k: symbol]: number } = { [tag]: "a" }; // differs: the message or its place
+const d5: { [k: symbol]: number } = { [tag]: "a" };
 const { [tag]: e1 } = t; print(e1 + 1);
 const { [other]: e2 } = t; print(e2 + 1);
 const e3: { a: symbol } = { a: tag }; print(e3);

@@ -49,13 +49,19 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         .TInfer(_) => {
             if !in_bound(a, id) { c.report(id, 1338, "'infer' declarations are only permitted in the 'extends' clause of a conditional type.") }
         }
-        .Alias { type_params, .. } | .Func { type_params, .. } => c.check_params(a, a.list(type_params).to_vec())
+        .Func { type_params, .. } => c.check_params(a, a.list(type_params).to_vec())
+        .Alias { type_params, .. } => {
+            c.check_params(a, a.list(type_params).to_vec())
+            c.check_variances(a, id, a.list(type_params).to_vec())
+        }
         .Interface { name, type_params, members, .. } => {
             c.check_params(a, a.list(type_params).to_vec())
+            c.check_variances(a, id, a.list(type_params).to_vec())
             c.interface_rules(a, id, name, members)
         }
         .Class { type_params, members, .. } => {
             c.check_params(a, a.list(type_params).to_vec())
+            c.check_variances(a, id, a.list(type_params).to_vec())
             c.class_index_rules(a, id, c.b.of[id], members)
         }
         .TObject(members) => c.object_type_rules(a, id, members)
@@ -108,6 +114,10 @@ priv fn Checker.check_index(mut c: Checker, a: syntax.Ast, id: u32, object: u32,
     let from = c.known_type(a, object)
     let by = c.known_type(a, index)
     if c.fits_keys(a, from, by) { return }
+    if c.is_generic_object(a, from) && c.key_from(by) is .Some(key) && c.prop(a, c.apparent(a, from), key.0) is .Some(p) && !(access_of(a, p.decl) is .Public) {
+        c.report(id, 4105, "Private or protected member '${key.0}' cannot be accessed on a type parameter.")
+        return
+    }
     c.report(id, 2536, "Type '${c.shown(a, c.type_node(a, index))}' cannot be used to index type '${c.shown(a, c.type_node(a, object))}'.")
 }
 

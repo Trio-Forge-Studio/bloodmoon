@@ -13,6 +13,7 @@ pub struct AliasArgs {
 /// Whether `x` fits `y` because both are the same alias, with arguments that fit.
 pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
     if !(c.t.kinds[x] is .Mapped { .. } | .Cond { .. }) || !(c.t.kinds[y] is .Mapped { .. } | .Cond { .. }) { return false }
+    if c.r.marked.contains(x) || c.r.marked.contains(y) { return false }
     let .Some(pair) = c.alias_args(a, x, y) else { return false }
     c.relate_args(a, rel, pair.args, pair.wanted, pair.how, 0) != NO
 }
@@ -38,6 +39,10 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
     let outer = c.r.unreliable
     let out: Vec<u8> = []
     for i in 0..formal.len() {
+        if c.written_variance(a, formal[i]) is .Some(how) {
+            out.push(how)
+            continue
+        }
         c.r.unreliable = false
         let wide = c.with_mark(a, body, formal, i, MARK_WIDE)
         let narrow = c.with_mark(a, body, formal, i, MARK_NARROW)
@@ -60,7 +65,7 @@ priv fn Checker.with_mark(mut c: Checker, a: syntax.Ast, body: u32, formal: Vec<
 }
 
 /// Whether `x` fits `y`, asked apart from the comparison that goes on.
-priv fn Checker.fits_afresh(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+pub fn Checker.fits_afresh(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
     let outer = std.mem.replace(mut c.r.now, Walk {})
     let out = c.relate(a, .Assign, x, y, BOTH_SIDES, 0)
     c.r.now = move outer

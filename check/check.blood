@@ -1095,7 +1095,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return c.assign_pattern(a, left, right)
     }
     // What the slot takes, or for `+=` and the like what it holds now.
-    let slot = c.slot_type(a, target)
+    let slot = if op == syntax.Op.Set { c.slot_type(a, target) } else { c.held_slot(a, target) }
     let now = if op == syntax.Op.Set { slot } else { c.reread(a, left, slot) }
     c.node_ty[left] = now
     if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const {
@@ -1106,7 +1106,9 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     if op is .Set | .And | .Or | .Nullish {
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
-        if c.not_optional(a, left, target) { c.expect_assignable(a, left, right, given, slot, 2322) }
+        if c.not_optional(a, left, target) {
+            c.expect_assignable(a, left, right, given, if op == syntax.Op.Set { slot } else { c.write_type(a, target, slot) }, 2322)
+        }
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
     }
     let given = c.expr(a, right, .None)
@@ -1119,6 +1121,10 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let clean = c.diags.len() == before
     // What it changes is read for this, so what it holds now is what counts, widened.
     let takes = c.base_literal(now)
+    if a.nodes[target].data is .Member { object, name, .. } {
+        let owner = c.non_null(c.node_ty[object])
+        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }
+    }
     if c.not_optional(a, left, target) && clean && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
@@ -1133,7 +1139,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                 return false
             }
-            c.signature_writable(a, target)
+            return c.signature_writable(a, target)
         }
         .Index { object, .. } => {
             let from = c.node_ty[object]
@@ -1141,7 +1147,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 c.report_name(a, target, 2540, "Cannot assign to '${c.accessed_name(a, target) ?? a.text(target)}' because it is a read-only property.")
                 return false
             }
-            c.signature_writable(a, target)
+            if !c.signature_writable(a, target) { return false }
             let quiet = c.diags.len()
             c.index_writable(a, target)
             return c.diags.len() == quiet

@@ -44,7 +44,7 @@ interfaces every file sees.
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
 also over enums, classes and namespaces, indexed access, `keyof`, template literal types, `unique symbol`, every form of tuple, `this`
-types and guards, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
+types and guards, `in` and `out` marks, recursive aliases up to TypeScript's limit (TS2589), types that grow each time, and merged interfaces.
 Every alias of `@rbxts/compiler-types/types/typeUtils.d.ts` gives TypeScript's answer. The types a
 program writes are checked whether it uses them or not: the bounds of their arguments, the keys
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
@@ -105,7 +105,6 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-- Type arguments after `typeof`, and a getter and setter of different types.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 

@@ -151,7 +151,20 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
     let bases = [b for b in c.bases_of(a, sym, args) if b != ANY && c.can_be_base(a, b)]
     if !c.bases_agree(a, sym, name, bases) { return false }
     for base in bases {
-        if c.assignable(a, own, base) || c.fits_as_this(a, this, base) { continue }
+        if c.fits_as_this(a, this, base) { continue }
+        if c.assignable(a, own, base) {
+            // What the base says of `this` holds for everything that extends this one too.
+            for want in c.gather(a, base, this, true) {
+                let .Some(have) = c.prop(a, this, want.name) else { continue }
+                let given = c.read_type(have)
+                let wanted = c.read_type(want)
+                if c.assignable(a, given, wanted) || !c.t.mentions(wanted, [this]) { continue }
+                let why = c.explain_member(a, own, base, c.t.prop_name(want), given, wanted, 2430)
+                c.report(name, why.0, why.1.clone())
+                break
+            }
+            continue
+        }
         let why = c.explain(a, own, base, 2430)
         c.report(name, why.0, why.1.clone())
     }
@@ -285,21 +298,36 @@ priv fn Checker.unlike(mut c: Checker, a: syntax.Ast, key: u32) { c.report(key, 
 // ---- Index signatures ----
 
 /// Reports a write to `x.name` or `x[key]` that goes through an index signature which only reads.
-pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) {
+pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
     let (object, by) = match a.nodes[target].data {
         .Member { object, name, .. } => (object, c.t.str_lit(name, false))
         .Index { object, index, .. } => (object, c.node_ty[index])
-        _ => { return }
+        _ => { return true }
     }
     let base = c.non_null(c.node_ty[object])
-    if base == ANY || c.t.is_waiting(base) || c.t.kinds[base] is .Space { .. } { return }
+    if base != ANY && c.is_generic_object(a, base) && !(c.t.kinds[base] is .Param { name: "this", .. }) {
+        let limit = c.apparent(a, base)
+        for key in c.t.parts(by) {
+            if c.is_generic_index(a, key) || (c.key_from(key) is .Some(named) && c.prop(a, limit, named.0) is .Some(_)) { continue }
+            let .Some(i) = c.index_for(a, limit, key) else { continue }
+            if a.nodes[target].data is .Member { name, .. } {
+                c.report_name(a, target, 2339, "Property '$name' does not exist on type '${c.shown(a, base)}'.")
+                return false
+            }
+            if i.key == NUM { continue }
+            c.report(target, 2862, "Type '${c.shown(a, base)}' is generic and can only be indexed for reading.")
+            return false
+        }
+    }
+    if base == ANY || c.t.is_waiting(base) || c.t.kinds[base] is .Space { .. } { return true }
     for key in c.t.parts(by) {
         if c.key_from(key) is .Some(named) && c.prop(a, base, named.0) is .Some(_) { continue }
         if c.index_for(a, base, key) is .Some(i) && i.readonly {
             c.report(target, 2542, "Index signature in type '${c.shown(a, base)}' only permits reading.")
-            return
+            return true
         }
     }
+    true
 }
 
 /// Reports the index signatures among `nodes` that share a kind of key.

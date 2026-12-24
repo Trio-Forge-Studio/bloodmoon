@@ -68,7 +68,7 @@ interface D { a: 1; b: 2; c: string } type G3<T extends D> = ExtractKeys<D, T["a
 // ---
 interface D { a: 1; b: 2; c: string } type G4<T extends { a: unknown }> = ExtractKeys<D, T["a"]>; function d<T extends { a: unknown }>(x: G4<T>) { const y: undefined = x; } // wording: shown without its alias
 // ---
-interface D { a: 1; b: 2; c: string } function e<T extends string>(x: ExtractKeys<D, T>) { const y: undefined = x; } // wording: shown without its alias
+interface D { a: 1; b: 2; c: string } function e<T extends string>(x: ExtractKeys<D, T>) { const y: undefined = x; }
 // ---
 interface D { a: 1; b: 2; c: string } function f<T>(x: { [K in keyof D]: D[K] extends T ? K : never }[keyof D]) { const y: undefined = x; } // wording: shown without its alias
 // ---
@@ -76,23 +76,23 @@ interface D1 { a(): 1; b: 2 } type B1 = { P: { x: unknown } }; function a<T exte
 // ---
 interface D2 { a: () => 1; b: 2 } type B1 = { P: { x: unknown } }; function b<T extends B1>(x: ExtractKeys<D2, T["P"]>) { const y: undefined = x; } // wording: shown without its alias
 // ---
-interface D3 { a: { x: 1 }; b: 2 } type B1 = { P: { x: unknown } }; function c<T extends B1>(x: ExtractKeys<D3, T["P"]>) { const y: undefined = x; } // wording: shown without its alias
+interface D3 { a: { x: 1 }; b: 2 } type B1 = { P: { x: unknown } }; function c<T extends B1>(x: ExtractKeys<D3, T["P"]>) { const y: undefined = x; }
 // ---
-interface D3 { a: { x: 1 }; b: 2 } function d<T extends { x: unknown }>(x: ExtractKeys<D3, T>) { const y: undefined = x; } // wording: shown without its alias
+interface D3 { a: { x: 1 }; b: 2 } function d<T extends { x: unknown }>(x: ExtractKeys<D3, T>) { const y: undefined = x; }
 // ---
-interface D3 { a: { x: 1 }; b: 2 } function e<T extends { P: unknown }>(x: ExtractKeys<D3, T["P"]>) { const y: undefined = x; } // wording: shown without its alias
+interface D3 { a: { x: 1 }; b: 2 } function e<T extends { P: unknown }>(x: ExtractKeys<D3, T["P"]>) { const y: undefined = x; }
 // ---
-interface D3 { a: { x: 1 }; b: 2 } function f<T extends EnumItem>(x: ExtractKeys<D3, T["EnumType"]>) { const y: undefined = x; } // wording: shown without its alias
+interface D3 { a: { x: 1 }; b: 2 } function f<T extends EnumItem>(x: ExtractKeys<D3, T["EnumType"]>) { const y: undefined = x; }
 // ---
 function g<T>(x: ExtractKeys<Enums, T>) { const y: undefined = x; } // wording: a type written in place, or an alias, is shown in short
 // ---
 function h<T>(x: keyof Enums extends T ? 1 : 2) { const y: undefined = x; }
 // ---
-namespace Ns { export const a = 1; export const b = "x"; } type Names<T> = { [X in keyof T]: X }[keyof T]; const a: undefined = undefined as unknown as Names<typeof Ns>; // wording: shown without its alias
+namespace Ns { export const a = 1; export const b = "x"; } type Names<T> = { [X in keyof T]: X }[keyof T]; const a: undefined = undefined as unknown as Names<typeof Ns>;
 // ---
-class K { static s = 1; static t = "x"; i = 1; } type Names<T> = { [X in keyof T]: X }[keyof T]; const b: undefined = undefined as unknown as Names<typeof K>; // wording: shown without its alias
+class K { static s = 1; static t = "x"; i = 1; } type Names<T> = { [X in keyof T]: X }[keyof T]; const b: undefined = undefined as unknown as Names<typeof K>;
 // ---
-enum En { A, B = "b" } type Names<T> = { [X in keyof T]: X }[keyof T]; const c: undefined = undefined as unknown as Names<typeof En>; // wording: shown without its alias
+enum En { A, B = "b" } type Names<T> = { [X in keyof T]: X }[keyof T]; const c: undefined = undefined as unknown as Names<typeof En>;
 // ---
 namespace Ns { export const a = 1; export const b = "x"; } type Opt<T> = { [X in keyof T]?: T[X] }; const d: Opt<typeof Ns> = {};
 // ---

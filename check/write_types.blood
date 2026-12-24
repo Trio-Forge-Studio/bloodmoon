@@ -1,0 +1,55 @@
+namespace check
+
+// A property with a getter and a setter of different types takes something else than it gives.
+
+/// What a write to `target` takes, where reading it gives `slot`.
+pub fn Checker.write_type(mut c: Checker, a: syntax.Ast, target: u32, slot: u32) -> u32 {
+    let object = match a.nodes[target].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => { return slot }
+    }
+    let .Some(decl) = c.node_prop.lookup(target) else { return slot }
+    c.taken_by(a, c.node_ty[object], decl) ?? slot
+}
+
+/// What the property of `owner` that `decl` declares takes, when a setter says so.
+pub fn Checker.taken_by(mut c: Checker, a: syntax.Ast, owner: u32, decl: u32) -> Option<u32> {
+    let .Some(written) = setter_type(a, decl) else { return .None }
+    let ty = c.type_node(a, written)
+    if c.t.is_closed(ty) { return .Some(ty) }
+    let from = c.apparent(a, owner)
+    c.as_seen_from(a, ty, from, a.parent(decl))
+}
+
+/// The type written on the setter that belongs to the accessor `decl`.
+priv fn setter_type(a: syntax.Ast, decl: u32) -> Option<u32> {
+    let .Some(own) = accessor_parts(a, decl) else { return .None }
+    for m in a.children(a.parent(decl)) {
+        let .Some(other) = accessor_parts(a, m) else { continue }
+        if other.2 || is_static(a, m) != is_static(a, decl) || a.text(other.0) != a.text(own.0) { continue }
+        let .Func { params, .. } = a.nodes[other.1].data else { continue }
+        if params.len() > 0 && a.nodes[params[0]].data is .Param { ty, .. } { return ty }
+    }
+    .None
+}
+
+/// `ty`, written in the declaration `home`, with the arguments that `owner` gives it.
+priv fn Checker.as_seen_from(mut c: Checker, a: syntax.Ast, ty: u32, owner: u32, home: u32) -> Option<u32> {
+    let kind = c.t.kinds[owner].clone()
+    match kind {
+        .Inter(items) => {
+            for i in items {
+                if c.as_seen_from(a, ty, i, home) is .Some(found) { return .Some(found) }
+            }
+            .None
+        }
+        .Ref { sym, args, .. } => {
+            if c.b.syms[sym].decls.contains(home) { return .Some(c.subst(a, ty, c.formal(a, sym), args)) }
+            for up in c.bases_of(a, sym, args) {
+                if c.as_seen_from(a, ty, up, home) is .Some(found) { return .Some(found) }
+            }
+            .None
+        }
+        _ => .None
+    }
+}
