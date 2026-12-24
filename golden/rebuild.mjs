@@ -111,15 +111,25 @@ const inLines = text => Object.fromEntries([...text.matchAll(/^(\w+)=(.*)$/gm)].
 /** Where a file of a golden project goes: git would leave some of them out by their own names. */
 const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
 
-const times = (side, f) => {
-	const { atime, mtime } = fs.statSync(path.join(side, f));
-	return [atime, mtime];
-};
+let marks = 0;
+/** Gives `to` the times of `from`. Node cannot do it to the last digit, which alone would tell them apart. */
+function sameTimes(from, to) {
+	if (spawnSync("touch", ["-r", from, to]).status === 0) return;
+	const { atime, mtime } = fs.statSync(from);
+	fs.utimesSync(to, atime, mtime);
+}
+/** An empty file with the times of one of a project. */
+function times(side, f) {
+	const mark = path.join(temp, `mark${marks++}`);
+	fs.writeFileSync(mark, "");
+	sameTimes(path.join(side, f), mark);
+	return mark;
+}
 /** Has `text` take the place of a file at once, as editors save. */
 function replace(side, f, text, time) {
 	const by = path.join(side, `${f}.tmp`);
 	fs.writeFileSync(by, text, "latin1");
-	if (time !== undefined) fs.utimesSync(by, ...time);
+	if (time !== undefined) sameTimes(time, by);
 	// Windows refuses it while someone reads the file.
 	for (let n = 0; ; n++) {
 		try {
@@ -142,7 +152,7 @@ function disguise(f, text, was) {
 		[", with the time of before", side => {
 			const time = times(side, f);
 			fs.writeFileSync(path.join(side, f), text, "latin1");
-			fs.utimesSync(path.join(side, f), ...time);
+			sameTimes(time, path.join(side, f));
 		}],
 		[", by a rename", side => replace(side, f, text)],
 		[", by a rename, with the time of before", side => replace(side, f, text, times(side, f))],
@@ -174,7 +184,7 @@ function edit(dir, first, cases, n, isWrong, given) {
 		if (below(2) === 0) return [`the older ${f}, with its time`, side => replace(side, f, was, kept.get(side))];
 		return [`the older text of ${f}, with its time`, side => {
 			fs.writeFileSync(path.join(side, f), was, "latin1");
-			fs.utimesSync(path.join(side, f), ...kept.get(side));
+			sameTimes(kept.get(side), path.join(side, f));
 		}];
 	}
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);

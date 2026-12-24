@@ -35,6 +35,12 @@ const mistakes = [
 		from: "${s.len} ${s.modified.ns} ${s.changed.ns} ",
 		to: "${s.len} 0 ${s.changed.ns - s.changed.ns} ",
 	},
+	{
+		title: "a file as long as before and written at the same time is taken for what it was",
+		file: "project/trace.blood",
+		from: "${s.modified.ns} ${s.changed.ns} ",
+		to: "${s.modified.ns} ${s.changed.ns - s.changed.ns} ",
+	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));
