@@ -56,7 +56,7 @@ run("node oracle-flamework/refresh.mjs");
 const HEADER = /^(\s*--)? ?Compiled with roblox-ts v.*$/gm;
 const before = file => git(["show", `HEAD:${file}`]).replace(HEADER, "");
 const others = git(["diff", "--name-only", "--", "golden"]).trim().split("\n")
-	.filter(f => f !== "" && f !== "golden/pending.txt" && before(f) !== (fs.existsSync(path.join(root, f)) ? read(f).replace(HEADER, "") : ""));
+	.filter(f => f !== "" && f !== "golden/pending.txt" && !f.endsWith(".mjs") && before(f) !== (fs.existsSync(path.join(root, f)) ? read(f).replace(HEADER, "") : ""));
 const pending = [];
 const byHand = [];
 for (const file of others) {
