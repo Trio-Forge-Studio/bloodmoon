@@ -1,6 +1,7 @@
 # The library: design
 
-Status: proposed, and still being written. Nothing here is built, nothing is released, and names can still change.
+Status: proposed, and still being written. Nothing here is built and nothing is released. The name `bloodmoon/…` is decided;
+the names after it can still change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. Each subject has a path, and
 a game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
