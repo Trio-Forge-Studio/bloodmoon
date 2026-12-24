@@ -425,6 +425,22 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     l.refuse(id, rbxts.NO_ANY)
 }
 
+/// Whether the pattern `id`, which is assigned to, is a list of `any` for TypeScript. A default
+/// stands for the place it belongs to, and one untyped variable by itself is not `any` yet.
+priv fn Lower.takes_any(l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Array(items) = a.nodes[id].data else { return false }
+    for item in items {
+        let place = match a.nodes[item].data {
+            .Assign { op: .Set, right, .. } => right
+            .Spread(target) => target
+            _ => item
+        }
+        if a.nodes[place].data is .Hole | .Array(_) | .Object(_) || l.c.node_ty[place] != check.ANY { continue }
+        if items.len() > 1 || !l.c.follows_writes(a, place) { return true }
+    }
+    false
+}
+
 /// Whether a method may be named at `id` without being called: it is only tested there.
 pub fn Lower.may_name_method(l: Lower, a: syntax.Ast, id: u32) -> bool {
     let up = a.parent(a.skip_up(id))
@@ -676,8 +692,11 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
-            // An object pattern has a type of its own, whatever it is given.
-            if (!(op is .Set | .And | .Or | .Nullish) || !l.c.follows_writes(a, left)) && !(a.nodes[left].data is .Object(_)) { l.not_any(a, left) }
+            if is_pattern(a, left) {
+                if l.takes_any(a, left) { l.refuse(left, rbxts.NO_ANY) }
+            } else if !(op is .Set | .And | .Or | .Nullish) || !l.c.follows_writes(a, left) {
+                l.not_any(a, left)
+            }
             l.not_any(a, right)
             if is_pattern(a, left) { l.assign_pattern(a, mut out, id, left, right) } else { l.assign(a, mut out, op, left, right) }
         }
