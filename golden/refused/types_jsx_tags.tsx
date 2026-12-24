@@ -78,5 +78,5 @@ print(<Counter />);
 print(<Counter start="a" />);
 print(<Counter start={1}>{1}</Counter>);
 { class C extends React.Component<{ a: number }> { render() { return this.props.b; } } }
-{ class C extends React.Component<{ a: number }> { render() { return 1; } } print(<C a={1} />); } // wording: the lines under the message
+{ class C extends React.Component<{ a: number }> { render() { return 1; } } print(<C a={1} />); }
 { class C extends React.Component<1, 2, 3, 4> {} }
