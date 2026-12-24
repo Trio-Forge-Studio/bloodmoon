@@ -66,7 +66,7 @@ let a: asserts b;
 let a: infer U;
 type A;
 type A = ;
-type = 1; // differs: the message or its place
+type = 1;
 type A = 1 type B = 2;
 type A< = 1;
 type A<> = 1;
