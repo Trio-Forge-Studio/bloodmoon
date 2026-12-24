@@ -12,6 +12,12 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
         c.no_decorator(a, decorators[0])
         return
     }
+    for m in a.children(id) {
+        if key_of(a, m) is .Some(key) && a.is_private_name(key) && is_static(a, m) {
+            c.report_over(decorators[0], .Some((a.at_sign(decorators[0]), a.nodes[decorators[0]].end)), 18036, "Class decorators can't be used with static private identifier. Consider removing the experimental decorator.")
+            break
+        }
+    }
     let told = c.told_decorators(a, id)
     for d in decorators { c.decorator(a, d, 1238, "class", told.0, told.1) }
 }
@@ -19,20 +25,20 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
 /// What the decorators of `node`, a class, a field or a method, are told, and what each may
 /// give back.
 priv fn Checker.told_decorators(mut c: Checker, a: syntax.Ast, node: u32) -> (Vec<u32>, u32) {
-    let (key, is_method) = match a.nodes[node].data {
-        .CField { key, .. } => (key, false)
-        .CMethod { key, .. } => (key, true)
+    let (key, is_method, is_auto) = match a.nodes[node].data {
+        .CField { key, mods, .. } => (key, false, mods.accessor)
+        .CMethod { key, .. } | .Accessor { key, .. } => (key, true, false)
         _ => {
             let own = c.class_value(a, c.b.of[node])
             return ([own], c.t.union([own, VOID]))
         }
     }
     let args = c.decorated(a, node, key)
-    if !is_method { return (args, VOID) }
+    if !is_method && !is_auto { return (args, VOID) }
     let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
     let held = c.t.reference(c.b.lib_type("TypedPropertyDescriptor"), "TypedPropertyDescriptor", [ty])
     args.push(held)
-    (args, c.t.union([held, VOID]))
+    (args, if is_auto { VOID } else { c.t.union([held, VOID]) })
 }
 
 /// The type of the decorator `d` of a class, a field or a method, where that is not checked yet.
@@ -56,31 +62,57 @@ pub fn Checker.no_overload_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
     c.report_over(node, .Some((at, at + 1)), 1249, "A decorator can only decorate a method implementation, not an overload.")
 }
 
-/// Checks the decorators of a field or a method.
+/// Checks the decorators of a field, a method or an accessor.
 pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
     if has_newer(a, m) { return c.newer_decorators(a, m) }
-    let (decorators, func) = match a.nodes[m].data {
-        .CField { decorators, .. } => (decorators.clone(), Option<u32>.None)
-        .CMethod { decorators, func, .. } => (decorators.clone(), Option.Some(func))
+    let (key, decorators, func) = match a.nodes[m].data {
+        .CField { key, decorators, .. } => (key, decorators.clone(), Option<u32>.None)
+        .CMethod { key, decorators, func, .. } | .Accessor { key, decorators, func, .. } => (key, decorators.clone(), Option.Some(func))
         _ => { return }
     }
     if decorators.len() == 0 { return }
-    let whole = a.parent(m)
-    if a.nodes[whole].data is .Class { is_expr: true, .. } {
-        c.no_decorator(a, decorators[0])
+    if misses_decorators(a, m) {
+        let bare = if func is .Some(f) && a.nodes[f].data is .Func { body: .None, .. } { true } else { false }
+        if bare && a.nodes[m].data is .CMethod { .. } { c.no_overload_decorator(a, decorators[0]) } else { c.no_decorator(a, decorators[0]) }
         return
     }
-    let .Some(f) = func else {
-        let told = c.told_decorators(a, m)
-        for d in decorators { c.decorator(a, d, 1240, "property", told.0, told.1) }
-        return
-    }
-    if a.nodes[f].data is .Func { body: .None, .. } {
-        c.no_overload_decorator(a, decorators[0])
-        return
+    if c.follows_decorated(a, m, key) {
+        let at = a.at_sign(decorators[0])
+        c.report_over(decorators[0], .Some((at, at + 1)), 1207, "Decorators cannot be applied to multiple get/set accessors of the same name.")
     }
     let told = c.told_decorators(a, m)
-    for d in decorators { c.decorator(a, d, 1241, "method", told.0, told.1) }
+    for d in decorators { c.decorator(a, d, if func is .Some(_) { 1241 } else { 1240 }, if func is .Some(_) { "method" } else { "property" }, told.0, told.1) }
+}
+
+/// Whether the class member `m` has decorators and can have none.
+pub fn misses_decorators(a: syntax.Ast, m: u32) -> bool {
+    let (key, count, func) = match a.nodes[m].data {
+        .CField { key, decorators, .. } => (key, decorators.len(), Option<u32>.None)
+        .CMethod { key, decorators, func, .. } | .Accessor { key, decorators, func, .. } => (key, decorators.len(), Option.Some(func))
+        _ => { return false }
+    }
+    if count == 0 { return false }
+    if func is .Some(f) && a.nodes[f].data is .Func { body: .None, .. } { return true }
+    if has_newer(a, m) {
+        if a.nodes[m].data is .CField { mods, .. } { return mods.is_abstract || mods.declared }
+        return false
+    }
+    if a.is_private_name(key) { return true }
+    a.nodes[a.parent(m)].data is .Class { is_expr: true, .. }
+}
+
+/// Whether the accessor `m`, under `key`, stands behind the other one of its name, which has decorators.
+priv fn Checker.follows_decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> bool {
+    let .Accessor { is_get, .. } = a.nodes[m].data else { return false }
+    let .Class { members, .. } = a.nodes[a.parent(m)].data else { return false }
+    let .Some(name) = c.key_name(a, key) else { return false }
+    for other in members {
+        if other == m { return false }
+        let .Accessor { key: named, is_get: gets, decorators, .. } = a.nodes[other].data else { continue }
+        if gets == is_get || is_static(a, other) != is_static(a, m) { continue }
+        if c.key_name(a, named) == Option<str>.Some(name.clone()) { return decorators.len() > 0 }
+    }
+    false
 }
 
 /// Checks the decorators of the parameter `p`, the one at `at` of a method or constructor.
@@ -92,7 +124,10 @@ pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) 
         .CMethod { key, .. } | .Accessor { key, .. } => c.decorated(a, m, key)
         _ => [c.class_value(a, c.b.of[a.parent(m)]), UNDEFINED]
     }
-    args.push(c.t.num_lit("$at", false))
+    let .Func { params, .. } = a.nodes[a.parent(p)].data else { return }
+    let first = a.nodes[params[0]].data
+    let behind_this = first is .Param { name, .. } && a.nodes[name].data is .This
+    args.push(c.t.num_lit("${if behind_this { at - 1 } else { at }}", false))
     for d in decorators { c.decorator(a, d, 1239, "parameter", args, VOID) }
 }
 
@@ -113,9 +148,9 @@ pub fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what:
     let uncalled = sigs.len() > 0
     for sig in sigs {
         let n = c.t.sigs[sig].params.len()
-        if c.required(sig) > 0 || (n > 0 && c.t.sigs[sig].params[n - 1].rest) || n >= c.passes(sig, args) { uncalled = false }
+        if c.required(sig) > 0 || (n > 0 && c.t.sigs[sig].params[n - 1].rest) || n >= c.passes(a, d, sig, args) { uncalled = false }
     }
-    if uncalled {
+    if uncalled && !(a.nodes[d].data is .Paren(_)) {
         let text = a.text(d)
         c.report_over(d, .Some((a.at_sign(d), a.nodes[d].end)), 1329, "'$text' accepts too few arguments to be used as a decorator here. Did you mean to call it first and write '@$text()'?")
         return
@@ -154,7 +189,7 @@ priv fn Checker.no_decorator_call(mut c: Checker, a: syntax.Ast, d: u32, sigs: V
         c.report(d, code, head)
         return
     }
-    let count = c.passes(sigs[0], args)
+    let count = c.passes(a, d, sigs[0], args)
     let least = c.required(sigs[0])
     let most = c.t.sigs[sigs[0]].params.len()
     let has_rest = most > 0 && c.t.sigs[sigs[0]].params[most - 1].rest
@@ -199,12 +234,13 @@ priv fn is_decorator_form(a: syntax.Ast, d: u32) -> bool {
     }
 }
 
-/// How many of `args` a signature is given: the descriptor is left out for one that takes two.
+/// How many of `args` a signature is given: the descriptor of a method is left out for one that
+/// takes two.
 /// Decorators of JavaScript may take fewer arguments than there are.
-priv fn Checker.passes(c: Checker, sig: u32, args: Vec<u32>) -> u64 {
+priv fn Checker.passes(c: Checker, a: syntax.Ast, d: u32, sig: u32, args: Vec<u32>) -> u64 {
     if args.len() == 2 && args[1] == DEFINED { return std.num.clamp(c.t.sigs[sig].params.len(), 1, 2) }
-    let has_descriptor = args.len() == 3 && c.t.kinds[args[2]] is .Ref { .. }
-    if has_descriptor && c.t.sigs[sig].params.len() <= 2 { 2 } else { args.len() }
+    if args.len() < 3 || c.t.sigs[sig].params.len() > 2 { return args.len() }
+    if a.nodes[a.parent(d)].data is .CMethod { .. } | .Accessor { .. } { 2 } else { 3 }
 }
 
 /// The first of `sigs`, with its type parameters settled, that takes arguments of these types.
@@ -213,7 +249,7 @@ priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>,
     for rel in passes {
         for sig in sigs {
             let given: Vec<Arg> = []
-            for ty in args[..c.passes(sig, args)] { given.push(.Item { node: d, ty, spread: false }) }
+            for ty in args[..c.passes(a, d, sig, args)] { given.push(.Item { node: d, ty, spread: false }) }
             if c.choose_given(a, a.parent(d), given, sig, rel) is .Some(chosen) { return .Some(chosen) }
         }
     }
