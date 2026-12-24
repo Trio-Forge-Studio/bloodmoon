@@ -156,7 +156,8 @@ Anything unsupported is an error with its place in the source, never wrong Luau.
 
 ## Problems
 
-In a terminal, problems show with the source line, underlined; anywhere else, one per line.
+As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
+Luau goes to stdout. In a terminal, problems show with the source line, underlined; anywhere else, one per line.
 `--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
 only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
