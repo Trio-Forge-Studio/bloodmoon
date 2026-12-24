@@ -89,6 +89,8 @@ pub struct Bound {
     /// Each statement that adds to a module, and the file it adds to.
     pub augmented: Vec<(u32, u32)> = []
     pub clashes: Vec<Clash> = []
+    /// The same for `import A = N.B`, by its statement.
+    pub alias_clashes: Vec<Clash> = []
     /// Whether every alias that can be followed has been.
     pub settled: bool = false
     pub mixed: Vec<Mixed> = []
@@ -191,6 +193,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
     b.link(a)
     b.open_augmented()
     b.resolve_aliases(a)
+    b.check_alias_clashes()
     b.settled = true
     for i in 0..a.files.len() {
         b.enter(a, i)
@@ -310,7 +313,7 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Enum { .. } => b.declare_enum(a, s)
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
             .Namespace { .. } => b.declare_namespace(a, s)
-            .ImportAlias { .. } => b.declare_alias(a, s)
+            .ImportAlias { .. } => if !b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
             .ExportList { .. } => b.declare_list(a, s)
             // What a branch or a loop declares without a block belongs to what is around it.
             .If { yes, no, .. } => {
@@ -321,6 +324,10 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Refused { why, kids } if why == rbxts.NO_LABELED_STATEMENT => b.hoist(a, kids)
             _ => {}
         }
+    }
+    // An alias only stands for what nothing else beside it does.
+    for s in stmts {
+        if a.nodes[s].data is .ImportAlias { .. } && b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
     }
 }
 
