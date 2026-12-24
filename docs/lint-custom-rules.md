@@ -408,7 +408,7 @@ the editor lints. That is so for ESLint today, but there people know it.
 **Instead:** say in `lint.md` that ESLint can run beside us with only the plugin somebody wants, and that
 rules both have should be off in one. The one thing that goes wrong today: ESLint 10.17 reports
 `Definition for rule 'game/x' was not found` for a comment that disables a rule it does not know (tried). So
-a file that disables one of our custom rules gets an error from ESLint. Question 3 is about that.
+a file that disables one of our custom rules gets an error from ESLint. `bloodmoon-disable` is for that.
 
 ## The same for all options
 
@@ -456,17 +456,20 @@ a file that disables one of our custom rules gets an error from ESLint. Question
 It is done when `game/no-player-key` works on the benchmark game, with a wrong type name reported at its
 place in `bloodmoon.json`.
 
+## Decided
+
+- The rules live in `bloodmoon.json`; `"own": "lint/rules.json"` may come when it gets long.
+- `bloodmoon-disable` and its kin mean the same as `eslint-disable`, for all rules. ESLint does not
+  complain of names in them.
+- `--fix` applies a project's own rules like any other, without a question, but never writes a file that
+  no longer parses.
+- No ESLint plugins. ESLint can run beside, and the documentation says so.
+
 ## Open questions
 
 1. **Are patterns enough for the first version?** Proposed: yes. Say so in `lint.md`, with what they
    cannot do.
-2. **Where do the rules live?** In `bloodmoon.json`, or one file each in a folder? Proposed: in
-   `bloodmoon.json`, and allow `"own": "lint/rules.json"` when it gets long.
-3. **Should there be `bloodmoon-disable` beside `eslint-disable`?** It would solve ESLint's error for
-   names it does not know. Proposed: yes, for all rules, with the same meaning.
-4. **May a cloned project's rules change files with `--fix` without a question?** Proposed: yes. It is the
-   project's own code, and `--fix` is asked for.
-5. **Is "no ESLint plugins, run ESLint beside" fine to say in public?** Proposed: yes.
+2. **When?** Proposed: after the general rules of ESLint, which many public projects use.
 
 ## What is uncertain
 
