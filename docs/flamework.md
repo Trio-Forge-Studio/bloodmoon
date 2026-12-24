@@ -80,13 +80,14 @@ another name if `t` is taken.
 | Unions | `boolean` first, then types, whole Roblox enums, and one `t.literal`; `t.optional` around it |
 | `T[]`, tuples, `Map`, `Set`, `Promise` | `t.array`, `t.strictArray`, `t.map`, `t.set`, `Promise.is` |
 | Roblox data types; instances | `t.Vector3`; `t.instanceIsA("Part")`, with `t.children` for what an intersection adds |
-| Object types | `t.interface({…})`, without `unknown` and `never` properties; index signatures `t.map` |
+| Object types | `t.interface({…})`, without `unknown`, `never` and `unique symbol` properties; index signatures `t.map` |
 | Intersections | `t.intersection`, or the primitive in one like `string & { _brand: never }` |
 | Type parameters | Their constraint's |
 
 `union`, `literal` and `intersection` of more than two become `unionList([…])` and so on.
-Classes, `object`, `null`, `never`, template literals and several index signatures are
-refused. `optimizations.guardGenerationDedupLimit` moves repeated guards to variables.
+Symbols are left out of a union. Classes, `object`, `null`, `never`, other symbols, template
+literals and several index signatures are refused. `optimizations.guardGenerationDedupLimit`
+moves repeated guards to variables.
 
 A union's members come in the order TypeScript created their types, not the order written. An
 enum's are made when something first uses it, which Bloodmoon does not track, so it refuses one
