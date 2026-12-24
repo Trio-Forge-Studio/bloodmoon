@@ -3,7 +3,7 @@
 export {}; @dec class A {} class B { @dec m() {} @dec static x = 1; @(dec()) y = 1; @dec.a.b z = 1; @dec[0] w = 1; @new dec() v = 1; }
 export {}; let a = 1; a++ ++; ++a++; a = b => 1; a ? 1 : ; (a, ); [1, , 2]; f(1, , 2); { a: 1, b: 2 }
 export {}; class A { constructor(); constructor(x: 1) {} constructor(y: 2) {} get constructor() { return 1; } static constructor() {} static prototype = 1; async constructor() {} *constructor() {} } // differs: a getter named `constructor`
-export {}; function f(a?, b, ...c, d) {} function g(...a = [], ...b?) {} function h(a, a) {} const i = (a, a) => 1; function j({ a, a }) {} function k(this, this) {} // differs: `this` twice, and `...b?`
+export {}; function f(a?, b, ...c, d) {} function g(...a = [], ...b?) {} function h(a, a) {} const i = (a, a) => 1; function j({ a, a }) {} function k(this, this) {}
 export {}; try { } let x; try { } catch { } finally { } catch (e) { } try { } catch (e: string) { } try { } catch ({ e }, f) { }
 export {}; switch (1) { default: 1; default: 2; case 1: break; case 1: continue; foo: 1; let x = 1; } while (1) { switch (1) { case 2: continue; } }
 export {}; let x = 1 let y = 2; const z = { a: 1 b: 2 }; f(1 2); [1 2]; if 1 { } while (1 { } for (;;;) { } do { } while 1;

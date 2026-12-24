@@ -703,6 +703,21 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
+/// The parameter `this`, which takes no modifier, no `?` and no default.
+priv fn Parser.this_param(mut p: Parser, from: u64, decorators: Vec<u32>, marks: Vec<ModAt>) -> u32 fails { Syntax } {
+    if decorators.len() + marks.len() > 0 {
+        let end = if decorators.len() > 0 { p.ast.nodes[decorators[0]].end } else { p.toks[marks[0].at].end }
+        let start = if from > 0 { p.toks[from - 1].end } else { 0 }
+        p.error_at(start, end, 1433, "Neither decorators nor modifiers may be applied to 'this' parameters.")
+    }
+    let at = p.pos
+    p.pos += 1
+    let name = p.finish(at, .This)
+    let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+    let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
+    p.finish(from, .Param { name, ty, init: .None, opt: false, rest: false, is_prop })
+}
+
 /// Parameters up to what closes their list.
 pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
     let outer = p.open_list(.Params)
@@ -712,17 +727,15 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
         let marks = p.modifiers(true, false)
         let made = member_mods_of(marks)
         let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
-        let rest = p.eat(.Ellipsis)
-        let name: u32 = 0
         if p.at_word("this") {
-            let at = p.pos
-            p.pos += 1
-            name = p.finish(at, .This)
-        } else {
-            name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
-            // A word that cannot be a name is stepped over when it could have been a modifier.
-            if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
+            out.push(p.this_param(from, decorators, marks)?)
+            if !p.comma(from) { break }
+            continue
         }
+        let rest = p.eat(.Ellipsis)
+        let name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
+        // A word that cannot be a name is stepped over when it could have been a modifier.
+        if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
         let opt = p.eat(.Question)
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
         let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
