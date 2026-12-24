@@ -32,3 +32,20 @@ class A { static b: unique symbol = undefined!; }
 class A { declare b: unique symbol; }
 declare class A { b: unique symbol; static readonly c: unique symbol; readonly d: unique symbol; }
 class A { constructor(readonly b: unique symbol) {} }
+class A { static f() { return 1; } } class B extends A { static f() { return "a"; } }
+class A { static f(x: number) { return 1; } } class B extends A { static f(x: number) { return "a"; } }
+class A { static f(x: number) {} } class B extends A { static f(x: string) {} }
+class A { static f() { return { x: 1 }; } } class B extends A { static f() { return { x: "a" }; } }
+class A { static f = { x: 1 }; } class B extends A { static f = { x: "a" }; }
+interface I { f(): number; g: number; } interface J { f(): string; } class A implements I { f() { return "a"; } g = 1; } class B extends A implements J { f() { return 1; } }
+interface I { (): void; f(): number; } class A implements I { f() { return "a"; } }
+class A { accessor x = 1; accessor x = 2; }
+class A { accessor x = 1; x = 2; }
+class A { x = 1; accessor x = 2; }
+class A { accessor x = 1; get x() { return 1; } }
+class A { get x() { return 1; } accessor x = 1; }
+class A { set x(v: number) {} accessor x = 1; }
+class A { accessor x = 1; x() {} }
+class A { x() {} accessor x = 1; }
+class A { x = 1; accessor x = 2; x = 3; }
+class A { static accessor x = 1; accessor x = 2; }
