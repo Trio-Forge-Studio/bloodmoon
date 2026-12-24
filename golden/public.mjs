@@ -153,6 +153,39 @@ const bare = text => text.replace(/--\[(=*)\[[\s\S]*?\]\1\]|--[^\n]*|"(?:\\[\s\S
 /// code, and the ids that Flamework makes up.
 const FRESH = /\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b|\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b1[78]\d{8}\b/g;
 
+/// What Flamework's `obfuscation` made of the code, told from build to build. It gives names an id
+/// made up on the spot, which `flamework.build` keeps, and puts lists of them in a random order.
+/// So this puts the names back and sorts the entries of a table that all begin with one.
+const unhidden = (text, names) => {
+	for (const [name, id] of names) text = text.replaceAll(id, `<${name}>`);
+	const hides = entry => /^\s*\[?"<[^">]*>"/.test(entry);
+	const tidy = s => {
+		let out = "";
+		for (let i = 0; i < s.length; i++) {
+			const word = s.slice(i).match(/^(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|--[^\n]*)/)?.[0];
+			if (word) { out += word; i += word.length - 1; continue; }
+			if (s[i] !== "{") { out += s[i]; continue; }
+			// The entries up to the brace that closes this one.
+			const entries = [""];
+			let depth = 0;
+			for (i++; i < s.length; i++) {
+				const inner = s.slice(i).match(/^(?:"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|--[^\n]*)/)?.[0];
+				if (inner) { entries[entries.length - 1] += inner; i += inner.length - 1; continue; }
+				if (depth === 0 && s[i] === "}") break;
+				if ("{(".includes(s[i])) depth++;
+				if ("})".includes(s[i])) depth--;
+				if (depth === 0 && s[i] === ",") entries.push("");
+				else entries[entries.length - 1] += s[i];
+			}
+			const done = entries.map(tidy);
+			const full = done.filter(e => e.trim());
+			out += `{${full.length > 1 && full.every(hides) ? full.map(e => e.trim()).sort().join(",\n") : done.join(",")}}`;
+		}
+		return out;
+	};
+	return tidy(text);
+};
+
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
 /// What a compiler says against a project, one line each: `path:line:col: CODE: text`.
 const problems = (text, dir) => {
@@ -164,24 +197,44 @@ const problems = (text, dir) => {
 };
 
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
-const compile = (name, command, dir, config, top) => {
+const compile = (name, command, dir, config, top, hides) => {
 	const kept = path.join(dir, `.${name}`);
 	const outs = [config.outDir, "include"].map(o => path.join(dir, o));
 	fs.rmSync(kept, { recursive: true, force: true });
 	for (const o of outs) fs.rmSync(o, { recursive: true, force: true });
 	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
+	// Or the second would take the ids that the first made up.
+	if (hides) for (const d of [dir, top]) fs.rmSync(path.join(d, "flamework.build"), { force: true });
 	const start = Date.now();
 	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 	const took = Date.now() - start;
 	fs.mkdirSync(kept, { recursive: true });
 	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
+	// The names Flamework hid in this build, each with the id it got.
+	const book = [dir, top].map(d => path.join(d, "flamework.build")).find(f => fs.existsSync(f));
+	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
+	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// The reason without what is particular to one file, so that equal gaps count together.
 const reason = p => `${p.code}: ${p.text.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"')}`;
 const place = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
+
+/// Whether the project of this `tsconfig.json` has Flamework hide its names. The ids of classes come
+/// from a salt that is random unless the project gives one, so it gets one for both compilers.
+const salted = file => {
+	if (!fs.existsSync(file)) return false;
+	const text = fs.readFileSync(file, "utf8");
+	const code = text.replace(/^\s*\/\/.*$/gm, "");
+	if (/"obfuscation"\s*:\s*true/.test(code)) {
+		if (!/"salt"\s*:/.test(code)) fs.writeFileSync(file, text.replace(/"obfuscation"\s*:\s*true/, '$&, "salt": "bloodmoon"'));
+		return true;
+	}
+	const base = code.match(/"extends"\s*:\s*"(\.[^"]+)"/);
+	return base !== null && [base[1], `${base[1]}.json`].some(b => salted(path.join(path.dirname(file), b)));
+};
 
 const judge = p => {
 	const top = fetchProject(p);
@@ -194,7 +247,8 @@ const judge = p => {
 	if (other) throw new Error(`it needs the transformer ${other}`);
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
-	const right = compile("stock", ["node", stock, "build"], dir, config, home);
+	const hides = salted(file);
+	const right = compile("stock", ["node", stock, "build"], dir, config, home, hides);
 	// Without a transformer that the project names, what stock makes is no reference.
 	const unrun = plain(right.said).match(/Transformer `?([^`\n]+?)`? was not found!/);
 	if (unrun) throw new Error(`roblox-ts did not run the transformer ${unrun[1]}: ${plain(right.said).slice(unrun.index).split("\n").slice(1, 4).join(" ").trim().slice(0, 200)}`);
@@ -206,7 +260,7 @@ const judge = p => {
 		// Nor is it one where a transformer stopped for another reason than the project's errors.
 		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
-	const ours = compile("bloodmoon", [exe], dir, config, home);
+	const ours = compile("bloodmoon", [exe], dir, config, home, hides);
 	const r = { p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
@@ -222,12 +276,15 @@ const judge = p => {
 			stops();
 			return { ...r, is: "refused" };
 		}
+		const [asked, given] = [right, ours].map(s => JSON.stringify([s.hidden.map(([name]) => name).sort(), s.identifiers]));
+		if (hides && asked !== given) add("different names in flamework.build", `flamework.build\n    roblox-ts: ${asked}\n    bloodmoon: ${given}`);
 		const wanted = walk(right.kept);
 		const made = new Set(walk(ours.kept));
 		r.files = wanted.filter(f => /^(?!include).*\.luau?$/.test(f)).length;
 		for (const f of wanted) {
 			if (!made.delete(f)) { add(`missing: ${path.extname(f)}`, `missing ${f}`); continue; }
-			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").replace(FRESH, "<fresh>").split("\n"));
+			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n"))
+				.map((text, n) => (hides && /\.luau?$/.test(f) ? unhidden(text, [right, ours][n].hidden) : text).replace(FRESH, "<fresh>").split("\n"));
 			const i = a.findIndex((l, n) => l !== b[n]);
 			if (i < 0 && a.length === b.length) continue;
 			const n = i < 0 ? a.length : i;
