@@ -358,10 +358,12 @@ priv fn Checker.infer_from_place(mut c: Checker, a: syntax.Ast, node: u32, sig: 
     }
     let source = wanted
     if c.i.at is .Some(outer) {
-        let back = c.i.open[outer].back.clone()
-        if back is .Some(s) { source = c.subst(a, wanted, s.from, s.to) }
-        // Then what the call around it knows so far, without settling it there.
+        if c.i.open[outer].early is .None { c.i.open[outer].early = .Some(Early { found: c.i.open[outer].found.clone(), back: c.i.open[outer].back.clone() }) }
         let copy = c.i.open[outer].clone()
+        let .Some(early) = copy.early.clone() else { return }
+        if early.back is .Some(s) { source = c.subst(a, wanted, s.from, s.to) }
+        // Then what the call around it knew, without settling it there.
+        copy.found = early.found.clone()
         copy.sites = []
         c.i.open.push(move copy)
         let at = c.i.open.len() - 1
@@ -815,7 +817,9 @@ pub fn Checker.call_one_of(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
     let call = Call { node: id, args: move listed, given: move given, given_at: type_args.clone(), wanted }
     let known = c.i.open.len()
     let unread = c.fl.unread
+    c.i.choosing.push(id)
     let found = c.resolve(a, mut call, sigs)
+    let _ = c.i.choosing.pop() ?? id
     c.i.open.truncate(known)
     if !found.1 { c.leftover_args(a, args, found.0) }
     let ret = c.ret_of(a, found.0)
