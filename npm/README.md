@@ -34,3 +34,6 @@ package is missing.
 
 None of these packages has a command `rbxtsc`. With npm it would take the place of roblox-ts's own
 without a word, as `@` comes first, in a project that has both.
+So a project that changes to Bloodmoon also writes `bloodmoon` for `rbxtsc` in its scripts. If that
+turns out to be in the way, a second small package could bring only `rbxtsc`, for those who install
+it on purpose. There is none.
