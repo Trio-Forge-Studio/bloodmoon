@@ -36,6 +36,23 @@ if both ~= 0 and both == both and both ~= "" and both then
 	both = 1
 end
 print(both)
+-- Written by a pattern, where it is the only one in a list.
+local single
+single = 1
+single = "a"
+print(single)
+local part
+local other = 0
+local _binding = {
+	part = 1,
+	other = 2,
+}
+part = _binding.part
+other = _binding.other
+local _binding_1 = { "b" }
+part = _binding_1[1]
+other = 3
+print(part, other)
 return {
 	chained = chained,
 	later = later,
