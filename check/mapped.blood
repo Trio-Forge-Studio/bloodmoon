@@ -421,6 +421,25 @@ pub fn Checker.mapped_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     c.t.union(out)
 }
 
+/// The member for `index`, which waits for a type parameter, of a mapped type whose keys are
+/// known: `{ [K in Kind]: Handler<K> }[T]` holds a `Handler<T>`, which a union of the handlers
+/// would not tell.
+pub fn Checker.known_at(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Access { object, index } = c.t.kinds[ty] else { return .None }
+    let .Mapped { node, .. } = c.t.kinds[object] else { return .None }
+    let root = c.map_root(a, node)
+    if root.opt is .Remove || root.renamed is .Some(_) || c.is_generic_mapped(a, object) || !c.is_generic_index(a, index) { return .None }
+    let .Some(held) = c.mapped_at(a, object, index) else { return .None }
+    if root.opt is .Keep {
+        let .Some(limit) = c.base_bound(a, index) else { return .Some(held) }
+        for p in c.prop_names(a, object) {
+            let key = c.key_type(p)
+            if p.opt && c.assignable(a, key, limit) { return .Some(c.t.union([held, UNDEFINED])) }
+        }
+    }
+    .Some(held)
+}
+
 /// The member for `index` of a mapped type whose keys are not known yet.
 pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
