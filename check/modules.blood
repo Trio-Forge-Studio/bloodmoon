@@ -10,7 +10,13 @@ pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let ty = c.expr(a, expr, .None)
             if c.b.of[id] != NO_SYM { c.sym_ty.insert(c.b.of[id], ty) }
         }
-        .Import { spec, items, .. } | .ExportList { spec: .Some(spec), items, .. } => {
+        .Import { spec, items, space, .. } => {
+            for i in items {
+                if a.nodes[i].data is .Specifier { name, from, .. } { c.check_part(a, spec, from ?? name) }
+            }
+            if space is .Some(_) { let _ = c.whole_of(a, spec) }
+        }
+        .ExportList { spec: .Some(spec), items, .. } => {
             for i in items {
                 if a.nodes[i].data is .Specifier { name, from, .. } { c.check_part(a, spec, from ?? name) }
             }
@@ -36,7 +42,9 @@ priv fn Checker.check_part(mut c: Checker, a: syntax.Ast, spec: u32, name: u32) 
     let seen: Vec<(u32, str)> = []
     let t = c.b.remote(Remote { file, name: text.clone(), type_only: false }, mut seen)
     if t.ty == NO_SYM && t.space == NO_SYM {
-        if c.b.syms[whole].name == text {
+        if c.b.syms[whole].name == text && a.files[a.file_of(name)].interop {
+            c.report(name, 2616, "'$text' can only be imported by using 'import $text = require(\"${a.spec_text(spec)}\")' or a default import.")
+        } else if c.b.syms[whole].name == text {
             c.report(name, 2617, "'$text' can only be imported by using 'import $text = require(\"${a.spec_text(spec)}\")' or by turning on the 'esModuleInterop' flag and using a default import.")
         } else {
             c.report(name, 2305, "Module '\"${a.spec_text(spec)}\"' has no exported member '$text'.")
@@ -74,16 +82,30 @@ pub fn Checker.module_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32) -
     true
 }
 
+/// The type of all that the file `spec` names exports.
+///
+/// With `esModuleInterop` a value that can be called loses that, and is under `default` instead.
+priv fn Checker.whole_of(mut c: Checker, a: syntax.Ast, spec: u32) -> Option<u32> {
+    let file = linked(a, spec)
+    if file == NO_SYM { return .None }
+    let seen: Vec<(u32, str)> = []
+    let t = c.b.remote(Remote { file, name: EQUALS.clone(), type_only: false }, mut seen)
+    if t.value == NO_SYM { return .None }
+    if !a.files[a.file_of(spec)].interop || c.b.exports[file].at(EQUALS) is .None { return if a.nodes[a.parent(spec)].data is .Import { .. } { .None } else { .Some(c.symbol_type(a, t.value)) } }
+    let ty = c.symbol_type(a, t.value)
+    if ty != ANY && (c.calls_of(a, ty).len() > 0 || c.news_of(a, ty).len() > 0 || c.prop(a, ty, "default") is .Some(_)) {
+        c.report(spec, 0, "Bloodmoon does not support taking all of what this module exports with `esModuleInterop` yet")
+    }
+    .Some(ty)
+}
+
 /// The type of `import("x")`: a promise of all the file exports.
 pub fn Checker.import_call(mut c: Checker, a: syntax.Ast, id: u32, args: Vec<u32>) -> u32 {
     let given = ANY
     for x in args { let _ = c.expr(a, x, .None) }
     if args.len() == 1 && a.nodes[args[0]].data is .Str(_) {
-        let file = linked(a, args[0])
-        if file == NO_SYM { return ANY }
-        let seen: Vec<(u32, str)> = []
-        let t = c.b.remote(Remote { file, name: EQUALS.clone(), type_only: false }, mut seen)
-        if t.value != NO_SYM { given = c.symbol_type(a, t.value) }
+        if linked(a, args[0]) == NO_SYM { return ANY }
+        given = c.whole_of(a, args[0]) ?? ANY
     } else if args.len() == 1 && !c.assignable(a, c.node_ty[args[0]], STR) {
         c.report(args[0], 7036, "Dynamic import's specifier must be of type 'string', but here has type '${c.shown(a, c.node_ty[args[0]])}'.")
     } else if args.len() != 1 {
