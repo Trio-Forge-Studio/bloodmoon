@@ -43,6 +43,9 @@ export type Behavior = {
 	begin: ((any) -> ())?,
 	-- Called when somebody connects to the event; may raise.
 	guard: { [string]: () -> () }?,
+	-- Called with the instance and one of its children: before that one leaves, and after it came.
+	leaves: ((any, any) -> ())?,
+	arrived: ((any, any) -> ())?,
 	-- Called after somebody connected to the event.
 	opened: { [string]: (any) -> () }?,
 	-- What a callback may be set to: called with the instance and the function, or nil.
@@ -356,6 +359,10 @@ return function(parts: any)
 		end)
 		local was_in = old ~= nil and in_game(old)
 		if old then
+			local behavior = behaviors[state_of(old).class]
+			if behavior and behavior.leaves then
+				behavior.leaves(old, object)
+			end
 			above = old
 			while above do
 				if state_of(above).signals.DescendantRemoving then
@@ -385,6 +392,10 @@ return function(parts: any)
 		-- A handler may have moved it again: then the rest was told already.
 		if parent and state.parent == parent then
 			fire(parent, "ChildAdded", object)
+			local behavior = behaviors[state_of(parent).class]
+			if behavior and behavior.arrived then
+				behavior.arrived(parent, object)
+			end
 			above = parent
 			while above do
 				if state_of(above).signals.DescendantAdded then
@@ -421,7 +432,6 @@ return function(parts: any)
 			attribute_signals = {},
 			-- In the order they were added.
 			tags = {},
-			callbacks = {},
 			locked = false,
 			destroyed = false,
 		})
@@ -953,6 +963,8 @@ return function(parts: any)
 			end
 		end
 		known.begin = behavior.begin or known.begin
+		known.arrived = behavior.arrived or known.arrived
+		known.leaves = behavior.leaves or known.leaves
 	end
 
 	-- Puts a child where a program may not: a service into the DataModel.

@@ -4,10 +4,19 @@ local kind = require("./kind")
 local missing = require("./missing")
 local value = require("./value")
 local classes = require("./classes")
+local names = require("./names")
 
 local enum = {}
 
 local made: { [string]: any } = {}
+
+-- For each enum, its items by their old names.
+local renamed: { [string]: { [string]: string } } = {}
+for _, text in names.renamed do
+	local fields = string.split(text, "\t")
+	renamed[fields[1]] = renamed[fields[1]] or {}
+	renamed[fields[1]][fields[2]] = fields[3]
+end
 
 local enum_methods = {}
 local item_methods = {}
@@ -87,6 +96,9 @@ local function find(name: string): any
 		local item = value.new(item_meta, { name = one.name, value = one.value, enum = object })
 		table.insert(raw.items, item)
 		raw.by_name[one.name] = item
+	end
+	for old, new in renamed[name] or {} do
+		raw.by_name[old] = raw.by_name[old] or raw.by_name[new]
 	end
 	made[name] = object
 	return object

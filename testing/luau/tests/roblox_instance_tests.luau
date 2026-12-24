@@ -56,7 +56,7 @@ tests["services"] = function()
 	end, "The Parent property of HttpService is locked, current parent: Game, new parent NULL")
 	raises(function()
 		return http:PostAsync("")
-	end, "PostAsync is not a valid member of HttpService \"HttpService\"")
+	end, "HttpService:PostAsync does not exist in bloodmoon test")
 end
 
 tests["children are found by name, class and depth"] = function()
