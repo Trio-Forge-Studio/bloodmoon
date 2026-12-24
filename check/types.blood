@@ -101,6 +101,8 @@ pub struct Prop {
     pub readonly: bool = false
     /// The type of its key when that is a number or a symbol; otherwise 0, for `name`.
     pub key: u32 = 0
+    /// A function was assigned to it, which shows as a method.
+    pub method: bool = false
 }
 
 /// `[key: string]: ty`, or by number, symbol or template.
@@ -292,6 +294,10 @@ pub struct Types {
     pub outer: Map<u32, Outer> = Map.new()
     /// By type: the alias that made it.
     pub names: Map<u32, AliasName>
+    /// By the type of a function that can be named from everywhere: its name.
+    pub functions: Map<u32, str> = Map.new()
+    /// By the type of a function that is a namespace too: its name.
+    pub spaces: Map<u32, str> = Map.new()
     /// By union: what it was made of, when that has unions with names.
     pub origins: Map<u32, Vec<u32>>
     /// The names of keys in index signatures. The first is for those without.
@@ -655,6 +661,7 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
         }
         if !drop { kept.push(p) }
     }
+    t.join_covered(mut kept)
     if kept.len() == 0 { return NEVER }
     if kept.len() == 1 { return kept[0] }
     // Fresh or not, both booleans together are `boolean`.
@@ -670,6 +677,49 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     t.with_names(id, ids)
 }
 
+/// Makes `K & "a"` and `K & "b"` in `ids` a `K` again, when that is all `K` can be.
+priv fn Types.join_covered(t: Types, mut ids: Vec<u32>) {
+    let params: Vec<u32> = []
+    for id in ids {
+        if t.cut_of(id) is .Some(cut) && !params.contains(cut.0) { params.push(cut.0) }
+    }
+    for p in params {
+        let cuts: Vec<u32> = []
+        for id in ids {
+            if t.cut_of(id) is .Some(cut) && cut.0 == p { cuts.push(cut.1) }
+        }
+        let all: Vec<u32> = []
+        if !t.bound_parts(p, mut all, 0) || !all.all({ x => cuts.contains(x) }) { continue }
+        ids = [id for id in ids if !(t.cut_of(id) is .Some(cut) && cut.0 == p)]
+        if !ids.contains(p) { ids.push(p) }
+    }
+}
+
+/// The type parameter and the literal that `id` is the intersection of.
+priv fn Types.cut_of(t: Types, id: u32) -> Option<(u32, u32)> {
+    let .Inter(items) = t.kinds[id] else { return .None }
+    if items.len() != 2 { return .None }
+    let first = t.kinds[items[0]] is .Param { .. }
+    let param = if first { items[0] } else { items[1] }
+    let other = if first { items[1] } else { items[0] }
+    if t.kinds[param] is .Param { .. } && t.is_unit(other) { .Some((param, other)) } else { .None }
+}
+
+/// Collects what the type parameter `id` can be. Fails when that is not a list of literals.
+priv fn Types.bound_parts(t: Types, id: u32, mut out: Vec<u32>, depth: u64) -> bool {
+    let .Param { bound: .Some(limit), .. } = t.kinds[id] else { return false }
+    if depth > 20 { return false }
+    for p in t.parts(limit) {
+        if t.kinds[p] is .Param { .. } {
+            if !t.bound_parts(p, mut out, depth + 1) { return false }
+        } else if t.is_unit(p) {
+            out.push(p)
+        } else {
+            return false
+        }
+    }
+    true
+}
 
 /// Whether `ids` also holds the regular form of the fresh literal `id`.
 pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
@@ -765,7 +815,7 @@ priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> 
         .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } | .ClassOf { args: items, .. } | .Cond { args: items, .. } | .Mapped { args: items, .. } | .Tpl { types: items, .. } => t.any_finds(items, params, mut seen)
         .Object(shape) => {
             for p in t.shapes[shape].props {
-                if t.finds(p.ty, params, mut seen) { return true }
+                if p.lazy || t.finds(p.ty, params, mut seen) { return true }
             }
             for c in t.shapes[shape].news {
                 if t.sig_finds(c, params, mut seen) { return true }

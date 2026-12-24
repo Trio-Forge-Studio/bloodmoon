@@ -40,13 +40,13 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
-| `pkg/watch/` | Blood's own package that tells of changes in a folder, copied. `package.blood` there says why, and until when |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 | `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
+| `npm/` | The npm packages, which nothing publishes yet; see `npm/README.md` |
 
 ### Several cores
 

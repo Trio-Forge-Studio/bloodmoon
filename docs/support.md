@@ -17,7 +17,8 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` 
 decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
-act as an index signature. A declared class can be a function as well.
+act as an index signature. A declared class can be a function as well. A function can have properties
+that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
@@ -31,7 +32,7 @@ the declarations of those it refers to. They can be `composite`, have a `declara
 Rojo project or have their own. When the code of one is wrong, those that need it are not built.
 
 With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
-TypeScript prints them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
+TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
@@ -93,6 +94,7 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
+What a constructor returns must be such an object (TS2409).
 Without `experimentalDecorators` a decorator is refused, as Roblox's declarations have no types for the
 newer ones, and so is `new.target`, on which roblox-ts fails.
 
@@ -118,18 +120,23 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
   or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
   list them in another order. It accepts the same values.
+- On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
+  not. roblox-ts warns when it is not, and compiles without it.
+  [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
 
 ## What does not yet
 
-- In declarations: an inferred type that is an intersection or a spread
-  object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, names in brackets that are not a constant or a symbol, interfaces and enums declared in a function, and comments between the words of a type. Write the
-  type out.
+- In declarations: inferred types with a conditional or mapped type of an alias nothing exports that has
+  something filled in, `#private` members of a class that is a value, names in brackets that are not
+  a constant or a symbol, interfaces and enums declared in a function, and comments between the words
+  of a type. Write the type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
+- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
+  declaration where `declaration` writes a `.d.ts` file.
 - `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
@@ -156,13 +163,14 @@ Anything unsupported is an error with its place in the source, never wrong Luau.
 
 ## Problems
 
-In a terminal, problems show with the source line, underlined; anywhere else, one per line.
+As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
+Luau goes to stdout. In a terminal, problems show with the source line, underlined; anywhere else, one per line.
 `--json` prints them as an array instead. As in roblox-ts, type errors come first, and what
 only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-error` and
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
 
 roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
-`ReplicatedFirst`, a transformer that is not installed, and with `--logTruthyChanges` each test that
+`ReplicatedFirst`, a transformer that is neither installed nor built in, and with `--logTruthyChanges` each test that
 asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.

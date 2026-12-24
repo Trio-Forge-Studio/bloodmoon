@@ -89,6 +89,8 @@ pub struct Bound {
     /// Each statement that adds to a module, and the file it adds to.
     pub augmented: Vec<(u32, u32)> = []
     pub clashes: Vec<Clash> = []
+    /// The same for `import A = N.B`, by its statement.
+    pub alias_clashes: Vec<Clash> = []
     /// Whether every alias that can be followed has been.
     pub settled: bool = false
     pub mixed: Vec<Mixed> = []
@@ -107,9 +109,14 @@ pub struct Bound {
     pub extending: Option<u32> = .None
     /// The function a declared class is as well.
     pub called: Map<u32, u32> = Map.new()
+    /// By function: the assignments that declare its properties, and the function of each.
+    pub expandos: Map<u32, Vec<u32>> = Map.new()
+    pub expando_of: Map<u32, u32> = Map.new()
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
+    /// While the types around a function are read after its body's names: what they do not see.
+    pub facing: Option<Facing> = .None
 }
 
 /// A problem in the program, at a node.
@@ -189,6 +196,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
     b.link(a)
     b.open_augmented()
     b.resolve_aliases(a)
+    b.check_alias_clashes()
     b.settled = true
     for i in 0..a.files.len() {
         b.enter(a, i)
@@ -307,8 +315,10 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .Alias { name, mods, .. } => b.declare(a, name, s, .Alias, mods.exported)
             .Enum { .. } => b.declare_enum(a, s)
             .Class { name: .Some(name), mods, .. } => b.declare_class(a, name, s, mods.exported)
+            // `export default` is an error in a namespace, where nothing else gives it a symbol.
+            .Class { name: .None, .. } if a.nodes[a.parent(a.parent(s))].data is .Namespace { .. } => { let _ = b.unnamed(s, .Class) }
             .Namespace { .. } => b.declare_namespace(a, s)
-            .ImportAlias { .. } => b.declare_alias(a, s)
+            .ImportAlias { .. } => if !b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
             .ExportList { .. } => b.declare_list(a, s)
             // What a branch or a loop declares without a block belongs to what is around it.
             .If { yes, no, .. } => {
@@ -320,6 +330,10 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             _ => {}
         }
     }
+    // An alias only stands for what nothing else beside it does.
+    for s in stmts {
+        if a.nodes[s].data is .ImportAlias { .. } && b.has_rival(a, s, stmts) { b.declare_alias(a, s) }
+    }
 }
 
 pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
@@ -328,6 +342,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
         if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
+        if b.facing is .Some(f) && b.is_behind(f, i, hit, what) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
         if b.is_adrift(hit) { return .Some(hit) }
@@ -421,11 +436,15 @@ pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids { b.visit(a, id) }
 }
 
-/// Declares type parameters in the scope just pushed, then reads their bounds.
-pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+pub fn Bound.name_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids {
         if a.nodes[id].data is .TypeParam { name, .. } { b.declare(a, name, id, .TypeParam, false) }
     }
+}
+
+/// Declares type parameters in the scope just pushed, then reads their bounds.
+pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+    b.name_params(a, ids)
     for id in ids {
         if a.nodes[id].data is .TypeParam { bound, fallback, .. } {
             b.visit_opt(a, bound)
@@ -495,7 +514,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
                 b.declare(a, named, id, .Func, false)
                 b.push()
             }
-            b.type_params(a, a.list(type_params))
+            let waits = sees_body(a, id)
+            if waits { b.name_params(a, a.list(type_params)) } else { b.type_params(a, a.list(type_params)) }
             b.untyped_function(a, id)
             for p in params {
                 if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
@@ -507,7 +527,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
                     b.visit_opt(a, init)
                 }
             }
-            b.visit_opt(a, ret)
+            if !waits { b.visit_opt(a, ret) }
             b.visit_opt(a, body)
             b.pop()
             if kind is .Expr && own is .Some(_) { b.pop() }
@@ -525,7 +545,10 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Block(stmts) => {
             b.push()
             b.hoist(a, stmts)
-            if a.nodes[a.parent(id)].data is .Func { .. } { b.clash_params(a) }
+            if a.nodes[a.parent(id)].data is .Func { .. } {
+                b.clash_params(a)
+                b.late_types(a, a.parent(id))
+            }
             b.visit_all(a, stmts)
             b.pop()
         }
@@ -584,6 +607,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .TImport { .. } => b.visit_import_type(a, id)
         .Assign { left, right, .. } => {
             b.visit(a, left)
+            b.note_expando(a, id)
             b.visit(a, right)
             b.strict_name(a, a.skip_down(left))
             b.write(a, left)

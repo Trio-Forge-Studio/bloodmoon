@@ -2,6 +2,9 @@ namespace check
 
 // Tuples with optional, rest and variadic elements.
 
+/// How long TypeScript lets a tuple grow by spreads.
+const MOST_ELEMENTS: u64 = 10000
+
 /// A tuple with these elements, where `...T` was replaced by what `T` holds, `?` before a
 /// required element means nothing, and everything between two rests is one rest.
 pub fn Checker.tuple_type(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: Form) -> u32 {
@@ -34,6 +37,11 @@ pub fn Checker.tuple_type(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: 
         let kind = c.t.kinds[items[i]].clone()
         if kind is .Later(_) { return items[i] }
         if kind is .Tuple { items: held, form: inner } {
+            if held.len() + types.len() >= MOST_ELEMENTS {
+                let what = if a.is_type(c.site) { "Type" } else { "Expression" }
+                c.report(c.site, if what == "Type" { 2799 } else { 2800 }, "$what produces a tuple type that is too large to represent.")
+                return ANY
+            }
             for j in 0..held.len() {
                 types.push(held[j])
                 kinds.push(c.t.elem(inner, j))
@@ -93,8 +101,8 @@ pub fn Checker.tuple_type(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form: 
     for i in 0..types.len() {
         if kinds[i] is .Opt && c.t.is_exact() {
             types[i] = c.t.without_missing(types[i])
-        } else if kinds[i] is .Opt && c.t.is_union(types[i]) {
-            types[i] = c.t.union([p for p in c.t.parts(types[i]) if !is_undefined(p)])
+        } else if kinds[i] is .Opt && c.t.is_union(types[i]) && c.t.has_undefined(types[i]) {
+            types[i] = c.t.without(types[i], UNDEFINED)
         }
     }
     if !names.any({ x => x != "" }) { names = [] }
@@ -176,7 +184,8 @@ pub fn Checker.tuple_past(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 /// element: `T[9e99]` asks what the rest of a tuple holds.
 pub fn is_place(name: str) -> bool { name != "" && name.byte(0) >= '0' && name.byte(0) <= '9' && syntax.number_value(name) is .Some(_) && syntax.plain_number(name) == name }
 
-/// Whether a tuple spreads a list that is not known yet.
+/// Whether a tuple spreads a list that is not known yet. What lies past its places is `T[number]`
+/// also with `noUncheckedIndexedAccess`.
 pub fn Checker.has_open_spread(c: Checker, ty: u32) -> bool {
     let .Tuple { items, form } = c.t.kinds[ty] else { return false }
     for i in 0..items.len() {

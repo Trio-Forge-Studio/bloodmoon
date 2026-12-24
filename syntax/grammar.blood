@@ -82,6 +82,19 @@ pub fn Ast.is_declared(a: Ast, text: str, id: u32) -> bool {
     false
 }
 
+const NO_DEFAULT: str = "A default export can only be used in an ECMAScript-style module."
+
+/// Whether the statement `id` stands in a namespace, not in a module.
+priv fn Ast.in_namespace(a: Ast, id: u32) -> bool {
+    let body = a.nodes[id].parent
+    a.nodes[a.nodes[body].parent].data is .Namespace { name, .. } && !(a.nodes[name].data is .Str(_)) && a.nodes[body].data is .Block(_)
+}
+
+/// Reports the `default` of a declaration in a namespace.
+priv fn Ast.no_default(a: Ast, text: str, id: u32, mods: Mods, mut f: Findings) {
+    if mods.is_default && a.in_namespace(id) { f.late(seek(text, a.nodes[id].start, "default"), 1319, NO_DEFAULT) }
+}
+
 priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
     a.check_placement(text, id, mut f)
     let up = a.nodes[id].parent
@@ -92,15 +105,18 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         }
         .Func { kind, params, body, mods, .. } => {
             if kind == FuncKind.Decl && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            if kind == FuncKind.Decl { a.no_default(text, id, mods, mut f) }
             a.check_params(text, params, mut f)
             if body is .Some(b) && kind != FuncKind.Arrow && kind != FuncKind.Expr && a.is_declared(text, id) { f.late((a.nodes[b].start, a.nodes[b].start + 1), 1183, "An implementation cannot be declared in ambient contexts.") }
         }
         .Class { name, mods, is_expr, .. } => {
             if !is_expr && (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.no_default(text, id, mods, mut f)
             if name is .Some(n) { a.check_name(n, 2414, "Class name", mut f) }
         }
         .Interface { name, bases, mods, .. } => {
             if (mods.exported || mods.declared) && !a.is_top(up) { f.late(a.first_token(text, id), 1184, "Modifiers cannot appear here.") }
+            a.no_default(text, id, mods, mut f)
             a.check_name(name, 2427, "Interface name", mut f)
             for b in a.list(bases) {
                 if !(a.nodes[b].data is .TName { .. } | .TQualified { .. }) {
@@ -141,6 +157,7 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         }
         .ExportDefault(_) => {
             if !a.is_top(up) { f.late(a.first_token(text, id), 1258, "A default export must be at the top level of a file or module declaration.") }
+            if a.in_namespace(id) { f.late(a.range(id), 1319, NO_DEFAULT) }
         }
         .ExportEquals(_) => {
             if !a.is_top(up) { f.late(a.first_token(text, id), 1231, "An export assignment must be at the top level of a file or module declaration.") }

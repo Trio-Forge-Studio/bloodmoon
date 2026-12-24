@@ -43,11 +43,11 @@ for (const name of names) {
 	clean();
 	fs.writeFileSync(`${here}/tsconfig.json`, JSON.stringify({ compilerOptions: { ...compilerOptions, plugins: [options] }, include: ["src"] }));
 	fs.copyFileSync(`${golden}/${name}.ts`, `${here}/src/${name}.ts`);
-	const done = spawnSync(exe, ["-p", here, "--writeTransformedFiles"], { encoding: "utf8" });
+	const done = spawnSync(exe, ["-p", here, "--writeTransformedFiles"], { cwd: here, encoding: "utf8" });
 	const want = ext => fs.readFileSync(`${golden}/${name}${ext}`, "utf8");
 	const have = ext => fs.readFileSync(`${here}/out/${name}${ext}`, "utf8");
 	if (done.status !== 0) {
-		console.log(`${name}: refused: ${done.stderr.trim().split("\n")[0].slice(0, 300)}`);
+		console.log(`${name}: refused: ${done.stdout.trim().split("\n")[0].slice(0, 300)}`);
 		continue;
 	}
 	const wrong = [

@@ -6,11 +6,19 @@ pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
     w.modifiers(mods, exports, false)
     w.put(if name is .None { "class" } else { "class " })
     if name is .Some(n) { w.echo(a, n) }
+    let known = w.params.len()
+    if !w.copies {
+        for p in a.list(type_params) { w.enter_param(w.c.b.syms[w.c.name_sym(a, p)].name, w.c.name_sym(a, p)) }
+    }
     w.type_params(a, a.list(type_params))
     if base is .Some(b) {
-        if a.nodes[b].data is .Extends { expr, .. } && !is_entity(a, expr) { w.refuse("the class extends an expression") }
         w.put(" extends ")
-        w.written(a, b)
+        if base_value(a, s) is .Some(_) && a.nodes[b].data is .Extends { type_args, .. } {
+            w.put(base_name(a, s))
+            w.type_args(a, type_args)
+        } else {
+            w.written(a, b)
+        }
     }
     w.type_list(a, " implements ", a.list(implements))
     w.put(" ")
@@ -36,6 +44,28 @@ pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         w.end_line()
     }
     w.close_block()
+    w.params.truncate(known)
+}
+
+/// What the class `s` extends, when that is an expression and no name.
+pub fn base_value(a: syntax.Ast, s: u32) -> Option<u32> {
+    let .Class { base: .Some(b), .. } = a.nodes[s].data else { return .None }
+    let .Extends { expr, .. } = a.nodes[b].data else { return .None }
+    if is_entity(a, expr) || a.nodes[expr].data is .Null { .None } else { .Some(expr) }
+}
+
+/// What the variable for that is called.
+priv fn base_name(a: syntax.Ast, s: u32) -> str { if a.nodes[s].data is .Class { name: .Some(n), .. } { "${a.text(n)}_base" } else { "default_base" } }
+
+/// Writes the variable that stands for the expression `expr`, which the class `s` extends.
+pub fn Writer.base_variable(mut w: Writer, a: syntax.Ast, s: u32, expr: u32) {
+    let name = base_name(a, s)
+    if w.src.contains(name) { w.refuse("it needs the name `$name`, which the file has already") }
+    w.put("${if w.bodies.len() == 0 { "declare " } else { "" }}const $name: ")
+    let ty = w.c.t.widen(w.c.t.regular(w.c.node_ty[expr]))
+    w.of_type(a, ty)
+    w.put(";")
+    w.end_line()
 }
 
 /// The fields that a constructor's parameters declare.
@@ -201,7 +231,7 @@ priv fn Writer.field_type(mut w: Writer, a: syntax.Ast, class: u32, m: u32, ty: 
     given = w.c.t.widen(given)
     w.put(": ")
     if init is .Some(e) && !is_contextual(a, m) && w.of_expr(a, e, readonly) { return }
-    if init is .Some(e) { w.of_value(a, e, given) } else { w.of_type(a, given) }
+    w.of_type(a, given)
 }
 
 /// The type of a field nobody wrote.

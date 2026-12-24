@@ -161,6 +161,9 @@ pub fn has_setter(a: syntax.Ast, decl: u32) -> bool {
     false
 }
 
+/// Whether the function `func` is a type such as `(x: T) => U`, which has no `this` of its own.
+pub fn is_function_type(a: syntax.Ast, func: u32) -> bool { a.nodes[a.parent(func)].data is .TFunc { .. } | .TNew { .. } }
+
 /// The class member whose `this` the node `id` sees, or what else gives it one.
 pub fn this_home(a: syntax.Ast, id: u32) -> u32 {
     let at = id
@@ -172,8 +175,13 @@ pub fn this_home(a: syntax.Ast, id: u32) -> u32 {
                 if init == .Some(at) || ty == .Some(at) { return up }
             }
             .StaticBlock(_) => { return up }
+            // The members of a type have a `this` of their own, and nothing to be it.
+            .MField { ty, .. } => {
+                if ty == .Some(at) { return up }
+            }
+            .MIndex { .. } => { return up }
             .Func { kind, .. } => {
-                if !(kind is .Arrow) { return if a.nodes[a.parent(up)].data is .CMethod { .. } | .Ctor { .. } | .Accessor { .. } { a.parent(up) } else { up } }
+                if !(kind is .Arrow) && !is_function_type(a, up) { return if a.nodes[a.parent(up)].data is .CMethod { .. } | .Ctor { .. } | .Accessor { .. } { a.parent(up) } else { up } }
             }
             _ => {}
         }

@@ -43,7 +43,7 @@ pub fn Checker.type_form(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         .TTpl { texts, items } => {
             let types: Vec<u32> = []
             for i in items { types.push(c.type_node(a, i)) }
-            c.template_type(texts, types)
+            c.template_type([cooked(text) for text in texts], types)
         }
         .TImport { .. } => c.import_type(a, id)
         _ => ANY
@@ -103,6 +103,13 @@ priv fn Checker.indexed_type(mut c: Checker, a: syntax.Ast, id: u32, object: u32
                 if c.t.kinds[p] is .NumLit { .. } | .StrLit { .. } && c.prop(a, from, c.t.lit_text(p)) is .None { c.missing_index(a, index, from, p) }
             }
         }
+        if !c.is_lib(id) && c.t.is_union(from) {
+            for p in c.t.parts(by) {
+                let .NumLit { text, .. } = c.t.kinds[p].clone() else { continue }
+                let n = std.num.parse_u64(text) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+                if c.all_end_before(from, n) { c.no_item(a, index, from, text, 0) }
+            }
+        }
         return if c.t.parts(ty).contains(MISSING) { c.t.union([ty, UNDEFINED]) } else { ty }
     }
     if c.is_lib(id) { return ANY }
@@ -149,6 +156,7 @@ pub fn Checker.is_readonly(mut c: Checker, a: syntax.Ast, target: u32, decl: u32
         let from = c.non_null(c.node_ty[object])
         // Where a member of a class may be written depends on the place, unless a mapped type says.
         let by_place = a.nodes[decl].data is .CField { .. } | .CMethod { .. } | .Accessor { .. } | .Param { .. } && !(c.t.kinds[from] is .Mapped { .. })
+        if !by_place && c.t.is_union(from) && c.prop(a, from, name) is .Some(p) { return p.readonly }
         if !by_place && from != ANY && !(c.t.kinds[from] is .Space { .. }) && c.has_prop(a, from, name) is .Some(p) { return p.readonly }
     }
     a.nodes[decl].data is .MField { readonly: true, .. } | .EnumMember { .. } || only_reads(a, decl) || is_fixed(a, decl) || c.is_locked(a, target, decl)

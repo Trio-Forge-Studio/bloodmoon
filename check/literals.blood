@@ -8,7 +8,7 @@ priv fn Checker.wants_tuple(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
         if c.t.kinds[c.list_of(p)] is .Tuple { .. } { return true }
         // A type mapped over a parameter keeps what it is given apart.
         if c.t.kinds[p] is .Mapped { .. } && c.is_generic_mapped(a, p) && c.t.kinds[c.map_keys(a, p)] is .Keyof(_) { return true }
-        if c.t.is_object(p) && c.prop(a, p, "0") is .Some(_) { return true }
+        if (c.t.is_object(p) || c.t.kinds[p] is .Inter(_)) && c.prop(a, p, "0") is .Some(_) { return true }
         if c.has_length(a, p) { return true }
     }
     false
@@ -37,7 +37,7 @@ priv fn Checker.element_want(mut c: Checker, a: syntax.Ast, wanted: Option<u32>,
         if kind is .Tuple { items, form } {
             let fixed = c.tuple_fixed(items, form)
             if i < fixed && i < (first ?? n) {
-                out.push(items[i])
+                out.push(c.tuple_reads(a, items, form)[i])
                 continue
             }
             if fixed == items.len() {
@@ -143,24 +143,28 @@ pub fn Checker.list_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
 }
 
 /// Whether `ty` is an array or a tuple, or a type parameter that must be one.
-pub fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+pub fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool { c.like_array_in(a, ty, 5) }
+
+/// `like_array` for a type that at most `more` conditional types more lead to: one may lead to
+/// itself without an end.
+priv fn Checker.like_array_in(mut c: Checker, a: syntax.Ast, ty: u32, more: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Union(items) => {
             for i in items {
-                if !c.like_array(a, i) { return false }
+                if !c.like_array_in(a, i, more) { return false }
             }
             true
         }
         .Inter(items) => {
             for i in items {
-                if c.like_array(a, i) { return true }
+                if c.like_array_in(a, i, more) { return true }
             }
             false
         }
         .Param { .. } | .Access { .. } | .Cond { .. } | .Mapped { .. } => {
             let .Some(limit) = c.list_bound(a, ty) else { return false }
-            limit != ty && c.like_array(a, limit)
+            limit != ty && more > 0 && c.like_array_in(a, limit, more - 1)
         }
         _ => c.is_array(ty)
     }

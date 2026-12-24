@@ -10,7 +10,9 @@ pub struct Leaving {
     known: Map<str, Known> = Map.new()
     /// The files of the last build, by the places that `Known.to` has.
     paths: Vec<str> = []
-    /// The project's own files, which were read to find what changed.
+    /// The project's own files that did not change.
+    same: Set<str> = Set.new()
+    /// Those that were read to find that out, but have to be parsed.
     texts: Map<str, str> = Map.new()
 }
 
@@ -32,6 +34,12 @@ pub fn Leaving.is_some(l: Leaving) -> bool { l.known.len() > 0 }
 
 pub fn Leaving.has(l: Leaving, path: str) -> bool { l.known.contains(path) }
 
+/// The modules the file at `path` asks for, when it may be left and is known to be the same.
+pub fn Leaving.names_of(l: Leaving, path: str) -> Option<Vec<str>> {
+    if !l.same.contains(path) { return .None }
+    if l.known.get_view(path) is .Some(k) { .Some(k.names.clone()) } else { .None }
+}
+
 /// The modules the file at `path` asks for, when it may be left and still has the same text.
 pub fn Leaving.is_for(l: Leaving, path: str, text: str) -> Option<Vec<str>> {
     if l.known.get_view(path) is .Some(k) {
@@ -44,9 +52,13 @@ pub fn Leaving.is_for(l: Leaving, path: str, text: str) -> Option<Vec<str>> {
 /// of those that changed. Nothing when a file cannot be read, or when most have to be made.
 /// Only the project's own code is looked at: after a change to a JSON file or to a package, the
 /// guess can be too large, which costs a second reading.
-pub fn Past.leave(old: Past, own: Vec<str>, options: Options) -> Option<(Leaving, Map<str, syntax.Ast>)> needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn Past.leave(old: Past, own: Vec<str>, unread: Unread, options: Options) -> Option<(Leaving, Map<str, syntax.Ast>)> needs { std.sys.Fs, std.tasks.Tasks } {
     let paths = [p.clone() for p in own if source_ext(p) == ".ts" || source_ext(p) == ".tsx"]
-    let texts = std.tasks.par_map_dynamic(paths, share_of(paths.len(), options.hands())) { path => text_at(path) }
+    let same = [old.files.get_view(p) is .Some(was) && unread.holds(p, was.text) for p in paths]
+    let asked = [i for i in 0..paths.len() if !same[i]]
+    let found = std.tasks.par_map_dynamic(asked, share_of(asked.len(), options.hands())) { i => text_at(paths[i]) }
+    let texts: Vec<Option<str>> = [.None for _ in paths]
+    for n in 0..asked.len() { texts[asked[n]] = std.mem.take(mut found[n]) }
     let l = Leaving { known: old.files.clone(), paths: [p.clone() for p in old.files.keys_view()] }
     let trees: Map<str, syntax.Ast> = Map.new()
     let reached: Set<str> = Set.new()
@@ -54,19 +66,22 @@ pub fn Past.leave(old: Past, own: Vec<str>, options: Options) -> Option<(Leaving
     let all: u64 = 0
     let sizes: Map<str, u64> = Map.new()
     for i in 0..paths.len() {
-        let .Some(text) = texts[i] else { return .None }
-        all += text.len()
-        sizes.insert(paths[i].clone(), text.len())
+        let size = if texts[i] is .Some(text) { text.len() } else if same[i] { unread.size_of(paths[i]) } else { return .None }
+        all += size
+        sizes.insert(paths[i].clone(), size)
         let .Some(was) = old.files.get_view(paths[i]) else {
             // It is new, or every file sees it. The last build kept nothing of those to compare
             // their Luau with, so all would have to be made.
+            let text = texts[i].clone() ?? ""
             let tree = syntax.parse_file(syntax.Ast.new(), paths[i], text) catch { syntax.Syntax { .. } => { return .None } }
             if tree.problems.len() > 0 || is_seen_by_all(tree, 0) { return .None }
             trees.insert(paths[i].clone(), move tree)
             continue
         }
         if was.made == "" { let _ = reached.insert(paths[i].clone()) }
-        if was.text == known_digest(text) { continue }
+        if texts[i] is .Some(text) { same[i] = was.text == known_digest(text) }
+        if same[i] { continue }
+        let text = texts[i].clone() ?? ""
         let tree = syntax.parse_file(syntax.Ast.new(), paths[i], text) catch { syntax.Syntax { .. } => { return .None } }
         if tree.problems.len() > 0 { return .None }
         if shape(tree, 0) == was.shape && tree.spec_names(0) == was.names { let _ = reached.insert(paths[i].clone()) } else { next.push(paths[i].clone()) }
@@ -106,7 +121,11 @@ pub fn Past.leave(old: Past, own: Vec<str>, options: Options) -> Option<(Leaving
     }
     l.need(move needed)
     for i in 0..paths.len() {
-        if std.mem.take(mut texts[i]) is .Some(text) { l.texts.insert(paths[i].clone(), text.clone()) }
+        if same[i] && l.known.contains(paths[i]) {
+            let _ = l.same.insert(paths[i].clone())
+        } else if std.mem.take(mut texts[i]) is .Some(text) {
+            l.texts.insert(paths[i].clone(), text.clone())
+        }
     }
     .Some((move l, move trees))
 }

@@ -29,8 +29,10 @@ pub struct Writer {
     pub inside: u64 = 0
     /// Object types and signatures being written, to notice one that holds itself.
     pub open: Vec<u32> = []
-    /// Aliases an inferred type may come from, once something asks.
-    pub aliases: Option<Aliases> = .None
+    /// The type parameters of the functions around what is being written, by name.
+    pub params: Vec<(str, u32)> = []
+    /// The type parameters that the condition being written infers.
+    pub infers: Vec<u32> = []
     /// It writes a declaration file again, with all that is in it.
     pub copies: bool = false
     /// The `/// <reference>`s of such a file, once they are written apart from its comments.
@@ -150,6 +152,7 @@ priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: 
             continue
         }
         w.at = s
+        if base_value(a, s) is .Some(expr) { w.base_variable(a, s, expr) }
         w.lead(if s == stmts[0] { std.num.max(first, a.nodes[s].full) } else { a.nodes[s].full }, a.nodes[s].start)
         let outer = w.enter(a, s)
         w.statement(a, s, exports)
@@ -171,7 +174,10 @@ priv fn Writer.shape(w: Writer, a: syntax.Ast, stmts: Vec<u32>, ambient: bool) -
             }
             .Global(_) => {}
             .Namespace { name, .. } if a.nodes[name].data is .Str(_) => {}
-            _ => if mods_of(a, s).exported { out.is_module = true } else { out.hides = true }
+            _ => {
+                if mods_of(a, s).exported { out.is_module = true } else { out.hides = true }
+                if base_value(a, s) is .Some(_) { out.hides = true }
+            }
         }
     }
     out
@@ -259,7 +265,10 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Func { name, mods, .. } => {
             w.modifiers(mods, exports, false)
             w.put("function ")
-            if name is .Some(n) { w.name(a, n) }
+            if name is .Some(n) {
+                w.name(a, n)
+                if w.c.b.expandos.contains(w.c.b.of[n]) { w.refuse("a function is given properties") }
+            }
             w.signature(a, s)
             w.put(";")
         }
@@ -356,7 +365,7 @@ priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how
     w.put("declare const _default: ")
     if !w.of_expr(a, expr, true) {
         let ty = w.c.t.regular(w.c.node_ty[expr])
-        w.of_value(a, expr, ty)
+        w.of_type(a, ty)
     }
     w.put(";")
     w.end_line()
@@ -559,7 +568,7 @@ priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>
     given = w.c.t.widen(given)
     w.put(": ")
     if init is .Some(e) && !is_contextual(a, a.parent(name)) && w.of_expr(a, e, is_const) { return }
-    if init is .Some(e) { w.of_value(a, e, given) } else { w.of_type(a, given) }
+    w.of_type(a, given)
 }
 
 /// As `literal`, for the type written as `typeof import("x").v`. Every other type someone writes

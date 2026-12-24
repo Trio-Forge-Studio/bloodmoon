@@ -43,13 +43,30 @@ priv fn Checker.settles_to(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 
 /// `ty` with every promise in it settled. What waits for a type parameter stays as it is.
 pub fn Checker.unpromised(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let circled = false
+    c.settle_all(a, ty, [], mut circled)
+}
+
+/// `unpromised`, which leaves out a promise of what is being settled, `within`, and says so.
+priv fn Checker.settle_all(mut c: Checker, a: syntax.Ast, ty: u32, within: Vec<u32>, mut circled: bool) -> u32 {
     let out: Vec<u32> = []
+    let around = within.clone()
+    around.push(ty)
     for part in c.t.parts(ty) {
         if c.awaits_param(a, part) {
             out.push(part)
-            continue
+        } else if c.promised(a, part) is .Some(inner) {
+            if inner == part || around.contains(inner) {
+                circled = true
+                continue
+            }
+            let next = around.clone()
+            next.push(part)
+            let settled = c.settle_all(a, inner, next, mut circled)
+            if settled != NEVER || inner == NEVER { out.push(settled) }
+        } else {
+            out.push(part)
         }
-        out.push(if c.promised(a, part) is .Some(inner) { c.unpromised(a, inner) } else { part })
     }
     c.t.union(out)
 }
@@ -72,6 +89,8 @@ priv fn Checker.awaited_param(c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
 /// Whether awaiting `ty` must wait for a type parameter, as TypeScript's `isAwaitedTypeNeeded`.
 priv fn Checker.awaits_param(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     if ty == ANY || c.awaited_param(a, ty) is .Some(_) || !c.is_generic_object(a, ty) { return false }
+    // What a mapped type comes to is no promise, whatever it maps over.
+    if c.t.kinds[ty] is .Mapped { .. } { return false }
     let bound = c.base_bound(a, ty)
     let .Some(b) = bound else { return true }
     if b == ty || b == ANY || b == UNKNOWN { return true }
@@ -112,7 +131,10 @@ priv fn Checker.unwrapped(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 /// What `await` gives for a value of type `ty`.
 priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
     let out: Vec<u32> = []
-    for part in c.t.parts(c.unpromised(a, ty)) {
+    let circled = false
+    let settled = c.settle_all(a, ty, [], mut circled)
+    if circled && c.f.own_promises.insert(ty) { c.report(node, 1062, "Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.") }
+    for part in c.t.parts(settled) {
         if c.awaits_param(a, part) && c.awaited_node(a) is .Some(alias) {
             let waiting = c.cond_type(a, alias, [part])
             if c.t.kinds[waiting] is .Cond { .. } { waiting = c.t.named_as(waiting, "Awaited", [part], c.b.lib_type("Awaited")) }

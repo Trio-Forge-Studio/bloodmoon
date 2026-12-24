@@ -8,10 +8,18 @@ there are no models and no gameplay tuning. It exists to be compiled.
 node benchmark/run.mjs                        # the small size, every compiler, every scenario
 node benchmark/run.mjs --sizes small,medium,large --runs 5 --watch --lune
 node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference is added
+node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
+node benchmark/run.mjs --slot ~/dev/bm-slot.sh ...   # on a machine shared with other threads that build
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
+
+With `--slot`, the warm-ups, each scenario (its rounds, interleaved across compilers, and the build
+back to the original source) and each watcher wait for a `measure` turn of that script: the builds
+of the other threads end first, and new ones wait for it. A turn lasts up to about 7 minutes (the
+medium game with stock timed, or the large one with stock `--untimed`); with stock timed on the
+large game a scenario takes longer, so leave that for a machine of its own.
 
 ## The check before a merge
 
@@ -94,6 +102,10 @@ every biome reaches the rest of the game. The same seed gives the same files.
 | `rbxts-rs` | rbxts-rs 0.1.7, `rbxtsc`, built from the tag with `cargo install --locked` | `ts7` | plain | `roblox-ts-68648b0` |
 | `flamework-rs` | flamework-rs 0.1.5, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-68648b0` |
 | `roblox-ts-3.0.0` | the 3.0.0 release on TypeScript 5.5.3; only when named in `--compilers` | `ts5-300` | all three | (reference) |
+| `bloodmoon-cores-1` | the same binary as `bloodmoon`, with `--cores 1`; the full build only | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
+| `bloodmoon-alt` | only with `BLOODMOON_ALT=PATH`: another Bloodmoon binary, such as one built by another version of Blood; `PATH.json` beside it says what it is, `BLOODMOON_ALT_LABEL` names it | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
+
+`BLOODMOON_SRC=DIR` builds `bloodmoon` from another checkout instead of this one.
 
 rbxts-rs's README says it follows "stock roblox-ts (3.0.0, master 68648b0)". That commit is 128
 commits past the 3.0.0 release and 43 before Bloodmoon's pin, and its Luau is not the release's: it
@@ -129,9 +141,13 @@ For each size, variant and compiler, in its own copy of the project:
 - **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
   constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
   then a build. That is what a change inside a function body costs.
-- **Hub edited**: the same for the file most others import directly. As its types do not change,
+- **Hub, body**: the same for the file most others import directly. As its types do not change,
   a compiler that makes anew only what a change reaches (Bloodmoon from #178) need not touch the
-  files that import it: a change to an exported type would cost more.
+  files that import it.
+- **Hub, type**: the same, and every exported type alias of the hub written on one line gets
+  an optional member of its own (`& { readonly _benchmarkEdit?: N }`). Each file that uses one of
+  those types sees it change, and only the hub's Luau changes: what a change to a type many files
+  use costs.
 
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
@@ -177,16 +193,22 @@ newest results of each size are kept here; older ones are in the history of git.
 
 | File | What |
 |---|---|
-| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon ad5cd5a |
-| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon ad5cd5a |
+| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon 8dc50a1 |
+| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon 8dc50a1 |
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
-| `large-plain.md` | large game (2,401 files), plain, every compiler, Bloodmoon 813cbec |
-| `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
-| `plain-edits.md` | small and medium, plain: leaf and hub edits and watch mode only, Bloodmoon 3086c73 (#178: it makes anew only the files a change reaches) |
+| `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
+| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type"; the next complete series replaces them |
+| `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 
 Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
-has one, and Bloodmoon's full build is timed with `--cores 1` too.
+has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
+edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
+
+The large game has not changed since stock was timed on it, so the large runs of 8dc50a1 pass
+`--untimed roblox-ts-dev,roblox-ts-68648b0`: stock builds each state of the source once, for the
+comparison, and is not timed again. Its times on the large game are those of c1c9e76
+(`git show c1c9e76:benchmark/results/large-plain.md`).
 
 Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
 as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s

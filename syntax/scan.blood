@@ -141,29 +141,45 @@ pub fn trivia_end(s: [u8], from: u64, mut newline: bool, mut wrong: Vec<Wrong>) 
             if is_line_break(wide) { newline = true } else if !is_white(wide) { break }
             i += size
         } else if c == '/' && byte_at(s, i + 1) == '/' {
-            while i < s.len() {
-                let (wide, size) = char_at(s, i)
-                if is_line_break(wide) { break }
-                i += size
-            }
+            i = comment_end(s, i)
         } else if c == '/' && byte_at(s, i + 1) == '*' {
-            let open = i
-            i += 2
-            while !(byte_at(s, i) == '*' && byte_at(s, i + 1) == '/') {
-                if i >= s.len() {
-                    wrong.push(wrong_at(open, s.len(), s.len(), 1010, "'*/' expected."))
-                    return s.len()
-                }
-                let (wide, size) = char_at(s, i)
-                if is_line_break(wide) { newline = true }
-                i += size
+            // Declarations are half comments: they are searched, not read a character at a time.
+            let close = std.bytes.find(s, i + 2, s.len(), "*/")
+            if !newline && breaks_line(s, i + 2, close) { newline = true }
+            if close >= s.len() {
+                wrong.push(wrong_at(i, s.len(), s.len(), 1010, "'*/' expected."))
+                return s.len()
             }
-            i += 2
+            i = close + 2
         } else {
             break
         }
     }
     i
+}
+
+/// Where the line comment at `from` ends: at its line break, or at the end of `s`.
+priv fn comment_end(s: [u8], from: u64) -> u64 {
+    let end = std.bytes.find_byte2(s, from, s.len(), '\n', '\r')
+    let i = std.bytes.find_non_ascii(s, from, end)
+    while i < end {
+        let (wide, size) = char_at(s, i)
+        if is_line_break(wide) { return i }
+        i += size
+    }
+    end
+}
+
+/// Whether a line break stands in `s[from..to]`.
+priv fn breaks_line(s: [u8], from: u64, to: u64) -> bool {
+    if std.bytes.find_byte2(s, from, to, '\n', '\r') < to { return true }
+    let i = std.bytes.find_non_ascii(s, from, to)
+    while i < to {
+        let (wide, size) = char_at(s, i)
+        if is_line_break(wide) { return true }
+        i += size
+    }
+    false
 }
 
 /// Scans template text from `from` to its `${` or closing backquote. `.0` is whether it closed.
@@ -493,10 +509,10 @@ pub fn leading_comments(s: str, from: u32) -> Vec<Comment> {
     let i = if from == 0 { mark_len(s) } else { from.to_u64() }
     while i < s.len() {
         let c = s.byte(i)
-        if c == '\n' {
+        if c == '\n' || c == '\r' {
             collecting = true
             i += 1
-        } else if c == ' ' || c == '\t' || c == '\r' {
+        } else if c == ' ' || c == '\t' {
             i += 1
         } else if c == '/' && byte_at(s, i + 1) == '/' {
             let open = i + 2

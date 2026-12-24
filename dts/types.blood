@@ -18,10 +18,12 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     w.after(end)
 }
 
-priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
+pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .TName { name, args } => {
             let sym = w.used_by(id)
+            let shown = w.shown_param(sym)
+            if shown != "" { return w.put(shown) }
             if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
             if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, id, .Type) }
             w.put(name)
@@ -47,15 +49,19 @@ priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         .TUnion(items) => w.type_list_by(a, items, " | ")
         .TInter(items) => w.type_list_by(a, items, " & ")
         .TFunc(func) => {
+            let outer = w.enter_params(a, func)
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.params.truncate(outer)
         }
         .TNew { func, is_abstract } => {
             w.put(if is_abstract { "abstract new " } else { "new " })
+            let outer = w.enter_params(a, func)
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.params.truncate(outer)
         }
         .TObject(members) => {
             // TypeScript drops the comments in an empty one.
@@ -188,7 +194,7 @@ priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
     if is_known { w.know(last, a.nodes[id].end) } else if w.has_doc(last, a.nodes[id].end) { w.refuse("it has a comment inside a type") }
 }
 
-priv fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
+pub fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
     if args.len() == 0 { return }
     w.put("<")
     // A generic function that comes first gets parentheses, so that no `<<` is written.
@@ -341,7 +347,8 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     for word in before.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
         if word != "" { w.put("$word ") }
     }
-    w.name(a, name)
+    let shown = if w.copies { "" } else { w.shown_param(w.c.name_sym(a, id)) }
+    if shown != "" && shown != a.text(name) { w.put(shown) } else { w.name(a, name) }
     if bound is .Some(b) {
         w.put(" extends ")
         w.written(a, b)
@@ -476,10 +483,13 @@ priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_ge
 
 /// `<T>(a: A): R`.
 pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
+    let outer = w.enter_params(a, func)
     w.head(a, func)
-    if w.copies && a.nodes[func].data is .Func { ret: .None, .. } { return }
-    w.put(": ")
-    w.answer(a, func)
+    if !w.copies || !(a.nodes[func].data is .Func { ret: .None, .. }) {
+        w.put(": ")
+        w.answer(a, func)
+    }
+    w.params.truncate(outer)
 }
 
 /// `<T>(a: A)`.
@@ -644,9 +654,9 @@ pub fn Writer.answer(mut w: Writer, a: syntax.Ast, func: u32) {
         if (cast || !is_contextual(a, e)) && w.of_expr(a, e, false) { return }
     }
     let sig = w.c.f.sigs.lookup(func) ?? w.c.signature(a, func)
-    if w.c.t.sigs[sig].guard is .Some(_) { w.refuse("it is a type guard that does not say so") }
+    if w.c.t.sigs[sig].guard is .Some(_) { return w.made_answer(a, sig) }
     let ty = w.c.ret_of(a, sig)
-    if !mods.is_async && !mods.is_gen && only_return(a, func) is .Some(e) { w.of_value(a, e, ty) } else { w.of_type(a, ty) }
+    w.of_type(a, ty)
 }
 
 /// What a function returns, when it has one `return` and that is not in a block of its own.

@@ -152,6 +152,23 @@ export const COMPILERS = [
 		build: dir => ({ file: BLOODMOON_EXE, args: ["--cores", "1", "-p", dir] }),
 		watch: undefined,
 	});
+	// BLOODMOON_ALT: another Bloodmoon binary, built elsewhere (another branch, another version of
+	// Blood), timed in the same series. What it was built from is read from PATH.json beside it,
+	// written by whoever built it; BLOODMOON_ALT_LABEL names it in the tables.
+	const alt = process.env.BLOODMOON_ALT && path.resolve(process.env.BLOODMOON_ALT);
+	if (alt) {
+		COMPILERS.splice(COMPILERS.indexOf(bloodmoon) + 1, 0, {
+			...bloodmoon,
+			id: "bloodmoon-alt",
+			label: process.env.BLOODMOON_ALT_LABEL ?? "Bloodmoon (BLOODMOON_ALT)",
+			install() {
+				if (!fs.existsSync(alt)) throw new Error(`BLOODMOON_ALT: no file ${alt}`);
+			},
+			version: () => (fs.existsSync(`${alt}.json`) ? JSON.parse(fs.readFileSync(`${alt}.json`, "utf8")) : { commit: "unknown: no stamp beside BLOODMOON_ALT" }),
+			build: dir => ({ file: alt, args: ["-p", dir] }),
+			watch: dir => ({ file: alt, args: ["-w", "-p", dir] }),
+		});
+	}
 }
 
 export const byId = id => COMPILERS.find(c => c.id === id);

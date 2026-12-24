@@ -1,0 +1,40 @@
+# Bloodmoon
+
+A compiler from TypeScript to Luau for Roblox. It takes a [roblox-ts](https://roblox-ts.com) project
+as it is, writes the same Luau byte for byte, and refuses the same programs. It is one native
+program: roblox-ts and TypeScript are not needed.
+
+```sh
+npm uninstall roblox-ts
+npm install --save-dev bloodmoon
+```
+
+Then call `bloodmoon` where your scripts call `rbxtsc`. The options are the same:
+
+```json
+{
+	"scripts": {
+		"build": "bloodmoon",
+		"watch": "bloodmoon -w"
+	}
+}
+```
+
+This package does not bring a command `rbxtsc`, so it never takes the place of roblox-ts unasked.
+Both can be installed side by side.
+
+It matches `roblox-ts@next`, and `bloodmoon --version` says which one. What it does not support yet
+is an error with a place in your code, never other Luau.
+
+## Systems
+
+| System | Needs |
+|---|---|
+| Windows x64 | Windows 10 |
+| Linux x64 | glibc: not Alpine |
+| Linux arm64 | glibc: not Alpine |
+| macOS arm64 | macOS 15 |
+
+Each system has its program in a package of its own, an optional dependency of this one. npm
+installs only yours, and nothing is downloaded by a script. So keep optional dependencies: with
+`--omit=optional` there is no program.

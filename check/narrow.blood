@@ -69,6 +69,9 @@ priv fn Checker.by_binary(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, op: 
             if c.matches(a, q.reference, tested) {
                 let maker = c.value_type(a, right, .None)
                 let .Some(made) = c.made_by(a, maker) else { return ty }
+                // That it is none of what one of several classes makes says nothing.
+                if made == NEVER && holds { return NEVER }
+                if !holds && (made == NEVER || c.t.kinds[made] is .Union(_) | .Inter(_) || (c.t.kinds[made] is .Object(_) && c.t.is_hollow(made))) { return ty }
                 return c.narrowed(a, ty, made, holds, true)
             }
             if holds && c.chain_holds(a, tested, q.reference) { return c.narrowed_to(a, ty, NOT_NULLISH) }
@@ -95,7 +98,8 @@ priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32
             out.push(c.t.reference(sym, name, any))
             continue
         }
-        if c.prop(a, part, "prototype") is .Some(p) && p.ty != ANY {
+        // The `prototype` of `Function`, which any other function has, is never there.
+        if c.function_prop(a, part, "prototype") is .Some(p) && p.ty != ANY {
             out.push(p.ty)
             continue
         }
@@ -127,8 +131,8 @@ priv fn Checker.by_comparison(mut c: Checker, q: Query, a: syntax.Ast, start: u3
     let equal = (op is .Eq | .LooseEq) == holds
     if a.nodes[left].data is .Unary { op: .Typeof, expr } && string_of(a, right) is .Some(name) { return c.by_typeof(q, a, ty, expr, name, equal) }
     if a.nodes[right].data is .Unary { op: .Typeof, expr } && string_of(a, left) is .Some(name) { return c.by_typeof(q, a, ty, expr, name, equal) }
-    if c.matches(a, q.reference, left) { return c.by_equality(a, ty, c.value_type(a, right, .None), equal, loose) }
-    if c.matches(a, q.reference, right) { return c.by_equality(a, ty, c.value_type(a, left, .None), equal, loose) }
+    if c.matches(a, q.reference, left) { return c.by_equality(a, ty, c.side_type(a, right), equal, loose) }
+    if c.matches(a, q.reference, right) { return c.by_equality(a, ty, c.side_type(a, left), equal, loose) }
     if c.chain_holds(a, left, q.reference) {
         ty = c.by_chain_comparison(a, ty, right, equal, loose)
     } else if c.chain_holds(a, right, q.reference) {
@@ -136,7 +140,7 @@ priv fn Checker.by_comparison(mut c: Checker, q: Query, a: syntax.Ast, start: u3
     }
     for pair in [(left, right), (right, left)] {
         if c.discriminant(q, a, pair.0, ty) is .Some(access) {
-            let value = c.value_type(a, pair.1, .None)
+            let value = c.side_type(a, pair.1)
             let .Some(held) = c.discriminant_type(a, ty, access) else { return ty }
             let kept = c.by_equality(a, held, value, equal, loose)
             return c.keep_holding(a, ty, access, kept)
@@ -150,7 +154,7 @@ priv fn Checker.by_comparison(mut c: Checker, q: Query, a: syntax.Ast, start: u3
 
 /// `x?.a === v` says that `x` is there, when `v` is not undefined.
 priv fn Checker.by_chain_comparison(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, equal: bool, loose: bool) -> u32 {
-    let given = c.value_type(a, value, .None)
+    let given = c.side_type(a, value)
     let all_gone = true
     let none_gone = true
     for p in c.t.parts(given) {
@@ -326,7 +330,7 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         }
         "function" => {
             if ty == ANY { return ty }
-            c.with_fact(a, ty, TYPEOF_FUNCTION)
+            c.by_implied(a, ty, c.t.reference(c.b.lib_type("Function"), "Function", []), TYPEOF_FUNCTION)
         }
         _ => c.with_fact(a, ty, typeof_fact(name))
     }

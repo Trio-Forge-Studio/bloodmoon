@@ -99,6 +99,8 @@ and `NAME` qualified by what encloses it. What the program uses depends on
 | `obfuscated` | `HASH` |
 
 `hashPrefix`, by default the name of a package that starts with `@`, goes before with a `:`.
+One that starts with `$` needs `"$rbxpackmode$": true`, as some packages have it. For
+`@flamework/core` itself that option also changes what is imported, and it is refused there.
 `HASH` is Hashids of how many identifiers came before, plus one, so it depends on the order
 in which the whole program asks: every class first, then the rest file by file. Primitives
 and literals are `$p:string`, `$pn:12` and `$ps:text`. A package's identifiers come from its
@@ -131,7 +133,8 @@ The lists of names come in the order TypeScript made their types. For that, `che
 works out the type a mapped type lists the keys of where TypeScript does, and `Checker.delay`
 keeps a union of unknown keys in one piece.
 
-**Paths.** `Flamework.addPaths` gets where Rojo puts the file or folder. `addPathsGlob` gets the
+**Paths.** `Flamework.addPaths` gets where Rojo puts the file or folder, read from the folder the
+compiler was started in, which need not be that of the project. `addPathsGlob` gets the
 glob as a name, and `flamework.build` and `include/flamework/globs.json` get what it found once
 the whole program is read, with what the globs of packages found. The game requires those in
 order, so `flamework/globs.blood` finds them in the order of the `glob` package (9.3.5): one

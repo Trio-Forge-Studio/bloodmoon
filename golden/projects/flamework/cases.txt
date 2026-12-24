@@ -211,3 +211,115 @@ print(serializer<{ full: boolean; changes: Change[] }>());
 print(serializer<{ on: boolean; mode: "a" | "b" | "c"; level?: 1 | 2; name: string }>());
 print(serializer<[value: boolean, by: Change]>(), serializer<Map<string, boolean>>());
 print(serializer<{ a: number } | { b: string }>());
+=== decorators of a class that is looked at before its file is checked
+--- src/shared/aa.ts
+export const first = 1;
+--- src/shared/jobs.ts
+type Method<I extends unknown[], V> = (this: unknown, ...input: I) => Promise<V>;
+function job<I extends unknown[] = unknown[], V = unknown>(id: string) {
+	return (ctor: object, key: string, descriptor: TypedPropertyDescriptor<Method<I, V>>) => print(id, key);
+}
+function mark<T extends object = { never: 1 }>(id: string) {
+	return (ctor: T, key?: string) => print(id, key);
+}
+function whole<T extends new (...args: never[]) => object = new () => { never: 1 }>(id: string) {
+	return (ctor: T) => print(id);
+}
+@whole("jobs")
+export class Jobs {
+	@mark("field") field = 1;
+	@job("run") async run<D extends object>(player: Player, force = true): Promise<[D | undefined, boolean, string]> {
+		return [undefined, force, player.Name];
+	}
+}
+=== a comment that hides an error, and nothing else
+--- src/shared/bb.ts
+// @ts-ignore
+export const third: string = 3;
+=== a package with a prefix Flamework keeps to itself
+--- package.json
+{ "name": "@me/shop" }
+--- tsconfig.json
+{
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+		"plugins": [{ "transform": "rbxts-transformer-flamework", "salt": "bloodmoon", "$rbxpackmode$": true, "hashPrefix": "$me" }]
+	}
+}
+=== a prefix Flamework keeps to itself
+--- tsconfig.json
+{
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+		"plugins": [{ "transform": "rbxts-transformer-flamework", "salt": "bloodmoon", "hashPrefix": "$me" }]
+	}
+}
+=== paths start from the folder the compiler was started in
+--- args.txt
+-p places/shop --includePath include
+--- places/shop/tsconfig.json
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+		"plugins": [{ "transform": "rbxts-transformer-flamework", "salt": "bloodmoon" }]
+	},
+	"include": ["src"]
+}
+--- places/shop/default.project.json
+{
+	"name": "shop",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"rbxts_include": {
+				"$path": "../../include",
+				"node_modules": { "$className": "Folder", "@rbxts": { "$path": "../../node_modules/@rbxts" } }
+			},
+			"TS": { "$path": "out/shared" }
+		}
+	}
+}
+--- places/shop/src/shared/places.ts
+interface Intrinsic<M, A extends unknown[]> {
+	_flamework_intrinsic: [M, ...A];
+}
+
+/** @metadata macro */
+export function place<T extends string>(path: T, meta?: Intrinsic<"path", [T]>) {
+	return meta as unknown;
+}
+--- places/shop/src/shared/main.client.ts
+import { place } from "./places";
+
+print(place("places/shop/src/shared"), place("places/shop/src/shared/places.ts"));
+=== paths do not start from the folder of the project
+--- args.txt
+-p places/shop --includePath include
+--- places/shop/tsconfig.json
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"rootDir": "src",
+		"outDir": "out",
+		"plugins": [{ "transform": "rbxts-transformer-flamework", "salt": "bloodmoon" }]
+	},
+	"include": ["src"]
+}
+--- places/shop/default.project.json
+{ "name": "shop", "tree": { "TS": { "$path": "out" }, "rbxts_include": { "$path": "../../include" } } }
+--- places/shop/src/places.ts
+interface Intrinsic<M, A extends unknown[]> {
+	_flamework_intrinsic: [M, ...A];
+}
+
+/** @metadata macro */
+function place<T extends string>(path: T, meta?: Intrinsic<"path", [T]>) {
+	return meta as unknown;
+}
+print(place("src/places.ts"));

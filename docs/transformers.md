@@ -4,6 +4,20 @@ Three transformers are built in: Flamework's, which [`flamework.md`](flamework.m
 `rbxts-transform-debug` and `rbxts-transform-env`. Each turns on when `tsconfig.json` lists it in
 `plugins`, installed or not. Any other is an error.
 
+## Without the package
+
+This differs from roblox-ts on purpose. When a listed transformer is not installed, roblox-ts warns
+and compiles without it: the macros stay as empty calls, and the game breaks when it runs. A project
+that moves to Bloodmoon need not keep a package it no longer runs, so Bloodmoon does the work and says
+nothing. It reads nothing from the package of a transformer but declarations, and never its version.
+What is assumed is the same whether one is installed or not, and whichever it is:
+
+| Listed | Bloodmoon does as | Its package |
+|---|---|---|
+| `rbxts-transformer-flamework` | 1.3.2, which it also writes into `flamework.build` | can go; `@flamework/core` stays |
+| `rbxts-transform-debug` | its main branch at 9cc03b5 | stays: it declares the macros the source imports |
+| `rbxts-transform-env` | 3.0.0 | stays, for the same reason |
+
 ## Several together
 
 roblox-ts hands the tree of one transformer to the next. What each of these changes depends only

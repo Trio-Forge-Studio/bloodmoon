@@ -12,9 +12,36 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
         c.no_decorator(a, decorators[0])
         return
     }
-    let own = c.class_value(a, c.b.of[id])
-    let want = c.t.union([own, VOID])
-    for d in decorators { c.decorator(a, d, 1238, "class", [own], want) }
+    let told = c.told_decorators(a, id)
+    for d in decorators { c.decorator(a, d, 1238, "class", told.0, told.1) }
+}
+
+/// What the decorators of `node`, a class, a field or a method, are told, and what each may
+/// give back.
+priv fn Checker.told_decorators(mut c: Checker, a: syntax.Ast, node: u32) -> (Vec<u32>, u32) {
+    let (key, is_method) = match a.nodes[node].data {
+        .CField { key, .. } => (key, false)
+        .CMethod { key, .. } => (key, true)
+        _ => {
+            let own = c.class_value(a, c.b.of[node])
+            return ([own], c.t.union([own, VOID]))
+        }
+    }
+    let args = c.decorated(a, node, key)
+    if !is_method { return (args, VOID) }
+    let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
+    let held = c.t.reference(c.b.lib_type("TypedPropertyDescriptor"), "TypedPropertyDescriptor", [ty])
+    args.push(held)
+    (args, c.t.union([held, VOID]))
+}
+
+/// The type of the decorator `d` of a class, a field or a method, where that is not checked yet.
+/// What it is asked to be says what its type arguments are.
+pub fn Checker.decorator_ahead(mut c: Checker, a: syntax.Ast, d: u32) -> u32 {
+    let node = a.parent(d)
+    if has_newer(a, node) { return c.expr(a, d, .None) }
+    let told = c.told_decorators(a, node)
+    c.expr(a, d, .Some(c.decorator_type(d, told.0, told.1)))
 }
 
 /// Reports a decorator that does not belong, at its `@`.
@@ -32,9 +59,9 @@ pub fn Checker.no_overload_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
 /// Checks the decorators of a field or a method.
 pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
     if has_newer(a, m) { return c.newer_decorators(a, m) }
-    let (key, decorators, func) = match a.nodes[m].data {
-        .CField { key, decorators, .. } => (key, decorators.clone(), Option<u32>.None)
-        .CMethod { key, decorators, func, .. } => (key, decorators.clone(), Option.Some(func))
+    let (decorators, func) = match a.nodes[m].data {
+        .CField { decorators, .. } => (decorators.clone(), Option<u32>.None)
+        .CMethod { decorators, func, .. } => (decorators.clone(), Option.Some(func))
         _ => { return }
     }
     if decorators.len() == 0 { return }
@@ -43,20 +70,17 @@ pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
         c.no_decorator(a, decorators[0])
         return
     }
-    let args = c.decorated(a, m, key)
     let .Some(f) = func else {
-        for d in decorators { c.decorator(a, d, 1240, "property", args, VOID) }
+        let told = c.told_decorators(a, m)
+        for d in decorators { c.decorator(a, d, 1240, "property", told.0, told.1) }
         return
     }
     if a.nodes[f].data is .Func { body: .None, .. } {
         c.no_overload_decorator(a, decorators[0])
         return
     }
-    let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
-    let held = c.t.reference(c.b.lib_type("TypedPropertyDescriptor"), "TypedPropertyDescriptor", [ty])
-    args.push(held)
-    let want = c.t.union([held, VOID])
-    for d in decorators { c.decorator(a, d, 1241, "method", args, want) }
+    let told = c.told_decorators(a, m)
+    for d in decorators { c.decorator(a, d, 1241, "method", told.0, told.1) }
 }
 
 /// Checks the decorators of the parameter `p`, the one at `at` of a method or constructor.
@@ -64,7 +88,10 @@ pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) 
     let .Param { decorators, .. } = a.nodes[p].data else { return }
     if decorators.len() == 0 || has_newer(a, p) { return }
     let m = a.parent(a.parent(p))
-    let args: Vec<u32> = if a.nodes[m].data is .CMethod { key, .. } { c.decorated(a, m, key) } else { [c.class_value(a, c.b.of[a.parent(m)]), UNDEFINED] }
+    let args: Vec<u32> = match a.nodes[m].data {
+        .CMethod { key, .. } | .Accessor { key, .. } => c.decorated(a, m, key)
+        _ => [c.class_value(a, c.b.of[a.parent(m)]), UNDEFINED]
+    }
     args.push(c.t.num_lit("$at", false))
     for d in decorators { c.decorator(a, d, 1239, "parameter", args, VOID) }
 }
@@ -82,6 +109,7 @@ pub fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what:
     let ty = c.expr(a, d, .Some(c.decorator_type(d, args, want)))
     if ty == ANY { return }
     let sigs = c.calls_of(a, ty)
+    if sigs.len() == 0 && c.is_untyped_function(a, ty) { return }
     let uncalled = sigs.len() > 0
     for sig in sigs {
         let n = c.t.sigs[sig].params.len()

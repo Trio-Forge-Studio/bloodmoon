@@ -55,7 +55,11 @@ pub struct Functions {
     pub lists: Map<u32, u32> = Map.new()
     /// Functions whose bodies are still to be checked, in the order they came up.
     pub waiting: Vec<u32> = []
+    /// What was found inside the arguments of a call that is being explained.
+    pub in_args: Vec<Diag> = []
     pub asks: Vec<Ask> = []
+    /// Those before this place are asked for anew.
+    pub asks_from: u64 = 0
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -67,6 +71,8 @@ pub struct Functions {
     /// What the default of a parameter that is a pattern gives, widened for the callers and as
     /// the pattern takes it apart.
     pub raw_defaults: Map<u32, (u32, u32)> = Map.new()
+    /// Types that hold a promise of themselves, once that was said.
+    pub own_promises: Set<u32> = Set.new()
     /// By parameter: the names of its pattern that its default asks for.
     pub circled: Map<u32, Vec<u32>> = Map.new()
     /// By object literal: the type its context wants, and its own.
@@ -82,8 +88,8 @@ pub struct Functions {
 /// asked for since depends on itself. Each success needs one call of `answered`.
 pub fn Checker.ask(mut c: Checker, node: u32) -> bool {
     let at = c.f.asks.len()
-    while at > 0 && c.f.asks[at - 1].node != node { at -= 1 }
-    if at == 0 {
+    while at > c.f.asks_from && c.f.asks[at - 1].node != node { at -= 1 }
+    if at == c.f.asks_from {
         c.f.asks.push(Ask { node, circular: false })
         return true
     }
@@ -101,7 +107,7 @@ pub fn Checker.answered(mut c: Checker) -> bool {
 }
 
 pub fn Checker.is_asked(c: Checker, node: u32) -> bool {
-    for ask in c.f.asks {
+    for ask in c.f.asks[c.f.asks_from..] {
         if ask.node == node { return true }
     }
     false
@@ -296,7 +302,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     for p in params {
         let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
-            if ty is .Some(t) { this_ty = .Some(c.type_node(a, t)) }
+            if ty is .Some(t) && p == params[0] { this_ty = .Some(c.type_node(a, t)) }
             is_method = this_ty != Option<u32>.Some(VOID)
             // The defaults may use it.
             c.t.sigs[sig].this_ty = this_ty
@@ -318,12 +324,23 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_), near: opt && ty is .Some(_) })
     }
     if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
-    let answer = if ret is .Some(r) { c.type_node(a, r) } else { ANY }
+    let answer = if ret is .Some(r) { c.written_ret(a, sig, r) } else { ANY }
     let inferred = ret is .None && body is .Some(_)
     c.note_defaults(a, formal)
     c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method }
     c.t.filling -= 1
     sig
+}
+
+/// What the return type `ret` of `sig` says. `typeof x` in it may ask what `sig` returns.
+priv fn Checker.written_ret(mut c: Checker, a: syntax.Ast, sig: u32, ret: u32) -> u32 {
+    if c.is_lib(ret) || !asks_params(a, ret) || !c.ask(c.t.sigs[sig].node) { return c.type_node(a, ret) }
+    c.t.sigs[sig].pending = true
+    let ty = c.type_node(a, ret)
+    c.t.sigs[sig].pending = false
+    if c.answered() { return ty }
+    c.circle(ret, 2577, "Return type annotation circularly references itself.")
+    ANY
 }
 
 /// Whether a return type may lead to the parameters.
@@ -419,6 +436,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     }
     if sensitive && c.i.mode & NO_FUNCTIONS != 0 { return c.without_context(a, id, own, wanted) }
     c.meet_patterns(a, params)
+    let wanted = if c.i.alone.contains(id) { Option<u32>.None } else { wanted }
     let asked = wanted
     if c.i.mode & INFERRING != 0 && c.i.func_wants.lookup(id) is .Some(w) { asked = .Some(w) }
     let model: Option<u32> = if asked is .Some(w) { c.asked_sig(a, id, w) } else { .None }
@@ -493,6 +511,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             continue
         }
         if k is .Some(n) { g = if loose { c.peek_in(a, n, g) } else { c.fix_in(a, n, g) } }
+        // Where nothing is known, the pattern says what there is.
+        if g == UNKNOWN && a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { g = c.pattern_type(a, name) }
         if init is .Some(e) {
             // The default decides when it is the wider of the two.
             let first = c.expr(a, e, .Some(g))
@@ -521,7 +541,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     // What it returns is part of what the call around it learns from it.
     if ret is .None && model is .Some(_) && k is .Some(_) { let _ = c.ret_of(a, sig) }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
-    let ty = c.t.callable([sig])
+    let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
     if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
     if !c.unsure() { c.i.settled.insert(id, ty) }
     ty
@@ -1048,7 +1068,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
             if ty is .Some(_) && is_real { c.expect_given(a, p, name, e, given, held) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
-        if rest && !c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.report(p, 2370, "A rest parameter must be of an array type.") }
+        if rest { c.check_rest(a, p, held) }
         c.node_ty[p] = held
         if a.nodes[name].data is .Ident(_) { continue }
         c.bind_types(a, name, if c.f.raw_defaults.lookup(p) is .Some(both) && both.0 == held { both.1 } else { held })
@@ -1216,16 +1236,17 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     }
     if c.class_this(a, id) is .Some(ty) { return ty }
     let func = func_of(a, id)
-    while a.nodes[func].data is .Func { kind: .Arrow, .. } { func = func_of(a, func) }
-    if !(a.nodes[func].data is .File(_)) {
+    while a.nodes[func].data is .Func { kind: .Arrow, .. } || is_function_type(a, func) { func = func_of(a, func) }
+    let in_member = a.nodes[this_home(a, id)].data is .MField { .. } | .MIndex { .. }
+    if !(a.nodes[func].data is .File(_)) && !in_member {
         let sig = c.entered.lookup(func) ?? c.f.sigs.lookup(func) ?? c.signature(a, func)
         if c.t.sigs[sig].this_ty is .Some(ty) { return ty }
         if c.written_this(a, func) is .Some(ty) { return ty }
         // One without a type has been reported.
-        if a.nodes[func].data is .Func { params, .. } && params.any({ p => a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This }) { return ANY }
+        if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { name, .. } && a.nodes[name].data is .This { return ANY }
     }
     // A module's own `this` is nothing.
-    if a.nodes[func].data is .File(_) && has_own_names(a, a.file_of(id)) { return UNDEFINED }
+    if a.nodes[func].data is .File(_) && !in_member && has_own_names(a, a.file_of(id)) { return UNDEFINED }
     c.report(id, 2683, "'this' implicitly has type 'any' because it does not have a type annotation.")
     ANY
 }
@@ -1239,13 +1260,13 @@ priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option
         // `ThisType<T>`, here or around.
         let at = literal
         loop {
-            if c.f.literal_want.lookup(at) is .Some(want) && c.this_type_of(want) is .Some(ty) { return .Some(ty) }
+            if c.f.literal_want.lookup(at) is .Some(want) && c.this_type_of(want) is .Some(ty) { return .Some(c.fix_everywhere(a, ty)) }
             let prop = a.parent(at)
             if !(a.nodes[prop].data is .Prop { .. }) { break }
             at = a.parent(prop)
         }
         if c.f.literal_want.lookup(literal) is .Some(want) { return .Some(if want == UNKNOWN { c.t.object(Shape {}) } else { c.non_null(want) }) }
-        if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(ty) }
+        if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(c.widened(a, ty)) }
         c.later.push(Diag { node: c.site, code: 0, text: "Bloodmoon cannot work out `this` while the object holding it is still being typed; write the return type down" })
         return .Some(ANY)
     }

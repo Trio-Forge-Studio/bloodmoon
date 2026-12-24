@@ -185,6 +185,7 @@ pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, 
     for d in c.diags {
         if d.node == node && d.code == code && d.text == text && d.span == span { return }
     }
+    if code is 2339 | 2551 { let _ = c.i.missing.insert(node) }
     c.diags.push(Diag { node, code, text: move text, span })
 }
 
@@ -373,6 +374,11 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     let limit = if c.bound_of(a, decl) is .Some(b) { Option.Some(c.type_node(a, b)) } else { c.implied_bound(a, decl) }
     // `T extends any` says nothing of `T`, and does not make it `any`.
     if limit == .Some(ANY) && c.bound_of(a, decl) is .Some(b) && a.text(b) == "any" { limit = .Some(UNKNOWN) }
+    if limit is .Some(l) && c.leads_back(l, ty) {
+        // It is reported with its list, and says nothing.
+        c.ops.circular.insert(ty, l)
+        return ty
+    }
     if limit is .Some(_) && c.t.kinds[ty] is .Param { .. } {
         c.t.kinds[ty] = .Param { sym, name, bound: limit }
         c.ops.bounds = Map.new()
@@ -421,7 +427,11 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             let place = c.func_place(decl)
             let ty = c.func_filled(place, c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
+            let everywhere = a.nodes[a.parent(root)].data is .File(_) | .ExportDefault(_) || (a.nodes[a.parent(root)].data is .Block(_) && a.nodes[a.parent(a.parent(root))].data is .Namespace { .. })
+            if everywhere { c.t.functions.insert(ty, c.b.syms[sym].name.clone()) }
             c.merge_space(a, sym)
+            c.add_expandos(a, sym, c.sym_ty.lookup(sym) ?? ANY)
+            if everywhere && c.sym_ty.lookup(sym) is .Some(whole) { c.t.functions.insert(whole, c.b.syms[sym].name.clone()) }
         }
         .Param { .. } => { return c.param_type(a, sym, decl, root) }
         .Decl { .. } => {
@@ -650,7 +660,8 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Block(stmts) => c.statements(a, stmts)
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
-        .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+        .Interface { bases, members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+            for b in a.list(bases) { c.meet_base(a, b) }
             let sym = c.b.of[a.children(id)[0]]
             let _ = c.own_shape(a, sym)
             c.check_merged(a, a.children(id)[0])
@@ -954,7 +965,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             if at < c.tuple_fixed(items, form) { return c.taken_at(a, id, c.tuple_reads(a, items, form)[at]) }
             if c.tuple_fixed(items, form) < items.len() {
                 let past = c.tuple_past(a, base)
-                return c.maybe_at(a, id, past)
+                return if c.has_open_spread(base) { past } else { c.maybe_at(a, id, past) }
             }
             if text.starts_with("-") {
                 c.report(index, 2514, "A tuple type cannot be indexed with a negative value.")
@@ -1237,7 +1248,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return if op is .Set | .And | .Or | .Nullish { given } else { c.operator(a, id, op, left, ANY, right, given) }
     }
     if op is .Set | .And | .Or | .Nullish {
-        let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
+        let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else if op == syntax.Op.Set && c.b.expando_of.contains(left) { c.expando_want(a, left) } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
         if !c.writes_chain(a, left, 2779) {
             c.expect_assignable(a, left, right, given, if op == syntax.Op.Set || cast { slot } else { c.write_type(a, target, slot) }, c.exact_code(a, left, given))

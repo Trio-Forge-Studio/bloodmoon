@@ -232,11 +232,25 @@ pub fn Lower.export_slot(l: Lower, sym: u32) -> Option<luau.Expr> {
     l.container_of(sym)
 }
 
-/// Whether `declare` covers the declaration that exports a name.
+/// Whether `declare` covers every declaration of the name `e` exports.
+priv fn Lower.only_declared(l: Lower, a: syntax.Ast, e: check.Export) -> bool {
+    if !is_declared(a, e.node) { return false }
+    for d in l.c.b.export_decls(e) {
+        if !is_declared(a, d) { return false }
+    }
+    true
+}
+
+/// Whether the statement `node` is in says `declare`.
 priv fn is_declared(a: syntax.Ast, node: u32) -> bool {
-    match a.nodes[node].data {
-        .Var { mods, .. } | .Func { mods, .. } | .Enum { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } => mods.declared
-        _ => false
+    let at = node
+    loop {
+        match a.nodes[at].data {
+            .Var { mods, .. } | .Func { mods, .. } | .Enum { mods, .. } | .Class { mods, .. } | .Namespace { mods, .. } |
+            .Interface { mods, .. } | .Alias { mods, .. } => return mods.declared
+            .Ident(_) | .Decl { .. } => at = a.parent(at)
+            _ => return false
+        }
     }
 }
 
@@ -268,7 +282,7 @@ pub fn Lower.exports(mut l: Lower, a: syntax.Ast, file: u64, mut body: Vec<luau.
             early = true
             continue
         }
-        if is_declared(a, e.node) { continue }
+        if l.only_declared(a, e) { continue }
         pairs.push((e.clone(), l.export_source(a, e)))
     }
     if early {

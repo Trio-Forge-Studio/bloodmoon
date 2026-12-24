@@ -5,7 +5,7 @@ namespace check
 
 /// Whether `from` fits `to`, when either is one of this file's kinds. `to` is neither a
 /// union nor an intersection, and `from` is no union.
-pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<bool> {
+pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32, state: u8) -> Option<bool> {
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
     if source is .Cond { .. } && c.simple_cond(a, from) is .Some(s) { return .Some(c.fits_from(a, s, to)) }
@@ -14,7 +14,7 @@ pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Opt
     let starts = source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }
     if c.r.now.rel == Rel.Compare && source is .Tpl { texts: mine, .. } && target is .Tpl { texts: theirs, .. } { return .Some(may_meet(mine, theirs)) }
     let texts = target is .Tpl { .. } | .Casing { .. } || source is .Tpl { .. } | .Casing { .. }
-    if waits || starts || texts { return .Some(c.waiting_fits(a, from, source, to, target)) }
+    if waits || starts || texts { return .Some(c.waiting_fits(a, from, source, to, target, state)) }
     .None
 }
 
@@ -33,7 +33,7 @@ priv fn Checker.recased(mut c: Checker, a: syntax.Ast, ty: u32, text: u32) -> u3
     c.casing_type(a, how, inner)
 }
 
-priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
+priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind, state: u8) -> bool {
     match target {
         .Param { .. } => {
             // `{ [K in keyof T]: T[K] }` is `T` again.
@@ -49,7 +49,11 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         }
         .Keyof(of) => {
             if source is .Keyof(mine) && c.fits(a, of, mine) { return true }
-            if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
+            if c.t.kinds[of] is .Mapped { .. } && c.is_generic_mapped(a, of) {
+                // The names it gives, where it renames.
+                let keys = c.map_name(a, of) ?? c.map_keys(a, of)
+                if c.fits_to(a, from, keys) { return true }
+            } else if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
                 let keys = c.keyof(a, limit)
                 if c.fits_to(a, from, keys) { return true }
             } else if c.t.kinds[of] is .Mapped { .. } {
@@ -83,7 +87,7 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
                 let shut_check = c.opened(a, sides.0, false)
                 let shut_bound = c.opened(a, sides.1, false)
                 let never_no = !never_yes && c.fits(a, shut_check, shut_bound)
-                if (never_yes || c.fits_to(a, from, ways.0)) && (never_no || c.fits_to(a, from, ways.1)) { return true }
+                if (never_yes || c.fits_by(a, from, ways.0, TO_SIDE, state)) && (never_no || c.fits_by(a, from, ways.1, TO_SIDE, state)) { return true }
             }
         }
         .Tpl { texts, types } => {
@@ -225,6 +229,12 @@ priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, n
     }
     let solid = c.non_null(held)
     if named is .None && c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
+    // Its key is bound by the keys as they are here, not as they were written.
+    if c.t.kinds[root.key].clone() is .Param { sym, name, bound: .Some(limit) } && c.t.mentions(limit, root.outer) {
+        let here = c.t.rebound(root.key, sym, name, .Some(c.subst(a, limit, root.outer, args)))
+        key = c.subst(a, key, [root.key], [here])
+        held = c.subst(a, held, [root.key], [here])
+    }
     let slot = c.access(a, from, key) ?? UNKNOWN
     c.fits(a, slot, if root.opt is .Add { c.t.union([held, c.t.missing]) } else { held })
 }

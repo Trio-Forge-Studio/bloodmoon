@@ -147,19 +147,22 @@ pub fn Checker.member_slot(mut c: Checker, a: syntax.Ast, sym: u32, i: u64) -> u
     let m = c.list_members(a, sym)
     if c.ops.members[m].slots[i].ty is .Some(ty) { return ty }
     let decls = c.ops.members[m].slots[i].decls.clone()
+    if a.nodes[decls[0]].data is .MMethod { .. } {
+        // It has its type at once. Only what it takes and gives may lead back to it.
+        let place = c.func_place(decls[0])
+        let calls: Vec<u32> = []
+        for d in decls {
+            if a.nodes[d].data is .MMethod { func, .. } {
+                calls.push(c.signature(a, func))
+            }
+        }
+        let ty = c.func_filled(place, move calls)
+        c.ops.members[m].slots[i].ty = .Some(ty)
+        return ty
+    }
     if !c.ask(decls[0]) { return ANY }
     let ty: u32 = ANY
     match a.nodes[decls[0]].data {
-        .MMethod { .. } => {
-            let place = c.func_place(decls[0])
-            let calls: Vec<u32> = []
-            for d in decls {
-                if a.nodes[d].data is .MMethod { func, .. } {
-                    calls.push(c.signature(a, func))
-                }
-            }
-            ty = c.func_filled(place, move calls)
-        }
         .MField { ty: written, .. } => {
             if written is .Some(t) { ty = c.type_node(a, t) }
             // The library writes `iterator: symbol`, and TypeScript knows better.
@@ -420,7 +423,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
     if c.no_infer_of(ty) is .Some(inner) { return c.prop_for(a, inner, name, self_ty) }
     match kind {
         .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => c.member_of(a, sym, args, name, self_ty)
-        .ClassOf { sym, args, .. } => if c.static_of(a, sym, args, name) is .Some(p) { .Some(p.clone()) } else { c.prototype_of(a, sym, name) }
+        .ClassOf { sym, args, .. } => if c.prototype_of(a, sym, name) is .Some(p) { .Some(p) } else { c.static_of(a, sym, args, name) }
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
             if c.bases.lookup(sym) is .None { let _ = c.bases_of(a, sym, args) }
@@ -435,8 +438,8 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
         }
         .Space { sym, .. } => c.space_prop(a, sym, name)
         .Object(shape) => {
-            for p in c.t.shapes[shape].props {
-                if p.name == name { return .Some(p.clone()) }
+            for i in 0..c.t.shapes[shape].props.len() {
+                if c.t.shapes[shape].props[i].name == name { return .Some(c.settled(a, shape, i)) }
             }
             .None
         }
@@ -479,6 +482,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                     c.meet_text(name)
                     let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
                     types.push(ty)
+                    out.readonly = out.readonly || c.reads_only(a, i, name)
                     apart = true
                     continue
                 }
@@ -535,7 +539,10 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
             out
         }
         .Space { sym, .. } => c.space_props(a, sym)
-        .Object(shape) => c.t.shapes[shape].props.clone()
+        .Object(shape) => {
+            if typed { let _ = c.settle_expandos(a, shape) }
+            c.t.shapes[shape].props.clone()
+        }
         .Mapped { .. } => c.mapped_props(a, ty, typed)
         .Tuple { items, .. } => {
             let out: Vec<Prop> = []

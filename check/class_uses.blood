@@ -36,11 +36,44 @@ pub fn Checker.is_in_reach(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, decl
 /// The class of the `this` that the function around `id` declares or gets from its context.
 priv fn Checker.this_class(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let func = this_home(a, id)
+    if a.nodes[func].data is .CMethod { func: inner, .. } { func = inner }
     if !(a.nodes[func].data is .Func { .. }) { return .None }
     let sig = c.f.sigs.lookup(func) ?? c.signature(a, func)
     let .Some(ty) = c.t.sigs[sig].this_ty else { return .None }
     let kind = c.t.kinds[c.apparent(a, ty)].clone()
     if kind is .Ref { sym, .. } { .Some(sym) } else { .None }
+}
+
+/// The one of a getter and a setter whose modifiers count: that which is used, if it is there.
+priv fn used_accessor(a: syntax.Ast, decl: u32, writes: bool) -> u32 {
+    if !(a.nodes[decl].data is .Accessor { .. }) { return decl }
+    let .Some(own) = accessor_parts(a, decl) else { return decl }
+    if own.2 != writes { return decl }
+    for m in a.children(a.parent(decl)) {
+        if accessor_parts(a, m) is .Some(other) && other.2 != writes && is_static(a, m) == is_static(a, decl) && a.text(other.0) == a.text(own.0) { return m }
+    }
+    decl
+}
+
+/// Whether `ty` is an instance of the class `sym`, or an interface or intersection that has one.
+priv fn Checker.is_instance_of(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Ref { sym: own, args, .. } => {
+            if own == sym { return true }
+            for base in c.bases_of(a, own, args) {
+                if c.is_instance_of(a, base, sym) { return true }
+            }
+            false
+        }
+        .Inter(items) => {
+            for i in items {
+                if c.is_instance_of(a, i, sym) { return true }
+            }
+            false
+        }
+        _ => false
+    }
 }
 
 /// Reports a private or protected member of `base` used at `id`, where it cannot be seen.
@@ -53,7 +86,7 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     for part in c.t.parts(base) {
         let .Some(p) = c.prop(a, part, name) else { continue }
         c.abstract_early(a, id, name, p.decl)
-        let access = access_of(a, p.decl)
+        let access = access_of(a, used_accessor(a, p.decl, assignment_of(a, id) is .Some(_)))
         let home = c.home_of(a, p.decl)
         let around = c.classes_around(a, id)
         if name.starts_with("#") {
@@ -83,19 +116,36 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         }
         if is_static(a, p.decl) { continue }
         let kind = c.t.kinds[c.apparent(a, part)].clone()
-        let owner = if kind is .Ref { sym, .. } { sym } else { NO_SYM }
-        if owner != NO_SYM && !c.is_within(a, owner, seen) {
+        if kind is .Ref { .. } | .Inter(_) && !c.is_instance_of(a, c.apparent(a, part), seen) {
             c.report_name(a, id, 2446, "Property '$name' is protected and only accessible through an instance of class '${c.class_name(a, seen)}'. This is an instance of class '${c.shown(a, part)}'.")
             return
         }
     }
 }
 
+/// Whether `id` takes a property from `this`: `this.a`, or the `a` of `const { a } = this`.
+priv fn reads_this(a: syntax.Ast, id: u32) -> bool {
+    let whole = a.parent(id)
+    let from = match a.nodes[id].data {
+        .Member { object, .. } => object
+        .PatItem { .. } => {
+            let .Decl { init: .Some(value), .. } = a.nodes[a.parent(whole)].data else { return false }
+            value
+        }
+        .Prop { .. } | .Short(_) | .ShortInit { .. } => {
+            let .Assign { op: .Set, left, right } = a.nodes[a.parent(whole)].data else { return false }
+            if left != whole { return false }
+            right
+        }
+        _ => return false
+    }
+    a.nodes[from].data is .This
+}
+
 /// Reports `this.name` for an abstract field, read while the class sets itself up.
 priv fn Checker.abstract_early(mut c: Checker, a: syntax.Ast, id: u32, name: str, decl: u32) {
     if !(a.nodes[decl].data is .CField { .. }) || !is_abstract(a, decl) { return }
-    let .Member { object, .. } = a.nodes[id].data else { return }
-    if !(a.nodes[object].data is .This) { return }
+    if !reads_this(a, id) { return }
     let at = id
     while !(a.nodes[at].data is .CField { .. } | .Ctor { .. }) {
         if a.nodes[at].data is .Class { .. } | .File(_) || (a.nodes[at].data is .Func { .. } && !(a.nodes[a.parent(at)].data is .Ctor { .. })) { return }
@@ -208,6 +258,7 @@ pub fn Checker.check_super_ran(mut c: Checker, a: syntax.Ast, id: u32) {
 pub fn Checker.awaits_value(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
     let .Member { object, .. } | .Index { object, .. } = a.nodes[id].data else { return false }
     let .Some(decl) = c.node_prop.lookup(id) else { return false }
+    if c.awaits_expando(a, id, decl) { return true }
     let ctor = a.parent(home_of(a, id))
     a.nodes[object].data is .This && a.nodes[ctor].data is .Ctor { .. } && a.parent(ctor) == a.parent(decl) && c.lacks_value(a, decl)
 }
