@@ -65,8 +65,8 @@ the person: Bloodmoon does not write them.
 
 Rojo waits 50 ms after a file has changed, and needs 73 to 120 ms from the written file to the push (7.7.1, Windows,
 600 files). A second program that waits for files can hardly be better. The gain is in not waiting: the compiler knows
-which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs` is to measure, from the saved `.ts` to
-the message on the socket: `rbxtsc -w` with `rojo serve`, `bloodmoon -w` with `rojo serve`, and `bloodmoon -w --serve`.
+which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs --bloodmoon PROGRAM` measures, from the saved `.ts` to
+the message on the socket, `rbxtsc -w` with `rojo serve` and `bloodmoon -w` with `rojo serve`, and is to measure `bloodmoon -w --serve`.
 
 A build that asks for none of this does none of it: no thread, no socket, no database.
 
