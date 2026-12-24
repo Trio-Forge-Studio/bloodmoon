@@ -18,8 +18,8 @@ export default 1; export default class A {}
 export default 1; export default 2;
 export default function f() {} export default class Q {} // differs: 2323 and what comes with it
 export default function () {} export default 1;
-const a = 1; export default a; export default class Q {} // differs: 2323 and what comes with it
+const a = 1; export default a; export default class Q {}
 export default interface I {} export default class Q {} export default class R {}
-const a = 1; export { a as default }; export default class Q {} // differs: 2323 and what comes with it
+const a = 1; export { a as default }; export default class Q {}
 export default class A {} export default class B {} export default class C {}
 class X { private a = 1; #b = 2; c = 3; m() {} f = () => 1; } const s = { ...new X() }; s.a; s.c; s.m; s.f; const { c, ...r } = new X(); r.a; r.f; r.m;
