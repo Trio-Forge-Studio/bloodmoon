@@ -83,19 +83,41 @@ Of undeclared scopes the compiler lets imports pass that leave no Luau, such as 
 Options: `roblox-ts/prefer-get-players` takes `{ "validateType": true }`, to go by the type and not by the
 name `Players`.
 
-Fixes are the plugin's, except where those would break the code or change what it means, because they
-forget parentheses, a `?.` or a missing semicolon, or take a name of the program's own for the library's,
-such as a function `delay`: there these write it right, or repair nothing. Other differences:
+Other differences:
 
 - `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
 - `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
   one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
 
+## Where our fix is not the plugin's
+
+The problem has the same rule, place and text here too. Only the fix is another, where the plugin's would
+break the code or change what it means: ours writes it right, or there is none. Everywhere else it is the
+same, also in its spaces.
+
+- `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
+  `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+- `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
+  `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
+  `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
+  None for a type of the program's own called `Vector3` or the like.
+- `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
+  `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
+  `new` after all, such as `{ new: any }`.
+- `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
+- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or where the
+  file has another `task`.
+- `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
+  `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
+- All of them: `return(a).length` becomes `return a.size()`, not `returna.size()`.
+
 ## Adding a rule
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
    `node oracle-lint/refresh.mjs NAME`. Where the plugin's fix is wrong, put the case in a fixture that says
-   `// fixes differ: WHY` below its first line, and what ours writes in `lint/repairs_tests.blood`.
+   `// fixes differ: WHY` below its first line, what ours writes in `lint/repairs_tests.blood`, and a line in
+   the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in
    `lint/rules.blood`. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask
    of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
