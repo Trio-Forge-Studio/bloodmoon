@@ -154,7 +154,7 @@ Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `
 - Transformers other than Flamework's.
 - `declarationMap`, and Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow when it meets it.
-- `declare module`, `import("x")` types, and a getter and setter of different types.
+- `declare module`, and a getter and setter of different types.
 - `jsx` other than `react`, and `jsxImportSource`.
 - From Flamework: some globs and constraints, and `guardGenerationDedupLimit`.
 - Some refusals give another message or place than roblox-ts's.

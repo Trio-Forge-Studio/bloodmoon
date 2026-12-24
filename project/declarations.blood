@@ -16,9 +16,12 @@ priv fn declarations_under(c: Config, root: str, path: str) -> str {
     rojo.join(if c.text("declarationDir") != "" { c.text("declarationDir") } else { c.text("outDir") }, "${rojo.relative(root, stem)}.d.ts")
 }
 
+/// How file `at` calls modules in its declarations.
+pub fn naming(c: Config, p: Program, at: u64) -> dts.Naming { dts.Naming { modules: other_names(c, p, at), by_place: c.text("baseUrl") != "" || c.has("paths"), has_roots: c.has("rootDirs"), dir: c.dir.clone() } }
+
 /// What file `at` calls its modules in its declarations. Those who read them do not have the
 /// project's `baseUrl` and `paths`, so with either every module of the project goes by its place.
-pub fn other_names(c: Config, p: Program, at: u64) -> Map<str, str> {
+priv fn other_names(c: Config, p: Program, at: u64) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     if c.text("baseUrl") == "" && !c.has("paths") { return out }
     let from = p.ast.files[at].path.clone()
@@ -72,4 +75,51 @@ pub fn written_again(c: Config, mut f: Finder, path: str) -> Result<str, Problem
             .Err(wrong)
         }
     }
+}
+
+/// Notes what the project calls each file of its packages, which are in the folder `modules`.
+pub fn name_packages(mut a: syntax.Ast, modules: str) needs { std.sys.Fs } {
+    let abouts: Map<str, std.json.Value> = Map.new()
+    for f in mut a.files {
+        // The files of a package's own packages are not the project's to name.
+        if !rojo.is_under(f.path, modules) || rojo.relative(modules, f.path).contains("node_modules/") { continue }
+        let parts = rojo.relative(modules, f.path).split("/")
+        let count: u64 = if parts[0].starts_with("@") { 2 } else { 1 }
+        if parts.len() <= count { continue }
+        let name = std.text.join(parts.slice(0, count), "/")
+        if !abouts.contains(name) { abouts.insert(name.clone(), package_json(rojo.join(modules, name))) }
+        let about = abouts.lookup(name) ?? .Null
+        if about.get_view("typesVersions") is .Some(_) { continue }
+        // A folder inside with a `package.json` can have a name of its own.
+        let nested = false
+        for i in count + 1..parts.len() {
+            if rojo.is_file(rojo.join(modules, "${std.text.join(parts.slice(0, i), "/")}/package.json")) { nested = true }
+        }
+        if nested { continue }
+        let main = "index.js"
+        for key in ["main", "types", "typings"] {
+            if about.get_view(key) is .Some(v) && v.as_str() is .Some(text) && text != "" { main = text }
+        }
+        let dir = rojo.join(modules, name)
+        let stem = f.path[0..f.path.len() - source_ext(f.path).len()].clone()
+        let entry = rojo.join(dir, main)
+        if bare_name(entry) == stem || (stem == "$entry/index" && about.get_view("type") is .None) {
+            f.module_name = name
+            continue
+        }
+        if stem.ends_with("/index") {
+            let folder = rojo.parent(stem)
+            // A file with the folder's name is what that name would mean.
+            if ![".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json"].any({ e => rojo.is_file("$folder$e") }) { stem = folder }
+        }
+        f.module_name = rojo.relative(modules, stem)
+    }
+}
+
+/// A path without what TypeScript takes for its extension.
+priv fn bare_name(path: str) -> str {
+    for e in [".d.ts", ".tsx", ".ts", ".js", ".jsx", ".json"] {
+        if path.ends_with(e) { return path[0..path.len() - e.len()].clone() }
+    }
+    path.clone()
 }

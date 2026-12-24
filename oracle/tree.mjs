@@ -86,8 +86,7 @@ function tree(file) {
 	const name = n => (ts.isQualifiedName(n) || ts.isPropertyAccessExpression(n) ? (n.right ?? n.name).text : n.text);
 	const visit = node => {
 		const kind = node.kind;
-		let end = node.end;
-		const add = what => void lines.push(`${what} ${bytes(node.getStart(source))} ${bytes(end)}`);
+		const add = what => void lines.push(`${what} ${bytes(node.getStart(source))} ${bytes(node.end)}`);
 		const inClass = ts.isClassLike(node.parent ?? node) && ts.isClassElement(node);
 		const mods = [
 			[K.PrivateKeyword, "private "], [K.ProtectedKeyword, "protected "], [K.StaticKeyword, "static "],
@@ -104,10 +103,6 @@ function tree(file) {
 		if (HOLLOW.has(kind)) {
 			if (kind === K.VariableDeclarationList && !ts.isVariableStatement(node.parent)) add("Variables");
 			return all();
-		}
-		// The separator after a member of a type belongs to it in TypeScript.
-		if (ts.isTypeElement(node) && !inClass) {
-			while (/[;,\s]/.test(text[end - 1])) end--;
 		}
 		if (KEYWORDS.has(kind)) return add(`TypeName(${node.getText(source)})`);
 		switch (kind) {
@@ -150,9 +145,10 @@ function tree(file) {
 			}
 			case K.ImportType: {
 				const names = [];
-				for (let n = node.qualifier; n; n = n.left) names.unshift(name(n));
-				add(`ImportType(${names.join(".")})`);
+				for (let n = node.qualifier; n; n = n.left) names.unshift(n.right ?? n);
+				add("ImportType");
 				visit(node.argument.literal);
+				names.forEach(visit);
 				return node.typeArguments?.forEach(visit);
 			}
 			case K.TypePredicate: {

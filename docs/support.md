@@ -31,14 +31,14 @@ the declarations of those it refers to. They can be `composite`, have a `declara
 Rojo project or have their own. When the code of one is wrong, those that need it are not built.
 
 With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
-TypeScript prints them, only what others can see, and imports by the path of the file they mean. A
+TypeScript prints them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
-that change. `declare global` in a module, or in one the program imports or refers to, adds to the names and
+that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
@@ -87,9 +87,9 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## What does not yet
 
-- In declarations: an inferred type that needs `import("...")`, that is an intersection, a spread
+- In declarations: an inferred type that is an intersection, a spread
   object or a union of several named types nobody wrote, or that waits for a type parameter, a class
-  that extends an expression, class expressions, computed names and comments inside types. Write the
+  that extends an expression, class expressions and classes nothing exports, computed names and comments inside types. Write the
   type out.
 - In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
   `declarationMap`, `import *` and `import()` of an `export =` that can be called with `esModuleInterop`,
@@ -100,7 +100,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-- `import("x")` types, and a getter and setter of different types.
+- Type arguments after `typeof`, and a getter and setter of different types.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 

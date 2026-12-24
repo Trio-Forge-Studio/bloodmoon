@@ -1,0 +1,14 @@
+import { Far, Farther } from "./far";
+import { Shape } from "./shapes";
+import Main, { Handler, Kind, Later, Named, Round, Tools } from "./shapes/round";
+export declare function shape(): Shape;
+export declare function round(): Round<Named>;
+export declare function rounds(): Array<Round<Named>>;
+export declare function kind(): Kind;
+export declare function handler(): Handler;
+export declare function named(): Named | undefined;
+export declare function later(): Later;
+export declare function main(): Main;
+export declare function hammer(): Tools.Hammer;
+export declare function far(): Far;
+export declare function farther(): Map<string, Farther>;
