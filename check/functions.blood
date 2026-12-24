@@ -60,6 +60,8 @@ pub struct Functions {
     pub asks: Vec<Ask> = []
     /// Those before this place are asked for anew.
     pub asks_from: u64 = 0
+    /// Functions being read now though nothing asks what they return.
+    pub unasked: Vec<u32> = []
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -159,6 +161,7 @@ pub fn Checker.told_early(mut c: Checker, a: syntax.Ast, decl: u32, root: u32) -
     // A default may read the names before it in its pattern.
     if from == NO_NODE || !c.ask(if decl == root { from } else { decl }) { return .None }
     let whole = c.quick_type(a, from)
+    if whole is .None { whole = c.told_by_callee(a, root, from) }
     let ty = if whole is .Some(own) { if plain { own } else { c.given_type(a, decl, .None) } } else { ANY }
     if !c.answered() || whole is .None { return .None }
     let kept = if fixed { ty } else { c.t.widen(ty) }
@@ -547,7 +550,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     c.f.made.insert(sig, Making { wanted: want, around, at: k, mode: c.i.mode & INFERRING })
     c.wait(id)
     // What it returns is part of what the call around it learns from it.
-    if ret is .None && model is .Some(_) && k is .Some(_) { let _ = c.ret_of(a, sig) }
+    if ret is .None && model is .Some(m) && k is .Some(_) {
+        let unasked = c.may_return_any(a, m)
+        if unasked { c.f.unasked.push(id) }
+        let _ = c.ret_of(a, sig)
+        if unasked { c.f.unasked.truncate(c.f.unasked.len() - 1) }
+    }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
     let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
     if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
@@ -782,6 +790,7 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     }
     if c.t.sigs[sig].parts.len() > 0 { return c.any_ret(a, sig) }
     let func = c.t.sigs[sig].node
+    if c.is_asked(func) && c.told_return(a, func) is .Some(ty) { return ty }
     if !c.ask(func) { return ANY }
     // The body is checked for good later.
     let before = c.step_aside(a, sig)

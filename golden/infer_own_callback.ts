@@ -30,7 +30,6 @@ const numbers = new Signal<number>();
 
 const off = on(numbers, (value: number) => off());
 const offAgain = on(numbers, (value) => offAgain());
-const held = { off: on(numbers, (value: number) => held.off()) };
 const started = start((value: number) => started.stop(), 5);
 
 export function timers() {
@@ -39,6 +38,16 @@ export function timers() {
 	const routine = coroutine.create(() => coroutine.status(routine));
 	const never = listen(numbers, (value) => never());
 	return [later, soon, routine];
+}
+
+export class Clock {
+	private readonly off = on(numbers, () => this.off());
+	private readonly tick = task.delay(1, () => task.cancel(this.tick));
+}
+
+export const again = (): thread => task.delay(1, () => again());
+export function repeats() {
+	return task.delay(1, () => repeats());
 }
 
 // `Function` beside another function is called as that one, and gives `any`.

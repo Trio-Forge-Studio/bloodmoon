@@ -73,12 +73,6 @@ local offAgain
 offAgain = on(numbers, function(value)
 	return offAgain()
 end)
-local held
-held = {
-	off = on(numbers, function(value)
-		return held.off()
-	end),
-}
 local started
 started = start(function(value)
 	return started.stop()
@@ -102,6 +96,38 @@ local function timers()
 	end)
 	return { later, soon, routine }
 end
+local Clock
+do
+	Clock = setmetatable({}, {
+		__tostring = function()
+			return "Clock"
+		end,
+	})
+	Clock.__index = Clock
+	function Clock.new(...)
+		local self = setmetatable({}, Clock)
+		return self:constructor(...) or self
+	end
+	function Clock:constructor()
+		self.off = on(numbers, function()
+			return self.off()
+		end)
+		self.tick = task.delay(1, function()
+			return task.cancel(self.tick)
+		end)
+	end
+end
+local again
+again = function()
+	return task.delay(1, function()
+		return again()
+	end)
+end
+local function repeats()
+	return task.delay(1, function()
+		return repeats()
+	end)
+end
 -- `Function` beside another function is called as that one, and gives `any`.
 local function call(run)
 	return run(1)
@@ -122,6 +148,9 @@ local function run()
 end
 return {
 	timers = timers,
+	repeats = repeats,
 	call = call,
 	run = run,
+	Clock = Clock,
+	again = again,
 }
