@@ -46,9 +46,9 @@ node golden/conformance.mjs
 
 ## Pull requests
 
-Keep them small: open one as soon as one useful piece works. Rebase on `main` and run the
-checks again before it is merged. Say in the description what is now supported, what is still
-refused, and what you ran.
+Keep them small: open one as soon as one useful piece works. GitHub runs these checks and
+more on it, and once again on top of the latest `main` before it is merged. Say in the
+description what is now supported, what is still refused, and what you ran.
 
 Bloodmoon is under the [MIT license](LICENSE), and what you contribute is under it too. Code
 you port from another project keeps that project's license. Add its notice to
