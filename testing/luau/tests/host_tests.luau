@@ -37,7 +37,11 @@ local function run(files: { [string]: string }, specs: { string }, options: any?
 	end
 	local runs = {}
 	for i = 1, options and options.runs or 1 do
-		local done = process.exec(process.env.LUNE or "lune", { "run", host, `{dir}/job.json` })
+		local started, done = pcall(process.exec, process.env.LUNE or "lune", { "run", host, `{dir}/job.json` })
+		if not started then
+			fs.removeDir(dir)
+			error("cannot start lune: put it on the PATH, or name it in LUNE", 0)
+		end
 		local by_file = {}
 		for _, line in string.split(done.stdout, "\n") do
 			if line ~= "" then
@@ -176,6 +180,47 @@ tests["TestEZ: an init.spec is around all specs of its folder"] = function()
 		help.same(test.output[1].text, "outer")
 		help.same(test.output[2].text, "inner")
 	end
+end
+
+tests["modules, time and globals can be mocked"] = function()
+	local files = table.clone(JEST)
+	files["out/dice.luau"] = "return { roll = function() return math.random(6) end }"
+	files["out/game.luau"] = [[local dice = require(script.Parent.dice)
+		local wait = task.wait
+		return function() print("rolling") wait(4) return dice.roll() end]]
+	files["out/a.spec.luau"] = TOP .. [[
+		local jest, it, expect = jest.jest, jest.it, jest.expect
+		it("mocks a module", function()
+			expect(jest.mock("./dice", function() return { roll = function() return 7 end } end).useFakeTimers()).toBe(jest)
+			local spy = jest.spyOn(jest.globalEnv, "print")
+			spy.mockImplementation(function() end)
+			local play, got = require(script.Parent.game), nil
+			task.spawn(function() got = play() end)
+			jest.advanceTimersByTime(3999)
+			expect(got).toBe(nil)
+			jest.advanceTimersByTime(1)
+			expect(got).toBe(7)
+			expect(spy).toHaveBeenCalledWith("rolling")
+			jest.useRealTimers()
+			jest.restoreAllMocks()
+		end)
+		it("and has the real one again", function()
+			jest.unmock(script.Parent.dice).resetModules()
+			jest.spyOn(jest.globalEnv.math, "random").mockReturnValue(3)
+			expect(require(script.Parent.game)()).toBe(3)
+		end)
+		it("waits for a timer that nobody runs", function()
+			jest.useFakeTimers()
+			task.wait(1)
+		end)
+		return nil]]
+	local done = run(files, { "out/a.spec.luau" })[1].a
+	help.same(message(done), "none")
+	for i = 1, 2 do
+		help.same(done.tests[i].failures[1] and done.tests[i].failures[1].message, nil)
+	end
+	help.same(#done.tests[1].output, 0)
+	assert(string.find(done.tests[3].failures[1].message, "1 fake timer", 1, true), done.tests[3].failures[1].message)
 end
 
 -- `--watch` runs a spec again when one of these files has changed.

@@ -188,7 +188,7 @@ end
 function tests.what_the_host_has_to_give()
 	raises(function()
 		jest.useFakeTimers()
-	end, "jest.useFakeTimers is not supported yet")
+	end, "jest.useFakeTimers is not a function of Jest")
 	raises(function()
 		jest.nothing()
 	end, "jest.nothing is not a function of Jest")
@@ -430,6 +430,39 @@ function tests.to_have_returned_with()
 		"expect(jest.fn()).never.toHaveNthReturnedWith(n, expected)\n\nn: 1\nExpected: never 1\nReceived\n"
 			.. "->     1:       1\n       2:       2\n\nNumber of returns: 2"
 	)
+end
+
+function tests.globals()
+	local said = {}
+	local function say(text)
+		table.insert(said, text)
+	end
+	local env = { print = say, warn = say, math = table.freeze({ random = function() return 4 end, pi = 3 }) }
+	local own = make({ typeof = type, task = {}, env = env })
+	local jest = own.jest
+	-- What was called before the spy counts too, as on Roblox.
+	env.print("one")
+	local spy = jest.spyOn(jest.globalEnv, "print")
+	is(#spy.mock.calls, 1)
+	spy.mockImplementation(function() end)
+	env.print("two")
+	jest.globalEnv.print("three")
+	is(table.concat(said, " "), "one three")
+	jest.spyOn(jest.globalEnv.math, "random").mockReturnValueOnce(1)
+	is(env.math.random(), 1)
+	is(env.math.random(), 4)
+	is(env.math.pi, 3)
+	spy.mockRestore()
+	env.print("four")
+	jest.resetAllMocks()
+	env.print("five")
+	is(table.concat(said, " "), "one three four five")
+	raises(function()
+		jest.spyOn(jest.globalEnv.math, "abs")
+	end, "Cannot spy the abs property")
+	raises(function()
+		return jest.globalEnv.math.abs
+	end, "Jest does not yet support mocking the math.abs global.")
 end
 
 return tests

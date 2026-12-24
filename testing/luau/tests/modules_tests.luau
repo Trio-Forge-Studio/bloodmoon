@@ -2,8 +2,10 @@
 local help = require("./roblox_world")
 local make = require("../modules").make
 
-local function modules(world: any): any
+local function family(world: any, spec: any?): any
 	return make({
+		spec = spec,
+		env = world.env,
 		is_module = function(value) return type(value) == "table" and value.run ~= nil end,
 		replaced = function(module) return module.instead end,
 		load = function(module)
@@ -16,7 +18,11 @@ local function modules(world: any): any
 			return if type(thrown) == "table" then thrown else { message = thrown, trace = debug.traceback() }
 		end,
 		task = world.env.task,
-	}).require
+	})
+end
+
+local function modules(world: any): any
+	return family(world).require
 end
 
 local function module(name: string, run: any): any
@@ -87,6 +93,75 @@ tests["another thread waits for a module that is still loading"] = function()
 	end
 	help.same(world.wait_for(function() return got[2] ~= nil end, 2), "done")
 	help.list(got, "7 7")
+end
+
+local function counted(name: string): any
+	local count = 0
+	return module(name, function()
+		count += 1
+		return { name .. count }
+	end)
+end
+
+tests["jest.mock gives what its function gives, once"] = function()
+	local own = family(help.world())
+	local a, count = counted("a"), 0
+	own.jest.mock(a, function()
+		count += 1
+		return { mock = count, real = own.jest.requireActual(a)[1] }
+	end)
+	help.same(own.require(a).mock, 1)
+	help.same(own.require(a).mock, 1)
+	help.same(own.require(a).real, "a1")
+	own.jest.resetModules()
+	help.same(own.require(a).mock, 2)
+	help.same(own.require(a).real, "a2")
+	own.jest.unmock(a)
+	help.same(own.require(a)[1], "a2")
+	own.jest.setMock(a, 5)
+	own.jest.resetModules()
+	help.same(own.require(a), 5)
+	own.jest.mock(counted("b"))
+	local b = counted("b")
+	own.jest.mock(b)
+	help.raises(function() own.require(b) end, "needs a function that gives the mock")
+	help.raises(function() own.jest.mock(nil, print) end, "jest.mock needs a ModuleScript")
+	help.raises(function() own.jest.requireMock(b) end, "Jest on Roblox does not have it")
+end
+
+tests["jest.isolateModules loads anew, and only inside"] = function()
+	local own = family(help.world())
+	local a = counted("a")
+	help.same(own.require(a)[1], "a1")
+	own.jest.isolateModules(function()
+		help.same(own.require(a)[1], "a2")
+		help.raises(function() own.jest.isolateModules(print) end, "cannot be nested")
+	end)
+	help.same(own.require(a)[1], "a1")
+	local ok = pcall(own.jest.isolateModules, function() error("x") end)
+	help.same(ok, false)
+	help.same(own.require(a)[1], "a1")
+end
+
+tests["jest.mock takes a path from the spec"] = function()
+	local world = help.world()
+	local function child(name: string, parent: any): any
+		local made = { Name = name, Parent = parent, children = {}, run = function() return "real " .. name end }
+		function made.FindFirstChild(_, wanted) return made.children[wanted] end
+		function made.GetFullName() return name end
+		if parent then
+			parent.children[name] = made
+		end
+		return made
+	end
+	local folder = child("folder", child("top", nil))
+	local spec, beside, above = child("spec", folder), child("beside", folder), child("above", folder.Parent)
+	local own = family(world, spec)
+	for path, wanted in { ["./beside"] = beside, ["../above"] = above, ["@self/own"] = child("own", spec) } do
+		own.jest.mock(path, function() return path end)
+		help.same(own.require(wanted), path)
+	end
+	help.raises(function() own.jest.mock("./gone", print) end, 'there is no "gone" of "./gone", seen from spec')
 end
 
 return tests

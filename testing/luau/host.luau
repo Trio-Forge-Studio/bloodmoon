@@ -44,6 +44,7 @@ local make_coroutine = own_module(OWN .. "/coroutines")
 local make_mock = own_module(OWN .. "/mock").make
 local make_modules = own_module(OWN .. "/modules").make
 local make_show = own_module(OWN .. "/show").make
+local make_timers = own_module(OWN .. "/timers").make
 local make_world = own_module(OWN .. "/roblox")
 
 local job = serde.decode("json", fs.readFile(process.args[1]))
@@ -245,6 +246,12 @@ end
 -- file it was read from. With `--watch`, a spec runs again when one of them has changed.
 local names: { [string]: string } = {}
 
+-- `jest.useFakeTimers().mock(...)`: those of `jest` that give `jest` itself.
+local RETURNS_ITSELF: { [string]: boolean } = {}
+for _, name in { "mock", "doMock", "setMock", "unmock", "dontMock", "resetModules", "isolateModules", "useFakeTimers", "useRealTimers" } do
+	RETURNS_ITSELF[name] = true
+end
+
 local function run_spec(path: string)
 	local began = os.clock()
 	names = {}
@@ -268,13 +275,21 @@ local function run_spec(path: string)
 
 	local host: any = {
 		typeof = world.typeof,
+		-- The real one, as the program's may be faked.
 		task = env.task,
 		now = os.clock,
 		wait_for = world.wait_for,
-		waiting = world.waiting,
 		seconds = job.seconds,
 		env = env,
 	}
+	local timers = make_timers(host)
+	host.waiting = function(): { string }
+		local waits = world.waiting()
+		for _, reason in timers.waiting() do
+			table.insert(waits, reason)
+		end
+		return waits
+	end
 	host.show = make_show(host).line
 	local expected = make_expect(host)
 	host.expect = expected
@@ -320,7 +335,18 @@ local function run_spec(path: string)
 		return luau.load(code_of(source, name), { debugName = "=" .. name, environment = env, injectGlobals = false })
 	end
 	host.failure_of = core.failure_of
-	env.require = make_modules(host).require
+	local modules = make_modules(host)
+	env.require = modules.require
+	for _, family in { timers.jest, modules.jest } do
+		for name, run in family do
+			mocks.jest[name] = if RETURNS_ITSELF[name]
+				then function(...)
+					run(...)
+					return mocks.jest
+				end
+				else run
+		end
+	end
 
 	local function find(at: any, is_it: (string) -> boolean): any
 		local source = world.source_of(at)
@@ -397,6 +423,7 @@ local function run_spec(path: string)
 	local module = find(root, function(source)
 		return source == path
 	end)
+	host.spec = module
 	if not module then
 		add("the Rojo project has no place for this file")
 	else
@@ -410,7 +437,7 @@ local function run_spec(path: string)
 			return is_loaded
 		end, 30)
 		if how ~= "done" then
-			local waits = world.waiting()
+			local waits = host.waiting()
 			add(if how == "stuck"
 				then `the file never ends loading. {if #waits > 0 then `It waits for {table.concat(waits, ", ")}, and nothing` else "Nothing"} that is left can still go on.`
 				else "the file takes more than 30 seconds to load")
