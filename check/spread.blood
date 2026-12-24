@@ -38,7 +38,10 @@ pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, na
             let both = f.clone()
             both.num_index = if empty { s.shape.num_index } else { c.both_ways(f.num_index, s.shape.num_index) }
             both.str_index = if empty { s.shape.str_index } else { c.both_ways(f.str_index, s.shape.str_index) }
-            c.lay_over(mut both, s.shape.props)
+            // What only the class sees takes away what was there under its name.
+            let hidden = [p.name.clone() for p in s.left if !(access_of(a, p.decl) is .Public)]
+            if hidden.len() > 0 { both.props = [p.clone() for p in both.props if !hidden.contains(p.name)] }
+            c.lay_over(a, mut both, s.shape.props)
             next.push(move both)
             before.push(move types)
         }
@@ -119,7 +122,7 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
 
 /// Puts `props` over those of `shape`: an optional one may leave what was there. As in
 /// TypeScript, what comes last is listed first.
-pub fn Checker.lay_over(mut c: Checker, mut shape: Shape, props: Vec<Prop>) {
+pub fn Checker.lay_over(mut c: Checker, a: syntax.Ast, mut shape: Shape, props: Vec<Prop>) {
     let old = std.mem.replace(mut shape.props, props.clone())
     if old.len() == 0 { return }
     let at: Map<str, u64> = Map.new()
@@ -130,8 +133,9 @@ pub fn Checker.lay_over(mut c: Checker, mut shape: Shape, props: Vec<Prop>) {
             continue
         }
         if props[i].opt {
-            let solid = c.non_null(props[i].ty)
-            shape.props[i] = Prop { ty: c.t.union([p.ty, solid]), ..p.clone() }
+            let solid = c.with_fact(a, props[i].ty, NOT_UNDEFINED)
+            let same = solid == c.with_fact(a, p.ty, NOT_UNDEFINED)
+            shape.props[i] = Prop { ty: if same { p.ty } else { c.narrow_union(a, [p.ty, solid]) }, ..p.clone() }
         }
     }
 }
