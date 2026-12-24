@@ -6,6 +6,7 @@
 # 1. questions.luau, once, in edit mode.
 # 2. trial.rbxlx, five times: does a script in Run mode get its result out, and how often is it lost?
 # 3. player.rbxlx, once, in Play mode: when do the events of a character fire?
+# `results/` has what it said on 24 December 2026.
 # Every Studio it started is ended again by its process id. One that is open already is left alone.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $command = (Get-ItemProperty -Path 'Registry::HKEY_CLASSES_ROOT\roblox-studio\shell\open\command').'(default)'
@@ -28,7 +29,7 @@ function Invoke-Trial($name, $from, $script, $last, $seconds) {
 		if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch $last -Quiet -ErrorAction SilentlyContinue)) { $how = 'said its last line'; break }
 	}
 	$took = $watch.Elapsed.TotalSeconds
-	if (-not $process.HasExited -and -not $process.WaitForExit(5000)) {
+	if (-not $process.HasExited -and -not $process.WaitForExit(20000)) {
 		& taskkill /T /F /PID $process.Id | Out-Null
 		$how += ', had to be ended'
 	}

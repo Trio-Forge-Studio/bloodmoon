@@ -1,7 +1,7 @@
 # Running specs in the real Roblox
 
-Research of 2026-12-24, for `bloodmoon test`. Everything here was read, nothing was tried: no Studio, no
-account, no key. "Reported" means a tool's author or a forum user says it. "We assume" is ours. The times
+Research of 2026-12-24, for `bloodmoon test`. All was read and not tried, but for the section "Tried in Studio": no
+account of ours, no key. "Reported" means a tool's author or a forum user says it. "We assume" is ours. The times
 are other people's, not ours.
 
 ## Recommendation
@@ -77,6 +77,20 @@ gives the Luau line (reported [[7]]).
 `ExecuteRunModeAsync` called at once from `RunScript` returned `nil` in 6 of 10 runs on an empty place. The
 session starts anyway, without its arguments (reported 2026-10-08, no answer there [[15]]). So the list of specs
 should be in the place file, and results should go to the log too. We assume that is enough; try it first.
+
+### Tried in Studio
+
+On 24 December 2026, on Windows, with `studio/try.ps1`. What it said is in `studio/results/`.
+
+- **It works without a plugin.** A `Script` in the place gets its result out with `EndTest`: a table with a text, numbers and a
+  list. Physics runs. So does Play mode, with one player.
+- **The known fault is real.** Of 15 trials in Run mode, 4 came back `nil`; of 3 in Play mode, 1. A lost one is back after 5.3 to 6.6 s,
+  a good one after 8 to 18 s. In one lost trial the script still ran to its end and its prints were in the output, after the
+  `nil`. So a `nil` can be told from a result, and the runner prints its results too and reads them there, or tries again.
+- **Time:** 20 to 29 s for one trial, Studio's start included, against the 7 to 10 s that others report. So one start for all specs, and
+  with `--watch` a Studio of our own that stays open.
+- The output begins with the source of the script, so a mark that ends the run must not stand in the source as it is printed.
+- Studio takes up to 20 s to close by itself.
 
 ## Road 2: Open Cloud
 

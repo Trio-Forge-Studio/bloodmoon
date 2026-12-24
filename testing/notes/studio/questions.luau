@@ -115,9 +115,9 @@ passed.OnInvoke = function(value)
 		print("through a bindable", type(key), tostring(key), "=>", tostring(held))
 	end
 end
-passed:Invoke({ [true] = 1, [Enum.KeyCode.A] = 2 } :: any)
-passed:Invoke({ [2] = "two", [5] = "five" })
-passed:Invoke({ "one", key = "lost?" } :: any)
+for _, given in { { [true] = 1, [Enum.KeyCode.A] = 2 }, { [2] = "two", [5] = "five" }, { "one", key = "lost?" } } :: any do
+	show("bindable", function() passed:Invoke(given) end)
+end
 show("cyclic", function() local t = {} :: any t.t = t passed:Invoke(t) end)
 
 local http = game:GetService("HttpService")
@@ -138,4 +138,5 @@ end)
 
 -- What is still running prints before the script ends.
 task.wait(4)
-print("END OF THE QUESTIONS")
+-- In two parts, as the output begins with this source.
+print("END OF THE " .. "QUESTIONS")

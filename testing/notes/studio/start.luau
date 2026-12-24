@@ -15,4 +15,5 @@ if type(result) == "table" then
 else
 	print("TRIAL result", result)
 end
-print("TRIAL END")
+-- In two parts, as the output begins with this source.
+print("TRIAL " .. "END")

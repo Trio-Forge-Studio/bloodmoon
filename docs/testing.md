@@ -60,12 +60,13 @@ says so, and `bloodmoon test --roblox` runs it.
 | | Roblox Studio on your computer | Open Cloud, Roblox's servers |
 |---|---|---|
 | Needs | Studio, logged in | An account's key, a place for tests, an upload |
-| Time | 7 to 10 s, others report | About 13 s with the upload, others report |
+| Time | 20 to 29 s, measured | About 13 s with the upload, others report |
 | Physics | Yes | No, in the kind that is stable today |
 | Limits | None known | 5 runs a minute, and people report far fewer |
 
-**Recommended: Studio first, Open Cloud later**, for checks that run on GitHub. We have only read about these two;
-the first step is to try one spec in Studio by hand.
+**Recommended: Studio first, Open Cloud later**, for checks that run on GitHub. We tried Studio with a small script: the
+result comes back, physics runs. In 5 of 18 tries Studio lost the result, which can be seen, so the command would try
+again. Open Cloud we have only read about.
 
 ## Which parts of Roblox are there
 
@@ -88,7 +89,7 @@ every spec in the real one, to compare.
 1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, the stand-ins above, the report,
    `--watch`.
 2. **Then:** fake timers, `jest.mock`, snapshots, how much of the code the tests reach, results as JSON or for GitHub.
-3. **Then:** Studio, once a trial by hand shows that it holds.
+3. **Then:** Studio.
 4. **Later:** Open Cloud.
 
 ## To decide
