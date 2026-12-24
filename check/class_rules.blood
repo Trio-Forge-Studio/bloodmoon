@@ -231,6 +231,7 @@ priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, dec
         c.overloaded(a, group, declared)
     }
     c.repeated(a, members)
+    c.private_members(a, members)
     if !declared {
         for i in 0..members.len() { c.has_body(a, members, i, names) }
     }
@@ -282,6 +283,7 @@ priv fn Checker.func_sig(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
 priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) {
     let m = members[i]
     if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || body_of(a, m) is .Some(_) || is_abstract(a, m) { return }
+    if a.nodes[m].data is .CMethod { mods, .. } && mods.declared { return }
     let is_ctor = a.nodes[m].data is .Ctor { .. }
     let label = key_of(a, m) ?? m
     if i + 1 < members.len() {
@@ -322,12 +324,18 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
             continue
         }
         if mine.decl == p.decl { continue }
+        let hidden = is_private_member(a, p.decl)
         if !c.access_fits(a, mine.decl, p.decl) {
             whole = true
+            if hidden {
+                if why == "" { why = "\n  ${different(c.b, p.name, c.home_of(a, mine.decl), c.home_of(a, p.decl))}" }
+                continue
+            }
             c.blame_member(a, id, sym, base, mine, p, mut blamed)
             if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, mine_name, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
             continue
         }
+        if hidden { continue }
         let given = c.read_type(mine)
         let wanted = c.read_type(p)
         if c.assignable(a, given, wanted) && !(mine.opt && !p.opt) { continue }
@@ -398,7 +406,7 @@ priv fn access_reason(a: syntax.Ast, name: str, have: u32, want: u32, mine: str,
 priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
     for p in c.all_props(a, base.ctor) {
         let .Some(mine) = c.static_prop(a, sym, p.name) else { continue }
-        if mine.decl == p.decl { continue }
+        if mine.decl == p.decl || is_private_member(a, p.decl) { continue }
         let given = c.read_type(mine)
         let wanted = c.read_type(p)
         let own = "typeof ${c.b.syms[sym].name}"
@@ -428,7 +436,7 @@ priv fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ba
     let mine = c.b.syms[sym].name.clone()
     let theirs = c.shown(a, base.instance)
     for m in members {
-        if is_static(a, m) || access_of(a, m) is .Private { continue }
+        if is_static(a, m) || access_of(a, m) is .Private || is_private_member(a, m) { continue }
         let .Some(key) = key_of(a, m) else { continue }
         let .Some(name) = c.key_name(a, key) else { continue }
         let .Some(old) = c.prop(a, base.instance, name) else { continue }
