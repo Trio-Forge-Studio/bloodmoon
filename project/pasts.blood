@@ -16,24 +16,27 @@ pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs }
 }
 
 /// Keeps what is known of each project in the file at `path`, for this same Bloodmoon, `own`.
-pub fn Held.save(held: Held, path: str, own: str) needs { std.sys.Fs } {
+/// Answers whether it did. Without them the next build makes every file.
+pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
     let out = std.bytes.Bytes.new()
     out.push_str("$PASTS_FORM\n$own\n")
     for config in held.pasts.keys_view() {
         let .Some(past) = held.pasts.get_view(config) else { continue }
-        if config.contains("\n") { return }
+        if config.contains("\n") { return false }
         out.push_str("project\t$config\t${past.world}\n")
         for file in past.files.keys_view() {
             let .Some(k) = past.files.get_view(file) else { continue }
-            if file.contains("\n") || file.contains("\t") { return }
+            if file.contains("\n") || file.contains("\t") { return false }
             out.push_str("$file\t${k.text}\t${k.shape}\t${k.links}\t${k.made}\n")
         }
     }
     let whole = std.bytes.Bytes.new()
     whole.push_str("${std.hash.xxh64(out, 0)}\n")
     whole.push_bytes(out)
-    // Without it the next build makes every file.
-    put_file(path, std.bytes.Bytes.into_vec(move whole)) catch { std.sys.IoError { .. } => {} }
+    try {
+        put_file(path, std.bytes.Bytes.into_vec(move whole))?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// Takes up what [[Held.save]] kept, if it is whole and from the same Bloodmoon.
