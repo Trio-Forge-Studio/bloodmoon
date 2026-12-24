@@ -98,13 +98,13 @@ priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32
             out.push(c.t.reference(sym, name, any))
             continue
         }
-        // The `prototype` of `Function`, which any other function has, is never there.
+        let sigs = c.news_of(a, part)
+        if sigs.len() == 0 && !c.can_call(a, part) && !c.is_untyped_function(a, part) { return .None }
+        // Every function has the one of `Function`, which is `never`.
         if c.function_prop(a, part, "prototype") is .Some(p) && p.ty != ANY {
             out.push(p.ty)
             continue
         }
-        let sigs = c.news_of(a, part)
-        if sigs.len() == 0 { return .None }
         for s in sigs {
             let formal = c.t.sigs[s].type_params.clone()
             let any: Vec<u32> = [ANY for _ in formal]
@@ -330,7 +330,9 @@ priv fn Checker.by_type_name(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
         }
         "function" => {
             if ty == ANY { return ty }
-            c.by_implied(a, ty, c.t.reference(c.b.lib_type("Function"), "Function", []), TYPEOF_FUNCTION)
+            let sym = c.b.lib_type("Function")
+            if sym == NO_SYM { return c.with_fact(a, ty, TYPEOF_FUNCTION) }
+            c.by_implied(a, ty, c.t.reference(sym, "Function", []), TYPEOF_FUNCTION)
         }
         _ => c.with_fact(a, ty, typeof_fact(name))
     }
@@ -569,6 +571,12 @@ pub fn Checker.by_clause(mut c: Checker, q: Query, a: syntax.Ast, start: u32, id
     if a.nodes[expr].data is .True { return c.by_clause_test(q, a, ty, id, from, to) }
     if a.nodes[expr].data is .Unary { op: .Typeof, expr: tested } {
         if c.matches(a, q.reference, tested) { return c.by_clause_typeof(a, ty, id, from, to) }
+        if c.chain_holds(a, tested, q.reference) && from != to {
+            let types = c.clause_types(a, id)
+            let there = true
+            for i in from..to { there = there && !c.is_never(types[i]) && !(c.t.plain(types[i]) is .StrLit { value: "undefined", .. }) }
+            if there { ty = c.with_fact(a, ty, NOT_NULLISH) }
+        }
     } else if c.chain_holds(a, expr, q.reference) && from != to {
         let types = c.clause_types(a, id)
         let there = true

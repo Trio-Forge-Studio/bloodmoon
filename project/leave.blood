@@ -70,9 +70,13 @@ pub fn Past.leave(old: Past, own: Vec<str>, unread: Unread, options: Options) ->
         all += size
         sizes.insert(paths[i].clone(), size)
         let .Some(was) = old.files.get_view(paths[i]) else {
-            // It is new, or every file sees it. The last build kept nothing of those to compare
-            // their Luau with, so all would have to be made.
             let text = texts[i].clone() ?? ""
+            if old.shared.get_view(paths[i]) is .Some(seen) {
+                if seen.text != known_digest(text) { return .None }
+                if seen.made == "" { let _ = reached.insert(paths[i].clone()) }
+                continue
+            }
+            // It is new, and all have to be made when every file sees it.
             let tree = syntax.parse_file(syntax.Ast.new(), paths[i], text) catch { syntax.Syntax { .. } => { return .None } }
             if tree.problems.len() > 0 || is_seen_by_all(tree, 0) { return .None }
             trees.insert(paths[i].clone(), move tree)
@@ -87,6 +91,7 @@ pub fn Past.leave(old: Past, own: Vec<str>, unread: Unread, options: Options) ->
         if shape(tree, 0) == was.shape && tree.spec_names(0) == was.names { let _ = reached.insert(paths[i].clone()) } else { next.push(paths[i].clone()) }
         trees.insert(paths[i].clone(), move tree)
     }
+    if old.shared.keys_view().any({ p => !sizes.contains(p) }) { return .None }
     // What asked for a file that is gone may find another.
     for path in l.paths {
         if (source_ext(path) == ".ts" || source_ext(path) == ".tsx") && !sizes.contains(path) { next.push(path.clone()) }

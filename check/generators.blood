@@ -72,7 +72,7 @@ pub fn Checker.generated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Itera
             c.joined(all)
         }
         .Ref { sym, name, args } => {
-            if c.b.syms[sym].lib && name == "Iterator" { return .Some(Iteration { yields: args[0], returns: args[1], next: args[2] }) }
+            if c.b.syms[sym].lib && name is "Iterator" | "AsyncIterator" { return .Some(Iteration { yields: args[0], returns: args[1], next: args[2] }) }
             for base in c.bases_of(a, sym, args) {
                 if c.generated(a, base) is .Some(found) { return .Some(found) }
             }
@@ -110,28 +110,31 @@ priv fn Checker.sends(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, sent: u
     }
 }
 
-/// `Generator<yields, returns, next>`.
-priv fn Checker.generator_of(mut c: Checker, of: Iteration) -> u32 { c.t.reference(c.b.lib_type("Generator"), "Generator", [of.yields, of.returns, of.next]) }
+/// `Generator<yields, returns, next>`, or the `AsyncGenerator` of an `async` function.
+priv fn Checker.generator_of(mut c: Checker, of: Iteration, waits: bool) -> u32 {
+    let name = if waits { "AsyncGenerator" } else { "Generator" }
+    c.t.reference(c.b.lib_type(name), name, [of.yields, of.returns, of.next])
+}
 
 /// Reports a return type that no generator fits.
-pub fn Checker.check_generator_type(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) {
+pub fn Checker.check_generator_type(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, waits: bool) {
     if ty == VOID {
         c.report(node, 2505, "A generator cannot have a 'void' type annotation.")
         return
     }
-    let made = c.generator_for(a, ty)
+    let made = c.generator_for(a, ty, waits)
     if !c.assignable(a, made, ty) { c.blame(a, node, made, ty, 2322) }
 }
 
 /// The generator that goes through what `ty` does.
-priv fn Checker.generator_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+priv fn Checker.generator_for(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> u32 {
     let of = c.generated(a, ty) ?? Iteration { yields: ANY, returns: ANY, next: UNKNOWN }
-    c.generator_of(of)
+    c.generator_of(of, waits)
 }
 
 /// Whether a generator can be a `ty`.
-pub fn Checker.takes_generator(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    let made = c.generator_for(a, ty)
+pub fn Checker.takes_generator(mut c: Checker, a: syntax.Ast, ty: u32, waits: bool) -> bool {
+    let made = c.generator_for(a, ty, waits)
     c.assignable(a, made, ty)
 }
 
@@ -146,7 +149,7 @@ pub fn Checker.generator_type(mut c: Checker, a: syntax.Ast, func: u32, returns:
     if had.yields.len() > 0 { yields = c.returned(a, c.t.union(had.yields), if kept is .Some(of) { .Some(of.yields) } else { .None }) }
     let next: u32 = if asked is .Some(of) { of.next } else { UNKNOWN }
     if had.nexts.len() > 0 { next = c.returned(a, c.t.intersection(had.nexts), if kept is .Some(of) { .Some(of.next) } else { .None }) }
-    c.generator_of(Iteration { yields, returns, next })
+    c.generator_of(Iteration { yields, returns, next }, mods_of(a, func).is_async)
 }
 
 /// The return type the place `func` was written in asks for.
@@ -168,7 +171,7 @@ pub fn Checker.yield_expression(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     if expr is .Some(e) {
         let want: Option<u32> = if asked is .Some(of) { .Some(of.yields) } else { .None }
         if all && asked is .Some(of) {
-            let whole = if a.nodes[a.skip_down(e)].data is .Array(_) { c.array_of(of.yields) } else { c.generator_of(Iteration { yields: of.yields, returns: wanted ?? NEVER, next: of.next }) }
+            let whole = if a.nodes[a.skip_down(e)].data is .Array(_) { c.array_of(of.yields) } else { c.generator_of(Iteration { yields: of.yields, returns: wanted ?? NEVER, next: of.next }, mods_of(a, func).is_async) }
             want = .Some(whole)
         }
         given = c.expr(a, e, want)

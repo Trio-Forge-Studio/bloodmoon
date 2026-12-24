@@ -2,7 +2,7 @@
 // Moves the pin to another roblox-ts, such as `3.0.0-dev-1a2b3c4` or `next`, up to where the work
 // in Blood begins. It takes half an hour, most of it roblox-ts compiling the fixtures.
 //   1. writes the version and its commit wherever they are named, and the lock files anew
-//   2. installs it in the oracles that are set up here
+//   2. sets up every oracle with it: the expected files of the projects need them all
 //   3. writes what is made from it: the runtime library and every expected file
 //   4. lists the fixtures and cases it now has otherwise in `golden/pending.txt`
 //   5. says what changed: its source in `oracle/moved.diff`, its texts, and the expected files
@@ -41,10 +41,7 @@ for (const file of named) {
 const locks = git(["grep", "-lF", was, "--", "*package-lock.json"]).trim();
 for (const lock of locks === "" ? [] : locks.split("\n")) run("npm install --package-lock-only --ignore-scripts --no-audit --no-fund", path.join(root, path.dirname(lock)));
 
-for (const oracle of ["oracle", "oracle-flamework", "oracle-react"]) {
-	if (oracle === "oracle" || fs.existsSync(path.join(root, oracle, "node_modules"))) run(`node ${oracle}/setup.mjs`);
-	else console.log(`\n${oracle} is not set up here: run \`node ${oracle}/setup.mjs\` and what it is for`);
-}
+for (const oracle of ["oracle", "oracle-flamework", "oracle-transformers", "oracle-react"]) run(`node ${oracle}/setup.mjs`);
 
 // What to read, before anything that can fail.
 const source = path.join(here, "roblox-ts");
@@ -53,13 +50,13 @@ fs.writeFileSync(path.join(here, "moved.diff"), git(["diff", from, to, "--", "sr
 
 run("node oracle/include.mjs");
 run("node golden/refresh.mjs");
-if (fs.existsSync(path.join(root, "oracle-flamework/node_modules"))) run("node oracle-flamework/refresh.mjs");
+run("node oracle-flamework/refresh.mjs");
 
 // What differs in more than the version it names.
 const HEADER = /^(\s*--)? ?Compiled with roblox-ts v.*$/gm;
 const before = file => git(["show", `HEAD:${file}`]).replace(HEADER, "");
 const others = git(["diff", "--name-only", "--", "golden"]).trim().split("\n")
-	.filter(f => f !== "" && f !== "golden/pending.txt" && before(f) !== (fs.existsSync(path.join(root, f)) ? read(f).replace(HEADER, "") : ""));
+	.filter(f => f !== "" && f !== "golden/pending.txt" && !f.endsWith(".mjs") && before(f) !== (fs.existsSync(path.join(root, f)) ? read(f).replace(HEADER, "") : ""));
 const pending = [];
 const byHand = [];
 for (const file of others) {
