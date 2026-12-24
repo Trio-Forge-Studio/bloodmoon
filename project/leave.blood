@@ -1,0 +1,106 @@
+namespace project
+
+// When little has changed, most files keep their Luau, and the few to make see only what they
+// import. The others are not parsed: what the last build knew of them is enough to go through
+// the imports of the program. This guesses which files those are. The guess is held against the
+// program once that is read, and `Held.remake` works out anew what a change reaches.
+
+/// What the last build knew of the files that this one may leave without a tree.
+pub struct Leaving {
+    known: Map<str, Known> = Map.new()
+    /// The files of the last build, by the places that `Known.to` has.
+    paths: Vec<str> = []
+}
+
+/// Takes `paths` out of what may be left, with all they lead to.
+pub fn Leaving.need(mut l: Leaving, move paths: Vec<str>) {
+    while paths.len() > 0 {
+        let path = paths.pop() ?? ""
+        let gone = l.known.remove(path)
+        if gone is .Some(k) {
+            for at in k.to { paths.push(l.paths[at.to_u64()].clone()) }
+        }
+    }
+}
+
+pub fn Leaving.is_some(l: Leaving) -> bool { l.known.len() > 0 }
+
+pub fn Leaving.has(l: Leaving, path: str) -> bool { l.known.contains(path) }
+
+/// The modules the file at `path` asks for, when it may be left and still has the same text.
+pub fn Leaving.is_for(l: Leaving, path: str, text: str) -> Option<Vec<str>> {
+    if l.known.get_view(path) is .Some(k) {
+        if k.text == known_digest(text) { return .Some(k.names.clone()) }
+    }
+    .None
+}
+
+/// What a build that comes after `old` may leave of a project with the files `own`, and the trees
+/// of those that changed. Nothing when a file cannot be read, or when most have to be made.
+pub fn Past.leave(old: Past, own: Vec<str>, options: Options) -> Option<(Leaving, Map<str, syntax.Ast>)> needs { std.sys.Fs, std.tasks.Tasks } {
+    let paths = [p.clone() for p in own if source_ext(p) == ".ts" || source_ext(p) == ".tsx"]
+    let texts = std.tasks.par_map_dynamic(paths, share_of(paths.len(), options.hands())) { path => text_at(path) }
+    let l = Leaving { known: old.files.clone(), paths: [p.clone() for p in old.files.keys_view()] }
+    let trees: Map<str, syntax.Ast> = Map.new()
+    let reached: Set<str> = Set.new()
+    let next: Vec<str> = []
+    let all: u64 = 0
+    let sizes: Map<str, u64> = Map.new()
+    for i in 0..paths.len() {
+        let .Some(text) = texts[i] else { return .None }
+        all += text.len()
+        sizes.insert(paths[i].clone(), text.len())
+        let .Some(was) = old.files.get_view(paths[i]) else { continue }
+        if was.made == "" { let _ = reached.insert(paths[i].clone()) }
+        if was.text == known_digest(text) { continue }
+        let tree = syntax.parse_file(syntax.Ast.new(), paths[i], text) catch { syntax.Syntax { .. } => { return .None } }
+        if tree.problems.len() > 0 { return .None }
+        if shape(tree, 0) == was.shape && tree.spec_names(0) == was.names { let _ = reached.insert(paths[i].clone()) } else { next.push(paths[i].clone()) }
+        trees.insert(paths[i].clone(), move tree)
+    }
+    // What asked for a file that is gone may find another.
+    for path in l.paths {
+        if (source_ext(path) == ".ts" || source_ext(path) == ".tsx") && !sizes.contains(path) { next.push(path.clone()) }
+    }
+    if next.len() > 0 {
+        let importers: Vec<Vec<u32>> = [[] for _ in l.paths]
+        for i in 0..l.paths.len() {
+            if old.files.get_view(l.paths[i]) is .Some(k) {
+                for to in k.to { importers[to.to_u64()].push(i.to_u32()) }
+            }
+        }
+        let at: Map<str, u64> = Map.new()
+        for i in 0..l.paths.len() { at.insert(l.paths[i].clone(), i) }
+        let seen: Set<str> = Set.new()
+        while next.len() > 0 {
+            let path = next.pop() ?? ""
+            if !seen.insert(path.clone()) { continue }
+            for from in importers[at.lookup(path) ?? 0] { next.push(l.paths[from.to_u64()].clone()) }
+            let _ = reached.insert(move path)
+        }
+    }
+    let some: u64 = 0
+    for path in reached.items_view() { some += sizes.lookup(path) ?? 0 }
+    // A full build works on several cores.
+    if some * (if options.hands() == 1 { 1 } else { MOST }) >= all { return .None }
+    let needed = [p.clone() for p in reached.items_view()]
+    needed.append_cloned(old.roots)
+    for path in l.paths {
+        if old.files.get_view(path) is .Some(k) && !k.can_be_left { needed.push(path.clone()) }
+    }
+    l.need(move needed)
+    .Some((move l, move trees))
+}
+
+/// The files without a tree that one with a tree leads to.
+pub fn missing_trees(a: syntax.Ast) -> Vec<str> {
+    let out: Set<str> = Set.new()
+    for i in 0..a.files.len() {
+        if a.is_left(i) { continue }
+        for name in a.files[i].links.keys_view() {
+            let to = (a.files[i].links.lookup(name) ?? 0).to_u64()
+            if a.is_left(to) { let _ = out.insert(a.files[to].path.clone()) }
+        }
+    }
+    [p.clone() for p in out.items_view()]
+}

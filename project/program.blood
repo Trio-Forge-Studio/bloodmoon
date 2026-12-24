@@ -15,6 +15,10 @@ pub struct Program {
     pub asked: Map<str, u32> = Map.new()
     /// By file that was left out: why it cannot be read.
     pub unread: Map<str, str> = Map.new()
+    /// What was known of files that are there without a tree, and of others.
+    pub leaving: Leaving = Leaving {}
+    /// The trees of an earlier build that this one did not ask for.
+    pub kept: Map<str, syntax.Ast> = Map.new()
 }
 
 priv struct Reader {
@@ -40,6 +44,7 @@ priv struct Reader {
     unread: Map<str, str> = Map.new()
     /// Trees that were parsed before their turn.
     ahead: Trees = Trees {}
+    leaving: Leaving = Leaving {}
 }
 
 priv struct Link {
@@ -50,9 +55,10 @@ priv struct Link {
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
 /// `changed` has what stands for the text of some. `lenient` leaves out those that do not parse.
-/// `ahead` has the trees of files that were parsed already.
-pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool, move ahead: Trees) -> Program needs { std.sys.Fs } fails { Refused } {
-    let r = Reader { ast: move shared, finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead }
+/// `ahead` has the trees of files that were parsed already, `leaving` what is known of those
+/// that are to be there without one.
+pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool, move ahead: Trees, move leaving: Leaving) -> Program needs { std.sys.Fs } fails { Refused } {
+    let r = Reader { ast: move shared, finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead, leaving: move leaving }
     let given = r.loader.files.len()
     for f in c.files {
         let path = r.names.admit(f, .None)
@@ -115,7 +121,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let turns = if r.changed.len() == 0 { turns(r.ast, r.order, c.files, mut r.loader) } else { [] }
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -125,7 +131,14 @@ priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
     }
 }
 
+/// Adds the file at `path`, without its tree when that is not needed.
 priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
+    let left = r.leaving.is_for(path, text)
+    if left is .Some(names) {
+        r.ast = syntax.leave_file(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin, names.clone()) catch { syntax.Syntax { text: why, .. } => fail stop(why) }
+        r.index.insert(path.clone(), (r.ast.files.len() - 1).to_u32())
+        return r.ast.files.len() - 1
+    }
     let early = r.ahead.read.remove(path)
     if early is .None { early = r.ahead.kept.remove(path) }
     if move early is .Some(tree) {
@@ -172,6 +185,7 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         r.held.insert(path.clone(), text.clone())
         // Those of packages lead to no file of the program.
         if path.contains("/node_modules/") || !library.is_module(text) { return }
+        if r.leaving.is_for(path, text) is .Some(names) { return r.follow(path, [(n.clone(), 0, 0) for n in names])? }
         let apart = try { syntax.parse_as(syntax.Ast.new(), path, text, .Package)? } catch { syntax.Syntax { .. } => { return } }
         r.follow(path, imports(apart, 0))?
         return
@@ -194,7 +208,11 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
 }
 
 /// The module names in file `at`, and where they are.
-priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> { [(a.spec_text(s), a.nodes[s].start, a.nodes[s].end) for s in a.specs(at)] }
+priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> {
+    // Nobody has to be told a place in a file that is as it was in a build that was right.
+    if a.is_left(at) { return [(name.clone(), 0, 0) for name in a.spec_names(at)] }
+    [(a.spec_text(s), a.nodes[s].start, a.nodes[s].end) for s in a.specs(at)]
+}
 
 /// Finds and reads the modules the file at `path` names.
 priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) needs { std.sys.Fs } fails { Refused } {

@@ -1,0 +1,35 @@
+namespace syntax
+
+// A build that makes only some files need not read the trees of all the others. Such a file has
+// no nodes but its root, and says which modules it asks for.
+
+/// Adds the file at `path` without a tree. `names` are the modules it asks for, as
+/// [[Ast.spec_names]] had them.
+pub fn leave_file(move ast: Ast, path: str, text: str, origin: Origin, move names: Vec<str>) -> Ast fails { Syntax } {
+    let a = parse_as(move ast, path, "", origin)?
+    let at = a.files.len() - 1
+    a.files[at].text = text.clone()
+    a.files[at].left = .Some(move names)
+    a
+}
+
+pub fn Ast.is_left(a: Ast, at: u64) -> bool { a.files[at].left is .Some(_) }
+
+pub fn Ast.leaves_some(a: Ast) -> bool { a.files.any { f => f.left is .Some(_) } }
+
+/// The modules `a.files[at]` asks for, in the order of [[Ast.specs]].
+pub fn Ast.spec_names(a: Ast, at: u64) -> Vec<str> {
+    if a.files[at].left is .Some(names) { return names.clone() }
+    [a.spec_text(s) for s in a.specs(at)]
+}
+
+test "a file that is left says what it asks for" {
+    let text = "import { a } from './a';\nexport * from './b';\nconst c = import('./c');\n"
+    let whole = parse_file(Ast.new(), "/x.ts", text)?
+    let names = whole.spec_names(0)
+    assert names == ["./a", "./b", "./c"]
+    let a = leave_file(Ast.new(), "/x.ts", text, .Module, move names)?
+    assert a.is_left(0) && !whole.is_left(0)
+    assert a.spec_names(0) == whole.spec_names(0)
+    assert a.files[0].text == text && a.nodes.len() == 1
+}

@@ -4,7 +4,7 @@ namespace project
 // can leave alone what a change does not reach.
 
 /// Changes with the way it is written down, and with what it means.
-const PASTS_FORM: str = "bloodmoon files 1"
+const PASTS_FORM: str = "bloodmoon files 2"
 
 /// Where builds of the project that `args` name keep it, when it has packages.
 pub fn pasts_path(args: Vec<str>, here: str) -> Option<str> needs { std.sys.Fs } {
@@ -24,10 +24,22 @@ pub fn Held.save(held: Held, path: str, own: str) -> bool needs { std.sys.Fs } {
         let .Some(past) = held.pasts.get_view(config) else { continue }
         if config.contains("\n") { return false }
         out.push_str("project\t$config\t${past.world}\n")
+        for root in past.roots {
+            if root.contains("\n") || root.contains("\t") { return false }
+            out.push_str("root\t$root\n")
+        }
         for file in past.files.keys_view() {
             let .Some(k) = past.files.get_view(file) else { continue }
             if file.contains("\n") || file.contains("\t") { return false }
-            out.push_str("$file\t${k.text}\t${k.shape}\t${k.links}\t${k.made}\n")
+            out.push_str("$file\t${k.text}\t${k.shape}\t${k.links}\t${k.made}\t")
+            for i in 0..k.to.len() { out.push_str(if i == 0 { "${k.to[i]}" } else { " ${k.to[i]}" }) }
+            // A name that does not fit on a line makes it a file that is always read.
+            let fits = k.can_be_left && !k.names.any({ n => n.contains("\n") || n.contains("\r") || n.contains("\t") })
+            out.push_str(if fits { "\ty" } else { "\tn" })
+            if fits {
+                for name in k.names { out.push_str("\t$name") }
+            }
+            out.push_str("\n")
         }
     }
     let whole = std.bytes.Bytes.new()
@@ -53,8 +65,12 @@ pub fn Held.load(mut held: Held, path: str, own: str) needs { std.sys.Fs } {
             if config != "" { held.pasts.insert(config.clone(), past.clone()) }
             config = parts[1].clone()
             past = Past { world: parts[2].clone() }
-        } else if parts.len() == 5 {
-            past.files.insert(parts[0].clone(), Known { text: parts[1].clone(), shape: parts[2].clone(), links: parts[3].clone(), made: parts[4].clone() })
+        } else if parts.len() == 2 {
+            past.roots.push(parts[1].clone())
+        } else if parts.len() >= 7 {
+            let to: Vec<u32> = [(std.num.parse_u64(n) ?? 0).to_u32() for n in parts[5].split(" ") if n != ""]
+            let names = [parts[i].clone() for i in 7..parts.len()]
+            past.files.insert(parts[0].clone(), Known { text: parts[1].clone(), shape: parts[2].clone(), links: parts[3].clone(), made: parts[4].clone(), to: move to, names: move names, can_be_left: parts[6] == "y" })
         }
     }
     if config != "" { held.pasts.insert(move config, move past) }
