@@ -1,0 +1,98 @@
+namespace flamework
+
+// What another transformer changes in the same file. Its macros count as part of the code that
+// Flamework reads, so that they come along when that is moved.
+
+/// The original of the other transformer stops there without a place.
+pub const LISTED_LATE: str = "roblox-ts stops at this macro when \"plugins\" has rbxts-transform-debug after rbxts-transformer-flamework: put it before"
+const CLASH: str = "Bloodmoon does not support this macro together with what another transformer changes here yet"
+
+/// Another transformer's part in one file.
+pub struct Beside {
+    /// By macro, what it becomes.
+    macros: Map<u32, Vec<Edit>> = Map.new()
+    /// What goes between statements.
+    others: Vec<Edit> = []
+    /// The macros in which Flamework may change nothing.
+    apart: Set<u32> = Set.new()
+    /// The macros that have been written out.
+    placed: Set<u32> = Set.new()
+}
+
+pub fn beside_in(edits: Vec<Edit>, apart: Vec<u32>) -> Beside {
+    let out = Beside {}
+    for e in edits {
+        if e.owner == 0 {
+            out.others.push(e.clone())
+            continue
+        }
+        let own = out.macros.remove(e.owner) ?? []
+        own.push(e.clone())
+        out.macros.insert(e.owner, move own)
+    }
+    for id in apart { let _ = out.apart.insert(id) }
+    out
+}
+
+/// Whether `id` is a macro of another transformer.
+pub fn Pass.is_beside(w: Pass, id: u32) -> bool { w.beside.macros.len() > 0 && w.beside.macros.contains(id) }
+
+/// Writes out the macro at `id`. What Flamework changes in it goes after that, and then
+/// [[Pass.joined]] has to look at it, with the place this answers.
+pub fn Pass.join(mut w: Pass, id: u32) -> u64 {
+    let _ = w.beside.placed.insert(id)
+    w.edits.append_cloned(w.beside.macros.lookup(id) ?? [])
+    w.edits.len()
+}
+
+/// Writes out the macros in code that Flamework does not look at.
+pub fn Pass.join_below(mut w: Pass, a: syntax.Ast, id: u32) {
+    if w.beside.macros.len() == 0 { return }
+    if w.is_beside(id) { let _ = w.join(id) }
+    for child in a.children(id) { w.join_below(a, child) }
+}
+
+/// Reports what Flamework changed, from the edit at `from` on, where it cannot.
+pub fn Pass.joined(mut w: Pass, a: syntax.Ast, id: u32, from: u64) {
+    let start = a.nodes[id].start
+    let end = a.nodes[id].end
+    let own = w.beside.macros.lookup(id) ?? []
+    for i in from..w.edits.len() {
+        let e = w.edits[i].clone()
+        if e.owner != 0 { continue }
+        if w.beside.apart.contains(id) && e.start > start && e.end < end {
+            w.diags.push(check.Diag { node: id, code: 0, text: LISTED_LATE })
+            return
+        }
+        if own.any({ x => x.start < e.end && e.start < x.end || x.start < e.start && e.start < x.end }) {
+            w.diags.push(check.Diag { node: id, code: 0, text: CLASH })
+            return
+        }
+    }
+}
+
+/// Adds what goes between statements, once the file is read. Answers whether all of it fits:
+/// `from` is where the text begins that is still to be written.
+pub fn Pass.join_rest(mut w: Pass, a: syntax.Ast, root: u32, from: u32) -> bool {
+    let fits = true
+    for id in w.beside.macros.keys_view() {
+        if w.beside.placed.contains(id) { continue }
+        w.diags.push(check.Diag { node: id, code: 0, text: CLASH })
+        fits = false
+    }
+    w.edits.append_cloned(w.beside.others)
+    let edits = w.edits.clone()
+    edits.sort_by(in_place)
+    let end = from
+    for e in edits {
+        if e.start < end {
+            for s in a.children(root) {
+                if a.nodes[s].end < e.start { continue }
+                w.diags.push(check.Diag { node: s, code: 0, text: CLASH })
+                return false
+            }
+        }
+        end = e.end
+    }
+    fits
+}

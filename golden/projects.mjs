@@ -4,6 +4,7 @@
 //
 // NAME/project/        the project. `packages` stands for its `node_modules`.
 // NAME/args.txt        what the command line says besides the folder
+// NAME/env.txt         environment variables, a line `NAME=VALUE` for each
 // NAME/cases.txt       `=== a case`, then files that replace or join the project's: `--- PATH`
 // NAME/files.txt       written: every file there is after a build that was not there before
 // NAME/made/           written: those files, but for the runtime library's
@@ -13,12 +14,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
+import Module, { createRequire } from "node:module";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
 const flamework = path.join(import.meta.dirname, "../oracle-flamework/node_modules/rbxts-transformer-flamework");
+const others = path.join(import.meta.dirname, "../oracle-transformers/node_modules");
 const [, , only, some] = process.argv;
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
@@ -79,6 +81,25 @@ async function rbxtsc(args) {
 	return answer;
 }
 
+// The transformers bring other versions of TypeScript, whose nodes have other numbers.
+const { _resolveFilename } = Module;
+Module._resolveFilename = function (name, parent, ...rest) {
+	const ours = name === "typescript" && /[\\/]rbxts-transform-\w+[\\/]/.test(parent?.filename ?? "");
+	return ours ? load.resolve(name) : _resolveFilename.call(this, name, parent, ...rest);
+};
+
+// What they write of the time has to be the same tomorrow. `projects_tests.blood` has it too.
+const realDate = Date;
+const NOW = 1706933106789;
+class Then extends Date {
+	constructor(...given) {
+		super(...(given.length === 0 ? [NOW] : given));
+	}
+	static now() {
+		return NOW;
+	}
+}
+
 // The declarations of Roblox have to be in the project itself: roblox-ts knows them by their path.
 const own = path.join(temp, "own");
 const LIBRARY = ["types", "compiler-types"];
@@ -93,8 +114,8 @@ async function build(name, extra) {
 	if (fs.existsSync(path.join(dir, "packages"))) fs.renameSync(path.join(dir, "packages"), path.join(dir, "node_modules"));
 	fs.mkdirSync(inside, { recursive: true });
 	for (const p of LIBRARY) fs.renameSync(path.join(own, p), path.join(inside, p));
-	const transforms = fs.readdirSync(dir).some(f => f.endsWith(".json") && fs.readFileSync(path.join(dir, f), "utf8").includes("rbxts-transformer-flamework"));
-	if (transforms) {
+	const configs = () => fs.readdirSync(dir).filter(f => f.endsWith(".json")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
+	if (configs().includes("rbxts-transformer-flamework") || extra.some(([, text]) => text.includes("rbxts-transformer-flamework"))) {
 		if (!fs.existsSync(flamework)) throw new Error("run `node oracle-flamework/setup.mjs` first");
 		fs.symlinkSync(flamework, path.join(dir, "node_modules/rbxts-transformer-flamework"), "junction");
 		// It makes its program with the TypeScript of the roblox-ts it finds in the project.
@@ -102,11 +123,33 @@ async function build(name, extra) {
 		// It remembers what it read, for as long as it is loaded.
 		for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
 	}
-	const given = path.join(here, name, "args.txt");
-	let args = fs.existsSync(given) ? fs.readFileSync(given, "utf8") : "";
-	for (const [file, text] of extra) if (file === "args.txt") args = text; else put(path.join(dir, file), text);
+	// Git does not keep a folder of its own name.
+	if (fs.existsSync(path.join(dir, "dot-git"))) fs.renameSync(path.join(dir, "dot-git"), path.join(dir, ".git"));
+	const read = file => (fs.existsSync(path.join(here, name, file)) ? fs.readFileSync(path.join(here, name, file), "utf8") : "");
+	let args = read("args.txt");
+	let env = read("env.txt");
+	for (const [file, text] of extra) {
+		if (file === "args.txt") args = text;
+		else if (file === "env.txt") env = text;
+		else put(path.join(dir, file), text);
+	}
+	const variables = env.split("\n").filter(line => line !== "").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
+	const other = configs().match(/rbxts-transform-debug/g);
+	for (const one of new Set(other)) {
+		if (!fs.existsSync(path.join(others, one))) throw new Error("run `node oracle-transformers/setup.mjs` first");
+		// What it declares is in the project, for `blood test` too.
+		fs.symlinkSync(path.join(others, one, "out"), path.join(dir, "node_modules", one, "out"), "junction");
+	}
+	if (other !== null) {
+		// They remember what they read as well, `package.json` included.
+		for (const f of Object.keys(load.cache)) if (/rbxts-transform-|git-repo-info/.test(f) || f.endsWith(`${path.sep}package.json`)) delete load.cache[f];
+		globalThis.Date = Then;
+	}
+	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
 	const done = await rbxtsc(args.split(/\s+/).filter(a => a !== ""));
+	globalThis.Date = realDate;
+	for (const [k] of variables) delete process.env[k];
 	const said = slashes(done.said.replace(/\x1b\[[0-9;]*m/g, "")).replaceAll(new RegExp(`${slashes(dir)}/`, "gi"), "");
 	const wrong = new Set();
 	const crashed = /^\s+at .*\(?(node:|file:|.*\.js:\d+)/m.test(said);
@@ -121,6 +164,11 @@ async function build(name, extra) {
 	for (const [, at, line, why] of said.matchAll(/^(?:([^\s:]+):(\d+):\d+ - )?warning TS [@/\w-]+: (.*(?:\n(?!\s*$).*)*)$/gm)) {
 		const told = why.replaceAll(/\s*\n/g, " ").replaceAll(`'${slashes(dir)}'`, "'.'");
 		warned.push(`warns of ${at === undefined ? "" : `${at}:${line}: `}${told}\n`);
+	}
+	const thrown = said.match(/^\[rbxts-transform-\w+\] macro error ([^\s:]+):(\d+) - (.*)$/m);
+	if (other !== null && done.status !== 0 && wrong.size === 0) {
+		// What these refuse, they throw.
+		wrong.add(thrown === null ? "crash" : `${thrown[1]}:${thrown[2]}: ${thrown[3]}`);
 	}
 	if (done.status !== 0 && wrong.size === 0) {
 		// Why a file does not fit its schema is a library's to say, and the rest is laid out in lines.

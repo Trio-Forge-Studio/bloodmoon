@@ -1,0 +1,59 @@
+namespace debug
+
+// The projects under `golden/projects` say what the macros come to. Here is what a project
+// cannot hold: the files of a repository that are not text.
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+priv fn put_object(sha: str, kind: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "/game/.git/objects/${sha[0..2]}/${sha[2..]}"
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.Fs.write(path, std.compress.deflate.deflate_zlib(std.bytes.of_str("$kind ${text.len()}\0$text")))?
+}
+
+const ONE: str = "1111111111111111111111111111111111111111"
+const TWO: str = "2222222222222222222222222222222222222222"
+const TAG: str = "3333333333333333333333333333333333333333"
+
+test "a repository is read from its files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/game/src")?
+        assert repository("/game/src").branch == ""
+        put("/game/.git/HEAD", "ref: refs/heads/a/b\n")?
+        put("/game/.git/refs/heads/a/b", "$TWO\n")?
+        put_object(ONE, "commit", "tree 0\nauthor A B <a@b> 1700000000 +0100\ncommitter C <c@d> 1700000009 +0000\n\nFirst\n")?
+        put_object(TWO, "commit", "tree 0\nparent $ONE\nauthor A <a@b> 1700000100 -0830\ncommitter C <c@d> 1700000200 +0000\n\nSecond\n")?
+        let git = repository("/game/src")
+        assert git.branch == "a/b"
+        assert git.commit == TWO
+        assert git.date == .Some(1700000100)
+        assert git.tag() == ""
+        // The nearest tag, with a message of its own.
+        put_object(TAG, "tag", "object $ONE\ntype commit\ntag v1\n\nThe first\n")?
+        put("/game/.git/refs/tags/v1", "$TAG\n")?
+        assert repository("/game").tag() == "v1"
+        put("/game/.git/packed-refs", "# pack-refs with: peeled fully-peeled sorted\n$TAG refs/tags/v3\n^$TWO\n")?
+        assert repository("/game").tag() == "v3"
+        // A linked worktree.
+        put("/game/.git/worktrees/w/HEAD", "$ONE\n")?
+        put("/game/.git/worktrees/w/commondir", "../..\n")?
+        put("/other/.git", "gitdir: /game/.git/worktrees/w\n")?
+        let linked = repository("/other")
+        assert linked.commit == ONE
+        assert linked.branch == ""
+        assert linked.date == .Some(1700000000)
+    }
+}
+
+test "a commit in a pack has no date" {
+    provide { std.sys.MemFs } {
+        put("/game/.git/HEAD", "ref: refs/heads/main\n")?
+        put("/game/.git/packed-refs", "$ONE refs/heads/main\n")?
+        let git = repository("/game")
+        assert git.commit == ONE
+        assert git.date is .None
+    }
+}

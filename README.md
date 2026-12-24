@@ -144,6 +144,7 @@ come first.
 | Types checked by | TypeScript 5.9.3 | its own checker, which follows TypeScript 5.9.3 |
 | Output | Luau | the same Luau |
 | Flamework | `rbxts-transformer-flamework`, a transformer you install | built in, as of 1.3.2 |
+| `rbxts-transform-debug` | a transformer you install | built in |
 | Other transformers | yes | refused |
 | Watch mode | yes | yes |
 
@@ -154,11 +155,12 @@ exceptions are a few programs on which roblox-ts crashes or writes Luau that doe
 Bloodmoon refuses those.
 
 Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `plugins`.
-[`docs/flamework.md`](docs/flamework.md) says what works.
+[`docs/flamework.md`](docs/flamework.md) says what works. `rbxts-transform-debug` turns on the same
+way; see [`docs/transformers.md`](docs/transformers.md).
 
 ## Not supported yet
 
-- Transformers other than Flamework's.
+- Transformers other than Flamework's and `rbxts-transform-debug`.
 - `declarationMap`, and Flamework in projects that refer to each other.
 - Some TypeScript options. Bloodmoon names each one it does not follow when it meets it.
 - `declare module` for a module that has no file.
@@ -172,6 +174,7 @@ Flamework turns on when `tsconfig.json` lists `rbxts-transformer-flamework` in `
 
 - [What works and what does not](docs/support.md)
 - [Flamework in Bloodmoon](docs/flamework.md)
+- [Other transformers in Bloodmoon](docs/transformers.md)
 - [How the compiler works](docs/architecture.md), for those who work on it
 - A documentation site is planned.
 
@@ -197,6 +200,9 @@ Much of Bloodmoon is ported from these projects, and it could not exist without 
   is the `Promise.luau` of that runtime library.
 - [Flamework](https://github.com/rbxts-flamework/transformer), MIT, © 2021 Flamework.
   `flamework/` is translated from its transformer.
+- [rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug), MIT, © 2020
+  Jonathan. `debug/` is translated from it, and its Git part from
+  [git-repo-info](https://github.com/rwjblue/git-repo-info), MIT, © 2022 rwjblue.
 - [Hashids](https://github.com/niieani/hashids.js), MIT, © 2012-2021 Bazyli Brzóska and Ivan
   Akimov, which Flamework uses for short identifiers.
 

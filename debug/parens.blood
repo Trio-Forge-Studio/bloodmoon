@@ -1,0 +1,224 @@
+// Translated from TypeScript's parenthesizerRules.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace debug
+
+// Where TypeScript writes parentheses around an expression that takes the place of another. The
+// Luau has them too, so none can be there to be safe.
+
+/// What a macro leaves.
+@derive(Copy)
+pub enum Shape {
+    /// A literal, a name, or anything else that holds together.
+    Whole
+    /// A call.
+    Call
+    /// An object literal with a cast.
+    Cast
+    /// `void 0`.
+    Void
+    /// An expression of the program.
+    Same(u32)
+}
+
+const UNARY: u32 = 16
+const LEFT_HAND: u32 = 18
+const PRIMARY: u32 = 20
+
+/// How tightly an expression holds together, as TypeScript counts.
+priv fn precedence(a: syntax.Ast, shape: Shape) -> u32 {
+    match shape {
+        .Whole => PRIMARY
+        .Call => LEFT_HAND
+        .Cast => 11
+        .Void => UNARY
+        .Same(id) => match a.nodes[id].data {
+            .Spread(_) => 1
+            .Yield { .. } => 2
+            .Assign { .. } => 3
+            .Cond { .. } => 4
+            .Binary { op, .. } => flamework.tightness(op)
+            .As { .. } | .Satisfies { .. } => 11
+            .Unary { .. } | .NonNull(_) | .Step { prefix: true, .. } => UNARY
+            .Step { .. } => UNARY + 1
+            _ => LEFT_HAND
+        }
+    }
+}
+
+/// Whether it can stand to the left of `.`, `[` or `(`.
+priv fn is_left_hand(a: syntax.Ast, shape: Shape) -> bool {
+    let .Same(id) = shape else { return shape is .Whole | .Call }
+    match a.nodes[id].data {
+        .Func { kind: .Arrow, .. } => false
+        .NonNull(_) => true
+        _ => precedence(a, shape) >= LEFT_HAND
+    }
+}
+
+/// Whether `id` is in a chain with a `?.` before its end.
+priv fn is_chain(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Member { object, opt, .. } | .Index { object, opt, .. } => opt || is_chain(a, object)
+        .Call { callee, opt, .. } => opt || is_chain(a, callee)
+        .NonNull(expr) => is_chain(a, expr)
+        _ => false
+    }
+}
+
+/// The expression that `id` begins with.
+priv fn leftmost(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Step { expr, prefix: false, .. } | .As { expr, .. } | .Satisfies { expr, .. } | .NonNull(expr) => { at = expr }
+            .Binary { left, .. } | .Assign { left, .. } => { at = left }
+            .Cond { cond, .. } => { at = cond }
+            .Tagged { tag, .. } => { at = tag }
+            .Call { callee, .. } => { at = callee }
+            .Member { object, .. } | .Index { object, .. } => { at = object }
+            _ => { return at }
+        }
+    }
+}
+
+/// The kind of literal that an operand of `+` is made of, if of one alone.
+priv fn literal_kind(a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Num(_) => 1
+        .Str(_) => 2
+        .TplText(_) => 3
+        .Binary { op: .Add, left, right } => {
+            let own = literal_kind(a, left)
+            if own == literal_kind(a, right) { own } else { 0 }
+        }
+        _ => 0
+    }
+}
+
+/// Whether an operand of `op` needs parentheses. `beside` is the kind of literal to the left of
+/// one to the right.
+pub fn operand_wraps(a: syntax.Ast, op: syntax.Op, shape: Shape, is_left: bool, beside: u32) -> bool {
+    let inner: Option<syntax.Op> = if shape is .Same(id) && a.nodes[id].data is .Binary { op: own, .. } { .Some(own) } else { .None }
+    if inner is .Some(own) {
+        let logical = own == syntax.Op.And || own == syntax.Op.Or
+        if (op == syntax.Op.Nullish && logical) || (own == syntax.Op.Nullish && (op == syntax.Op.And || op == syntax.Op.Or)) { return true }
+    }
+    let outer = flamework.tightness(op)
+    if !is_left && outer > 3 && shape is .Same(id) && a.nodes[id].data is .Func { kind: .Arrow, .. } { return true }
+    let own = precedence(a, shape)
+    let to_right = op == syntax.Op.Pow || outer == 3
+    if own < outer { return is_left || !to_right || !(shape is .Same(id) && a.nodes[id].data is .Yield { .. }) }
+    if own > outer { return false }
+    if is_left { return to_right }
+    if inner == .Some(op) {
+        if op is .Mul | .BitOr | .BitAnd | .BitXor | .Comma { return false }
+        if op == syntax.Op.Add && beside != 0 && shape is .Same(id) && literal_kind(a, id) == beside { return false }
+    }
+    // What groups to the right itself needs none.
+    !(shape is .Same(id) && a.nodes[id].data is .Assign { .. } | .Cond { .. } | .Yield { .. }) && inner != .Some(syntax.Op.Pow)
+}
+
+/// Whether what takes the place of the expression at `id` needs parentheses there.
+priv fn wraps(a: syntax.Ast, id: u32, shape: Shape) -> bool {
+    let up = a.parent(id)
+    let to_left = !is_left_hand(a, shape) || (shape is .Same(own) && is_chain(a, own))
+    match a.nodes[up].data {
+        .Member { object, opt, .. } => !is_left_hand(a, shape) || (to_left && !(opt || is_chain(a, object)))
+        .Index { object, opt, .. } if object == id => !is_left_hand(a, shape) || (to_left && !(opt || is_chain(a, object)))
+        .Call { callee, opt, .. } if callee == id => !is_left_hand(a, shape) || (to_left && !(opt || is_chain(a, callee)))
+        .New { callee, .. } if callee == id => to_left || shape is .Call || (shape is .Same(own) && calls_first(a, own))
+        .NonNull(_) | .Extends { .. } => to_left
+        .Tagged { tag, .. } if tag == id => to_left
+        .Class { decorators, .. } => to_left && (a.list(decorators).any { d => d == id })
+        .CField { decorators, .. } | .CMethod { decorators, .. } | .Param { decorators, .. } => decorators.contains(id) && to_left
+        .Unary { .. } => precedence(a, shape) < UNARY || shape is .Same(own) && a.nodes[own].data is .Func { kind: .Arrow, .. }
+        .Step { prefix, .. } => if prefix { precedence(a, shape) < UNARY } else { !is_left_hand(a, shape) }
+        .Binary { op, left, .. } => operand_wraps(a, op, shape, left == id, if left == id { 0 } else { literal_kind(a, left) })
+        .Assign { left, .. } => left != id && operand_wraps(a, .Set, shape, false, 0)
+        .Cond { cond, .. } => if cond == id { precedence(a, shape) <= 4 } else { precedence(a, shape) == 0 }
+        .Eval(_) | .Paren(_) | .As { .. } | .Satisfies { .. } | .Tpl { .. } | .Return { .. } | .Throw(_) | .If { .. } | .While { .. } | .Do { .. } | .Switch { .. } | .Case { .. } => false
+        .For { .. } | .Index { .. } | .JsxExpr { .. } => false
+        _ => precedence(a, shape) == 0
+    }
+}
+
+/// Whether an expression begins with a call, which `new` would take for its own.
+priv fn calls_first(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Call { .. } => { return true }
+            .Member { object, .. } | .Index { object, .. } => { at = object }
+            .NonNull(expr) => { at = expr }
+            .Tagged { tag, .. } => { at = tag }
+            _ => { return false }
+        }
+    }
+}
+
+/// What to write before and after what takes the place of the expression at `id`, and begins with
+/// `text`. When it begins something larger that then needs parentheses, those are made too.
+pub fn Pass.wrapped(mut w: Pass, a: syntax.Ast, id: u32, shape: Shape, text: str) -> (str, str) {
+    if wraps(a, id, shape) {
+        w.end_before(a, id)
+        return ("(", ")")
+    }
+    let head: Option<u32> = if shape is .Same(own) { .Some(leftmost(a, own)) } else { .None }
+    let is_object = shape is .Cast || (head is .Some(h) && a.nodes[h].data is .Object(_))
+    let is_func = head is .Some(h) && a.nodes[h].data is .Func { kind: .Expr, .. }
+    let is_class = head is .Some(h) && a.nodes[h].data is .Class { .. }
+    // The largest expression that begins here.
+    let whole = id
+    loop {
+        let up = a.parent(whole)
+        let goes_on = match a.nodes[up].data {
+            .Step { prefix: false, .. } | .As { .. } | .Satisfies { .. } | .NonNull(_) => true
+            .Binary { left, .. } | .Assign { left, .. } => left == whole
+            .Cond { cond, .. } => cond == whole
+            .Tagged { tag, .. } => tag == whole
+            .Call { callee, .. } => callee == whole
+            .Member { object, .. } | .Index { object, .. } => object == whole
+            _ => false
+        }
+        if !goes_on { break }
+        whole = up
+    }
+    let needs = match a.nodes[a.parent(whole)].data {
+        .Eval(_) => is_object || is_func
+        .Func { kind: .Arrow, body: .Some(body), .. } => is_object && body == whole
+        .ExportDefault(_) => is_func || is_class
+        _ => false
+    }
+    if !needs {
+        if text != "" && text.byte(0) is '(' | '[' | '`' | '+' | '-' | '/' { w.end_before(a, id) }
+        return ("", "")
+    }
+    w.end_before(a, id)
+    if whole == id { return ("(", ")") }
+    w.edit(a.nodes[whole].end, a.nodes[whole].end, ")")
+    ("(", "")
+}
+
+/// Ends the statement before the one that `id` begins, if a new line alone did: TypeScript always
+/// writes the `;`, and what comes now could go on with it.
+priv fn Pass.end_before(mut w: Pass, a: syntax.Ast, id: u32) {
+    let at = id
+    while !(a.nodes[at].data is .Eval(_)) {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].start != a.nodes[id].start { return }
+        at = up
+    }
+    let list: Vec<u32> = match a.nodes[a.parent(at)].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        .Case { stmts, .. } => stmts.clone()
+        _ => { return }
+    }
+    let last: Option<u32> = .None
+    for s in list {
+        if s == at { break }
+        last = .Some(s)
+    }
+    let .Some(s) = last else { return }
+    let end = a.nodes[s].end
+    if end == 0 || end > a.nodes[at].start || a.files[w.file].text.byte(end.to_u64() - 1) == ';' { return }
+    w.edit(end, end, ";")
+}

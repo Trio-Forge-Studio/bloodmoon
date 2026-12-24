@@ -1,0 +1,228 @@
+// Translated from rbxts-transform-debug (MIT, (c) 2020 Jonathan), and changed.
+namespace debug
+
+pub fn args_of(a: syntax.Ast, id: u32) -> Vec<u32> {
+    match a.nodes[id].data {
+        .Call { args, .. } => args.clone()
+        _ => []
+    }
+}
+
+/// `$$print` and `$$warn`: the same call of `to`, with the place before its arguments.
+pub fn Pass.log(mut w: Pass, a: syntax.Ast, id: u32, to: str) needs { std.sys.Fs, std.sys.Clock } {
+    let at = w.prefix(a, id)
+    let args = args_of(a, id)
+    let start = a.nodes[id].start
+    if args.len() == 0 { return w.edit(start, a.nodes[id].end, "$to($at)") }
+    w.edit(start, a.nodes[args[0]].start, "$to($at, ")
+    for x in args { w.visit(a, x) }
+}
+
+/// `$$error`: the place becomes a part of the message.
+pub fn Pass.error(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let args = args_of(a, id)
+    if args.len() == 0 { fail Refused { text: "$$error needs a message" } }
+    let at = w.prefix(a, id)
+    let first = args[0]
+    let whole = operand_wraps(a, .Add, .Same(first), false, 2)
+    w.edit(a.nodes[id].start, a.nodes[first].start, "error($at + ${if whole { "(" } else { "" }}")
+    for x in args { w.visit(a, x) }
+    if whole { w.edit(a.nodes[first].end, a.nodes[first].end, ")") }
+}
+
+/// `$$assert`: the message is a template that also says where it was and what it looked at.
+pub fn Pass.assertion(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let args = args_of(a, id)
+    if args.len() == 0 { fail Refused { text: "$$assert needs a condition" } }
+    let at = w.prefix(a, id)
+    let cond = args[0]
+    w.edit(a.nodes[id].start, a.nodes[cond].start, "assert(")
+    w.visit(a, cond)
+    let said = flamework.literal(a.text(cond))
+    let open = "$$"
+    let start = ", `$open{$at} $open{$said}: "
+    if args.len() != 2 { return w.edit(a.nodes[cond].end, a.nodes[id].end, "${start}Assertion failed!`)") }
+    w.edit(a.nodes[cond].end, a.nodes[args[1]].start, "$start$open{")
+    w.visit(a, args[1])
+    w.edit(a.nodes[args[1]].end, a.nodes[id].end, "}`)")
+}
+
+/// `$$nameof`: what the code calls something, as text.
+pub fn Pass.name_of(mut w: Pass, a: syntax.Ast, id: u32) fails { Refused } {
+    let .Call { type_args, args, .. } = a.nodes[id].data else { return }
+    if type_args.len() > 0 {
+        let ty = type_args[0]
+        let text = a.text(ty)
+        match a.nodes[ty].data {
+            .TName { .. } | .TQualified { .. } => return w.replace(a, id, flamework.literal(text), .Whole)
+            .TTypeof { expr, .. } => fail Refused { text: "Type queries are not supported by nameof<T>() (where T: $text). Use $$nameof(${a.text(expr)}) instead." }
+            _ => fail Refused { text: "Not supported by $$nameof<T>(): ${type_kind(a, ty)} (where T : $text)" }
+        }
+    }
+    if args.len() == 0 { fail Refused { text: "$$nameof needs something to name" } }
+    let name = match a.nodes[args[0]].data {
+        .Ident(name) => flamework.literal(name)
+        .Member { name, .. } => flamework.literal(name)
+        .Str(_) => a.text(args[0])
+        .This => flamework.literal(class_around(a, args[0]) ?? fail Refused { text: "$$nameof(this) - this can only be used within a class context" })
+        _ => fail Refused { text: "Not supported by $$nameof(): ${a.text(args[0])}" }
+    }
+    w.replace(a, id, name, .Whole)
+}
+
+/// The name of the class declaration whose `this` is the one at `id`.
+priv fn class_around(a: syntax.Ast, id: u32) -> Option<str> {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return .None }
+        match a.nodes[up].data {
+            .Func { kind: .Decl | .Expr, .. } | .MethodDef { .. } => { return .None }
+            .Class { name, is_expr, .. } => {
+                if is_expr { return .None }
+                return .Some(if name is .Some(n) { a.text(n) } else { "<anonymous>" })
+            }
+            _ => { at = up }
+        }
+    }
+}
+
+/// `$$dbg`: the value itself, printed on its way or given to a function of the program.
+pub fn Pass.dbg(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let args = args_of(a, id)
+    if args.len() == 0 { fail Refused { text: "$$dbg needs an expression" } }
+    let value = args[0]
+    let is_alone = a.nodes[a.parent(id)].data is .Eval(_) && args.len() == 1
+    let start = a.nodes[id].start
+    let end = a.nodes[id].end
+    if !w.s.enabled {
+        if is_alone && !(a.nodes[value].data is .Call { .. }) { return w.replace(a, id, "void undefined", .Void) }
+        let around = w.wrapped(a, id, .Same(value), a.text(value))
+        w.edit(start, a.nodes[value].start, around.0.clone())
+        // Like the original, a macro that is all of the value is not looked at.
+        w.visit_below(a, value)
+        w.edit(a.nodes[value].end, end, around.1.clone())
+        return
+    }
+    if is_alone {
+        w.edit(start, a.nodes[value].start, "print(${w.long_prefix(a, value)}, ")
+        w.visit(a, value)
+        w.edit(a.nodes[value].end, end, ")")
+        return
+    }
+    if !w.is_checked {
+        w.c.check_file(a, w.file)
+        w.is_checked = true
+    }
+    let ty = w.c.node_ty[value]
+    let is_tuple = w.c.is_lua_tuple(ty)
+    if args.len() > 1 { return w.dbg_with(a, id, value, args[1], is_tuple)? }
+    let name = w.unique("debug")
+    let printed = w.printing(a, value, is_tuple)
+    w.first.push("const $name = (value: ${w.c.shown(a, ty)}) => {\n$printed\n};")
+    w.edit(start, a.nodes[value].start, "$name(")
+    w.visit(a, value)
+    w.edit(a.nodes[value].end, end, ")")
+}
+
+/// The body of a function that prints its parameter `value`.
+priv fn Pass.printing(mut w: Pass, a: syntax.Ast, value: u32, is_tuple: bool) -> str {
+    "    print(${w.long_prefix(a, value)}, ${if is_tuple { "...value" } else { "value" }});\n    return value;"
+}
+
+/// What `$$dbg` tells a function of the program about the expression at `value`.
+priv fn Pass.told(mut w: Pass, a: syntax.Ast, value: u32, is_tuple: bool) -> str {
+    let at = w.place(a, value)
+    "{ file: ${flamework.literal(at.0)}, lineNumber: ${at.1}, rawText: ${flamework.literal(a.text(value))}, isLuaTuple: $is_tuple }"
+}
+
+/// `$$dbg` with a second argument, which becomes part of a function that is called on the spot.
+priv fn Pass.dbg_with(mut w: Pass, a: syntax.Ast, id: u32, value: u32, handler: u32, is_tuple: bool) needs { std.sys.Fs, std.sys.Clock } fails { Refused } {
+    let from = w.edits.len()
+    let made = match a.nodes[handler].data {
+        .Func { kind: .Arrow | .Expr, params, body: .Some(body), .. } => {
+            w.returns_nothing(a, handler)?
+            let param = if params.len() > 0 { param_text(a, params[0]) } else { w.unique_later("debug") }
+            let inside = if a.nodes[body].data is .Block(stmts) {
+                let told = if params.len() > 1 { "const ${param_text(a, params[1])} = ${w.told(a, value, is_tuple)};\n" } else { "" }
+                for s in stmts { w.visit(a, s) }
+                let whole = ""
+                if stmts.len() > 0 {
+                    // Comments after the last statement are lost.
+                    let last = line_end(a.files[w.file].text, a.nodes[stmts[stmts.len() - 1]].end)
+                    whole = w.taken(a, a.nodes[body].start + 1, last, from)
+                }
+                "$told$whole\nreturn $param;"
+            } else {
+                // Like the original, which forgets what the function does.
+                w.printing(a, value, is_tuple)
+            }
+            "((${if is_tuple { "..." } else { "" }}$param) => {\n$inside\n})"
+        }
+        .Ident(_) | .Member { .. } => {
+            let param = w.unique_later("value")
+            let info = w.unique_later("debugInfo")
+            let told = w.told(a, value, is_tuple)
+            w.visit(a, handler)
+            let to = w.taken(a, a.nodes[handler].start, a.nodes[handler].end, from)
+            "(($param) => {\nconst $info = $told;\n$to($param, $info);\nreturn $param;\n})"
+        }
+        _ => fail Refused { text: "${kind_name(a, handler)} not supported in custom $$dbg handler" }
+    }
+    w.visit(a, value)
+    let given = w.taken(a, a.nodes[value].start, a.nodes[value].end, from)
+    w.replace(a, id, "$made($given)", .Call)
+}
+
+priv fn param_text(a: syntax.Ast, param: u32) -> str {
+    match a.nodes[param].data {
+        .Param { name, .. } => a.text(name)
+        _ => a.text(param)
+    }
+}
+
+/// Refuses a handler that gives something back.
+priv fn Pass.returns_nothing(mut w: Pass, a: syntax.Ast, handler: u32) fails { Refused } {
+    let .Object(shape) = w.c.t.kinds[w.c.node_ty[handler]] else { return }
+    if w.c.t.shapes[shape].calls.len() == 0 { return }
+    let ret = w.c.ret_of(a, w.c.t.shapes[shape].calls[0])
+    let shown = w.c.shown(a, ret)
+    if shown != "void" { fail Refused { text: "argument 'customHandler' should return void, got $shown" } }
+}
+
+/// What TypeScript calls the kind of a type that is not just a name.
+priv fn type_kind(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .TArray(_) => "ArrayType"
+        .TTuple(_) => "TupleType"
+        .TUnion(_) => "UnionType"
+        .TInter(_) => "IntersectionType"
+        .TFunc(_) => "FunctionType"
+        .TNew { .. } => "ConstructorType"
+        .TObject(_) => "TypeLiteral"
+        .TLit(_) => "LiteralType"
+        .TKeyof(_) | .TReadonly(_) | .TUnique(_) => "TypeOperator"
+        .TThis => "ThisType"
+        .TIndex { .. } => "IndexedAccessType"
+        .TCond { .. } => "ConditionalType"
+        .TMapped { .. } => "MappedType"
+        .TTpl { .. } => "TemplateLiteralType"
+        // The last of the types has two names, and TypeScript tells this one.
+        .TImport { .. } => "LastTypeNode"
+        _ => "ParenthesizedType"
+    }
+}
+
+/// What TypeScript calls the kind of an expression, for those that can be given by mistake.
+priv fn kind_name(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .Call { .. } => "CallExpression"
+        .Index { .. } => "ElementAccessExpression"
+        .Paren(_) => "ParenthesizedExpression"
+        .Cond { .. } => "ConditionalExpression"
+        .Binary { .. } => "BinaryExpression"
+        .As { .. } => "AsExpression"
+        .NonNull(_) => "NonNullExpression"
+        _ => "This expression is"
+    }
+}
