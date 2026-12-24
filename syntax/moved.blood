@@ -1,0 +1,188 @@
+namespace syntax
+
+// A file can be parsed apart from the others, on a core of its own, and one that did not change
+// can be kept for the next program. Its tree then moves to where it would be had it been parsed
+// there.
+
+/// The first node of a file before it moves, and after.
+@derive(Copy)
+priv struct Move { from: u32, to: u32 }
+
+/// Moves the file at `i` of `from` to the end of `a`, as [[parse_as]] would have put it there.
+/// What a program notes on a file after it is parsed stays behind. `from` is only good for
+/// moving its other files after that.
+pub fn Ast.take_file(mut a: Ast, mut from: Ast, i: u64) {
+    let first = from.files[i].first
+    let root = from.files[i].root
+    let m = Move { from: first, to: a.nodes.len().to_u32() }
+    for id in first..=root {
+        let data = std.mem.replace(mut from.nodes[id].data, .Empty).moved(m, from.lists, mut a.lists)
+        // A node the parser gave up on has no parent, and says 0. The first one of a file has no
+        // children, unless it is all there is.
+        let up = from.nodes[id].parent
+        let parent = if up < first || (up == first && id != first) { 0 } else { m.id(up) }
+        a.nodes.push(Node { full: from.nodes[id].full, start: from.nodes[id].start, end: from.nodes[id].end, parent, data: move data })
+    }
+    for p in from.problems {
+        if p.file == i { a.problems.push(Problem { file: a.files.len(), start: p.start, end: p.end, code: p.code, text: p.text.clone() }) }
+    }
+    let f = from.files[i].clone()
+    f.first = m.to
+    f.root = m.id(root)
+    f.links = Map.new()
+    f.json_modules = false
+    f.interop = false
+    f.module_name = ""
+    a.files.push(move f)
+}
+
+/// Takes away every file from `count` on.
+pub fn Ast.keep_files(mut a: Ast, count: u64) {
+    if count >= a.files.len() { return }
+    a.nodes.truncate(a.files[count].first.to_u64())
+    a.files.truncate(count)
+    a.problems = a.problems.filter { p => p.file < count }
+}
+
+priv fn Move.id(m: Move, id: u32) -> u32 { id - m.from + m.to }
+
+priv fn Move.some(m: Move, id: Option<u32>) -> Option<u32> { if id is .Some(at) { .Some(m.id(at)) } else { .None } }
+
+priv fn Move.all(m: Move, move ids: Vec<u32>) -> Vec<u32> {
+    for i in 0..ids.len() { ids[i] = m.id(ids[i]) }
+    ids
+}
+
+priv fn Move.list(m: Move, ids: Ids, old: [u32], mut new: Vec<u32>) -> Ids {
+    let from = new.len().to_u32()
+    for i in ids.from..ids.from + ids.count { new.push(m.id(old[i])) }
+    Ids { from, count: ids.count }
+}
+
+/// Every id of a node in it, and only those, moved.
+priv fn Data.moved(move d: Data, m: Move, old: [u32], mut new: Vec<u32>) -> Data {
+    match move d {
+        .Tpl { texts, exprs } => .Tpl { texts: move texts, exprs: m.all(move exprs) }
+        .Tagged { tag, type_args, tpl } => .Tagged { tag: m.id(tag), type_args: m.all(move type_args), tpl: m.id(tpl) }
+        .Array { items } => .Array { items: m.all(move items) }
+        .Object { props } => .Object { props: m.all(move props) }
+        .Prop { key, value } => .Prop { key: m.id(key), value: m.id(value) }
+        .Short { name } => .Short { name: m.id(name) }
+        .ShortInit { name, init } => .ShortInit { name: m.id(name), init: m.id(init) }
+        .MethodDef { key, func } => .MethodDef { key: m.id(key), func: m.id(func) }
+        .Spread { expr } => .Spread { expr: m.id(expr) }
+        .Computed { expr } => .Computed { expr: m.id(expr) }
+        .Member { object, name, opt } => .Member { object: m.id(object), name: move name, opt }
+        .Index { object, index, opt } => .Index { object: m.id(object), index: m.id(index), opt }
+        .Call { callee, type_args, args, opt } => .Call { callee: m.id(callee), type_args: m.all(move type_args), args: m.all(move args), opt }
+        .New { callee, type_args, args } => .New { callee: m.id(callee), type_args: m.all(move type_args), args: m.all(move args) }
+        .Func { kind, name, type_params, params, ret, body, mods } => .Func { kind, name: m.some(name), type_params: m.list(type_params, old, mut new), params: m.all(move params), ret: m.some(ret), body: m.some(body), mods }
+        .Param { name, ty, init, opt, rest, decorators, mods, is_prop } => .Param { name: m.id(name), ty: m.some(ty), init: m.some(init), opt, rest, decorators: m.all(move decorators), mods, is_prop }
+        .Unary { op, expr } => .Unary { op, expr: m.id(expr) }
+        .Yield { expr, all } => .Yield { expr: m.some(expr), all }
+        .Step { expr, prefix, up } => .Step { expr: m.id(expr), prefix, up }
+        .Binary { op, left, right } => .Binary { op, left: m.id(left), right: m.id(right) }
+        .Assign { op, left, right } => .Assign { op, left: m.id(left), right: m.id(right) }
+        .Cond { cond, yes, no } => .Cond { cond: m.id(cond), yes: m.id(yes), no: m.id(no) }
+        .Paren { expr } => .Paren { expr: m.id(expr) }
+        .As { expr, ty } => .As { expr: m.id(expr), ty: m.id(ty) }
+        .Satisfies { expr, ty } => .Satisfies { expr: m.id(expr), ty: m.id(ty) }
+        .NonNull { expr } => .NonNull { expr: m.id(expr) }
+        .Applied { expr, type_args } => .Applied { expr: m.id(expr), type_args: m.all(move type_args) }
+        .Jsx { tag, type_args, attrs, children } => .Jsx { tag: m.id(tag), type_args: m.list(type_args, old, mut new), attrs: m.all(move attrs), children: m.all(move children) }
+        .JsxFragment { children } => .JsxFragment { children: m.all(move children) }
+        .JsxAttr { name, value } => .JsxAttr { name: move name, value: m.some(value) }
+        .JsxExpr { expr, spread } => .JsxExpr { expr: m.some(expr), spread }
+        .ObjPat { items } => .ObjPat { items: m.all(move items) }
+        .ArrPat { items } => .ArrPat { items: m.all(move items) }
+        .PatItem { key, name, init, rest } => .PatItem { key: m.some(key), name: m.id(name), init: m.some(init), rest }
+        .Var { kind, decls, mods } => .Var { kind, decls: m.all(move decls), mods }
+        .Decl { name, ty, init, definite } => .Decl { name: m.id(name), ty: m.some(ty), init: m.some(init), definite }
+        .Eval { expr } => .Eval { expr: m.id(expr) }
+        .If { cond, yes, no } => .If { cond: m.id(cond), yes: m.id(yes), no: m.some(no) }
+        .While { cond, body } => .While { cond: m.id(cond), body: m.id(body) }
+        .Do { body, cond } => .Do { body: m.id(body), cond: m.id(cond) }
+        .For { init, cond, update, body } => .For { init: m.some(init), cond: m.some(cond), update: m.some(update), body: m.id(body) }
+        .ForOf { init, expr, body } => .ForOf { init: m.id(init), expr: m.id(expr), body: m.id(body) }
+        .Return { expr } => .Return { expr: m.some(expr) }
+        .Throw { expr } => .Throw { expr: m.id(expr) }
+        .Block { stmts } => .Block { stmts: m.all(move stmts) }
+        .Switch { expr, cases } => .Switch { expr: m.id(expr), cases: m.all(move cases) }
+        .Case { cond, stmts } => .Case { cond: m.some(cond), stmts: m.all(move stmts) }
+        .Try { body, handler, last } => .Try { body: m.id(body), handler: m.some(handler), last: m.some(last) }
+        .Catch { decl, body } => .Catch { decl: m.some(decl), body: m.id(body) }
+        .Interface { name, type_params, bases, members, mods } => .Interface { name: m.id(name), type_params: m.list(type_params, old, mut new), bases: m.list(bases, old, mut new), members: m.all(move members), mods }
+        .Class { name, type_params, base, implements, members, decorators, is_expr, mods } => .Class { name: m.some(name), type_params: m.list(type_params, old, mut new), base: m.some(base), implements: m.list(implements, old, mut new), members: m.all(move members), decorators: m.list(decorators, old, mut new), is_expr, mods }
+        .Alias { name, type_params, ty, mods } => .Alias { name: m.id(name), type_params: m.list(type_params, old, mut new), ty: m.id(ty), mods }
+        .Enum { name, members, is_const, mods } => .Enum { name: m.id(name), members: m.all(move members), is_const, mods }
+        .EnumMember { key, init } => .EnumMember { key: m.id(key), init: m.some(init) }
+        .Namespace { name, body, mods } => .Namespace { name: m.id(name), body: m.id(body), mods }
+        .ImportAlias { name, target, mods } => .ImportAlias { name: m.id(name), target: m.id(target), mods }
+        .Global { body } => .Global { body: m.id(body) }
+        .ExportEquals { expr } => .ExportEquals { expr: m.id(expr) }
+        .ExportAs { name } => .ExportAs { name: m.id(name) }
+        .Import { spec, name, space, items, type_only, bare } => .Import { spec: m.id(spec), name: m.some(name), space: m.some(space), items: m.all(move items), type_only, bare }
+        .ImportRequire { name, spec, type_only, mods } => .ImportRequire { name: m.id(name), spec: m.id(spec), type_only, mods }
+        .Specifier { name, from, type_only } => .Specifier { name: m.id(name), from: m.some(from), type_only }
+        .ExportList { items, spec, type_only } => .ExportList { items: m.all(move items), spec: m.some(spec), type_only }
+        .ExportAll { spec, name, type_only } => .ExportAll { spec: m.id(spec), name: m.some(name), type_only }
+        .ExportDefault { expr } => .ExportDefault { expr: m.id(expr) }
+        .ImportCall { args } => .ImportCall { args: m.all(move args) }
+        .Refused { why, kids } => .Refused { why: move why, kids: m.all(move kids) }
+        .File { stmts } => .File { stmts: m.all(move stmts) }
+        .TypeParam { name, bound, fallback, is_const } => .TypeParam { name: m.id(name), bound: m.some(bound), fallback: m.some(fallback), is_const }
+        .TName { name, args } => .TName { name: move name, args: m.all(move args) }
+        .TQualified { space, name, args } => .TQualified { space: m.id(space), name: move name, args: m.all(move args) }
+        .TArray { elem } => .TArray { elem: m.id(elem) }
+        .TTuple { items } => .TTuple { items: m.all(move items) }
+        .TElem { name, ty, opt, rest } => .TElem { name: move name, ty: m.id(ty), opt, rest }
+        .TUnion { items } => .TUnion { items: m.all(move items) }
+        .TInter { items } => .TInter { items: m.all(move items) }
+        .TFunc { func } => .TFunc { func: m.id(func) }
+        .TNew { func, is_abstract } => .TNew { func: m.id(func), is_abstract }
+        .TObject { members } => .TObject { members: m.all(move members) }
+        .TLit { expr } => .TLit { expr: m.id(expr) }
+        .TKeyof { ty } => .TKeyof { ty: m.id(ty) }
+        .TReadonly { ty } => .TReadonly { ty: m.id(ty) }
+        .TUnique { ty } => .TUnique { ty: m.id(ty) }
+        .TTypeof { expr, args } => .TTypeof { expr: m.id(expr), args: m.all(move args) }
+        .TIndex { object, index } => .TIndex { object: m.id(object), index: m.id(index) }
+        .TCond { check, bound, yes, no } => .TCond { check: m.id(check), bound: m.id(bound), yes: m.id(yes), no: m.id(no) }
+        .TInfer { param } => .TInfer { param: m.id(param) }
+        .TMapped { param, renamed, ty, readonly, opt } => .TMapped { param: m.id(param), renamed: m.some(renamed), ty: m.some(ty), readonly, opt }
+        .TTpl { texts, items } => .TTpl { texts: move texts, items: m.all(move items) }
+        .TImport { path, names, args, is_typeof } => .TImport { path: m.id(path), names: m.all(move names), args: m.all(move args), is_typeof }
+        .TPred { name, ty } => .TPred { name: move name, ty: m.id(ty) }
+        .TAsserts { name, ty } => .TAsserts { name: move name, ty: m.some(ty) }
+        .TParen { ty } => .TParen { ty: m.id(ty) }
+        .TJsdoc { ty, mark, behind } => .TJsdoc { ty: m.some(ty), mark: move mark, behind }
+        .MField { key, opt, readonly, ty } => .MField { key: m.id(key), opt, readonly, ty: m.some(ty) }
+        .MMethod { key, opt, func } => .MMethod { key: m.id(key), opt, func: m.id(func) }
+        .MCall { func } => .MCall { func: m.id(func) }
+        .MNew { func } => .MNew { func: m.id(func) }
+        .MAccessor { key, func, is_get } => .MAccessor { key: m.id(key), func: m.id(func), is_get }
+        .MIndex { key, value, readonly, is_static } => .MIndex { key: m.id(key), value: m.id(value), readonly, is_static }
+        .Extends { expr, type_args } => .Extends { expr: m.id(expr), type_args: m.all(move type_args) }
+        .CField { key, opt, ty, init, decorators, mods, definite } => .CField { key: m.id(key), opt, ty: m.some(ty), init: m.some(init), decorators: m.all(move decorators), mods, definite }
+        .CMethod { key, opt, func, decorators, mods } => .CMethod { key: m.id(key), opt, func: m.id(func), decorators: m.all(move decorators), mods }
+        .Ctor { func, mods } => .Ctor { func: m.id(func), mods }
+        .Accessor { key, func, is_get, mods } => .Accessor { key: m.id(key), func: m.id(func), is_get, mods }
+        .StaticBlock { body } => .StaticBlock { body: m.id(body) }
+        .Ident { name } => .Ident { name: move name }
+        .Num { text } => .Num { text: move text }
+        .Str { raw } => .Str { raw: move raw }
+        .TplText { raw } => .TplText { raw: move raw }
+        .JsxName { name } => .JsxName { name: move name }
+        .JsxText { text, blank } => .JsxText { text: move text, blank }
+        .This => .This
+        .Super => .Super
+        .True => .True
+        .False => .False
+        .Null => .Null
+        .Hole => .Hole
+        .Break => .Break
+        .Continue => .Continue
+        .Empty => .Empty
+        .TThis => .TThis
+    }
+}

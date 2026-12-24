@@ -6,34 +6,43 @@ namespace project
 /// How many of `count` files one of `cores` tasks takes.
 priv fn share_of(count: u64, cores: u64) -> u64 { std.num.max((count + cores - 1) / cores, 1) }
 
-/// The text of each file in `paths`. One that cannot be read is left out: whoever needs it
-/// reads it again, and says why.
-pub fn read_ahead(paths: Vec<str>, cores: u64) -> Map<str, str> needs { std.sys.Fs, std.tasks.Tasks } {
-    let out: Map<str, str> = Map.new()
-    if cores == 1 || paths.len() < 2 { return out }
-    let texts = std.tasks.par_map_dynamic(paths, share_of(paths.len(), cores)) { path => text_at(path) }
+/// The tree of each file in `paths`, on its own, while another task works. One that cannot be
+/// read, or not to its end, is left out: whoever needs it reads it again, and says why. So are
+/// declarations and JSON files, which are read in ways of their own.
+pub fn read_ahead(paths: Vec<str>, cores: u64) -> Map<str, syntax.Ast> needs { std.sys.Fs, std.tasks.Tasks } {
+    let out: Map<str, syntax.Ast> = Map.new()
+    let own = [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"]
+    let trees = std.tasks.par_map_dynamic(own, share_of(own.len(), std.num.max((if cores == 0 { HANDS } else { cores }) - 1, 1))) { path => tree_at(path) }
     let i: u64 = 0
-    for text in move texts {
-        if text is .Some(held) { out.insert(paths[i].clone(), held) }
+    for tree in move trees {
+        if move tree is .Some(read) { out.insert(own[i].clone(), move read) }
         i += 1
     }
     out
 }
 
-/// The texts of the program's own files that are not in `changed`, by path.
-pub fn texts_of(a: syntax.Ast, changed: Map<str, str>) -> Map<str, str> {
-    let out: Map<str, str> = Map.new()
-    for f in a.files {
-        if f.origin == syntax.Origin.Module && !changed.contains(f.path) { out.insert(f.path.clone(), f.text.clone()) }
-    }
-    out
-}
-
-priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+priv fn tree_at(path: str) -> Option<syntax.Ast> needs { std.sys.Fs } {
+    try { .Some(syntax.parse_file(syntax.Ast.new(), path, std.sys.Fs.read_text(path)?)?) } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None
+        syntax.Syntax { .. } => .None
     }
+}
+
+/// Takes from `a` the trees of the files after the first `count`, but for those in `changed`.
+/// What is left are the declarations a program begins with, as before it was read.
+pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map<str, syntax.Ast> {
+    let out: Map<str, syntax.Ast> = Map.new()
+    for i in count..a.files.len() {
+        let path = a.files[i].path.clone()
+        if changed.contains(path) { continue }
+        let one = syntax.Ast.new()
+        one.take_file(mut a, i)
+        out.insert(move path, move one)
+    }
+    a.keep_files(count)
+    for i in 0..a.files.len() { a.files[i].links = Map.new() }
+    out
 }
 
 /// Writes files, by path and text, as `put_file` does. They are compared side by side, and

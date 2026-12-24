@@ -200,9 +200,9 @@ priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (synt
     held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox })?
 }
 
-/// The declarations of the project's packages, what reads more, and the texts of its own files.
+/// The declarations of the project's packages, what reads more, and the trees of its own files.
 /// Those that `unwritten` stands for are not read.
-priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Map<str, str>) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Map<str, syntax.Ast>) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let roblox = rojo.join(site.modules, "@rbxts/types")
     if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Map.new()) }
     let own = [f.clone() for f in site.config.files if !unwritten.contains(f)]
@@ -228,7 +228,8 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     let c = site.config.clone()
     let (known, ahead) = begin_reading(site, unwritten, mut held)?
     // A transformer has the program read again.
-    let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((known.0.clone(), known.1.clone())) } else { .None }
+    let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
+    let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
@@ -281,8 +282,9 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         let done = run_flamework(site, router.resolver, p, mut wrong, translator, mut finder)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
-        ahead = texts_of(p.ast, done.changed)
-        p = read_program(c, mut finder, start.0.clone(), start.1.clone(), done.changed.clone(), false, move ahead)?
+        // What it left alone does not have to be parsed again.
+        ahead = trees_after(mut p.ast, given, done.changed)
+        p = read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead)?
         if site.options.write_transformed {
             for i in p.order {
                 let to = translator.transformed(p.ast.files[i].path)
