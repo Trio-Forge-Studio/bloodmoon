@@ -221,6 +221,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		fs.cpSync(project, side, { recursive: true });
 		if (isOther) return;
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
+		if (fs.existsSync(path.join(side, "dot-git"))) fs.renameSync(path.join(side, "dot-git"), path.join(side, ".git"));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
