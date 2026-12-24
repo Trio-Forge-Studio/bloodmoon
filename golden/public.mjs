@@ -1,0 +1,200 @@
+// node golden/public.mjs [--save] [--no-build] [NAME]
+// Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
+// and says which come out the same. With a NAME, only the projects whose repository has it, with
+// everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
+// the exact commit and the license of each. `--save` writes the result to `public.txt`. It fails
+// when a project that `public.txt` has as the same no longer is, and when any comes out with
+// different Luau, which is worse than a refusal.
+//
+// Nothing of theirs runs: packages are installed without their scripts, and only those the
+// code uses, as they were on one day. The one exception is Flamework's transformer,
+// which roblox-ts loads. It, `@rbxts/compiler-types` and `@rbxts/types` have the versions that
+// go with the pinned roblox-ts, as in a project that updates it. For the same reason an older
+// `tsconfig.json` gets `"moduleDetection": "force"`, without which roblox-ts stops.
+// A project with any other transformer is not run.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+
+const here = import.meta.dirname;
+const root = path.dirname(here);
+// Both compilers name files by their real path, and roblox-ts tells its libraries by it.
+fs.mkdirSync(path.join(root, "oracle/public"), { recursive: true });
+const store = fs.realpathSync.native(path.join(root, "oracle/public"));
+const exe = path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
+const args = process.argv.slice(2);
+const only = args.find(a => !a.startsWith("--"));
+const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
+const pinned = json(path.join(root, "oracle/package.json")).dependencies;
+const flamework = json(path.join(root, "oracle-flamework/package.json")).dependencies;
+/// Packages are installed as they were on this day, so that every checkout has the same.
+const DAY = "2026-12-24";
+const stock = path.join(root, "oracle/node_modules/roblox-ts/out/CLI/cli.js");
+// On Windows `npm` is a script, which only a shell can start.
+const NPM = process.platform === "win32" ? [process.execPath, path.join(path.dirname(process.execPath), "node_modules/npm/bin/npm-cli.js")] : ["npm"];
+
+const walk = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true, recursive: true }) : [])
+	.filter(e => e.isFile())
+	.map(e => path.relative(dir, path.join(e.parentPath, e.name)).replaceAll("\\", "/"))
+	.sort();
+
+/// The tools of a project, which its code never imports.
+const TOOL = /^(@types\/node|@typescript-eslint\/|@eslint\/|@commitlint\/|@changesets\/|@antfu\/|@isentinel\/eslint|roblox-ts$|rbxts-build$|typescript$|npm|eslint|prettier|husky|lint-staged|concurrently|jest|ts-node|tsx$|rimraf|simple-git-hooks|bumpp|darklua|rojo|typedoc|shx|cross-env)/;
+
+/// Fetches a project at its commit and installs what its code needs, once.
+const fetchProject = p => {
+	const dir = path.join(store, p.repo.replace("/", "."));
+	const done = path.join(dir, ".fetched");
+	const wants = `${p.commit} 4\n`;
+	if (fs.existsSync(done) && fs.readFileSync(done, "utf8") === wants) return dir;
+	fs.rmSync(dir, { recursive: true, force: true });
+	fs.mkdirSync(dir, { recursive: true });
+	const git = (...a) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "core.longpaths=true", ...a], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });
+	git("init", "--quiet");
+	git("fetch", "--quiet", "--depth", "1", `https://github.com/${p.repo}.git`, p.commit);
+	git("checkout", "--quiet", "FETCH_HEAD");
+	fs.rmSync(path.join(dir, ".git"), { recursive: true, force: true });
+	const file = path.join(dir, p.dir ?? "", "package.json");
+	const own = json(file);
+	const needs = {};
+	for (const [name, version] of Object.entries({ ...own.devDependencies, ...own.peerDependencies, ...own.dependencies })) {
+		if (TOOL.test(name) || /^(workspace|file|link):/.test(version)) continue;
+		needs[name] = /^(@flamework\/|rbxts-transformer-flamework)/.test(name) ? flamework[name] ?? version : version;
+	}
+	const { "roblox-ts": compiler, ...types } = pinned;
+	Object.assign(needs, types);
+	if (Object.keys(needs).some(n => /transformer/.test(n))) {
+		needs.typescript = flamework.typescript;
+		needs["roblox-ts"] = compiler;
+	}
+	fs.writeFileSync(file, JSON.stringify({ name: own.name, version: own.version, private: true, main: own.main, types: own.types, typings: own.typings, dependencies: needs, overrides: types }, null, "\t"));
+	for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".npmrc", "pnpm-workspace.yaml"]) fs.rmSync(path.join(path.dirname(file), lock), { force: true });
+	execFileSync(NPM[0], [...NPM.slice(1), "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--legacy-peer-deps", "--loglevel=error", `--before=${DAY}`], { cwd: path.dirname(file), stdio: ["ignore", "ignore", "inherit"] });
+	const options = path.join(path.dirname(file), "tsconfig.json");
+	const text = fs.readFileSync(options, "utf8");
+	if (!text.includes('"moduleDetection"') && !/"extends"/.test(text)) fs.writeFileSync(options, text.replace(/"compilerOptions"\s*:\s*\{/, '$& "moduleDetection": "force",'));
+	fs.writeFileSync(done, wants);
+	return dir;
+};
+
+const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
+/// What a compiler says against a project, one line each: `path:line:col: CODE: text`.
+const problems = (text, dir) => {
+	const at = `${dir.replaceAll("\\", "/")}/`;
+	return plain(text).split(/\r?\n/).flatMap(l => {
+		const m = l.match(/^(.*?):(\d+):(\d+) - error (TS\S*|[^:]*?): (.*)$/) ?? l.match(/^(.*?):(\d+):(\d+): error ([^:]+): (.*)$/);
+		return m ? [{ file: m[1].replace(at, ""), line: +m[2], col: +m[3], code: m[4].trim().replace(/^TS roblox-ts$/, "roblox-ts"), text: m[5] }] : [];
+	});
+};
+
+/// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
+const compile = (name, command, dir, config) => {
+	const kept = path.join(dir, `.${name}`);
+	const outs = [config.outDir, "include"].map(o => path.join(dir, o));
+	fs.rmSync(kept, { recursive: true, force: true });
+	for (const o of outs) fs.rmSync(o, { recursive: true, force: true });
+	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
+	const start = Date.now();
+	const done = spawnSync(command[0], [...command.slice(1), "-p", dir], { cwd: dir, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+	const took = Date.now() - start;
+	fs.mkdirSync(kept, { recursive: true });
+	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
+	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
+	return { ok: done.status === 0, said, found: problems(said, dir), took, kept, timeout: done.error?.code === "ETIMEDOUT" };
+};
+
+/// The reason without what is particular to one file, so that equal gaps count together.
+const reason = p => `${p.code}: ${p.text.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"')}`;
+const key = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
+
+const judge = p => {
+	const top = fetchProject(p);
+	const dir = path.join(top, p.dir ?? "");
+	const config = { outDir: "out" };
+	const text = fs.readFileSync(path.join(dir, "tsconfig.json"), "utf8");
+	const other = [...text.replace(/^\s*\/\/.*$/gm, "").matchAll(/"transform"\s*:\s*"([^"]+)"/g)].map(m => m[1]).find(t => t !== "rbxts-transformer-flamework");
+	if (other) throw new Error(`it needs the transformer ${other}`);
+	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
+	if (out) config.outDir = out[1];
+	const right = compile("stock", ["node", stock, "build"], dir, config);
+	const ours = compile("bloodmoon", [exe], dir, config);
+	const r = { p, right, ours, causes: new Map(), detail: [] };
+	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
+	/// It stops without naming a place in the code.
+	const stops = () => {
+		if (ours.ok || ours.timeout || ours.found.length > 0) return;
+		const line = plain(ours.said).trim().split("\n")[0];
+		add(`refused: ${line.replace(/ pc=\S+/, "").replaceAll(dir.replaceAll("\\", "/"), "").replace(/^\S+\.d\.ts: /, "").replace(/\d+/g, "N").slice(0, 160)}`, line);
+	};
+	if (ours.timeout) add("takes over five minutes", "takes over five minutes");
+	if (right.ok) {
+		if (!ours.ok) {
+			for (const e of ours.found) add(`refused: ${reason(e)}`, `${key(e)}: ${e.text}`);
+			stops();
+			return { ...r, is: "refused" };
+		}
+		const wanted = walk(right.kept);
+		const made = new Set(walk(ours.kept));
+		r.files = wanted.filter(f => /^(?!include).*\.luau?$/.test(f)).length;
+		for (const f of wanted) {
+			if (!made.delete(f)) { add(`missing: ${path.extname(f)}`, `missing ${f}`); continue; }
+			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").split("\n"));
+			const i = a.findIndex((l, n) => l !== b[n]);
+			if (i < 0 && a.length === b.length) continue;
+			const n = i < 0 ? a.length : i;
+			add(`different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
+		}
+		for (const f of made) add(`extra: ${path.extname(f)}`, `extra ${f}`);
+		const luau = [...r.causes.keys()].some(why => !/^(different declarations|(missing|extra): \.ts)$/.test(why));
+		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : "different declarations" };
+	}
+	if (ours.ok) { add("accepted, though roblox-ts refuses it", right.said.trim().slice(0, 600)); return { ...r, is: "accepted" }; }
+	stops();
+	const theirs = new Set(right.found.map(key));
+	const mine = new Set(ours.found.map(key));
+	for (const e of ours.found) if (!theirs.has(key(e))) add(`also refuses: ${reason(e)}`, `only Bloodmoon: ${key(e)}: ${e.text}`);
+	for (const e of right.found) if (!mine.has(key(e))) add(`misses: ${reason(e)}`, `only roblox-ts: ${key(e)}: ${e.text}`);
+	if (right.found.length === 0) {
+		// It stops before it compiles, for how the project is set up. So must Bloodmoon.
+		r.detail.push(plain(right.said).trim().slice(0, 600));
+		return { ...r, is: "roblox-ts stops" };
+	}
+	return { ...r, is: r.causes.size ? "refused for another reason" : "same refusals" };
+};
+
+if (!args.includes("--no-build")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+const results = [];
+for (const p of json(path.join(here, "public.json")).filter(p => !only || p.repo.toLowerCase().includes(only.toLowerCase()))) {
+	try {
+		results.push(judge(p));
+	} catch (e) {
+		results.push({ p, is: "not run", causes: new Map(), detail: [], why: String(e.message ?? e).split("\n")[0] });
+	}
+	const r = results.at(-1);
+	r.shown = `${r.is.padEnd(26)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
+	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
+	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
+}
+const causes = new Map();
+for (const r of results) for (const [why, n] of r.causes) {
+	const c = causes.get(why) ?? { projects: 0, times: 0 };
+	c.projects++;
+	c.times += n;
+	causes.set(why, c);
+}
+const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
+const good = is => is === "same" || is === "same refusals";
+const alike = results.filter(r => good(r.is)).length;
+const table = path.join(here, "public.txt");
+const before = new Map((fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").split(/\r?\n/).flatMap(l => {
+	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
+	return m ? [[m[2], m[1]]] : [];
+}));
+const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
+const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
+const causesShown = `What makes the others differ: projects, times, cause\n${ranked.join("\n")}\n`;
+if (!only) console.log(`\n${alike} of ${results.length} projects come out the same\n\n${causesShown}`);
+if (!only && args.includes("--save")) fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${alike} of ${results.length} projects come out the same\n\n${results.map(r => r.shown).join("\n")}\n\n${causesShown}`);
+if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
+if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
+if (lost.length || wrong.length) process.exitCode = 1;
