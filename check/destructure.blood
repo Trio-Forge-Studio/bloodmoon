@@ -108,9 +108,12 @@ pub fn Checker.taken_apart(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32,
 }
 
 /// What the item at `n` of an array pattern gets from `ty`, which can be taken apart.
-pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u64, has_default: bool) -> u32 {
-    if ty == ANY { return ANY }
-    if c.is_never(ty) { return NEVER }
+pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n: u64, has_default: bool) -> u32 {
+    if given == ANY { return ANY }
+    if c.is_never(given) { return NEVER }
+    // `{ [K in keyof T]: [K, T[K]] }[keyof T]` has the items of a pair.
+    let ty = given
+    if c.is_open_part(given) && !(c.t.kinds[c.list_of(given)] is .Tuple { .. }) && c.base_bound(a, given) is .Some(b) && c.all_tuples(b) { ty = b }
     let out: Vec<u32> = []
     // A member of a union may be too short for the item, though not all of them.
     let reached = for part in c.t.parts(ty) {
@@ -123,11 +126,11 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: u6
         if kind is .Tuple { items, form } {
             if n < c.tuple_fixed(items, form) {
                 out.push(c.tuple_reads(a, items, form)[n])
-            } else if c.tuple_fixed(items, form) < items.len() {
-                out.push(c.tuple_past(a, c.list_of(part)))
             } else if c.list_of(part) != part && items.len() > 0 {
                 // Past its items, an intersection has only the tuple's number index.
-                out.push(c.t.union(items))
+                out.push(c.element_type(a, c.list_of(part)) ?? UNDEFINED)
+            } else if c.tuple_fixed(items, form) < items.len() {
+                out.push(c.tuple_past(a, c.list_of(part)))
             } else if has_default || reached {
                 out.push(UNDEFINED)
             } else {
@@ -163,8 +166,9 @@ pub fn Checker.item_of_any(mut c: Checker, a: syntax.Ast, base: u32, index: u32,
             found = true
             types.push(c.read_type(p))
         } else {
-            if c.tuple_fixed(items, form) < items.len() { found = true }
-            types.push(c.tuple_past(a, list))
+            if c.tuple_fixed(items, form) < items.len() || list != part { found = true }
+            // In an intersection it is read by the number index.
+            types.push(if list == part { c.tuple_past(a, list) } else { c.element_type(a, list) ?? UNDEFINED })
         }
     }
     if !found { c.report(index, 2339, "Property '$text' does not exist on type '${c.shown(a, base)}'.") }

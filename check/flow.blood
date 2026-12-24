@@ -475,7 +475,14 @@ priv fn Checker.assigned_part(mut c: Checker, a: syntax.Ast, declared: u32, give
     if declared == given || c.is_never(given) { return given }
     let kept: Vec<u32> = []
     let fresh = c.t.kinds[given] is .BoolLit { fresh: true, .. }
+    // Most members are given as they are. Trying each with each takes long in a big union.
+    let same: Set<u32> = Set.new()
+    for g in c.t.parts(given) { let _ = same.insert(g) }
     for p in c.t.parts(declared) {
+        if !fresh && same.contains(p) {
+            kept.push(p)
+            continue
+        }
         for g in c.t.parts(given) {
             if c.assignable(a, g, p) {
                 kept.push(if fresh && p == TRUE { FRESH_TRUE } else if fresh && p == FALSE { FRESH_FALSE } else { p })
@@ -963,9 +970,13 @@ pub fn Checker.item_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u
         for i in items { out.push(c.item_type(a, i, name)) }
         return c.t.union(out)
     }
-    if c.t.kinds[c.list_of(ty)] is .Tuple { items, .. } {
+    let listed = c.t.kinds[c.list_of(ty)].clone()
+    if listed is .Tuple { items, form } {
         let i = std.num.parse_u64(name) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
-        return if i < items.len() { items[i] } else { UNDEFINED }
+        if i < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[i] }
+        // Past its items, an intersection has only the tuple's number index.
+        if c.list_of(ty) != ty { return c.element_type(a, c.list_of(ty)) ?? UNDEFINED }
+        return c.tuple_past(a, ty)
     }
     c.element_type(a, ty) ?? ANY
 }

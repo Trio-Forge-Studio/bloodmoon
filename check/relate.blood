@@ -141,7 +141,15 @@ pub fn Checker.normal(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         // The flow graph has several of these.
         .Never => NEVER
         .Any => ANY
-        .Access { .. } => c.simpler(a, id) ?? id
+        .Access { .. } => {
+            let at = id
+            for _ in 0..50 {
+                let .Some(next) = c.simpler(a, at) else { break }
+                if next == at { break }
+                at = next
+            }
+            at
+        }
         .StrLit { fresh: true, .. } | .NumLit { fresh: true, .. } | .BoolLit { fresh: true, .. } | .EnumLit { fresh: true, .. } => c.t.regular(id)
         .Union(_) => {
             let plain = c.t.regular(id)
@@ -329,6 +337,12 @@ pub fn Checker.each_from(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec<u
 pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {
     let targets = c.t.parts(y)
     if targets.contains(x) { return YES }
+    // What waits fits when its bound does. That is quicker to see in a big union than from each
+    // of its members.
+    if targets.len() > 20 && rel != Rel.Same && c.t.kinds[x] is .Cond { .. } {
+        let limit = c.limit_of(a, x) ?? UNKNOWN
+        if c.t.parts(limit).all({ p => targets.contains(p) }) { return YES }
+    }
     for t in targets {
         let out = c.relate(a, rel, x, t, TO_SIDE, state)
         if out != NO { return out }

@@ -205,6 +205,15 @@ pub fn Checker.key_applies(mut c: Checker, a: syntax.Ast, key: u32, by: u32) -> 
 /// what operators on type parameters come to with those bounds.
 pub fn Checker.base_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     if c.ops.bounds.lookup(ty) is .Some(known) { return known }
+    // How deep it goes is counted anew for each question.
+    let outer = std.mem.replace(mut c.ops.gone_through, [])
+    let out = c.inner_bound(a, ty)
+    c.ops.gone_through = move outer
+    out
+}
+
+priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if c.ops.bounds.lookup(ty) is .Some(known) { return known }
     let depth = c.ops.bounding.len()
     if c.ops.bounding.find_index({ b => b.0 == ty }) is .Some(start) {
         // Everything on the way back here is part of the circle.
@@ -212,12 +221,18 @@ pub fn Checker.base_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32>
         c.ops.looped += 1
         return .None
     }
-    if depth > 50 {
+    let deep = c.ops.gone_through.len()
+    let who = c.identity(a, ty)
+    // TypeScript stops at 50, and after 10 at what it has seen, but it does not go through what
+    // it has worked out before. So this goes a little further, and never refuses for that.
+    if depth > 200 || deep >= 60 || (deep >= 10 && [w for w in c.ops.gone_through if w == who].len() > 2) {
         c.ops.looped += 1
         return .None
     }
     c.ops.bounding.push((ty, false))
+    c.ops.gone_through.push(who)
     let out = c.find_bound(a, ty)
+    c.ops.gone_through.truncate(deep)
     let circular = c.ops.bounding[depth].1
     c.ops.bounding.truncate(depth)
     if circular && c.t.kinds[ty] is .Param { sym, name, .. } && name != "this" {
@@ -234,12 +249,12 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
     match kind {
         .Param { name, bound, .. } => {
             let .Some(b) = bound else { return .None }
-            if name == "this" { .Some(b) } else { c.base_bound(a, b) }
+            if name == "this" { .Some(b) } else { c.inner_bound(a, b) }
         }
         .Union(items) => {
             let out: Vec<u32> = []
             for i in items {
-                let .Some(b) = c.base_bound(a, i) else { return .None }
+                let .Some(b) = c.inner_bound(a, i) else { return .None }
                 out.push(b)
             }
             .Some(c.t.union(out))
@@ -247,7 +262,7 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
         .Inter(items) => {
             let out: Vec<u32> = []
             for i in items {
-                if c.base_bound(a, i) is .Some(b) { out.push(b) }
+                if c.inner_bound(a, i) is .Some(b) { out.push(b) }
             }
             if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
         }
@@ -255,26 +270,27 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
         .Tpl { texts, types } => {
             let out: Vec<u32> = []
             for i in types {
-                let .Some(b) = c.base_bound(a, i) else { return .Some(STR) }
+                let .Some(b) = c.inner_bound(a, i) else { return .Some(STR) }
                 out.push(b)
             }
             .Some(c.template_type(texts, out))
         }
         .Casing { how, of } => {
-            let .Some(b) = c.base_bound(a, of) else { return .Some(STR) }
+            let .Some(b) = c.inner_bound(a, of) else { return .Some(STR) }
             .Some(if b == of { ty } else { c.casing_type(a, how, b) })
         }
         .Access { object, index } => {
-            if c.simpler(a, ty) is .Some(s) { return c.base_bound(a, s) }
-            let .Some(from) = c.base_bound(a, object) else { return .None }
-            let .Some(by) = c.base_bound(a, index) else { return .None }
+            if index == NEVER { return .Some(NEVER) }
+            if c.simpler(a, ty) is .Some(s) { return c.inner_bound(a, s) }
+            let .Some(from) = c.inner_bound(a, object) else { return .None }
+            let .Some(by) = c.inner_bound(a, index) else { return .None }
             if from == object && by == index { return .None }
             let .Some(held) = c.access(a, from, by) else { return .None }
-            c.base_bound(a, held)
+            c.inner_bound(a, held)
         }
         .Cond { .. } => {
             let .Some(b) = c.cond_bound(a, ty) else { return .None }
-            c.base_bound(a, b)
+            c.inner_bound(a, b)
         }
         .Mapped { .. } => {
             // TypeScript leaves it as it is, so `T extends { [K in keyof T]: X }` is no circle.
@@ -320,6 +336,7 @@ pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     match kind {
         .Param { bound, .. } => bound
         .Access { object, index } => {
+            if index == NEVER { return .Some(NEVER) }
             if c.simpler(a, ty) is .Some(s) { return .Some(s) }
             if c.limit_of(a, index) is .Some(by) && by != index {
                 if c.access(a, object, by) is .Some(held) { return .Some(c.simpler(a, held) ?? held) }
