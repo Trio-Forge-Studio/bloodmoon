@@ -3,59 +3,81 @@ namespace project
 // Files asked for side by side. Most of the time a call to the file system takes is spent
 // waiting, so this helps even where the rest of a build has one core.
 
-/// How many files to ask for at once, unless the command line says how many cores to use.
-const HANDS: u64 = 4
+/// How many of `count` files one of `cores` tasks takes.
+priv fn share_of(count: u64, cores: u64) -> u64 { std.num.max((count + cores - 1) / cores, 1) }
 
-/// How many of `count` files one task takes.
-priv fn share_of(count: u64, cores: u64) -> u64 {
-    let hands = if cores == 0 { HANDS } else { cores }
-    std.num.max((count + hands - 1) / hands, 1)
+/// The project's own files, to parse on several cores: whoever is free takes the next one.
+pub struct Ahead {
+    paths: Vec<str>
+    next: std.sync.Atomic<u64>
 }
 
-/// The text of each file in `paths`. One that cannot be read is left out: whoever needs it
-/// reads it again, and says why.
-pub fn read_ahead(paths: Vec<str>, cores: u64) -> Map<str, str> needs { std.sys.Fs, std.tasks.Tasks } {
-    let out: Map<str, str> = Map.new()
-    if cores == 1 || paths.len() < 2 { return out }
-    let texts = std.tasks.par_map_dynamic(paths, share_of(paths.len(), cores)) { path => text_at(path) }
-    let i: u64 = 0
-    for text in move texts {
-        if text is .Some(held) { out.insert(paths[i].clone(), held) }
-        i += 1
+/// Declarations and JSON files are read in ways of their own.
+pub fn Ahead.new(paths: Vec<str>) -> Ahead {
+    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], next: std.sync.Atomic.new(0) }
+}
+
+/// Parses files until none is left, on all but one of the cores.
+pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<syntax.Ast>> needs { std.sys.Fs, std.tasks.Tasks } {
+    let hands = [i for i in 1..cores]
+    std.tasks.par_map_dynamic(hands, 1) { _ => w.work() }
+}
+
+/// Parses files until none is left. One that cannot be read, or not to its end, is left out:
+/// whoever needs it reads it again, and says why.
+pub fn Ahead.work(w: Ahead) -> Vec<syntax.Ast> needs { std.sys.Fs } {
+    let out: Vec<syntax.Ast> = []
+    loop {
+        let i = w.next.fetch_add(1, .Relaxed)
+        if i >= w.paths.len() { return move out }
+        let tree = tree_at(w.paths[i])
+        if move tree is .Some(read) { out.push(move read) }
+    }
+}
+
+/// Those trees, by path.
+pub fn by_path(move found: Vec<Vec<syntax.Ast>>) -> Map<str, syntax.Ast> {
+    let out: Map<str, syntax.Ast> = Map.new()
+    for trees in move found {
+        for t in move trees { out.insert(t.files[0].path.clone(), move t) }
     }
     out
 }
 
-/// The texts of the program's own files that are not in `changed`, by path.
-pub fn texts_of(a: syntax.Ast, changed: Map<str, str>) -> Map<str, str> {
-    let out: Map<str, str> = Map.new()
-    for f in a.files {
-        if f.origin == syntax.Origin.Module && !changed.contains(f.path) { out.insert(f.path.clone(), f.text.clone()) }
-    }
-    out
-}
-
-priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
-    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+priv fn tree_at(path: str) -> Option<syntax.Ast> needs { std.sys.Fs } {
+    try { .Some(syntax.parse_file(syntax.Ast.new(), path, std.sys.Fs.read_text(path)?)?) } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None
+        syntax.Syntax { .. } => .None
     }
 }
 
-/// Writes files, by path and text, as `put_file` does. They are compared side by side, and
-/// written one after the other, in order.
-pub fn put_files(files: Vec<(str, str)>, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
-    if cores == 1 || files.len() < 2 {
-        for f in files { put_file(f.0, std.bytes.of_str(f.1))? }
-        return
+/// Takes from `a` the trees of the files after the first `count`, but for those in `changed`.
+/// What is left are the declarations a program begins with, as before it was read.
+pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map<str, syntax.Ast> {
+    let out: Map<str, syntax.Ast> = Map.new()
+    for i in count..a.files.len() {
+        let path = a.files[i].path.clone()
+        if changed.contains(path) { continue }
+        let one = syntax.Ast.new()
+        one.take_file(mut a, i)
+        out.insert(move path, move one)
     }
-    let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => holds(f.0, f.1) }
+    a.keep_files(count)
+    for i in 0..a.files.len() { a.files[i].links = Map.new() }
+    out
+}
+
+/// Writes files, by path and text, as `put_file` does. They are compared side by side, but for
+/// those in `there`, which are known to be right, and written one after the other, in order.
+pub fn put_files(files: Vec<(str, str)>, there: Set<str>, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    let same = std.tasks.par_map_dynamic(files, share_of(files.len(), cores)) { f => there.contains(f.0) || holds(f.0, f.1) }
     // A path can be there twice, and then what was found of it no longer holds.
     let written: Set<str> = Set.new()
     for i in 0..files.len() {
         if same[i] && (written.len() == 0 || !written.contains(rojo.key(files[i].0))) { continue }
         let _ = written.insert(rojo.key(files[i].0))
-        put_file(files[i].0, std.bytes.of_str(files[i].1))?
+        write_file(files[i].0, std.bytes.of_str(files[i].1))?
     }
 }
 

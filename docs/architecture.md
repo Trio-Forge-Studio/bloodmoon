@@ -54,10 +54,12 @@ error can: unions list their parts in the order a checker made them. So when any
 the first group's checker goes on alone through every file, in the order one core has. Projects
 with `declaration` are not split, for the same reason.
 
-The groups follow from the files alone, never from how busy the machine is. `--cores N` makes N
-groups whatever the size, and `node golden/cores.mjs EXE PROJECT...` holds that a project comes
-out the same with 1 to 4, also with random mistakes in it. Run it when you make the lowering or
-the checker remember something new from one file to the next.
+The groups follow from the files alone, never from how busy the machine is. Only a program of some
+size is split, and only on Windows: on Linux several groups took more than twice the processor time
+of one, for reasons still to be found (`Options.hands`). `--cores N` makes N groups anywhere, and
+`node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
+with random mistakes in it. Run it when you make the lowering or the checker remember something new
+from one file to the next.
 
 ### The order of evaluation
 

@@ -155,19 +155,24 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, cores: u64) -> bool {
 pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.tasks.Tasks } {
     let .Some(old) = held.pasts.lookup(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
-    if options.cores != 1 && std.tasks.Tasks.width() > 1 && is_most(p.ast, reached, options.cores) { return .None }
+    if options.hands() != 1 && std.tasks.Tasks.width() > 1 && is_most(p.ast, reached, options.cores) { return .None }
     let made: Vec<Lowered> = []
     let anew: Vec<u64> = []
+    let hands = options.hands()
+    let rest = [router.translator.output(p.ast.files[i].path) for i in p.order if !reached.contains(i)]
+    let texts = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { path => text_at(path) }
+    let n: u64 = 0
     for i in p.order {
         if reached.contains(i) {
             anew.push(i)
             made.push(Lowered { file: i, text: "", diags: [], warnings: [] })
             continue
         }
-        let text = std.sys.Fs.read_text(router.translator.output(p.ast.files[i].path)) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
+        let text = std.mem.take(mut texts[n]) ?? { return .None }
+        n += 1
         let .Some(was) = old.files.lookup(p.ast.files[i].path) else { return .None }
         if known_digest(text) != was.made { return .None }
-        made.push(Lowered { file: i, text: move text, diags: [], warnings: [] })
+        made.push(Lowered { file: i, text: move text, is_there: true, diags: [], warnings: [] })
     }
     if anew.len() > 0 {
         let checker = check.check_some(p.ast, anew)
@@ -187,6 +192,10 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     }
     held.anew = anew.len()
     .Some(made)
+}
+
+priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
 /// Keeps what a build that was right made of `p`.
