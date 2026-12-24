@@ -5,6 +5,7 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | Where | What |
 |---|---|
 | `testing/*.blood` | The command: finds the specs, compiles, starts the Luau machine, says what failed, watches |
+| `testing/watch.blood` | `--watch`: runs again only the specs that loaded what changed |
 | `testing/luau/host.luau` | The only Luau that knows the machine it runs in: reading files, `require`, the clock |
 | `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
 | `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails |
