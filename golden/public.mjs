@@ -13,7 +13,9 @@
 // which roblox-ts loads. It, `@rbxts/compiler-types` and `@rbxts/types` have the versions that
 // go with the pinned roblox-ts, as in a project that updates it. For the same reason an older
 // `tsconfig.json` gets `"moduleDetection": "force"`, without which roblox-ts stops.
-// A project with any other transformer is not run. One of many places has in `config` the file
+// `rbxts-transform-debug` is the build of `oracle-transformers`, and every transformer uses the
+// TypeScript of the project, without which it crashes. A project with one that Bloodmoon does
+// not have is not run. One of many places has in `config` the file
 // that one of them is compiled with.
 import fs from "node:fs";
 import path from "node:path";
@@ -30,6 +32,8 @@ const option = name => args.find(a => a.startsWith(`--${name}=`))?.split("=")[1]
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const only = args.find(a => !a.startsWith("--"));
 const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
+/// The transformers that are built in, but Flamework's.
+const BUILT_IN = ["rbxts-transform-debug"];
 const pinned = json(path.join(root, "oracle/package.json")).dependencies;
 const flamework = json(path.join(root, "oracle-flamework/package.json")).dependencies;
 /// Packages are installed as they were on this day, so that every checkout has the same.
@@ -43,6 +47,21 @@ const walk = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: t
 	.map(e => path.relative(dir, path.join(e.parentPath, e.name)).replaceAll("\\", "/"))
 	.sort();
 
+/// The versions that a workspace of pnpm lists by name, for its `catalog:` ones.
+const catalogs = file => {
+	const found = new Map();
+	let list;
+	for (const l of fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/) : []) {
+		if (/^\S/.test(l)) list = /^catalogs?:/.test(l) ? l.startsWith("catalogs") ? "" : "default" : undefined;
+		else if (list !== undefined) {
+			const m = l.match(/^\s+["']?([^"':]+(?:\/[^"':]+)?)["']?:\s*["']?([^"'\s]*)["']?\s*$/);
+			if (m && !m[2]) list = m[1];
+			else if (m) found.set(`${list} ${m[1]}`, m[2]);
+		}
+	}
+	return found;
+};
+
 /// The tools of a project, which its code never imports.
 const TOOL = /^(@types\/node|@typescript-eslint\/|@eslint\/|@commitlint\/|@changesets\/|@antfu\/|@isentinel\/eslint|roblox-ts$|rbxts-build$|typescript$|npm|eslint|prettier|husky|lint-staged|concurrently|jest|ts-node|tsx$|rimraf|simple-git-hooks|bumpp|darklua|rojo|typedoc|shx|cross-env)/;
 
@@ -50,7 +69,7 @@ const TOOL = /^(@types\/node|@typescript-eslint\/|@eslint\/|@commitlint\/|@chang
 const fetchProject = p => {
 	const dir = path.join(store, p.repo.replace("/", "."));
 	const done = path.join(dir, ".fetched");
-	const wants = `${p.commit} 4\n`;
+	const wants = `${p.commit} ${(p.set ?? 1) < 3 ? 4 : 5}\n`;
 	if (fs.existsSync(done) && fs.readFileSync(done, "utf8") === wants) return dir;
 	fs.rmSync(dir, { recursive: true, force: true });
 	fs.mkdirSync(dir, { recursive: true });
@@ -62,19 +81,31 @@ const fetchProject = p => {
 	const file = path.join(dir, p.dir ?? "", "package.json");
 	const own = json(file);
 	const needs = {};
-	for (const [name, version] of Object.entries({ ...own.devDependencies, ...own.peerDependencies, ...own.dependencies })) {
-		if (TOOL.test(name) || /^(workspace|file|link):/.test(version)) continue;
+	const listed = catalogs(path.join(dir, "pnpm-workspace.yaml"));
+	for (const [name, given] of Object.entries({ ...own.devDependencies, ...own.peerDependencies, ...own.dependencies })) {
+		const version = given.startsWith("catalog:") ? listed.get(`${given.slice(8) || "default"} ${name}`) ?? given : given;
+		if (BUILT_IN.includes(name) || TOOL.test(name) || /^(workspace|file|link):/.test(version)) continue;
 		needs[name] = /^(@flamework\/|rbxts-transformer-flamework)/.test(name) ? flamework[name] ?? version : version;
 	}
 	const { "roblox-ts": compiler, ...types } = pinned;
 	Object.assign(needs, types);
-	if (Object.keys(needs).some(n => /transformer/.test(n))) {
+	const built = BUILT_IN.filter(name => own.devDependencies?.[name] ?? own.dependencies?.[name]);
+	if (built.length || Object.keys(needs).some(n => /transformer/.test(n))) {
 		needs.typescript = flamework.typescript;
 		needs["roblox-ts"] = compiler;
 	}
 	fs.writeFileSync(file, JSON.stringify({ name: own.name, version: own.version, private: true, main: own.main, types: own.types, typings: own.typings, dependencies: needs, overrides: types }, null, "\t"));
 	for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".npmrc", "pnpm-workspace.yaml"]) fs.rmSync(path.join(path.dirname(file), lock), { force: true });
 	execFileSync(NPM[0], [...NPM.slice(1), "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--legacy-peer-deps", "--loglevel=error", `--before=${DAY}`], { cwd: path.dirname(file), stdio: ["ignore", "ignore", "inherit"] });
+	for (const name of built) {
+		const from = path.join(root, "oracle-transformers/node_modules");
+		if (!fs.existsSync(path.join(from, name))) execFileSync("node", [path.join(root, "oracle-transformers/setup.mjs")], { stdio: ["ignore", "ignore", "inherit"] });
+		const to = path.join(path.dirname(file), "node_modules");
+		fs.cpSync(path.join(from, name), path.join(to, name), { recursive: true });
+		fs.rmSync(path.join(to, name, "node_modules/typescript"), { recursive: true, force: true });
+		for (const needed of Object.keys(json(path.join(from, name, "package.json")).dependencies ?? {}))
+			if (needed !== "typescript" && !fs.existsSync(path.join(to, needed)) && fs.existsSync(path.join(from, needed))) fs.cpSync(path.join(from, needed), path.join(to, needed), { recursive: true });
+	}
 	const options = path.join(path.dirname(file), p.config ?? "tsconfig.json");
 	if (!fs.existsSync(options)) throw new Error("it has no tsconfig.json at its root");
 	const text = fs.readFileSync(options, "utf8");
@@ -108,6 +139,9 @@ const sorted = text => {
 
 /// Luau without its comments and blank lines, to tell those apart from code that differs.
 const bare = text => text.replace(/--\[(=*)\[[\s\S]*?\]\1\]|--[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\[(=*)\[[\s\S]*?\]\2\]/g, m => (m.startsWith("--") ? "" : m)).split("\n").map(l => l.trimEnd()).filter(l => l).join("\n");
+
+/// The time of the build, which `$compileTime` and `$git` write into the code.
+const TIME = /\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b1[78]\d{8}\b/g;
 
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
 /// What a compiler says against a project, one line each: `path:line:col: CODE: text`.
@@ -146,7 +180,7 @@ const judge = p => {
 	const dir = path.dirname(file);
 	const config = { outDir: "out", name: p.config ? path.basename(file) : "" };
 	const text = fs.readFileSync(file, "utf8");
-	const other = [...text.replace(/^\s*\/\/.*$/gm, "").matchAll(/"transform"\s*:\s*"([^"]+)"/g)].map(m => m[1]).find(t => t !== "rbxts-transformer-flamework");
+	const other = [...text.replace(/^\s*\/\/.*$/gm, "").matchAll(/"transform"\s*:\s*"([^"]+)"/g)].map(m => m[1]).find(t => t !== "rbxts-transformer-flamework" && !BUILT_IN.includes(t));
 	if (other) throw new Error(`it needs the transformer ${other}`);
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
@@ -178,7 +212,7 @@ const judge = p => {
 		r.files = wanted.filter(f => /^(?!include).*\.luau?$/.test(f)).length;
 		for (const f of wanted) {
 			if (!made.delete(f)) { add(`missing: ${path.extname(f)}`, `missing ${f}`); continue; }
-			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").split("\n"));
+			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").replace(TIME, "<time>").split("\n"));
 			const i = a.findIndex((l, n) => l !== b[n]);
 			if (i < 0 && a.length === b.length) continue;
 			const n = i < 0 ? a.length : i;
