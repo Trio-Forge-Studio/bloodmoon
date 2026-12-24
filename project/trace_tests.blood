@@ -129,3 +129,22 @@ test "a build within a build looks at no file twice" {
         assert std.sync.Shared.with_mutex(state) { mut t => t.asked.len() } == 1
     }
 }
+
+test "a file of some age keeps its stamp on this very disk" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-aged")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${real_path(dir.path())}/a.ts"
+        std.sys.write_text(path, "one")?
+        std.sys.Clock.sleep(std.time.millis(2100))
+        let from = begin(Place { path: "${dir.path()}/kept", key: "" }) ?? Start { at: 0, dev: 0, is_far: true }
+        let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } { assert std.sys.Fs.read_text(path)? == "one" }
+        let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+        assert !from.is_far
+        // One in many has a time of whole seconds.
+        t.keep_stamps(from.at - STEP, from.dev)
+        assert t.asked[0].stamp != "" || t.asked[0].changed % 1000000000 == 0
+    }
+}
