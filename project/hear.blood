@@ -1,0 +1,121 @@
+namespace project
+
+// Being told of changes by the system instead of asking for them. What it says only picks the
+// questions to ask again, and [[look]] decides as ever. Now and then everything is asked, for
+// the places where the system says nothing: network drives, folders of Windows seen from WSL.
+
+/// How often everything is asked although nothing was told, in nanoseconds.
+const DOUBT: u64 = 10000000000
+/// How long the system may take to tell of a change, in milliseconds.
+const LATE: u64 = 300
+
+/// What is known of the system's watching.
+pub struct Ears {
+    /// The project's folder, really.
+    pub home: str
+    /// The folders it watches, with all in them.
+    pub roots: Vec<str> = []
+    /// Folders it cannot watch.
+    pub refused: Vec<str> = []
+    /// A change came that it had not told of, so it is not relied on any more.
+    pub is_deaf: bool = false
+}
+
+/// Splits `eyes` into those the system tells about and the rest, having it watch more folders
+/// where that takes in more of them.
+pub fn Ears.split(mut e: Ears, eyes: Vec<Asked>, attach: |str| -> bool) -> (Vec<Asked>, Vec<Asked>) needs { std.sys.Fs } {
+    let told: Vec<Asked> = []
+    let rest: Vec<Asked> = []
+    // By folder: whether it is watched. A link leads out of what is.
+    let known: Map<str, bool> = Map.new()
+    for q in eyes {
+        let dir = if q.ask == Ask.Names { q.path.clone() } else { rojo.parent(q.path) }
+        if !known.contains(dir) { known.insert(dir.clone(), e.covers(real_path(dir), attach)) }
+        if known.lookup(dir) == .Some(true) { told.push(q.clone()) } else { rest.push(q.clone()) }
+    }
+    (move told, move rest)
+}
+
+/// Whether the system watches the folder `dir`, now if not before.
+priv fn Ears.covers(mut e: Ears, dir: str, attach: |str| -> bool) -> bool {
+    if e.roots.any({ r => rojo.is_under(dir, r) }) { return true }
+    // The project's folder first. Those around it hold too much that is not the project's.
+    let root = if rojo.is_under(dir, e.home) { e.home.clone() } else { dir.clone() }
+    if (root != e.home && rojo.is_under(e.home, root)) || e.refused.contains(root) { return false }
+    if !attach(root) {
+        e.refused.push(root)
+        return false
+    }
+    e.roots.push(root)
+    true
+}
+
+/// The questions among `eyes` that a change at one of `paths` may answer anew. Only the names of
+/// files and folders are compared, as a system may write what is before them in other ways.
+pub fn touched(eyes: Vec<Asked>, paths: Vec<str>) -> Vec<u64> {
+    let names: Set<str> = Set.new()
+    for p in paths {
+        let at = p.replace("\\", "/")
+        names.insert(leaf(at))
+        names.insert(leaf(rojo.parent(at)))
+    }
+    [i for i in 0..eyes.len() if names.contains(leaf(eyes[i].path))]
+}
+
+priv fn leaf(path: str) -> str { std.text.ascii_lower_str(rojo.base_name(path)) }
+
+/// As [[wait]], but told by `w` of changes to what it can watch.
+pub fn wait_told(mut w: watch.Watch, mut ears: Ears, eyes: Vec<Asked>) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let both = ears.split(eyes, { root => w.attach(root) is .Some(_) })
+    let told = std.mem.take(mut both.0)
+    let rest = std.mem.take(mut both.1)
+    // What changed while the build ran, or before a folder was watched.
+    let is_new = look(mut told, true)
+    if look(mut rest, true) { is_new = true }
+    let asked_at = std.sys.Clock.now()
+    let batch: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    while !is_new {
+        let pause = if rest.len() > 0 || ears.is_deaf { PAUSE.to_u64() } else { DOUBT / 1000000 }
+        batch.clear()
+        lost.clear()
+        hear(mut w, mut ears, mut batch, mut lost, pause)
+        if lost.len() > 0 || ears.is_deaf {
+            is_new = look(mut told, lost.len() > 0)
+        } else if batch.len() > 0 {
+            let some = touched(told, [e.path.clone() for e in batch])
+            is_new = look_at(mut told, some, true)
+        }
+        if rest.len() > 0 && look(mut rest, false) { is_new = true }
+        if is_new || std.sys.Clock.now() - asked_at < DOUBT { continue }
+        asked_at = std.sys.Clock.now()
+        if look(mut told, true) {
+            is_new = true
+            // It may be about to tell.
+            batch.clear()
+            hear(mut w, mut ears, mut batch, mut lost, LATE)
+            if batch.len() == 0 && lost.len() == 0 { ears.is_deaf = true }
+        }
+    }
+    loop {
+        std.sys.Clock.sleep(std.time.millis(QUIET))
+        let is_more = look(mut told, false)
+        if look(mut rest, false) { is_more = true }
+        if !is_more { return }
+    }
+}
+
+/// Waits for the system to tell of something, `pause` milliseconds at most.
+priv fn hear(mut w: watch.Watch, mut ears: Ears, mut batch: Vec<watch.Event>, mut lost: Vec<watch.Overflow>, pause: u64) needs { std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    if ears.is_deaf {
+        std.sys.Clock.sleep(std.time.millis(pause.to_i64()))
+        return
+    }
+    let _ = w.next_batch(mut batch, pause) catch {
+        std.sys.IoError { .. } => {
+            ears.is_deaf = true
+            batch.len()
+        }
+    }
+    let _ = w.take_overflow(mut lost)
+}

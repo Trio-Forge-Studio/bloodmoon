@@ -18,23 +18,52 @@ pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } c
 
 /// Builds the project that `args` name, now and after each change. Returns, with an exit status,
 /// only when the project cannot be read to begin with.
-pub fn watch(args: Vec<str>, here: str, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+pub fn keep_building(args: Vec<str>, here: str, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
     try { try_project(args, here)? } catch {
         why => {
             std.sys.Stdio.eprintln(why.show(style))
             return 1
         }
     }
-    let held = Held { is_kept: true }
-    let news = "Starting compilation in watch mode..."
-    loop {
-        if !say(news, style) { return 1 }
-        let eyes = watched_build(args, here, style, mut held)
-        let wrong = eyes.1
-        if !say("Found $wrong error${if wrong == 1 { "" } else { "s" }}. Watching for file changes.", style) { return 1 }
-        wait(mut eyes.0)
-        news = "File change detected. Starting incremental compilation..."
+    let r = Rounds { args: args.clone(), here: here.clone(), style, held: Held { is_kept: true } }
+    let polls = try { command(args, here)?.polls } catch { Refused { .. } => true }
+    if !polls {
+        try {
+            let w = watch.Watch.open(watch.Config { ignore: ["node_modules", ".git"], coalesce_ms: 20, gitignore: false })?
+            defer watch.Watch.close(move w)
+            let ears = Ears { home: real_path(home_of(args, here)) }
+            while r.next() is .Some(eyes) { wait_told(mut w, mut ears, eyes) }
+            return 1
+        } catch { std.sys.IoError { .. } => {} }
     }
+    // The system has no way to tell, or is not to be asked for it.
+    while r.next() is .Some(eyes) {
+        let all = eyes.clone()
+        wait(mut all)
+    }
+    1
+}
+
+/// The folder of the project.
+priv fn home_of(args: Vec<str>, here: str) -> str needs { std.sys.Fs } { try { rojo.parent(find_config(command(args, here)?)?) } catch { Refused { .. } => here.clone() } }
+
+/// The builds of a watch, one after the other.
+priv struct Rounds {
+    args: Vec<str>
+    here: str
+    style: report.Style
+    held: Held
+    is_first: bool = true
+}
+
+/// Builds, and answers what to look at. Nothing once nobody can hear what it says.
+priv fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    if !say(if r.is_first { "Starting compilation in watch mode..." } else { "File change detected. Starting incremental compilation..." }, r.style) { return .None }
+    r.is_first = false
+    let done = watched_build(r.args, r.here, r.style, mut r.held)
+    let wrong = done.1
+    if !say("Found $wrong error${if wrong == 1 { "" } else { "s" }}. Watching for file changes.", r.style) { return .None }
+    .Some(done.0.clone())
 }
 
 /// Reads the project, but not its code.
@@ -139,9 +168,15 @@ priv fn wait(mut eyes: Vec<Asked>) needs { std.sys.Fs, std.sys.Clock } {
 /// Whether any answer is another one than at the last look. `is_whole` when folders are to be
 /// listed whatever they show of themselves.
 pub fn look(mut eyes: Vec<Asked>, is_whole: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let all = [i for i in 0..eyes.len()]
+    look_at(mut eyes, all, is_whole)
+}
+
+/// [[look]] at only some of `eyes`.
+pub fn look_at(mut eyes: Vec<Asked>, some: Vec<u64>, is_whole: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let limit = std.time.wall_ns() - STEP
     let is_other = false
-    for i in 0..eyes.len() {
+    for i in some {
         let stamp = stamp_of(eyes[i].path, std.i64.MAX) ?? ""
         if stamp != "" && stamp == eyes[i].stamp && !(is_whole && eyes[i].ask == Ask.Names) { continue }
         let now = answer_now(eyes[i].ask, eyes[i].path).0
