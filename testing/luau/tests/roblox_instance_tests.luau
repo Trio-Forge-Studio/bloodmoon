@@ -230,4 +230,95 @@ tests["a server has no RenderStepped"] = function()
 	world(true).env.game:GetService("RunService").RenderStepped:Connect(print)
 end
 
+-- The tree is made when somebody looks at it ------------------------------------------------------------------------
+
+local function place(): any
+	return {
+		name = "Game",
+		class = "DataModel",
+		children = {
+			{ name = "Workspace", class = "Workspace", children = { { name = "Map", class = "Folder" } } },
+			{
+				name = "ReplicatedStorage",
+				class = "ReplicatedStorage",
+				children = {
+					{ name = "a", class = "Folder", children = { { name = "m", class = "ModuleScript", source = "1" } } },
+					{ name = "a", class = "Folder", children = { { name = "m", class = "ModuleScript", source = "2" } } },
+				},
+			},
+		},
+	}
+end
+
+tests["the module of a source is found, also in the second of two folders with one name"] = function()
+	local tree = place()
+	for _ = 1, 2 do
+		local w = world()
+		local game = w.build(tree)
+		local module, folders = w.find_source("2"), game:GetService("ReplicatedStorage"):GetChildren()
+		same(#folders, 2)
+		same(module.Parent, folders[2])
+		same(module, folders[2].m)
+		same(w.source_of(module), "2")
+		same(module:GetFullName(), "ReplicatedStorage.a.m")
+		same(w.find_source("3"), nil)
+		folders[2]:Destroy()
+		same(w.find_source("2"), nil)
+	end
+end
+
+tests["a tree nobody looked at is as whole as any"] = function()
+	local w = world()
+	local game = w.build(place())
+	local new = w.env.Instance.new("Folder")
+	new.Name, new.Parent = "Later", w.env.workspace
+	list(w.env.workspace:GetChildren(), "Camera Map Later")
+	same(#game:GetService("ReplicatedStorage"):GetDescendants(), 4)
+	local copied = w.build(place()):GetService("ReplicatedStorage").a:Clone()
+	same(w.source_of(copied.m), "1")
+	run(w, function()
+		same(game.Workspace:WaitForChild("Map").Name, "Map")
+	end)
+end
+
+tests["what an empty instance gives can be written to"] = function()
+	local part = world().env.Instance.new("Folder")
+	for _, given in { part:GetChildren(), part:GetDescendants(), part:GetTags(), part:GetAttributes() } do
+		given[1] = true
+	end
+	list(part:GetChildren(), "")
+	list(part:GetTags(), "")
+	same(part:GetAttribute("1"), nil)
+end
+
+tests["a world nobody holds is freed"] = function()
+	local held = setmetatable({}, { __mode = "v" })
+	for at = 1, 40 do
+		local w = world()
+		w.build(place())
+		run(w, function()
+			w.env.workspace.ChildAdded:Connect(print)
+			w.env.task.wait(1)
+		end)
+		held[at] = w
+	end
+	-- Lune cannot be told to collect, so this makes garbage until it has.
+	local limit = gcinfo() * 3
+	for _ = 1, 200 do
+		if next(held) == nil or gcinfo() > limit then
+			break
+		end
+		for _ = 1, 100 do
+			table.create(1000, 0)
+		end
+	end
+	local count = 0
+	for _ in held do
+		count += 1
+	end
+	if count > 20 then
+		error(`{count} of 40 worlds are still there`)
+	end
+end
+
 return tests

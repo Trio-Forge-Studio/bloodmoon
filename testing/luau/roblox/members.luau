@@ -16,11 +16,10 @@ local function add(class: string, kind: Kind, list: string)
 	end
 end
 
+-- Those that were not asked for yet.
+local unread: { [string]: string } = {}
 for _, text in texts.classes do
-	local fields = string.split(text, "\t")
-	for at, kind in KINDS do
-		add(fields[1], kind, fields[at + 1])
-	end
+	unread[string.match(text, "^%w+") :: string] = text
 end
 
 -- What the declarations leave out, as it is old or only for plugins, or have in another form.
@@ -40,6 +39,14 @@ add("BasePart", "method", "GetRenderCFrame")
 add("Model", "method", "GetModelCFrame GetModelSize GetPrimaryPartCFrame SetPrimaryPartCFrame")
 
 return function(class: string, name: string): Kind?
+	local text = unread[class]
+	if text then
+		unread[class] = nil
+		local fields = string.split(text, "\t")
+		for at, kind in KINDS do
+			add(class, kind, fields[at + 1])
+		end
+	end
 	local found = names[class]
 	return if found then found[name] else nil
 end

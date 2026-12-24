@@ -10,6 +10,9 @@ local STATE = {}
 -- Roblox warns of a `WaitForChild` without a time limit after this long.
 local LONG_WAIT = 5
 
+-- Stands for every empty table of an instance until something is written to it: most never have any.
+local NOTHING = table.freeze({})
+
 -- The types an attribute can have.
 local ATTRIBUTES = {}
 for name in
@@ -67,6 +70,18 @@ return function(parts: any)
 		return type(value) == "table" and getmetatable(value) == meta
 	end
 
+	-- One of the tables of a state, to write in.
+	local function own(state: any, field: string): any
+		if state[field] == NOTHING then
+			state[field] = {}
+		end
+		return state[field]
+	end
+
+	local function copy_of(held: any): any
+		return if held == NOTHING then held else table.clone(held)
+	end
+
 	-- The first argument of a method: `part.Destroy()` in place of `part:Destroy()` has none.
 	local function self_of(value: any, method: string): any
 		if not is_instance(value) then
@@ -75,25 +90,11 @@ return function(parts: any)
 		return state_of(value)
 	end
 
-	-- Walks a class and those above it.
-	local function each_class(name: string): () -> any
-		local at: string? = name
-		return function()
-			if at == nil then
-				return nil
-			end
-			local class = classes.class(at)
-			-- A class of the project that we do not know still is an Instance.
-			if class == nil then
-				class = { name = at, superclass = "Instance", properties = {}, defaults = {}, unknown = true }
-			end
-			at = class.superclass
-			return class
-		end
-	end
+	-- What `find_behavior` found: by field, class and name.
+	local found_before: { [string]: { [string]: { [string]: any } } } = {}
 
-	local function find_behavior(class: string, field: string, name: string): any
-		for above in each_class(class) do
+	local function search_behavior(class: string, field: string, name: string): any
+		for _, above in classes.chain(class) do
 			local behavior: any = behaviors[above.name]
 			if behavior and behavior[field] and behavior[field][name] then
 				return behavior[field][name]
@@ -102,51 +103,56 @@ return function(parts: any)
 		return nil
 	end
 
-	-- What a script can see as a property, and its name: an old name may stand for another.
-	local function search_property(class: string, name: string): any
-		for above in each_class(class) do
-			local found = above.properties[name]
-			if found then
-				if found.access == "-" then
-					return nil
-				elseif string.sub(found.stored, 1, 1) == "@" then
-					local real = search_property(class, string.sub(found.stored, 2))
-					if real then
-						return real
-					end
-				end
-				return {
-					name = name,
-					kind = found.kind,
-					access = found.access,
-					stored = found.stored,
-					-- Only what is kept in files has a value of its own; the rest the engine works out.
-					class = above.name,
-				}
-			end
+	local function find_behavior(class: string, field: string, name: string): any
+		local of_field = found_before[field]
+		if not of_field then
+			of_field = {}
+			found_before[field] = of_field
 		end
-		return nil
-	end
-
-	local properties: { [string]: { [string]: any } } = {}
-
-	local function find_property(class: string, name: string): any
-		local known = properties[class]
-		if not known then
-			known = {}
-			properties[class] = known
+		local of_class = of_field[class]
+		if not of_class then
+			of_class = {}
+			of_field[class] = of_class
 		end
-		local found = known[name]
+		local found = of_class[name]
 		if found == nil then
-			found = search_property(class, name) or false
-			known[name] = found
+			found = search_behavior(class, field, name) or false
+			of_class[name] = found
 		end
 		return found or nil
 	end
 
+	local find_property = classes.property
+
+	-- The project's tree is large and a spec file sees little of it, so instances are made from it one level at a time, when
+	-- somebody looks at the children of one. Everything reads them through here.
+	local create: (string) -> any
+
+	local function children_of(state: any): { any }
+		local pending = state.pending
+		if pending then
+			state.pending = nil
+			for _, node in pending.nodes do
+				local child = create(node.class)
+				local new = state_of(child)
+				new.name = node.name
+				new.node = node
+				new.parent = pending.object
+				if node.source ~= nil then
+					new.kept = { source = node.source }
+				end
+				if node.children and #node.children > 0 then
+					new.pending = { object = child, nodes = node.children }
+				end
+				table.insert(own(state, "children"), child)
+			end
+		end
+		return state.children
+	end
+
 	-- The default in the database is that of the class itself; one that cannot be created has them of those above it.
 	local function default_of(class: string, found: any): any
-		for above in each_class(class) do
+		for _, above in classes.chain(class) do
 			if above.defaults[found.name] then
 				return property.default(found.kind, classes.default(above, found.name))
 			end
@@ -171,12 +177,12 @@ return function(parts: any)
 			)
 		end
 		-- Kept, so that a table or a value is made once.
-		state.values[found.name] = value
+		own(state, "values")[found.name] = value
 		return value
 	end
 
 	local function find_member(class: string, name: string): (string?, string?)
-		for above in each_class(class) do
+		for _, above in classes.chain(class) do
 			local found = members(above.name, name)
 			if found then
 				return found, above.name
@@ -186,7 +192,7 @@ return function(parts: any)
 	end
 
 	local function is_a(state: any, name: string): boolean
-		for class in each_class(state.class) do
+		for _, class in classes.chain(state.class) do
 			if class.name == name then
 				return true
 			elseif class.unknown and name ~= "Instance" then
@@ -198,7 +204,7 @@ return function(parts: any)
 
 	-- What an unknown class is above Instance nobody asked here, so it is no reason to stop.
 	local function is_value(state: any): boolean
-		for class in each_class(state.class) do
+		for _, class in classes.chain(state.class) do
 			if class.name == "ValueBase" then
 				return true
 			end
@@ -219,7 +225,7 @@ return function(parts: any)
 	end
 
 	local function find_child(state: any, name: string): any
-		for _, child in state.children do
+		for _, child in children_of(state) do
 			if state_of(child).name == name then
 				return child
 			end
@@ -229,7 +235,7 @@ return function(parts: any)
 
 	-- In the order of the tree: a child, then what is in it, then the next child.
 	local function each_descendant(state: any, visit: (any) -> boolean?): boolean
-		for _, child in table.clone(state.children) do
+		for _, child in table.clone(children_of(state)) do
 			if visit(child) or each_descendant(state_of(child), visit) then
 				return true
 			end
@@ -255,7 +261,7 @@ return function(parts: any)
 					opened(object)
 				end
 			)
-			state.signals[name] = found
+			own(state, "signals")[name] = found
 			if state.destroyed then
 				signal.disconnect_all(found)
 			end
@@ -372,7 +378,8 @@ return function(parts: any)
 				end
 				above = state_of(above).parent
 			end
-			local list = state_of(old).children
+			children_of(state_of(old))
+			local list = own(state_of(old), "children")
 			local at = table.find(list, object)
 			if at then
 				table.remove(list, at)
@@ -380,7 +387,8 @@ return function(parts: any)
 		end
 		state.parent = parent
 		if parent then
-			table.insert(state_of(parent).children, object)
+			children_of(state_of(parent))
+			table.insert(own(state_of(parent), "children"), object)
 		end
 		if old then
 			fire(old, "ChildRemoved", object)
@@ -418,28 +426,26 @@ return function(parts: any)
 		end
 	end
 
-	local function create(class: string): any
+	function create(class: string): any
 		local object = setmetatable({}, meta)
 		rawset(object, STATE, {
 			class = class,
 			name = NAMES[class] or class,
 			parent = nil,
-			children = {},
-			values = {},
-			signals = {},
-			property_signals = {},
-			attributes = {},
-			attribute_signals = {},
+			children = NOTHING,
+			values = NOTHING,
+			signals = NOTHING,
+			property_signals = NOTHING,
+			attributes = NOTHING,
+			attribute_signals = NOTHING,
 			-- In the order they were added.
-			tags = {},
+			tags = NOTHING,
 			locked = false,
 			destroyed = false,
 		})
-		for above in each_class(class) do
-			local behavior = behaviors[above.name]
-			if behavior and behavior.begin then
-				behavior.begin(object)
-			end
+		local behavior = behaviors[class]
+		if behavior and behavior.begin then
+			behavior.begin(object)
 		end
 		return object
 	end
@@ -455,12 +461,14 @@ return function(parts: any)
 			state.locked = true
 		end
 		state.destroyed = true
+		-- Nobody has seen these.
+		state.pending = nil
 		for _, group in { state.signals, state.property_signals, state.attribute_signals } do
 			for _, one in group do
 				signal.disconnect_all(one)
 			end
 		end
-		for _, child in table.clone(state.children) do
+		for _, child in table.clone(children_of(state)) do
 			destroy(child)
 		end
 	end
@@ -476,7 +484,7 @@ return function(parts: any)
 	end
 
 	function base.ClearAllChildren(self: any)
-		for _, child in table.clone(self_of(self, "ClearAllChildren").children) do
+		for _, child in table.clone(children_of(self_of(self, "ClearAllChildren"))) do
 			destroy(child)
 		end
 	end
@@ -493,7 +501,7 @@ return function(parts: any)
 	end
 
 	function base.GetChildren(self: any): { any }
-		return table.clone(self_of(self, "GetChildren").children)
+		return table.clone(children_of(self_of(self, "GetChildren")))
 	end
 
 	function base.GetDescendants(self: any): { any }
@@ -506,7 +514,7 @@ return function(parts: any)
 	end
 
 	local function search(state: any, recursive: any, test: (any) -> boolean): any
-		for _, child in state.children do
+		for _, child in children_of(state) do
 			if test(state_of(child)) then
 				return child
 			end
@@ -670,7 +678,7 @@ return function(parts: any)
 		local found = state.property_signals[name]
 		if not found then
 			found = signal.new(name, clock, parts.is_deferred, nil, `{full_name(self)}:GetPropertyChangedSignal("{name}")`)
-			state.property_signals[name] = found
+			own(state, "property_signals")[name] = found
 		end
 		return found
 	end
@@ -706,7 +714,7 @@ return function(parts: any)
 		elseif state.attributes[name] == value then
 			return
 		end
-		state.attributes[name] = value
+		own(state, "attributes")[name] = value
 		if state.attribute_signals[name] then
 			signal.fire(state.attribute_signals[name])
 		end
@@ -720,7 +728,7 @@ return function(parts: any)
 		if not found then
 			local label = `{full_name(self)}:GetAttributeChangedSignal("{name}")`
 			found = signal.new(name, clock, parts.is_deferred, nil, label)
-			state.attribute_signals[name] = found
+			own(state, "attribute_signals")[name] = found
 		end
 		return found
 	end
@@ -731,7 +739,7 @@ return function(parts: any)
 		local state = self_of(self, "AddTag")
 		kind.check(tag, "string", 1, "AddTag")
 		if not table.find(state.tags, tag) then
-			table.insert(state.tags, tag)
+			table.insert(own(state, "tags"), tag)
 			if in_game(self) then
 				parts.tagged(self, tag, true)
 			end
@@ -743,7 +751,7 @@ return function(parts: any)
 		kind.check(tag, "string", 1, "RemoveTag")
 		local at = table.find(state.tags, tag)
 		if at then
-			table.remove(state.tags, at)
+			table.remove(own(state, "tags"), at)
 			if in_game(self) then
 				parts.tagged(self, tag, false)
 			end
@@ -771,17 +779,17 @@ return function(parts: any)
 		local new = state_of(made)
 		copies[object] = made
 		new.name = state.name
-		new.values = table.clone(state.values)
-		new.attributes = table.clone(state.attributes)
-		new.tags = table.clone(state.tags)
+		new.values = copy_of(state.values)
+		new.attributes = copy_of(state.attributes)
+		new.tags = copy_of(state.tags)
 		if state.kept then
 			new.kept = { source = state.kept.source }
 		end
-		for _, child in state.children do
+		for _, child in children_of(state) do
 			local copied = clone(child, copies)
 			if copied then
 				state_of(copied).parent = made
-				table.insert(new.children, copied)
+				table.insert(own(new, "children"), copied)
 			end
 		end
 		return made
@@ -908,7 +916,7 @@ return function(parts: any)
 				before = default_of(state.class, found)
 			end
 			if before ~= kept then
-				state.values[name] = kept
+				own(state, "values")[name] = kept
 				changed(object, name)
 			end
 		end
@@ -962,6 +970,7 @@ return function(parts: any)
 				known[field][name] = value
 			end
 		end
+		table.clear(found_before)
 		known.begin = behavior.begin or known.begin
 		known.arrived = behavior.arrived or known.arrived
 		known.leaves = behavior.leaves or known.leaves
@@ -973,6 +982,32 @@ return function(parts: any)
 		state_of(object).locked = true
 	end
 
+	-- Gives an instance the children of these nodes, without telling anybody: a place is there before its scripts run.
+	function instances.adopt(object: any, nodes: { any })
+		local state = state_of(object)
+		children_of(state)
+		state.pending = { object = object, nodes = nodes }
+	end
+
+	-- The child that was made from a node.
+	function instances.made_from(object: any, node: any): any
+		for _, child in children_of(state_of(object)) do
+			if state_of(child).node == node then
+				return child
+			end
+		end
+		return nil
+	end
+
+	function instances.set_node(object: any, node: any)
+		local state = state_of(object)
+		state.name = node.name
+		state.node = node
+		if node.source ~= nil then
+			instances.kept(object).source = node.source
+		end
+	end
+
 	-- The value of a property without its hooks, and what a program may not set.
 	function instances.get(object: any, name: string): any
 		return state_of(object).values[name]
@@ -981,14 +1016,14 @@ return function(parts: any)
 	function instances.set(object: any, name: string, value: any)
 		local state = state_of(object)
 		if state.values[name] ~= value then
-			state.values[name] = value
+			own(state, "values")[name] = value
 			changed(object, name)
 		end
 	end
 
 	-- Without telling anybody: for one that several names stand for.
 	function instances.set_quiet(object: any, name: string, value: any)
-		state_of(object).values[name] = value
+		own(state_of(object), "values")[name] = value
 	end
 
 	function instances.listeners(found: any): number
@@ -1015,10 +1050,6 @@ return function(parts: any)
 	function instances.kind_of(object: any, name: string): string?
 		local found = find_property(state_of(object).class, name)
 		return if found then found.kind else nil
-	end
-
-	function instances.tags(object: any): { string }
-		return state_of(object).tags
 	end
 
 	return instances

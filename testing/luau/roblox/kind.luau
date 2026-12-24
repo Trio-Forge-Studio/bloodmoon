@@ -1,7 +1,8 @@
 -- What a stand-in is for `typeof` and `type`. A stand-in is a table whose metatable is listed here: a program
 -- that asks must not see a table, or it would copy it or walk through it.
 
-local kinds: { [any]: { name: string, type: string } } = {}
+-- Weak, as each world has a metatable of its own for its instances, and must go with all it has when the run is done with it.
+local kinds: { [any]: { name: string, type: string } } = setmetatable({}, { __mode = "k" }) :: any
 local kind = {}
 
 -- `lua_type` is what `type` gives: "userdata", but "vector" for Vector3.
