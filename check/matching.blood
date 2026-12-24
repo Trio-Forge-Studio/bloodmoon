@@ -754,9 +754,9 @@ priv fn Checker.match_tuple(mut c: Checker, a: syntax.Ast, source: u32, wanted: 
     let fixed = c.tuple_fixed(items, form)
     let alike = n == m_len
     for i in 0..std.num.min(n, m_len) {
-        let x = c.t.elem(form, i) is .Rest | .Variadic
-        let y = c.t.elem(want, i) is .Rest | .Variadic
-        if x != y { alike = false }
+        let x = c.t.elem(form, i)
+        let y = c.t.elem(want, i)
+        if (x is .Rest) != (y is .Rest) || (x is .Variadic) != (y is .Variadic) { alike = false }
     }
     if alike {
         for i in 0..n { c.match_in(a, items[i], wanted[i], mut m) }
@@ -927,8 +927,11 @@ priv fn Checker.match_from(mut c: Checker, a: syntax.Ast, source: u32, target: u
 }
 
 /// The parameters of a signature, with a rest parameter that is a tuple spelled out.
-pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigParam> {
-    let out = c.t.sigs[sig].params.clone()
+pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigParam> { c.spelled_out(a, c.t.sigs[sig].params.clone()) }
+
+/// `params`, with a rest parameter that is a tuple spelled out.
+pub fn Checker.spelled_out(mut c: Checker, a: syntax.Ast, params: Vec<SigParam>) -> Vec<SigParam> {
+    let out = params.clone()
     if out.len() == 0 || !out[out.len() - 1].rest { return out }
     let last = out[out.len() - 1].clone()
     let kind = c.t.kinds[last.ty].clone()
@@ -939,7 +942,7 @@ pub fn Checker.param_list(mut c: Checker, a: syntax.Ast, sig: u32) -> Vec<SigPar
         let label = c.t.forms[form].names.get_cloned(i) ?? ""
         out.push(SigParam { name: move label, ty: items[i], opt: c.t.elem(form, i) is .Opt, rest: false })
     }
-    if fixed < items.len() { out.push(SigParam { name: last.name.clone(), ty: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
+    if fixed < items.len() { out.push(SigParam { name: c.t.forms[form].names.get_cloned(fixed) ?? "", ty: c.tuple_slice(a, items, form, fixed, items.len()), opt: false, rest: true }) }
     out
 }
 
@@ -950,11 +953,14 @@ pub fn Checker.listed_at(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, i: 
         let at = c.t.num_lit("${i - (n - 1)}", false)
         let kind = c.t.kinds[list[n - 1].ty].clone()
         let .Union(lists) = kind else { return c.access(a, list[n - 1].ty, at) }
-        // One of several lists: those too short for this place are not what was meant.
         let types: Vec<u32> = []
         for l in lists {
-            if c.t.kinds[l] is .Tuple { items, form } && c.tuple_fixed(items, form) == items.len() && i - (n - 1) >= items.len() { continue }
-            if c.access(a, l, at) is .Some(ty) { types.push(ty) }
+            // A list that is too short gives `undefined`.
+            if c.t.kinds[l] is .Tuple { items, form } && c.tuple_fixed(items, form) == items.len() && i - (n - 1) >= items.len() {
+                types.push(UNDEFINED)
+            } else if c.access(a, l, at) is .Some(ty) {
+                types.push(ty)
+            }
         }
         return if types.len() == 0 { .None } else { .Some(c.t.union(types)) }
     }
@@ -967,7 +973,7 @@ pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, fro
     let n = list.len()
     if n > 0 && list[n - 1].rest && from + 1 >= n {
         if from + 1 == n { return list[n - 1].ty }
-        return c.array_of(c.element_type(a, list[n - 1].ty) ?? ANY)
+        return c.array_of(c.access(a, list[n - 1].ty, NUM) ?? ANY)
     }
     let least: u64 = 0
     for i in 0..n {

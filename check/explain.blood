@@ -150,10 +150,15 @@ priv fn Checker.only_part(c: Checker, from: u32, to: u32) -> u32 {
     if left.len() == 1 { left[0] } else { to }
 }
 
+/// `ty`, which something is written to, worked out as far as it goes.
+priv fn Checker.simplest_place(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 { if c.t.kinds[ty] is .Access { object, .. } && c.t.kinds[object] is .Mapped { .. } { c.simplest(a, ty) } else { ty } }
+
 /// Says what is wrong with a pair, after what is wrong inside it.
 priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32, code: u32) {
     let from = c.no_infer_of(given) ?? given
     let given_to = c.no_infer_of(wanted) ?? wanted
+    if !c.t.is_called(from) { from = c.simplest(a, from) }
+    if !c.t.is_called(given_to) { given_to = c.simplest_place(a, given_to) }
     let to = c.only_part(from, given_to)
     let told = if c.t.is_called(given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
@@ -246,7 +251,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
 /// Says what inside the pair does not fit.
 priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wanted: u32) {
     let from = c.simplest(a, given)
-    let to = if c.t.kinds[wanted] is .Access { object, .. } && c.t.kinds[object] is .Mapped { .. } { c.simplest(a, wanted) } else { wanted }
+    let to = c.simplest_place(a, wanted)
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
     if source is .Any | .Unknown | .Never || to == NEVER || to == UNKNOWN { return }
@@ -602,6 +607,10 @@ priv fn Checker.tell_tuple(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
     let .Tuple { items: wanted, form: want } = target else { return }
+    if c.has_open_spread(from) && !c.has_open_spread(to) {
+        let least = c.spread_at_least(a, from)
+        if least != from { return c.tell(a, mut say, least, to, 2322) }
+    }
     if c.is_readonly_list(from) && !c.is_readonly_list(to) { return }
     // An array is one rest element.
     let mine: Vec<u32> = []
