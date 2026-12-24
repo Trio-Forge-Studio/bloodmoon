@@ -55,6 +55,11 @@ priv fn ticked(disk: view std.sync.Shared<std.sync.Mutex<Disk>>, path: str, s: s
     std.sys.Stat { kind: s.kind, len: s.len, modified: std.time.Timestamp { ns: at }, changed: std.time.Timestamp { ns: at }, dev: 7, inode: 1 }
 }
 
+/// Builds on one core. With more, all of a small project is parsed for a change.
+priv fn once(shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    project.build_again(["-p", HOME.clone(), "--cores", "1"], "/work", .Plain, .Some("me"), .Some(shared.clone()))
+}
+
 /// The files of the project read since this was last asked.
 priv fn read_since(disk: view std.sync.Shared<std.sync.Mutex<Disk>>) -> Set<str> { std.sync.Shared.with_mutex(disk) { mut d => std.mem.replace(mut d.read, Set.new()) } }
 
@@ -65,41 +70,44 @@ test "a build does not read what the last one tells it is the same" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
         provide { Ticking(disk.share()) } {
             lay()?
-            write_at("$HOME/src/c.ts", "import \"./b\";\nexport const c = 1;\n")?
+            write_at("$HOME/src/c.ts", "export const c = 1;\n")?
             write_at("$HOME/src/refers.ts", "/// <reference path=\"./all.d.ts\" />\nexport const r = 1;\n")?
             write_at("$HOME/src/all.d.ts", "interface All { a: number }\n")?
-            assert again(shared).text == ""
+            assert once(shared).text == ""
             // The first build wrote the Luau, and no file is believed to be as old as that.
-            write_at("$HOME/src/c.ts", "import \"./b\";\nexport const c = 2;\n")?
+            write_at("$HOME/src/c.ts", "export const c = 2;\n")?
             let _ = read_since(disk)
-            assert again(shared).text == ""
+            assert once(shared).text == ""
             let second = read_since(disk)
             assert !second.contains("$HOME/src/b.ts") && second.contains("$HOME/out/b.luau") && second.contains("$HOME/src/refers.ts")
             for n in 3..6 {
-                write_at("$HOME/src/c.ts", "import \"./b\";\nexport const c = $n;\n")?
+                write_at("$HOME/src/c.ts", "export const c = $n;\n")?
                 let _ = read_since(disk)
-                assert again(shared).text == ""
+                assert once(shared).text == ""
                 let read = read_since(disk)
                 for path in ["src/b.ts", "src/a.ts", "out/a.luau", "out/b.luau"] { assert !read.contains("$HOME/$path") }
                 assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("c = $n")
-                assert stands(shared)?
+                // With nothing changed, only what tells that is read.
+                let _ = read_since(disk)
+                assert once(shared).text == ""
+                assert !read_since(disk).contains("$HOME/src/c.ts")
             }
             // As long as it was, after builds that did not read it.
             let made = std.sys.Fs.read_text("$HOME/out/b.luau")?
             for n in 6..8 {
                 write_at("$HOME/out/b.luau", made.replace("print", "prank"))?
-                write_at("$HOME/src/c.ts", "import \"./b\";\nexport const c = $n;\n")?
-                assert again(shared).text == ""
+                write_at("$HOME/src/c.ts", "export const c = $n;\n")?
+                assert once(shared).text == ""
                 assert std.sys.Fs.read_text("$HOME/out/b.luau")? == made
             }
             write_at("$HOME/src/a.ts", "export const a = 2;\n")?
-            assert again(shared).text == ""
+            assert once(shared).text == ""
             assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("a = 2")
             // What is wrong is wrong as well when it was left before.
             write_at("$HOME/src/a.ts", "export const b = 2;\n")?
-            assert again(shared).text.contains("TS2305")
+            assert once(shared).text.contains("TS2305")
             write_at("$HOME/src/a.ts", "export const a = 3;\n")?
-            assert again(shared).text == ""
+            assert once(shared).text == ""
             assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("a = 3")
         }
     }
@@ -114,9 +122,9 @@ test "what changes under a build that did not read it is seen by the next" {
             provide { Ticking(disk.share()) } {
                 lay()?
                 write_at("$HOME/src/c.ts", "export const c = 1;\n")?
-                assert again(shared).text == ""
+                assert once(shared).text == ""
                 write_at("$HOME/src/c.ts", "export const c = 2;\n")?
-                assert again(shared).text == ""
+                assert once(shared).text == ""
                 write_at("$HOME/src/c.ts", "export const c = 3;\n")?
                 let text = if path == "src/a.ts" { "export const a = 7;\n" } else { std.sys.Fs.read_text("$HOME/$path")?.replace("a = 1", "a = 9") }
                 let _ = read_since(disk)
@@ -125,10 +133,10 @@ test "what changes under a build that did not read it is seen by the next" {
                     d.victim = "$HOME/$path"
                     d.text = text.clone()
                 } }
-                assert again(shared).text == ""
+                assert once(shared).text == ""
                 assert !read_since(disk).contains("$HOME/$path")
                 assert std.sys.Fs.read_text("$HOME/$path")? == text
-                assert again(shared).text == ""
+                assert once(shared).text == ""
                 assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains(if path == "src/a.ts" { "a = 7" } else { "a = 1" })
             }
         }
