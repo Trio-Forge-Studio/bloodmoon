@@ -32,7 +32,8 @@ Rojo project or have their own. When the code of one is wrong, those that need i
 
 With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
 TypeScript prints them, only what others can see, and imports by the path of the file they mean. A
-declaration that may come out differently is an error at its place.
+declaration that may come out differently is an error at its place. The `.d.ts` files among the
+sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
@@ -89,7 +90,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   object or a union of several named types nobody wrote, or that waits for a type parameter, a class
   that extends an expression, class expressions, computed names and comments inside types. Write the
   type out.
-- In projects: `.d.ts` files among the sources together with `declaration`,
+- In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
   `declarationMap`, Flamework in projects that refer to each other, transformers but Flamework's,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or

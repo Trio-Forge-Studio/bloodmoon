@@ -170,7 +170,8 @@ priv fn Writer.type_list_by(mut w: Writer, a: syntax.Ast, ids: [u32], between: s
 /// A tuple stays on one line when it is on one in the source.
 priv fn Writer.tuple(mut w: Writer, a: syntax.Ast, id: u32, items: Vec<u32>) {
     let text = a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end].clone()
-    if !text.contains("\n") || items.len() == 0 {
+    // It does so when it makes declarations, but not when it only prints them.
+    if !w.copies && (!text.contains("\n") || items.len() == 0) {
         w.put("[")
         w.type_list_by(a, items, ", ")
         w.put("]")
@@ -217,7 +218,7 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
         .Remove => "-?"
     })
     w.put(": ")
-    if ty is .Some(t) { w.written(a, t) } else { w.put("any") }
+    if ty is .Some(t) { w.written(a, t) } else if !w.copies { w.put("any") }
     w.put(";")
     w.close_block()
 }
@@ -233,9 +234,13 @@ pub fn Writer.type_params(mut w: Writer, a: syntax.Ast, ids: [u32]) {
 }
 
 priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
-    let .TypeParam { name, bound, fallback, is_const } = a.nodes[id].data else { return }
+    let .TypeParam { name, bound, fallback, .. } = a.nodes[id].data else { return }
     w.quiet(a, id)
-    if is_const { w.put("const ") }
+    // `const`, `in` and `out`.
+    let before = a.files[a.file_of(id)].text[a.nodes[id].start..a.nodes[name].start].clone()
+    for word in before.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
+        if word != "" { w.put("$word ") }
+    }
     w.echo(a, name)
     if bound is .Some(b) {
         w.put(" extends ")
@@ -264,6 +269,12 @@ pub fn Writer.members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
 
 /// The name of a member. One that has to be worked out is refused.
 pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
+    if w.copies && a.nodes[key].data is .Computed(expr) && is_entity(a, expr) {
+        w.put("[")
+        w.echo(a, expr)
+        w.put("]")
+        return
+    }
     if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_)) { w.refuse("the name of a member has to be worked out") }
     w.echo(a, key)
 }
@@ -273,8 +284,13 @@ priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
         .MField { key, opt, readonly, ty } => {
             if readonly { w.put("readonly ") }
             w.key(a, key)
-            w.put(if opt { "?: " } else { ": " })
-            if ty is .Some(t) { w.written(a, t) } else { w.put("any") }
+            if opt { w.put("?") }
+            if ty is .Some(t) {
+                w.put(": ")
+                w.written(a, t)
+            } else if !w.copies {
+                w.put(": any")
+            }
             w.put(";")
         }
         .MMethod { key, opt, func } => {
@@ -300,7 +316,7 @@ priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
 
 /// `[name: key]: value;`
 pub fn Writer.index_member(mut w: Writer, a: syntax.Ast, m: u32) {
-    let .MIndex { key, value } = a.nodes[m].data else { return }
+    let .MIndex { key, value, .. } = a.nodes[m].data else { return }
     let text = a.text(m)
     let open = text.find("[") ?? 0
     let before = text[0..open].clone()
@@ -328,6 +344,7 @@ priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_ge
 /// `<T>(a: A): R`.
 pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
     w.head(a, func)
+    if w.copies && a.nodes[func].data is .Func { ret: .None, .. } { return }
     w.put(": ")
     w.answer(a, func)
 }
@@ -366,6 +383,10 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     if a.file_of(p) == w.file && w.has_doc(a.nodes[p].full, a.nodes[p].start) { w.inline_doc(a.nodes[p].full, a.nodes[p].start) }
     if rest { w.put("...") }
     w.binding(a, name)
+    if w.copies && ty is .None {
+        if opt { w.put("?") }
+        return
+    }
     w.put(if opt || (init is .Some(_) && !must) { "?: " } else { ": " })
     // A default before a parameter that has to be given leaves `undefined` to pass.
     w.param_type(a, func, p, name, ty, init, at, (init is .Some(_) && must) || (is_prop && opt))
@@ -439,7 +460,7 @@ priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
 }
 
 /// Whether a comma follows the last item of a list. TypeScript keeps the one of a pattern.
-priv fn ends_in_comma(a: syntax.Ast, last: u32) -> bool {
+pub fn ends_in_comma(a: syntax.Ast, last: u32) -> bool {
     let text = a.files[a.file_of(last)].text
     let newline = false
     let at = syntax.skip_trivia(text, a.nodes[last].end.to_u64(), mut newline) catch { syntax.Syntax { .. } => { return false } }

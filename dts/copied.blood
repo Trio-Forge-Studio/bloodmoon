@@ -1,0 +1,357 @@
+// Translated from TypeScript's emitter.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Declaration files that somebody wrote. roblox-ts does not copy them: TypeScript prints them
+// again, so that they can have other names for the modules they import. Everything stays, in its
+// order. Only the space between things is TypeScript's.
+
+/// A file as TypeScript prints it, or what stands in the way: from where, to where, and why.
+/// `modules` has other names for some of the modules it imports.
+pub fn copied(path: str, text: str, move modules: Map<str, str>) -> Result<str, (u32, u32, str)> {
+    let a = try { syntax.parse_as(syntax.Ast.new(), path, text, .Package)? } catch {
+        syntax.Syntax { at, text: why } => { return .Err((at, at, why)) }
+    }
+    // Nothing here needs a type.
+    let none = syntax.parse_file(syntax.Ast.new(), "none.ts", "") catch { syntax.Syntax { at, text: why } => { return .Err((at, at, why)) } }
+    let w = Writer { c: check.check(none), file: 0, src: text.clone(), copies: true }
+    w.whole_copy(a)
+    if w.diags.len() == 0 && lost(text, w.out) is .Some(at) { return .Err((at, at, "Bloodmoon cannot write the declaration of this yet: it would lose what is here")) }
+    if w.diags.len() > 0 {
+        let n = a.nodes[w.diags[0].node].clone()
+        return .Err((n.start, n.end, w.diags[0].text.clone()))
+    }
+    w.modules = move modules
+    w.out = ""
+    w.fresh = true
+    w.directives = directives(text)
+    w.whole_copy(a)
+    .Ok(w.out.clone())
+}
+
+/// Where `made` first differs from `text` in more than space and the marks between things, such
+/// as at a comment where Bloodmoon does not look for one.
+priv fn lost(text: str, made: str) -> Option<u32> {
+    let i: u64 = 0
+    let j: u64 = 0
+    loop {
+        while i < text.len() && is_between(text.byte(i)) { i += 1 }
+        while j < made.len() && is_between(made.byte(j)) { j += 1 }
+        if i == text.len() && j == made.len() { return .None }
+        if i == text.len() || j == made.len() || text.byte(i) != made.byte(j) { return .Some(i.to_u32()) }
+        i += 1
+        j += 1
+    }
+}
+
+priv fn is_between(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ';' || c == ',' || c == '|' || c == '&' }
+
+const DIRECTIVES: [str; 4] = ["no-default-lib", "path", "types", "lib"]
+
+/// The lines TypeScript writes for the `/// <reference>`s of a file.
+priv fn directives(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let found = syntax.leading_comments(text, 0)
+    for kind in DIRECTIVES {
+        for c in found {
+            if asks_for(c.text) != kind { continue }
+            let what = library.attribute(c.text, kind) ?? ""
+            let line = if kind == "no-default-lib" { "/// <reference no-default-lib=\"true\"/>" } else { "/// <reference $kind=\"$what\" />" }
+            if kind != "no-default-lib" || !out.contains(line) { out.push(line) }
+        }
+    }
+    out
+}
+
+/// Which of `DIRECTIVES` a comment is. `text` is what follows its `//`.
+priv fn asks_for(text: str) -> str {
+    if !text.starts_with("/") || !text[1..].trim_start().starts_with("<reference") { return "" }
+    for kind in ["no-default-lib", "types", "lib", "path"] {
+        if library.attribute(text, kind) is .Some(_) { return kind.clone() }
+    }
+    ""
+}
+
+/// Whether TypeScript reads a comment, and so writes it its own way.
+pub fn is_directive(text: str) -> bool { text.starts_with("///") && text[3..].trim_start().starts_with("<") }
+
+priv fn Writer.whole_copy(mut w: Writer, a: syntax.Ast) {
+    let stmts = a.children(a.files[0].root)
+    for c in syntax.leading_comments(w.src, 0) {
+        if is_directive("//${c.text}") && (asks_for(c.text) == "" || c.text.contains("resolution-mode") || c.text.contains("preserve")) {
+            w.at = a.files[0].root
+            w.refuse("it starts with a comment that is for TypeScript")
+        }
+    }
+    let from = w.header(a, stmts)
+    for d in w.directives {
+        w.put(d)
+        w.end_line()
+    }
+    w.copy_statements(a, stmts, from)
+    w.last_comments(if stmts.len() > 0 { a.nodes[stmts[stmts.len() - 1]].end } else { from })
+}
+
+priv fn Writer.copy_statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: u32) {
+    for s in stmts {
+        w.at = s
+        w.lead(if s == stmts[0] { std.num.max(first, a.nodes[s].full) } else { a.nodes[s].full }, a.nodes[s].start)
+        w.copy_statement(a, s)
+        w.trail(a.nodes[s].end)
+        w.end_line()
+    }
+}
+
+/// Writes the words between two places, with one space after each.
+priv fn Writer.words(mut w: Writer, from: u32, to: u32) {
+    let text = w.src[from..to].clone().replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    if text.contains("/") { w.refuse("it has a comment between its first words") }
+    for word in text.split(" ") {
+        if word != "" { w.put("$word ") }
+    }
+}
+
+priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
+    let start = a.nodes[s].start
+    match a.nodes[s].data {
+        .Var { decls, .. } => {
+            w.words(start, a.nodes[decls[0]].start)
+            for i in 0..decls.len() {
+                let .Decl { name, ty, init, definite } = a.nodes[decls[i]].data else { continue }
+                if i > 0 { w.put(", ") }
+                if !(a.nodes[name].data is .Ident(_)) || definite { w.refuse("it is not a declaration") }
+                w.echo(a, name)
+                w.copy_type(a, ty)
+                w.copy_value(a, init)
+            }
+            w.put(";")
+        }
+        .Func { name, body, mods, .. } => {
+            if body is .Some(_) { w.refuse("it is not a declaration") }
+            if name is .Some(n) {
+                w.words(start, a.nodes[n].start)
+                w.echo(a, n)
+            } else {
+                if !mods.is_default || mods.declared || mods.is_async || mods.is_gen { w.refuse("it is not a declaration") }
+                w.put("export default function ")
+            }
+            w.signature(a, s)
+            w.put(";")
+        }
+        .Class { .. } => w.copy_class(a, s)
+        .Interface { name, type_params, bases, members, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            w.type_params(a, a.list(type_params))
+            w.type_list(a, " extends ", a.list(bases))
+            w.put(" ")
+            w.members(a, members)
+        }
+        .Alias { name, type_params, ty, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            w.type_params(a, a.list(type_params))
+            w.put(" = ")
+            w.written(a, ty)
+            w.put(";")
+        }
+        .Enum { name, members, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            w.put(" ")
+            w.copy_enum(a, members)
+        }
+        .Namespace { name, body, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            let at = body
+            while a.nodes[at].data is .Namespace { name: inner, body: next, .. } {
+                w.put(".")
+                w.echo(a, inner)
+                at = next
+            }
+            if a.nodes[at].start == a.nodes[at].end { w.put(";") } else { w.copy_body(a, at) }
+        }
+        .Global(body) => {
+            w.put("declare global")
+            w.copy_body(a, body)
+        }
+        .ImportAlias { name, target, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            w.put(" = ")
+            w.copy_plain(a, target)
+            w.put(";")
+        }
+        .ImportRequire { name, spec, .. } => {
+            w.words(start, a.nodes[name].start)
+            w.echo(a, name)
+            w.put(" = require(")
+            w.spec(a, spec)
+            w.put(");")
+        }
+        .Import { spec, name, space, items, type_only, bare } => {
+            w.put(if type_only { "import type " } else { "import " })
+            if !bare {
+                if name is .Some(n) { w.echo(a, n) }
+                let lists = w.src[start..a.nodes[spec].start].contains("{")
+                if name is .Some(_) && (space is .Some(_) || lists) { w.put(", ") }
+                if space is .Some(n) {
+                    w.put("* as ")
+                    w.echo(a, n)
+                }
+                if lists { w.specifiers(a, items, true) }
+                w.put(" from ")
+            }
+            w.spec(a, spec)
+            w.put(";")
+        }
+        .ExportDefault(expr) => {
+            w.put("export default ")
+            w.copy_plain(a, expr)
+            w.put(";")
+        }
+        .ExportEquals(expr) => {
+            w.put("export = ")
+            w.copy_plain(a, expr)
+            w.put(";")
+        }
+        .ExportAs(name) => {
+            w.put("export as namespace ")
+            w.echo(a, name)
+            w.put(";")
+        }
+        .ExportList { .. } | .ExportAll { .. } => w.statement(a, s, true)
+        _ => w.refuse("it is not a declaration")
+    }
+}
+
+/// The body of a namespace, with a space before it.
+priv fn Writer.copy_body(mut w: Writer, a: syntax.Ast, body: u32) {
+    let stmts = a.children(body)
+    if stmts.len() == 0 {
+        w.put(" { }")
+        return
+    }
+    w.put(" ")
+    w.open_block()
+    w.copy_statements(a, stmts, 0)
+    w.close_block()
+}
+
+/// `: T`, if there is one.
+priv fn Writer.copy_type(mut w: Writer, a: syntax.Ast, ty: Option<u32>) {
+    let .Some(t) = ty else { return }
+    w.put(": ")
+    w.written(a, t)
+}
+
+/// ` = value`, if there is one.
+priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>) {
+    let .Some(e) = init else { return }
+    w.put(" = ")
+    w.copy_plain(a, e)
+}
+
+/// An expression that can stand in a declaration.
+priv fn Writer.copy_plain(mut w: Writer, a: syntax.Ast, e: u32) {
+    match a.nodes[e].data {
+        .Ident(_) | .Num(_) | .Str(_) | .True | .False | .Null => w.echo(a, e)
+        .Member { object, name, opt: false } => {
+            w.copy_plain(a, object)
+            w.put(".$name")
+        }
+        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => {
+            w.put("-")
+            w.echo(a, expr)
+        }
+        .Binary { left, right, .. } => {
+            let sign = w.src[a.nodes[left].end..a.nodes[right].start].trim().clone()
+            w.copy_plain(a, left)
+            w.put(" $sign ")
+            w.copy_plain(a, right)
+        }
+        _ => w.refuse("it has a value Bloodmoon does not know how to write")
+    }
+}
+
+priv fn Writer.copy_enum(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
+    w.open_block()
+    for i in 0..members.len() {
+        let .EnumMember { key, init } = a.nodes[members[i]].data else { continue }
+        w.at = members[i]
+        w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
+        if w.is_followed(a.nodes[members[i]].end) { w.refuse("a comment follows a member of an enum") }
+        w.key(a, key)
+        w.copy_value(a, init)
+        if i + 1 < members.len() { w.put(",") }
+        w.end_line()
+    }
+    w.close_block()
+}
+
+priv fn Writer.copy_class(mut w: Writer, a: syntax.Ast, s: u32) {
+    let .Class { name, type_params, base, implements, members, decorators, .. } = a.nodes[s].data else { return }
+    let .Some(n) = name else { return w.refuse("the class has no name") }
+    if decorators.len() > 0 { w.refuse("it is not a declaration") }
+    w.words(a.nodes[s].start, a.nodes[n].start)
+    w.echo(a, n)
+    w.type_params(a, a.list(type_params))
+    if base is .Some(b) {
+        if a.nodes[b].data is .Extends { expr, .. } && !is_entity(a, expr) { w.refuse("the class extends an expression") }
+        w.put(" extends ")
+        w.written(a, b)
+    }
+    w.type_list(a, " implements ", a.list(implements))
+    w.put(" ")
+    w.open_block()
+    for m in members {
+        w.at = m
+        w.lead(a.nodes[m].full, a.nodes[m].start)
+        w.copy_member(a, m)
+        w.trail(a.nodes[m].end)
+        w.end_line()
+    }
+    w.close_block()
+}
+
+priv fn Writer.copy_member(mut w: Writer, a: syntax.Ast, m: u32) {
+    let start = a.nodes[m].start
+    match a.nodes[m].data {
+        .CField { key, opt, ty, init, decorators, definite, .. } => {
+            if decorators.len() > 0 || definite { w.refuse("it is not a declaration") }
+            w.words(start, a.nodes[key].start)
+            w.key(a, key)
+            if opt { w.put("?") }
+            w.copy_type(a, ty)
+            w.copy_value(a, init)
+        }
+        .CMethod { key, opt, func, decorators, .. } => {
+            if decorators.len() > 0 { w.refuse("it is not a declaration") }
+            w.words(start, a.nodes[key].start)
+            w.key(a, key)
+            if opt { w.put("?") }
+            w.copy_signature(a, func)
+        }
+        .Ctor { func, mods } => {
+            w.member_mods(mods)
+            w.put("constructor")
+            w.copy_signature(a, func)
+        }
+        .Accessor { key, func, .. } => {
+            w.words(start, a.nodes[key].start)
+            w.key(a, key)
+            w.copy_signature(a, func)
+        }
+        .MIndex { .. } => {
+            w.index_member(a, m)
+            return
+        }
+        _ => w.refuse("it is not a declaration")
+    }
+    w.put(";")
+}
+
+priv fn Writer.copy_signature(mut w: Writer, a: syntax.Ast, func: u32) {
+    if a.nodes[func].data is .Func { body: .Some(_), .. } { w.refuse("it is not a declaration") }
+    w.signature(a, func)
+}
