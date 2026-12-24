@@ -2,7 +2,8 @@
 // Holds what Bloodmoon makes of models and places to what Rojo makes of them: the binary ones among the test files
 // of rbx-dom and those in `golden/place/models/`, or only those whose path has a NAME. For each file:
 //   1. a `.rbxm` of ours against the one Rojo builds from a project whose `$path` is that file, unpacked, chunk by chunk;
-//   2. the `.rbxmx` Rojo builds from our `.rbxm` against the one it builds from the file itself.
+//   2. the `.rbxmx` Rojo builds from our `.rbxm` against the one it builds from its own `.rbxm`. That from the file
+//      itself would lack the defaults that a binary file gives to the instances without a value.
 // Rojo takes a model with one root only, so both read the file with its instances put into a Folder.
 // PROGRAM is `place.tool.main`, built to `oracle-rojo/work/tool` when nothing else is said.
 import fs from "node:fs";
@@ -68,12 +69,12 @@ function check(file) {
 	fs.writeFileSync(`${work}/in.rbxm`, wrapped(fs.readFileSync(`${here}/${file}`), "model"));
 	const refused = rojoBuilds("in.rbxm", "rojo.rbxm");
 	const failed = run(tool, "convert", "in.rbxm", "ours.rbxm");
+	if (refused && failed) console.log(`${file}\n    refused by both: ${refused}\n    ours: ${failed}`);
 	if (refused || failed) return refused && failed ? undefined : `Rojo: ${refused ?? "reads it"}\n    ours: ${failed ?? "reads it"}`;
 	const found = difference(unpack(fs.readFileSync(`${work}/rojo.rbxm`)), unpack(fs.readFileSync(`${work}/ours.rbxm`)));
 	if (found) return found;
-	const again = rojoBuilds("ours.rbxm", "again.rbxmx");
-	if (again) return `Rojo does not read ours: ${again}`;
-	rojoBuilds("in.rbxm", "rojo.rbxmx");
+	const [theirs, again] = [rojoBuilds("rojo.rbxm", "rojo.rbxmx"), rojoBuilds("ours.rbxm", "again.rbxmx")];
+	if (theirs || again) return theirs === again ? undefined : `Rojo does not read ours: ${again ?? theirs}`;
 	const [x, y] = ["rojo.rbxmx", "again.rbxmx"].map(name => fs.readFileSync(`${work}/${name}`, "utf8").split("\n"));
 	const i = x.findIndex((line, i) => line !== y[i]);
 	if (i >= 0 || x.length !== y.length) return `the XML of Rojo, line ${i + 1}:\n    Rojo ${x[i]}\n    ours ${y[i]}`;
