@@ -35,6 +35,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `dts/` | Writes the declarations of a file (`.d.ts`), as TypeScript does |
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
+| `testing/` | `bloodmoon test`, which is still being built: `docs/testing.md` is its design, `testing/README.md` says how the parts meet |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
