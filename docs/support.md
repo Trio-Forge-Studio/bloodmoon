@@ -111,6 +111,12 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## Known differences
 
+Bloodmoon is not a fork. It is written anew in Blood from a reading of roblox-ts's and
+Flamework's source, and checked against what they write. Where roblox-ts does something
+surprising, Bloodmoon does the same, since its output is defined as roblox-ts's. The
+exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
+Bloodmoon refuses those.
+
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
   TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
   still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
@@ -160,6 +166,47 @@ hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both r
 project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
 
 Anything unsupported is an error with its place in the source, never wrong Luau.
+
+## The command
+
+Bloodmoon reads a roblox-ts project as it is: `tsconfig.json`, the Rojo project file and
+`node_modules`, with your `@rbxts` packages where npm put them. It matches `roblox-ts@next`
+and the `@rbxts/compiler-types` that goes with it. Run it where you would run `rbxtsc`:
+
+```sh
+bloodmoon                      # build the project in this folder
+bloodmoon -p path/to/project   # build another one
+bloodmoon -w                   # go on, and build again after each change
+bloodmoon --json               # print problems as JSON
+bloodmoon --cores 1            # use one core: less memory, but longer for a large project
+bloodmoon --version            # its own version, and that of the roblox-ts it matches
+```
+
+It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
+`--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
+`--writeOnlyChanged`, `--writeTransformedFiles`, `--logTruthyChanges`, `--optimizedLoops` and
+`--allowCommentDirectives`. A file that would not change is never written again, with or without
+`--writeOnlyChanged`.
+
+With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
+change to `node_modules` or to the output does not start a build, but the next one takes it in.
+
+The system tells it of changes. Where the system does not, as on some network drives or for Windows
+folders seen from WSL, the first save can take ten seconds to be seen. `--usePolling` asks for the
+files' times instead, which sees every save at once but keeps the processor busy: 4% of one core for
+150 files on a Windows laptop, and 14% for 600, where being told takes less than 1%.
+
+When nothing changed since the last build, Bloodmoon says what that one said and stops. After a
+change it compiles only the files the change can reach, but for projects with `declaration`.
+For this it keeps two small files in `node_modules/.cache/bloodmoon`, which you can delete at any time.
+
+To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
+`node_modules` has `@rbxts/compiler-types`:
+
+```sh
+bloodmoon src/shared/module.ts               # print the Luau
+bloodmoon src/shared/module.ts -o out.luau   # or write it to a file
+```
 
 ## Problems
 
