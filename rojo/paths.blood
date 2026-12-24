@@ -5,8 +5,29 @@ namespace rojo
 /// Whether `p` starts at a root: `/a` or `C:/a`.
 pub fn is_absolute(p: str) -> bool { p.starts_with("/") || p.starts_with("\\") || (p.len() > 1 && p.byte(1) == ':') }
 
+/// Whether `clean` leaves `p` as it is, for sure.
+priv fn is_clean(p: str) -> bool {
+    let n = p.len()
+    if n == 0 || p.byte(0) == '.' { return false }
+    for i in 0..n {
+        let b = p.byte(i)
+        if b == '\\' { return false }
+        if b != '/' { continue }
+        if i + 1 == n { return n == 1 }
+        let next = p.byte(i + 1)
+        if next == '/' || (next == '.' && (i + 2 == n || p.byte(i + 2) is '/' | '.')) { return false }
+    }
+    true
+}
+
+/// What follows `dir` in `path`, when both are clean and `path` is inside.
+priv fn inside(dir: str, path: str) -> Option<str> {
+    if path.len() > dir.len() + 1 && path.byte(dir.len()) == '/' && path.starts_with(dir) && is_clean(dir) && is_clean(path) { .Some(path[dir.len() + 1..].clone()) } else { .None }
+}
+
 /// `p` with `/` for `\`, and without `.`, `a/..` and doubled slashes.
 pub fn clean(p: str) -> str {
+    if is_clean(p) { return p.clone() }
     let text = p.replace("\\", "/")
     let root = if text.starts_with("/") { "/" } else { "" }
     let kept: Vec<str> = []
@@ -28,8 +49,9 @@ pub fn join(base: str, p: str) -> str { if is_absolute(p) { clean(p) } else { cl
 
 /// The last part of a path.
 pub fn base_name(p: str) -> str {
-    let parts = p.split("/")
-    parts[parts.len() - 1].clone()
+    let i = p.len()
+    while i > 0 && p.byte(i - 1) != '/' { i -= 1 }
+    p[i..].clone()
 }
 
 /// The directory holding `p`.
@@ -53,6 +75,7 @@ pub fn ext(p: str) -> str {
 
 /// How to reach `to` from the directory `from`: `""`, `a/b` or `../a`.
 pub fn relative(from: str, to: str) -> str {
+    if inside(from, to) is .Some(rest) { return rest }
     let x = parts_of(from)
     let y = parts_of(to)
     if is_absolute(from) != is_absolute(to) || (is_absolute(from) && x.len() > 0 && y.len() > 0 && x[0].ends_with(":") && x[0] != y[0]) { return to.clone() }
@@ -69,8 +92,10 @@ pub fn parts_of(p: str) -> Vec<str> { p.split("/").filter { part => part != "" &
 
 /// Whether `file` is `dir` or lies under it.
 pub fn is_under(file: str, dir: str) -> bool {
+    if file == dir { return true }
+    if dir.len() > 1 && is_absolute(dir) && is_absolute(file) && is_clean(dir) && is_clean(file) && inside(dir, file) is .None { return false }
     let way = relative(dir, file)
-    file == dir || !(way == ".." || way.starts_with("../") || is_absolute(way))
+    !(way == ".." || way.starts_with("../") || is_absolute(way))
 }
 
 /// `path` as a key: Windows does not tell capitals apart.
@@ -85,6 +110,9 @@ pub fn is_config(path: str) -> bool {
 test "paths are cleaned and related" {
     assert clean("C:\\a\\.\\b\\..\\c\\") == "C:/a/c"
     assert clean("../x/../y") == "../y" && clean("/..") == "/" && clean("a/..") == "."
+    assert clean("/a/.b/..c/d.") == "/a/.b/..c/d." && clean("a//b/./c/..") == "a/b" && clean("/") == "/" && clean("/a/..b/.") == "/a/..b"
+    assert base_name("/a/b") == "b" && base_name("/a/") == "" && base_name("a") == "a"
+    assert is_under("/a", "/") && relative("/", "/a/b") == "a/b" && is_under("C:/a", "C:/") && !is_under("C:/ab", "C:/a") && !is_under("C:/a", "C:/a/b")
     assert join("/a/b", "../c") == "/a/c" && join("/a", "/b") == "/b"
     assert parent("/a") == "/" && parent("/a/b") == "/a" && parent("a") == "."
     assert ext("a/b.d.ts") == ".ts" && ext("/x/.git") == "" && ext("a.b/c") == ""

@@ -71,6 +71,13 @@ pub struct Ops {
     /// By a hash of a type and what was put in it: its place in `mades`.
     priv made: Map<u64, u64> = Map.new()
     priv mades: Vec<Made> = []
+    /// By class or interface with its arguments: its properties, with their types and without.
+    pub props: Map<u32, Vec<Prop>> = Map.new()
+    pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// By symbol: whether it is a class or an interface that is read only once.
+    pub once: Map<u32, bool> = Map.new()
+    /// How many times something was asked for while it was being worked out.
+    pub looped: u64 = 0
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -101,14 +108,13 @@ pub fn Checker.subst(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, a
         let known: view Made = c.ops.mades[at]
         if known.id == id && known.params == params && known.args == args { return known.ty }
     }
-    let told = c.diags.len() + c.later.len()
+    let before = c.stir()
     c.ops.depth += 1
     c.ops.count += 1
     let out = c.subst_kind(a, id, params, args)
     out = c.keep_alias(a, id, out, params, args)
     c.ops.depth -= 1
-    // While an alias or a signature is being worked out, the answer may still change.
-    if c.ops.open == 0 && c.ops.nested == 0 && c.t.filling == 0 && c.busy.len() == 0 && c.diags.len() + c.later.len() == told {
+    if c.is_calm(before) {
         c.ops.made.insert(key, c.ops.mades.len())
         c.ops.mades.push(Made { id, params: params.clone(), args: args.clone(), ty: out })
     }
