@@ -224,6 +224,8 @@ pub const MARK_NARROW: u32 = 20
 pub const MARK_OTHER: u32 = 21
 /// Asks `mentions` for any type parameter.
 pub const ANY_PARAM: u32 = 4294967294
+/// Beside a type parameter: asks `mentions` for what is known, not for what may turn out so.
+pub const SURELY: u32 = 4294967293
 const MARKS: u32 = 4294960000
 /// `never` for something a loop being worked out does not tell yet, or a type parameter nothing
 /// is known of: it is not an error, and no candidate for another.
@@ -392,6 +394,17 @@ pub fn Types.renamed_param(mut t: Types, sym: u32, name: str, bound: Option<u32>
 pub fn Types.inner_param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
     t.intern("p$sym:$limit/", .Param { sym, name: name.clone(), bound })
+}
+
+/// The type parameter `sym` as one that neither `args` nor the signature `sig` has.
+pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, args: Vec<u32>, sig: u32) -> u32 {
+    let limit = if bound is .Some(b) { "$b" } else { "-" }
+    let key = "p$sym:$limit/"
+    loop {
+        let found = t.intern(key.clone(), .Param { sym, name: name.clone(), bound })
+        if !t.sig_mentions(sig, [found, SURELY]) && !args.any({ x => t.mentions(x, [found, SURELY]) }) { return found }
+        key.push("/")
+    }
 }
 
 /// The type of an array literal where it was written: the same as `id`, but told apart, for
@@ -708,7 +721,7 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>)
         return t.any_finds(put.args, params, mut seen) || t.sig_finds(put.sig, params.filter { p => !put.params.contains(p) }, mut seen)
     }
     // What it returns is not known yet, so it may.
-    t.sigs[id].pending || t.finds(t.sigs[id].ret, params, mut seen)
+    (t.sigs[id].pending && !params.contains(SURELY)) || t.finds(t.sigs[id].ret, params, mut seen)
 }
 
 priv fn Types.any_finds(t: Types, ids: Vec<u32>, params: Vec<u32>, mut seen: Set<u32>) -> bool {
