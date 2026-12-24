@@ -1,6 +1,7 @@
 namespace lint
 
-// Comments that switch rules off, as ESLint reads them.
+// Comments that switch rules off, as ESLint reads them. `bloodmoon-disable` and its kin mean the same as
+// `eslint-disable`: ESLint does not look at them, so it cannot complain of rules only we have.
 
 /// Rules are off from one place on, or on again.
 priv struct Switch {
@@ -27,14 +28,15 @@ pub struct Directives {
 pub fn directives_of(a: syntax.Ast, file: u64) -> Directives {
     let text = a.files[file].text
     // Most files have none, and finding every comment is work.
-    if !text.contains("eslint") { return Directives {} }
+    if !text.contains("eslint") && !text.contains("bloodmoon-") { return Directives {} }
     read_directives(text, comments_of(a, file))
 }
 
 priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives {
     let d = Directives {}
     for c in comments {
-        let (label, value) = said(c.text)
+        let (written, value) = said(c.text)
+        let label = if written.starts_with("bloodmoon-") { "eslint-${written["bloodmoon-".len()..]}" } else { written.clone() }
         let one_line = label == "eslint-disable-line" || label == "eslint-disable-next-line"
         if !label.starts_with("eslint") || (!c.block && !one_line) { continue }
         let from = syntax.line_col(text, c.start)
@@ -46,7 +48,7 @@ priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives 
             "eslint-disable-line" | "eslint-disable-next-line" => {
                 let here = label == "eslint-disable-line"
                 if here && from.0 != to.0 {
-                    d.wrong.push((c.start, comment_end(c), "eslint-disable-line comment should not span multiple lines."))
+                    d.wrong.push((c.start, comment_end(c), "$written comment should not span multiple lines."))
                     continue
                 }
                 let line = if here { from.0 } else { to.0 + 1 }
@@ -159,6 +161,13 @@ test "only those of one line work after two slashes" {
     assert !reading("// eslint-disable\na").silences("x", 2, 1) && !reading("/** eslint-disable */\na").silences("x", 2, 1)
     assert reading("// eslint-disable-next-line\na").silences("x", 2, 1)
     assert reading("/* eslint-disable-line\n */ a").wrong.len() == 1
+}
+
+test "ours mean what ESLint's mean" {
+    let d = reading("a // bloodmoon-disable-line x\n// bloodmoon-disable-next-line x\nb\n/* bloodmoon-disable y -- why */ c\n/* eslint-enable y */ d")
+    assert d.silences("x", 1, 1) && !d.silences("x", 2, 1) && d.silences("x", 3, 1)
+    assert d.silences("y", 4, 40) && !d.silences("y", 5, 30)
+    assert reading("/* bloodmoon-disable-line\n */ a").wrong[0].2 == "bloodmoon-disable-line comment should not span multiple lines."
 }
 
 test "a comment can set the level of rules" {
