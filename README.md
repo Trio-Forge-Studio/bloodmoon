@@ -102,7 +102,7 @@ bloodmoon                      # build the project in this folder
 bloodmoon -p path/to/project   # build another one
 bloodmoon -w                   # go on, and build again after each change
 bloodmoon --json               # print problems as JSON
-bloodmoon --cores 1            # use one core, which takes longer and less memory
+bloodmoon --cores 1            # use one core: less memory, but longer for a large project
 ```
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
