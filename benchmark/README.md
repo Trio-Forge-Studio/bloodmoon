@@ -9,15 +9,16 @@ node benchmark/run.mjs                        # the small size, every compiler, 
 node benchmark/run.mjs --sizes small,medium,large --runs 5 --watch --lune
 node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference is added
 node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
-node benchmark/run.mjs --slot ~/dev/bm-slot.sh ...   # on a machine shared with other threads that build
+node benchmark/run.mjs --slot QUEUE ...       # on a machine that builds other things too: lib/slot.mjs
+node benchmark/run.mjs --scenarios leaf --watch --watch-edits leaf   # only the leaf, in builds and in watch mode
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
 
 With `--slot`, the warm-ups, each scenario (its rounds, interleaved across compilers, and the build
-back to the original source) and each watcher wait for a `measure` turn of that script: the builds
-of the other threads end first, and new ones wait for it. A turn lasts up to about 7 minutes (the
+back to the original source) and each watcher wait for a turn alone from the machine's own queue
+script: the builds that run end first, and new ones wait. A turn lasts up to about 7 minutes (the
 medium game with stock timed, or the large one with stock `--untimed`); with stock timed on the
 large game a scenario takes longer, so leave that for a machine of its own.
 
@@ -198,9 +199,10 @@ newest results of each size are kept here; older ones are in the history of git.
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
 | `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
 | `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type"; the next complete series replaces them |
+| `leaf-plain.md` | medium and large, plain, only the leaf edit, in new processes and in watch mode, 3 runs: Bloodmoon f0aed93 (built by Blood 0.0.19) and rbxts-rs, on a busy machine. Which of its lines to trust is said below |
 | `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 
-Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
+Each but `leaf-plain.md` has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
 has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
 edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
@@ -209,6 +211,12 @@ The large game has not changed since stock was timed on it, so the large runs of
 `--untimed roblox-ts-dev,roblox-ts-68648b0`: stock builds each state of the source once, for the
 comparison, and is not timed again. Its times on the large game are those of c1c9e76
 (`git show c1c9e76:benchmark/results/large-plain.md`).
+
+`leaf-plain.md` was measured at a one-minute load of 4 to 10 on 5 cores, against 2 to 4 for the other series.
+Bloodmoon's times for a new process on medium hold (0.43 to 0.55 s). The others show an order of
+size: rbxts-rs on medium ranges from 0.36 to 0.85 s, the first of the three runs on large took both
+compilers twice as long as the next two, and in watch mode the two compilers were timed 25 minutes
+(medium) and an hour and a half (large) apart. The next complete series replaces it.
 
 Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
 as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s
