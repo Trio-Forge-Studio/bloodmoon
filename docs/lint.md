@@ -115,6 +115,14 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `for-direction` | error | | | |
+| `no-compare-neg-zero` | error | | | |
+| `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
+| `no-constant-condition` | error | | | `checkLoops` |
+| `no-dupe-else-if` | error | | | |
+| `no-duplicate-case` | error | | | |
+| `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
+| `no-self-assign` | error | | | `props` |
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here.
 
@@ -148,6 +156,10 @@ same, also in its spaces.
   `any`.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `no-extra-boolean-cast`: after a line that ends without a semicolon, `!!(a = b) ? f() : g()` becomes
+  `;(a = b) ? f() : g()`. None for `if (!!f)` where `f` is a function or a promise that is always there and what
+  follows does not use it: the compiler refuses `if (f)`. None for `!!{ a }.a ? f() : g()` where a statement or
+  the body of an arrow function begins, which would be a block.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
@@ -158,8 +170,9 @@ same, also in its spaces.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
-   and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
-   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and
-   `around` step over them.
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/conditions.blood`.
+   `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
+   `lint/same_code.blood` whether two expressions are the same. ESLint's tree has no parentheses: `bare`
+   and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.

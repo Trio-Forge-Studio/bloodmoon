@@ -1,0 +1,71 @@
+namespace lint
+
+/// `no-self-assign`: something that is given its own value, also a part of a list or an object.
+priv fn no_self_assign(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Assign { op, left, right } = a.nodes[id].data else { return }
+    if op is .Set | .And | .Or | .Nullish { l.self_assigned(a, left, right) }
+}
+
+/// Reports the parts of `value` that `target` gives to themselves.
+priv fn Look.self_assigned(mut l: Look, a: syntax.Ast, target: u32, value: u32) {
+    let left = bare(a, target)
+    let right = bare(a, value)
+    match a.nodes[left].data {
+        .Ident(name) => {
+            if a.nodes[right].data is .Ident(other) && name == other { l.is_itself(a, right) }
+        }
+        .Array(targets) => {
+            let .Array(values) = a.nodes[right].data else { return }
+            for i in 0..std.num.min(targets.len(), values.len()) {
+                // `[...a] = [...a, 1]` changes it.
+                if a.nodes[targets[i]].data is .Spread(_) && i + 1 < values.len() { return }
+                l.self_assigned(a, targets[i], values[i])
+                // Nobody knows which of its values comes next.
+                if a.nodes[values[i]].data is .Spread(_) { return }
+            }
+        }
+        .Spread(expr) => {
+            if a.nodes[right].data is .Spread(other) { l.self_assigned(a, expr, other) }
+        }
+        .Object(targets) => {
+            let .Object(values) = a.nodes[right].data else { return }
+            // A later `...` may write over what stands before it.
+            let from: u64 = 0
+            for i in 0..values.len() { if a.nodes[values[i]].data is .Spread(_) { from = i + 1 } }
+            for t in targets {
+                for v in values[from..] {
+                    let .Some(mine) = part_of(a, t) else { continue }
+                    let .Some(other) = part_of(a, v) else { continue }
+                    if mine.name == other.name { l.self_assigned(a, mine.value, other.value) }
+                }
+            }
+        }
+        .Member { .. } | .Index { .. } => {
+            if a.nodes[right].data is .Member { .. } | .Index { .. } && same_reference(a, left, right) && l.flag("props", true) { l.is_itself(a, right) }
+        }
+        _ => {}
+    }
+}
+
+priv struct Part {
+    name: str
+    value: u32
+}
+
+/// The name and the value of a property that is no method and has no value to fall back on.
+priv fn part_of(a: syntax.Ast, id: u32) -> Option<Part> {
+    match a.nodes[id].data {
+        .Short(name) => .Some(Part { name: a.text(name), value: name })
+        .Prop { key, value } => {
+            let .Some(name) = property_name(a, key) else { return .None }
+            .Some(Part { name, value })
+        }
+        _ => .None
+    }
+}
+
+priv fn Look.is_itself(mut l: Look, a: syntax.Ast, id: u32) {
+    let shown = ""
+    for ch in a.text(id).chars() { if !" \t\r\n".contains("$ch") { shown.push("$ch") } }
+    l.report(a, id, "'$shown' is assigned to itself.", .None)
+}
