@@ -389,26 +389,39 @@ priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
     while c.ops.waiting.len() > 0 {
         let id = c.ops.waiting[c.ops.waiting.len() - 1]
         c.ops.waiting.truncate(c.ops.waiting.len() - 1)
-        let .Some(held) = c.t.delayed.lookup(id) else { continue }
-        if c.ops.nested == 0 { c.ops.filled = 0 }
-        c.ops.filled += 1
-        // TypeScript would only look this deep when asked to.
-        if c.ops.nested >= MAX_NESTED || c.ops.filled > MAX_FILLED {
-            c.t.kinds[id] = .Later("Bloodmoon does not support types nested this deeply")
-            continue
-        }
-        let depth = c.ops.depth
-        c.ops.depth = 0
-        c.ops.nested += 1
-        let raw = c.direct_type(a, held.0)
-        let ty = c.subst(a, raw, c.outer_params(a, held.0), held.1)
-        c.ops.nested -= 1
-        c.ops.depth = depth
-        c.t.kinds[id] = c.t.kinds[ty].clone()
-        if c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
-        if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
-        c.ops.written_as.insert(ty, held.0)
+        c.fill_one(a, id)
     }
+}
+
+/// Works out the delayed reference `id`.
+priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Some(held) = c.t.delayed.lookup(id) else { return }
+    if c.ops.nested == 0 { c.ops.filled = 0 }
+    c.ops.filled += 1
+    // TypeScript would only look this deep when asked to.
+    if c.ops.nested >= MAX_NESTED || c.ops.filled > MAX_FILLED {
+        c.t.kinds[id] = .Later("Bloodmoon does not support types nested this deeply")
+        return
+    }
+    let depth = c.ops.depth
+    c.ops.depth = 0
+    c.ops.nested += 1
+    let raw = c.direct_type(a, held.0)
+    let ty = c.subst(a, raw, c.outer_params(a, held.0), held.1)
+    c.ops.nested -= 1
+    c.ops.depth = depth
+    c.t.kinds[id] = c.t.kinds[ty].clone()
+    if c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
+    if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
+    c.ops.written_as.insert(ty, held.0)
+}
+
+/// Works out the delayed reference `id` now, though an alias is open: a member of it is read.
+pub fn Checker.fill_early(mut c: Checker, a: syntax.Ast, id: u32) {
+    if !(c.t.kinds[id] is .Unknown) || id == UNKNOWN { return }
+    let .Some(at) = c.ops.waiting.find_index({ w => w == id }) else { return }
+    let _ = c.ops.waiting.swap_remove(at) ?? id
+    c.fill_one(a, id)
 }
 
 /// What an alias stands for, before its arguments are known.
@@ -423,9 +436,8 @@ pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: 
         if !c.is_lib(decl) { c.circle(decl, 2456, "Type alias '${c.b.syms[sym].name}' circularly references itself.") }
         body = ANY
     }
-    let name = c.b.syms[sym].name.clone()
     let formal = c.formal(a, sym)
-    body = c.name_body(a, ty, body, name, formal)
+    body = c.name_body(a, ty, body, sym, formal)
     c.ops.bodies.insert(sym, body)
     if c.ops.open == 0 { c.fill_delayed(a) }
     body

@@ -167,12 +167,22 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, giv
     c.tell_pair(a, mut say, from, told, code)
 }
 
+/// Whether what `to` can be is up to who gives its type parameter.
+priv fn Checker.is_param_like(c: Checker, from: u32, to: u32) -> bool {
+    match c.t.kinds[to] {
+        .Param { .. } => true
+        .Access { object, .. } => c.t.kinds[object] is .Param { .. } && !(c.t.kinds[from] is .Access { .. })
+        _ => false
+    }
+}
+
 /// `Type 'x' is not assignable to type 'y'`, or what `code` says instead.
 priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32, code: u32) {
     let source = c.general(a, from, to)
     let given = c.shown(a, source)
     let wanted = c.shown(a, to)
-    if c.t.kinds[to] is .Param { bound, .. } {
+    if c.is_param_like(from, to) {
+        let bound = c.base_bound(a, to)
         let fits = if bound is .Some(b) { c.assignable(a, source, b) || c.assignable(a, from, b) } else { false }
         if fits && bound is .Some(b) {
             let shown = if c.assignable(a, source, b) { given.clone() } else { c.shown(a, from) }
@@ -237,7 +247,15 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
         c.tell_structure(a, mut say, DEFINED, c.t.kinds[DEFINED].clone(), to, target)
         return
     }
+    if source is .Cond { .. } && target is .Cond { .. } && c.alias_args(a, from, to) is .Some(pair) {
+        c.tell_args(a, mut say, pair.args, pair.wanted, pair.how)
+        return
+    }
     if source is .Cond { .. } && c.simple_cond(a, from) is .Some(s) { return c.tell_inside(a, mut say, s, to) }
+    if source is .Access { .. } && !c.t.is_structured(to) && !(target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }) {
+        if c.limit_of(a, from) is .Some(b) && b != UNKNOWN && b != from { c.tell(a, mut say, b, to, 2322) }
+        return
+    }
     if source is .Cond { .. } && !c.t.is_structured(to) && !(target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }) {
         c.tell(a, mut say, c.limit_of(a, from) ?? UNKNOWN, to, 2322)
         return
@@ -260,7 +278,9 @@ pub fn Checker.is_enum_type(c: Checker, ty: u32) -> bool {
 priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
     let out = [i for i in items if i == UNDEFINED]
     for i in items {
-        if i != UNDEFINED { out.push(i) }
+        // `false` was made before `true`.
+        if i == TRUE && items.contains(FALSE) { out.push(FALSE) }
+        if i != UNDEFINED && !out.contains(i) { out.push(i) }
     }
     out
 }

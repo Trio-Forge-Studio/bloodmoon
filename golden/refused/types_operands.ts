@@ -62,9 +62,9 @@ type T51<T> = keyof T extends string ? Str<keyof T> : never;
 type T52<T extends unknown[]> = T[number];
 type T53<T extends unknown[]> = T["length"];
 type T54<T extends Part> = Str<T["name"]>;
-type T55<T extends Part> = Str<T["size"]>; // wording: the lines that say why
+type T55<T extends Part> = Str<T["size"]>;
 type T56<T extends Part, K extends keyof T> = T[K] extends string ? Str<T[K]> : never;
-type T57<T extends Part, K extends keyof T> = Str<T[K]>; // wording: the lines that say why
+type T57<T extends Part, K extends keyof T> = Str<T[K]>;
 type T58 = { a: Str<1>; b(x: Num<"a">): void };
 type T59 = (x: Str<2>) => Num<3>;
 interface T60 { a: Str<1> }
@@ -87,7 +87,7 @@ type T76<T> = T extends Callback ? Parameters<T> : never;
 type T77<T> = ReturnType<T>;
 type T78 = LuaTuple<string>;
 type T79<T extends Record<string, number>> = Num<T[string]>;
-type T80<T extends Part> = { [K in keyof T]: T[K] extends string ? Str<T[K]> : Num<T[K]> }; // wording: the lines that say why
+type T80<T extends Part> = { [K in keyof T]: T[K] extends string ? Str<T[K]> : Num<T[K]> };
 type T81<T, K extends keyof T, L extends keyof T[K]> = T[K][L];
 type T82<T, K extends keyof T, L> = T[K][L];
 type T83<A extends unknown[], B extends unknown[]> = List<[...A, ...B]>;
