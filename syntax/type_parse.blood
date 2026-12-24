@@ -366,6 +366,7 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         return p.finish(from, .TLit(expr))
     }
     if word == "asserts" && p.names_next() { return p.return_type()? }
+    if word == "function" && p.peek(1) == Tok.LParen { return p.jsdoc_function()? }
     if word == "typeof" {
         if p.peek_word(1, "import") {
             p.pos += 1
@@ -554,10 +555,15 @@ priv fn Parser.modifies(p: Parser) -> bool {
     (p.peek(1) is .Word | .Str | .Num | .LBracket) && !p.toks[p.pos + 1].newline
 }
 
-/// Reads the body of an accessor in a type, which has none.
-priv fn Parser.no_body(mut p: Parser) fails { Syntax } {
+/// Reads the body of the accessor `func` in a type, which should have none.
+priv fn Parser.no_body(mut p: Parser, func: u32) fails { Syntax } {
     if !p.at(.LBrace) { return }
     let body = p.block()?
+    let read = p.ast.nodes[func].data.clone()
+    if read is .Func { kind, name, type_params, params, ret, mods, .. } {
+        p.ast.nodes[func].data = .Func { kind, name, type_params, params: params.clone(), ret, body: .Some(body), mods }
+        p.ast.nodes[func].end = p.behind()
+    }
     p.late(p.ast.nodes[body].start, p.ast.nodes[body].end, 1183, "An implementation cannot be declared in ambient contexts.")
 }
 
@@ -578,7 +584,7 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         let key = p.prop_key()?
         let func = p.signature(from, .Method)?
         if p.ast.nodes[func].data is .Func { type_params, params, ret, .. } { p.check_accessor_parts(p.ast.nodes[key].start, p.ast.nodes[key].end, type_params.count, params, ret is .Some(_), is_get) }
-        p.no_body()?
+        p.no_body(func)?
         return p.finish(from, .MAccessor { key, func, is_get })
     }
     let marks = p.modifiers(false)
