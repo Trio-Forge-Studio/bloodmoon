@@ -129,7 +129,9 @@ For each size, variant and compiler, in its own copy of the project:
 - **Leaf edited**: the file the fewest others depend on, among those of every variant, gets a
   constant of its own that changes its Luau but none of its types (`const benchmarkEdit = N`),
   then a build. That is what a change inside a function body costs.
-- **Hub edited**: the same for the file most others import directly.
+- **Hub edited**: the same for the file most others import directly. As its types do not change,
+  a compiler that makes anew only what a change reaches (Bloodmoon from #178) need not touch the
+  files that import it: a change to an exported type would cost more.
 
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
@@ -180,6 +182,7 @@ newest results of each size are kept here; older ones are in the history of git.
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
 | `large-plain.md` | large game (2,401 files), plain, every compiler, Bloodmoon 813cbec |
 | `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
+| `plain-edits.md` | small and medium, plain: leaf and hub edits and watch mode only, Bloodmoon 3086c73 (#178: it makes anew only the files a change reaches) |
 
 Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
