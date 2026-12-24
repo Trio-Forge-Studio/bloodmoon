@@ -1,0 +1,80 @@
+// Translated from TypeScript's `writeCommentRange` (Apache 2.0, (c) Microsoft), and changed.
+namespace lower
+
+// Where a project runs a transformer, roblox-ts compiles what TypeScript's printer made of each file.
+// The code means the same, but the printer lays comments out anew: the lines of a block comment
+// keep their distance to its first one, in spaces, from where the printer puts that.
+
+const STEP: u64 = 4
+
+/// `c` as the printer writes it before `node`, or in the end of `node` if `inside`.
+pub fn printed_comment(a: syntax.Ast, node: u32, inside: bool, c: syntax.Comment) -> syntax.Comment {
+    if !c.block || !c.text.contains("\n") { return c.clone() }
+    let text = a.files[a.file_of(node)].text
+    let start = c.start.to_u64()
+    let line = start
+    while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+    let first = indent_of(text[line..start])
+    let depth = printed_depth(a, node) + (if inside { 1 } else { 0 })
+    let lines: Vec<str> = []
+    for l in c.text.replace("\r\n", "\n").split("\n") {
+        if lines.len() == 0 {
+            lines.push(l.clone())
+            continue
+        }
+        let width = depth * STEP + indent_of(l)
+        let out = ""
+        if width > first {
+            for _ in first..width { out.push(" ") }
+        }
+        out.push(l.trim_start())
+        lines.push(move out)
+    }
+    syntax.Comment { text: std.text.join(lines, "\n"), block: true, start: c.start }
+}
+
+/// How far the text of `s` is from its start, with a tab going to the next multiple of four.
+priv fn indent_of(s: str) -> u64 {
+    let width: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '\t' { width += STEP - width % STEP } else if s.byte(i) == ' ' { width += 1 } else { break }
+        i += 1
+    }
+    width
+}
+
+/// How deep the printer indents the statement `node`.
+priv fn printed_depth(a: syntax.Ast, node: u32) -> u64 {
+    let depth: u64 = 0
+    let at = node
+    loop {
+        let up = a.parent(at)
+        if up == at { return depth }
+        let is_deeper = match a.nodes[up].data {
+            .Block(_) | .Class { .. } | .Object(_) | .Array(_) | .Switch { .. } => true
+            .Case { cond, .. } => cond != .Some(at)
+            // A body without braces goes on a line of its own.
+            .If { yes, no, .. } => !(a.nodes[at].data is .Block(_)) && (yes == at || (no == .Some(at) && !(a.nodes[at].data is .If { .. })))
+            .While { body, .. } | .Do { body, .. } | .For { body, .. } | .ForOf { body, .. } => body == at && !(a.nodes[at].data is .Block(_))
+            _ => false
+        }
+        if is_deeper { depth += 1 }
+        at = up
+    }
+}
+
+test "the printer writes the lines of a comment in spaces" {
+    let text = "{\n\t/* a\n\t\tb\n\t  c */\n\tx;\n}\n"
+    let a = syntax.parse_file(syntax.Ast.new(), "a.ts", text)?
+    let block = a.children(a.files[0].root)[0]
+    let x = a.children(block)[0]
+    let c = syntax.leading_comments(text, a.nodes[x].full)[0].clone()
+    assert printed_comment(a, x, false, c).text == " a\n        b\n      c "
+    // One that starts further in than the printer puts it draws its lines back, as far as they go.
+    let far = "\t\t/* a\n\tb\n\t\t\tc */\n\t\tx;\n"
+    let b = syntax.parse_file(syntax.Ast.new(), "b.ts", far)?
+    let y = b.children(b.files[0].root)[0]
+    let d = syntax.leading_comments(far, b.nodes[y].full)[0].clone()
+    assert printed_comment(b, y, false, d).text == " a\nb\n    c "
+}
