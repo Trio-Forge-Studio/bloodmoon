@@ -2,6 +2,144 @@ namespace place.binary
 
 /// A `.rbxm` with `roots`, or a `.rbxl` when they are what is in a `DataModel`.
 pub fn write(roots: [place.Node], mut kit: place.Kit) -> Vec<u8> fails { place.Wrong } {
-    let _ = (roots.len, kit.pool.blobs.len())
-    fail place.Wrong { text: "Bloodmoon does not write .rbxm yet" }
+    let nodes = in_order(roots)
+    let tables: Vec<Table> = []
+    let table_of: Map<str, u64> = Map.new()
+    let shared: Set<u32> = Set.new()
+    let numbers = Numbers { nodes: [], shared: Map.new() }
+    for i in 0..nodes.len() {
+        let node = nodes[i].node
+        let at = table_of.lookup(node.class) ?? tables.len()
+        if at == tables.len() {
+            table_of.insert(node.class.clone(), at)
+            tables.push(new_table(node.class, mut kit.data))
+        }
+        while numbers.nodes.len() <= node.id { numbers.nodes.push(-1) }
+        numbers.nodes[node.id] = i.to_i32()
+        let row = tables[at].rows.len()
+        tables[at].rows.push(i.to_i32())
+        // Older properties wait: where an instance has the new one too, that counts.
+        let older: Vec<u64> = []
+        for k in 0..node.properties.len() {
+            let p = node.properties[k]
+            if met_at(tables[at], p.name, k) is .None { meet(mut tables[at], p.name, p.value, mut kit, mut shared)? }
+            let .Some(found) = met_at(tables[at], p.name, k) else { continue }
+            if tables[at].goes[found].to.len() == 0 { continue }
+            if blob_of(p.value) is .Some(blob) { let _ = shared.insert(blob) }
+            if tables[at].goes[found].by != "" {
+                older.push(k)
+                continue
+            }
+            let to = tables[at].goes[found].to[0]
+            if has_cell(tables[at].columns[to], row) { continue }
+            while tables[at].columns[to].cells.len() < row { tables[at].columns[to].cells.push(0) }
+            tables[at].columns[to].cells.push(k.to_u32() + 1)
+        }
+        for k in older {
+            let p = node.properties[k]
+            let .Some(found) = met_at(tables[at], p.name, k) else { continue }
+            let now = place.migrated(tables[at].goes[found].by, p.value) ?? p.value.clone()
+            for j in 0..tables[at].goes[found].to.len() {
+                let to = tables[at].goes[found].to[j]
+                if !has_cell(tables[at].columns[to], row) { tables[at].columns[to].moved.insert(row, now.clone()) }
+            }
+        }
+    }
+    let to = Chunks { out: [], scratch: lz4.CompressScratch.new() }
+    to.out.push_bytes(MAGIC)
+    to.out.push_u32_le(tables.len().to_u32())
+    to.out.push_u32_le(nodes.len().to_u32())
+    to.out.push_u64_le(0)
+    numbers.shared = put_shared(mut to, shared, kit.pool)?
+    let by_name: Vec<u64> = [i for i in 0..tables.len()]
+    by_name.sort_by { x, y => tables[x].class.cmp(tables[y].class) }
+    for i in by_name { put_instances(mut to, tables[i], i)? }
+    for i in by_name { put_properties(mut to, tables[i], i, nodes, numbers)? }
+    put_parents(mut to, [p.parent for p in nodes])?
+    put_end(mut to)
+    to.out
+}
+
+/// All instances, each after those in it.
+priv fn in_order(roots: [place.Node]) -> Vec<Placed> {
+    // Found backwards: each before those in it, and the last of these first.
+    let all: Vec<Placed> = []
+    let waiting: Vec<Placed> = [Placed { node, parent: -1 } for node in roots]
+    while (try waiting.pop()) is .Ok(next) {
+        add_children(mut waiting, next, all.len().to_i32())
+        all.push(next)
+    }
+    all.reverse()
+    let last = all.len().to_i32() - 1
+    for i in 0..all.len() {
+        if all[i].parent >= 0 { all[i].parent = last - all[i].parent }
+    }
+    all
+}
+
+priv fn add_children(mut waiting: Vec<Placed>, of: Placed, number: i32) {
+    for node in of.node.children { waiting.push(Placed { node, parent: number }) }
+}
+
+/// Writes the blobs that properties share, in the order of their hashes. Answers the number each has in the file.
+priv fn put_shared(mut to: Chunks, shared: Set<u32>, pool: place.Pool) -> Map<u32, u32> fails { place.Wrong } {
+    let numbers: Map<u32, u32> = Map.new()
+    if shared.len() == 0 { return numbers }
+    let all: Vec<(Vec<u8>, u32)> = [(std.hash.blake3(pool.blobs[blob.to_u64()]).to_vec(), blob) for blob in shared.items_view()]
+    all.sort_by { x, y => std.bytes.cmp(x.0, y.0) }
+    let data: Vec<u8> = []
+    data.push_u32_le(0)
+    data.push_u32_le(all.len().to_u32())
+    for i in 0..all.len() {
+        // The place of a hash, which nobody reads.
+        data.push_bytes(b"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0")
+        place.put_blob(mut data, pool.blobs[all[i].1.to_u64()])
+        numbers.insert(all[i].1, i.to_u32())
+    }
+    put_chunk(mut to, b"SSTR", data)?
+    numbers
+}
+
+priv fn put_instances(mut to: Chunks, t: Table, id: u64) fails { place.Wrong } {
+    let data: Vec<u8> = []
+    data.push_u32_le(id.to_u32())
+    place.put_blob(mut data, t.class)
+    data.push(if t.is_service { 1 } else { 0 })
+    data.push_u32_le(t.rows.len().to_u32())
+    push_referents(mut data, t.rows)
+    // That each of them is the service itself.
+    if t.is_service { data.resize_u8(data.len() + t.rows.len(), 1) }
+    put_chunk(mut to, b"INST", data)?
+}
+
+priv fn put_properties(mut to: Chunks, t: Table, id: u64, nodes: Vec<Placed>, numbers: Numbers) fails { place.Wrong } {
+    let order: Vec<u64> = [i for i in 0..t.columns.len()].filter { i => t.columns[i].name != "Name" }
+    order.sort_by { x, y => t.columns[x].name.cmp(t.columns[y].name) }
+    let before = std.slice.partition_point(order.view_of()) { i => t.columns[i].name < "Name" }
+    let data: Vec<u8> = []
+    for k in 0..order.len() + 1 {
+        data.clear()
+        data.push_u32_le(id.to_u32())
+        if k == before {
+            place.put_blob(mut data, "Name")
+            data.push(1)
+            for i in t.rows { place.put_blob(mut data, nodes[i.to_u64()].node.name) }
+        } else {
+            let c = t.columns[order[if k < before { k } else { k - 1 }]]
+            place.put_blob(mut data, c.written)
+            data.push(c.kind)
+            let cells = Cells { kind: c.kind, column: c, rows: t.rows, nodes }
+            put_column(mut data, cells, t.rows.len(), numbers) catch { place.Wrong { text } => fail place.Wrong { text: "${t.class}.${c.name}: $text" } }
+        }
+        put_chunk(mut to, b"PROP", data)?
+    }
+}
+
+priv fn put_parents(mut to: Chunks, parents: [i32]) fails { place.Wrong } {
+    let data: Vec<u8> = [0]
+    data.push_u32_le(parents.len.to_u32())
+    let all: Vec<i32> = [i.to_i32() for i in 0..parents.len]
+    push_referents(mut data, all)
+    push_referents(mut data, parents)
+    put_chunk(mut to, b"PRNT", data)?
 }

@@ -7,14 +7,18 @@ namespace check
 /// Checks the guard `id`, of the parameter `name` and the type `ty` when it has one.
 pub fn Checker.guard_rules(mut c: Checker, a: syntax.Ast, id: u32, name: str, ty: Option<u32>) {
     let func = a.parent(id)
-    let .Func { params, ret: .Some(ret), .. } = a.nodes[func].data else { return }
-    if ret != id { return }
-    if a.nodes[a.parent(func)].data is .MNew(_) | .TNew { .. } | .Accessor { .. } | .MAccessor { .. } {
+    let taken: Vec<u32> = []
+    let fits = false
+    if a.nodes[func].data is .Func { params, ret: .Some(ret), .. } && ret == id {
+        taken = params.clone()
+        fits = !(a.nodes[a.parent(func)].data is .MNew(_) | .TNew { .. } | .Ctor { .. } | .Accessor { .. } | .MAccessor { .. })
+    }
+    if !fits {
         c.report(id, 1228, "A type predicate is only allowed in return type position for functions and methods.")
         return
     }
     if name == "this" { return }
-    for p in params {
+    for p in taken {
         let .Param { name: own, rest, .. } = a.nodes[p].data else { continue }
         let .Ident(text) = a.nodes[own].data else { continue }
         if text != name { continue }
@@ -30,7 +34,7 @@ pub fn Checker.guard_rules(mut c: Checker, a: syntax.Ast, id: u32, name: str, ty
         return
     }
     let place = guarded_place(a, id, name)
-    for p in params {
+    for p in taken {
         if a.nodes[p].data is .Param { name: own, .. } && binds(a, own, name) {
             c.report_over(id, place, 1230, "A type predicate cannot reference element '$name' in a binding pattern.")
             return
