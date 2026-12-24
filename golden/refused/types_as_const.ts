@@ -17,7 +17,7 @@ print(!true as const);
 print(f1() as const); function f1() { return 1; }
 print((() => 1) as const);
 o.a = 1;
-o["a"] = 1; // differs: the message or its place
+o["a"] = 1;
 o.b[0] = 1;
 o.b.push(1);
 o.c.d = "x";

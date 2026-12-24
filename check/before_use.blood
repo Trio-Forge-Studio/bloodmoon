@@ -1,0 +1,152 @@
+namespace check
+
+// Whether a name has its value where it is used, as far as the order things are written in
+// can tell: TypeScript's `isBlockScopedNameDeclaredBeforeUse`.
+
+/// The block, loop, function or file whose names `decl` is one of.
+pub fn block_of(a: syntax.Ast, decl: u32) -> u32 {
+    let at = a.parent(decl)
+    loop {
+        match a.nodes[at].data {
+            .File(_) | .Func { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .Catch { .. } | .CField { .. } | .StaticBlock(_) => { return at }
+            .Block(_) => {
+                if !(a.nodes[a.parent(at)].data is .Func { .. } | .StaticBlock(_)) { return at }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+/// The class around `id`, or its file.
+priv fn class_around(a: syntax.Ast, id: u32) -> u32 {
+    let at = a.parent(id)
+    while !(a.nodes[at].data is .Class { .. } | .File(_)) { at = a.parent(at) }
+    at
+}
+
+/// Where `id` begins, for the order: the name of a member that `id` reads.
+priv fn use_start(a: syntax.Ast, id: u32) -> u32 {
+    if a.nodes[id].data is .Member { name, .. } { a.nodes[id].end - name.len().to_u32() } else { a.nodes[id].full }
+}
+
+/// Whether what `decl` declares is there when `id` runs. For a property, `id` is what reads it.
+pub fn declared_before(a: syntax.Ast, decl: u32, id: u32) -> bool {
+    if a.file_of(decl) != a.file_of(id) || in_type_query(a, id) { return true }
+    let block = block_of(a, decl)
+    let is_param = a.nodes[decl].data is .Param { is_prop: true, .. }
+    let bare = a.nodes[decl].data is .CField { init: .None, definite: false, .. } && a.nodes[id].data is .Member { object, .. } && a.nodes[object].data is .This
+    if a.nodes[decl].full <= use_start(a, id) && !bare {
+        return match a.nodes[decl].data {
+            .PatItem { .. } => {
+                let at = id
+                while !(a.nodes[at].data is .PatItem { .. } | .File(_)) { at = a.parent(at) }
+                if a.nodes[at].data is .PatItem { .. } { at != decl } else { declared_before(a, root_of(a, decl), id) }
+            }
+            .Decl { .. } => {
+                if runs_within(a, id, decl, block) { return false }
+                !(a.nodes[a.parent(a.parent(decl))].data is .ForOf { expr, .. } && runs_within(a, id, expr, block))
+            }
+            .Class { .. } => !in_own_key(a, id, decl)
+            .CField { .. } => !is_read_within(a, decl, id, false)
+            _ => !is_param || class_around(a, decl) != class_around(a, id) || !runs_later(a, id, decl, block)
+        }
+    }
+    if a.nodes[a.parent(id)].data is .Specifier { .. } | .ExportEquals(_) { return true }
+    if !runs_later(a, id, decl, block) { return false }
+    !(is_param || a.nodes[decl].data is .CField { .. }) || !is_read_within(a, decl, id, true)
+}
+
+/// Whether something between `id` and `block` puts off running `id`: TypeScript's
+/// `isUsedInFunctionOrInstanceProperty`.
+priv fn runs_later(a: syntax.Ast, id: u32, decl: u32, block: u32) -> bool {
+    let at = id
+    while at != block && a.parent(at) != at {
+        let up = a.parent(at)
+        match a.nodes[at].data {
+            .Func { .. } => {
+                if !is_called_there(a, at) { return true }
+            }
+            .StaticBlock(_) => {
+                if a.nodes[decl].full < use_start(a, id) { return true }
+            }
+            _ => {}
+        }
+        if a.nodes[up].data is .CField { init: .Some(e), mods, .. } && e == at {
+            if mods.is_static {
+                if a.nodes[decl].data is .CMethod { .. } { return true }
+            } else if !(a.nodes[decl].data is .CField { .. }) || is_static(a, decl) || class_around(a, decl) != class_around(a, id) {
+                return true
+            }
+        }
+        at = match a.nodes[up].data {
+            // The decorators of a method or a parameter run with the class.
+            .Param { decorators, .. } if decorators.contains(at) => a.parent(a.parent(up))
+            .CMethod { decorators, .. } if decorators.contains(at) => a.parent(up)
+            // TypeScript takes the name of a method for a part of the function.
+            .CMethod { func, .. } | .MethodDef { func, .. } | .Accessor { func, .. } => {
+                if at != func { return true }
+                up
+            }
+            _ => up
+        }
+    }
+    false
+}
+
+/// Whether `id` is under `top` and runs along with it.
+priv fn runs_within(a: syntax.Ast, id: u32, top: u32, block: u32) -> bool {
+    let at = id
+    loop {
+        if at == top { return true }
+        if at == block || a.parent(at) == at { return false }
+        if a.nodes[at].data is .Func { .. } && !called_at_once(a, at) { return false }
+        at = a.parent(at)
+    }
+}
+
+/// Whether `id` helps to name a member of the class `decl`.
+priv fn in_own_key(a: syntax.Ast, id: u32, decl: u32) -> bool {
+    let at = id
+    while at != decl && a.parent(at) != at {
+        if a.nodes[at].data is .Computed(_) && a.parent(a.parent(at)) == decl { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether the property `decl` is read by `id` before anything lets time pass: TypeScript's
+/// `isPropertyImmediatelyReferencedWithinDeclaration`.
+priv fn is_read_within(a: syntax.Ast, decl: u32, id: u32, stop_at_fields: bool) -> bool {
+    if a.nodes[id].end > a.nodes[decl].end { return false }
+    let at = id
+    while at != decl && a.parent(at) != at {
+        match a.nodes[at].data {
+            .Func { kind: .Arrow, .. } => { return false }
+            .CField { .. } => { return stop_at_fields && a.parent(at) == class_around(a, decl) }
+            .Block(_) => {
+                if a.nodes[a.parent(at)].data is .Func { .. } && a.nodes[a.parent(a.parent(at))].data is .CMethod { .. } | .MethodDef { .. } | .Accessor { .. } { return false }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    true
+}
+
+/// Whether `id` stands in what a class runs while it is set up: the value of a field, or a
+/// static block.
+pub fn sets_up_class(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .CField { .. } | .StaticBlock(_) => { return true }
+            .TTypeof { .. } | .Func { kind: .Arrow, .. } | .File(_) => { return false }
+            .Block(_) => {
+                if a.nodes[a.parent(at)].data is .Func { .. } { return false }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}

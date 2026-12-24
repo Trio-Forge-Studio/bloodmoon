@@ -27,7 +27,7 @@ print(t[tag].size());
 print(t[tag] + 1);
 t[tag] = 1;
 t[tag] = "a";
-t[other] = "a"; // differs: the message or its place
+t[other] = "a"; // wording: the message
 print(t[s]);
 const c1: Tagged = { [tag]: 1, [other]: "a" }; print(c1);
 const c2: Tagged = { [tag]: 1 };

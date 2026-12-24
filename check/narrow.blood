@@ -24,6 +24,7 @@ pub fn Checker.narrow(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, id: u32,
         .This | .Member { .. } | .Index { .. } => c.by_truth(q, a, ty, id, holds)
         .Call { .. } => c.by_call(q, a, ty, id, holds)
         .Paren(e) | .NonNull(e) => c.narrow(q, a, ty, e, holds)
+        .Satisfies { expr, .. } => c.narrow(q, a, ty, expr, holds)
         .Unary { op: .Not, expr } => c.narrow(q, a, ty, expr, !holds)
         .Assign { op, left, right } => {
             if !(op is .Set | .And | .Or | .Nullish) { return ty }
@@ -472,11 +473,12 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
             }
             return c.t.union(out)
         }
-        let matched = c.narrowed(a, ty, to, true, false)
-        for p in c.t.parts(ty) {
+        let whole = if ty == UNKNOWN { c.t.union([DEFINED, UNDEFINED, NULL]) } else { ty }
+        let matched = c.narrowed(a, whole, to, true, false)
+        for p in c.t.parts(whole) {
             if !c.is_subset(p, matched) { out.push(p) }
         }
-        return c.t.union(out)
+        return c.rejoin_unknown(c.t.union(out))
     }
     if ty == ANY || ty == UNKNOWN || ty == to { return to }
     for want in c.t.parts(to) {

@@ -133,13 +133,18 @@ pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, 
     c.diags.push(Diag { node, code, text: move text, span })
 }
 
-
-/// Reports a problem with the property that the access `node` names, at its name.
+/// Reports something about the property that `node` reads or writes, at its name.
 pub fn Checker.report_name(mut c: Checker, a: syntax.Ast, node: u32, code: u32, move text: str) {
-    let span: Option<(u32, u32)> = .None
-    if a.nodes[node].data is .Member { name, .. } { span = .Some((a.nodes[node].end - name.len().to_u32(), a.nodes[node].end)) }
-    c.report_over(node, span, code, move text)
+    match a.nodes[node].data {
+        .Member { name, .. } => {
+            let end = a.nodes[node].end
+            c.report_over(node, .Some((end - name.len().to_u32(), end)), code, move text)
+        }
+        .Index { index, .. } => c.report(index, code, move text)
+        _ => c.report(node, code, move text)
+    }
 }
+
 
 /// `ty` without `undefined` and `null`.
 pub fn Checker.non_null(mut c: Checker, ty: u32) -> u32 {
@@ -771,7 +776,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
         return c.read_type(p)
     }
     if c.string_index(a, base) is .Some(ty) { return ty }
-    if c.no_global(node, base, name) { return ANY }
+    if c.no_global(a, node, base, name) { return ANY }
     if a.nodes[node].data is .Member { .. } && c.static_owner(a, base, name) is .Some(owner) {
         c.report_name(a, node, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
         return ANY
@@ -1070,7 +1075,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
         .Index { object, index, .. } => {
             let from = c.node_ty[object]
             if c.t.kinds[from] is .Space { .. } {
-                c.report(target, 2540, "Cannot assign to '${a.text(target)}' because it is a read-only property.")
+                c.report_name(a, target, 2540, "Cannot assign to '${c.accessed_name(a, target) ?? a.text(target)}' because it is a read-only property.")
                 return false
             }
             if c.t.kinds[from] is .Tuple { form, .. } && c.t.forms[form].readonly && c.key_from(c.node_ty[index]) is .Some(key) && c.prop(a, from, key.0) is .Some(_) {
