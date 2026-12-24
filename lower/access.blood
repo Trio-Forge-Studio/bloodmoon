@@ -5,14 +5,14 @@ pub fn Lower.check_access(mut l: Lower, a: syntax.Ast, id: u32) {
     let quiet = l.diags.len()
     l.not_method(a, id)
     let taken = l.diags.len() == quiet
-    let (object, name) = match a.nodes[id].data {
-        .Member { object, name, .. } => (object, name.clone())
-        .Index { object, index, .. } => (object, l.index_name(a, index))
+    let (object, length) = match a.nodes[id].data {
+        .Member { object, name, .. } => (object, name == "length")
+        .Index { object, index, .. } => (object, l.may_say_length(l.type_of(a, index)))
         _ => { return }
     }
     if taken { l.check_taken(a, id, l.type_of(a, id), l.type_of(a, object)) }
     l.check_prototype(a, id)
-    if name == "length" && l.may_be_tuple(a, l.type_of(a, object)) { l.refuse(id, rbxts.NO_LENGTH_INDEX_IN_TUPLES) }
+    if length && l.may_be_tuple(a, l.type_of(a, object)) { l.refuse(id, rbxts.NO_LENGTH_INDEX_IN_TUPLES) }
 }
 
 /// Reports `a.prototype`, also where it is written.
@@ -24,14 +24,6 @@ pub fn Lower.check_prototype(mut l: Lower, a: syntax.Ast, id: u32) {
     }
     // roblox-ts only looks for `prototype` on a name, or on members of one.
     if name == "prototype" && (a.nodes[object].data is .This || is_path(a, object)) { l.refuse(id, rbxts.NO_PROTOTYPE) }
-}
-
-/// `length` when `index` may be that.
-priv fn Lower.index_name(l: Lower, a: syntax.Ast, index: u32) -> str {
-    for part in l.c.t.parts(l.bound(l.type_of(a, index))) {
-        if l.c.t.kinds[part] is .StrLit { value, .. } && value == "length" { return value.clone() }
-    }
-    ""
 }
 
 priv fn literal_text(a: syntax.Ast, id: u32) -> str {
