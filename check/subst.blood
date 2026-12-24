@@ -27,7 +27,8 @@ pub struct Ops {
     /// Whether the members of a mapped type wait for a type parameter.
     pub waits: Map<u32, bool> = Map.new()
     pub bounds: Map<u32, Option<u32>> = Map.new()
-    pub bounding: Set<u32> = Set.new()
+    /// Types whose bounds are being worked out, and whether that led back to them.
+    pub bounding: Vec<(u32, bool)> = []
     /// What makes an intersection `never`, and those being looked at.
     pub clashes: Map<u32, Option<Conflict>> = Map.new()
     pub clashing: Set<u32> = Set.new()
@@ -53,10 +54,14 @@ pub struct Ops {
     /// outermost began.
     pub nested: u64 = 0
     pub filled: u64 = 0
+    /// Defaults of type parameters being worked out, by their node.
+    pub defaults: Set<u32> = Set.new()
+    /// How many mapped types are being undone inside one another, and what the members of
+    /// those came from.
+    pub unmapping: u64 = 0
+    pub solved: Map<str, u32> = Map.new()
     /// Aliases being worked out.
     pub open: u64 = 0
-    /// Their symbols, from the outermost.
-    pub aliases: Vec<u32> = []
     /// What the interfaces of a symbol extend, as `listed_bases` gives it.
     pub listed: Map<u32, Vec<u32>> = Map.new()
     pub depth: u64 = 0
@@ -409,23 +414,29 @@ priv fn Checker.fill_delayed(mut c: Checker, a: syntax.Ast) {
 /// What an alias stands for, before its arguments are known.
 pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: u32) -> u32 {
     if c.ops.bodies.lookup(sym) is .Some(body) { return body }
-    if c.busy.contains(sym) {
-        if c.is_lib(id) { return ANY }
-        // Every alias on the way back here is part of the circle.
-        let start = c.ops.aliases.find_index({ s => s == sym }) ?? 0
-        for s in c.ops.aliases[start..].to_vec() { c.report(c.b.syms[s].decls[0], 2456, "Type alias '${c.b.syms[s].name}' circularly references itself.") }
-        return ANY
-    }
-    let _ = c.busy.insert(sym)
-    c.ops.aliases.push(sym)
+    let decl = c.b.syms[sym].decls[0]
+    if !c.ask(decl) { return ANY }
     c.ops.open += 1
     let body = c.type_node(a, ty)
     c.ops.open -= 1
-    let _ = c.ops.aliases.pop() ?? sym
-    let _ = c.busy.remove(sym)
+    if !c.answered() {
+        if !c.is_lib(decl) { c.circle(decl, 2456, "Type alias '${c.b.syms[sym].name}' circularly references itself.") }
+        body = ANY
+    }
     c.ops.bodies.insert(sym, body)
     if c.ops.open == 0 { c.fill_delayed(a) }
     body
+}
+
+/// The default `node` of the type parameter `param`, which may not need itself.
+pub fn Checker.default_type(mut c: Checker, a: syntax.Ast, param: u32, node: u32) -> u32 {
+    if !c.ops.defaults.insert(node) {
+        if !c.is_lib(node) { c.report(node, 2716, "Type parameter '${c.b.syms[c.name_sym(a, param)].name}' has a circular default.") }
+        return ANY
+    }
+    let ty = c.type_node(a, node)
+    let _ = c.ops.defaults.remove(node)
+    ty
 }
 
 /// The type of a node that belongs to an operator, worked out once.

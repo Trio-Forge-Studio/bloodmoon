@@ -36,6 +36,29 @@ class Bus<Events extends { [name: string]: unknown[] }> {
 	}
 }
 
+// A string is no tuple, and a tuple no record, so neither says what the other's `T` is.
+type Held<T> = T | [T, Held<T>] | { more: Held<T> };
+
+function held<T extends defined>(x: Held<T>, out: T[] = []): T[] {
+	if (!typeIs(x, "table")) {
+		out.push(x as T);
+	} else if ("more" in (x as object)) {
+		held((x as { more: Held<T> }).more, out);
+	} else {
+		const [first, rest] = x as [T, Held<T>];
+		out.push(first);
+		held(rest, out);
+	}
+	return out;
+}
+
+export function helds() {
+	const one = held("a");
+	const two = held({ more: { more: "b" } });
+	const three = held(["c", ["d", "e"]]);
+	return [one[0].size(), two[0].upper(), three.map(x => x.upper()).join("")];
+}
+
 interface Tree {
 	value: number;
 	kids: Tree[];

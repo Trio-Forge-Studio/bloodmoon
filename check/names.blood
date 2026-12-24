@@ -58,7 +58,7 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let initial = if auto && forced {
         UNDEFINED
     } else if is_param {
-        c.without_default(a, ty, decl)
+        c.without_default(a, ty, decl, sym)
     } else if has_value {
         ty
     } else if auto {
@@ -97,11 +97,18 @@ pub fn Checker.settled_auto(mut c: Checker, ty: u32) -> u32 {
 }
 
 /// The type of `x: T = init` inside its function, where the default has replaced `undefined`.
-priv fn Checker.without_default(mut c: Checker, a: syntax.Ast, ty: u32, decl: u32) -> u32 {
+priv fn Checker.without_default(mut c: Checker, a: syntax.Ast, ty: u32, decl: u32, sym: u32) -> u32 {
     let .Param { init: .Some(e), .. } = a.nodes[decl].data else { return ty }
-    if !c.has_fact(a, ty, IS_UNDEFINED) { return ty }
+    if !c.has_fact(a, ty, ONLY_UNDEFINED) { return ty }
+    if !c.ask(e) { return ty }
     let given = c.value_type(a, e, .Some(ty))
-    if c.has_fact(a, given, IS_UNDEFINED) { return ty }
+    if !c.answered() {
+        let .Param { ty: written, .. } = a.nodes[decl].data else { return ty }
+        let name = c.b.syms[sym].name.clone()
+        if written is .Some(_) { c.annotated_by_itself(decl, name) } else { c.self_typed(sym) }
+        return ty
+    }
+    if c.has_fact(a, given, ONLY_UNDEFINED) { return ty }
     c.with_fact(a, ty, NOT_UNDEFINED)
 }
 
@@ -199,6 +206,9 @@ pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let kind = c.b.syms[sym].kind
     if kind is .Class { c.class_too_early(a, id, sym) }
     if c.b.syms[sym].lib || !(kind is .Const | .Let) || declared_before(a, c.b.syms[sym].decls[0], id) || is_ambient(a, c.b.syms[sym].decls[0]) { return }
+    // A `var` is there from the start of its function.
+    let root = root_of(a, c.b.syms[sym].decls[0])
+    if a.nodes[root].data is .Decl { .. } && a.nodes[a.parent(root)].data is .Var { kind: .Var, .. } { return }
     c.report(id, 2448, "Block-scoped variable '${c.b.syms[sym].name}' used before its declaration.")
 }
 

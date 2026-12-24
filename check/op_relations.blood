@@ -115,8 +115,11 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         .Cond { node, .. } => {
             if target is .Cond { node: other, .. } && c.conds_fit(a, from, node, to, other) { return true }
             if c.spread_bound(a, from) is .Some(limit) && c.fits_from(a, limit, to) { return true }
-            let ways = c.branches(a, from)
-            c.fits_from(a, c.taken(a, from), to) && c.fits_from(a, ways.1, to)
+            // It is one of the two. A cast asks only whether one of them would do.
+            let yes = c.taken(a, from)
+            let no = c.branches(a, from).1
+            let either = if yes == ANY { no } else if no == ANY { yes } else { c.t.union([yes, no]) }
+            c.fits_from(a, either, to)
         }
         _ => false
     }
@@ -171,22 +174,25 @@ priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, n
     let root = c.map_root(a, node)
     if c.t.kinds[from] is .Mapped { .. } && c.is_generic_mapped(a, from) { return c.maps_fit(a, from, to) }
     if root.opt is .Remove || root.renamed is .Some(_) { return false }
-    // The mark `?` adds is left out: what goes in may be missing.
     let kind = c.t.kinds[to].clone()
     let .Mapped { args, .. } = kind else { return false }
     let held = c.subst(a, c.map_body(a, root), root.outer, args)
     if held == c.t.access(from, root.key) { return true }
     let wanted = c.map_keys(a, to)
     let mine = c.keyof(a, from)
+    let key = root.key
     if root.opt is .Add {
-        if c.t.intersection([wanted, mine]) == NEVER { return false }
+        // Only the keys that `from` has are compared.
+        let common = c.t.intersection([wanted, mine])
+        if common == NEVER { return false }
+        key = c.t.intersection([common, key])
     } else if !c.fits(a, wanted, mine) {
         return false
     }
     let solid = c.non_null(held)
     if c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
-    let slot = c.access(a, from, root.key) ?? UNKNOWN
-    c.fits(a, slot, held)
+    let slot = c.access(a, from, key) ?? UNKNOWN
+    c.fits(a, slot, if root.opt is .Add { c.t.union([held, UNDEFINED]) } else { held })
 }
 
 /// Two mapped types whose keys are not known.

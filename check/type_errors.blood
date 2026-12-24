@@ -25,7 +25,7 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         }
         .TIndex { object, index } => c.check_index(a, id, object, index)
         .TMapped { param, renamed, ty, .. } => {
-            if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } { c.check_fits(a, keys, ANY_KEY) }
+            if a.nodes[param].data is .TypeParam { bound: .Some(keys), .. } && renamed is .None { c.check_fits(a, keys, ANY_KEY) }
             if renamed is .Some(name) { c.check_fits(a, name, ANY_KEY) }
             if ty is .None { c.report(id, 7039, "Mapped object type implicitly has an 'any' template type.") }
         }
@@ -111,8 +111,10 @@ priv fn Checker.check_params(mut c: Checker, a: syntax.Ast, params: Vec<u32>) {
     let formal = c.type_param_types(a, params)
     for i in 0..params.len() {
         let .TypeParam { fallback, bound, .. } = a.nodes[params[i]].data else { continue }
+        let _ = c.base_bound(a, formal[i])
         if fallback is .Some(node) {
             some = true
+            c.check_order(a, node, params[i..].to_vec())
             if bound is .Some(b) {
                 let given = c.type_node(a, node)
                 let limit = c.subst(a, c.type_node(a, b), [formal[i]], [given])
@@ -122,6 +124,16 @@ priv fn Checker.check_params(mut c: Checker, a: syntax.Ast, params: Vec<u32>) {
             c.report(params[i], 2706, "Required type parameters may not follow optional type parameters.")
         }
     }
+}
+
+/// Reports each of `later` that the default `node` names.
+priv fn Checker.check_order(mut c: Checker, a: syntax.Ast, node: u32, later: Vec<u32>) {
+    if a.nodes[node].data is .TName { .. } && c.b.of[node] != NO_SYM {
+        for param in later {
+            if c.b.of[node] == c.name_sym(a, param) { c.report(node, 2744, "Type parameter defaults can only reference previously declared type parameters.") }
+        }
+    }
+    for child in a.children(node) { c.check_order(a, child, later) }
 }
 
 priv fn Checker.check_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>) {

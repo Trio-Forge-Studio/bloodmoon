@@ -195,10 +195,22 @@ pub fn Checker.key_applies(mut c: Checker, a: syntax.Ast, key: u32, by: u32) -> 
 /// what operators on type parameters come to with those bounds.
 pub fn Checker.base_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     if c.ops.bounds.lookup(ty) is .Some(known) { return known }
-    if c.ops.bounding.contains(ty) || c.ops.bounding.len() > 50 { return .None }
-    let _ = c.ops.bounding.insert(ty)
+    let depth = c.ops.bounding.len()
+    if c.ops.bounding.find_index({ b => b.0 == ty }) is .Some(start) {
+        // Everything on the way back here is part of the circle.
+        for i in start..depth { c.ops.bounding[i].1 = true }
+        return .None
+    }
+    if depth > 50 { return .None }
+    c.ops.bounding.push((ty, false))
     let out = c.find_bound(a, ty)
-    let _ = c.ops.bounding.remove(ty)
+    let circular = c.ops.bounding[depth].1
+    c.ops.bounding.truncate(depth)
+    if circular && c.t.kinds[ty] is .Param { sym, name, .. } && name != "this" {
+        if c.param_decl(a, sym) is .Some(decl) && !c.is_lib(decl) && c.bound_of(a, decl) is .Some(written) {
+            c.circle(written, 2313, "Type parameter '$name' has a circular constraint.")
+        }
+    }
     if c.ops.bounding.len() == 0 { c.ops.bounds.insert(ty, out) }
     out
 }
@@ -250,7 +262,13 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
             let .Some(b) = c.cond_bound(a, ty) else { return .None }
             c.base_bound(a, b)
         }
-        .Mapped { .. } => .Some(c.mapped_least(a, ty))
+        .Mapped { .. } => {
+            // TypeScript leaves it as it is, so `T extends { [K in keyof T]: X }` is no circle.
+            let before = c.ops.bounding.clone()
+            let least = c.mapped_least(a, ty)
+            c.ops.bounding = move before
+            .Some(least)
+        }
         _ => .Some(ty)
     }
 }

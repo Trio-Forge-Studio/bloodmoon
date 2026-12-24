@@ -1,0 +1,56 @@
+namespace check
+
+// Types that no value has both of, from which a call infers nothing.
+
+/// Whether nothing can be inferred for `target` from `source`: each needs a property that the
+/// other lacks, or their lengths differ. TypeScript's `typesDefinitelyUnrelated`.
+pub fn Checker.is_unrelated(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
+    let have = c.t.kinds[source].clone()
+    let want = c.t.kinds[target].clone()
+    if have is .Tuple { items, form } && want is .Tuple { items: wanted, form: held } {
+        let open = held_open(c.t, wanted, held)
+        let spreads = for i in 0..wanted.len() {
+            if c.t.elem(held, i) is .Variadic { break true }
+        } else {
+            false
+        }
+        if !spreads && tuple_min(c.t, wanted, held) > tuple_min(c.t, items, form) { return true }
+        return !open && (held_open(c.t, items, form) || wanted.len() < items.len())
+    }
+    if c.is_list(source) && c.is_list(target) || have is .Mapped { .. } || want is .Mapped { .. } { return false }
+    let extra = for p in c.prop_names(a, source) {
+        if !p.opt && c.prop(a, target, p.name) is .None { break true }
+    } else {
+        false
+    }
+    if !extra { return false }
+    let wanted = c.prop_names(a, target)
+    for p in wanted {
+        if !p.opt && c.prop(a, source, p.name) is .None { return true }
+    }
+    for p in wanted {
+        if p.opt { continue }
+        let .Some(there) = c.prop(a, target, p.name) else { continue }
+        if !c.t.is_unit(there.ty) { continue }
+        let .Some(mine) = c.prop(a, source, p.name) else { continue }
+        if mine.ty != ANY && c.t.regular(mine.ty) != c.t.regular(there.ty) { return true }
+    }
+    false
+}
+
+/// Whether a tuple has no fixed length.
+priv fn held_open(t: Types, items: Vec<u32>, form: u32) -> bool {
+    for i in 0..items.len() {
+        if t.elem(form, i) is .Rest | .Variadic { return true }
+    }
+    false
+}
+
+/// The place after the last element a tuple needs.
+priv fn tuple_min(t: Types, items: Vec<u32>, form: u32) -> u64 {
+    let least: u64 = 0
+    for i in 0..items.len() {
+        if t.elem(form, i) is .Req | .Variadic { least = i + 1 }
+    }
+    least
+}

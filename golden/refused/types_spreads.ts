@@ -25,3 +25,21 @@ bus.fire("other");
 export const a = bind(three, 1, "-")("x");
 export const a = bind(three, "1");
 export const a = bind(three)(1, "");
+export function f<E>() { const a: { [K in keyof E]?: 1 } = { x: 1 }; return a; } // wording: mapped types are not written out
+export function f<E>(e: { x: 1 }) { const a: { [K in keyof E]?: 1 } = e; return a; }
+export function f<S>(a: S, b?: S) { return (state: S | undefined = b): S => state; }
+export function f<T, K extends keyof T>(p: Pick<T, K>) { const a: Partial<T> = { ...p }; return a; } // wording: why the keys do not fit is not told
+export function f<T extends object>(t: T) { const a: T = { ...t, x: 1 }; const b: T = { x: 1 }; return [a, b]; }
+export function f<T extends object>(t: T, d: Partial<T>): T { return { ...d }; }
+export function f(...a: { length: number }) { return a; }
+export function f(...a: ArrayLike<number>) { return a; }
+export function f<T>(...a: T) { return a; }
+type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K extends keyof F>(k: K, ...a: Parameters<F[K]>): void; f("a", 1); f("b", "");
+type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K extends keyof F>(k: K, ...a: Parameters<F[K]>): void; f("a", "");
+type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K extends keyof F>(k: K, ...a: Parameters<F[K]>): void; f("b");
+type M = { [E in { k: 1 } | { k: "b" } as E["k"]]: E["k"] }; export const a: M = { 1: 1, b: "b" };
+export type M = { [E in { k: {} } as E["k"]]: 1 }; // wording: why it does not fit is not told
+export type M = { [E in {}]: 1 };
+declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a = f({ a: { n: 1 }, b: { n: 2 } }, v => v.m);
+declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a: string = f({ a: 1, b: 2 }, (v, k) => v);
+type DP<T> = T extends object ? { [K in keyof T]?: DP<T[K]> } : T; declare function f<T extends object>(b: DP<T>): T; export const a: string = f({ a: { b: 1 } }).a.b;
