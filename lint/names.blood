@@ -1,0 +1,99 @@
+namespace lint
+
+/// General rules on who declares, reads and writes a name, which `lint/names_of_a_file.blood` finds out.
+/// To add one: a line in each of the four lists below.
+@derive(Copy, Eq)
+pub enum NameRule {
+    NoExAssign
+    NoThisAlias
+    NoUnassignedVars
+    NoUndefInit
+    PreferConst
+    UnusedVars
+    UnusedImports
+    UnusedButImports
+}
+
+priv fn name_rules() -> Vec<Rule> {
+    [
+        .Name(.NoExAssign),
+        .Name(.NoThisAlias),
+        .Name(.NoUnassignedVars),
+        .Name(.NoUndefInit),
+        .Name(.PreferConst),
+        .Name(.UnusedVars),
+        .Name(.UnusedImports),
+        .Name(.UnusedButImports)
+    ]
+}
+
+pub fn NameRule.about(r: NameRule) -> About {
+    match r {
+        .NoExAssign => About { name: "no-ex-assign" }
+        .NoThisAlias => About { name: "@typescript-eslint/no-this-alias", options: ["allowDestructuring"], weight: 100 }
+        .NoUnassignedVars => About { name: "no-unassigned-vars" }
+        .NoUndefInit => About { name: "no-undef-init" }
+        .PreferConst => About { name: "prefer-const", options: ["destructuring", "ignoreReadBeforeAssign"], texts: [("destructuring", ["any", "all"])], late: true }
+        .UnusedVars => about_unused("@typescript-eslint/no-unused-vars")
+        .UnusedImports => about_unused("unused-imports/no-unused-imports")
+        .UnusedButImports => about_unused("unused-imports/no-unused-vars")
+    }
+}
+
+priv fn about_unused(name: str) -> About {
+    About {
+        name: name.clone()
+        options: ["args", "argsIgnorePattern", "caughtErrors", "caughtErrorsIgnorePattern", "destructuredArrayIgnorePattern", "ignoreRestSiblings", "vars", "varsIgnorePattern"]
+        texts: [("args", ["all", "after-used", "none"]), ("caughtErrors", ["all", "none"]), ("vars", ["all", "local"])]
+        patterns: ["argsIgnorePattern", "caughtErrorsIgnorePattern", "destructuredArrayIgnorePattern", "varsIgnorePattern"]
+        // For `vars`. Every file is a module, and what a module declares is local.
+        words: ["all", "local"]
+        late: true
+    }
+}
+
+pub fn NameRule.visit(r: NameRule, mut l: Look, a: syntax.Ast, id: u32) {
+    match r {
+        .NoExAssign => no_ex_assign(mut l, a, id)
+        .NoThisAlias => no_this_alias(mut l, a, id)
+        .NoUnassignedVars => no_unassigned_vars(mut l, a, id)
+        .NoUndefInit => no_undef_init(mut l, a, id)
+        .PreferConst => prefer_const(mut l, a, id)
+        .UnusedVars => no_unused_vars(mut l, a, id, false)
+        .UnusedImports => no_unused_imports(mut l, a, id)
+        .UnusedButImports => no_unused_vars(mut l, a, id, true)
+    }
+}
+
+/// A problem that a rule sees when it looks at a whole file.
+pub struct Hit {
+    pub start: u32
+    pub end: u32
+    pub text: str
+    pub fix: Option<Edit> = .None
+}
+
+pub fn Look.report_all(mut l: Look, hits: Vec<Hit>) {
+    for h in hits { l.report_at(h.start, h.end, h.text, h.fix) }
+}
+
+/// Reads the names of the file, unless a rule already did.
+pub fn Look.learn_names(mut l: Look, a: syntax.Ast) {
+    if l.names.scopes.len() == 0 { l.names = names_of(a, l.file) }
+}
+
+/// Where the name or pattern `name` ends for ESLint, which has its type `ty` in it.
+priv fn typed_end(a: syntax.Ast, name: u32, ty: Option<u32>) -> u32 { a.nodes[ty ?? name].end }
+
+/// Whether the expression `id` stands where a destructuring writes: in the `[a, { b: c }]` of
+/// `[a, { b: c }] = d`, or all of it.
+priv fn is_written_to(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .Assign { op: .Set, left, .. } => bare(a, left) == id
+        .ForOf { init, .. } => bare(a, init) == id
+        .Prop { value, .. } => bare(a, value) == id && is_written_to(a, up)
+        .Array(_) | .Object(_) | .Spread(_) => is_written_to(a, up)
+        _ => false
+    }
+}
