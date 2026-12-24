@@ -151,13 +151,16 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
             skips.made.push(n.site.include.clone())
             if !n.site.options.no_include && !n.site.acts_as_package() { runtime.append_move(runtime_files(n.site.include, n.site.ext())) }
         }
-        if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
+        if n.resolver is .Some(r) { skips.files.append_cloned(r.configs) } else if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
         for f in n.site.config.sources {
             if !skips.files.contains(f) { skips.files.push(f.clone()) }
         }
         if !n.is_solution { skips.files.append_move(build_infos(n.site.config, n.site.out)) }
     }
-    outputs(site.translator(), c.root_dirs(), skips, runtime, site.outputs())?
+    let o = outputs(site.translator(), c.root_dirs(), skips, runtime, site.outputs())?
+    // It may name the Rojo project files that the build is to change.
+    if o.configs.len() == 0 { o.resolver = nodes[at].resolver.clone() }
+    o
 }
 
 /// What a build of the project at `at` would write. `unwritten` is what those before it gave.
@@ -180,7 +183,7 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
         }
     }
     remove_stale(made.stale)?
-    for m in made.files { put_file(m.0, std.bytes.of_str(m.1))? }
+    put_files(made.files, site.options.cores)?
     o.sync()?
 }
 
@@ -203,6 +206,23 @@ priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (synt
     held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox })?
 }
 
+/// The declarations of the project's packages, what reads more, and the texts of its own files.
+/// Those that `unwritten` stands for are not read.
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Map<str, str>) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let roblox = rojo.join(site.modules, "@rbxts/types")
+    if site.options.cores == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Map.new()) }
+    let own = [f.clone() for f in site.config.files if !unwritten.contains(f)]
+    scope {
+        let texts = fork { read_ahead(own, site.options.cores) }
+        let known = try library_of(site.config, .Some(roblox), mut held)
+        let own = std.tasks.Task.join_ok(move texts)
+        match move known {
+            .Ok(read) => (read, own)
+            .Err(why) => fail why
+        }
+    }
+}
+
 /// The text of every file a build makes, and what it removes besides old output.
 priv struct Made {
     files: Vec<(str, str)> = []
@@ -212,13 +232,13 @@ priv struct Made {
 /// Makes the Luau of every file.
 priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
-    let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), mut held)?
+    let (known, ahead) = begin_reading(site, unwritten, mut held)?
     // A transformer has the program read again.
     let again: Option<(syntax.Ast, library.Loader)> = if c.transformers.len() > 0 { .Some((known.0.clone(), known.1.clone())) } else { .None }
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
-    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false)?
+    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead)?
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
     for i in p.order {
@@ -230,7 +250,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         wrong.settle()?
     }
 
-    let router = routes_of(site, translator, p.shown, mut notes)?
+    let router = routes_of(site, translator, p.shown, std.mem.take(mut o.resolver), mut notes)?
     router.others = behind.luau.clone()
     wrong.say(misplaced(router, site, p))
     wrong.settle()?
@@ -263,10 +283,11 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     if again is .Some(start) {
-        let done = run_flamework(site, p, mut wrong, translator, mut finder)?
+        let done = run_flamework(site, router.resolver, p, mut wrong, translator, mut finder)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
-        p = read_program(c, mut finder, start.0.clone(), start.1.clone(), done.changed.clone(), false)?
+        ahead = texts_of(p.ast, done.changed)
+        p = read_program(c, mut finder, start.0.clone(), start.1.clone(), done.changed.clone(), false, move ahead)?
         if site.options.write_transformed {
             for i in p.order {
                 let to = translator.transformed(p.ast.files[i].path)
@@ -390,9 +411,9 @@ priv fn needs_jsx(a: syntax.Ast, at: u64, given: str, mut wrong: Problems) {
     }
 }
 
-/// Works out where everything goes in Roblox.
-priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
-    let resolver = read_rojo(site)?
+/// Works out where everything goes in Roblox. `known` is the project's Rojo project, if it was read.
+priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>, known: Option<rojo.Resolver>, mut notes: Problems) -> Router needs { std.sys.Fs } fails { Refused } {
+    let resolver = known.clone() ?? read_rojo(site)?
     for w in resolver.warnings { notes.say(w) }
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {

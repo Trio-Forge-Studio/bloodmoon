@@ -10,6 +10,8 @@ pub struct Node {
     pub is_solution: bool = false
     /// Whether the runtime library is its to copy.
     pub has_runtime: bool = false
+    /// Its Rojo project, when it is the only project of the build.
+    pub resolver: Option<rojo.Resolver> = .None
 }
 
 /// The project files a build takes, each after those it refers to.
@@ -85,7 +87,9 @@ priv fn read_graph(path: str, cmd: Command, here: str, mut notes: Problems) -> V
         places.insert(rojo.key(c.path), i)
         nodes.push(move n)
     }
-    check_graph(nodes, shared, cmd.is_survey)?
+    let resolvers = check_graph(nodes, shared, cmd.is_survey)?
+    // What a project before it writes could change it.
+    if nodes.len() == 1 { nodes[0].resolver = resolver_of(nodes[0].site, resolvers) }
     nodes
 }
 
@@ -112,7 +116,8 @@ pub fn Site.outputs(s: Site) -> Vec<str> {
     out
 }
 
-priv fn check_graph(nodes: Vec<Node>, shared: bool, is_survey: bool) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+/// Refuses what cannot be built together. Answers the Rojo projects it read, by path.
+priv fn check_graph(nodes: Vec<Node>, shared: bool, is_survey: bool) -> Map<str, rojo.Resolver> needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     for n in nodes {
         for i in n.needs_ {
             let c = nodes[i].site.config.clone()
@@ -151,6 +156,7 @@ priv fn check_graph(nodes: Vec<Node>, shared: bool, is_survey: bool) needs { std
         check_supported(n.site.config, is_survey)?
         if (nodes.len() > 1) && n.site.config.transformers.len() > 0 { fail stop("${n.site.config.path}: error: Bloodmoon does not support Flamework in projects that refer to each other yet") }
     }
+    resolvers
 }
 
 /// The Rojo project a project has, among those that were read.
