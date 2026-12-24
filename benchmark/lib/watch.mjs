@@ -93,14 +93,15 @@ export async function watchRuns({ compilers, projects, variant, edits, runs, ori
 		await sleep(IDLE_SECONDS * 1000);
 		const idleWall = Number(process.hrtime.bigint() - idleClock) / 1e9;
 		results.push({ compiler: c.id, edit: "idle", window: idleWall, cpu: treeCpu(child.pid) - idleStart, share: (treeCpu(child.pid) - idleStart) / idleWall });
-		for (const [edit, target, out] of [
-			["leaf", edits.leaf, leafOut],
-			["hub", edits.hub, hubOut],
+		for (const [edit, target, out, typed, base] of [
+			["leaf", edits.leaf, leafOut, false, 100],
+			["hub", edits.hub, hubOut, false, 100],
+			["hubType", edits.hub, hubOut, true, 200],
 		]) {
 			const times = [];
 			for (let r = 0; r < runs; r++) {
-				const n = 100 + r;
-				applyEdit(dir, target, n, originals[c.id][target]);
+				const n = base + r;
+				applyEdit(dir, target, n, originals[c.id][target], typed);
 				const t = await until(() => has(out, `benchmarkEdit = ${n}`), 120);
 				if (t !== undefined) times.push(t);
 				await sleep(1500);

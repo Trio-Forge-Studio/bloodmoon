@@ -4,7 +4,7 @@ const mib = x => (x === undefined ? "—" : `${(x / 1048576).toFixed(0)}`);
 const percent = x => `${(x * 100).toFixed(1)}%`;
 const range = (m, f = s) => `${f(m.median)} (${f(m.min)}–${f(m.max)})`;
 
-const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub edited" };
+const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub edited", hubType: "Hub type edited" };
 
 function verdict(entry, scenario) {
 	const r = entry.scenarios[scenario];
@@ -26,10 +26,10 @@ function verdict(entry, scenario) {
 // that waits (on the disk, on other processes) shows it as wall time above its CPU time.
 function summary(results) {
 	const lines = [];
-	const order = ["full", "noop", "leaf", "hub"].filter(k => results.settings.scenarios?.includes(k) ?? true);
+	const order = ["full", "noop", "leaf", "hub", "hubType"].filter(k => results.settings.scenarios?.includes(k) ?? true);
 	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
 	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.", "");
-	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 8)}`);
+	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Watch hub type | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 9)}`);
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			for (const [id, entry] of Object.entries(vr)) {
@@ -46,7 +46,7 @@ function summary(results) {
 				};
 				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
 				const verdicts = [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
-				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
 	}

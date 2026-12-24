@@ -7,7 +7,7 @@
 //   --sizes small,medium,large   which sizes of the game (default: small)
 //   --compilers a,b              ids from lib/compilers.mjs (default: all but the optional); their references are added
 //   --variants plain,...         plain, flamework-v1, flamework-v2 (default: every one a compiler builds)
-//   --scenarios full,noop,leaf,hub   (default: all four)
+//   --scenarios full,noop,leaf,hub,hubType   (default: all five; hubType changes the hub's types too)
 //   --runs N                     timed runs of each scenario, interleaved across compilers (default: 5)
 //   --watch                      also time watch mode, for the compilers that have one
 //   --lune                       also run the startup of each build in Lune
@@ -38,7 +38,7 @@ const list = (name, fallback) => (option(name) ?? fallback).split(",").filter(Bo
 
 const sizes = list("sizes", "small");
 const runs = Number(option("runs", "5"));
-const scenarios = list("scenarios", "full,noop,leaf,hub");
+const scenarios = list("scenarios", "full,noop,leaf,hub,hubType");
 const seed = Number(option("seed", "1"));
 const WORK = path.join(BENCH, "work");
 
@@ -137,13 +137,13 @@ for (const size of sizes) {
 			const dir = projects[`${variant}/${c.id}`];
 			originals[c.id] = Object.fromEntries([edits.leaf, edits.hub].map(f => [f, fs.readFileSync(path.join(dir, "src", f), "utf8")]));
 		}
-		const state = { leaf: 0, hub: 0 };
-		const key = () => `leaf${state.leaf}-hub${state.hub}`;
+		const state = { leaf: 0, hub: 0, typed: false };
+		const key = () => `leaf${state.leaf}-hub${state.hub}${state.typed ? "t" : ""}`;
 		const refSnapshots = new Map();
 		const setState = (c, leaf, hub) => {
 			const dir = projects[`${variant}/${c.id}`];
 			applyEdit(dir, edits.leaf, leaf, originals[c.id][edits.leaf]);
-			applyEdit(dir, edits.hub, hub, originals[c.id][edits.hub]);
+			applyEdit(dir, edits.hub, hub, originals[c.id][edits.hub], state.typed);
 		};
 
 		const buildOnce = async (c, scenario) => {
@@ -193,7 +193,8 @@ for (const size of sizes) {
 			const here = compilers.filter(c => !c.scenarios || c.scenarios.includes(scenario));
 			for (let r = 0; r < runs; r++) {
 				if (scenario === "leaf") state.leaf = (r % 2) + 1;
-				if (scenario === "hub") state.hub = (r % 2) + 1;
+				if (scenario === "hub" || scenario === "hubType") state.hub = (r % 2) + 1;
+				state.typed = scenario === "hubType";
 				for (const c of here) {
 					setState(c, state.leaf, state.hub);
 					const result = await buildOnce(c, scenario);
@@ -202,9 +203,10 @@ for (const size of sizes) {
 				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
 			}
 			// Back to the original source, built, before the next scenario.
-			if (scenario === "leaf" || scenario === "hub") {
+			if (scenario === "leaf" || scenario === "hub" || scenario === "hubType") {
 				state.leaf = 0;
 				state.hub = 0;
+				state.typed = false;
 				for (const c of here) {
 					setState(c, 0, 0);
 					await buildOnce(c, "settle");

@@ -135,7 +135,11 @@ For each size, variant and compiler, in its own copy of the project:
   then a build. That is what a change inside a function body costs.
 - **Hub edited**: the same for the file most others import directly. As its types do not change,
   a compiler that makes anew only what a change reaches (Bloodmoon from #178) need not touch the
-  files that import it: a change to an exported type would cost more.
+  files that import it.
+- **Hub type edited**: the same, and every exported type alias of the hub written on one line gets
+  an optional member of its own (`& { readonly _benchmarkEdit?: N }`). Each file that uses one of
+  those types sees it change, and only the hub's Luau changes: what a change to a type many files
+  use costs.
 
 Each build runs in a systemd scope of its own, so its cgroup holds every process it starts. Its
 CPU time is the cgroup's, and its peak memory is the peak of the summed resident memory of those
