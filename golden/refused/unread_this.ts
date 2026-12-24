@@ -22,7 +22,7 @@ class A { a = 1; s: { [key: string]: typeof this.a } = none; }⏎const e: never 
 class A { a = 1; m(x: (y: typeof this.a) => void) { const e: never = x; } }⏎print(A);
 class A { a = 1; m() { const e: (y: typeof this.a) => void = none; const f: never = e; } }⏎print(A);
 class A { a = 1; m() { type T = (y: typeof this.a) => void; const f: never = none as T; } }⏎print(A);
-class A { a = 1; m() { const f = (x: (y: typeof this.a) => void) => x; const e: never = f; } }⏎print(A);
+class A { a = 1; m() { const f = (x: (y: typeof this.a) => void) => x; const e: never = f; } }⏎print(A); // wording: a parameter is shown as it is written
 class A { a = 1; constructor(readonly x: (y: typeof this.a) => void) {} }⏎const e: never = new A(none).x;
 class A { a = 1; s: Array<typeof this.a> = none; t: [typeof this.a, string] = none; }⏎const e: never = new A().s, f: never = new A().t;
 function f(this: Has, x: (y: typeof this.n) => void) { const e: never = x; }⏎print(f);

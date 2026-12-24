@@ -22,11 +22,11 @@ class C { static s() { return C.s; } }⏎const e: never = C.s();
 function g() { function f(x: typeof f): typeof f { return x; } const e: never = f(f); }⏎g();
 namespace N { export function f(x: typeof f): typeof f { return x; } }⏎const e: never = N.f(none);
 namespace N { export namespace M { export declare function f(): { a: typeof f }; } }⏎const e: never = N.M.f();
-const o = { m(): typeof o.n { return none; }, n: 1 as unknown as (x: typeof o) => void };⏎const e: never = o;
+const o = { m(): typeof o.n { return none; }, n: 1 as unknown as (x: typeof o) => void };⏎const e: never = o; // differs: what the method returns is asked while the object is read
 type T = { a: T; f: (x: T) => T };⏎const e: never = none as T;⏎const g: never = (none as T).f;
 declare const x: { a: { b: typeof x } };⏎const e: never = x.a;⏎const g: never = x;
 declare const x: () => typeof x;⏎const e: never = x();
-declare const x: { [k in "a" | "b"]: typeof x };⏎const e: never = x;
+declare const x: { [k in "a" | "b"]: typeof x };⏎const e: never = x; // differs: the members of a mapped type are read at once
 declare const x: { [k: string]: typeof x };⏎const e: never = x;
 declare const x: [typeof x, 1];⏎const e: never = x;
 declare const x: (typeof x)[];⏎const e: never = x;

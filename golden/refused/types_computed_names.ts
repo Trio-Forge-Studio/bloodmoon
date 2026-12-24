@@ -52,7 +52,7 @@ class C9 { get [key]() { return 1; } } const c9: { q: 1 } = new C9().foo;
 interface D1 { [key]: number } const d1: { q: 1 } = (undefined! as D1).foo;
 class D2 { [key]: number; b = 1; } const d2: Record<string, number> = new D2();
 class D3 { [key] = 1; f() { return 2; } } const d3: { q: 1 } = new D3().f;
-class D4 { [key] = 1; f() { return new D4().foo; } } const d4: { q: 1 } = new D4().f(); // wording: the message
+class D4 { [key] = 1; f() { return new D4().foo; } } const d4: { q: 1 } = new D4().f();
 interface A1 { [key]: number; b: string } const a1: { q: 1 } = (undefined! as A1).foo;
 interface A2<T> { [key]: number; b: T } const a2: { q: 1 } = (undefined! as A2<string>).foo;
 type A3 = { [key]: number; b: string }; const a3: { q: 1 } = (undefined! as A3).foo;

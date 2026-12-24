@@ -14,7 +14,7 @@ const v = by_text(Num), e: never = v;
 const v = by_number(Num), e: never = v;
 const v = record(Num), e: never = v;
 const v = some(Num, "A"), e: never = v;
-const v = by_text(Text), e: never = v;
+const v = by_text(Text), e: never = v; // wording: the union of all of an enum is not told from the enum
 const v = by_number(Text), e: never = v;
 const v = by_text(Both), e: never = v;
 const v = by_number(Both), e: never = v;

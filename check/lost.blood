@@ -9,6 +9,30 @@ const MAX_LOST: u64 = 20
 /// Whether `expr` has no type only because a name in it is not there, which is reported.
 pub fn Checker.is_lost(c: Checker, a: syntax.Ast, expr: u32) -> bool { c.lost_value(a, expr, 0) }
 
+/// Finds the functions among `args` that are asked to be `T extends X ? Y : Z`, where the `T` of
+/// the generic `sig` is an argument whose type is missing. So is what asks, then: they have no
+/// context.
+pub fn Checker.lose_contexts(mut c: Checker, a: syntax.Ast, args: Vec<Arg>, sig: u32) {
+    for at in 0..args.len() {
+        let .Node(func) = args[at] else { continue }
+        if !(a.nodes[a.skip_down(func)].data is .Func { .. }) { continue }
+        let .Some(slot) = c.param_at(a, sig, at) else { continue }
+        for part in c.t.parts(slot) {
+            if !(c.t.kinds[part] is .Cond { .. }) { continue }
+            let judged = c.compared(a, part).0
+            for i in 0..args.len() {
+                let .Node(other) = args[i] else { continue }
+                if other == func || !(a.nodes[a.skip_down(other)].data is .Ident(_) | .Member { .. }) { continue }
+                let .Some(from) = c.param_at(a, sig, i) else { continue }
+                if !c.t.parts(from).contains(judged) { continue }
+                // It is read before the functions in any case.
+                let _ = c.expr(a, other, .Some(from))
+                if c.is_lost(a, other) { let _ = c.i.alone.insert(a.skip_down(func)) }
+            }
+        }
+    }
+}
+
 priv fn Checker.lost_value(c: Checker, a: syntax.Ast, expr: u32, depth: u64) -> bool {
     if depth > MAX_LOST { return false }
     let at = expr
@@ -22,7 +46,8 @@ priv fn Checker.lost_value(c: Checker, a: syntax.Ast, expr: u32, depth: u64) -> 
             c.lost_name(a, sym, depth + 1)
         }
         .Member { object: inner, .. } | .Index { object: inner, .. } => {
-            c.lost_value(a, inner, depth + 1) || (c.node_prop.lookup(at) is .Some(decl) && c.lost_member(a, decl, depth + 1))
+            if c.node_prop.lookup(at) is .Some(decl) { return c.lost_member(a, decl, depth + 1) || c.lost_value(a, inner, depth + 1) }
+            c.lost_value(a, inner, depth + 1) || c.is_told_missing(a, at)
         }
         .Call { callee: inner, .. } | .New { callee: inner, .. } => {
             if c.lost_value(a, inner, depth + 1) { return true }
@@ -31,6 +56,11 @@ priv fn Checker.lost_value(c: Checker, a: syntax.Ast, expr: u32, depth: u64) -> 
         }
         _ => false
     }
+}
+
+/// Whether the name behind the dot of `member` was reported as not there.
+priv fn Checker.is_told_missing(c: Checker, a: syntax.Ast, member: u32) -> bool {
+    c.diags.any { d => d.node == member && d.code is 2339 | 2551 }
 }
 
 /// Whether what the variable, parameter or import `sym` is declared to be is missing.
