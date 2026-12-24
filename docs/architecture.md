@@ -133,6 +133,12 @@ yet. Transformers always go over the whole project: what Flamework writes for a 
 any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
 is that text which is compared.
 
+For the same reason, a file that Flamework left alone, and that reaches no file it changed, has
+the Luau it had before the transform. When the last build's Luau is not all there to be kept, the
+checker that read the source for Flamework lowers those files before the program is read again,
+and only the others are checked anew (`project/first.blood`). Anything to say, or another set of
+files that every file sees, and the whole program is checked again instead.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a

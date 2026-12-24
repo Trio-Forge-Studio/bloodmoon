@@ -1,0 +1,81 @@
+namespace project
+
+// Flamework leaves most files as they were, and with them all they import. The Luau of such a
+// file follows from its text and from what those files show (see `reach.blood`), so the checker
+// that read the source for the transform lowers it, and only the others are checked again.
+
+/// The Luau of the files of `p` that a transform left alone, with all they reach, by path.
+/// `checker` read `p` for it, and `changed` has what it changed. Empty when one of those files
+/// has something to say, which a whole compile says.
+pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
+    let next: Vec<u64> = []
+    for i in 0..p.ast.files.len() {
+        for name in p.ast.files[i].links.keys_view() { importers[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].push(i) }
+        if !changed.contains(p.ast.files[i].path) { continue }
+        if is_seen_by_all(p.ast, i) { return out }
+        next.push(i)
+    }
+    let reached: Set<u64> = Set.new()
+    while next.len() > 0 {
+        let i = next.pop() ?? 0
+        if !reached.insert(i) { continue }
+        next.append_copy(importers[i])
+    }
+    let found = checker.diags.clone()
+    for i in p.order {
+        if reached.contains(i) { continue }
+        if report.before_lowering(p.ast, i, found, options.comment_directives).len() > 0 { return Map.new() }
+        let place = router.place(p.ast, i)
+        place.logs_truthy = options.log_truthy
+        let done = lower.file(move checker, p.ast, i, move place)
+        if done.diags.len() + done.warnings.len() > 0 { return Map.new() }
+        out.insert(p.ast.files[i].path.clone(), done.code.clone())
+        checker = move done.checker
+    }
+    out
+}
+
+/// The files of `a` that every file sees something of, in order.
+pub fn seen_by_all(a: syntax.Ast) -> Vec<str> { [a.files[i].path.clone() for i in 0..a.files.len() if is_seen_by_all(a, i)] }
+
+/// The Luau of the files of `p` in `order`, of which `early` has some. Nothing when anything is
+/// to be said of the others, or when what every file sees is not `seen`, as where `early` came from.
+/// The files only some see may come in another order: those of `early` see the same.
+pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, seen: Vec<str>, router: Router, options: Options) -> Option<Vec<Lowered>> {
+    if p.ast.problems.len() > 0 || seen_by_all(p.ast) != seen { return .None }
+    let rest: Vec<u64> = []
+    for i in order {
+        if !early.contains(p.ast.files[i].path) { rest.push(i) }
+    }
+    let checker = check.check_some(p.ast, rest)
+    if checker.diags.len() > 0 { return .None }
+    let out: Vec<Lowered> = []
+    for i in order {
+        if early.lookup(p.ast.files[i].path) is .Some(text) {
+            out.push(Lowered { file: i, text: text.clone(), diags: [], warnings: [] })
+            continue
+        }
+        if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
+        let place = router.place(p.ast, i)
+        place.logs_truthy = options.log_truthy
+        let done = lower.file(move checker, p.ast, i, move place)
+        if done.diags.len() > 0 { return .None }
+        out.push(Lowered { file: i, text: done.code.clone(), diags: [], warnings: done.warnings.clone() })
+        checker = move done.checker
+    }
+    .Some(out)
+}
+
+/// Whether the last build's Luau of every file of `p` is there, so that only what a change
+/// reaches is made anew (`Held.remake`).
+pub fn Held.may_keep(held: Held, c: Config, o: Outputs, p: Program, translator: rojo.Translator) -> bool {
+    if !held.is_partial || c.declares() || held.pasts.lookup(c.path) is .None { return false }
+    let there: Set<str> = Set.new()
+    for f in o.old { let _ = there.insert(rojo.key(f)) }
+    for i in p.order {
+        if !there.contains(rojo.key(translator.output(p.ast.files[i].path))) { return false }
+    }
+    true
+}
