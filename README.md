@@ -107,8 +107,8 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 `--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. A file that
 would not change is never written again, with or without `--writeOnlyChanged`.
 
-Watch mode (`-w`), and builds that stop at once when nothing changed, are landing in December
-2026. [`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
+Watch mode (`-w`), and builds that stop at once when nothing changed, are on their way.
+[`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
 
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:
@@ -130,7 +130,7 @@ come first.
 | Output | Luau | the same Luau |
 | Flamework | `rbxts-transformer-flamework`, a transformer you install | built in, as of 1.3.2 |
 | Other transformers | yes | refused |
-| Watch mode | yes | landing in December 2026 |
+| Watch mode | yes | on its way |
 
 Bloodmoon is not a fork. It is written anew in Blood from a reading of roblox-ts's and
 Flamework's source, and checked against what they write. Where roblox-ts does something
