@@ -1,0 +1,193 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `declare module "x" { ... }` in a file that is a module itself: it adds to what the module "x"
+// exports.
+
+/// Whether `s`, a statement, is one.
+pub fn adds_to_module(a: syntax.Ast, s: u32) -> bool {
+    let .Namespace { name, mods, .. } = a.nodes[s].data else { return false }
+    if !(a.nodes[name].data is .Str(_)) || !(a.nodes[a.parent(s)].data is .File(_)) { return false }
+    let origin = a.files[a.file_of(s)].origin
+    origin is .Package || (origin is .Module && mods.declared)
+}
+
+/// Declares what the files add to each other, once each has declared its own names.
+pub fn Bound.augment(mut b: Bound, a: syntax.Ast) {
+    let adding: Vec<u64> = []
+    for i in 0..a.files.len() {
+        if has_own_names(a, i) && a.children(a.files[i].root).any({ s => adds_to_module(a, s) }) { adding.push(i) }
+    }
+    if adding.len() > 1 { adding = in_turn(a, adding) }
+    for i in adding {
+        for s in a.children(a.files[i].root) {
+            if adds_to_module(a, s) { b.augment_module(a, s) }
+        }
+    }
+}
+
+/// `files` in TypeScript's order: each after those it asks for.
+priv fn in_turn(a: syntax.Ast, files: Vec<u64>) -> Vec<u64> {
+    let seen: Set<u32> = Set.new()
+    let out: Vec<u64> = []
+    for from in [syntax.Origin.Module, syntax.Origin.Package] {
+        for i in 0..a.files.len() {
+            if a.files[i].origin == from { follow_specs(a, i.to_u32(), files, mut seen, mut out) }
+        }
+    }
+    out
+}
+
+priv fn follow_specs(a: syntax.Ast, at: u32, files: Vec<u64>, mut seen: Set<u32>, mut out: Vec<u64>) {
+    if !seen.insert(at) { return }
+    for s in a.specs(at.to_u64()) {
+        let to = linked(a, s)
+        if to != NO_SYM { follow_specs(a, to, files, mut seen, mut out) }
+    }
+    if files.contains(at.to_u64()) { out.push(at.to_u64()) }
+}
+
+priv fn Bound.augment_module(mut b: Bound, a: syntax.Ast, s: u32) {
+    let .Namespace { name, body, .. } = a.nodes[s].data else { return }
+    b.lib = false
+    let stmts = space_body(a, body)
+    let own = Scope.new()
+    own.ambient = true
+    let file = linked(a, name)
+    if file == NO_SYM || !has_own_names(a, file.to_u64()) {
+        if file == NO_SYM {
+            b.report(name, 2664, "Invalid module name in augmentation, module '${a.spec_text(name)}' cannot be found.")
+        } else {
+            b.report(name, 2306, "File '${a.files[file].path}' is not a module.")
+        }
+        b.scopes.push(move own)
+        b.hoist(a, stmts)
+        b.locals.insert(s, b.close())
+        return
+    }
+    let seen: Vec<(u32, str)> = []
+    if b.exports[file].at(EQUALS) is .Some(_) {
+        // The names join those of the namespace the module is.
+        let whole = b.exported(file, EQUALS, mut seen)
+        if whole.space == NO_SYM {
+            b.report(name, 2671, "Cannot augment module '${a.spec_text(name)}' because it resolves to a non-module entity.")
+        } else {
+            own.owner = whole.space
+        }
+        b.scopes.push(move own)
+        b.hoist(a, stmts)
+        b.locals.insert(s, b.close())
+        return
+    }
+    let names: Vec<(str, u32)> = []
+    for functions in [true, false] {
+        for stmt in stmts {
+            if (a.nodes[stmt].data is .Func { .. }) != functions { continue }
+            for n in declares(a, stmt).0 {
+                if a.nodes[n].data is .Ident(text) { names.push((text.clone(), stmt)) }
+            }
+        }
+    }
+    for (text, _) in names { b.take_export(file, text, mut own) }
+    b.scopes.push(move own)
+    b.hoist(a, stmts)
+    let held = b.close()
+    for (text, stmt) in names { b.give_export(file, text, stmt, held) }
+    b.locals.insert(s, move held)
+    b.augmented.push((s, file))
+}
+
+/// Puts in `into` what `file` exports as `text`, wherever that is from: what is declared under
+/// that name joins it.
+priv fn Bound.take_export(b: Bound, file: u32, text: str, mut into: Scope) {
+    let seen: Vec<(u32, str)> = []
+    let t = b.exported(file, text, mut seen)
+    for e in b.exports[file].unseen {
+        if e.name == text { t = Meant { value: e.value, ty: e.ty, space: e.space } }
+    }
+    if t.value != NO_SYM { into.values.insert(text.clone(), t.value) }
+    if t.ty != NO_SYM { into.types.insert(text.clone(), t.ty) }
+    if t.space != NO_SYM { into.spaces.insert(text.clone(), t.space) }
+}
+
+/// Makes `file` export `text` as `held` has it, which the statement `node` declares.
+priv fn Bound.give_export(mut b: Bound, file: u32, text: str, node: u32, held: Scope) {
+    let e = Export { name: text.clone(), node }
+    e.value = held.values.lookup(text) ?? NO_SYM
+    e.ty = held.types.lookup(text) ?? NO_SYM
+    e.space = held.spaces.lookup(text) ?? NO_SYM
+    let seen: Vec<(u32, str)> = []
+    let t = b.exported(file, text, mut seen)
+    if t.value == e.value && t.ty == e.ty && t.space == e.space { return }
+    if b.exports[file].at(text) is .Some(i) {
+        e.node = b.exports[file].list[i].node
+        b.exports[file].list[i] = move e
+        return
+    }
+    // TypeScript lists what a module with an `export *` exports when the second addition comes,
+    // and does not look at it again.
+    if t.lost && b.exports[file].stars.len() > 0 && b.augmented.any({ one => one.1 == file }) {
+        b.exports[file].unseen.push(move e)
+        return
+    }
+    b.exports[file].places.insert(text.clone(), b.exports[file].list.len())
+    b.exports[file].list.push(move e)
+}
+
+/// Lets what an augmented module declares and exports itself be found inside, once that is known.
+/// What it exports by a list or from elsewhere is not found there.
+pub fn Bound.open_augmented(mut b: Bound) {
+    let spaces: Map<u32, u32> = Map.new()
+    for (s, file) in b.augmented.clone() {
+        let sym = spaces.lookup(file) ?? NO_SYM
+        if sym == NO_SYM {
+            let held = Scope.new()
+            let all = b.exports[file].list.clone()
+            for e in b.exports[file].unseen { all.push(e.clone()) }
+            for e in all {
+                if e.from is .Some(_) || b.is_listed(e) || e.name == "default" { continue }
+                if e.value != NO_SYM { held.values.insert(e.name.clone(), e.value) }
+                if e.ty != NO_SYM { held.types.insert(e.name.clone(), e.ty) }
+                if e.space != NO_SYM { held.spaces.insert(e.name.clone(), e.space) }
+            }
+            sym = b.syms.len().to_u32()
+            b.syms.push(Symbol { ..b.syms[b.modules[file]].clone() })
+            b.members.insert(sym, move held)
+            spaces.insert(file, sym)
+        }
+        let own = b.locals.remove(s) ?? Scope.new()
+        own.owner = sym
+        b.locals.insert(s, move own)
+    }
+}
+
+/// Checks `declare module "x" { ... }`.
+pub fn Checker.check_module(mut c: Checker, a: syntax.Ast, id: u32, name: u32, body: u32) {
+    let up = a.parent(id)
+    if a.nodes[up].data is .Namespace { .. } | .Global(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_)) {
+        c.report(name, 2435, "Ambient modules cannot be nested in other modules or namespaces.")
+        return
+    }
+    if !(a.nodes[up].data is .File(_)) {
+        c.report_over(id, .Some(a.first_word(id)), 1234, "An ambient module declaration is only allowed at the top level in a file.")
+        return
+    }
+    if !has_own_names(a, a.file_of(id)) {
+        c.report(id, 0, "Bloodmoon does not support declaring a module that has no file yet")
+        return
+    }
+    let stmts = space_body(a, body)
+    if linked(a, name) != NO_SYM { c.check_added(a, stmts) }
+    c.statements(a, stmts)
+}
+
+/// Reports what cannot stand among `stmts`, which add to a module.
+priv fn Checker.check_added(mut c: Checker, a: syntax.Ast, stmts: Vec<u32>) {
+    for s in stmts {
+        match a.nodes[s].data {
+            .Import { .. } | .ImportRequire { .. } => c.report_over(s, .Some(a.first_word(s)), 2667, "Imports are not permitted in module augmentations. Consider moving them to the enclosing external module.")
+            .ExportEquals(_) | .ExportDefault(_) | .ExportList { .. } | .ExportAll { .. } => c.report_over(s, .Some(a.first_word(s)), 2666, "Exports and export assignments are not permitted in module augmentations.")
+            _ => {}
+        }
+    }
+}
