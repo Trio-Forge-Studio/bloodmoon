@@ -1,6 +1,7 @@
 # Running specs in the real Roblox
 
-**Put aside:** the command runs specs only on the user's computer (`docs/testing.md`). This is kept for the day somebody wants it.
+**Decided:** Studio is the second step of the command, after the first version. Open Cloud comes later, for checks on GitHub, with
+a key of the user; no code for it now. Look again at the Game Server API when it leaves its beta: does physics run there?
 
 Research of 2026-12-24, for `bloodmoon test`. All was read and not tried, but for the section "Tried in Studio": no
 account of ours, no key. "Reported" means a tool's author or a forum user says it. "We assume" is ours. The times
@@ -151,8 +152,7 @@ Jest lets a file choose with a comment at its top, `@jest-environment` [[23]]. j
 
 - `bloodmoon test` runs the other specs, and says "3 files need Roblox: bloodmoon test --roblox". They count as
   skipped, never as passed.
-- `--roblox` also runs those files in Studio, all in one session. `--roblox=all` runs every spec there, which
-  checks our stand-ins against the real thing.
+- `--roblox` also runs those files in Studio, all in one start. `// @test-environment roblox-player` asks for Play mode.
 - `--roblox=cloud` comes later, with `ROBLOX_API_KEY` from the environment. It uploads, so it is never chosen
   by itself.
 - Configuration: `studio` (a path, else found), `timeout`, `scripts`, and later `universe` and `place`.

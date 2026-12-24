@@ -99,27 +99,37 @@ The command speaks to the machine through nine functions, so another one could t
 The stand-ins go as far as the tests of real projects need, and no further: of 174 spec files in public projects that could run
 outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
 
-What is not there stops the test with a sentence that says so. The class database from the Rojo work says which
+What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
 classes, properties and values exist.
 
 **The danger of any imitation** is a test that passes here and fails in Roblox. Two things hold it small: what we do not have
 raises an error, and the list of known differences is part of the documentation. We asked Roblox Studio about 300 questions, and a test
 of ours compares the answers of the stand-ins with Studio's, line by line.
 
+## What only the real Roblox has
+
+Some tests need physics, a player with a character, the size of an interface on the screen. Those run in Roblox Studio on your
+computer. A spec says so in its first line, and is written with the same `describe`, `it` and `expect`:
+
+```ts
+// @test-environment roblox
+```
+
+- `bloodmoon test` counts such a file as skipped, never as passed, and says how to run it.
+- `bloodmoon test --roblox` runs those too, all in one start of Studio. `roblox-player` in the place of `roblox` gives the spec a player.
+- Needed: Studio, logged in. No plugin, no key, nothing uploaded. It works on a copy of your place, and a Studio that you have open is
+  left alone.
+
+It is slow: 20 to 47 s for one start, measured. Studio sometimes loses the result (6 of 20 tries). That can be seen, and the command
+tries again by itself.
+
+**Open Cloud,** Roblox's own servers, cannot do the whole job: no physics in the kind that is stable today, a few runs a minute, an
+account's key and an upload. It may serve for checks on GitHub later. `testing/notes/roblox.md` has what is known of both.
+
 ## The order of the work
 
 1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the
    report, `--watch`, with the machine built in.
-2. **Then,** as people ask for it: snapshots, how much of the code the tests reach, results as JSON or for GitHub.
-
-## Later, perhaps
-
-Running specs in the real Roblox, for what cannot be imitated: physics, the size of an interface on the screen, ray casts. It is put
-aside, and nothing of it is in the command. What we found, so that nobody has to try again (`testing/notes/roblox.md`):
-
-| | Roblox Studio on your computer | Open Cloud, Roblox's servers |
-|---|---|---|
-| Needs | Studio, logged in; no plugin | An account's key, a place for tests, an upload |
-| Time | 20 to 47 s for one run, measured | About 13 s with the upload, others report |
-| Physics | Yes | No, in the kind that is stable today |
-| Limits | None known. 6 of 20 lost the result, which can be seen and tried again | 5 runs a minute, and people report far fewer |
+2. **Then Studio:** `// @test-environment roblox` and `--roblox`.
+3. **Later:** Open Cloud for checks on GitHub, with a key of the user. And as people ask for it: snapshots, how much of the code the
+   tests reach, results as JSON.
