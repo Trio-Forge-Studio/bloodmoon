@@ -272,6 +272,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
             "void" => VOID
             "string" => STR
             "number" => NUM
+            "bigint" => BIGINT
             "boolean" => BOOL
             "object" => NON_PRIMITIVE
             "symbol" => SYMBOL
@@ -715,7 +716,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let at = c.fl.g.at[id]
             c.flow_type(a, id, own, own, NO_NODE, at)
         }
-        .Num(text) => c.t.num_lit(text, true)
+        .Num(text) => if a.is_bigint(id) { c.t.big_lit(text, true) } else { c.t.num_lit(text, true) }
         .Str(raw) => c.t.str_lit(cooked(raw), true)
         .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
         .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
@@ -792,12 +793,12 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
                 if !c.writable(a, place) && a.nodes[place].data is .Ident(_) { return NUM }
             }
             let there = c.solid(a, expr, ty)
-            if !c.assignable(a, there, NUM) {
+            if !c.assignable(a, there, NUM) && !(c.may_be_bigint(a, there) && c.assignable(a, there, c.t.union([NUM, BIGINT]))) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             } else {
                 let _ = c.writes_chain(a, expr, 2777)
             }
-            NUM
+            c.negated(there)
         }
         .Binary { op, left, right } => c.binary(a, id, op, left, right, wanted)
         .Assign { op, left, right } => {
@@ -958,16 +959,20 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
-            if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
+            if a.nodes[expr].data is .Num(_) && kind is .NumLit { text, fresh } && text != "0" { return c.t.num_lit("-$text", fresh) }
+            if kind is .BigLit { text, fresh } && a.is_bigint(expr) { return c.t.big_lit("-$text", fresh) }
+            c.negated(ty)
         }
         .Plus => {
             let _ = c.solid(a, expr, ty)
+            if c.may_be_bigint(a, ty) { c.report(expr, 2736, "Operator '+' cannot be applied to type '${c.shown(a, c.base_literal(ty))}'.") }
+            if a.nodes[expr].data is .Num(_) && c.t.kinds[ty] is .NumLit { .. } { return ty }
             NUM
         }
         .BitNot => {
             if c.symbol_operand("~", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
-            NUM
+            c.negated(ty)
         }
         .Typeof => STR
         .Void => UNDEFINED
@@ -1009,10 +1014,11 @@ pub fn Checker.falsy_part(mut c: Checker, ty: u32) -> u32 {
         match kind {
             .Str => out.push(c.t.str_lit("", false))
             .Num => out.push(c.t.num_lit("0", false))
+            .BigInt => out.push(c.t.big_lit("0", false))
             .StrLit { value, .. } => {
                 if value == "" { out.push(part) }
             }
-            .NumLit { text, .. } => {
+            .NumLit { text, .. } | .BigLit { text, .. } => {
                 if text == "0" { out.push(part) }
             }
             .BoolLit { value: false, .. } | .Undefined | .Null | .Void | .Any | .Unknown => out.push(part)
@@ -1077,11 +1083,15 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         x = c.solid(a, left, x)
         y = c.solid(a, right, y)
     }
+    if c.may_be_bigint(a, x) || c.may_be_bigint(a, y) {
+        if c.bigint_operator(a, id, op, left, x, right, y) is .Some(ty) { return ty }
+    }
     match op {
         .Add => {
             if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
-            if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
-            if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
+            if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
+            if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
+            if x == ANY || y == ANY { return ANY }
             c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
             ANY
         }
@@ -1181,7 +1191,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let takes = if cast { now } else { c.base_literal(now) }
     if !cast && a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
-        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }
+        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.name) is .Some(ty) { takes = c.property(a, target, ty, .None) }
     }
     if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result

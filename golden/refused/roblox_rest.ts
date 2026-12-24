@@ -16,8 +16,8 @@ print(maybePair.length);
 { const { ["length"]: n } = pair; print(n); }
 1n;
 print(1n);
-print(-1n); // differs: the message or its place
-const big: bigint = 1n; // differs: the message or its place
+print(-1n);
+const big: bigint = 1n;
 print({ a: 1n }.a);
 import(word);
 import("a" + "b");

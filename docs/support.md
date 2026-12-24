@@ -93,7 +93,7 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
 
-`as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
+`as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
