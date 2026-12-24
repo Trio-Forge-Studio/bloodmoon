@@ -512,6 +512,18 @@ pub fn Checker.must_delay(c: Checker, a: syntax.Ast, id: u32) -> bool {
     false
 }
 
+/// Whether an alias is declared as the array, tuple or interface at `id`, which it then names.
+pub fn Checker.is_aliased(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    while a.nodes[at].data is .TParen(_) | .TReadonly(_) { at = a.parent(at) }
+    if !(a.nodes[at].data is .Alias { .. }) { return false }
+    match a.nodes[id].data {
+        .TArray(_) | .TTuple(_) | .TReadonly(_) => true
+        .TName { .. } | .TQualified { .. } => c.b.of[id] != NO_SYM && a.nodes[c.b.syms[c.b.of[id]].decls[0]].data is .Interface { .. } | .Class { .. }
+        _ => false
+    }
+}
+
 /// Whether a tuple type spreads something that is not written as an array: its elements are
 /// needed to know its form.
 priv fn spreads_type(a: syntax.Ast, id: u32) -> bool {
@@ -545,6 +557,8 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
         // It leads back to itself, so it stays a type of its own.
         let _ = c.ops.again.insert(made.0)
     }
+    // What an alias is declared as is a type of its own, which has the name.
+    if c.is_aliased(a, node) { return made.0 }
     let .Some(known) = c.ops.known.lookup(made.0) else { return made.0 }
     // `keyof A | keyof B` reaches a conditional type inside it as one union once both are
     // known, and not one after the other, which would order its types otherwise.
