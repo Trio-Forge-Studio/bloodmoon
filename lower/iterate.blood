@@ -5,6 +5,7 @@ namespace lower
 pub enum Source { Array, Set, Map, Str, Func, Tuples, Generator, Iterable, Unknown }
 
 priv fn Lower.part_comes_from(l: Lower, part: u32, source: Source) -> bool {
+    if l.c.t.kinds[part] is .Inter(items) { return items.any { i => l.part_comes_from(i, source) } }
     match source {
         .Array => l.c.is_array(part)
         .Set => l.c.is_lib_type(part, ["Set", "ReadonlySet", "WeakSet"])
@@ -32,15 +33,7 @@ pub fn Lower.all_come_from(l: Lower, ty: u32, source: Source) -> bool {
     if ty == check.NEVER { return source == Source.Array }
     let parts = l.c.t.parts(ty)
     for p in parts {
-        let some = false
-        if l.c.t.kinds[p] is .Inter(items) {
-            for i in items {
-                if l.part_comes_from(i, source) { some = true }
-            }
-        } else {
-            some = l.part_comes_from(p, source)
-        }
-        if !some { return false }
+        if !l.part_comes_from(p, source) { return false }
     }
     parts.len() > 0
 }
@@ -141,7 +134,7 @@ priv fn Lower.tuple_ids(mut l: Lower, a: syntax.Ast, expr: u32) -> Option<Vec<lu
     let sigs = l.c.calls_of(a, l.bound(l.type_of(a, expr)))
     if sigs.len() == 0 { return .None }
     let given = l.c.ret_of(a, sigs[0])
-    let .Some(held) = l.c.t.branded(given) else { return .None }
+    let .Some(held) = l.c.t.row_of(given) else { return .None }
     let .Tuple { items, form } = l.c.t.kinds[held] else { return .None }
     let ids: Vec<luau.Expr> = []
     for i in 0..items.len() {
