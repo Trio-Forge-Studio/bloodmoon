@@ -386,6 +386,7 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
     for p in c.all_props(a, to) {
         let .Some(mine) = c.prop(a, from, p.name) else { continue }
         if !c.access_fits(a, mine.decl, p.decl) { return c.tell_access(a, mut say, from, mine.decl, to, p) }
+        if mine.decl != p.decl && is_private_member(a, p.decl) { continue }
         let wanted = c.read_type(p)
         let given = c.read_type(mine)
         if !c.fits_told(a, given, wanted) {
@@ -450,7 +451,17 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     true
 }
 
+/// Says that the members `#x` of two classes are not one.
+pub fn different(b: Bound, name: str, mine: u32, theirs: u32) -> str {
+    "Property '$name' in type '${b.syms[mine].name}' refers to a different member that cannot be accessed from within type '${b.syms[theirs].name}'."
+}
+
 priv fn Checker.tell_access(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, decl: u32, to: u32, p: Prop) {
+    if is_private_member(a, p.decl) {
+        // A property written `"#x"` is another one.
+        if !is_private_member(a, decl) { return c.add_line(a, mut say, 2741, "Property '${p.name}' is missing in type '${c.shown(a, from)}' but required in type '${c.shown(a, to)}'.") }
+        return c.add_line(a, mut say, 18015, different(c.b, p.name, c.home_of(a, decl), c.home_of(a, p.decl)))
+    }
     let mine = access_of(a, decl)
     let theirs = access_of(a, p.decl)
     let have = c.shown_near(a, from)

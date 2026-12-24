@@ -895,6 +895,7 @@ pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 
 /// The type of the property `name` of `base`. `site` is the access to remember it for.
 pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, name: str, site: Option<u32>) -> u32 {
+    if name.starts_with("#") && a.nodes[node].data is .Member { .. } { return c.private_member(a, node, base, name, site) }
     if base == ANY || base == SILENT { return base }
     // `T & string` of a `T extends number`.
     if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
@@ -1051,6 +1052,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             let gone = expr
             while a.nodes[gone].data is .Paren(inner) { gone = inner }
             if a.nodes[expr].data is .Ident(_) { c.report(expr, 1102, "'delete' cannot be called on an identifier in strict mode.") }
+            c.kept_private(a, gone)
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
             } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
@@ -1272,6 +1274,7 @@ priv fn Checker.compared_as(mut c: Checker, ty: u32) -> u32 {
 /// Reports a write to a place that is read-only. Answers whether what it is given still has
 /// to fit.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
+    c.fixed_method(a, target)
     match a.nodes[target].data {
         .Ident(_) => { return c.is_variable(target) }
         .Member { name, .. } => {
