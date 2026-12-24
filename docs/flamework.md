@@ -162,7 +162,10 @@ refused.
 `node oracle-flamework/games.mjs` does so with the whole games of `golden/flamework/games`, where
 identifiers, the order of types and globs depend on many files.
 
-Guards list the members of a union in the order TypeScript made their types. Bloodmoon checks the
+Guards list the members of a union in the order TypeScript made their types, over the whole project:
+`project/turns.blood` finds the order roblox-ts compiles files in, and `flamework/pass.blood` checks
+and transforms them one by one in it. After the first file Flamework looks at the classes of all
+files, which makes the types in their decorators. The game `order` shows both. Bloodmoon checks the
 bodies of functions after the rest of their file, so a literal or an enum that a body is the first
 to mention can come later in a list than it does there. The guard takes the same values.
 
