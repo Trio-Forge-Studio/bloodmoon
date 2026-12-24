@@ -11,6 +11,8 @@ pub struct Site {
     include: str
     rojo: Option<str>
     out: str
+    /// Sources that imports lead to outside of `rootDirs`.
+    reached: Vec<str> = []
 }
 
 /// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
@@ -172,6 +174,20 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
 
 /// Builds the project at `at`, after those it refers to.
 priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    held.outside = []
+    run_as_listed(nodes, at, mut held, mut notes) catch {
+        Refused { text, files, problems } => {
+            // Imports can lead out of `rootDirs`, and only reading the program shows it.
+            if held.outside.len() == 0 { fail Refused { text, files, problems } }
+            let wider = nodes.clone()
+            wider[at].site.reached = std.mem.take(mut held.outside)
+            run_as_listed(wider, at, mut held, mut notes)?
+        }
+        _ => ?
+    }
+}
+
+priv fn run_as_listed(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
@@ -194,6 +210,7 @@ pub fn Site.translator(s: Site) -> rojo.Translator {
         for f in s.config.files {
             if source_ext(f) != ".d.ts" { holders.push(rojo.parent(f)) }
         }
+        for f in s.reached { holders.push(rojo.parent(f)) }
     }
     rojo.Translator { root: ancestor(holders), out: s.out.clone(), ext: if s.options.luau { ".luau" } else { ".lua" } }
 }
@@ -317,6 +334,11 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
 /// `again`, a transformer changes the program first, and that reads more.
 priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
+    if c.text("rootDir") == "" {
+        // Where everything goes depends on them.
+        held.outside = [p.ast.files[i].path.clone() for i in p.order if !rojo.is_under(p.ast.files[i].path, translator.root)]
+        if held.outside.len() > 0 { fail stop("") }
+    }
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
     let read: Set<str> = Set.new()
@@ -552,7 +574,7 @@ priv fn routes_of(site: Site, translator: rojo.Translator, shown: Map<str, str>,
     let kind = site.options.kind ?? (if site.is_package { Kind.Package } else if resolver.is_game { Kind.Game } else { Kind.Model })
     let r = Router {
         kind, translator: translator.clone(), resolver: move resolver, shown: shown.clone(), dir: site.config.dir.clone(),
-        modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_)
+        sources: site.config.root_dirs(), modules: site.modules.clone(), type_roots: site.config.list("typeRoots"), is_printed: site.config.transformers.len() > 0, cuts_end: site.config.entry(FLAMEWORK) is .Some(_)
     }
     try { r.read_packages()? } catch {
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
