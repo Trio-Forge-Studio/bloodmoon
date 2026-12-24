@@ -219,9 +219,14 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         let own = sig.type_params[i]
         let kind = c.t.kinds[own].clone()
         if from.contains(own) { continue }
-        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, from) {
-            let limit = c.subst(a, b, from, to)
-            let fresh = c.t.rebound(sym, name, .Some(limit))
+        let .Param { sym, name, bound } = kind else { continue }
+        let bounded = bound is .Some(b) && c.t.mentions(b, from)
+        // `map<U>(): Box<U>` of a `Box<U>`: that `U` is another one.
+        let taken = args.any { x => c.t.mentions(x, [own]) }
+        if bounded || taken {
+            let limit = bound
+            if bound is .Some(b) && bounded { limit = .Some(c.subst(a, b, from, to)) }
+            let fresh = if taken { c.t.free_param(sym, name, limit, args, id) } else { c.t.rebound(sym, name, limit) }
             from.push(own)
             to.push(fresh)
             sig.type_params[i] = fresh
