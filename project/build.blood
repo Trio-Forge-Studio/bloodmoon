@@ -232,8 +232,21 @@ priv struct Made {
     stale: Vec<str> = []
 }
 
-/// Makes the Luau of every file.
+/// Makes the Luau of every file. No problem shows what the environment has.
 priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+    let secrets: Vec<str> = []
+    let made = try { compile_openly(site, behind, unwritten, translator, mut held, mut o, mut notes, mut secrets)? } catch {
+        Refused { text, files, problems, notes: more } => {
+            let shown = Refused { text: move text, files: move files, problems: move problems, notes: move more }
+            for s in secrets { hide(s, mut shown.files, mut shown.problems) }
+            fail shown
+        }
+    }
+    for s in secrets { hide(s, mut notes.files, mut notes.problems) }
+    made
+}
+
+priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let (known, ahead) = begin_reading(site, unwritten, mut held)?
     // A transformer has the program read again.
@@ -243,7 +256,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead)?
-    let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes)
+    let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
     held.keep(c.path, move p.ast, given)
     match move made {
         .Ok(files) => files
@@ -253,7 +266,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
 
 /// Makes the Luau of the files of `p`, whose first `given` files are not the project's. With
 /// `again`, a transformer changes the program first, and that reads more.
-priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator, again: Option<library.Loader>, given: u64, mut p: Program, mut finder: Finder, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
@@ -301,7 +314,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     let before = Before {}
     if again is .Some(start) {
-        let done = transform(site, router.resolver, site.here, p, mut wrong, translator, mut finder)?
+        let done = transform(site, router.resolver, site.here, p, mut wrong, translator, mut finder, mut secrets)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
         // Flamework has checked it already.

@@ -12,6 +12,10 @@ pub struct Setting {
     pub module: u32
     /// Whether Flamework comes before it.
     pub is_after: bool
+    /// What rbxts-transform-env changes.
+    pub beside: flamework.Edited = flamework.Edited {}
+    /// Whether that comes before it.
+    pub is_after_env: bool = false
 }
 
 /// Whether `$$dbg` prints, by the transformer's `entry` in `plugins`.
@@ -28,7 +32,7 @@ pub fn is_enabled(entry: std.json.Value) -> bool needs { std.sys.Env } {
 }
 
 /// What JavaScript takes for true.
-priv fn is_truthy(v: std.json.Value) -> bool {
+pub fn is_truthy(v: std.json.Value) -> bool {
     match v {
         .Null => false
         .Bool(b) => b
@@ -46,6 +50,7 @@ pub struct Pass {
     /// Of the file being read.
     pub file: u64 = 0
     pub edits: Vec<flamework.Edit> = []
+    pub beside: flamework.Beside = flamework.Beside {}
     /// The macro being written out, or 0.
     pub owner: u32 = 0
     /// The macros that Flamework may not have changed before.
@@ -68,19 +73,12 @@ pub struct Pass {
 /// What no source text of an edit has in it.
 const MARK: str = "\u{1}"
 
-pub struct Edited {
-    /// By file.
-    pub edits: Vec<Vec<flamework.Edit>>
-    /// By file: the macros in which Flamework may change nothing.
-    pub calls: Vec<Vec<u32>>
-    pub diags: Vec<check.Diag>
-}
-
 /// Why a macro cannot be written out.
 pub struct Refused { pub text: str }
 
-/// What the transformer changes in `files`, places in `a.files`.
-pub fn rewrite(a: syntax.Ast, move s: Setting, files: Vec<u64>) -> Edited needs { std.sys.Fs, std.sys.Clock } {
+/// What the transformer changes in `files`, places in `a.files`, together with what
+/// rbxts-transform-env does.
+pub fn rewrite(a: syntax.Ast, move s: Setting, files: Vec<u64>) -> flamework.Edited needs { std.sys.Fs, std.sys.Clock } {
     let w = Pass { c: check.start(a), s: move s, names: Set.new() }
     let out: Vec<Vec<flamework.Edit>> = []
     let calls: Vec<Vec<u32>> = []
@@ -92,7 +90,7 @@ pub fn rewrite(a: syntax.Ast, move s: Setting, files: Vec<u64>) -> Edited needs 
         out[i] = w.read(a, i)
         calls[i] = std.mem.take(mut w.calls)
     }
-    Edited { edits: move out, calls: move calls, diags: move w.diags }
+    flamework.Edited { edits: move out, apart: move calls, gone: w.s.beside.gone.clone(), diags: move w.diags }
 }
 
 pub fn Pass.read(mut w: Pass, a: syntax.Ast, at: u64) -> Vec<flamework.Edit> needs { std.sys.Fs, std.sys.Clock } {
@@ -103,20 +101,21 @@ pub fn Pass.read(mut w: Pass, a: syntax.Ast, at: u64) -> Vec<flamework.Edit> nee
     w.seen = 0
     w.line = 1
     w.names = flamework.names_in(a, at)
+    w.beside = flamework.beside_in(w.s.beside, at, w.s.is_after_env)
     let after: u32 = 0
     for s in a.children(a.files[at].root) {
         let from = w.edits.len()
         w.first = []
         w.visit(a, s)
-        if w.first.len() > 0 {
-            let place = line_end(a.files[at].text, after)
-            let made = std.text.join(w.first, "\n")
-            // Before what else changes there, when the statement goes on in the same line.
-            let own = w.edits.slice(from, w.edits.len())
-            w.edits.truncate(from)
-            w.edits.push(flamework.Edit { start: place, end: place, text: if place == 0 { "$made\n" } else { "\n$made" } })
-            w.edits.append_cloned(own)
-        }
+        let place = line_end(a.files[at].text, after)
+        // Before what else changes there, when the statement goes on in the same line.
+        let own = w.edits.slice(from, w.edits.len())
+        w.edits.truncate(from)
+        let theirs = [e.clone() for e in w.beside.others if e.start == place && e.end == place]
+        if w.s.is_after_env { w.edits.append_cloned(theirs) }
+        if w.first.len() > 0 { w.edits.push(flamework.before_statement(place, w.first)) }
+        if !w.s.is_after_env { w.edits.append_cloned(theirs) }
+        w.edits.append_cloned(own)
         after = a.nodes[s].end
     }
     // The list of statements is a new one, and TypeScript no longer knows the comments after it.
@@ -125,6 +124,7 @@ pub fn Pass.read(mut w: Pass, a: syntax.Ast, at: u64) -> Vec<flamework.Edit> nee
     if !a.files[at].text[last.to_u64()..].trim().is_empty() {
         w.edits.push(flamework.Edit { start: last, end: size, text: "\n" })
     }
+    for id in w.beside.unplaced() { w.diags.push(check.Diag { node: id, code: 0, text: flamework.CLASH.clone() }) }
     w.edits.sort_by { x, y => x.start.cmp(y.start) }
     w.name_late()
     std.mem.take(mut w.edits)
@@ -201,14 +201,23 @@ pub fn Pass.visit_below(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs,
 }
 
 pub fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } {
+    if w.beside.is_gone(id) { return }
+    if !w.beside.has(id) { return w.visit_own(a, id) }
+    w.edits.append_cloned(w.beside.place(id))
+    let from = w.edits.len()
+    w.visit_own(a, id)
+    if w.beside.fit(a, id, mut w.edits, from) is .Some(text) { w.diags.push(check.Diag { node: id, code: 0, text: move text }) }
+}
+
+priv fn Pass.visit_own(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } {
     if a.is_type(id) { return }
     match a.nodes[id].data {
         .Interface { .. } | .Alias { .. } => { return }
         .Member { object, .. } => {
-            if w.macro_of(a, object) is .Some(which) && w.own(a, id, which, false) { return }
+            if export_of(w.c, a, w.s.module, object) is .Some(which) && w.own(a, id, which, false) { return }
         }
         .Call { callee, .. } => {
-            if w.macro_of(a, callee) is .Some(which) && w.own(a, id, which, true) { return }
+            if export_of(w.c, a, w.s.module, callee) is .Some(which) && w.own(a, id, which, true) { return }
         }
         _ => {}
     }
@@ -224,18 +233,19 @@ priv fn Pass.own(mut w: Pass, a: syntax.Ast, id: u32, which: str, is_call: bool)
     done
 }
 
-/// The export of the package that an expression names, by itself or in the whole package.
-priv fn Pass.macro_of(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
+/// The export of the package declared in the file `module` that an expression names, by itself or
+/// in the whole package.
+pub fn export_of(c: check.Checker, a: syntax.Ast, module: u32, id: u32) -> Option<str> {
     match a.nodes[id].data {
         .Ident(_) => {
-            let sym = w.c.b.of[id]
-            if sym == check.NO_SYM || w.c.b.syms[sym].decls.len() == 0 { return .None }
-            if a.file_of(w.c.b.syms[sym].decls[0]) != w.s.module.to_u64() || !(w.c.b.uses.contains(id)) { return .None }
-            .Some(w.c.b.syms[sym].name.clone())
+            let sym = c.b.of[id]
+            if sym == check.NO_SYM || c.b.syms[sym].decls.len() == 0 { return .None }
+            if a.file_of(c.b.syms[sym].decls[0]) != module.to_u64() || !(c.b.uses.contains(id)) { return .None }
+            .Some(c.b.syms[sym].name.clone())
         }
         .Member { object, name, .. } => {
-            if !(a.nodes[object].data is .Ident(_)) || w.c.b.of[object] == check.NO_SYM { return .None }
-            if w.c.b.of[object] != w.c.b.modules[w.s.module] || !name.starts_with("$$") { return .None }
+            if !(a.nodes[object].data is .Ident(_)) || c.b.of[object] == check.NO_SYM { return .None }
+            if c.b.of[object] != c.b.modules[module] || !name.starts_with("$$") { return .None }
             .Some(name.clone())
         }
         _ => .None
@@ -246,6 +256,11 @@ priv fn Pass.macro_of(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
 /// neither, and the original stops there.
 const MOVED: [str; 6] = ["$$dbg", "$$print", "$$warn", "$$error", "$$assert", "$$nameof"]
 
+/// The same with rbxts-transform-env.
+const ENV_FIRST: str = "roblox-ts stops at this macro when \"plugins\" has rbxts-transform-debug after rbxts-transform-env: put it before"
+
+priv fn is_inside(a: syntax.Ast, id: u32, around: u32) -> bool { a.nodes[around].start <= a.nodes[id].start && a.nodes[id].end <= a.nodes[around].end && a.file_of(id) == a.file_of(around) }
+
 priv fn has_block(a: syntax.Ast, id: u32) -> bool {
     if a.is_type(id) { return false }
     if a.nodes[id].data is .Block(_) && a.children(id).len() > 0 { return true }
@@ -255,6 +270,10 @@ priv fn has_block(a: syntax.Ast, id: u32) -> bool {
 /// Writes out a call of `$$which`, unless there is no such macro.
 pub fn Pass.call(mut w: Pass, a: syntax.Ast, id: u32, which: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let from = w.edits.len()
+    if w.s.is_after_env && w.beside.macros.keys_view().any({ x => x != id && is_inside(a, x, id) }) {
+        w.diags.push(check.Diag { node: id, code: 0, text: ENV_FIRST.clone() })
+        return true
+    }
     if w.s.is_after && MOVED.any({ m => m == which }) {
         // Flamework makes every block with something in it anew, and all around it.
         if a.children(id).any({ x => has_block(a, x) }) {

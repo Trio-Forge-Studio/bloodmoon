@@ -1,0 +1,307 @@
+// Translated from rbxts-transform-env (MIT, (c) 2020 Jonathan), and changed.
+namespace env
+
+/// What the transformer knows besides the program.
+pub struct Setting {
+    /// Whether a comparison of `$NODE_ENV` with a string is worked out.
+    pub cuts_short: bool
+    /// The folder the compiler was started in.
+    pub here: str
+    /// The file, among those of the program, with the package's declarations.
+    pub module: u32
+    /// Whether Flamework comes before it.
+    pub is_after_flamework: bool
+    /// The file with the declarations of rbxts-transform-debug, when that comes before it.
+    pub debug_module: Option<u32>
+}
+
+/// Rewrites one file after the other. See `docs/transformers.md`.
+pub struct Pass {
+    c: check.Checker
+    s: Setting
+    v: Variables
+    diags: Vec<check.Diag> = []
+    /// Of the file being read.
+    edits: Vec<flamework.Edit> = []
+    /// The macro being written out, or 0.
+    owner: u32 = 0
+    /// The code that is taken away.
+    gone: Vec<u32> = []
+    /// The statements that go before the top-level one being read.
+    first: Vec<str> = []
+    names: Set<str>
+    /// The conditions that are known.
+    flags: Map<u32, bool>
+    /// The text of values of the environment that are in the code.
+    secrets: Vec<str> = []
+}
+
+pub struct Done {
+    pub made: flamework.Edited
+    /// What no message may show.
+    pub secrets: Vec<str>
+}
+
+/// Why a macro cannot be written out.
+priv struct Refused { text: str }
+
+/// What the transformer changes in `files`, places in `a.files`.
+pub fn rewrite(a: syntax.Ast, move s: Setting, move v: Variables, files: Vec<u64>) -> Done needs { std.sys.Fs } {
+    let w = Pass { c: check.start(a), s: move s, v: move v, names: Set.new(), flags: Map.new() }
+    let out: Vec<Vec<flamework.Edit>> = []
+    let gone: Vec<Vec<u32>> = []
+    for _ in a.files {
+        out.push([])
+        gone.push([])
+    }
+    for i in files {
+        out[i] = w.read(a, i)
+        gone[i] = std.mem.take(mut w.gone)
+    }
+    Done { made: flamework.Edited { edits: move out, gone: move gone, diags: move w.diags }, secrets: move w.secrets }
+}
+
+priv fn Pass.read(mut w: Pass, a: syntax.Ast, at: u64) -> Vec<flamework.Edit> needs { std.sys.Fs } {
+    w.edits = []
+    w.names = flamework.names_in(a, at)
+    let text = a.files[at].text.clone()
+    let after: u32 = 0
+    let made: Vec<flamework.Edit> = []
+    for s in a.children(a.files[at].root) {
+        w.first = []
+        w.visit(a, s)
+        if w.first.len() > 0 { made.push(flamework.before_statement(debug.line_end(text, after), w.first)) }
+        after = a.nodes[s].end
+    }
+    // The list of statements is a new one, and TypeScript no longer knows the comments after it.
+    let last = debug.line_end(text, after)
+    if !text[last.to_u64()..].trim().is_empty() { made.push(flamework.Edit { start: last, end: text.len().to_u32(), text: "\n" }) }
+    made.append_move(std.mem.take(mut w.edits))
+    made
+}
+
+fn Pass.edit(mut w: Pass, start: u32, end: u32, move text: str) { w.edits.push(flamework.Edit { start, end, text: move text, owner: w.owner }) }
+
+/// Puts `text`, which is an expression of the kind `shape`, in the place of the one at `id`.
+priv fn Pass.replace(mut w: Pass, a: syntax.Ast, id: u32, text: str, shape: debug.Shape) {
+    let around = debug.around(a, id, shape, text, w.owner, mut w.edits)
+    w.edit(a.nodes[id].start, a.nodes[id].end, "${around.0}$text${around.1}")
+}
+
+/// Puts `true` or `false` there.
+priv fn Pass.flag(mut w: Pass, a: syntax.Ast, id: u32, value: bool) {
+    w.flags.insert(id, value)
+    w.replace(a, id, if value { "true" } else { "false" }, .Whole)
+}
+
+priv fn Pass.refuse(mut w: Pass, id: u32, move text: str) { w.diags.push(check.Diag { node: id, code: 0, text: move text }) }
+
+/// Whether an expression is `$$NODE_ENV`.
+priv fn Pass.is_stage(w: Pass, a: syntax.Ast, id: u32) -> bool { debug.export_of(w.c, a, w.s.module, id) == .Some("$$NODE_ENV") }
+
+/// Whether an expression is a macro that rbxts-transform-debug has written out before.
+priv fn Pass.is_debug(w: Pass, a: syntax.Ast, id: u32) -> bool {
+    let .Some(module) = w.s.debug_module else { return false }
+    match a.nodes[id].data {
+        .Call { callee: of, .. } | .Member { object: of, .. } => debug.export_of(w.c, a, module, of) is .Some(_)
+        _ => false
+    }
+}
+
+fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs } {
+    if a.is_type(id) || a.nodes[id].data is .Interface { .. } | .Alias { .. } { return w.look_for_queries(a, id) }
+    let around = w.owner
+    match a.nodes[id].data {
+        // What an import or a short property has is a name, and stays one.
+        .Specifier { name, from, .. } => {
+            let own = from ?? name
+            if a.nodes[a.parent(id)].data is .ExportList { .. } { w.stage(a, own) }
+            return
+        }
+        .Short(_) => { return }
+        .ImportAlias { target, .. } => {
+            return w.stage(a, target)
+        }
+        .Ident(_) => {
+            return w.stage(a, id)
+        }
+        .Member { .. } => {
+            // The original only looks at the name in it.
+            if w.is_stage(a, id) { return w.stage_at(a, id, a.nodes[id].end - "$$NODE_ENV".len().to_u32()) }
+        }
+        .Binary { left, right, .. } => {
+            if w.s.cuts_short && w.compare(a, id, left, right) { return }
+        }
+        .Call { callee, .. } => {
+            if w.macro_name(a, callee) is .Some(which) {
+                w.owner = id
+                let from = w.edits.len()
+                w.call(a, id, which) catch {
+                    Refused { text } => {
+                        w.edits.truncate(from)
+                        w.refuse(id, move text)
+                    }
+                }
+                w.owner = around
+                return
+            }
+        }
+        .If { cond, yes, no } => { return w.branch(a, id, cond, yes, no) }
+        _ => {}
+    }
+    for child in a.children(id) { w.visit(a, child) }
+}
+
+/// Writes out the expression at `id`, if it is `$$NODE_ENV`. Where only a name can stand, the
+/// string is an error, as it is in roblox-ts.
+priv fn Pass.stage(mut w: Pass, a: syntax.Ast, id: u32) {
+    if w.is_stage(a, id) { w.stage_at(a, id, a.nodes[id].start) }
+}
+
+/// Puts the environment from `start` on.
+priv fn Pass.stage_at(mut w: Pass, a: syntax.Ast, id: u32, start: u32) {
+    let text = flamework.literal(w.v.stage)
+    if !w.v.is_default { w.secrets.push(text.clone()) }
+    let made = "$text as string"
+    let around = w.owner
+    w.owner = id
+    if start == a.nodes[id].start { w.replace(a, id, made, .Typed) } else { w.edit(start, a.nodes[id].end, move made) }
+    w.owner = around
+}
+
+/// `typeof $$NODE_ENV` is no type that code has.
+priv fn Pass.look_for_queries(mut w: Pass, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .TTypeof { expr, .. } { w.stage(a, expr) }
+    for child in a.children(id) { w.look_for_queries(a, child) }
+}
+
+/// Works out any operator between `$$NODE_ENV` and a string, all as if it was `===`.
+priv fn Pass.compare(mut w: Pass, a: syntax.Ast, id: u32, left: u32, right: u32) -> bool {
+    let other = if w.is_stage(a, left) { right } else if w.is_stage(a, right) { left } else { return false }
+    if w.is_debug(a, other) {
+        w.refuse(id, flamework.CLASH.clone())
+        return true
+    }
+    let .Str(raw) = a.nodes[other].data else { return false }
+    let around = w.owner
+    w.owner = id
+    w.flag(a, id, syntax.cooked(raw) == w.v.stage)
+    w.owner = around
+    true
+}
+
+/// `string`, `number` or `boolean`, when `id` is that function of `$$env`.
+priv fn Pass.macro_name(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
+    let .Member { object, name, .. } = a.nodes[id].data else { return .None }
+    if debug.export_of(w.c, a, w.s.module, object) == .Some("$$env") && name is "string" | "number" | "boolean" { .Some(name.clone()) } else { .None }
+}
+
+/// Where a macro stands, which decides on what it becomes.
+@derive(Copy)
+priv enum Stand {
+    /// All of a condition, or an operand: a variable before the statement has the value.
+    Apart
+    /// All that a variable is given: the value has the type it would have had.
+    Given
+    Plain
+}
+
+priv fn stand_of(a: syntax.Ast, id: u32) -> Stand {
+    match a.nodes[a.parent(id)].data {
+        .If { .. } | .Binary { .. } | .Assign { .. } => .Apart
+        .Decl { .. } => .Given
+        _ => .Plain
+    }
+}
+
+priv fn Pass.call(mut w: Pass, a: syntax.Ast, id: u32, which: str) needs { std.sys.Fs } fails { Refused } {
+    let args = debug.args_of(a, id)
+    if args.len() == 0 { fail Refused { text: "Not supported: ${a.text(id)} - should use string literal" } }
+    let .Str(raw) = a.nodes[args[0]].data else { fail Refused { text: "Not supported: ${a.text(id)} - should use string literal" } }
+    let name = syntax.cooked(raw)
+    if which == "boolean" {
+        let given = args.len() > 1 && a.nodes[args[1]].data is .True
+        return w.flag(a, id, w.v.flag(name) ?? given)
+    }
+    let text = (if which == "string" { w.text_of(name) } else { w.number_of(name)? }) ?? w.fallback(a, args, which)?
+    let ty = if args.len() > 1 { which.clone() } else { "$which | undefined" }
+    match stand_of(a, id) {
+        .Apart => {
+            // Flamework has put the decorators of a class after it, and the variable goes there.
+            if w.s.is_after_flamework && in_decorator(a, id) { fail Refused { text: flamework.CLASH.clone() } }
+            let own = w.unique(name)
+            w.first.push("let $own: $ty = $text;")
+            w.replace(a, id, own, .Whole)
+        }
+        .Given => w.replace(a, id, "$text as $ty", .Typed)
+        .Plain => {
+            let is_read = a.nodes[a.parent(id)].data is .Member { opt: false, .. }
+            // A second point, where a property of it is read.
+            let is_whole = which == "number" && is_read && !text.contains(".") && !text.contains("e")
+            w.replace(a, id, if is_whole { "$text." } else { text.clone() }, .Whole)
+        }
+    }
+}
+
+priv fn in_decorator(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return false }
+        match a.nodes[up].data {
+            .Class { decorators, .. } => { if a.list(decorators).any({ d => d == at }) { return true } }
+            .CField { decorators, .. } | .CMethod { decorators, .. } | .Param { decorators, .. } => { if decorators.contains(at) { return true } }
+            .File(_) => { return false }
+            _ => {}
+        }
+        at = up
+    }
+}
+
+priv fn Pass.text_of(mut w: Pass, name: str) -> Option<str> {
+    let .Some(value) = w.v.get(name) else { return .None }
+    let text = flamework.literal(value)
+    if name != "NODE_ENV" || !w.v.is_default { w.secrets.push(text.clone()) }
+    .Some(text)
+}
+
+priv fn Pass.number_of(mut w: Pass, name: str) -> Option<str> fails { Refused } {
+    let .Some(value) = w.v.number(name) else { return .None }
+    if value < 0.0 { fail Refused { text: "Negative numbers should be created in combination with createPrefixUnaryExpression" } }
+    let text = check.js_number(value)
+    w.secrets.push(text.clone())
+    .Some(text)
+}
+
+/// What a macro becomes when the environment has nothing for it.
+priv fn Pass.fallback(mut w: Pass, a: syntax.Ast, args: Vec<u32>, which: str) -> str needs { std.sys.Fs } fails { Refused } {
+    if args.len() < 2 { return "undefined" }
+    let given = args[1]
+    let is_text = which == "string"
+    match a.nodes[given].data {
+        .Num(text) => {
+            let shown = check.js_number(check.number_of(text))
+            if is_text { flamework.literal(shown) } else { shown }
+        }
+        .Str(raw) if is_text => flamework.requoted(raw)
+        .Tpl { .. } | .TplText(_) if is_text => {
+            let from = w.edits.len()
+            let before = w.first.len()
+            w.visit(a, given)
+            if w.first.len() > before && stand_of(a, a.parent(given)) is .Apart { fail Refused { text: "Bloodmoon does not support a macro of rbxts-transform-env that has to be named first inside another one" } }
+            let inside = w.edits.slice(from, w.edits.len())
+            w.edits.truncate(from)
+            flamework.apply(a.files[a.file_of(given)].text, a.nodes[given].start, a.nodes[given].end, move inside)
+        }
+        _ => "undefined"
+    }
+}
+
+/// A name that nothing in the file has, as TypeScript makes one of `base`.
+priv fn Pass.unique(mut w: Pass, base: str) -> str {
+    let stem = if base.ends_with("_") { base.clone() } else { "${base}_" }
+    let i: u64 = 1
+    while w.names.contains("$stem$i") { i += 1 }
+    let _ = w.names.insert("$stem$i")
+    "$stem$i"
+}

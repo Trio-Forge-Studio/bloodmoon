@@ -13,6 +13,8 @@ pub enum Shape {
     Call
     /// An object literal with a cast.
     Cast
+    /// Any other literal with a cast.
+    Typed
     /// `void 0`.
     Void
     /// An expression of the program.
@@ -28,7 +30,7 @@ priv fn precedence(a: syntax.Ast, shape: Shape) -> u32 {
     match shape {
         .Whole => PRIMARY
         .Call => LEFT_HAND
-        .Cast => 11
+        .Cast | .Typed => 11
         .Void => UNARY
         .Same(id) => match a.nodes[id].data {
             .Spread(_) => 1
@@ -155,11 +157,14 @@ priv fn calls_first(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+pub fn Pass.wrapped(mut w: Pass, a: syntax.Ast, id: u32, shape: Shape, text: str) -> (str, str) { around(a, id, shape, text, w.owner, mut w.edits) }
+
 /// What to write before and after what takes the place of the expression at `id`, and begins with
-/// `text`. When it begins something larger that then needs parentheses, those are made too.
-pub fn Pass.wrapped(mut w: Pass, a: syntax.Ast, id: u32, shape: Shape, text: str) -> (str, str) {
+/// `text`. When it begins something larger that then needs parentheses, those are made too, for
+/// `owner`.
+pub fn around(a: syntax.Ast, id: u32, shape: Shape, text: str, owner: u32, mut edits: Vec<flamework.Edit>) -> (str, str) {
     if wraps(a, id, shape) {
-        w.end_before(a, id)
+        end_before(a, id, owner, mut edits)
         return ("(", ")")
     }
     let head: Option<u32> = if shape is .Same(own) { .Some(leftmost(a, own)) } else { .None }
@@ -189,18 +194,18 @@ pub fn Pass.wrapped(mut w: Pass, a: syntax.Ast, id: u32, shape: Shape, text: str
         _ => false
     }
     if !needs {
-        if text != "" && text.byte(0) is '(' | '[' | '`' | '+' | '-' | '/' { w.end_before(a, id) }
+        if text != "" && text.byte(0) is '(' | '[' | '`' | '+' | '-' | '/' { end_before(a, id, owner, mut edits) }
         return ("", "")
     }
-    w.end_before(a, id)
+    end_before(a, id, owner, mut edits)
     if whole == id { return ("(", ")") }
-    w.edit(a.nodes[whole].end, a.nodes[whole].end, ")")
+    edits.push(flamework.Edit { start: a.nodes[whole].end, end: a.nodes[whole].end, text: ")", owner })
     ("(", "")
 }
 
 /// Ends the statement before the one that `id` begins, if a new line alone did: TypeScript always
 /// writes the `;`, and what comes now could go on with it.
-priv fn Pass.end_before(mut w: Pass, a: syntax.Ast, id: u32) {
+priv fn end_before(a: syntax.Ast, id: u32, owner: u32, mut edits: Vec<flamework.Edit>) {
     let at = id
     while !(a.nodes[at].data is .Eval(_)) {
         let up = a.parent(at)
@@ -219,6 +224,6 @@ priv fn Pass.end_before(mut w: Pass, a: syntax.Ast, id: u32) {
     }
     let .Some(s) = last else { return }
     let end = a.nodes[s].end
-    if end == 0 || end > a.nodes[at].start || a.files[w.file].text.byte(end.to_u64() - 1) == ';' { return }
-    w.edit(end, end, ";")
+    if end == 0 || end > a.nodes[at].start || a.files[a.file_of(id)].text.byte(end.to_u64() - 1) == ';' { return }
+    edits.push(flamework.Edit { start: end, end, text: ";", owner })
 }
