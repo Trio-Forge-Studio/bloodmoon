@@ -1,0 +1,195 @@
+namespace lint
+
+const NO_PRIVATE: str = "Private identifiers (`#`) are not supported in roblox-ts. Use the 'private' access modifier instead."
+
+/// `#name`, where it stands.
+priv struct Private { name: str, start: u32, end: u32, tested: bool }
+
+/// `roblox-ts/no-private-identifier`: `#name`, as a member and where it is used. One fix makes all of
+/// a class `private` at once.
+priv fn no_private_identifier(mut l: Look, a: syntax.Ast, id: u32) {
+    if private_at(a, id) is .Some(p) && owner(a, id, p.name) is .None { l.report_at(p.start, p.end, NO_PRIVATE, .None) }
+    let .Class { base, members, .. } = a.nodes[id].data else { return }
+    if !members.any({ m => private_key(a, m) is .Some(_) }) { return }
+    let found: Vec<Private> = []
+    let left = members.clone()
+    while (try left.pop()).ok() is .Some(at) {
+        if private_at(a, at) is .Some(p) && owner(a, at, p.name) == Option<u32>.Some(id) { found.push(p.clone()) }
+        a.add_children(at, mut left)
+    }
+    let taken = names_of(a, members)
+    // An interface of the same name declares its members for the class too.
+    if a.nodes[id].data is .Class { name: .Some(own), is_expr: false, .. } && a.nodes[own].data is .Ident(called) {
+        for d in declared_in(a, scope_of(a, id), called) {
+            if a.nodes[d].data is .Interface { members: more, .. } { add_names(a, more, mut taken) }
+        }
+    }
+    let edits: Vec<Edit> = []
+    let kept: Vec<str> = []
+    for m in members {
+        let .Some(name) = private_key(a, m) else { continue }
+        if base is .Some(_) || !taken.whole || !can_rename(a, m, name, taken) || found.any({ p => p.tested && p.name == name }) { kept.push(name) }
+    }
+    for m in members {
+        if private_key(a, m) is .Some(name) && !kept.contains(name) {
+            let start = modifiers_start(a, m)
+            edits.push(Edit { start, end: start, text: "private " })
+        }
+    }
+    for p in found {
+        if !kept.contains(p.name) { edits.push(Edit { start: p.start, end: p.end, text: p.name[1..].clone() }) }
+    }
+    let fix = joined(a.files[l.file].text, move edits)
+    for p in found {
+        if kept.contains(p.name) { l.report_at(p.start, p.end, NO_PRIVATE, .None) } else { l.report_at(p.start, p.end, NO_PRIVATE, fix) }
+    }
+}
+
+/// The key of a class member.
+priv fn member_key(a: syntax.Ast, member: u32) -> Option<(u32, syntax.MemberMods)> {
+    match a.nodes[member].data {
+        .CField { key, mods, .. } | .CMethod { key, mods, .. } | .Accessor { key, mods, .. } => .Some((key, mods))
+        _ => .None
+    }
+}
+
+/// The name of a class member that is called `#name`, with its `#`.
+priv fn private_key(a: syntax.Ast, member: u32) -> Option<str> {
+    let .Some(own) = member_key(a, member) else { return .None }
+    if a.nodes[own.0].data is .Ident(name) && name.starts_with("#") { .Some(name.clone()) } else { .None }
+}
+
+priv fn private_at(a: syntax.Ast, id: u32) -> Option<Private> {
+    match a.nodes[id].data {
+        .Ident(name) => if name.starts_with("#") { .Some(Private { name: name.clone(), start: a.nodes[id].start, end: a.nodes[id].end, tested: a.nodes[a.parent(id)].data is .Binary { .. } }) } else { .None }
+        .Member { name, .. } => {
+            if !name.starts_with("#") { return .None }
+            let place = member_name(a, id)
+            .Some(Private { name: name.clone(), start: place.0, end: place.1, tested: false })
+        }
+        _ => .None
+    }
+}
+
+/// The class whose `name` is meant at the node `id`: the innermost around it that has one. What a
+/// class extends is outside of it.
+priv fn owner(a: syntax.Ast, id: u32, name: str) -> Option<u32> {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at { return .None }
+        if a.nodes[up].data is .Class { members, .. } {
+            if members.contains(at) && members.any({ m => private_key(a, m) == Option<str>.Some(name.clone()) }) { return .Some(up) }
+        }
+        at = up
+    }
+}
+
+/// The names of the members of a class that are not private.
+priv struct Taken {
+    own: Vec<str> = []
+    statics: Vec<str> = []
+    /// Whether these are all: no key is worked out by the program.
+    whole: bool = true
+}
+
+priv fn names_of(a: syntax.Ast, members: Vec<u32>) -> Taken {
+    let out = Taken {}
+    for m in members {
+        match a.nodes[m].data {
+            .MIndex { .. } => { out.whole = false }
+            .Ctor { func, .. } => {
+                let .Func { params, .. } = a.nodes[func].data else { continue }
+                for p in params {
+                    if a.nodes[p].data is .Param { name, is_prop: true, .. } && a.nodes[name].data is .Ident(own) { out.own.push(own.clone()) }
+                }
+            }
+            _ => {
+                let .Some(own) = member_key(a, m) else { continue }
+                if private_key(a, m) is .Some(_) { continue }
+                let .Some(name) = known_key(a, own.0) else {
+                    out.whole = false
+                    continue
+                }
+                if own.1.is_static { out.statics.push(name) } else { out.own.push(name) }
+            }
+        }
+    }
+    out
+}
+
+/// Adds the names of the `members` of an interface.
+priv fn add_names(a: syntax.Ast, members: Vec<u32>, mut out: Taken) {
+    for m in members {
+        match a.nodes[m].data {
+            .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => {
+                if known_key(a, key) is .Some(name) { out.own.push(name) } else { out.whole = false }
+            }
+            .MIndex { .. } => { out.whole = false }
+            _ => {}
+        }
+    }
+}
+
+/// The name that a key gives, when it is written there.
+priv fn known_key(a: syntax.Ast, key: u32) -> Option<str> {
+    let inner = if a.nodes[key].data is .Computed(expr) { bare(a, expr) } else { key }
+    match a.nodes[inner].data {
+        .Ident(name) => if inner == key { .Some(name.clone()) } else { .None }
+        .Str(raw) | .TplText(raw) => .Some(syntax.cooked(raw))
+        .Num(_) | .Null | .True | .False => .Some(a.text(inner))
+        _ => .None
+    }
+}
+
+/// Whether the member `m`, called `#name`, can lose its `#` without another meaning.
+priv fn can_rename(a: syntax.Ast, m: u32, name: str, taken: Taken) -> bool {
+    let .Some(own) = member_key(a, m) else { return false }
+    let plain = name[1..].clone()
+    // `private` and `abstract` do not go together.
+    if own.1.is_abstract { return false }
+    // roblox-ts makes a metamethod of `toString`, and refuses the last two.
+    if syntax.one_of(["constructor", "toString", "new", "__index"], plain) { return false }
+    if !own.1.is_static { return !taken.own.contains(plain) }
+    // Every function has the others.
+    !syntax.one_of(["arguments", "caller", "length", "name", "prototype"], plain) && !taken.statics.contains(plain)
+}
+
+/// Where the first modifier of a class member stands, or its name: behind its decorators.
+priv fn modifiers_start(a: syntax.Ast, m: u32) -> u32 {
+    let text = a.files[a.file_of(m)].text
+    let start = a.nodes[m].start
+    if text.byte(start.to_u64()) != '@' { return start }
+    match a.nodes[m].data {
+        .CField { decorators, .. } | .CMethod { decorators, .. } => a.next_mark(decorators[decorators.len() - 1])
+        // The tree does not keep those of an accessor, so its modifiers are found from behind.
+        .Accessor { key, .. } => {
+            let at = a.nodes[key].start.to_u64()
+            loop {
+                let end = blanks_start(text, at)
+                let from = end
+                while from > 0 && syntax.is_word_part(text.byte(from - 1)) { from -= 1 }
+                if !syntax.one_of(["get", "set", "static", "override"], text[from..end]) { return at.to_u32() }
+                at = from
+            }
+        }
+        _ => start
+    }
+}
+
+/// Where the blanks and the `/* */` in front of `at` begin.
+priv fn blanks_start(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 {
+        if text.byte(i - 1) is ' ' | '\t' | '\r' | '\n' {
+            i -= 1
+        } else if text[0..i].ends_with("*/") {
+            i -= 2
+            while i > 2 && !text[0..i].ends_with("/*") { i -= 1 }
+            i -= 2
+        } else {
+            break
+        }
+    }
+    i
+}

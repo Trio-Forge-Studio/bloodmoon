@@ -114,6 +114,21 @@ pub fn is_loose(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
+/// One fix that makes several edits, as ESLint joins them: what stands between them is in it too.
+pub fn joined(text: str, move edits: Vec<Edit>) -> Option<Edit> {
+    if edits.len() == 0 { return .None }
+    edits.sort_by { x, y => if x.start != y.start { x.start.cmp(y.start) } else { x.end.cmp(y.end) } }
+    let at = edits[0].start
+    let start = at
+    let out = ""
+    for e in edits {
+        out.push(text[at..e.start])
+        out.push(e.text)
+        at = e.end
+    }
+    .Some(Edit { start, end: at, text: out })
+}
+
 /// What the parentheses `id` are around, in code or in a type, or nothing when it is no such pair.
 priv fn in_parens(a: syntax.Ast, id: u32) -> Option<u32> {
     match a.nodes[id].data {
@@ -150,3 +165,30 @@ pub fn is_member(a: syntax.Ast, id: u32) -> bool {
 
 /// Where the name of the member `id` stands.
 pub fn name_place(a: syntax.Ast, id: u32, name: str) -> (u32, u32) { (a.nodes[id].end - name.len().to_u32(), a.nodes[id].end) }
+
+/// Where ESLint has the declaration `id` start: behind `export` and `default`, for which it has a
+/// node of its own. Decorators may stand on either side of them.
+pub fn own_start(a: syntax.Ast, id: u32) -> u32 {
+    let start = a.nodes[id].start
+    let text = a.files[a.file_of(id)].text
+    let places: Vec<u32> = [start]
+    if a.nodes[id].data is .Class { decorators, .. } {
+        for d in a.list(decorators) { places.push(a.next_mark(d)) }
+    }
+    for at in places {
+        if !text[at..].starts_with("export") || syntax.is_word_part(syntax.byte_at(text, at.to_u64() + 6)) { continue }
+        let next = a.next_from(id, at + 6)
+        return if text[next..].starts_with("default") { a.next_from(id, next + 7) } else { next }
+    }
+    start
+}
+
+/// Whether the type `id` is what an interface extends or a class implements. ESLint has a name
+/// there, and no type.
+pub fn is_heritage(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(id)].data is .Interface { .. } | .Class { .. } }
+
+/// Whether a comment stands in the bytes `from..to`, which hold no string.
+pub fn has_comment(a: syntax.Ast, id: u32, from: u32, to: u32) -> bool {
+    let between = a.files[a.file_of(id)].text[from..to]
+    between.contains("//") || between.contains("/*")
+}
