@@ -1,0 +1,69 @@
+// Translated from TypeScript's moduleNameResolver.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace project
+
+// What the `exports` of a `package.json` offer. Only an `extends` reads them: roblox-ts finds
+// modules as Node did before there were any.
+
+/// The conditions under which TypeScript looks for a configuration.
+const CONDITIONS: [str; 4] = ["require", "types", "node", "default"]
+
+/// The package a module name starts with, and what follows it: `@a/b/c` is `c` of `@a/b`.
+priv fn package_of(name: str) -> (str, str) {
+    let from: u64 = 0
+    if name.starts_with("@") { from = (name.find("/") ?? { return (name.clone(), "") }) + 1 }
+    let at = name.find_from("/", from) ?? { return (name.clone(), "") }
+    (name[0..at].clone(), name[at + 1..].clone())
+}
+
+/// The path inside its package that `exports` give for `rest`, or nothing when they offer none.
+priv fn exported(exports: std.json.Value, rest: str) -> Option<str> {
+    let wanted = if rest == "" { "." } else { "./$rest" }
+    let .Object { keys, values } = exports else { return if wanted == "." { target(exports, "") } else { .None } }
+    // Without paths among its keys, all of it is for the package itself.
+    if !keys.any({ k => k.starts_with(".") }) { return if wanted == "." { target(exports, "") } else { .None } }
+    if keys.find_index({ k => k == wanted && !k.contains("*") && !k.ends_with("/") }) is .Some(i) { return target(values[i], "") }
+    // Of the patterns, the one with the longest start.
+    let best: Option<u64> = .None
+    let longest: u64 = 0
+    for i in 0..keys.len() {
+        let star = keys[i].find("*") ?? { continue }
+        let end = keys[i][star + 1..]
+        if wanted.len() < keys[i].len() || !wanted.starts_with(keys[i][0..star]) || !wanted.ends_with(end) { continue }
+        if best is .None || star > longest {
+            best = .Some(i)
+            longest = star
+        }
+    }
+    let .Some(i) = best else { return .None }
+    let after = keys[i].len() - longest - 1
+    target(values[i], wanted[longest..wanted.len() - after].clone())
+}
+
+/// What one entry leads to, with `held` for its `*`.
+priv fn target(entry: std.json.Value, held: str) -> Option<str> {
+    if entry.as_str() is .Some(path) {
+        if !path.starts_with("./") || path.contains("/../") || path.contains("/node_modules/") { return .None }
+        return .Some(path.replace("*", held))
+    }
+    if entry is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if CONDITIONS.contains(keys[i]) && target(values[i], held) is .Some(path) { return .Some(path) }
+        }
+        return .None
+    }
+    if !entry.is_array() { return .None }
+    for i in 0..entry.len() {
+        if entry.at_view(i) is .Some(one) && target(one, held) is .Some(path) { return .Some(path) }
+    }
+    .None
+}
+
+test "exports lead to what TypeScript finds" {
+    let v = std.json.Value.parse(r#"{"./a":"./c/a.json","./b":{"import":"./no.json","node":{"default":"./b.json"}},"./c/*":"./all/*.json","./c/d*":["../no","./d/*"],"./no":null}"#)?
+    assert exported(v, "a") == .Some("./c/a.json") && exported(v, "b") == .Some("./b.json")
+    assert exported(v, "c/x/y") == .Some("./all/x/y.json") && exported(v, "c/dog") == .Some("./d/og")
+    assert exported(v, "no") is .None && exported(v, "") is .None && exported(v, "z") is .None
+    let whole = std.json.Value.parse(r#"{"default":"./t.json"}"#)?
+    assert exported(whole, "") == .Some("./t.json") && exported(whole, "t.json") is .None
+    assert package_of("@a/b/c/d") == ("@a/b", "c/d") && package_of("a") == ("a", "") && package_of("@a/b") == ("@a/b", "")
+}
