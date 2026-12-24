@@ -17,5 +17,5 @@ type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f:
 type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { const z: 1 = v; const y: 1 = w; }; // wording: the parameters are shown without the undefined of a shorter list
 type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { if (k === "b") { const y: 1 = w; } }; // wording: the parameters are shown without the undefined of a shorter list
 type G = (...a: [number | undefined, string] | [string, boolean]) => void; const f: G = (x, v) => { if (x === undefined) v.size(); };
-type G = (...a: [err: undefined, data: string] | [err: string]) => void; const f: G = (e, d) => { if (e === undefined) print(d.size()); else print(e.size()); }; // wording: the parameters are shown without the undefined of a shorter list
+type G = (...a: [err: undefined, data: string] | [err: string]) => void; const f: G = (e, d) => { if (e === undefined) print(d.size()); else print(e.size()); };
 const f: F = ({}, v) => { v + 1; };

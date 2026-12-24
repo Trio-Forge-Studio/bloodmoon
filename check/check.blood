@@ -340,7 +340,7 @@ pub fn Checker.wrong_args(mut c: Checker, id: u32, shown: str, least: u64, most:
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.
 pub fn Checker.non_null_param(mut c: Checker, ty: u32) -> u32 {
-    if c.t.kinds[ty] is .Param { .. } { return c.t.intersection([ty, DEFINED]) }
+    if c.t.kinds[ty] is .Param { .. } { return c.called_there(ty, c.t.intersection([ty, DEFINED])) }
     c.non_null(ty)
 }
 
@@ -528,6 +528,12 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
 /// The type a call at position `i` must match, if the signature takes one.
 pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Option<u32> {
     if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
+    let n = c.t.sigs[sig].params.len()
+    if n > 0 && i + 1 >= n && c.t.sigs[sig].params[n - 1].rest {
+        // What lies past the places of `[1, ...T]` is asked of all of it.
+        let whole = c.t.sigs[sig].params[n - 1].ty
+        if c.t.kinds[whole] is .Tuple { items, form } && c.has_open_spread(whole) && i + 1 - n >= c.tuple_fixed(items, form) { return c.access(a, whole, c.t.num_lit("${i + 1 - n}", false)) }
+    }
     let list = c.param_list(a, sig)
     c.listed_at(a, list, i)
 }
@@ -1100,7 +1106,7 @@ pub fn Checker.logical_type(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
     let stops = if op == syntax.Op.Or { FALSY } else { IS_NULLISH }
     if !c.has_fact(a, first, stops) { return first }
     let kept = if op == syntax.Op.Or {
-        c.narrowed_to(a, c.with_fact(a, first, TRUTHY), NOT_UNDEFINED)
+        c.narrowed_to(a, c.with_fact(a, first, TRUTHY), NOT_NULLISH)
     } else {
         c.narrowed_to(a, first, NOT_NULLISH)
     }

@@ -97,17 +97,35 @@ priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>,
 
 priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, given: u32, wanted: u32) -> bool {
     let found = false
+    let spread = false
     for i in 0..items.len() {
-        // What stands behind a spread has no index of its own.
-        if a.nodes[items[i]].data is .Spread(_) { break }
         if a.nodes[items[i]].data is .Hole { continue }
         let key = c.t.num_lit("$i", false)
         let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
         if c.t.kinds[wanted] is .Tuple { items: slots, form } && i >= c.tuple_fixed(slots, form) { continue }
+        if a.nodes[items[i]].data is .Spread(_) { spread = true }
+        let held = ANY
+        if spread {
+            // TypeScript counts the elements as they are written, so what it compares may stand elsewhere.
+            held = c.access(a, given, key) ?? ANY
+            if c.t.kinds[slot] is .Access { .. } || c.assignable(a, held, slot) { continue }
+        }
+        if a.nodes[items[i]].data is .Spread(of) {
+            let mine = c.iterated(a, c.node_ty[of]) ?? ANY
+            if c.assignable(a, mine, slot) { mine = held }
+            c.blame(a, items[i], mine, slot, 2322)
+            found = true
+            continue
+        }
         let mine = c.in_place(a, items[i], c.node_ty[items[i]], .Some(slot))
         let at = items[i]
         while a.nodes[at].data is .Paren(inner) { at = inner }
-        if c.elaborate_part(a, at, .Some(at), mine, slot) { found = true }
+        if spread && c.assignable(a, mine, slot) {
+            c.blame(a, at, held, slot, 2322)
+            found = true
+        } else if c.elaborate_part(a, at, .Some(at), mine, slot) {
+            found = true
+        }
     }
     found
 }
@@ -198,8 +216,8 @@ pub fn Checker.blame(mut c: Checker, a: syntax.Ast, at: u32, given: u32, wanted:
         let there = c.non_null(wanted)
         if !c.t.is_union(there) && there != NEVER { target = there }
     }
-    let from = c.shown(a, given)
-    let to = c.shown(a, target)
+    let from = c.shown_near(a, given)
+    let to = c.shown_near(a, target)
     if c.is_fresh(given) && c.excess_prop(a, .Assign, given, target) is .Some(p) {
         let known = c.discriminated_or_all(a, given, target)
         if !c.knows_prop(a, known, p.name) {
@@ -235,7 +253,7 @@ priv fn Checker.unfit_part(mut c: Checker, a: syntax.Ast, given: u32, target: u3
 }
 
 /// How an error names `given`: a literal by its general type, unless `target` holds literals.
-pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str { c.shown(a, c.general(a, given, target)) }
+pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str { c.shown_near(a, c.general(a, given, target)) }
 
 /// What an error names in place of `given`.
 pub fn Checker.general(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> u32 {
