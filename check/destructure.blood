@@ -153,11 +153,7 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
     if c.is_open_part(given) && !(c.t.kinds[c.list_of(given)] is .Tuple { .. }) && c.base_bound(a, given) is .Some(b) && c.all_tuples(b) { ty = b }
     let out: Vec<u32> = []
     // A member of a union may be too short for the item, though not all of them.
-    let reached = for part in c.t.parts(ty) {
-        if !(c.t.kinds[c.list_of(part)] is .Tuple { items, .. } && n >= items.len()) { break true }
-    } else {
-        false
-    }
+    let reached = !c.all_end_before(ty, n)
     for part in c.t.parts(ty) {
         let kind = c.t.kinds[c.list_of(part)].clone()
         if kind is .Tuple { items, form } {
@@ -173,7 +169,7 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
             } else if has_default || reached {
                 out.push(UNDEFINED)
             } else {
-                c.report(node, 2493, "Tuple type '${c.shown(a, part)}' of length '${items.len()}' has no element at index '$n'.")
+                c.no_item(a, node, ty, "$n", items.len())
                 return UNDEFINED
             }
         } else if c.iterated(a, part) is .Some(item) {
@@ -183,6 +179,24 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
         }
     }
     c.t.union(out)
+}
+
+/// Whether every member of `ty` is a tuple that ends before the item `n`.
+pub fn Checker.all_end_before(c: Checker, ty: u32, n: u64) -> bool {
+    for p in c.t.parts(ty) {
+        let .Tuple { items, form } = c.t.kinds[p].clone() else { return false }
+        if n < items.len() || c.tuple_fixed(items, form) < items.len() { return false }
+    }
+    true
+}
+
+/// Reports that the tuple `ty`, or none of several, has an item `n`.
+pub fn Checker.no_item(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n: str, len: u64) {
+    if c.t.is_union(ty) {
+        c.report(node, 2339, "Property '$n' does not exist on type '${c.shown(a, ty)}'.")
+    } else {
+        c.report(node, 2493, "Tuple type '${c.shown(a, ty)}' of length '$len' has no element at index '$n'.")
+    }
 }
 
 /// Whether every member of `ty` is a tuple, by itself or in an intersection.

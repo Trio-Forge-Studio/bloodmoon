@@ -195,7 +195,7 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
     if ty == NEVER { return (NEVER, true) }
     let solid = if c.t.kinds[ty] is .Cond { .. } { c.list_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
     if c.is_array(solid) || (ty != NEVER && c.t.parts(solid).all({ p => c.is_array(p) })) {
-        if want is .None || !c.t.parts(ty).any({ p => c.is_fixed_list(p) }) { return (ty, true) }
+        if want is .None || !c.t.parts(ty).any({ p => c.is_copied(p) }) { return (ty, true) }
         // It is copied: what gets it may change it.
         let open: Vec<u32> = []
         for p in c.t.parts(ty).clone() { open.push(c.copied_list(a, p)) }
@@ -211,13 +211,17 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
 
 /// The list `ty`, as one that can be changed.
 priv fn Checker.copied_list(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
-    if !c.is_fixed_list(ty) { return ty }
+    if !c.is_copied(ty) { return ty }
     let kind = c.t.kinds[ty].clone()
     let .Tuple { items, form } = kind else { return c.array_of(c.element_type(a, ty) ?? ANY) }
     let open = c.t.forms[form].clone()
     open.readonly = false
     c.tuple_type(a, items, open)
 }
+
+/// Whether what a rest parameter makes of the list `ty` is another type: a plain array of what
+/// extends one.
+priv fn Checker.is_copied(c: Checker, ty: u32) -> bool { c.is_fixed_list(ty) || (c.t.kinds[ty] is .Ref { sym, .. } && sym != c.array_sym) }
 
 /// Whether `ty` is an array or a tuple that cannot be changed.
 pub fn Checker.is_fixed_list(c: Checker, ty: u32) -> bool {
@@ -432,9 +436,16 @@ priv fn Checker.own_params(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
 
 // ---- Choosing ----
 
+/// Whether `id` is `super.name()`, whose `this` TypeScript does not look at.
+priv fn is_super_call(a: syntax.Ast, id: u32) -> bool {
+    let .Call { callee, .. } = a.nodes[id].data else { return false }
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[callee].data else { return false }
+    a.nodes[object].data is .Super
+}
+
 /// Whether a call fits `sig`. Reports what does not when `report`.
 priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, rel: Rel, mode: u8, k: Option<u64>, report: bool) -> bool {
-    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !(a.nodes[call.node].data is .New { .. }) {
+    if c.t.sigs[sig].this_ty is .Some(wanted) && wanted != VOID && !(a.nodes[call.node].data is .New { .. }) && !is_super_call(a, call.node) {
         let given = c.this_argument(a, call.node) ?? VOID
         if !c.related(a, rel, given, wanted) {
             if report { c.blame(a, this_place(a, call.node), given, wanted, 2684) }

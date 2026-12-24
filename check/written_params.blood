@@ -1,0 +1,26 @@
+namespace check
+
+/// Checks the parameters of `func` when nothing but its signature is there.
+pub fn Checker.written_params(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Func { params, body, .. } = a.nodes[func].data else { return }
+    if body is .Some(b) && !a.is_absent(b) { return }
+    let makes = a.nodes[a.parent(func)].data is .MNew(_) | .TNew { .. }
+    for p in params {
+        let .Param { name, ty, rest, .. } = a.nodes[p].data else { continue }
+        if makes && a.nodes[name].data is .This { c.report(p, 2681, "A constructor cannot have a 'this' parameter.") }
+        if rest && ty is .Some(t) { c.check_rest(a, p, c.known_type(a, t)) }
+    }
+}
+
+/// Reports the rest parameter `p` when its type `held` is no list.
+pub fn Checker.check_rest(mut c: Checker, a: syntax.Ast, p: u32, held: u32) {
+    let .Param { name, .. } = a.nodes[p].data else { return }
+    if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) || c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { return }
+    c.report(p, 2370, "A rest parameter must be of an array type.")
+}
+
+/// Whether `ty` has `name` only by an index that cannot be written to.
+pub fn Checker.reads_only(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    if name.starts_with("@@") { return false }
+    c.index_for(a, ty, c.t.str_lit(name, false)) is .Some(i) && i.readonly
+}

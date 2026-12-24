@@ -1,0 +1,193 @@
+// Translated from TypeScript's binder.ts and checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Properties that a function gets by assignment: `f.count = 0`, next to the declaration of `f`
+// or of a constant that holds a function.
+
+/// The name that `f.name` or `f["name"]` spells out.
+priv fn spelled_name(a: syntax.Ast, access: u32) -> Option<str> {
+    match a.nodes[access].data {
+        .Member { name, opt: false, .. } if name != "" && !name.starts_with("#") => .Some(name.clone())
+        .Index { index, opt: false, .. } => match a.nodes[index].data {
+            .Str(raw) | .TplText(raw) => .Some(cooked(raw))
+            .Num(text) => .Some(syntax.plain_number(text))
+            _ => .None
+        }
+        _ => .None
+    }
+}
+
+/// What holds the names declared next to `id`: a function, a class, a namespace or the file, and
+/// with `blocks` also the block or the loop around it.
+priv fn names_around(a: syntax.Ast, id: u32, blocks: bool) -> u32 {
+    let at = a.parent(id)
+    while a.parent(at) != at {
+        match a.nodes[at].data {
+            .File(_) | .Func { .. } | .Class { .. } | .StaticBlock(_) | .Namespace { .. } | .Global(_) => { return at }
+            .Switch { .. } | .For { .. } | .ForOf { .. } | .Catch { .. } if blocks => { return at }
+            .Block(_) if blocks => {
+                if !(a.nodes[a.parent(at)].data is .Func { .. } | .StaticBlock(_) | .Namespace { .. } | .Global(_)) { return at }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    at
+}
+
+priv fn is_function(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Func { kind: .Expr, .. } | .Func { kind: .Arrow, .. } }
+
+/// Whether `decl` declares a function, or a constant that holds one.
+priv fn holds_function(a: syntax.Ast, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .Func { kind: .Decl, .. } => true
+        .Decl { name, init: .Some(e), .. } => a.nodes[name].data is .Ident(_) && a.nodes[a.parent(decl)].data is .Var { kind: .Const, .. } && is_function(a, e)
+        _ => false
+    }
+}
+
+/// Whether `node` is a constant that holds a function, or its name.
+pub fn declares_function(a: syntax.Ast, node: u32) -> bool {
+    let decl = if a.nodes[node].data is .Ident(_) { a.parent(node) } else { node }
+    a.nodes[decl].data is .Decl { .. } && holds_function(a, decl)
+}
+
+priv fn right_of(a: syntax.Ast, left: u32) -> u32 { if a.nodes[a.parent(left)].data is .Assign { right, .. } { right } else { left } }
+
+/// Notes the assignment `id` when it declares a property of a function.
+pub fn Bound.note_expando(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Assign { op: .Set, left, right } = a.nodes[id].data else { return }
+    let .Some(name) = spelled_name(a, left) else { return }
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[left].data else { return }
+    let first = object
+    while a.nodes[first].data is .Member { object: inner, .. } { first = inner }
+    if !(a.nodes[first].data is .Ident(_)) || b.uses.contains(first) { return }
+    let root = b.of[first]
+    if root == NO_SYM || !(b.syms[root].kind is .Func | .Const | .Namespace) { return }
+    let sym = if first == object { root } else { b.entity(a, object) }
+    if sym == NO_SYM || !(b.syms[sym].kind is .Func | .Const) { return }
+    if !holds_function(a, b.syms[sym].decls[0]) || (name == "prototype" && a.nodes[right].data is .Object(_)) { return }
+    let near = names_around(a, id, true)
+    let far = names_around(a, id, false)
+    let is_beside = false
+    for d in b.syms[root].decls {
+        if a.nodes[d].data is .Decl { .. } && a.nodes[d].start > a.nodes[id].start { continue }
+        let home = names_around(a, d, true)
+        if home == near || home == far { is_beside = true }
+    }
+    if !is_beside { return }
+    b.expando_of.insert(left, sym)
+    if b.member_of(sym, name, .Value) is .Some(_) { return }
+    let list = b.expandos.lookup(sym) ?? []
+    for old in list {
+        if !is_function(a, right) || is_function(a, right_of(a, old)) || spelled_name(a, old) != Option<str>.Some(name.clone()) { continue }
+        // What a function is assigned to is a method, and there is a property already.
+        for at in [old, left] { b.diags.push(Diag { node: at, code: 2300, text: "Duplicate identifier '$name'.", span: .Some(access_place(a, at)) }) }
+        return
+    }
+    list.push(left)
+    b.expandos.insert(sym, move list)
+}
+
+/// Where the name of an access stands.
+priv fn access_place(a: syntax.Ast, access: u32) -> (u32, u32) {
+    let end = a.nodes[access].end
+    match a.nodes[access].data {
+        .Member { name, .. } => (end - name.len().to_u32(), end)
+        .Index { index, .. } => (a.nodes[index].start, a.nodes[index].end)
+        _ => (a.nodes[access].start, end)
+    }
+}
+
+/// The assignments that declare the same property as `left`, in their order.
+priv fn Checker.same_expando(c: Checker, a: syntax.Ast, left: u32) -> Vec<u32> {
+    let .Some(sym) = c.b.expando_of.lookup(left) else { return [] }
+    let name = spelled_name(a, left)
+    [other for other in c.b.expandos.lookup(sym) ?? [] if spelled_name(a, other) == name]
+}
+
+/// Whether `decl` is an assignment that gives a function a method: it does not change its type.
+pub fn Checker.is_expando_method(c: Checker, a: syntax.Ast, decl: u32) -> bool {
+    if !c.b.expando_of.contains(decl) { return false }
+    for left in c.same_expando(a, decl) {
+        if !is_function(a, right_of(a, left)) { return false }
+    }
+    true
+}
+
+/// Adds to the type `ty` of the function `sym` what is assigned to it.
+pub fn Checker.add_expandos(mut c: Checker, a: syntax.Ast, sym: u32, ty: u32) {
+    let .Some(list) = c.b.expandos.lookup(sym) else { return }
+    let .Object(at) = c.t.kinds[ty] else { return }
+    for left in list {
+        let .Some(name) = spelled_name(a, left) else { continue }
+        if c.t.shapes[at].props.any({ p => p.name == name }) { continue }
+        let key: u32 = if a.nodes[left].data is .Index { index, .. } && a.nodes[index].data is .Num(_) { c.t.num_lit(name, false) } else { 0 }
+        c.t.shapes[at].props.push(Prop { name, ty: ANY, opt: false, decl: left, lazy: true, key, method: is_function(a, right_of(a, left)) })
+    }
+    if !(a.nodes[c.b.syms[sym].decls[0]].data is .Func { .. }) { return }
+    for left in list {
+        // One at the top of a file makes the function a namespace too.
+        let up = a.parent(left)
+        while (a.nodes[up].data is .Assign { .. } | .Binary { .. } | .Paren(_)) { up = a.parent(up) }
+        if a.nodes[a.parent(up)].data is .File(_) { c.t.spaces.insert(ty, c.b.syms[sym].name.clone()) }
+    }
+}
+
+/// Works out the types of such properties of `shape`. Answers whether all of them are known now
+/// and some were not.
+pub fn Checker.settle_expandos(mut c: Checker, a: syntax.Ast, shape: u32) -> bool {
+    if !c.t.shapes[shape].props.any({ p => p.lazy }) { return false }
+    for i in 0..c.t.shapes[shape].props.len() { let _ = c.settled(a, shape, i) }
+    !c.t.shapes[shape].props.any({ p => p.lazy })
+}
+
+/// The type of the function `id` with the signature `sig`, when its constant is given properties.
+pub fn Checker.expando_function(mut c: Checker, a: syntax.Ast, id: u32, sig: u32) -> Option<u32> {
+    if c.b.expandos.len() == 0 { return .None }
+    let decl = a.parent(id)
+    let .Decl { name, init: .Some(e), .. } = a.nodes[decl].data else { return .None }
+    if e != id || !c.b.expandos.contains(c.b.of[name]) { return .None }
+    if c.ops.expando_types.lookup(sig) is .Some(ty) { return .Some(ty) }
+    let ty = c.t.object(Shape { calls: [sig] })
+    c.ops.expando_types.insert(sig, ty)
+    c.add_expandos(a, c.b.of[name], ty)
+    .Some(ty)
+}
+
+/// The type of the property that the assignment to `left` declares.
+pub fn Checker.expando_type(mut c: Checker, a: syntax.Ast, left: u32) -> u32 {
+    let want = c.expando_want(a, left)
+    if want is .Some(ty) { return ty }
+    let all = c.same_expando(a, left)
+    if all.len() == 0 { return ANY }
+    let first = right_of(a, all[0])
+    if is_function(a, first) || (a.nodes[first].data is .Object(props) && props.len() == 0) { all.truncate(1) }
+    let types: Vec<u32> = []
+    for other in all {
+        let e = right_of(a, other)
+        let given = c.expr(a, e, .None)
+        if is_empty_array(a, e) {
+            c.report(a.parent(other), 7008, "Member '${spelled_name(a, other) ?? ""}' implicitly has an 'any[]' type.")
+            given = c.array_of(ANY)
+        }
+        types.push(c.t.widen(given))
+    }
+    c.widened(a, c.t.union(types))
+}
+
+/// What the right side of such an assignment is held to while it is read: the property of that
+/// name in the type written for the constant.
+pub fn Checker.expando_want(mut c: Checker, a: syntax.Ast, left: u32) -> Option<u32> {
+    let .Some(sym) = c.b.expando_of.lookup(left) else { return .None }
+    let .Decl { ty: .Some(ty), .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return .None }
+    let whole = c.type_node(a, ty)
+    let .Some(p) = c.prop(a, whole, spelled_name(a, left) ?? "") else { return .None }
+    .Some(if p.opt { c.t.union([p.ty, UNDEFINED]) } else { p.ty })
+}
+
+/// Whether `id` reads such a property in the function whose code first assigns it.
+pub fn Checker.awaits_expando(c: Checker, a: syntax.Ast, id: u32, decl: u32) -> bool {
+    let .Member { object, .. } | .Index { object, .. } = a.nodes[id].data else { return false }
+    !c.t.is_union(c.node_ty[object]) && c.b.expando_of.contains(decl) && a.nodes[decl].data is .Member { .. } && home_of(a, id) == home_of(a, decl)
+}
