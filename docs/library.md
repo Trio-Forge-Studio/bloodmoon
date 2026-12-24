@@ -1,7 +1,7 @@
 # The library: design
 
-Status: proposed, and still being written. Nothing here is built and nothing is released. The name `bloodmoon/…` is decided;
-the names after it can still change.
+Status: proposed, and still being written. Nothing here is built and nothing is released. The name `bloodmoon/…`
+and what is said under [Only what is used](#only-what-is-used) are decided; the rest can still change.
 
 The library comes in the package `bloodmoon`, with the compiler and always of its version. Each subject has a path, and
 a game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
@@ -187,7 +187,7 @@ whole library:
 
 ### In our library: function by function
 
-A game that calls `stream` and `shuffle` gets a file with those two functions, and what they need themselves:
+Decided: a game holds only the functions of our library that it uses. A game that calls `stream` and `shuffle` gets a file with those two functions, and what they need themselves:
 
 ```ts
 import { stream } from "bloodmoon/maths/random";
@@ -209,51 +209,43 @@ This is safe for our library because we write it, under three rules:
   roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error.
 - The client and the server share one file, which holds what either of them uses.
 
-### In the whole game: a report, not a removal
+### In the whole game: a report, never a removal
 
-We followed five public games and our benchmark game from the scripts that Roblox starts, through every
-import. This is what nothing reaches, in files and in KB of Luau:
-
-| Game | Its own code, all | not reached | Packages, all | not reached |
-|---|---|---|---|---|
-| benchmark, plain | 195 / 476 | 16 / 2 | 367 / 1,909 | 110 / 90 |
-| benchmark, Flamework | 184 / 488 | 15 / 2 | 400 / 2,049 | 112 / 142 |
-| lost-media/residential | 68 / 206 | 12 / 23 | 489 / 2,402 | 369 / 2,129 |
-| Mirnu/last-roblox-project | 80 / 163 | 2 / 0.1 | 117 / 336 | 64 / 124 |
-| Mirnu/Ultra-Horror | 59 / 83 | 2 / 0.5 | 444 / 2,099 | 52 / 121 |
-| MianReplicate/Blink-Athena | 48 / 260 | 3 / 1 | 490 / 2,834 | 348 / 2,154 |
-| FloofyPlasma-Studios/plant-ts, unfinished | 69 / 64 | 61 / 53 | 377 / 2,258 | 362 / 2,144 |
-
-- **The games' own code has almost nothing to remove,** except in the unfinished one. In residential it is
-  interface code that only a story shows.
-- **Packages do.** In three of the five public games it is mostly React, installed and not used by the game itself:
-  2 MB of Luau, 0.75 MB as the packed file in the package. We did not measure what that costs a player.
-
-**A Flamework service that is never ignited** hardly exists. `Flamework.ignite()` takes no list: it starts every
-service and controller whose file was loaded, unless it is marked `@Optional()`. In the games above, all of
-them were loaded. Some are asked for by nobody, but every one of those does something by itself, such as `onStart`.
-Of 56 components in the public games' own code, one looks dead: it has no tag, and no code adds it.
-
-**Removing files can break a game without an error.** These loads cannot be seen in the code:
-
-| What | Example | In how many of 157 public projects |
-|---|---|---|
-| `require` of something computed | `modules.map(m => require(m))` | 28 |
-| Code in Luau that loads TypeScript's | `require(ReplicatedStorage.TS.dialogue)` | 22 |
-| Folders given to a package | Cmdr's `RegisterCommandsIn(folder)` | 6, and 16 with a test runner |
-
-Residential loads its roads and houses in the first way. Without those files it would start, and have none.
-
-So we propose a report and no removal:
+Decided: Bloodmoon removes nothing from a game. A command names the installed packages that nothing uses, much as
+[knip](https://knip.dev) does for JavaScript, and the author decides:
 
 ```
 $ bloodmoon unused
-These packages are in the game, and we found no import that leads to them:
-  @rbxts/react-vendor   2.0 MB   only stories use it
-3 places load modules by a computed path, so look there first:
+Packages in the game that nothing imports (1)
+  @rbxts/react-vendor   package.json:14   2.0 MB   only stories lead to it
+
+Modules loaded by a path that is worked out at run time, look there first (3)
   src/shared/util/loader-utils/index.ts:4
-  @rbxts/cmdr, @rbxts/lunit
+  @rbxts/cmdr
+  @rbxts/lunit
 ```
 
-The author then takes the package out of `package.json` or the Rojo file. The files a build writes stay
-those of roblox-ts.
+The files a build writes stay those of roblox-ts.
+
+**Why packages.** We followed our benchmark game and five public games from the scripts that Roblox starts, through every import. This is
+what nothing reaches, in KB of Luau:
+
+| Game | Its own code | not reached | Packages | not reached |
+|---|---|---|---|---|
+| benchmark, plain | 476 | 2 | 1,909 | 90 |
+| benchmark, Flamework | 488 | 2 | 2,049 | 142 |
+| lost-media/residential | 206 | 23 | 2,402 | 2,129 |
+| Mirnu/last-roblox-project | 163 | 0.1 | 336 | 124 |
+| Mirnu/Ultra-Horror | 83 | 0.5 | 2,099 | 121 |
+| MianReplicate/Blink-Athena | 260 | 1 | 2,834 | 2,154 |
+| FloofyPlasma-Studios/plant-ts, unfinished | 64 | 53 | 2,258 | 2,144 |
+
+In three of the five public games it is mostly React, installed and not used by the game itself: 2 MB of Luau, 0.75 MB as
+the packed file in the package. We did not measure what that costs a player.
+
+**Why no removal.** Some modules are loaded in ways that no compiler can follow, and a game without them can break
+with no error. 28 of 157 public projects `require` something worked out at run time. Residential loads its roads and
+houses that way: without those files it would start, and have none.
+
+**Set aside:** removing a game's own modules, which would save next to nothing in a finished game, and leaving out Flamework
+services. `Flamework.ignite()` starts every service whose file was loaded, and in these games all of them were.
