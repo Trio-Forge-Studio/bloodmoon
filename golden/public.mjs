@@ -107,8 +107,13 @@ const fetchProject = p => {
 		const to = path.join(path.dirname(file), "node_modules");
 		fs.cpSync(path.join(from, name), path.join(to, name), { recursive: true });
 		fs.rmSync(path.join(to, name, "node_modules/typescript"), { recursive: true, force: true });
-		for (const needed of Object.keys(json(path.join(from, name, "package.json")).dependencies ?? {}))
-			if (needed !== "typescript" && !fs.existsSync(path.join(to, needed)) && fs.existsSync(path.join(from, needed))) fs.cpSync(path.join(from, needed), path.join(to, needed), { recursive: true });
+		// With the packages it needs, and what those need.
+		const all = [name];
+		for (const one of all) for (const needed of Object.keys(json(path.join(from, one, "package.json")).dependencies ?? {})) {
+			if (needed === "typescript" || all.includes(needed) || !fs.existsSync(path.join(from, needed))) continue;
+			all.push(needed);
+			if (!fs.existsSync(path.join(to, needed))) fs.cpSync(path.join(from, needed), path.join(to, needed), { recursive: true });
+		}
 	}
 	const options = path.join(path.dirname(file), p.config ?? "tsconfig.json");
 	if (!fs.existsSync(options)) throw new Error("it has no tsconfig.json at its root");
