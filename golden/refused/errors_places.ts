@@ -46,7 +46,7 @@ export {}; declare const k: string; declare const o: { k: string; n: number }; c
 export {}; type B = [rest: ...string[]?]; type C = [rest?: string[]?]; type D = [...rest: string[]?];
 export {}; namespace N { import "./z"; import {} from "./z"; } { import "./z"; }
 export {}; interface I { #bar(): string; #baz() } class C { #bar(): string; } let t: { #a: 1, #b(): 2, #c<T>(x: 1): 3 };
-export {}; interface I { get a() { return 1; } b: 1; set a(v) {}, c: 1 }  // differs: the setter of a getter with a body
+export {}; interface I { get a() { return 1; } b: 1; set a(v) {}, c: 1 }
 export {}; interface I { get a(): 1 b: 1 }
 class A {} export {}; type S = "a"; interface I { [k: S]; [k: string]; [k: boolean] } class C { [k: S]; [k: string]; static [k: boolean] }
 export {}; declare global { export { globalThis as global } } // differs: names that are not of this module

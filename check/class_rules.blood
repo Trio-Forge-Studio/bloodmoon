@@ -131,7 +131,7 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let text = a.text(key)
     let _ = name
     if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
-        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier 'prototype'.") }
+        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier '$text'.") }
         c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.")
     }
     if !plain && a.nodes[key].data is .Str(_) && (text == "\"constructor\"" || text == "'constructor'") { c.report(key, 18006, "Classes may not have a field named 'constructor'.") }
@@ -149,8 +149,12 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
         c.report(key, 4127, "This member cannot have an 'override' modifier because its name is dynamic.")
         return
     }
-    if mods.declared && a.nodes[m].data is .CField { ty, init: .Some(value), .. } && !(mods.readonly && ty is .None && is_fixed_value(a, value)) {
-        c.report(value, 1039, "Initializers are not allowed in ambient contexts.")
+    if a.nodes[m].data is .CField { ty, init: .Some(value), .. } && (mods.declared || is_ambient(a, a.parent(m))) {
+        if !mods.readonly || ty is .Some(_) {
+            c.report(value, 1039, "Initializers are not allowed in ambient contexts.")
+        } else if !is_fixed_value(a, value) {
+            c.report(value, 1254, "A 'const' initializer in an ambient context must be a string or numeric literal or literal enum reference.")
+        }
     }
     if mods.is_override {
         if c.key_name(a, key) is .Some(real) { c.check_override(a, m, sym, base is .Some(_), real, mods.is_static) }
@@ -205,6 +209,10 @@ priv fn body_of(a: syntax.Ast, m: u32) -> Option<u32> {
     }
 }
 
+/// Whether the member `m` has a body that is written. One the parser found missing is there for some
+/// of the rules only.
+priv fn has_code_in(a: syntax.Ast, m: u32) -> bool { body_of(a, m) is .Some(b) && !a.is_absent(b) }
+
 /// A member's name, after `static` when it is one. Every constructor has the same.
 pub fn Checker.full_name(mut c: Checker, a: syntax.Ast, m: u32) -> str {
     if a.nodes[m].data is .Ctor { mods, .. } { return if mods.is_static { "static constructor()" } else { "constructor()" } }
@@ -243,7 +251,7 @@ priv fn is_optional(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CMethod
 priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, declared: bool) {
     let whole: Vec<u32> = []
     for m in group {
-        if body_of(a, m) is .Some(_) { whole.push(m) }
+        if has_code_in(a, m) { whole.push(m) }
     }
     let is_ctor = a.nodes[group[0]].data is .Ctor { .. }
     if whole.len() > 1 {
@@ -261,7 +269,7 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
     if whole.len() == 0 || declared { return }
     let mine = c.func_sig(a, whole[0])
     for m in group {
-        if body_of(a, m) is .Some(_) { continue }
+        if has_code_in(a, m) { continue }
         if !c.implements(a, mine, c.func_sig(a, m)) {
             c.report(m, 2394, "This overload signature is not compatible with its implementation signature.")
             return
@@ -278,14 +286,32 @@ priv fn Checker.func_sig(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
     }
 }
 
+/// Whether member `i` lacks its implementation: the next declaration of its name does not follow at
+/// once, or there is none and this one has no body.
+priv fn stands_alone(a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) -> bool {
+    let whole = has_code_in(a, members[i])
+    for j in 0..i {
+        if names[j] == names[i] && has_code_in(a, members[j]) { whole = true }
+    }
+    for j in i + 1..members.len() {
+        if names[j] != names[i] || !(a.nodes[members[j]].data is .CMethod { .. } | .Ctor { .. }) { continue }
+        // A second body is an error of its own.
+        if whole && has_code_in(a, members[j]) { return false }
+        return !(j == i + 1 && a.adjoins(members[i], members[j]))
+    }
+    body_of(a, members[i]) is .None
+}
+
 /// Reports a method or constructor without a body that none follows.
 priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) {
     let m = members[i]
-    if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || body_of(a, m) is .Some(_) || is_abstract(a, m) { return }
+    if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || is_abstract(a, m) { return }
+    if !stands_alone(a, members, i, names) { return }
     if a.nodes[m].data is .CMethod { mods, .. } && mods.declared { return }
     let is_ctor = a.nodes[m].data is .Ctor { .. }
     let label = key_of(a, m) ?? m
-    if i + 1 < members.len() {
+    if a.is_missing(label) { return }
+    if i + 1 < members.len() && a.adjoins(m, members[i + 1]) {
         let next = members[i + 1]
         if names[i + 1] == names[i] { return }
         if !is_ctor && a.nodes[next].data is .CMethod { key, .. } {
@@ -293,7 +319,7 @@ priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u6
                 if is_static(a, m) { c.report(key, 2387, "Function overload must be static.") } else { c.report(key, 2388, "Function overload must not be static.") }
                 return
             }
-            if body_of(a, next) is .Some(_) {
+            if has_code_in(a, next) {
                 c.report(key, 2389, "Function implementation name must be '${a.text(label)}'.")
                 return
             }

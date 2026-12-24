@@ -2,7 +2,8 @@
 // Runs the fixtures whose name has TEXT, or all of them, twice: what roblox-ts makes of them
 // in Lune, with roblox-ts's own RuntimeLib.luau, and the TypeScript itself as JavaScript.
 // Both must print the same. `blood test` holds Bloodmoon to that Luau byte for byte, so this
-// shows that what it prints also behaves; for a file with no `.luau`, its own output runs.
+// shows that what it prints also behaves; for a file with no `.luau`, its own output runs, and on
+// GitHub, where there is no build of it, that file fails.
 //
 // `run/NAME.json` gives fixture NAME the names it declares, and calls what it exports: a list of
 // `{ "given": { name: value }, "calls": [[export, ...arguments]] }`, each a run of its own. Or it
@@ -90,6 +91,11 @@ const text = process.argv[2] ?? "";
 const names = fs.readdirSync(here).filter(f => /\.tsx?$/.test(f) && f.includes(text)).map(f => f.replace(/\.tsx?$/, ""));
 const skipped = names.filter(name => settings(name).skip);
 const ran = names.filter(name => !settings(name).skip);
+const bare = process.env.GITHUB_ACTIONS ? ran.filter(name => !fs.existsSync(path.join(here, `${name}.luau`))) : [];
+if (bare.length > 0) {
+	for (const name of bare) console.log(`${name} has no expected file: run \`node golden/refresh.mjs ${name}\``);
+	process.exit(1);
+}
 const jobs = ran.flatMap(name => settings(name).map(run => ({ name, run: { ...run, whole: whole(read(name)) }, luau: luauOf(name) })));
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-run-"));

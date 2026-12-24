@@ -263,12 +263,18 @@ priv fn Checker.unfit_part(mut c: Checker, a: syntax.Ast, given: u32, target: u3
 }
 
 /// How an error names `given`: a literal by its general type, unless `target` holds literals.
-pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str { c.shown_near(a, c.general(a, given, target)) }
+pub fn Checker.show_given(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> str {
+    if c.is_generalized(a, given, target) { c.shown_placed(a, c.general(a, given, target)) } else { c.shown_near(a, given) }
+}
+
+/// Whether an error names `given` by its general type, and with its namespaces then.
+pub fn Checker.is_generalized(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> bool {
+    target != NEVER && c.t.parts(given).all({ p => c.t.is_unit(p) }) && !c.takes_literals(a, target)
+}
 
 /// What an error names in place of `given`.
 pub fn Checker.general(mut c: Checker, a: syntax.Ast, given: u32, target: u32) -> u32 {
-    let general = target != NEVER && c.t.parts(given).all({ p => c.t.is_unit(p) }) && !c.takes_literals(a, target)
-    if general { c.t.widen(c.fresh_of(given)) } else { given }
+    if c.is_generalized(a, given, target) { c.t.widen(c.fresh_of(given)) } else { given }
 }
 
 /// The type itself with every literal in it free to widen.
@@ -285,7 +291,8 @@ pub fn Checker.fresh_of(mut c: Checker, ty: u32) -> u32 {
             _ => p
         })
     }
-    if out.len() == 1 { out[0] } else { c.t.union(out) }
+    // A union without literals keeps its name.
+    if out.len() == 1 { out[0] } else if c.t.is_union(ty) && out == c.t.parts(ty) { ty } else { c.t.union(out) }
 }
 
 /// Whether a literal could have fit `ty`, so that the message has to name it.

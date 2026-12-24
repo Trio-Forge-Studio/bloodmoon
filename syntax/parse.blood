@@ -426,12 +426,18 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if p.at_word("export") {
         if p.export_form()? is .Some(form) {
-            if marks.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1120, "An export assignment cannot have modifiers.") }
+            p.no_marks_on_export(from, marks, 1120)
             return form
         }
         p.pos += 1
-        if p.eat_word("default") { return p.export_default(from, move decorators)? }
-        if p.export_statement(from)? is .Some(done) { return done }
+        if p.eat_word("default") {
+            p.no_marks_on_export(from, marks, 1120)
+            return p.export_default(from, move decorators)?
+        }
+        if p.export_statement(from)? is .Some(done) {
+            p.no_marks_on_export(from, marks, 1193)
+            return done
+        }
     }
     let on: Marked = if p.at_class() {
         .Class
@@ -456,7 +462,7 @@ pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
     if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
     if one_of(["const", "var", "function", "class", "enum"], word) || p.at_using(0) || p.at_import() || p.at_global() { return true }
-    if word == "type" && p.pos > 0 && p.text_at(p.pos - 1) == "declare" { return true }
+    if word == "type" && !p.newline() && p.pos > 0 && p.text_at(p.pos - 1) == "declare" { return true }
     one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.declares()
 }
 
@@ -703,6 +709,21 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
+/// The parameter `this`, which takes no modifier, no `?` and no default.
+priv fn Parser.this_param(mut p: Parser, from: u64, decorators: Vec<u32>, marks: Vec<ModAt>) -> u32 fails { Syntax } {
+    if decorators.len() + marks.len() > 0 {
+        let end = if decorators.len() > 0 { p.ast.nodes[decorators[0]].end } else { p.toks[marks[0].at].end }
+        let start = if from > 0 { p.toks[from - 1].end } else { 0 }
+        p.error_at(start, end, 1433, "Neither decorators nor modifiers may be applied to 'this' parameters.")
+    }
+    let at = p.pos
+    p.pos += 1
+    let name = p.finish(at, .This)
+    let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+    let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
+    p.finish(from, .Param { name, ty, init: .None, opt: false, rest: false, is_prop })
+}
+
 /// Parameters up to what closes their list.
 pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
     let outer = p.open_list(.Params)
@@ -712,17 +733,15 @@ pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
         let marks = p.modifiers(true, false)
         let made = member_mods_of(marks)
         let is_prop = marks.any { m => m.kind is .Public | .Private | .Protected | .Readonly | .Override }
-        let rest = p.eat(.Ellipsis)
-        let name: u32 = 0
         if p.at_word("this") {
-            let at = p.pos
-            p.pos += 1
-            name = p.finish(at, .This)
-        } else {
-            name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
-            // A word that cannot be a name is stepped over when it could have been a modifier.
-            if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
+            out.push(p.this_param(from, decorators, marks)?)
+            if !p.comma(from) { break }
+            continue
         }
+        let rest = p.eat(.Ellipsis)
+        let name = p.binding_or(18009, "Private identifiers cannot be used as parameters.")?
+        // A word that cannot be a name is stepped over when it could have been a modifier.
+        if p.ast.is_missing(name) && (marks.len() == 0 || p.at_word("const")) && (p.at_word("const") || p.at_word("default") || p.at_word("export") || p.at_word("in")) { p.pos += 1 }
         let opt = p.eat(.Question)
         let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
         let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
@@ -1000,17 +1019,6 @@ pub fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
-/// The type arguments of a `new`, when the `<` here is not a comparison.
-priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
-    let start = p.mark()
-    let given = p.value_type_args() ?? []
-    if given.len() > 0 && (p.at(.TplWhole) || p.at(.TplHead)) {
-        p.go_back(start)
-        return []
-    }
-    given
-}
-
 priv fn unary_text(op: UnaryOp) -> str {
     match op {
         .Not => "!"
@@ -1057,6 +1065,12 @@ pub fn Parser.opens_generic(p: Parser) -> bool {
 
 pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
+    p.postfix_of(left)?
+}
+
+/// What goes on from `first`: `.b`, `[c]`, `(d)`.
+pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
+    let left = first
     loop {
         match p.tok() {
             .Dot => {
@@ -1328,7 +1342,11 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         let callee = p.new_callee()?
         if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
-        let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
+        let type_args: Vec<u32> = []
+        if p.ast.nodes[callee].data is .Applied { expr, type_args: given } {
+            type_args = given.clone()
+            callee = expr
+        }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }

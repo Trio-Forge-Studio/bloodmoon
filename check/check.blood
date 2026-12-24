@@ -501,7 +501,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         return .None
     }
     let plain = a.nodes[name].data is .Ident(_)
-    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || mods.declared)
+    let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || is_ambient(a, name))
     let unset = init is .None || (init is .Some(e) && c.is_undefined(a, e))
     if plain && !outside && !c.loose_any && ((!is_const && unset) || (init is .Some(e) && is_empty_array(a, e))) {
         // Its type follows what is assigned to it.
@@ -825,6 +825,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))
             let by = c.expr(a, index, .None)
+            if by == STR && c.is_number_key(a, index) { by = NUM }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let ty = c.index_type(a, id, base, index, by)
             c.linked(a, id, c.property(a, id, ty, wanted), link.stops)
@@ -1174,7 +1175,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
             if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
             if x == ANY || y == ANY { return ANY }
-            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
+            let shown = c.shown_pair(a, c.base_of(x), c.base_of(y))
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
@@ -1188,14 +1190,15 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
                 c.report(id, 2839, "This condition will always return '${op is .Ne | .LooseNe}' since JavaScript compares objects by reference, not value.")
             }
             if !c.comparable(a, x, y) {
-                let l = c.t.widen(x)
-                let r = c.t.widen(y)
+                let l = c.base_of(x)
+                let r = c.base_of(y)
                 if c.comparable(a, l, r) {
                     l = c.t.regular(x)
                     r = c.t.regular(y)
                 }
                 c.t.tags = true
-                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.shown(a, l)}' and '${c.shown(a, r)}' have no overlap.")
+                let shown = c.shown_pair(a, l, r)
+                c.report(id, 2367, "This comparison appears to be unintentional because the types '${shown.0}' and '${shown.1}' have no overlap.")
                 c.t.tags = false
             }
             BOOL
@@ -1208,7 +1211,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             let left_num = c.assignable(a, from, NUM)
             let right_num = c.assignable(a, to, NUM)
             if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
-                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, from)}' and '${c.shown(a, to)}'.")
+                let shown = c.shown_pair(a, from, to)
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             }
             BOOL
         }

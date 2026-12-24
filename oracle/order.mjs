@@ -1,5 +1,6 @@
 // node oracle/order.mjs FILE.ts...        the unions of each file and where their members come from
 // node oracle/order.mjs --compare [-v] [--moments] [FILE.ts...]
+// node oracle/order.mjs --compare [--save RESULT.json] [--against RESULT.json] [--jobs N] [FILE.ts...]
 //
 // TypeScript sorts the members of a union by the moment each type was first made. That order is
 // read in `.d.ts` files, in errors and in the guards Flamework writes, so Bloodmoon has to make
@@ -9,16 +10,49 @@
 // that differs; `--moments` the literals, enum members, classes and interfaces that are made at another
 // moment, in a union or not. Without files it takes the fixtures of golden/ and golden/declarations/.
 //
+// `--save` also writes what was counted, and `--against` compares it with such a file from before,
+// fixture by fixture: worse is one with fewer unions in TypeScript's order, or on which Bloodmoon
+// fails and did not before. A fixture that is new, whose text changed, or in which TypeScript itself has other
+// unions now (its version moved, or the declarations) is told apart and is never worse; nor is
+// a type made at another moment. With either of them several files are checked side by side, as many
+// as there are cores and memory for, or `--jobs`. The exit code is 1 when a fixture got worse,
+// and 2 when the comparison could not be made.
+//
 // Each file is a program of its own, checked first, as roblox-ts checks a file before it compiles
 // it: once its macros have asked for the methods they stand for. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with `blood build --dev -o bloodmoon.exe`.
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import Module, { createRequire } from "node:module";
+import { Worker, isMainThread, parentPort } from "node:worker_threads";
 import { typeWriter } from "./same_type.mjs";
 
 const here = import.meta.dirname;
 const golden = path.join(here, "../golden");
+const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
+
+const args = process.argv.slice(2);
+/** Takes `name VALUE` out of the arguments. */
+function valueOf(name) {
+	const i = args.indexOf(name);
+	if (i < 0) return undefined;
+	const [, value] = args.splice(i, 2);
+	if (value === undefined || value.startsWith("-")) throw new Error(`${name} needs a value`);
+	return value;
+}
+const counting = args.includes("--save") || args.includes("--against");
+// Without a result there is nothing to say of any fixture, and 1 would say that one got worse.
+if (counting && isMainThread)
+	process.on("uncaughtException", e => {
+		console.error(e);
+		process.exit(2);
+	});
+const saving = valueOf("--save");
+const against = valueOf("--against");
+const jobs = valueOf("--jobs");
+if (jobs !== undefined && !(Number(jobs) >= 1)) throw new Error("--jobs needs a number");
 
 const require = createRequire(path.join(here, "node_modules/roblox-ts/package.json"));
 
@@ -38,11 +72,11 @@ function noting() {
 const ts = noting();
 const { MacroManager } = require(path.join(here, "node_modules/roblox-ts/out/TSTransformer/classes/MacroManager.js"));
 
-const args = process.argv.slice(2);
 const comparing = args.includes("--compare");
 const verbose = args.includes("-v");
 const tracing = args.includes("--moments");
 const fixtures = dir => fs.readdirSync(dir).filter(f => /\.tsx?$/.test(f) && !f.endsWith(".d.ts")).map(f => path.join(dir, f));
+if (counting && !comparing) throw new Error("--save and --against need --compare");
 const asked = args.filter(a => !a.startsWith("-"));
 const files = asked.length > 0 ? asked.map(f => path.resolve(f)) : [...fixtures(golden), ...fixtures(path.join(golden, "declarations"))];
 
@@ -118,9 +152,13 @@ function theirs(file) {
 	return { unions, made, named };
 }
 
+/** How many milliseconds one file may take before it counts as failed. */
+const PATIENCE = 120_000;
+
 function ours(file) {
-	const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
-	const run = spawnSync(exe, ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 28 });
+	const run = spawnSync(exe, ["--project", here, "--order", file], { encoding: "utf8", maxBuffer: 1 << 28, timeout: counting ? PATIENCE : undefined });
+	if (counting && run.error?.code === "ETIMEDOUT") return { error: `Bloodmoon did not end in ${PATIENCE / 1000} seconds` };
+	if (counting && run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || String(run.error ?? `exit ${run.status}`)).trim() };
 	const unions = [];
 	const made = new Map();
@@ -180,55 +218,57 @@ function moments(want, have) {
 	return { count: both.length, moved };
 }
 
-let named = 0;
-let misplaced = 0;
-let all = 0;
-let same = 0;
-let unmatched = 0;
-let clean = 0;
-for (const file of files) {
-	if (!fs.existsSync(file)) throw new Error(`there is no ${file}`);
+const hash = text => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/**
+ * What there is to say of one file: `moments` and `lines` for whom reads it, and `counted`, with the
+ * unions by their place: `apart` has the same members in another order, and of `unmatched` Bloodmoon has no equal.
+ */
+function compare(file) {
 	const name = path.relative(process.cwd(), file);
 	const want = theirs(file);
-	if (!comparing) {
-		console.log(`# ${name}`);
-		for (const u of want.unions) console.log(`${u.key.replace("\t", " ")}: ${u.members.map(m => m.label).join(" | ")}`);
-		for (const m of sequence(want)) console.log(`  ${m.label}  at ${m.place}`);
-		continue;
-	}
+	const counted = {
+		text: hash(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n")),
+		typescript: hash(JSON.stringify(want.unions.map(u => [u.key, u.members.map(m => m.label)]))),
+		failed: false,
+		unions: want.unions.length,
+		same: 0,
+		apart: [],
+		unmatched: [],
+		types: 0,
+		moved: 0
+	};
+	const early = [];
+	const lines = [];
 	const have = ours(file);
 	if (have.error) {
-		console.log(`# ${name}\n  ${have.error.split("\n")[0]}`);
-		continue;
+		lines.push(`# ${name}\n  ${have.error.split("\n")[0]}`);
+		counted.failed = true;
+		return { counted, moments: early, lines };
 	}
 	const byKey = new Map(have.unions.map(u => [u.key, u.members.map(m => m.label)]));
 	const wrong = [];
-	let here = 0;
 	for (const u of want.unions) {
 		const theirs = u.members.map(m => m.label);
 		const mine = byKey.get(u.key);
 		if (!mine || [...mine].sort().join("\n") !== [...theirs].sort().join("\n")) {
-			unmatched++;
-			if (verbose) console.log(`# ${name} ${u.key.replace("\t", " ")}: only TypeScript has ${theirs.join(" | ")}${mine ? `, not ${mine.join(" | ")}` : ""}`);
+			counted.unmatched.push(u.key.replace("\t", " "));
+			if (verbose) early.push(`# ${name} ${u.key.replace("\t", " ")}: only TypeScript has ${theirs.join(" | ")}${mine ? `, not ${mine.join(" | ")}` : ""}`);
 			continue;
 		}
-		here++;
 		if (mine.join("\n") !== theirs.join("\n")) wrong.push({ key: u.key, theirs, mine });
+		else counted.same++;
 	}
-	all += here;
-	same += here - wrong.length;
+	counted.apart = wrong.map(w => w.key.replace("\t", " "));
 	const { count, moved } = moments(want, have);
-	named += count;
-	misplaced += moved.length;
+	counted.types = count;
+	counted.moved = moved.length;
 	if (tracing && moved.length > 0) {
-		console.log(`# ${name}: ${moved.length} of ${count} types are made at another moment`);
-		for (const m of verbose ? moved : moved.slice(0, 5)) console.log(`  ${m.label}: TypeScript at ${m.theirs}, after ${m.after}\n    Bloodmoon at ${m.ours}, after ${m.before}`);
+		early.push(`# ${name}: ${moved.length} of ${count} types are made at another moment`);
+		for (const m of verbose ? moved : moved.slice(0, 5)) early.push(`  ${m.label}: TypeScript at ${m.theirs}, after ${m.after}\n    Bloodmoon at ${m.ours}, after ${m.before}`);
 	}
-	if (wrong.length === 0) {
-		clean++;
-		continue;
-	}
-	console.log(`# ${name}: ${wrong.length} of ${here} unions differ`);
+	if (wrong.length === 0) return { counted, moments: early, lines };
+	lines.push(`# ${name}: ${wrong.length} of ${counted.same + wrong.length} unions differ`);
 	const mine = sequence(have);
 	const both = sequence(want).filter(m => mine.some(x => x.label === m.label));
 	const left = mine.filter(m => both.some(x => x.label === m.label));
@@ -240,12 +280,141 @@ for (const file of files) {
 	const i = at.findIndex((m, k) => m.label !== other[k].label);
 	if (i >= 0) {
 		const cut = l => (l.length > 100 ? `${l.slice(0, 100)}…` : l);
-		const early = other[i];
-		console.log(`  TypeScript makes ${cut(at[i].label)}  at ${at[i].place}`);
-		console.log(`         only then ${cut(early.label)}  at ${at.find(m => m.label === early.label).place}`);
-		console.log(`  Bloodmoon makes  ${cut(early.label)}  at ${early.place}`);
-		console.log(`         only then ${cut(at[i].label)}  at ${other.find(m => m.label === at[i].label).place}`);
+		const first = other[i];
+		lines.push(`  TypeScript makes ${cut(at[i].label)}  at ${at[i].place}`);
+		lines.push(`         only then ${cut(first.label)}  at ${at.find(m => m.label === first.label).place}`);
+		lines.push(`  Bloodmoon makes  ${cut(first.label)}  at ${first.place}`);
+		lines.push(`         only then ${cut(at[i].label)}  at ${other.find(m => m.label === at[i].label).place}`);
 	}
-	if (verbose) for (const w of wrong) console.log(`  ${w.key.replace("\t", " ")}\n    want ${w.theirs.join(" | ")}\n    have ${w.mine.join(" | ")}`);
+	if (verbose) for (const w of wrong) lines.push(`  ${w.key.replace("\t", " ")}\n    want ${w.theirs.join(" | ")}\n    have ${w.mine.join(" | ")}`);
+	return { counted, moments: early, lines };
 }
-if (comparing) console.log(`${same} of ${all} unions in order, ${clean} of ${files.length} files; ${unmatched} unions that Bloodmoon has no equal of; ${named - misplaced} of ${named} types in place`);
+
+/** `compare` of every file, each given to `done` in the order of `files`. Without --save and --against, one after the other. */
+async function compareAll(done) {
+	// Each side by side takes a TypeScript with the library read, and a Bloodmoon.
+	const room = Math.floor(os.freemem() / 1.5e9);
+	const many = Math.min(files.length, Number(jobs ?? (counting ? Math.max(1, Math.min(os.availableParallelism(), room)) : 1)));
+	if (many <= 1) {
+		for (const file of files) done(file, compare(file));
+		return;
+	}
+	const results = [];
+	let next = 0;
+	let told = 0;
+	await Promise.all(
+		Array.from({ length: many }, () => new Promise((resolve, reject) => {
+			const worker = new Worker(new URL(import.meta.url), { argv: process.argv.slice(2) });
+			const give = () => worker.postMessage(next < files.length ? next++ : undefined);
+			worker.on("message", ({ i, result }) => {
+				results[i] = result;
+				for (; results[told]; told++) done(files[told], results[told]);
+				give();
+			});
+			worker.on("error", reject);
+			worker.on("exit", code => (code === 0 ? resolve() : reject(new Error(`a worker ended with ${code}`))));
+			give();
+		}))
+	);
+}
+
+/** The name of a fixture in a saved result, the same on every machine. */
+const nameOf = file => path.relative(path.join(here, ".."), file).replaceAll("\\", "/");
+
+const FORMAT = 1;
+
+function readResult(file) {
+	const result = JSON.parse(fs.readFileSync(file, "utf8"));
+	if (result.format !== FORMAT || !result.files) throw new Error(`${file} is not a result of this script: write it again with --save`);
+	return result.files;
+}
+
+const writeResult = (file, now) =>
+	fs.writeFileSync(file, `{\n"format": ${FORMAT},\n"files": {\n${Object.entries(now).map(([name, c]) => `${JSON.stringify(name)}: ${JSON.stringify(c)}`).join(",\n")}\n}\n}\n`);
+
+/** Prints how `now` stands to `before`, and gives how many files got worse. */
+function judge(before, now, details) {
+	const worse = [];
+	const better = [];
+	const unchanged = [];
+	const apart = [];
+	const numbers = c => (c.failed ? "fails" : `${c.same} of ${c.unions}`);
+	let others = 0;
+	for (const [name, c] of Object.entries(now)) {
+		const b = before[name];
+		if (!b || b.text !== c.text || b.typescript !== c.typescript) {
+			const why = !b ? "new" : b.text !== c.text ? "its text changed" : "TypeScript has other unions in it";
+			apart.push(`  ${name}: ${b ? `${numbers(b)} -> ` : ""}${numbers(c)} (${why})`);
+			continue;
+		}
+		const out = c => new Set([...c.apart, ...c.unmatched]);
+		const lost = c.failed || b.failed ? [] : [...out(c)].filter(k => !out(b).has(k));
+		const won = c.failed || b.failed ? [] : [...out(b)].filter(k => !out(c).has(k));
+		const which = (lost.length > 0 ? `\n    no longer in order: ${lost.join(", ")}` : "") + (won.length > 0 ? `\n    now in order: ${won.join(", ")}` : "");
+		const line = `  ${name}: ${numbers(b)} -> ${numbers(c)}`;
+		if (b.failed !== c.failed ? c.failed : c.same < b.same) worse.push([line + which, ...(details.get(name) ?? []).map(l => l.replace(/^/gm, "    "))].join("\n"));
+		else if (b.failed !== c.failed || c.same > b.same) better.push(line + which);
+		else if (lost.length + won.length > 0) {
+			others++;
+			unchanged.unshift(`${line}, but not the same unions${which}`);
+		} else unchanged.push(line);
+	}
+	const list = (title, lines) => console.log([`${title}: ${lines.length}`, ...lines].join("\n"));
+	list("Worse", worse);
+	list("Better", better);
+	list(`Unchanged${others > 0 ? ` (${others} with other unions in order than before)` : ""}`, unchanged);
+	list("Not compared", apart);
+	if (asked.length === 0) {
+		const gone = Object.keys(before).filter(name => !now[name]);
+		if (gone.length > 0) list("No longer there", gone.map(name => `  ${name}`));
+	}
+	const both = Object.keys(now).filter(name => before[name]);
+	const sum = (of, what) => both.reduce((n, name) => n + of[name][what], 0);
+	console.log(`For information, types made at another moment in the files both have: ${sum(before, "moved")} -> ${sum(now, "moved")}`);
+	console.log(`${worse.length} worse, ${better.length} better, ${unchanged.length} unchanged, ${apart.length} not compared`);
+	return worse.length;
+}
+
+async function main() {
+	if (!comparing) {
+		for (const file of files) {
+			if (!fs.existsSync(file)) throw new Error(`there is no ${file}`);
+			const want = theirs(file);
+			console.log(`# ${path.relative(process.cwd(), file)}`);
+			for (const u of want.unions) console.log(`${u.key.replace("\t", " ")}: ${u.members.map(m => m.label).join(" | ")}`);
+			for (const m of sequence(want)) console.log(`  ${m.label}  at ${m.place}`);
+		}
+		return;
+	}
+	const before = against ? readResult(against) : undefined;
+	if (counting) {
+		// A program that does not run at all says nothing of any fixture.
+		const run = spawnSync(exe, ["--version"], { encoding: "utf8", timeout: PATIENCE });
+		if (run.status !== 0) throw new Error(`${exe} does not run: ${run.error ?? (run.stderr || `exit ${run.status}`)}`);
+	}
+	const all = [];
+	const now = {};
+	const details = new Map();
+	for (const file of files) if (!fs.existsSync(file)) throw new Error(`there is no ${file}`);
+	await compareAll((file, { counted, moments, lines }) => {
+		all.push(counted);
+		now[nameOf(file)] = counted;
+		details.set(nameOf(file), lines);
+		// Against a result, only what got worse is told in full, unless one asks for all of it.
+		for (const line of before && !verbose ? moments : [...moments, ...lines]) console.log(line);
+	});
+	const sum = of => all.reduce((n, c) => n + of(c), 0);
+	const same = sum(c => c.same);
+	const types = sum(c => c.types);
+	const worse = before ? judge(before, now, details) : 0;
+	console.log(`${same} of ${same + sum(c => c.apart.length)} unions in order, ${all.filter(c => !c.failed && c.apart.length === 0).length} of ${files.length} files; ${sum(c => c.unmatched.length)} unions that Bloodmoon has no equal of; ${types - sum(c => c.moved)} of ${types} types in place`);
+	if (saving) writeResult(saving, now);
+	if (worse > 0) process.exitCode = 1;
+}
+
+if (isMainThread) await main();
+else
+	parentPort.on("message", i => {
+		if (i === undefined) parentPort.close();
+		else parentPort.postMessage({ i, result: compare(files[i]) });
+	});

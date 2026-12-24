@@ -19,7 +19,7 @@ class A extends A {} class B extends C {} class C extends B {}
 class A { m(): number {} n(): number { if (os.clock() > 1) return 1; } get g() {} }
 class A { constructor(): A { } } class B { constructor() { return 1; } } class C { constructor() { return { x: 1 }; } }
 class A { set x(v) {} set y(v: number, w: number) {} get z(a: number) { return 1; } set w(): void {} set u(v?: number) {} }
-class A { get x() { return 1; } set x(v: string) {} } const s: string = new A().x; new A().x = 1; // differs: a getter is not held against what its setter takes
+class A { get x() { return 1; } set x(v: string) {} } const s: string = new A().x; new A().x = 1;
 class A { get x() { return 1; } } new A().x = 2; new A().x++; [new A().x] = [1];
 new (class { private constructor() {} })(); class A { protected constructor() {} static m() { return new A(); } } new A(); class B extends A { static n() { return new A(); } } new B();
 abstract class A {} new A(); const K = A; new K(); function f(c: typeof A) { return new c(); } f(A); const n: new () => A = A;

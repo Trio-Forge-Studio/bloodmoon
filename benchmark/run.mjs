@@ -10,13 +10,14 @@
 //   --scenarios full,noop,leaf,hub,hubType   (default: all five; hubType changes the hub's types too)
 //   --runs N                     timed runs of each scenario, interleaved across compilers (default: 5)
 //   --watch                      also time watch mode, for the compilers that have one
+//   --watch-edits leaf,hub,hubType   the edits timed in watch mode (default: all three)
 //   --lune                       also run the startup of each build in Lune
 //   --no-install                 do not install or build anything missing
 //   --seed N                     the generator's seed (default: 1)
 //   --out NAME                   name of the result files (default: the date and sizes)
 //   --untimed a,b                compilers built only for the output others are compared with: once
 //                                for each state of the source, never timed, no watch mode, no Lune
-//   --slot PATH                  take turns of a shared machine through this script (bm-slot.sh):
+//   --slot PATH                  take turns through this machine's queue script (lib/slot.mjs):
 //                                the warm-ups, each scenario (its rounds) and each watcher alone
 import fs from "node:fs";
 import path from "node:path";
@@ -53,6 +54,12 @@ for (const c of [...chosen]) if (c.reference && !chosen.includes(byId(c.referenc
 // References first, so that each run of a scenario has the reference's output before the others'.
 chosen.sort((a, b) => Number(Boolean(a.reference)) - Number(Boolean(b.reference)) || COMPILERS.indexOf(a) - COMPILERS.indexOf(b));
 const variants = list("variants", Object.keys(VARIANTS).join(",")).filter(v => chosen.some(c => c.variants.includes(v)));
+
+// The compilers of a variant. An untimed reference nobody of the variant compares with is left out.
+function inVariant(variant) {
+	const here = chosen.filter(c => c.variants.includes(variant));
+	return here.filter(c => !untimed.has(c.id) || c.reference || here.some(o => o.reference === c.id));
+}
 
 function fail(message) {
 	console.error(message);
@@ -123,7 +130,7 @@ for (const size of sizes) {
 	// Projects, one per compiler and variant, each with its own copy of the source.
 	const projects = {};
 	for (const variant of variants) {
-		for (const c of chosen.filter(c => c.variants.includes(variant))) {
+		for (const c of inVariant(variant)) {
 			const dir = path.join(WORK, size, variant, c.id);
 			assemble({ dir, stack: c.stack, variant, generated });
 			projects[`${variant}/${c.id}`] = dir;
@@ -137,7 +144,7 @@ for (const size of sizes) {
 	log(`  files: ${JSON.stringify(sizeResult.files)}; leaf ${edits.leaf} (${edits.leafDependents} dependents), hub ${edits.hub} (${edits.hubImporters} importers)`);
 
 	for (const variant of variants) {
-		const compilers = chosen.filter(c => c.variants.includes(variant));
+		const compilers = inVariant(variant);
 		const vr = (sizeResult.variants[variant] = {});
 		const originals = {};
 		for (const c of compilers) {
@@ -248,7 +255,7 @@ for (const size of sizes) {
 			}
 			if (flag("lune") && !untimed.has(c.id)) entry.lune = runLune(projects[`${variant}/${c.id}`]);
 		}
-		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch && !untimed.has(c.id)), projects, variant, edits, runs, originals, slot });
+		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch && !untimed.has(c.id)), projects, variant, edits, runs, originals, slot, kinds: list("watch-edits", "leaf,hub,hubType") });
 	}
 	results.machine.loadAfter = load();
 	results.machine.busiestAfter = busiest();

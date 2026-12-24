@@ -5,7 +5,7 @@ declare const l: A.L, m: A.M, o: A.One, s: A.Same, e: A.Less, k: A.K, lb: A.L.B,
 // ---
 const a: B.L = l; const b: B.L.B = lb; const c: B.L.A = lb;
 const a: B.M = m; const b: B.One = o; const c: B.Less = e; const d = l === (undefined! as B.L); const f: B.L | undefined = l as A.L | undefined; const g: 1 = 2;
-const a: B.Same = s; // differs: TypeScript names them with their namespaces
-const a: A.Less = eb; // differs: TypeScript names them with their namespaces
-const a: B.K = k; // differs: TypeScript names them with their namespaces
+const a: B.Same = s;
+const a: A.Less = eb;
+const a: B.K = k;
 type T = A.L extends B.L ? 1 : 2; const a: T = 3; type U = A.L.A extends B.L.A ? 1 : 2; const b: U = 3;

@@ -1,0 +1,120 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// How an error names a type that a namespace exports: `E` most of the time, but `First.E` where
+// another type beside it has the same name, and where a literal is told of by its general type.
+
+/// Notes in which namespace `sym` is, before it shows.
+pub fn Checker.note_home(mut c: Checker, sym: u32) {
+    if sym == NO_SYM || c.t.homes.contains(sym) { return }
+    let home = c.b.syms[sym].home
+    if home == NO_SYM || c.b.syms[home].kind is .Module { return }
+    let name = c.b.space_name(home)
+    // One in a module would show by the path of that.
+    if !name.contains("\"") { c.t.homes.insert(sym, "$name.") }
+}
+
+/// `ty` with the namespaces that its names are in.
+pub fn Checker.shown_placed(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    c.settle(a, ty)
+    c.t.show_placed(ty)
+}
+
+/// Two types that an error sets against each other: with their namespaces if they show the same.
+pub fn Checker.shown_pair(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> (str, str) {
+    let one = c.shown_near(a, x)
+    let other = c.shown_near(a, y)
+    if one != other { return (move one, move other) }
+    let first = c.shown_placed(a, x)
+    let second = c.shown_placed(a, y)
+    (move first, move second)
+}
+
+/// The namespaces around `node`, whose names need nothing before them there: `A.B.`.
+pub fn Checker.around(c: Checker, a: syntax.Ast, node: u32) -> str {
+    let at = node
+    while a.parent(at) != at {
+        at = a.parent(at)
+        let .Namespace { name, .. } = a.nodes[at].data else { continue }
+        let sym = c.b.of[name]
+        if sym != NO_SYM { return "${c.b.space_name(sym)}." }
+    }
+    ""
+}
+
+/// What stands before the name of `sym`.
+pub fn Types.home_text(t: Types, sym: u32, mut room: Room) -> str {
+    if !room.placed { return "" }
+    let .Some(front) = t.homes.lookup(sym) else { return "" }
+    // From inside a namespace, what is in it or around it is in sight.
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < front.len() && i < room.within.len() && front.byte(i) == room.within.byte(i) {
+        i += 1
+        if front.byte(i - 1) == '.' { from = i }
+    }
+    room.used += 2 * (front.len() - from)
+    front[from..].clone()
+}
+
+/// `name`, of the enum `owner` or a member of it, with what stands before it.
+pub fn Types.enum_text(t: Types, owner: u32, name: str, mut room: Room) -> str {
+    let front = t.home_text(owner, mut room)
+    // `(typeof E)["a b"]`
+    let quoted_member = "(typeof "
+    if front != "" && name.starts_with(quoted_member) { "$quoted_member$front${name[quoted_member.len()..]}" } else { "$front$name" }
+}
+
+/// The one name that `ty` shows as, and whose it is.
+priv fn Types.name_of(t: Types, ty: u32) -> Option<(str, u32)> {
+    if t.alias_of(ty) is .Some(own) { return if own.name == KEYOF { .None } else { .Some((own.name.clone(), own.sym)) } }
+    match t.kinds[ty] {
+        .Ref { sym, name, .. } => if name == "" || name == "Array" || name == "ReadonlyArray" { .None } else { .Some((name.clone(), sym)) }
+        .EnumLit { owner, .. } => if t.show_member([ty], ty) is .Some(whole) { .Some((whole.clone(), owner)) } else { .None }
+        .Union(items) => {
+            let .EnumLit { owner, .. } = t.kinds[items[0]] else { return .None }
+            if t.enums.lookup(owner) != .Some(ty) { return .None }
+            let .Some(whole) = t.show_member(items, items[0]) else { return .None }
+            .Some((whole.clone(), owner))
+        }
+        _ => .None
+    }
+}
+
+/// Which of a list show by the name of another one of them, and need their namespaces.
+fn Types.namesakes(t: Types, items: Vec<Piece>, room: Room) -> Vec<bool> {
+    if t.homes.len() == 0 || room.placed || room.whole || items.len() < 2 { return [] }
+    let first: Map<str, u32> = Map.new()
+    let twice: Set<str> = Set.new()
+    let names: Vec<str> = []
+    for p in items {
+        let found: Option<(str, u32)> = if p.text != "" && !p.is_enum { .None } else { t.name_of(p.ty) }
+        if found is .None && p.is_enum && t.kinds[p.ty] is .EnumLit { owner, .. } { found = .Some((p.text.clone(), owner)) }
+        let .Some(own) = found else {
+            names.push("")
+            continue
+        }
+        names.push(own.0.clone())
+        if first.lookup(own.0) is .Some(sym) {
+            if sym != own.1 { let _ = twice.insert(own.0.clone()) }
+        } else {
+            first.insert(own.0.clone(), own.1)
+        }
+    }
+    if twice.len() == 0 { return [] }
+    [n != "" && twice.contains(n) for n in names]
+}
+
+test "a name keeps only the namespaces that are not in sight" {
+    let t = Types.new()
+    t.homes.insert(7, "A.B.")
+    let room = Room { placed: true }
+    assert t.home_text(7, mut room) == "A.B."
+    room.within = "A.C."
+    assert t.home_text(7, mut room) == "B."
+    room.within = "A.B.D."
+    assert t.home_text(7, mut room) == ""
+    room.within = "AB."
+    assert t.home_text(7, mut room) == "A.B."
+    assert t.home_text(8, mut room) == ""
+}

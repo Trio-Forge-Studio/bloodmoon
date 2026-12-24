@@ -1,6 +1,7 @@
-# What every pull request and every commit on main has to pass: `blood check`, `blood lint` and
-# `blood test`. It runs the code of a pull request, also of a stranger's, so it only reads the
-# repository, and has no secret to give away. Keep it on `pull_request`, never `pull_request_target`.
+# What every pull request and every commit on main has to pass: `blood check`, `blood lint`,
+# `blood test` and `node golden/run.mjs`. It runs the code of a pull request, also of a stranger's, so
+# it only reads the repository, and has no secret to give away. Keep it on `pull_request`, never
+# `pull_request_target`.
 name: Checks
 
 on:
@@ -19,6 +20,9 @@ concurrency:
 env:
   # The version of Blood that package.lock is made with.
   BLOOD: "0.0.22"
+  # What golden/run.mjs runs Luau with, and the SHA-256 of its lune-VERSION-linux-x86_64.zip.
+  LUNE_VERSION: "0.11.0"
+  LUNE_SHA256: 5a0ea32c3e13e5e3b1dc415c2056bcfe44258b3a811dcd473c50e3b437d10f72
 
 jobs:
   blood:
@@ -55,3 +59,17 @@ jobs:
       # The tests compile with the declarations of the stock roblox-ts that this installs.
       - run: node oracle/setup.mjs
       - run: blood test
+      # These two come last, so that whatever happens to them, `blood test` has had its say.
+      - name: Install Lune
+        run: |
+          for wait in 5 15 45 0; do
+            curl -fsSL "https://github.com/lune-org/lune/releases/download/v$LUNE_VERSION/lune-$LUNE_VERSION-linux-x86_64.zip" -o "$RUNNER_TEMP/lune.zip" && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
+          echo "$LUNE_SHA256  $RUNNER_TEMP/lune.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/lune.zip" -d "$RUNNER_TEMP/lune"
+          chmod +x "$RUNNER_TEMP/lune/lune"
+          echo "LUNE=$RUNNER_TEMP/lune/lune" >> "$GITHUB_ENV"
+      # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript. No build.
+      - run: node golden/run.mjs
