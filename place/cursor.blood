@@ -1,0 +1,75 @@
+namespace place
+
+/// Reads numbers and texts out of bytes, the least byte of a number first, and fails where the bytes end too early.
+pub struct Cursor { priv r: std.bytes.Reader }
+
+pub fn Cursor.new(bytes: [u8]) -> Cursor { Cursor { r: std.bytes.Reader.new(bytes) } }
+
+pub fn Cursor.left(c: Cursor) -> u64 { c.r.remaining() }
+
+pub fn Cursor.u8(mut c: Cursor) -> u8 fails { Wrong } { c.r.u8() ?? fail cut() }
+
+pub fn Cursor.u16(mut c: Cursor) -> u16 fails { Wrong } { c.r.u16_le() ?? fail cut() }
+
+pub fn Cursor.u32(mut c: Cursor) -> u32 fails { Wrong } { c.r.u32_le() ?? fail cut() }
+
+pub fn Cursor.u64(mut c: Cursor) -> u64 fails { Wrong } { c.r.u64_le() ?? fail cut() }
+
+pub fn Cursor.f32(mut c: Cursor) -> f32 fails { Wrong } { std.f32.from_bits(c.u32()?) }
+
+pub fn Cursor.vector2(mut c: Cursor) -> Vector2 fails { Wrong } { Vector2 { x: c.f32()?, y: c.f32()? } }
+
+pub fn Cursor.vector3(mut c: Cursor) -> Vector3 fails { Wrong } { Vector3 { x: c.f32()?, y: c.f32()?, z: c.f32()? } }
+
+/// The next `n` bytes.
+pub fn Cursor.bytes(mut c: Cursor, n: u64) -> [u8] fails { Wrong } { c.r.take(n) ?? fail cut() }
+
+/// A length, and as many bytes.
+pub fn Cursor.blob(mut c: Cursor) -> [u8] fails { Wrong } {
+    let n = c.u32()?
+    c.bytes(n.to_u64())?
+}
+
+/// A length, and a text of as many bytes.
+pub fn Cursor.text(mut c: Cursor) -> str fails { Wrong } {
+    let bytes = c.blob()?
+    std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail Wrong { text: "a text that is not UTF-8" } }
+}
+
+/// A rotation: its number, or 0 and its nine numbers.
+pub fn Cursor.rotation(mut c: Cursor) -> CFrame fails { Wrong } {
+    let id = c.u8()?
+    if id != 0 { return rotation(id) ?? fail Wrong { text: "there is no rotation $id" } }
+    CFrame { at: Vector3 { x: 0.0, y: 0.0, z: 0.0 }, x: c.vector3()?, y: c.vector3()?, z: c.vector3()? }
+}
+
+priv fn cut() -> Wrong { Wrong { text: "it ends too early" } }
+
+// The same the other way, onto the end of `out`.
+
+pub fn put_f32(mut out: Vec<u8>, x: f32) { out.push_u32_le(std.f32.to_bits(x)) }
+
+pub fn put_vector2(mut out: Vec<u8>, p: Vector2) {
+    put_f32(mut out, p.x)
+    put_f32(mut out, p.y)
+}
+
+pub fn put_vector3(mut out: Vec<u8>, p: Vector3) {
+    put_f32(mut out, p.x)
+    put_f32(mut out, p.y)
+    put_f32(mut out, p.z)
+}
+
+pub fn put_blob(mut out: Vec<u8>, bytes: [u8]) {
+    out.push_u32_le(bytes.len.to_u32())
+    out.push_bytes(bytes)
+}
+
+pub fn put_rotation(mut out: Vec<u8>, c: CFrame) {
+    let id = rotation_id(c)
+    out.push(id)
+    if id != 0 { return }
+    put_vector3(mut out, c.x)
+    put_vector3(mut out, c.y)
+    put_vector3(mut out, c.z)
+}
