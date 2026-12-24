@@ -107,10 +107,10 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 ## Known differences
 
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program: `pick` in
-  `golden/declarations/order.ts` gives `First | 1 | "text"` there, and `1 | First | "text"` here.
-  The members are the same, and so is what the type means. `node oracle/declarations.mjs --compare`
-  names the files where this shows. The cause is when the checker makes each type.
+  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
+  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
+  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
+  names the first moment where the two part.
 - To be fixed with it: that order can reach the Luau of another project through Flamework, which
   writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
   or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
