@@ -18,3 +18,5 @@ export function* f() { (yield 1) as any; }
 class C { [("a")] = 1; }
 class C { static ["a" as "a"] = 1; }
 class C { ["a" + "b"] = 1; }
+function f<T extends (...a: any) => any>(x: ReturnType<T>) { return x === 1; }
+function f<T extends (...a: any) => any>(x: ReturnType<T> | undefined) { return x || 1; }

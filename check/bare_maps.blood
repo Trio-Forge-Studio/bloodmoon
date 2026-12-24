@@ -1,0 +1,29 @@
+namespace check
+
+// Mapped types over a type parameter that name no property yet, such as the `Partial<T>` of
+// any `T`. For roblox-ts they are like `{}`: there is a value, and it can be anything.
+
+/// Notes the types like that in `ty`, for lowering.
+pub fn Checker.note_bare_maps(mut c: Checker, a: syntax.Ast, ty: u32) {
+    let parts = c.t.parts(ty)
+    for part in parts {
+        let kind = c.t.kinds[part].clone()
+        match kind {
+            .Mapped { .. } => if c.maps_nothing(a, part) { let _ = c.ops.bare.insert(part) }
+            .Inter(items) => for i in items { c.note_bare_maps(a, i) }
+            _ => {}
+        }
+        // Lowering asks for each part of what holds one.
+        if parts.len() > 1 { let _ = c.base_bound(a, part) }
+    }
+}
+
+/// Whether nothing is known of the members of the mapped type `ty`.
+priv fn Checker.maps_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Mapped { node, args } = c.t.kinds[ty].clone() else { return false }
+    let root = c.map_root(a, node)
+    let keys = c.subst(a, root.keys, root.outer, args)
+    // `[K in P]`: what bounds `P` is not looked at.
+    if !root.lists && c.t.kinds[keys] is .Param { .. } { return true }
+    c.prop_names(a, ty).len() == 0 && c.mapped_indexes(a, ty).len() == 0
+}
