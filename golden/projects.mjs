@@ -36,8 +36,7 @@ function files(dir) {
 	for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) {
 		const file = path.join(e.parentPath, e.name);
 		const name = slashes(path.relative(dir, file));
-		// What it keeps of a build for the next one is not Bloodmoon's to write.
-		if (e.isFile() && !name.startsWith("node_modules/") && !name.endsWith(".tsbuildinfo")) out.set(name, fs.readFileSync(file, "utf8"));
+		if (e.isFile() && !name.startsWith("node_modules/")) out.set(name, fs.readFileSync(file, "utf8"));
 	}
 	return new Map([...out].sort(([a], [b]) => (a < b ? -1 : 1)));
 }
@@ -182,14 +181,15 @@ async function build(name, extra) {
 		wrong.add(said.trim().replaceAll("\n", " ").replace(/^\[Flamework\]: (Malformed flamework\.json|Project was compiled on different version of Flamework).*/, "$1"));
 	}
 	const after = files(dir);
-	const made = new Map([...after].filter(([f, text]) => before.get(f) !== text));
+	// What it keeps of a build for the next one is not Bloodmoon's to write.
+	const made = new Map([...after].filter(([f, text]) => before.get(f) !== text && !f.endsWith(".tsbuildinfo")));
 	// The separator of these paths is that of the machine.
 	if (made.has("flamework.build")) made.set("flamework.build", made.get("flamework.build").replaceAll("\\\\", "/"));
 	// Flamework writes its own files after roblox-ts has failed. Bloodmoon does not.
 	if (wrong.size > 0) for (const f of made.keys()) if (/(^|\/)flamework(\.build$|\/)/.test(f)) made.delete(f);
 	if (process.env.SAY) console.log(said);
 	const removed = [...before.keys()].filter(f => !after.has(f)).map(f => `removed ${f}\n`);
-	return { wrong: [...wrong].sort(), warned: warned.sort(), made, removed, said };
+	return { wrong: [...wrong], warned: warned.sort(), made, removed, said };
 }
 /** What goes in a list of files, each on lines of its own. */
 const listed = text => (text === "" || text.endsWith("\n") ? text : `${text}\n`);

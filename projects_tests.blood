@@ -138,8 +138,9 @@ priv fn is_runtime(name: str) -> bool {
     false
 }
 
-/// Whether `said` has what roblox-ts says: `FILE:LINE: WHAT`, where `WHAT` can be a code.
-priv fn has_problem(said: str, wanted: str) -> bool {
+/// Whether `said` has what roblox-ts says: `FILE:LINE: WHAT`, where `WHAT` can be a code. It has
+/// to come after what was looked for before, which ended at the line `after`.
+priv fn has_problem(said: str, wanted: str, mut after: u64) -> bool {
     if wanted == "crash" { return said != "" }
     let cut = wanted.find(": ") ?? wanted.len()
     let place = wanted[0..cut].clone()
@@ -147,10 +148,28 @@ priv fn has_problem(said: str, wanted: str) -> bool {
     let parts = place.split(":")
     let located = parts.len() == 2 && (std.num.parse_u64(parts[1]) ?? 0) > 0
     if !located || parts[0].ends_with(".json") { return said.replace("\n", " ").contains(if located { what } else { wanted }) }
-    for line in said.lines() {
-        if line.starts_with("$place:") && (line.contains("error $what:") || line.contains(what)) { return true }
+    let lines = said.lines()
+    for i in after..lines.len() {
+        if !lines[i].starts_with("$place:") || !(lines[i].contains("error $what:") || lines[i].contains(what)) { continue }
+        after = i
+        return true
     }
     false
+}
+
+/// The first error of TypeScript in `said` that roblox-ts does not give, or "".
+priv fn too_many(said: str, verdict: str) -> str {
+    for line in said.lines() {
+        if !line.contains(": error TS") { continue }
+        let at = line.find(": error TS") ?? 0
+        let place = line[0..at].clone()
+        let end = line.find_from(":", at + 10) ?? line.len()
+        // The column is left out.
+        let column = place.split(":")
+        let cut = place.len() - column[column.len() - 1].len()
+        if column.len() == 3 && !"\n$verdict\n".contains("\n${place[0..cut]} ${line[at + 8..end]}\n") { return line.clone() }
+    }
+    ""
 }
 
 /// Compares a fixture of `golden/projects` with what roblox-ts made of it.
@@ -205,10 +224,16 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
                 if !is_library(f.0) { touched.push("wrote ${f.0}\n") }
             }
             touched.push(one.warned)
+            let after: u64 = 0
+            let more = if verdict == "crash" { "" } else { too_many(one.wrong, verdict) }
+            if more != "" {
+                std.sys.Stdio.eprintln("$name, $title: only Bloodmoon says $more")
+                same = false
+            }
             for w in "$verdict\n$touched".lines() {
                 let is_file = w.starts_with("wrote ") || w.starts_with("removed ") || w.starts_with("warns of ")
-                if w == "" || (if is_file { "\n$verdict\n".contains("\n$w\n") && "\n$touched".contains("\n$w\n") } else { has_problem(one.wrong, w) }) { continue }
-                std.sys.Stdio.eprintln("$name, $title: roblox-ts says `$w`, and Bloodmoon:\n${one.wrong}")
+                if w == "" || (if is_file { "\n$verdict\n".contains("\n$w\n") && "\n$touched".contains("\n$w\n") } else { has_problem(one.wrong, w, mut after) }) { continue }
+                std.sys.Stdio.eprintln("$name, $title: roblox-ts says `$w` here, and Bloodmoon:\n${one.wrong}")
                 same = false
             }
             continue
