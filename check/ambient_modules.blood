@@ -1,0 +1,154 @@
+// Translated from TypeScript's checker.ts and binder.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `declare module "x" { ... }` in a file that is no module itself: it says all that the module "x"
+// exports. Whoever asks for "x" gets that and not the file the name leads to, which may be one
+// of the exports' sources: `export * from "x/index"`. Several such declarations make one module.
+//
+// Each has a number as files do, after those of the files: `Bound.exports` and `Bound.modules`
+// have it at that place.
+
+/// The name of the module that the statement `s` declares for every file.
+pub fn ambient_name(a: syntax.Ast, s: u32) -> Option<str> {
+    let .Namespace { name, .. } = a.nodes[s].data else { return .None }
+    if !(a.nodes[name].data is .Str(_)) || !(a.nodes[a.parent(s)].data is .File(_)) || has_own_names(a, a.file_of(s)) { return .None }
+    let text = a.spec_text(name)
+    // A relative name is an error there, and finds nothing.
+    if syntax.is_place(text) { .None } else { .Some(text) }
+}
+
+/// Numbers the modules that files of global declarations declare, before anything asks for one.
+pub fn Bound.number_ambient(mut b: Bound, a: syntax.Ast) {
+    for i in 0..a.files.len() {
+        if has_own_names(a, i) { continue }
+        for s in a.children(a.files[i].root) {
+            let .Some(name) = ambient_name(a, s) else { continue }
+            let at = b.ambient.lookup(name) ?? (a.files.len() + b.ambient.len()).to_u32()
+            b.ambient.insert(move name, at)
+            let _ = b.declares_only.insert(at)
+            b.outside.push((s, at))
+        }
+    }
+}
+
+/// The module a string node asks for: a declared one, or else the file it leads to.
+pub fn Bound.asked(b: Bound, a: syntax.Ast, spec: u32) -> u32 {
+    if b.ambient.len() == 0 { return linked(a, spec) }
+    let name = a.spec_text(spec)
+    if b.ambient.lookup(name) is .Some(at) { return at }
+    let file = linked(a, spec)
+    if file != NO_SYM || syntax.is_place(name) { return file }
+    b.by_pattern(name)
+}
+
+/// The declared module whose name has a `*` that `name` fits best: the most before it.
+priv fn Bound.by_pattern(b: Bound, name: str) -> u32 {
+    let best = NO_SYM
+    let length: u64 = 0
+    for key in b.ambient.keys_view() {
+        let parts = key.split("*")
+        if parts.len() != 2 || name.len() < parts[0].len() + parts[1].len() || !name.starts_with(parts[0]) || !name.ends_with(parts[1]) { continue }
+        if best != NO_SYM && parts[0].len() <= length { continue }
+        length = parts[0].len()
+        best = b.ambient.lookup(key) ?? NO_SYM
+    }
+    best
+}
+
+/// Whether what [[Bound.asked]] answered is a module, and not a file of global declarations.
+pub fn Bound.is_module(b: Bound, a: syntax.Ast, file: u32) -> bool { file.to_u64() >= a.files.len() || has_own_names(a, file.to_u64()) }
+
+/// The first declaration of the declared module `at`. `None` for a file.
+priv fn Bound.first_of(b: Bound, a: syntax.Ast, at: u32) -> Option<u32> {
+    if at.to_u64() < a.files.len() { return .None }
+    for one in b.outside {
+        if one.1 == at { return .Some(one.0) }
+    }
+    .None
+}
+
+/// What TypeScript calls the module `file`, without the quotes.
+pub fn Bound.module_name(b: Bound, a: syntax.Ast, file: u32) -> str {
+    if b.first_of(a, file) is .Some(s) { ambient_name(a, s) ?? "" } else { without_ext(a.files[file].path) }
+}
+
+/// The node that stands for the module `file`.
+pub fn Bound.module_node(b: Bound, a: syntax.Ast, file: u32) -> u32 { b.first_of(a, file) ?? a.files[file].root }
+
+/// The module that `node`, a declaration at its top or what stands for all of it, is in.
+pub fn Bound.module_of(b: Bound, a: syntax.Ast, node: u32) -> u32 {
+    if b.outside.len() > 0 {
+        let at = node
+        while !(a.nodes[at].data is .File(_)) && !(a.nodes[a.parent(at)].data is .File(_)) { at = a.parent(at) }
+        for one in b.outside {
+            if one.0 == at { return one.1 }
+        }
+    }
+    a.file_of(node).to_u32()
+}
+
+/// Whether the declared module `file` says nothing of what it holds: `declare module "x";`.
+pub fn Bound.is_shorthand(b: Bound, a: syntax.Ast, file: u32) -> bool {
+    if file.to_u64() < a.files.len() { return false }
+    b.outside.any({ one => one.1 == file && a.nodes[one.0].data is .Namespace { body, .. } && a.nodes[body].start == a.nodes[body].end })
+}
+
+/// Declares what those modules hold, once every file has declared its own names.
+pub fn Bound.declare_ambient(mut b: Bound, a: syntax.Ast) {
+    for _ in 0..b.ambient.len() {
+        b.exports.push(Exports {})
+        b.files.push(Scope.new())
+    }
+    b.lib = false
+    for (s, at) in b.outside.clone() {
+        let .Namespace { body, .. } = a.nodes[s].data else { continue }
+        let stmts = space_body(a, body)
+        let implicit = !lists_exports(a, stmts)
+        let own = Scope.new()
+        own.ambient = true
+        for stmt in stmts {
+            let (names, mods) = declares(a, stmt)
+            if !implicit && !mods.exported { continue }
+            // What another declaration of the module exports by that name is the same thing.
+            for n in names { b.take_own(at, a.text(n), mut own) }
+        }
+        b.scopes.push(move own)
+        b.hoist(a, stmts)
+        b.declare_imports(a, stmts)
+        b.note_lists(a, stmts)
+        let more = b.list_exports(a, stmts, implicit)
+        let held = b.close()
+        // TypeScript looks for names that are not exported only in the first.
+        if b.first_of(a, at) == .Some(s) { b.files[at] = held.clone() }
+        b.locals.insert(s, move held)
+        b.join_exports(a, at, move more)
+    }
+}
+
+/// Puts in `into` what the module `at` declares and exports itself as `text`.
+priv fn Bound.take_own(b: Bound, at: u32, text: str, mut into: Scope) {
+    let .Some(i) = b.exports[at].at(text) else { return }
+    let e = b.exports[at].list[i].clone()
+    if e.from is .Some(_) || b.is_listed(e) { return }
+    if e.value != NO_SYM { into.values.insert(text.clone(), e.value) }
+    if e.ty != NO_SYM { into.types.insert(text.clone(), e.ty) }
+    if e.space != NO_SYM { into.spaces.insert(text.clone(), e.space) }
+}
+
+/// Adds what one more declaration of the module `at` exports.
+priv fn Bound.join_exports(mut b: Bound, a: syntax.Ast, at: u32, move more: Exports) {
+    let all = std.mem.replace(mut b.exports[at], Exports {})
+    for e in more.list {
+        let old = all.at(e.name)
+        if old is .Some(i) && all.list[i].from is .None && e.from is .None && !b.is_listed(e) && !b.is_listed(all.list[i]) {
+            // It took what was there, and may have added to it.
+            if e.value != NO_SYM { all.list[i].value = e.value }
+            if e.ty != NO_SYM { all.list[i].ty = e.ty }
+            if e.space != NO_SYM { all.list[i].space = e.space }
+        } else {
+            b.add_export(a, mut all, e.clone())
+        }
+    }
+    for s in more.stars { all.stars.push(s.clone()) }
+    b.exports[at] = move all
+}

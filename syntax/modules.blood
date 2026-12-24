@@ -184,10 +184,12 @@ pub fn Parser.import_call(mut p: Parser) -> u32 fails { Syntax } {
 pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
     let out: Vec<u32> = []
     for s in a.children(a.files[at].root) {
-        match a.nodes[s].data {
-            .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } => out.push(spec)
-            .ExportList { spec: .Some(spec), .. } => out.push(spec)
-            _ => {}
+        if a.spec_of(s) is .Some(spec) { out.push(spec) }
+        if !a.declares_module(s) { continue }
+        // What a module declared for every file imports. A relative name is an error there.
+        let .Namespace { body, .. } = a.nodes[s].data else { continue }
+        for inner in a.children(body) {
+            if a.spec_of(inner) is .Some(spec) && !is_place(a.spec_text(spec)) { out.push(spec) }
         }
     }
     for id in a.files[at].first..a.files[at].root {
@@ -206,6 +208,28 @@ pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The module name of a statement that imports, or exports from elsewhere.
+priv fn Ast.spec_of(a: Ast, s: u32) -> Option<u32> {
+    match a.nodes[s].data {
+        .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } => .Some(spec)
+        .ExportList { spec, .. } => spec
+        _ => .None
+    }
+}
+
+/// Whether `s`, at the top of a file of global declarations, is `declare module "x" { ... }`.
+priv fn Ast.declares_module(a: Ast, s: u32) -> bool {
+    a.nodes[s].data is .Namespace { name, .. } && a.nodes[name].data is .Str(_) && !(a.files[a.file_of(s)].origin is .Module | .Package)
+}
+
+/// Whether file `at` declares modules for every file.
+pub fn Ast.declares_modules(a: Ast, at: u64) -> bool { a.children(a.files[at].root).any({ s => a.declares_module(s) }) }
+
+/// Whether a module name says where a file is, and not what it is called.
+pub fn is_place(name: str) -> bool {
+    name == "." || name == ".." || name.starts_with("./") || name.starts_with("../") || name.starts_with("/") || (name.len() > 2 && name.byte(1) == ':' && name.byte(2) is '/' | '\\')
 }
 
 /// The strings of the calls `$getModuleTree("x")` in file `at`. They read nothing into the program.
