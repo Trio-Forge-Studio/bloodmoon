@@ -1,0 +1,56 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// Two uses of one alias of a mapped or conditional type fit when their arguments do, whatever
+// can be said of what they are made of.
+
+/// Whether `x` fits `y` because both are the same alias, with arguments that fit.
+pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
+    if !(c.t.kinds[x] is .Mapped { .. } | .Cond { .. }) || !(c.t.kinds[y] is .Mapped { .. } | .Cond { .. }) { return false }
+    let .Some(from) = c.t.names.lookup(x) else { return false }
+    let .Some(to) = c.t.names.lookup(y) else { return false }
+    if from.sym != to.sym || from.sym == NO_SYM || from.args.len() == 0 || from.args.len() != to.args.len() { return false }
+    let how = c.alias_variances(a, from.sym)
+    if how.len() != from.args.len() { return false }
+    c.relate_args(a, rel, from.args.clone(), to.args.clone(), how, 0) != NO
+}
+
+/// How each parameter of the alias `sym` counts. Empty while that is being worked out.
+priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> {
+    if c.r.variances.lookup(sym) is .Some(known) { return known }
+    let decl = c.b.syms[sym].decls[0]
+    let .Alias { ty, .. } = a.nodes[decl].data else { return [] }
+    c.r.variances.insert(sym, [])
+    let formal = c.type_param_types(a, c.params_of(a, sym))
+    let body = c.alias_body(a, decl, sym, ty)
+    let outer = c.r.unreliable
+    let out: Vec<u8> = []
+    for i in 0..formal.len() {
+        c.r.unreliable = false
+        let wide = c.with_mark(a, body, formal, i, MARK_WIDE)
+        let narrow = c.with_mark(a, body, formal, i, MARK_NARROW)
+        let how: u8 = 0
+        if c.fits_afresh(a, narrow, wide) { how |= COVARIANT }
+        if c.fits_afresh(a, wide, narrow) { how |= CONTRAVARIANT }
+        if how == BIVARIANT && c.fits_afresh(a, c.with_mark(a, body, formal, i, MARK_OTHER), wide) { how = INDEPENDENT }
+        if c.r.unreliable { how |= UNRELIABLE }
+        out.push(how)
+    }
+    c.r.unreliable = outer
+    c.r.variances.insert(sym, out.clone())
+    out
+}
+
+priv fn Checker.with_mark(mut c: Checker, a: syntax.Ast, body: u32, formal: Vec<u32>, i: u64, mark: u32) -> u32 {
+    let given = formal.clone()
+    given[i] = mark
+    c.subst(a, body, formal, given)
+}
+
+/// Whether `x` fits `y`, asked apart from the comparison that goes on.
+priv fn Checker.fits_afresh(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool {
+    let outer = std.mem.replace(mut c.r.now, Walk {})
+    let out = c.relate(a, .Assign, x, y, BOTH_SIDES, 0)
+    c.r.now = move outer
+    out != NO
+}
