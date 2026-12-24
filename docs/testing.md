@@ -123,13 +123,18 @@ computer. A spec says so in its first line, and is written with the same `descri
 It is slow: 20 to 47 s for one start, measured. Studio sometimes loses the result (6 of 20 tries). That can be seen, and the command
 tries again by itself.
 
-**Open Cloud,** Roblox's own servers, cannot do the whole job: no physics in the kind that is stable today, a few runs a minute, an
-account's key and an upload. It may serve for checks on GitHub later. `testing/notes/roblox.md` has what is known of both.
+Open Cloud, Roblox's own servers, is not used: it has no physics, allows a few runs a minute, and wants an account's key and an upload.
 
 ## The order of the work
 
 1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the
    report, `--watch`, with the machine built in.
 2. **Then Studio:** `// @test-environment roblox` and `--roblox`.
-3. **Later:** Open Cloud for checks on GitHub, with a key of the user. And as people ask for it: snapshots, how much of the code the
-   tests reach, results as JSON.
+3. **As people ask for it:** snapshots, how much of the code the tests reach, results as JSON.
+
+## Decided
+
+By the owner of the project, on 24 December 2026:
+
+1. Ordinary specs run on **Roblox's own Luau, built into Bloodmoon**.
+2. Specs that need the real Roblox run in **Studio**, with a runner of ours. There is no third place.

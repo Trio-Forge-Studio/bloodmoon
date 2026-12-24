@@ -1,14 +1,14 @@
 # Running specs in the real Roblox
 
-**Decided:** Studio is the second step of the command, after the first version. Open Cloud comes later, for checks on GitHub, with
-a key of the user; no code for it now. Look again at the Game Server API when it leaves its beta: does physics run there?
+**Decided:** Studio is the second step of the command, after the first version. **Open Cloud was decided against**; what follows about
+it is kept as a note.
 
 Research of 2026-12-24, for `bloodmoon test`. All was read and not tried, but for the section "Tried in Studio": no
 account of ours, no key. "Reported" means a tool's author or a forum user says it. "We assume" is ours. The times
 are other people's, not ours.
 
 ## Recommendation
-**Roblox Studio on the same computer comes first. Open Cloud comes second, for continuous integration.**
+**Roblox Studio on the same computer comes first.** This note also proposed Open Cloud for continuous integration, which was decided against.
 
 - Physics decides it. A Luau Execution task has none: "physics simulation does not run. Server and local
   scripts within the place also do not automatically run" [[1]]. Studio's Run mode "starts simulating the
@@ -95,7 +95,7 @@ On 24 December 2026, on Windows, with `studio/try.ps1`. What it said is in `stud
 - The output begins with the source of the script, so a mark that ends the run must not stand in the source as it is printed.
 - Studio takes up to 20 s to close by itself.
 
-## Road 2: Open Cloud
+## Road 2: Open Cloud (decided against)
 
 **Luau Execution** (stable) runs one script in a new server, which then ends [[1]]:
 
@@ -153,9 +153,7 @@ Jest lets a file choose with a comment at its top, `@jest-environment` [[23]]. j
 - `bloodmoon test` runs the other specs, and says "3 files need Roblox: bloodmoon test --roblox". They count as
   skipped, never as passed.
 - `--roblox` also runs those files in Studio, all in one start. `// @test-environment roblox-player` asks for Play mode.
-- `--roblox=cloud` comes later, with `ROBLOX_API_KEY` from the environment. It uploads, so it is never chosen
-  by itself.
-- Configuration: `studio` (a path, else found), `timeout`, `scripts`, and later `universe` and `place`.
+- Configuration: `studio` (a path, else found), `timeout`, `scripts`.
 
 First try one spec by hand on Windows: does a `Script` in the place get its result out, and how often does the
 known fault strike? The cloud waits for answers on physics in Team Test servers and on the hourly limit.
