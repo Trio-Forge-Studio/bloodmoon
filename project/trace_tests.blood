@@ -62,3 +62,70 @@ test "a way to write that is not followed tears the trace" {
         assert std.sync.Shared.with_mutex(state) { mut t => t.is_torn }
     }
 }
+
+/// Writes something else to a file as soon as it was read.
+priv layer Meddling(text: str): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let held = std.sys.Fs.read(path)?
+        std.sys.write_text(path, text)?
+        held
+    }
+    ..
+}
+
+test "a change right after a file was read shows, whatever the clock says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-stamps")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/a.ts"
+        std.sys.write_text(path, "one")?
+        for text in ["one", "two"] {
+            let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
+            defer std.sync.Shared.release_mutex(move state)
+            provide { Meddling(text) } {
+                provide { Traced(state.share()) } { assert std.sys.Fs.read_text(path)? == "one" }
+            }
+            let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+            // As if the clock had gone back so far that every time is from before the build.
+            t.keep_stamps(std.i64.MAX, stat_dev(path)?)
+            assert t.asked.len() == 1 && t.asked[0].stamp != ""
+            assert t.asked[0].stands() == (text == "one")
+        }
+    }
+}
+
+priv fn stat_dev(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.stat(path)?.dev }
+
+test "only stamps that can be believed are kept" {
+    // By time of change, device: whether it stays, for a build that began at 100.5 seconds on device 7.
+    let cases: [(i64, u64, bool); 5] = [(98000000001, 7, true), (100500000001, 7, false), (900000000001, 7, false), (98000000001, 8, false), (98000000000, 7, false)]
+    for c in cases {
+        let t = Trace { is_stamping: true }
+        t.note(Ask.Text, "/a", "=1", [])
+        t.note_seen("/a", "=1", Seen { stamp: "s", changed: c.0, dev: c.1 })
+        t.keep_stamps(100500000000, 7)
+        assert (t.asked[0].stamp == "s") == c.2
+    }
+    // Of a file that was read as something else, nothing is kept.
+    let u = Trace { is_stamping: true }
+    u.note(Ask.Text, "/a", "=1", [])
+    u.note_seen("/a", "=2", Seen { stamp: "s", changed: 1, dev: 7 })
+    assert u.asked[0].stamp == ""
+}
+
+test "a build within a build looks at no file twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodmoon-within")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.write_text("${dir.path()}/a.ts", "one")?
+        let state = blank_trace()
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            let inner = blank_trace()
+            defer std.sync.Shared.release_mutex(move inner)
+            provide { Traced(inner.share()) } { let _ = std.sys.Fs.read_text("${dir.path()}/a.ts")? }
+            assert std.sync.Shared.with_mutex(inner) { mut t => t.asked.len() } == 1
+        }
+        assert std.sync.Shared.with_mutex(state) { mut t => t.asked.len() } == 1
+    }
+}
