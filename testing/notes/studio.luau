@@ -52,9 +52,7 @@ show("defer nil", function() return (task.defer :: any)(nil) end)
 show("cancel self", function() task.cancel(coroutine.running()) end)
 show("connect nil", function() return (game.Changed :: any):Connect(nil) end)
 
-for _, behavior in { Enum.SignalBehavior.Immediate, Enum.SignalBehavior.Deferred } do
-	print("workspace is", workspace.SignalBehavior, "- run once more with", behavior, "if it is not that")
-end
+show("signal behavior", function() return (workspace :: any).SignalBehavior end)
 local event = Instance.new("BindableEvent")
 for i = 1, 3 do
 	event.Event:Connect(function(n) print("connection", i, "event", n) end)

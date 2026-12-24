@@ -27,7 +27,8 @@ what the spec itself names and what runs when a module loads. The truth is betwe
 | + interface classes, without layout | 158 | 173 |
 | Never here: layout, text sizes, physics, paths, network, badges | 174 | 174 |
 
-So **about 158 of 174 (91 %) can run without Roblox**, and 48 % of all 330. No single part opens much alone.
+So for **about 158 of 174 (91 %) every name they reach can be there without Roblox**, which is 48 % of all 330. It is
+a count of names, not of tests that passed. No single part opens much alone.
 
 ### What this says about the order
 
@@ -85,7 +86,7 @@ Made with `Instance.new`: `Folder` (6 projects), `Part` (4), `Model` (3), `Binda
 | `Enum` | real once the database is there | Until then the enums of the hand-written table; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags | real | Children, names, order, signals |
 | Properties | stand-in | Of the classes in the table, with type check. No effect: setting `Position` moves nothing else |
-| `WaitForChild` | real | Without a time limit and with nothing left to run, it raises at once, not after a minute |
+| `WaitForChild` | real | Without a time limit and with nothing left to run, the runner says at once which child never came |
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | One computer: `FireServer` and `FireClient` meet in the same tree, arguments are copied |
 | `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
@@ -112,7 +113,9 @@ deferred threads run, first come first served, until none is left.
   with `Immediate`, as a place without the setting, and can be told `Deferred`. Limit of depth when deferred: 10.
 - An error in a spawned thread does not reach the one that spawned it. It is given to the runner, which must
   fail the test: never lost.
-- When a test waits and nothing can wake it any more, the runner knows at once.
+- When a test waits and nothing can wake it any more (no timer, nothing deferred, no thread in `Heartbeat:Wait()`), the
+  runner knows at once: "stuck". A *connection* to a frame signal may be counting frames, as `set-timeout` and React's
+  scheduler do, so with one left the world runs on to the time limit, and is "stuck" there if that was all.
 
 ## Vector3
 

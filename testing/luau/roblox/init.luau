@@ -1,0 +1,161 @@
+-- A new, empty Roblox: the globals of one, with its own tree and its own time. Each spec file gets one of these.
+-- What is here and what is not: `testing/notes/standins.md`.
+
+local kind = require("@self/kind")
+local missing = require("@self/missing")
+local classes = require("@self/classes")
+local members = require("@self/members")
+local make_clock = require("@self/clock")
+local make_instances = require("@self/instance")
+local make_datamodel = require("@self/datamodel")
+local make_runservice = require("@self/runservice")
+
+export type Options = {
+	is_server: boolean,
+	-- Seconds since 1970, asked once: the world's time goes on from there by itself.
+	now: () -> number,
+	print: (kind: "print" | "warn" | "error", text: string) -> (),
+}
+
+export type World = {
+	env: { [string]: any },
+	typeof: (any) -> string,
+	build: (any) -> any,
+	source_of: (any) -> any?,
+	wait_for: (done: () -> boolean, seconds: number) -> "done" | "late" | "stuck",
+	waiting: () -> { string },
+	on_error: ((thrown: any, trace: string) -> ())?,
+}
+
+-- Globals Roblox has and we do not, yet or ever. Naming one is harmless, using one raises.
+local ABSENT = {
+	"Axes",
+	"BrickColor",
+	"CFrame",
+	"CatalogSearchParams",
+	"Color3",
+	"ColorSequence",
+	"ColorSequenceKeypoint",
+	"Content",
+	"DateTime",
+	"DockWidgetPluginGuiInfo",
+	"Enum",
+	"Faces",
+	"FloatCurveKey",
+	"Font",
+	"NumberRange",
+	"NumberSequence",
+	"NumberSequenceKeypoint",
+	"OverlapParams",
+	"PathWaypoint",
+	"PhysicalProperties",
+	"PluginManager",
+	"Random",
+	"Ray",
+	"RaycastParams",
+	"Rect",
+	"Region3",
+	"Region3int16",
+	"RotationCurveKey",
+	"SharedTable",
+	"TweenInfo",
+	"UDim",
+	"UDim2",
+	"UserSettings",
+	"Vector2",
+	"Vector2int16",
+	"Vector3",
+	"Vector3int16",
+	"settings",
+	"stats",
+	"vector",
+	"version",
+}
+
+local function join(...: any): string
+	local texts = table.create(select("#", ...))
+	for at = 1, select("#", ...) do
+		texts[at] = tostring((select(at, ...)))
+	end
+	return table.concat(texts, " ")
+end
+
+return function(options: Options): World
+	local world: World = {} :: any
+
+	local clock = make_clock(function(thrown: any, trace: string)
+		if world.on_error then
+			world.on_error(thrown, trace)
+		else
+			options.print("error", `{tostring(thrown)}\n{trace}`)
+		end
+	end, options.now)
+
+	local function warn(...: any)
+		options.print("warn", join(...))
+	end
+
+	local instances = make_instances({
+		classes = classes,
+		members = members,
+		clock = clock,
+		-- `SignalBehavior.Default` is `Immediate` today, and a place without the setting has it.
+		is_deferred = function(): boolean
+			return false
+		end,
+		warn = warn,
+	})
+	make_runservice({ instances = instances, clock = clock, is_server = options.is_server })
+	local datamodel = make_datamodel({ classes = classes, instances = instances })
+
+	local env: { [string]: any } = {}
+	for _, name in ABSENT do
+		env[name] = missing.global(name)
+	end
+	env.game = datamodel.game
+	env.workspace = datamodel.get_service("Workspace")
+	env.Instance = instances.library
+	env._G = {}
+	env.shared = {}
+
+	env.typeof = kind.typeof
+	env.type = kind.type
+	env.getmetatable = kind.getmetatable
+	env.print = function(...: any)
+		options.print("print", join(...))
+	end
+	env.warn = warn
+
+	env.task = table.freeze(setmetatable(table.clone(clock.task), {
+		__index = function(_, key: any): any
+			if key == "synchronize" or key == "desynchronize" then
+				missing.raise(`task.{key}`, "there are no Actors", 2)
+			end
+			return nil
+		end,
+	}))
+	env.wait = clock.legacy_wait
+	env.delay = clock.legacy_delay
+	env.spawn = clock.legacy_spawn
+	env.tick = clock.tick
+	env.time = clock.now
+	env.elapsedTime = clock.read
+	env.os = table.freeze({
+		clock = clock.read,
+		time = function(date: any): number
+			return if date == nil then math.floor(clock.date()) else os.time(date)
+		end,
+		date = function(format: string?, seconds: number?): any
+			return os.date(format, seconds or math.floor(clock.date()))
+		end,
+		difftime = os.difftime,
+	})
+
+	world.env = env
+	world.typeof = kind.typeof
+	world.build = datamodel.build
+	world.source_of = datamodel.source_of
+	world.wait_for = clock.wait_for :: any
+	world.waiting = clock.waiting
+	return world
+end
