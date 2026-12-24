@@ -38,28 +38,6 @@ a count of names, not of tests that passed. No single part opens much alone.
 2. **Getting a service must work even when we have nothing of it.** The large step at "usual services" is mostly
    packages that say `local X = game:GetService("X")` at the top and never use it in the test (React does so with
    `HttpService` and `CollectionService`). So `GetService` gives an object for each real service, and only the *member* that is missing raises.
-3. Then the clock, then the data types: small, and most of what follows uses them.
-
-### Names most used (of the 174, or all 330 where the Studio project uses it too)
-| Name | Specs | Projects | | Name | Specs | Projects |
-|---|---|---|---|---|---|---|
-| `task.wait` | 205 | 10 | | `Vector2`, `Vector3` | 190, 33 | 6, 5 |
-| `Instance.Destroy`, `.Parent` | 200 | 10 | | `Color3` (`fromRGB`, `fromHex`) | 189 | 5 |
-| `RunService` (`Heartbeat`, `Is*`) | 186 | 9 | | `UDim2`, `UDim` | 167 | 3 |
-| `RBXScriptSignal`, `RBXScriptConnection` | 193 | 7 | | `CFrame` | 18 | 2 |
-| `FindFirstChild`, `IsA`, `Name` | 189 | 6 | | `Random` | 10 | 2 |
-| `Players` (`LocalPlayer`, `GetPlayers`) | 169 | 6 | | `ReplicatedStorage` | 18 | 4 |
-| `task.spawn`, `.delay`, `.cancel`, `.defer` | 141-156 | 2-5 | | `HttpService` GUID, JSON | 121 | 5 |
-| `Enum` | 193 | 8 | | `UserInputService` | 153 | 4 |
-
-Most made with `Instance.new`: `Folder` (6 projects), `Part` (4), `Model` (3). `TweenService` is in 1 spec, `DataStoreService` in none.
-
-## How others do it
-
-- **Lune's `roblox` library** has the tree and the data types from Roblox's own database, but no signals, no
-  `Changed`, no services. An unknown method is an error, which is right. It is one machine's library, so not for us.
-- **Jest-Roblox** runs inside Roblox. It fakes only the clock (`task`, `os`, `tick`, `time`, `DateTime`), when asked, and has a
-  setting for the length of a frame. Under fake timers `task.spawn` and `task.defer` stay real.
 
 ## Each part
 
@@ -142,6 +120,27 @@ goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a 
 in Blood that writes these three, unchanged, as `return { usual = "...", classes = { "..." }, enums = { "..." } }` replaces
 it (about 505 KB for all); `classes.luau` reads a class when it is asked for. The database has no methods, events or callbacks:
 `names.luau` has them from `@rbxts/types`, with the old names of enum items.
+
+## What a spec file costs
+
+Each file gets a new world. What is read of the database is shared, the tree of the project is made one level at a time when somebody
+looks, and a world that is done with is collected. CPU time and memory, a tree of 1800 instances, the least of 12 runs:
+
+| | Before | Now |
+|---|---|---|
+| Loading the stand-ins, once a run: by Lune's `require`, by `luau.load` without native code | 206, 47 ms | 215, 37 ms |
+| A further file: a world, its tree, its spec found, 20 modules looked up | 55 ms | 2.5 ms |
+| The most memory in a run of 200 files | 469 MB | 7 MB |
+
+With all of the database (505 KB) the last two do not change, and loading takes about 15 ms more. The spec has to be found by
+`world.find_source`: going through the whole tree makes all of it, 9 ms a file.
+
+## Guessed, and wrong without a word if the guess is
+
+- **Easing curves** `Exponential`, `Elastic`, `Back`: the usual formulas.
+- **`CharacterAdded` and `CharacterRemoving`** fire at once when `Player.Character` is set, the second for the one before.
+- **`Humanoid.Died`** fires at once when `Health` becomes 0, once; Roblox may do it a frame later.
+- The numbers of `Random`, and that the last connected function runs first.
 
 ## To check in Studio
 

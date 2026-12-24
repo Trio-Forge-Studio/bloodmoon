@@ -1,10 +1,11 @@
-# Tries the two things of `testing/notes/roblox.md` that nobody has tried here, on Windows, with Studio installed and
+# Tries the things of `testing/notes/roblox.md` that nobody has tried here, on Windows, with Studio installed and
 # logged in. Nothing is uploaded, and the place is a file of its own in a new folder under $env:TEMP.
 #
 #   powershell -ExecutionPolicy Bypass -File testing\notes\studio\try.ps1
 #
 # 1. questions.luau, once, in edit mode.
 # 2. trial.rbxlx, five times: does a script in Run mode get its result out, and how often is it lost?
+# 3. player.rbxlx, once, in Play mode: when do the events of a character fire?
 # Every Studio it started is ended again by its process id. One that is open already is left alone.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $command = (Get-ItemProperty -Path 'Registry::HKEY_CLASSES_ROOT\roblox-studio\shell\open\command').'(default)'
@@ -13,10 +14,10 @@ if (-not (Test-Path $studio)) { Write-Error "Studio was not found: $command"; ex
 $work = Join-Path $env:TEMP ("bloodmoon-studio-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $work | Out-Null
 
-function Invoke-Trial($name, $script, $last, $seconds) {
+function Invoke-Trial($name, $from, $script, $last, $seconds) {
 	$place = Join-Path $work "$name.rbxlx"
 	$log = Join-Path $work "$name.log"
-	Copy-Item (Join-Path $here 'trial.rbxlx') $place
+	Copy-Item (Join-Path $here $from) $place
 	$watch = [Diagnostics.Stopwatch]::StartNew()
 	$words = @('--task', 'RunScript', '--localPlaceFile', "`"$place`"", '--runScriptFile', "`"$(Join-Path $here $script)`"", '--outputFile', "`"$log`"", '--quitAfterExecution')
 	$process = Start-Process -FilePath $studio -ArgumentList $words -PassThru
@@ -35,6 +36,7 @@ function Invoke-Trial($name, $script, $last, $seconds) {
 	if (Test-Path $log) { Get-Content $log } else { '(no output file)' }
 }
 
-Invoke-Trial 'questions' 'questions.luau' 'END OF THE QUESTIONS' 90
-1..5 | ForEach-Object { Invoke-Trial "trial$_" 'start.luau' 'TRIAL END' 60 }
+Invoke-Trial 'questions' 'trial.rbxlx' 'questions.luau' 'END OF THE QUESTIONS' 90
+1..5 | ForEach-Object { Invoke-Trial "trial$_" 'trial.rbxlx' 'start.luau' 'TRIAL END' 60 }
+Invoke-Trial 'player' 'player.rbxlx' 'start.luau' 'TRIAL END' 90
 Remove-Item -Recurse -Force $work

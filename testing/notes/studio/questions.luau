@@ -1,5 +1,5 @@
 -- Prints how Roblox behaves where no documentation says so. It changes nothing: what it makes has no parent.
--- `try.ps1` runs it. By hand: paste it into the command bar of Studio, and copy what the output shows.
+-- `try.ps1` runs it, and `player.rbxlx` asks what needs a player. By hand: paste it into the command bar of Studio, and copy what the output shows.
 local function show(name, make)
 	print(name, "=>", select(2, pcall(make)))
 end

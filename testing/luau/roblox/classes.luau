@@ -1,4 +1,5 @@
--- Reads the class database, a class at a time when it is first asked for: most runs meet few of them.
+-- Reads the class database, a class at a time when it is first asked for: most runs meet few of them. What it has read
+-- never changes, and all worlds share it.
 --
 -- `database.classes` has a text for each class: a line with its name, its superclass and its tags; a line for each
 -- property (name, kind, what a script may do, how it is stored); an empty line; and its defaults as JSON, those of its
@@ -96,6 +97,60 @@ function classes.enum(name: string): { { name: string, value: number } }?
 		table.insert(items, { name = item, value = tonumber(number) :: number })
 	end
 	return items
+end
+
+local chains: { [string]: { any } } = {}
+
+-- A class and those above it. One we do not know, as of a newer Roblox, still is an Instance.
+function classes.chain(name: string): { any }
+	local chain = chains[name]
+	if not chain then
+		chain = {}
+		local at: string? = name
+		while at do
+			local class: any = classes.class(at)
+				or { name = at, superclass = "Instance", properties = {}, defaults = {}, unknown = true }
+			table.insert(chain, class)
+			at = class.superclass
+		end
+		chains[name] = chain
+	end
+	return chain
+end
+
+local function search(class: string, name: string): any
+	for _, above in classes.chain(class) do
+		local found = above.properties[name]
+		if found then
+			if found.access == "-" then
+				return nil
+			elseif string.sub(found.stored, 1, 1) == "@" then
+				local real = search(class, string.sub(found.stored, 2))
+				if real then
+					return real
+				end
+			end
+			return { name = name, kind = found.kind, access = found.access, stored = found.stored, class = above.name }
+		end
+	end
+	return nil
+end
+
+local properties: { [string]: { [string]: any } } = {}
+
+-- What a script can see as a property of a class, and its name: an old name may stand for another.
+function classes.property(class: string, name: string): any
+	local known = properties[class]
+	if not known then
+		known = {}
+		properties[class] = known
+	end
+	local found = known[name]
+	if found == nil then
+		found = search(class, name) or false
+		known[name] = found
+	end
+	return found or nil
 end
 
 function classes.default(class: Class, name: string): any

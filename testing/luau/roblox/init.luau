@@ -44,6 +44,8 @@ export type World = {
 	typeof: (any) -> string,
 	build: (any) -> any,
 	source_of: (any) -> any?,
+	-- The instance `build` made for a source. Asking for it is much cheaper than looking through the tree.
+	find_source: (any) -> any?,
 	wait_for: (done: () -> boolean, seconds: number) -> "done" | "late" | "stuck",
 	waiting: () -> { string },
 	-- For what only Roblox itself does: a player joins, an event fires (`InputBegan`, `Touched`), an instance is made that
@@ -209,6 +211,7 @@ return function(options: Options): World
 	world.typeof = kind.typeof
 	world.build = datamodel.build
 	world.source_of = datamodel.source_of
+	world.find_source = datamodel.find_source
 	world.wait_for = clock.wait_for :: any
 	world.waiting = clock.waiting
 	world.add_player = function(name: string?, user_id: number?): any

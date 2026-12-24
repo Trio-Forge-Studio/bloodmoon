@@ -1,8 +1,12 @@
--- Runs in edit mode, by `--task RunScript`. Starts Run mode, waits for the `Script` in `trial.rbxlx`, and says what
--- came back. "nil" though the script ran is the fault that others report.
+-- Runs in edit mode, by `--task RunScript`. Starts Run mode, waits for the `Script` in the place, and says what came
+-- back. A place with a `PlayerQuestions` is started in Play mode, which has a player. "nil" though the script ran is
+-- the fault that others report.
 local service = game:GetService("StudioTestService")
 local began = os.clock()
 local ok, result = pcall(function()
+	if game:GetService("ServerScriptService"):FindFirstChild("PlayerQuestions") then
+		return service:ExecutePlayModeAsync({})
+	end
 	return service:ExecuteRunModeAsync({ sent = "from edit mode" })
 end)
 print("TRIAL came back", ok, typeof(result), string.format("%.2f s", os.clock() - began))

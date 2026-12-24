@@ -21,6 +21,9 @@ local NAMES: { [string]: string } = {
 	RunService = "Run Service",
 }
 
+-- For each tree, the way to each source in it.
+local indexes: { [any]: { [any]: { any } } } = setmetatable({}, { __mode = "k" }) :: any
+
 export type Node = { name: string, class: string, children: { Node }?, source: any? }
 
 -- parts: classes, instances
@@ -105,30 +108,69 @@ return function(parts: any)
 	datamodel.game = game
 	datamodel.get_service = get_service
 
-	local function fill(object: any, node: Node)
-		object.Name = node.name
-		if node.source ~= nil then
-			instances.kept(object).source = node.source
+	-- What `build` was given, from the top down to the node of each source. All worlds of a run have the same tree.
+	local top_node: any, top: any = nil, nil
+
+	-- Adds a tree. One of the DataModel goes into `game`, with its services found and not made again. Instances are made
+	-- when somebody looks at them, and no event tells of them.
+	function datamodel.build(node: Node): any
+		top_node = node
+		if node.class ~= "DataModel" then
+			top = instances.create(node.class)
+			instances.set_node(top, node)
+			instances.adopt(top, node.children or {})
+			return top
 		end
+		top = game
+		instances.set_node(game, node)
+		local others = {}
 		for _, child in node.children or {} do
-			local made
-			if object == game and is_service(child.class) then
-				made = get_service(child.class)
+			if is_service(child.class) then
+				local service = get_service(child.class)
+				instances.set_node(service, child)
+				instances.adopt(service, child.children or {})
 			else
-				made = instances.create(child.class)
-			end
-			fill(made, child)
-			if made.Parent ~= object then
-				made.Parent = object
+				table.insert(others, child)
 			end
 		end
+		instances.adopt(game, others)
+		return game
 	end
 
-	-- Adds a tree. One of the DataModel goes into `game`, with its services found and not made again.
-	function datamodel.build(node: Node): any
-		local top = if node.class == "DataModel" then game else instances.create(node.class)
-		fill(top, node)
-		return top
+	-- The instance of the tree that has this source, without making the others.
+	function datamodel.find_source(source: any): any
+		local index = indexes[top_node]
+		if not index then
+			index = {}
+			local path = {}
+			local function visit(node: Node)
+				table.insert(path, node)
+				if node.source ~= nil and index[node.source] == nil then
+					index[node.source] = table.clone(path)
+				end
+				for _, child in node.children or {} do
+					visit(child)
+				end
+				table.remove(path)
+			end
+			if top_node then
+				visit(top_node)
+				indexes[top_node] = index
+			end
+		end
+		local path = index[source]
+		if not path then
+			return nil
+		end
+		local at = top
+		for level = 2, #path do
+			at = instances.made_from(at, path[level])
+			if at == nil then
+				-- The program has moved or destroyed it.
+				return nil
+			end
+		end
+		return at
 	end
 
 	function datamodel.source_of(object: any): any
