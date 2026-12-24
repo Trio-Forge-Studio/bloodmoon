@@ -171,22 +171,25 @@ priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, n
     let root = c.map_root(a, node)
     if c.t.kinds[from] is .Mapped { .. } && c.is_generic_mapped(a, from) { return c.maps_fit(a, from, to) }
     if root.opt is .Remove || root.renamed is .Some(_) { return false }
-    // The mark `?` adds is left out: what goes in may be missing.
     let kind = c.t.kinds[to].clone()
     let .Mapped { args, .. } = kind else { return false }
     let held = c.subst(a, c.map_body(a, root), root.outer, args)
     if held == c.t.access(from, root.key) { return true }
     let wanted = c.map_keys(a, to)
     let mine = c.keyof(a, from)
+    let key = root.key
     if root.opt is .Add {
-        if c.t.intersection([wanted, mine]) == NEVER { return false }
+        // Only the keys that `from` has are compared.
+        let common = c.t.intersection([wanted, mine])
+        if common == NEVER { return false }
+        key = c.t.intersection([common, key])
     } else if !c.fits(a, wanted, mine) {
         return false
     }
     let solid = c.non_null(held)
     if c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
-    let slot = c.access(a, from, root.key) ?? UNKNOWN
-    c.fits(a, slot, held)
+    let slot = c.access(a, from, key) ?? UNKNOWN
+    c.fits(a, slot, if root.opt is .Add { c.t.union([held, UNDEFINED]) } else { held })
 }
 
 /// Two mapped types whose keys are not known.

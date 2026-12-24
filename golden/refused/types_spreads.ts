@@ -25,3 +25,9 @@ bus.fire("other");
 export const a = bind(three, 1, "-")("x");
 export const a = bind(three, "1");
 export const a = bind(three)(1, "");
+export function f<E>() { const a: { [K in keyof E]?: 1 } = { x: 1 }; return a; } // wording: mapped types are not written out
+export function f<E>(e: { x: 1 }) { const a: { [K in keyof E]?: 1 } = e; return a; }
+export function f<S>(a: S, b?: S) { return (state: S | undefined = b): S => state; }
+export function f<T, K extends keyof T>(p: Pick<T, K>) { const a: Partial<T> = { ...p }; return a; } // differs: aliases are not named
+export function f<T extends object>(t: T) { const a: T = { ...t, x: 1 }; const b: T = { x: 1 }; return [a, b]; }
+export function f<T extends object>(t: T, d: Partial<T>): T { return { ...d }; } // wording: aliases are not named

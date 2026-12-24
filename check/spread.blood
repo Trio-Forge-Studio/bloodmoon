@@ -1,42 +1,62 @@
 namespace check
 
+/// What one member of a spread type brings.
+struct Brought {
+    /// The type itself when it waits for a type parameter, and stays apart; or 0.
+    waits: u32 = 0
+    shape: Shape
+}
+
 /// Adds what `...expr`, of type `ty`, brings to an object: `forms` holds one shape for each
-/// way the unions spread so far can turn out, and `whole` the type parameters among them.
+/// way the unions spread so far can turn out, and `whole` what stands before each of them: the
+/// types that wait for a type parameter, and what was written between those.
 /// `named` has the members written before it.
-pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, named: Map<str, u32>, mut forms: Vec<Shape>, mut whole: Vec<u32>) {
-    let from = c.spread_forms(a, expr, ty, mut whole)
+pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, named: Map<str, u32>, mut forms: Vec<Shape>, mut whole: Vec<Vec<u32>>) {
+    let from = c.spread_forms(a, expr, ty)
     for s in from {
-        for p in s.props {
+        for p in s.shape.props {
             if !p.opt && named.lookup(p.name) is .Some(old) {
                 c.report_over(old, .Some((a.nodes[old].start, a.nodes[old].end)), 2783, "'${p.name}' is specified more than once, so this usage will be overwritten.")
             }
         }
     }
     let next: Vec<Shape> = []
-    for f in forms {
+    let before: Vec<Vec<u32>> = []
+    for i in 0..forms.len() {
+        let f = forms[i].clone()
+        let empty = f.props.len() == 0 && f.num_index is .None && f.str_index is .None && f.more_index.len() == 0
         for s in from {
+            let types = whole[i].clone()
+            if s.waits != 0 {
+                if !empty { types.push(c.t.object(f.clone())) }
+                types.push(s.waits)
+                next.push(Shape { literal: f.literal, jsx: f.jsx, fresh: f.fresh, spread: f.spread })
+                before.push(move types)
+                continue
+            }
             let both = f.clone()
-            let first = f.props.len() == 0 && f.num_index is .None && f.str_index is .None
-            both.num_index = if first { s.num_index } else { c.both_ways(f.num_index, s.num_index) }
-            both.str_index = if first { s.str_index } else { c.both_ways(f.str_index, s.str_index) }
-            for p in s.props { c.spread_prop(mut both, p) }
+            both.num_index = if empty { s.shape.num_index } else { c.both_ways(f.num_index, s.shape.num_index) }
+            both.str_index = if empty { s.shape.str_index } else { c.both_ways(f.str_index, s.shape.str_index) }
+            for p in s.shape.props { c.spread_prop(mut both, p) }
             next.push(move both)
+            before.push(move types)
         }
     }
     forms = move next
+    whole = move before
 }
 
-/// The type of an object made of `forms` and `whole`.
-pub fn Checker.joined_forms(mut c: Checker, forms: Vec<Shape>, whole: Vec<u32>) -> u32 {
+/// The type of an object made of `forms`, each after its part of `whole`.
+pub fn Checker.joined_forms(mut c: Checker, forms: Vec<Shape>, whole: Vec<Vec<u32>>) -> u32 {
     let made: Vec<u32> = []
-    for f in forms {
+    for i in 0..forms.len() {
+        let f = forms[i].clone()
+        let types = whole[i].clone()
         // `{ ...x }` of a type parameter is that type itself.
-        if whole.len() > 0 && f.props.len() == 0 && f.num_index is .None && f.str_index is .None { continue }
-        made.push(c.t.object(f.clone()))
+        if types.len() == 0 || f.props.len() > 0 || f.num_index is .Some(_) || f.str_index is .Some(_) || f.more_index.len() > 0 { types.push(c.t.object(move f)) }
+        made.push(c.t.intersection(types))
     }
-    let all = whole.clone()
-    if made.len() > 0 { all.push(c.t.union(made)) }
-    c.t.intersection(all)
+    c.t.union(made)
 }
 
 /// The type of an index both sides have.
@@ -44,12 +64,11 @@ pub fn Checker.both_ways(mut c: Checker, x: Option<u32>, y: Option<u32>) -> Opti
     if x is .Some(m) && y is .Some(n) { .Some(c.t.union([m, n])) } else { .None }
 }
 
-/// What spreading `ty` can add. Type parameters go to `whole` instead.
-priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, mut whole: Vec<u32>) -> Vec<Shape> {
-    let out: Vec<Shape> = []
+/// What spreading `ty` can add, one for each way a union can turn out.
+priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) -> Vec<Brought> {
+    let out: Vec<Brought> = []
     let maybe = false
     let some = false
-    let params: Vec<u32> = []
     for part in c.t.parts(ty) {
         let kind = c.t.kinds[part].clone()
         match kind {
@@ -61,40 +80,31 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, 
             .Param { .. } | .Access { .. } | .Cond { .. } => {
                 if c.base_bound(a, part) is .Some(b) && !c.can_spread(b) {
                     c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
-                    return [Shape {}]
+                    return [Brought { shape: Shape {} }]
                 }
-                params.push(part)
-                out.push(Shape { props: c.all_props(a, part) })
+                out.push(Brought { waits: part, shape: Shape { props: c.all_props(a, part) } })
             }
             .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. } => {
                 let shape = Shape { props: c.spread_props(a, part), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
-                if kind is .Inter(items) {
-                    for i in items {
-                        if c.t.kinds[i] is .Param { .. } { whole.push(i) }
-                    }
-                }
-                out.push(move shape)
+                let waits = (kind is .Mapped { .. } | .Inter(_)) && c.is_generic_object(a, part)
+                out.push(Brought { waits: if waits { part } else { 0 }, shape: move shape })
             }
             _ => {
                 c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
-                return [Shape {}]
+                return [Brought { shape: Shape {} }]
             }
         }
     }
-    if params.len() > 0 && out.len() > 1 {
-        c.report(expr, 0, "Bloodmoon cannot spread a type parameter or something else yet")
-    } else if params.len() > 0 && !maybe {
-        whole.push(params[0])
-        return [Shape {}]
-    }
     if out.len() == 0 && !some {
         c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
-        return [Shape {}]
+        return [Brought { shape: Shape {} }]
     }
     if maybe && out.len() == 1 {
-        for i in 0..out[0].props.len() { out[0].props[i].opt = true }
+        // What it is known to have, if it is there.
+        out[0].waits = 0
+        for i in 0..out[0].shape.props.len() { out[0].shape.props[i].opt = true }
     } else if maybe {
-        out.push(Shape {})
+        out.push(Brought { shape: Shape {} })
     }
     out
 }
