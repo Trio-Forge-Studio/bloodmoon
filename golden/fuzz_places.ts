@@ -80,3 +80,10 @@ export function twice(value: defined | LuaTuple<[number, string]>, flag: boolean
 }
 export const either = (value: defined | LuaTuple<[number, string]>, flag: boolean) => (flag ? value : value);
 export const taken = (value: defined | LuaTuple<[number, string]>) => [value, value][1];
+
+// A tuple spread into an object is still a list.
+export function spreadPair(index: number) {
+	const held = { ...pair() };
+	const named = { ...pair(), name: "a" };
+	return [held[0], held[index], held.size(), named[1]];
+}

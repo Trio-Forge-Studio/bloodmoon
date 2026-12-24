@@ -175,6 +175,17 @@ end
 local taken = function(value)
 	return ({ value, value })[2]
 end
+-- A tuple spread into an object is still a list.
+local function spreadPair(index)
+	local _object = table.clone({ pair() })
+	setmetatable(_object, nil)
+	local held = _object
+	local _object_1 = table.clone({ pair() })
+	setmetatable(_object_1, nil)
+	_object_1.name = "a"
+	local named = _object_1
+	return { held[1], held[index + 1], #held, named[2] }
+end
 return {
 	made = made,
 	castInside = castInside,
@@ -183,6 +194,7 @@ return {
 	leavesTwice = leavesTwice,
 	leavesLoop = leavesLoop,
 	twice = twice,
+	spreadPair = spreadPair,
 	alsoMade = alsoMade,
 	cast = cast,
 	kept = kept,
