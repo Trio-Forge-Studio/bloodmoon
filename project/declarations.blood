@@ -25,13 +25,51 @@ pub fn other_names(c: Config, p: Program, at: u64) -> Map<str, str> {
     for spec in p.ast.specs(at) {
         let name = p.ast.spec_text(spec)
         let .Some(to) = p.shown.lookup("$from\n$name") else { continue }
-        if to.contains("/node_modules/") { continue }
-        let ext = source_ext(to)
-        if ext == "" && to.ends_with(".json") { ext = ".json" }
-        // Without `jsx` the extension is not one that goes without saying.
-        if ext == ".tsx" && c.text("jsx") == "" { ext = "" }
-        let near = rojo.relative(rojo.parent(from), to[0..to.len() - ext.len()].clone())
-        out.insert(name, if near.starts_with(".") { near.clone() } else { "./$near" })
+        if near_name(c, from, to) is .Some(near) { out.insert(name, near) }
     }
     out
+}
+
+/// What the file at `from` calls the one at `to` by its place. None for a file of a package.
+priv fn near_name(c: Config, from: str, to: str) -> Option<str> {
+    if to.contains("/node_modules/") { return .None }
+    let ext = source_ext(to)
+    if ext == "" && to.ends_with(".json") { ext = ".json" }
+    // Without `jsx` the extension is not one that goes without saying.
+    if ext == ".tsx" && c.text("jsx") == "" { ext = "" }
+    let near = rojo.relative(rojo.parent(from), to[0..to.len() - ext.len()].clone())
+    .Some(if near.starts_with(".") { near.clone() } else { "./$near" })
+}
+
+/// The declaration file at `path`, which somebody wrote, as it goes to the output. It may be one
+/// that no source imports.
+pub fn written_again(c: Config, mut f: Finder, path: str) -> Result<str, Problems> needs { std.sys.Fs } {
+    let wrong = Problems {}
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => {
+            wrong.say("$path: error: cannot be read")
+            return .Err(wrong)
+        }
+    }
+    let names: Map<str, str> = Map.new()
+    if c.text("baseUrl") != "" || c.has("paths") {
+        // One that does not parse is refused below.
+        let a = syntax.parse_as(syntax.Ast.new(), path, text, .Package) catch { syntax.Syntax { .. } => syntax.Ast.new() }
+        for id in 0..a.nodes.len() {
+            let spec = match a.nodes[id].data {
+                .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } | .ExportList { spec: .Some(spec), .. } => spec
+                .TImport { path: spec, .. } => spec
+                _ => { continue }
+            }
+            let name = a.spec_text(spec)
+            if f.find(rojo.parent(path), name) is .Some(to) && near_name(c, path, to.shown) is .Some(near) { names.insert(name, near) }
+        }
+    }
+    match dts.copied(path, text, move names) {
+        .Ok(made) => .Ok(made)
+        .Err(e) => {
+            wrong.at(path, text, e.0, e.1, 0, e.2)
+            .Err(wrong)
+        }
+    }
 }

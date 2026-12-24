@@ -6,6 +6,8 @@
 // the given files or for every fixture in golden/ and golden/declarations/. What Bloodmoon refuses to write is not a
 // difference; it is counted. It runs ../bloodmoon.exe, or $BLOODMOON: build it first with
 // `blood build --dev -o bloodmoon.exe`.
+//
+// Of a FILE.d.ts it is what roblox-ts puts in the output of a project that has declarations.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -13,6 +15,7 @@ import { createRequire } from "node:module";
 
 const here = import.meta.dirname;
 const ts = createRequire(path.join(here, "node_modules/roblox-ts/package.json"))("typescript");
+const { transformDeclarationFile } = createRequire(import.meta.url)("roblox-ts/out/Project/functions/transformDeclarationFile.js");
 const golden = path.join(here, "../golden");
 
 const args = process.argv.slice(2);
@@ -28,10 +31,11 @@ const { options } = ts.convertCompilerOptionsFromJson(config.compilerOptions, he
 Object.assign(options, { rootDir: undefined, outDir: undefined, noEmit: false, declaration: true });
 const host = ts.createCompilerHost(options);
 host.getCurrentDirectory = () => here;
-const program = ts.createProgram(files, options, host);
+const program = ts.createProgram(files.filter(f => !f.endsWith(".d.ts")), options, host);
 
 /** What TypeScript writes, or the errors that keep it from writing. */
 function declarations(file) {
+	if (file.endsWith(".d.ts")) return transformDeclarationFile({ getCompilerOptions: () => ({ ...options, baseUrl: undefined, paths: undefined }) }, file);
 	let text = "";
 	const { diagnostics } = program.emit(program.getSourceFile(file), (_, made) => (text = made), undefined, true);
 	if (diagnostics.length === 0) return text;

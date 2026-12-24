@@ -50,11 +50,14 @@ priv fn is_doc(s: str, c: Comment) -> bool {
     text.starts_with("/*!") || (text.starts_with("/**") && text.len() > 4)
 }
 
+/// Whether what is being written keeps a comment.
+priv fn Writer.keeps(w: Writer, c: Comment) -> bool { if w.copies { w.directives.len() == 0 || !is_directive(w.src[c.from..c.to]) } else { is_doc(w.src, c) } }
+
 /// Writes the comments before what starts at `start`, on lines of their own where they were.
 pub fn Writer.lead(mut w: Writer, full: u32, start: u32) {
     if full >= start { return }
     for c in comments(w.src, full, false) {
-        if c.from >= start || !is_doc(w.src, c) { continue }
+        if c.from >= start || !w.keeps(c) { continue }
         w.comment(c)
         if c.ends_line { w.end_line() } else { w.put(" ") }
     }
@@ -70,7 +73,7 @@ priv fn Writer.past(w: Writer, end: u32) -> u32 {
 pub fn Writer.inline_doc(mut w: Writer, full: u32, start: u32) {
     if w.src[full..start].contains("\n") { w.refuse("it has comments on lines of their own between its parameters") }
     for c in comments(w.src, full, true) {
-        if c.from >= start || !is_doc(w.src, c) { continue }
+        if c.from >= start || !w.keeps(c) { continue }
         w.comment(c)
         w.put(" ")
     }
@@ -79,7 +82,7 @@ pub fn Writer.inline_doc(mut w: Writer, full: u32, start: u32) {
 /// Writes the comments that follow `end` on its line.
 pub fn Writer.trail(mut w: Writer, end: u32) {
     for c in comments(w.src, w.past(end), true) {
-        if !is_doc(w.src, c) { continue }
+        if !w.keeps(c) { continue }
         w.put(" ")
         w.comment(c)
     }
@@ -89,7 +92,7 @@ pub fn Writer.trail(mut w: Writer, end: u32) {
 pub fn Writer.is_followed(w: Writer, end: u32) -> bool {
     for from in [end, w.past(end)] {
         for c in comments(w.src, from, true) {
-            if is_doc(w.src, c) { return true }
+            if w.keeps(c) { return true }
         }
     }
     false
@@ -98,7 +101,7 @@ pub fn Writer.is_followed(w: Writer, end: u32) -> bool {
 /// Writes the comments at the end of the file, after its last statement.
 pub fn Writer.last_comments(mut w: Writer, end: u32) {
     for c in comments(w.src, w.past(end), false) {
-        if !is_doc(w.src, c) { continue }
+        if !w.keeps(c) { continue }
         w.comment(c)
         w.end_line()
     }
@@ -108,7 +111,7 @@ pub fn Writer.last_comments(mut w: Writer, end: u32) {
 pub fn Writer.has_doc(w: Writer, from: u32, to: u32) -> bool {
     if from >= to { return false }
     let gap = w.src[from..to]
-    gap.contains("/**") || gap.contains("/*!")
+    (w.copies && (gap.contains("//") || gap.contains("/*"))) || gap.contains("/**") || gap.contains("/*!")
 }
 
 /// The lines of `s` that a comment is on are set in or out as far as its first one is.
@@ -154,7 +157,7 @@ pub fn Writer.header(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>) -> u32 {
     let next = if stmts.len() > 0 { a.nodes[stmts[0]].start } else { w.src.len().to_u32() }
     if w.lines_between(last, next) < 2 { return 0 }
     for i in 0..count {
-        if !is_doc(w.src, all[i]) { continue }
+        if !(w.copies || is_doc(w.src, all[i])) { continue }
         w.comment(all[i])
         w.end_line()
     }

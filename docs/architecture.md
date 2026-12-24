@@ -145,3 +145,4 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 `project/include.blood`, the runtime library that goes into every project.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
+Of a `.d.ts` file both print what a project with `declaration` puts in its output.
