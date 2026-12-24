@@ -52,14 +52,21 @@ declare global { interface A { m?(): void } } export {}; declare global { interf
 export {}; interface Array<T> { size?(): T }
 function f?() {} f();
 export function f(): void; function f() {}
-function f(): void; export function f() {}
+function f(): void; export function f() {} // differs: what comes later counts as exported alone, which is said once more
 export function f(): void; export function f(a?: number) { print(a); }
 declare function f(): void; function f() {}
-declare function f(): void; export declare function f(a: number): void;
+declare function f(): void; export declare function f(a: number): void; // differs: what comes later counts as exported alone, which is said once more
 export declare function f(): void; declare function f(a: number): void;
 namespace N { export function f(): void; function f() {} }
 namespace N { function f(): void; export function f() {} f(); }
 declare namespace N { export function f(): void; function f(a: number): void; }
+declare namespace N { export function f(): void; function f(a: number): void; export {}; }
+declare namespace N { export {}; export function f(): void; function f(a: number): void; }
+declare namespace N { export function f(): void; function f(a: number): void; const x: 1; export { x }; }
+declare global { export function f(): void; function f(a: number): void; } export {};
+class C<T> { m(a: T): void {} } interface C<T> { m(a: T): void; m(a: T[]): void }
+class C { m(a: number | string): void { print(a); } } interface C { m(a: number): void } interface C { m(a: string): void; m(a: 1): string }
+class C { m(a: string): void; m(a: string) { print(a); } } interface C { m(a: number): void }
 export default function f(): void; export function f() {}
 export default function f(): void; export default function f() {}
 const o = { m?() {} };
