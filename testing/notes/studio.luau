@@ -30,6 +30,7 @@ for name, value in {
 } do
 	print("tostring", name, "=>", tostring(value), "| type", type(value))
 end
+print("Offset", UDim2.fromOffset(0.5, 1.7), UDim2.fromOffset(-0.5, -1.7), UDim2.fromOffset(0, 1):Lerp(UDim2.fromOffset(1, 4), 0.5))
 print("Unit", string.format("%.17g", Vector3.new(1, 2, 3).Unit.X), Vector3.zero.Unit, Vector2.zero.Unit)
 print("Inverse", CFrame.Angles(0.1, 0.2, 0.3):Inverse())
 print("Lerp", CFrame.new():Lerp(CFrame.Angles(0.1, 0.2, 0.3), third))

@@ -9,6 +9,15 @@ local make_clock = require("@self/clock")
 local make_instances = require("@self/instance")
 local make_datamodel = require("@self/datamodel")
 local make_runservice = require("@self/runservice")
+local enum = require("@self/enum")
+local vectors = require("@self/vector")
+local udims = require("@self/udim")
+local colors = require("@self/color")
+local ranges = require("@self/range")
+local cframe = require("@self/cframe")
+local tweeninfo = require("@self/tweeninfo")
+local make_random = require("@self/random")
+local make_datetime = require("@self/datetime")
 
 export type Options = {
 	is_server: boolean,
@@ -31,44 +40,27 @@ export type World = {
 local ABSENT = {
 	"Axes",
 	"BrickColor",
-	"CFrame",
 	"CatalogSearchParams",
-	"Color3",
-	"ColorSequence",
-	"ColorSequenceKeypoint",
 	"Content",
-	"DateTime",
 	"DockWidgetPluginGuiInfo",
-	"Enum",
 	"Faces",
 	"FloatCurveKey",
 	"Font",
-	"NumberRange",
-	"NumberSequence",
-	"NumberSequenceKeypoint",
 	"OverlapParams",
 	"PathWaypoint",
 	"PhysicalProperties",
 	"PluginManager",
-	"Random",
 	"Ray",
 	"RaycastParams",
-	"Rect",
 	"Region3",
 	"Region3int16",
 	"RotationCurveKey",
 	"SharedTable",
-	"TweenInfo",
-	"UDim",
-	"UDim2",
 	"UserSettings",
-	"Vector2",
 	"Vector2int16",
-	"Vector3",
 	"Vector3int16",
 	"settings",
 	"stats",
-	"vector",
 	"version",
 }
 
@@ -115,6 +107,20 @@ return function(options: Options): World
 	env.game = datamodel.game
 	env.workspace = datamodel.get_service("Workspace")
 	env.Instance = instances.library
+	env.Enum = enum.library
+	env.Vector2 = vectors.Vector2
+	env.Vector3 = vectors.Vector3
+	env.vector = vectors.vector
+	env.UDim = udims.UDim
+	env.UDim2 = udims.UDim2
+	env.Color3 = colors.Color3
+	env.CFrame = cframe
+	env.TweenInfo = tweeninfo
+	env.Random = make_random()
+	env.DateTime = make_datetime(clock.date)
+	for name, library in ranges do
+		env[name] = library
+	end
 	env._G = {}
 	env.shared = {}
 

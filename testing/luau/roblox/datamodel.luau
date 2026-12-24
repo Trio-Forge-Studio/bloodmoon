@@ -84,6 +84,17 @@ return function(parts: any)
 		},
 	})
 
+	-- Roblox's own scripts only. Libraries that Roblox wrote, as React, try them and look at the error.
+	local closed = {}
+	for _, name in
+		{ "DefineFastFlag", "DefineFastInt", "DefineFastString", "GetFastFlag", "GetFastInt", "GetFastString" }
+	do
+		closed[name] = function()
+			error(`The current thread cannot call '{name}' (lacking capability RobloxScript)`, 2)
+		end
+	end
+	instances.define("DataModel", { methods = closed })
+
 	game = instances.create("DataModel")
 	game.Name = "Game"
 	for _, name in ALWAYS do
