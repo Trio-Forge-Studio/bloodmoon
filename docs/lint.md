@@ -59,7 +59,11 @@ wait(); // eslint-disable-line roblox-ts/prefer-task-library
 /* eslint roblox-ts/no-null: "off" */   // for the whole file
 ```
 
-What they say of rules that are not here is no mistake. ESLint can also report comments that silence
+`bloodmoon-disable`, `bloodmoon-enable`, `bloodmoon-disable-line` and `bloodmoon-disable-next-line` mean the same.
+They are for projects that run ESLint too: it complains of names it does not know in its own comments,
+and does not look at these.
+
+What comments say of rules that are not here is no mistake. ESLint can also report comments that silence
 nothing; that is not here yet.
 
 ## Rules of eslint-plugin-roblox-ts
