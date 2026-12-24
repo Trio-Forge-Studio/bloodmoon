@@ -1,0 +1,87 @@
+/// Runs Luau with Roblox's own machine, which `shim.cpp` hides. A program sees the global `host`:
+///
+///   host.tell(text)                       what `told` gives
+///   host.read(name): string?              what `give` gave, or a file
+///   host.list(folder): { string }?        its names in order, folders with a `/` at the end
+///   host.compile(source): buffer          bytecode, to load as often as one likes
+///   host.load(code, name, environment)    the function, or nil and the syntax error
+///   host.vector(metatable)                the metatable of every vector
+///   host.limit(seconds): string?          stops the coroutines this one runs
+namespace machine
+
+/// What `shim.cpp` has. A program that uses a machine provides it at its root.
+pub extern service Luau {
+    priv fn open(most: u64) -> u64 = "bm_luau_open"
+    priv fn close(m: u64) = "bm_luau_close"
+    priv fn give(m: u64, name: [u8], text: [u8]) = "bm_luau_give"
+    priv fn seal(m: u64) = "bm_luau_seal"
+    priv fn load(m: u64, name: [u8], source: [u8]) -> i32 = "bm_luau_load"
+    priv fn run(m: u64, program: i32, seconds: f64) -> i32 = "bm_luau_run"
+    priv fn text(m: u64, mut out: [u8]) -> u64 = "bm_luau_text"
+    priv fn told(m: u64, mut out: [u8]) -> u64 = "bm_luau_told"
+}
+
+/// A Luau of its own: two of them share nothing. It has to be closed.
+pub linear struct Machine { priv at: u64 }
+
+/// A program that waits to be run, once, in the machine that loaded it.
+@derive(Copy)
+pub struct Program { priv number: i32 }
+
+/// How a program ended. The texts have the traceback after their first line.
+@derive(std.Eq, std.Show)
+pub enum End { Done, Failed(str), Stopped(str) }
+
+/// A source that is not Luau, or no memory for it.
+pub struct Refused { pub text: str }
+
+/// `most`: the bytes that its programs may use; 0 is no limit.
+pub fn Machine.open(most: u64) -> Machine needs { Luau } {
+    let at = Luau.open(most)
+    assert at != 0
+    Machine { at }
+}
+
+pub fn Machine.close(move m: Machine) needs { Luau } {
+    let Machine { at } = move m
+    Luau.close(at)
+}
+
+/// Lets `host.read` find `text` under `name`, before it looks for a file.
+pub fn Machine.give(mut m: Machine, name: str, text: str) needs { Luau } { Luau.give(m.at, std.bytes.of_str(name), std.bytes.of_str(text)) }
+
+/// From here on nobody can change the libraries and the globals there are. Programs loaded later see them, and
+/// each writes its own globals to a table of its own.
+pub fn Machine.seal(mut m: Machine) needs { Luau } { Luau.seal(m.at) }
+
+/// `name` is what errors call it: `=name` as it is, `@path` a file.
+pub fn Machine.load(mut m: Machine, name: str, source: str) -> Program needs { Luau } fails { Refused } {
+    let number = Luau.load(m.at, std.bytes.of_str(name), std.bytes.of_str(source))
+    if number == 0 { fail Refused { text: m.text() } }
+    Program { number }
+}
+
+/// `seconds`: how long it may take; 0 is no limit.
+pub fn Machine.run(mut m: Machine, p: Program, seconds: f64) -> End needs { Luau } {
+    match Luau.run(m.at, p.number, seconds) {
+        0 => .Done
+        1 => .Failed(m.text())
+        _ => .Stopped(m.text())
+    }
+}
+
+/// What the programs told since the last time.
+pub fn Machine.told(mut m: Machine) -> str needs { Luau } {
+    let none: Vec<u8> = []
+    let out: Vec<u8> = std.Vec.filled(Luau.told(m.at, mut none), 0)
+    if out.is_empty() { return "" }
+    Luau.told(m.at, mut out)
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn Machine.text(m: Machine) -> str needs { Luau } {
+    let none: Vec<u8> = []
+    let out: Vec<u8> = std.Vec.filled(Luau.text(m.at, mut none), 0)
+    Luau.text(m.at, mut out)
+    std.text.from_utf8_lossy(out)
+}
