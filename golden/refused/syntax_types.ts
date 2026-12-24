@@ -57,7 +57,7 @@ let a: *;
 let a: [a?: number, b: string];
 let a: [a: number, string];
 let a: [...a?: number[]];
-let a: [a: number?]; // differs: the message or its place
+let a: [a: number?];
 let a: [...a: number[], b: string];
 let a: [number?, string];
 let a: unique string;

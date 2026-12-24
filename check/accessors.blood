@@ -1,0 +1,78 @@
+namespace check
+
+// What TypeScript says of getters and setters, all of which roblox-ts then refuses.
+
+/// Whether `func` is the body of a getter, or of a setter; `None` when it is neither.
+priv fn getter_of(a: syntax.Ast, func: u32) -> Option<bool> {
+    let up = a.parent(func)
+    if a.nodes[up].data is .Accessor { is_get, .. } { return .Some(is_get) }
+    if a.nodes[up].data is .Refused { .. } { a.is_getter(a.parent(up)) } else { .None }
+}
+
+/// Whether `func` is the body of a setter, from which nothing is returned.
+pub fn is_setter(a: syntax.Ast, func: u32) -> bool { getter_of(a, func) == Option<bool>.Some(false) }
+
+/// Whether `func` is the body of a getter.
+pub fn Checker.is_getter(c: Checker, a: syntax.Ast, func: u32) -> bool { getter_of(a, func) == Option<bool>.Some(true) }
+
+/// Reports the getter `func` when it never returns.
+pub fn Checker.gets_nothing(mut c: Checker, a: syntax.Ast, func: u32) {
+    if c.fl.g.returns.contains(func) || !c.falls_through(a, func) { return }
+    let up = a.parent(func)
+    let key: Option<u32> = if a.nodes[up].data is .Accessor { key, .. } { .Some(key) } else if a.nodes[a.parent(up)].data is .Prop { key, .. } { .Some(key) } else { .None }
+    c.report(key ?? func, 2378, "A 'get' accessor must return a value.")
+}
+
+/// Reports the getter `m` when it and its setter do not go together.
+pub fn Checker.check_pair(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) {
+    let .Accessor { key, is_get: true, mods, .. } = a.nodes[m].data else { return }
+    let .Some(name) = c.key_name(a, key) else { return }
+    for other in members {
+        let .Accessor { key: at, is_get: false, mods: its, .. } = a.nodes[other].data else { continue }
+        if its.is_static != mods.is_static || c.key_name(a, at) != Option<str>.Some(name.clone()) { continue }
+        if its.is_abstract != mods.is_abstract {
+            for k in [key, at] { c.report(k, 2676, "Accessors must both be abstract or non-abstract.") }
+        }
+        if (mods.access is .Protected && !(its.access is .Protected | .Private)) || (mods.access is .Private && !(its.access is .Private)) {
+            for k in [key, at] { c.report(k, 2808, "A get accessor must be at least as accessible as the setter") }
+        }
+        return
+    }
+}
+
+/// The name and the function of the getter or setter `m` of a class, a type or an object literal,
+/// and whether it is a getter.
+priv fn accessor_parts(a: syntax.Ast, m: u32) -> Option<(u32, u32, bool)> {
+    match a.nodes[m].data {
+        .Accessor { key, func, is_get, .. } | .MAccessor { key, func, is_get } => .Some((key, func, is_get))
+        .Prop { key, value } => {
+            if a.is_getter(m) is .Some(is_get) { .Some((key, a.children(value)[0], is_get)) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Reports a property whose setter is all there is, and does not say what it takes.
+pub fn Checker.untyped_setter(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) {
+    let .Some(setter) = accessor_parts(a, m) else { return }
+    if setter.2 { return }
+    let .Func { params, .. } = a.nodes[setter.1].data else { return }
+    if params.len() > 0 && !(a.nodes[params[0]].data is .Param { ty: .None, .. }) { return }
+    let .Some(name) = c.key_name(a, setter.0) else { return }
+    for other in members {
+        if accessor_parts(a, other) is .Some(one) && one.2 && is_static(a, other) == is_static(a, m) && c.key_name(a, one.0) == Option<str>.Some(name.clone()) { return }
+    }
+    c.report(setter.0, 7032, "Property '$name' implicitly has type 'any', because its set accessor lacks a parameter type annotation.")
+}
+
+/// Whether `func` is a setter beside a getter, whose type is then that of what the setter takes.
+pub fn has_getter(a: syntax.Ast, func: u32) -> bool {
+    let m = a.parent(func)
+    if a.nodes[m].data is .Refused { .. } { m = a.parent(m) }
+    let .Some(setter) = accessor_parts(a, m) else { return false }
+    if setter.2 { return false }
+    for other in a.children(a.parent(m)) {
+        if accessor_parts(a, other) is .Some(one) && one.2 && is_static(a, other) == is_static(a, m) && a.text(one.0) == a.text(setter.0) { return true }
+    }
+    false
+}

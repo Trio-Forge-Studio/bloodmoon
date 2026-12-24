@@ -6,28 +6,6 @@ pub fn Parser.unported(mut p: Parser, from: u64, why: str, move kids: Vec<u32>) 
     p.finish(from, .Refused { why: why.clone(), kids: move kids })
 }
 
-/// `name: statement`, from its colon. `label` is the name.
-pub fn Parser.labeled(mut p: Parser, from: u64) -> u32 fails { Syntax } {
-    p.pos += 1
-    let body = p.statement()?
-    p.unported(from, rbxts.NO_LABELED_STATEMENT, [body])
-}
-
-/// `break` or `continue`, whose label is what roblox-ts refuses.
-pub fn Parser.leaving(mut p: Parser) -> u32 {
-    let from = p.pos
-    let is_break = p.at_word("break")
-    p.pos += 1
-    let label: Option<u32> = .None
-    if p.at(.Word) && !p.newline() {
-        let at = p.pos
-        let _ = p.ident()
-        label = .Some(p.unported(at, rbxts.NO_LABELED_STATEMENT, []))
-    }
-    p.end_statement()
-    label ?? if is_break { p.finish(from, .Break) } else { p.finish(from, .Continue) }
-}
-
 /// `for (init in expr) body`, from the word `in`.
 pub fn Parser.for_in(mut p: Parser, from: u64, init: u32) -> u32 fails { Syntax } {
     let at = p.pos
@@ -39,6 +17,20 @@ pub fn Parser.for_in(mut p: Parser, from: u64, init: u32) -> u32 fails { Syntax 
     let body = p.statement()?
     let loop_ = p.finish(from, .ForOf { init, expr: key, body })
     p.unported(from, rbxts.NO_FOR_IN_STATEMENT, [expr, loop_])
+}
+
+/// `with (expr) body`. TypeScript does not look into its body.
+pub fn Parser.with_statement(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let start = p.toks[from].start
+    p.notes.push(Problem { file: p.ast.files.len(), start, end: p.toks[from].end, code: 1101, text: "'with' statements are not allowed in strict mode." })
+    p.pos += 1
+    p.expect(.LParen, "(")
+    let expr = p.expression()?
+    p.expect(.RParen, ")")
+    p.late(start, p.behind(), 2410, "The 'with' statement is not supported. All symbols in a 'with' block will have type 'any'.")
+    let _ = p.statement()?
+    p.unported(from, "", [expr])
 }
 
 /// A regular expression, from its first `/`.
@@ -115,9 +107,11 @@ priv fn regex_guess(s: [u8], open: u64, end: u64) -> u64 {
 /// `get key() { ... }` or `set key(value) { ... }` in an object literal.
 pub fn Parser.object_accessor(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
+    let is_get = p.at_word("get")
     p.pos += 1
     let key = p.prop_key()?
     let func = p.function_rest(from, .Method, .None, Mods {})?
+    p.check_accessor(key, func, is_get, false)
     let value = p.unported(from, rbxts.NO_GETTER_SETTER, [func])
     p.finish(from, .Prop { key, value })
 }

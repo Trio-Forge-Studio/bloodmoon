@@ -19,6 +19,15 @@ struct Callable {
     fits: bool = false
 }
 
+/// Whether `expr` has no type only because a name in it is not there, which is reported.
+pub fn Checker.is_lost(c: Checker, a: syntax.Ast, expr: u32) -> bool {
+    match a.nodes[a.skip_down(expr)].data {
+        .Ident(_) => c.b.of[a.skip_down(expr)] == NO_SYM
+        .Member { object: inner, .. } | .Index { object: inner, .. } | .Call { callee: inner, .. } | .New { callee: inner, .. } => c.is_lost(a, inner)
+        _ => false
+    }
+}
+
 /// The type of `expr<type_args>`: that of `expr`, with only the signatures that take them.
 pub fn Checker.type_applied(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, type_args: Vec<u32>) -> u32 {
     let at = id
@@ -26,9 +35,14 @@ pub fn Checker.type_applied(mut c: Checker, a: syntax.Ast, id: u32, expr: u32, t
     if a.nodes[a.parent(at)].data is .Binary { op: .InstanceOf, right, .. } && right == at {
         c.report(id, 2848, "The right-hand side of an 'instanceof' expression must not be an instantiation expression.")
     }
+    let before = c.diags.len()
     let ty = c.expr(a, expr, .None)
     let given: Vec<u32> = []
     for x in type_args { given.push(c.type_node(a, x)) }
+    if ty == ANY && given.len() > 0 && c.diags.len() == before && !c.is_lost(a, expr) {
+        let span = (a.nodes[type_args[0]].start, a.nodes[type_args[type_args.len() - 1]].end)
+        c.report_over(id, .Some(span), 2635, "Type 'any' has no signatures for which the type argument list is applicable.")
+    }
     if ty == ANY || given.len() == 0 { return ty }
     let work = Applying { nodes: type_args.clone(), given: move given }
     let out = c.apply_whole(a, ty, mut work)

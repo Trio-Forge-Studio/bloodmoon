@@ -268,7 +268,14 @@ priv fn Parser.tuple_item(mut p: Parser) -> u32 fails { Syntax } {
         p.pos += 1
         let opt = p.eat(.Question)
         p.pos += 1
+        let at = p.pos
+        let spread = p.eat(.Ellipsis)
         let ty = p.type_expr()?
+        if p.ast.nodes[ty].data is .TJsdoc { ty: .Some(inner), mark: "?", behind: true } {
+            if !spread { p.late(p.ast.nodes[ty].start, p.ast.nodes[ty].end, 5086, "A labeled tuple element is declared as optional with a question mark after the name and before the colon, rather than after the type.") }
+            ty = inner
+        }
+        if spread { p.late(p.toks[at].start, p.behind(), 5087, "A labeled tuple element is declared as rest with a '...' before the name, rather than before the type.") }
         return p.finish(from, .TElem { name: move name, ty, opt, rest })
     }
     let ty = p.type_expr()?
@@ -521,24 +528,35 @@ pub fn Parser.member(mut p: Parser, named: bool) -> u32 fails { Syntax } {
         p.pos += 1
         let key = p.prop_key()?
         let func = p.signature(from, .Method)?
+        if p.ast.nodes[func].data is .Func { type_params, params, ret, .. } { p.check_accessor_parts(p.ast.nodes[key].start, p.ast.nodes[key].end, type_params.count, params, ret is .Some(_), is_get) }
         return p.finish(from, .MAccessor { key, func, is_get })
     }
     let marks = p.modifiers(false)
     let readonly = has_mark(marks, .Readonly)
     if p.at(.LBracket) && p.peek(1) == Tok.Word && p.peek(2) == Tok.Colon {
+        let open = p.pos
+        let known = (p.problems.len(), p.later.len(), p.notes.len())
         p.pos += 3
         let key = p.type_expr()?
+        if p.at(.Comma) || p.at(.Eq) {
+            p.pos = open
+            p.problems.truncate(known.0)
+            p.later.truncate(known.1)
+            p.notes.truncate(known.2)
+            return p.odd_index(from, marks)?
+        }
         p.expect(.RBracket, "]")
         p.check_marks(marks, .IndexSignature, (0, 0), false)
         if !p.eat(.Colon) {
             let at = p.behind()
-            p.late(p.toks[from].start, at, 1021, "An index signature must have a type annotation.")
+            p.late(p.toks[from].start, p.with_separator(), 1021, "An index signature must have a type annotation.")
             let none = p.finish_at(at, at, .TName { name: "", args: [] })
             return p.finish(from, .MIndex { key, value: none, readonly })
         }
         let value = p.type_expr()?
         return p.finish(from, .MIndex { key, value, readonly })
     }
+    if p.at_index() { return p.odd_index(from, marks)? }
     let key = p.prop_key()?
     p.check_marks(marks, .Signature, (p.ast.nodes[key].start, p.ast.nodes[key].end), false)
     let opt = p.eat(.Question)

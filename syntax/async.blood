@@ -14,19 +14,21 @@ pub struct Words {
     pub in_class: bool = false
     /// Right in a static block, where `await` is kept but may not run.
     pub in_static: bool = false
+    /// The function or static block, by the token it starts at, or 0.
+    pub func: u64 = 0
 }
 
 /// Moves into a static block. Answers what to go back to.
 pub fn Parser.enter_static(mut p: Parser) -> Words {
     let old = p.words
-    p.words = Words { awaits: true, nested: true, ambient: old.ambient, in_class: true, in_static: true }
+    p.words = Words { awaits: true, nested: true, ambient: old.ambient, in_class: true, in_static: true, func: p.pos + 1 }
     old
 }
 
 /// Moves into the parameters of a function with these modifiers. Answers what to go back to.
 pub fn Parser.enter_function(mut p: Parser, mods: Mods) -> Words {
     let old = p.words
-    p.words = Words { awaits: mods.is_async, yields: mods.is_gen, nested: true, params: true, ambient: old.ambient, in_class: old.in_class }
+    p.words = Words { awaits: mods.is_async, yields: mods.is_gen, nested: true, params: true, ambient: old.ambient, in_class: old.in_class, func: p.pos + 1 }
     old
 }
 
@@ -61,6 +63,22 @@ pub fn Parser.await_expression(mut p: Parser) -> u32 fails { Syntax } {
     id
 }
 
+/// The `await` of `for await`, if it is there.
+pub fn Parser.for_await(mut p: Parser) -> bool {
+    if !p.at_word("await") { return false }
+    let start = p.toks[p.pos].start
+    let end = p.toks[p.pos].end
+    if !p.words.nested {
+        p.late(start, end, 1432, "Top-level 'for await' loops are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.")
+    } else if p.words.in_static {
+        p.late(start, end, 18038, "'for await' loops cannot be used inside a class static block.")
+    } else if !p.words.awaits {
+        p.late(start, end, 1103, "'for await' loops are only allowed within async functions and at the top levels of modules.")
+    }
+    p.pos += 1
+    true
+}
+
 /// What strict mode, which every module and class is in, keeps for itself.
 const STRICT_WORDS: [str; 9] = ["implements", "interface", "let", "package", "private", "protected", "public", "static", "yield"]
 
@@ -73,7 +91,7 @@ pub fn Parser.keeps(p: Parser, name: str) -> bool {
 /// Moves to the value of a property, which runs outside the function around its class.
 pub fn Parser.enter_property(mut p: Parser) -> Words {
     let old = p.words
-    p.words = Words { nested: true, ambient: old.ambient, in_class: old.in_class, in_static: old.in_static }
+    p.words = Words { nested: true, ambient: old.ambient, in_class: old.in_class, in_static: old.in_static, func: old.func }
     old
 }
 
