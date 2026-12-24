@@ -78,6 +78,8 @@ pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
         }
         .Inter(items) => {
             if c.clash_of(a, ty) is .Some(_) { return ANY_KEY }
+            // `T & {}` may be `never` once `T` is known, so this waits.
+            if items.any({ i => c.t.is_hollow(i) }) && items.any({ i => c.t.parts(i).any({ p => c.t.is_waiting(p) }) }) { return c.t.keyof(ty) }
             let keys: Vec<u32> = []
             for i in items { keys.push(c.keyof(a, i)) }
             c.t.union(keys)
@@ -104,7 +106,10 @@ priv fn Checker.is_key_like(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 }
 
 /// `object[index]`, or nothing when there is no such member.
-pub fn Checker.access(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> {
+pub fn Checker.access(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> { c.access_by(a, object, index, false) }
+
+/// The same, with `undefined` for what only an index signature gives when it is `unsure`.
+pub fn Checker.access_by(mut c: Checker, a: syntax.Ast, object: u32, index: u32, unsure: bool) -> Option<u32> {
     if object == WILD || index == WILD { return .Some(WILD) }
     c.fill_early(a, object)
     if c.t.kinds[object] is .Later(_) { return .Some(object) }
@@ -112,21 +117,21 @@ pub fn Checker.access(mut c: Checker, a: syntax.Ast, object: u32, index: u32) ->
     if c.reduced(a, object) == NEVER { return .Some(NEVER) }
     let fixed = c.t.kinds[object] is .Tuple { .. } && c.is_fixed_index(object, index)
     if c.is_generic_index(a, index) || (!fixed && c.is_generic_object(a, object)) {
-        return .Some(if object == ANY || object == UNKNOWN { object } else { c.t.access(object, index) })
+        return .Some(if object == ANY || object == UNKNOWN { object } else { c.t.access_by(object, index, unsure) })
     }
     let kind = c.t.kinds[index].clone()
     if kind is .Union(items) && index != BOOL {
         let types: Vec<u32> = []
         for i in items {
-            let .Some(ty) = c.access_one(a, object, i) else { return .None }
+            let .Some(ty) = c.access_one(a, object, i, unsure) else { return .None }
             types.push(ty)
         }
         return .Some(c.t.union(types))
     }
-    c.access_one(a, object, index)
+    c.access_one(a, object, index, unsure)
 }
 
-priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> {
+priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u32, unsure: bool) -> Option<u32> {
     if object == ANY { return .Some(ANY) }
     let named = c.key_from(index)
     if named is .Some(n) {
@@ -137,6 +142,7 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
             if is_place(n.0) {
                 let types: Vec<u32> = []
                 for p in c.t.parts(object) { types.push(c.tuple_past(a, p)) }
+                if unsure { types.push(UNDEFINED) }
                 return .Some(c.t.union(types))
             }
         }
@@ -148,7 +154,7 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     }
     if c.is_key_like(a, index) {
         if object == NEVER { return .Some(NEVER) }
-        if c.index_for(a, object, index) is .Some(i) { return .Some(i.ty) }
+        if c.index_for(a, object, index) is .Some(i) { return .Some(if unsure && !c.is_of_enum(object, index) { c.t.union([i.ty, UNDEFINED]) } else { i.ty }) }
         // Nobody may write it, but the bound of a `keyof T` has symbols in it.
         if c.t.is_symbol(index) && c.index_for(a, object, STR) is .Some(i) { return .Some(i.ty) }
         return .None
@@ -305,7 +311,7 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
             let .Some(from) = c.inner_bound(a, object) else { return .None }
             let .Some(by) = c.inner_bound(a, index) else { return .None }
             if from == object && by == index { return .None }
-            let .Some(held) = c.access(a, from, by) else { return .None }
+            let .Some(held) = c.access_by(a, from, by, c.t.unsure.contains(ty)) else { return .None }
             c.inner_bound(a, held)
         }
         .Cond { .. } => {
@@ -327,22 +333,23 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 /// An indexed access worked out further without knowing its type parameters.
 pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let .Access { object, index } = c.t.kinds[ty] else { return .None }
+    let unsure = c.t.unsure.contains(ty)
     if c.t.is_union(index) {
         let out: Vec<u32> = []
-        for i in c.t.parts(index) { out.push(c.access(a, object, i) ?? UNKNOWN) }
+        for i in c.t.parts(index) { out.push(c.access_by(a, object, i, unsure) ?? UNKNOWN) }
         return .Some(c.t.union(out))
     }
     if !c.is_generic_index(a, index) {
         let kind = c.t.kinds[object].clone()
         if kind is .Union(items) {
             let out: Vec<u32> = []
-            for i in items { out.push(c.access(a, i, index) ?? UNKNOWN) }
+            for i in items { out.push(c.access_by(a, i, index, unsure) ?? UNKNOWN) }
             return .Some(c.t.union(out))
         }
         if kind is .Inter(items) {
             let out: Vec<u32> = []
             for i in items {
-                if c.access(a, i, index) is .Some(held) { out.push(held) }
+                if c.access_by(a, i, index, unsure) is .Some(held) { out.push(held) }
             }
             return if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
         }
@@ -379,9 +386,9 @@ pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             if c.simpler(a, ty) is .Some(s) { return .Some(s) }
             if c.known_at(a, ty) is .Some(held) { return .Some(held) }
             if c.limit_of(a, index) is .Some(by) && by != index {
-                if c.access(a, object, by) is .Some(held) { return .Some(c.simpler(a, held) ?? held) }
+                if c.access_by(a, object, by, c.t.unsure.contains(ty)) is .Some(held) { return .Some(c.simpler(a, held) ?? held) }
             }
-            if c.limit_of(a, object) is .Some(from) && from != object { return c.access(a, from, index) }
+            if c.limit_of(a, object) is .Some(from) && from != object { return c.access_by(a, from, index, c.t.unsure.contains(ty)) }
             .None
         }
         .Cond { .. } => c.cond_bound(a, ty)
