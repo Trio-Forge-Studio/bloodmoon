@@ -38,8 +38,8 @@ priv struct Reader {
     /// Whether a file that cannot be read is left out, instead of ending it all.
     lenient: bool = false
     unread: Map<str, str> = Map.new()
-    /// By file: its tree, if it was parsed on its own before its turn.
-    ahead: Map<str, syntax.Ast> = Map.new()
+    /// Trees that were parsed before their turn.
+    ahead: Trees = Trees {}
 }
 
 priv struct Link {
@@ -50,8 +50,8 @@ priv struct Link {
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
 /// `changed` has what stands for the text of some. `lenient` leaves out those that do not parse.
-/// `ahead` has the trees of files that were parsed already, by path.
-pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool, move ahead: Map<str, syntax.Ast>) -> Program needs { std.sys.Fs } fails { Refused } {
+/// `ahead` has the trees of files that were parsed already.
+pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move loader: library.Loader, move changed: Map<str, str>, lenient: bool, move ahead: Trees) -> Program needs { std.sys.Fs } fails { Refused } {
     let r = Reader { ast: move shared, finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead }
     let given = r.loader.files.len()
     for f in c.files {
@@ -126,7 +126,8 @@ priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
 }
 
 priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
-    let early = r.ahead.remove(path)
+    let early = r.ahead.read.remove(path)
+    if early is .None { early = r.ahead.kept.remove(path) }
     if move early is .Some(tree) {
         if tree.files[0].text == text && tree.files[0].origin == origin {
             r.ast.take_file(mut tree, 0)
@@ -150,7 +151,7 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 /// Reads one file, after what it imports.
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
-    let text = if r.changed.lookup(path) is .Some(new) { new } else if r.finder.made.lookup(path) is .Some(new) { new } else if !path.ends_with(".json") && r.ahead.get_view(path) is .Some(tree) { tree.files[0].text.clone() } else { read_file(path)? }
+    let text = if r.changed.lookup(path) is .Some(new) { new } else if r.finder.made.lookup(path) is .Some(new) { new } else if !path.ends_with(".json") && r.ahead.read.get_view(path) is .Some(tree) { tree.files[0].text.clone() } else { read_file(path)? }
     if path.ends_with(".json") {
         let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }
         // To its importers it is a module whose whole is that value.
