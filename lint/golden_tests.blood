@@ -1,0 +1,83 @@
+namespace lint
+
+/// A problem as the `.txt` files of `golden/lint` have it; `oracle-lint/refresh.mjs` says how.
+priv fn line_of(text: str, f: Finding) -> str {
+    let out = "${span(text, f.start, f.end)} ${if f.level == Level.Warn { "warning" } else { "error" }} ${f.name} ${f.text.replace("\n", "⏎")}"
+    if f.fix is .Some(e) { out.push(" => ${span(text, e.start, e.end)} ${std.json.encode(e.text)}") }
+    out
+}
+
+priv fn span(text: str, start: u32, end: u32) -> str {
+    let from = syntax.line_col(text, start)
+    let to = syntax.line_col(text, end)
+    "${from.0}:${from.1}-${to.0}:${to.1}"
+}
+
+/// The rules of the fixture `stem`, each an error.
+priv fn rules_in(stem: str, text: str) -> Config {
+    let first = text.lines()[0].trim().clone()
+    let names: Vec<str> = ["roblox-ts/$stem"]
+    if first.starts_with("// rules: ") {
+        names.clear()
+        let listed = first.replace("// rules: ", "").replace(" ", "")
+        for n in listed.split(",") { names.push(n.clone()) }
+    }
+    Config { active: [Active { rule: r, level: .Error } for r in RULES if names.contains(r.about().name)] }
+}
+
+priv fn read_with(library: syntax.Ast, path: str, text: str) -> syntax.Ast {
+    syntax.parse_file(library.clone(), path, text) catch { syntax.Syntax { .. } => syntax.Ast.new() }
+}
+
+/// What differs between two texts first, line by line.
+priv fn apart(made: str, wanted: str) -> str {
+    let x = made.lines()
+    let y = wanted.lines()
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let one = if i < x.len() { x[i].clone() } else { "nothing" }
+        let two = if i < y.len() { y[i].clone() } else { "nothing" }
+        if one != two { return "line ${i + 1}\n  ours:   $one\n  ESLint: $two" }
+    }
+    "the end"
+}
+
+/// Each `golden/lint/NAME.txt` is what ESLint said of `golden/lint/NAME.ts` with the real
+/// eslint-plugin-roblox-ts, and `NAME.fixed.ts` what its `--fix` left.
+test "the linter says what ESLint says, and repairs what it repairs" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let seen: u64 = 0
+        let wrong: u64 = 0
+        for entry in std.sys.Fs.list("golden/lint")? {
+            let ext = project.source_ext(entry.name)
+            if ext == "" || entry.name.contains(".fixed.") { continue }
+            seen += 1
+            let stem = entry.name[0..entry.name.len() - ext.len()].clone()
+            let text = std.sys.Fs.read_text("golden/lint/${entry.name}")?
+            let config = rules_in(stem, text)
+            let now = text.clone()
+            let shown = ""
+            for round in 0..=ROUNDS {
+                let a = read_with(library, entry.name, now)
+                let at = a.files.len() - 1
+                let c = check.check(a)
+                let found = file(a, mut c, at, config)
+                if round == 0 { for f in found { shown.push("${line_of(now, f)}\n") } }
+                let .Some(next) = fixed(now, found) else { break }
+                if round < ROUNDS { now = next.clone() }
+            }
+            let wanted = std.sys.Fs.read_text("golden/lint/$stem.txt")?
+            if shown != wanted {
+                wrong += 1
+                std.sys.Stdio.eprintln("golden/lint/${entry.name}: ${apart(shown, wanted)}")
+            }
+            let after = "golden/lint/$stem.fixed$ext"
+            let repaired = if std.sys.Fs.exists(after)? { std.sys.Fs.read_text(after)? } else { text.clone() }
+            if now != repaired {
+                wrong += 1
+                std.sys.Stdio.eprintln("golden/lint/${entry.name}, repaired: ${apart(now, repaired)}")
+            }
+        }
+        assert seen > 0 && wrong == 0
+    }
+}

@@ -1,0 +1,54 @@
+namespace lint
+
+const FALSY: str = "0, NaN, and \"\" are falsy in TS. If intentional, disable this rule by placing `\"roblox-ts/lua-truthiness\": \"off\"` in your eslint.config file in the \"rules\" object."
+
+/// `roblox-ts/lua-truthiness`: conditions that are false in TypeScript for 0, NaN or "", which are
+/// true in Luau.
+priv fn lua_truthiness(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .If { cond, .. } | .While { cond, .. } | .Do { cond, .. } | .Cond { cond, .. } => l.condition(a, mut c, cond)
+        .For { cond: .Some(cond), .. } => l.condition(a, mut c, cond)
+        .Unary { op: .Not, expr } => l.truthy(a, mut c, expr)
+        .Binary { op: .And | .Or, left, .. } => l.truthy(a, mut c, left)
+        .Binary { op: .Nullish, right, .. } => {
+            if a.nodes[around(a, id)].data is .If { .. } { l.truthy(a, mut c, right) }
+        }
+        _ => {}
+    }
+}
+
+/// The operands of `&&`, `||` and `??` are looked at on their own.
+priv fn Look.condition(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    if a.nodes[bare(a, id)].data is .Binary { op: .And | .Or | .Nullish, .. } { return }
+    l.truthy(a, mut c, id)
+}
+
+priv fn Look.truthy(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let at = bare(a, id)
+    let .Some(ty) = type_at(c, at) else { return }
+    if may_be_falsy(mut c, a, constrained(mut c, a, ty)) { l.report(a, at, FALSY, .None) }
+}
+
+/// Whether a value of `ty` may be 0, NaN or "", as far as its type tells.
+priv fn may_be_falsy(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if may_be_falsy(mut c, a, i) { return true }
+            }
+            false
+        }
+        .Any | .Unknown | .Param { .. } | .Access { .. } => true
+        .Str | .Tpl { .. } | .Casing { .. } | .Num => true
+        .StrLit { value, .. } => value == ""
+        .NumLit { text, .. } => is_zero(text)
+        .EnumLit { value: .Text(value), .. } => value == ""
+        .EnumLit { value: .Number(text), .. } => is_zero(text)
+        // The value of a member that the program works out is any number to TypeScript.
+        .EnumLit { .. } => true
+        _ => is_empty_object(mut c, a, ty)
+    }
+}
+
+priv fn is_zero(text: str) -> bool { (std.num.parse_f64(text) catch { std.Malformed { .. } => 1.0 }) == 0.0 }
