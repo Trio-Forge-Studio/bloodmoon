@@ -31,7 +31,7 @@ declare const e: string; enum E { [e] = 1, ["a"] = 2 }⏎export {};
 const v = { set [e](v) { } }⏎class C { set [e](v) { } set "a"(v) { } set 1(v) { } set 'b'(v) {} get "x"(); }⏎export {};
 let v: { [e: number]: string; [e]: number };⏎export {};
 declare const e: string; let v: { [e: number]: string; [e]: number };⏎export {};
-Foo<T>();⏎class Foo<T> {}⏎class T {}⏎Foo<T>.Bar<T>();⏎export {}; // wording: the class as `typeof` it
+Foo<T>();⏎class Foo<T> {}⏎class T {}⏎Foo<T>.Bar<T>();⏎export {};
 export {}; const x = module("a"); const y = require("a"); const z = process; const w = Buffer; let v: Buffer; module; $; describe(); Bun; document; Promise2;
 export {}; const o: {} = {}; const i: { (): void } = o; let ob: Object = {}; const j: { (): void } = ob; const k: { a: 1 } = ob; const l: string = ob;
 export {}; 1 >/**/> 2; 1 > > 2; 1 >> > 2;
