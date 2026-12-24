@@ -274,7 +274,7 @@ const l: undefined = k({ a: 1, b: 2 }, "a");
 // ---
 function m<T extends object>(o: T, f: <K extends keyof T>(k: K, v: T[K]) => void) { for (const [k, v] of pairs(o)) { f(k as keyof T, v as T[keyof T]); } }
 // ---
-type Dist<T> = T extends unknown ? T[] : never; const n: undefined = undefined! as Dist<1 | 2>; // wording: shown without its alias
+type Dist<T> = T extends unknown ? T[] : never; const n: undefined = undefined! as Dist<1 | 2>;
 // ---
 type NoDist<T> = [T] extends [unknown] ? T[] : never; const n1: undefined = undefined! as NoDist<1 | 2>;
 // ---

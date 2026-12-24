@@ -92,7 +92,7 @@ namespace Ns { export const a = 1; export const b = "x"; } type Names<T> = { [X 
 // ---
 class K { static s = 1; static t = "x"; i = 1; } type Names<T> = { [X in keyof T]: X }[keyof T]; const b: undefined = undefined as unknown as Names<typeof K>;
 // ---
-enum En { A, B = "b" } type Names<T> = { [X in keyof T]: X }[keyof T]; const c: undefined = undefined as unknown as Names<typeof En>; // wording: shown without its alias
+enum En { A, B = "b" } type Names<T> = { [X in keyof T]: X }[keyof T]; const c: undefined = undefined as unknown as Names<typeof En>;
 // ---
 namespace Ns { export const a = 1; export const b = "x"; } type Opt<T> = { [X in keyof T]?: T[X] }; const d: Opt<typeof Ns> = {};
 // ---
