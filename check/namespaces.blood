@@ -224,16 +224,44 @@ pub fn Bound.write_member(mut b: Bound, a: syntax.Ast, id: u32) {
 pub fn Bound.declare_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     let .ImportAlias { name, mods, .. } = a.nodes[id].data else { return }
     let .Ident(text) = a.nodes[name].data else { return }
-    if b.held(text, .Value) is .Some(_) || b.held(text, .Type) is .Some(_) || b.held(text, .Space) is .Some(_) {
-        b.report(id, 2440, "Import declaration conflicts with local declaration of '$text'.")
-        return
+    let meanings: Vec<Meaning> = [.Value, .Type, .Space]
+    for what in meanings {
+        let .Some(old) = b.held(text, what) else { continue }
+        if !(b.syms[old].kind is .ImportAlias) { continue }
+        b.report_once(declared_as(a, b.syms[old].decls[0], text), 2300, "Duplicate identifier '$text'.")
+        return b.report_once(name, 2300, "Duplicate identifier '$text'.")
     }
+    let olds = [b.held(text, .Value), b.held(text, .Type), b.held(text, .Space)]
     let sym = b.symbol(text, .ImportAlias, id, mods.exported)
-    b.put(text, .Value, sym)
-    b.put(text, .Type, sym)
-    b.put(text, .Space, sym)
+    for i in 0..3 {
+        if olds[i] is .Some(_) { b.alias_clashes.push(Clash { name: id, sym, what: meanings[i] }) } else { b.put(text, meanings[i], sym) }
+    }
     b.of[name] = sym
     b.aliases.insert(sym, Target {})
+}
+
+/// Whether another of `stmts` declares the name of the alias `id` too.
+pub fn Bound.has_rival(b: Bound, a: syntax.Ast, id: u32, stmts: Vec<u32>) -> bool {
+    let .ImportAlias { name, .. } = a.nodes[id].data else { return false }
+    let text = a.text(name)
+    for s in stmts {
+        if s != id && !(a.nodes[s].data is .ImportAlias { .. }) && declares(a, s).0.any({ n => a.text(n) == text }) { return true }
+    }
+    false
+}
+
+/// Reports the aliases that stand for something their name means already.
+pub fn Bound.check_alias_clashes(mut b: Bound) {
+    for clash in b.alias_clashes.clone() {
+        let .Some(to) = b.aliases.get_view(clash.sym) else { continue }
+        if !to.done { continue }
+        let meant = match clash.what {
+            .Value => to.value
+            .Type => to.ty
+            .Space => to.space
+        }
+        if meant is .Some(_) { b.report_once(clash.name, 2440, "Import declaration conflicts with local declaration of '${b.syms[clash.sym].name}'.") }
+    }
 }
 
 /// What `sym` stands for: itself, or what the alias it is was given.
