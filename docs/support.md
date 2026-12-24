@@ -120,7 +120,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 - In declarations: an inferred type that is an intersection or a spread
   object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, computed names, names declared in a function, and comments between the words of a type. Write the
+  that extends an expression, class expressions and classes nothing exports, names in brackets that are not a constant or a symbol, interfaces and enums declared in a function, and comments between the words of a type. Write the
   type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
