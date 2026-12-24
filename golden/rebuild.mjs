@@ -166,6 +166,12 @@ function edit(dir, first, cases, n, isWrong) {
 			return [`remove ${f}`, gone(f)];
 		},
 		() => {
+			const data = own.filter(f => /^src\/.*\.json$/.test(f));
+			if (data.length === 0) return ["nothing", () => {}];
+			const f = pick(data);
+			return [`break ${f}`, put(f, "{")];
+		},
+		() => {
 			const f = pick(own);
 			const to = f.replace(/([^/]*?)(\.[^/]*)$/, `$1${n}$2`);
 			return [`rename ${f} to ${to}`, side => fs.renameSync(path.join(side, f), path.join(side, to))];

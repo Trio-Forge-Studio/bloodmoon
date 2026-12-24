@@ -142,3 +142,26 @@ test "what changes under a build that did not read it is seen by the next" {
         }
     }
 }
+
+test "a build that is refused tells what it did not read" {
+    let shared = provide { std.sys.Host } { installed()? }
+    let disk = std.sync.Shared.new_mutex<Disk>(Disk {})
+    defer std.sync.Shared.release_mutex(move disk)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        provide { Ticking(disk.share()) } {
+            lay()?
+            write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"resolveJsonModule\": true } }")?
+            write_at("$HOME/src/data.json", "{ \"x\": 1 }")?
+            write_at("$HOME/src/uses.ts", "import data from \"./data.json\";\nprint(data.x);\n")?
+            assert once(shared).text == ""
+            write_at("$HOME/src/a.ts", "export const a = 2;\n")?
+            assert once(shared).text == ""
+            write_at("$HOME/src/data.json", "{")?
+            let _ = read_since(disk)
+            assert once(shared).text.contains("not a JSON file")
+            assert !read_since(disk).contains("$HOME/src/uses.ts")
+            write_at("$HOME/src/uses.ts", "print(1);\n")?
+            assert once(shared).text == ""
+        }
+    }
+}
