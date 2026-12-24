@@ -8,7 +8,7 @@
 # 1. questions.luau, once, in edit mode.
 # 2. trial.rbxlx, five times: does a script in Run mode get its result out, and how often is it lost?
 # 3. player.rbxlx, once, in Play mode: when do the events of a character fire?
-# 4. more.luau in edit mode and more.rbxlx in Play mode, once each: what the answers to 1 and 3 left open. Not run yet.
+# 4. more.luau in edit mode and more.rbxlx in Play mode, once each: what the answers to 1 and 3 left open.
 # `results/` has what it said on 24 December 2026.
 # Every Studio it started is ended again by its process id. One that is open already is left alone.
 param([string]$Only = '')
@@ -16,6 +16,8 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $command = (Get-ItemProperty -Path 'Registry::HKEY_CLASSES_ROOT\roblox-studio\shell\open\command').'(default)'
 $studio = [regex]::Match($command, '^"([^"]+)"').Groups[1].Value
 if (-not (Test-Path $studio)) { Write-Error "Studio was not found: $command"; exit 1 }
+# Studio writes UTF-8; Windows PowerShell would read and print it as something else.
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $work = Join-Path $env:TEMP ("bloodmoon-studio-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory $work | Out-Null
 
@@ -39,12 +41,12 @@ function Invoke-Trial($name, $from, $script, $last, $seconds) {
 		$how += ', had to be ended'
 	}
 	"== {0}: {1}, {2:n1} s" -f $name, $how, $took
-	if (Test-Path $log) { Get-Content $log } else { '(no output file)' }
+	if (Test-Path $log) { Get-Content $log -Encoding UTF8 } else { '(no output file)' }
 }
 
 Invoke-Trial 'questions' 'trial.rbxlx' 'questions.luau' 'END OF THE QUESTIONS' 90
 1..5 | ForEach-Object { Invoke-Trial "trial$_" 'trial.rbxlx' 'start.luau' 'TRIAL END' 60 }
-Invoke-Trial 'player' 'player.rbxlx' 'start.luau' 'TRIAL END' 90
+Invoke-Trial 'player' 'player.rbxlx' 'start.luau' 'TRIAL END' 120
 Invoke-Trial 'more' 'trial.rbxlx' 'more.luau' 'END OF THE QUESTIONS' 90
 Invoke-Trial 'more-play' 'more.rbxlx' 'start.luau' 'TRIAL END' 120
 Remove-Item -Recurse -Force $work

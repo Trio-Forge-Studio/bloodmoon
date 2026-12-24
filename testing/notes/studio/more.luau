@@ -254,8 +254,15 @@ show("tween read only", function() return tweens:Create(part, second, { ClassNam
 local value = Instance.new("NumberValue")
 local tween = tweens:Create(value, second, { Value = 1 })
 tween.Completed:Connect(function(state) print("tween in edit mode ended", state.Name) end)
+local started = os.clock()
 tween:Play()
 task.wait(1)
 print("tween in edit mode", tween.PlaybackState.Name, value.Value)
+-- After a second it may not have moved yet.
+while tween.PlaybackState ~= Enum.PlaybackState.Completed and os.clock() - started < 15 do
+	task.wait(0.1)
+end
+print("tween in edit mode, later", string.format("%.1f s", os.clock() - started), tween.PlaybackState.Name, value.Value)
+task.wait(0.5)
 -- In two parts, as the output begins with this source.
 print("END OF THE " .. "QUESTIONS")

@@ -15,5 +15,10 @@ if type(result) == "table" then
 else
 	print("TRIAL result", result)
 end
+-- The game may still run after a "nil". Studio quits when this script ends, so leave it the time to say its answers.
+if result == nil and game:GetService("ServerScriptService"):FindFirstChild("PlayerQuestions") then
+	task.wait(60)
+	print("TRIAL waited", string.format("%.2f s", os.clock() - began))
+end
 -- In two parts, as the output begins with this source.
 print("TRIAL " .. "END")
