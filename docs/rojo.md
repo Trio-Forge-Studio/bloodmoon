@@ -94,8 +94,12 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 
 ## How far it is
 
-Instances, values and the database are there. `pack` and `sourcemap` read a project with everything in it, with `--watch`
-too, and give what Rojo gives for the projects of `golden/place`. `serve` is not there.
+`pack` and `sourcemap` work, with `--watch` too. They read everything that "First version" lists, and give what Rojo 7.8.1
+gives: the same XML byte for byte, the same chunks in a binary file, the same sourcemap, and the same projects refused. That holds for the
+projects of `golden/place`, for the test files of rbx-dom, and for the 104 project files of 65 public repositories. The compressed
+bytes of a binary file are others, as they come from another LZ4.
+
+`serve` and `-w --serve` are not there yet, nor is anything under "Later, or not at all".
 
 `node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
 `node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.
@@ -104,7 +108,11 @@ What is not as in Rojo, on purpose:
 
 - With `--watch`, a sourcemap is also made again when only a name in the project file or a `.meta.json` has changed. Rojo
   waits for the next script that comes or goes.
-- A `.meta.json` with the property `Name` is read without it, with a warning. Rojo writes the name twice.
-- In a `.model.json` the property `Name` is refused. Rojo writes the name twice.
-- YAML that begins with a byte order mark or a tab, and a day in TOML that no month has, are refused. Rojo takes them.
+- A `.meta.json` with the property `Name` is read without it, with a warning. In a `.model.json` it is refused. Rojo writes the name twice.
+- When a model is the whole project and is written as a model again, a reference in it to its top instance stays one, and
+  an empty reference of its top instance is written. Rojo writes the number of an instance that is not there, and leaves the empty one out.
 - A project file without a name that is not called `default.project.json` is refused. Rojo ends with a crash.
+- YAML that begins with a byte order mark or a tab, or says it is of version 3, is refused, and so are a day in TOML that no
+  month has and `+0x1`. Rojo takes them.
+- YAML with a tab after `a:`, a number in TOML that is too large, as `1e400`, and XML with a prefix that nothing declares are
+  taken. Rojo refuses them.
