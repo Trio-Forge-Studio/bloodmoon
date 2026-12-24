@@ -63,3 +63,74 @@ event:Fire(2)
 for _, seconds in { 0.01, 0, 0.005 } do
 	task.delay(seconds, print, "delay", seconds)
 end
+
+-- Easing, at places where the usual formulas differ from others.
+local tweens = game:GetService("TweenService")
+for _, style in { "Exponential", "Elastic", "Back", "Bounce", "Circular" } do
+	for _, way in { "In", "Out", "InOut" } do
+		local line = {}
+		for _, alpha in { 0, 0.001, 0.25, 0.5, 0.75, 0.999, 1 } do
+			table.insert(line, string.format("%.9g", tweens:GetValue(alpha, (Enum.EasingStyle :: any)[style], (Enum.EasingDirection :: any)[way])))
+		end
+		print("easing", style, way, table.concat(line, " "))
+	end
+end
+
+-- Those whose name is not that of the class.
+for _, class in string.split("BindableEvent BindableFunction RemoteEvent RemoteFunction IntValue ObjectValue CFrameValue SpecialMesh BlockMesh CylinderMesh WedgePart CornerWedgePart TrussPart MeshPart Part Humanoid Camera Sound Weld Motor6D UICorner Folder Model Tool", " ") do
+	local name = Instance.new(class :: any).Name
+	if name ~= class then
+		print("name of a new", class, "=>", name)
+	end
+end
+
+local int = Instance.new("IntValue")
+for _, given in { 1.5, 2.5, -1.5, 1.9, -1.9 } do
+	int.Value = given
+	print("IntValue", given, "=>", int.Value)
+end
+
+local folder = Instance.new("Folder")
+folder.AttributeChanged:Connect(function(name) print("AttributeChanged", name, (folder :: any):GetAttribute(name)) end)
+folder:SetAttribute("same", 1)
+folder:SetAttribute("same", 1)
+for _, name in { "a b", "RBXa", "", string.rep("a", 101) } do
+	show(`attribute "{string.sub(name, 1, 10)}"`, function() folder:SetAttribute(name, 1) end)
+end
+show("attribute table", function() folder:SetAttribute("a", {} :: any) end)
+show("attribute instance", function() folder:SetAttribute("a", folder :: any) end)
+
+local part = Instance.new("Part")
+show("property type", function() (part :: any).Anchored = 1 end)
+show("property CFrame", function() (part :: any).CFrame = 1 end)
+show("property enum", function() (part :: any).Material = "Nothing" end)
+show("property read only", function() (part :: any).ClassName = "x" end)
+show("callback read", function() return (Instance.new("BindableFunction") :: any).OnInvoke end)
+show("callback not a function", function() (Instance.new("BindableFunction") :: any).OnInvoke = 1 end)
+
+local passed = Instance.new("BindableFunction")
+passed.OnInvoke = function(value)
+	for key, held in value do
+		print("through a bindable", type(key), tostring(key), "=>", tostring(held))
+	end
+end
+passed:Invoke({ [true] = 1, [Enum.KeyCode.A] = 2 } :: any)
+passed:Invoke({ [2] = "two", [5] = "five" })
+passed:Invoke({ "one", key = "lost?" } :: any)
+show("cyclic", function() local t = {} :: any t.t = t passed:Invoke(t) end)
+
+local http = game:GetService("HttpService")
+print("GUID", http:GenerateGUID())
+for name, value in { vector = Vector3.one, hole = { [1] = 1, [3] = 3 }, infinity = math.huge, nan = 0 / 0, empty = {}, mixed = { 1, a = 2 } } :: any do
+	show("JSON " .. name, function() return http:JSONEncode(value) end)
+end
+show("JSON bad", function() return http:JSONDecode("{") end)
+
+-- A tween with a delay that repeats: when does it start again?
+task.spawn(function()
+	local from = os.clock()
+	local value = Instance.new("NumberValue")
+	local tween = tweens:Create(value, TweenInfo.new(0.5, Enum.EasingStyle.Linear, Enum.EasingDirection.In, 2, false, 0.5), { Value = 1 })
+	tween.Completed:Connect(function(state) print("tween ends", state.Name, string.format("%.2f", os.clock() - from)) end)
+	tween:Play()
+end)
