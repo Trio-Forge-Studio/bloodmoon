@@ -82,7 +82,11 @@ priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock,
     let round: u64 = 0
     loop {
         let read = project.read_sources(want.dir, changed.clone())?
-        if config is .None { config = .Some(config_of(settings.find(read.dir)?)?) }
+        if config is .None {
+            let first = config_of(settings.find(read.dir)?)?
+            first.scopes = scopes_of(read.type_roots, read.aliases)
+            config = .Some(move first)
+        }
         let rules = config ?? usual()
         let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
         let places = [i for i in 0..a.files.len() if is_meant(a.files[i].path, read.dir, read.files, only) && !rules.leaves(a.files[i].path)]
@@ -99,7 +103,7 @@ priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock,
                 continue
             }
             let own = file(a, mut c, i, rules)
-            if want.fix && round < ROUNDS && fixed(a.files[i].text, own) is .Some(text) {
+            if want.fix && round < ROUNDS && repaired(a.files[i].path, a.files[i].text, own) is .Some(text) {
                 changed.insert(a.files[i].path.clone(), text.clone())
                 is_fixed = true
             }

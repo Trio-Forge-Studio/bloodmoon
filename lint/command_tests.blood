@@ -1,0 +1,19 @@
+namespace lint
+
+priv fn put(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "/work/game/$name"
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+test "a rule sees the scopes of the project" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        put("package.json", "{ \"name\": \"game\" }")?
+        put("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\", \"node_modules/@gone\"], \"paths\": { \"@shared/*\": [\"./src/*\"] }, \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
+        for p in ["types", "compiler-types"] { put("node_modules/@rbxts/$p/index.d.ts", "")? }
+        put("bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-undeclared-scope\": \"warn\" } } }")?
+        put("src/a.ts", "import {} from \"@rbxts/types\";\nimport {} from \"@shared/b\";\nimport {} from \"@other/c\";\nimport {} from \"@gone/d\";\n")?
+        let done = run(Asked { dir: "/work/game" })?
+        assert std.text.join([f.text.clone() for f in done.found], "\n") == "You can only use npm scopes that are listed in your typeRoots.\nScope @gone is declared in typeRoots but was not found at /work/game/node_modules/@gone."
+    }
+}

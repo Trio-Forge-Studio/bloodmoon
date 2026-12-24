@@ -1,0 +1,50 @@
+namespace lint
+
+/// `roblox-ts/no-post-fix-new`: `X.new()`, as Luau writes it, where `X` has no such method.
+priv fn no_post_fix_new(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Call { callee, opt, .. } = a.nodes[id].data else { return }
+    let at = bare(a, callee)
+    let .Member { object, name, .. } = a.nodes[at].data else { return }
+    // `(a?.new)()` makes the plugin fail.
+    if name != "new" || (callee != at && a.in_chain(at)) { return }
+    let made = bare(a, object)
+    let .Some(ty) = type_at(c, a, made) else { return }
+    if has_method(mut c, a, ty, name) { return }
+    let is_plain = a.nodes[made].data is .Ident(_) || (a.nodes[made].data is .Member { .. } && !a.in_chain(made) && !holds_call(a, made))
+    let text = a.text(made)
+    let whole = a.files[l.file].text
+    let rest = whole[a.nodes[callee].end..a.nodes[id].end]
+    let fix = if is_plain { "new $text$rest" } else { "new ($text)$rest" }
+    // `new` always makes something: nothing does what a `?.` before the call did.
+    // What has a `new` that may be called after all is no class.
+    let has_fix = !opt && !a.in_chain(at) && !(a.nodes[made].data is .Super) && !may_have(mut c, a, ty, name)
+    l.report(a, id, "Calling .new() on objects without a .new() method is probably a mistake. Use `new X()` instead.", if has_fix { instead(a, id, fix) } else { .None })
+}
+
+/// Whether a call begins the members `id`: `new f().A()` makes `f`.
+priv fn holds_call(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Member { object, .. } | .Index { object, .. } => holds_call(a, object)
+        .NonNull(inner) => holds_call(a, inner)
+        .Call { .. } | .ImportCall(_) => true
+        _ => false
+    }
+}
+
+/// Whether some value of `ty` has anything called `name`.
+priv fn may_have(mut c: check.Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    for p in c.t.parts(ty) {
+        if c.prop(a, p, name) is .Some(_) || c.index_by_name(a, p, name) is .Some(_) { return true }
+    }
+    false
+}
+
+/// Whether every value of `ty` has a function `name`.
+priv fn has_method(mut c: check.Checker, a: syntax.Ast, ty: u32, name: str) -> bool {
+    if c.t.kinds[ty] is .Later { .. } { return true }
+    let .Some(p) = c.prop(a, ty, name) else { return false }
+    let held = c.read_type(p)
+    // An intersection is no object to the plugin, and an optional method may be missing.
+    let is_object = c.t.parts(held).any { x => c.t.kinds[x] is .Object(_) | .Ref { .. } | .ClassOf { .. } | .Mapped { .. } }
+    is_object && c.calls_of(a, held).len() > 0
+}

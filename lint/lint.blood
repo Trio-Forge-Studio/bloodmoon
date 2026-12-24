@@ -7,7 +7,7 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
     let rules = config.rules_for(said)
     let checked = a.files[file].origin == syntax.Origin.Module
     if !checked { rules.retain { r => !r.rule.about().typed } }
-    let l = Look { file, rules: move rules }
+    let l = Look { file, rules: move rules, scopes: config.scopes.clone() }
     // Rules look at each node before those inside it, as ESLint walks.
     let left: Vec<u32> = [a.files[file].root]
     let kids: Vec<u32> = []
@@ -54,6 +54,27 @@ pub fn fixed(text: str, found: Vec<Finding>) -> Option<str> {
     .Some(out)
 }
 
+/// [[fixed]], without the fixes that would leave a file at `path` that does not parse. That is the
+/// mistake of a rule, but not one to write to a file.
+pub fn repaired(path: str, text: str, found: Vec<Finding>) -> Option<str> {
+    let .Some(all) = fixed(text, found) else { return .None }
+    let known = mistakes(path, text)
+    if mistakes(path, all) <= known { return .Some(all) }
+    let kept: Vec<Finding> = []
+    for f in found {
+        if f.fix is .None { continue }
+        kept.push(f.clone())
+        if fixed(text, kept) is .Some(now) && mistakes(path, now) > known { kept.truncate(kept.len() - 1) }
+    }
+    fixed(text, kept)
+}
+
+/// How many mistakes of syntax `text` has.
+priv fn mistakes(path: str, text: str) -> u64 {
+    let a = syntax.parse_file(syntax.Ast.new(), path, text) catch { syntax.Syntax { .. } => { return std.u64.MAX } }
+    a.problems.len()
+}
+
 /// How often a file is looked at again after its fixes, at most, as in ESLint.
 pub const ROUNDS: u64 = 10
 
@@ -62,4 +83,15 @@ priv fn edit(start: u32, end: u32, text: str) -> Finding { Finding { start, end,
 test "fixes that touch wait for the next round" {
     assert fixed("abcdef", [edit(4, 5, "E"), edit(0, 2, "X"), edit(2, 3, "no")]) == .Some("XcdEf")
     assert fixed("abc", []) is .None
+}
+
+test "a fix that breaks the file is left out, and the others are made" {
+    let text = "f(a.b, c, d);\n"
+    let bad = edit(2, 5, "(a")
+    assert repaired("a.ts", text, [edit(7, 8, "x"), bad.clone(), edit(10, 11, "y")]) == .Some("f(a.b, x, y);\n")
+    assert repaired("a.ts", text, [bad]) is .None
+    assert repaired("a.ts", text, [edit(7, 8, "x")]) == .Some("f(a.b, x, d);\n")
+    // Two that are only right together.
+    assert repaired("a.ts", text, [edit(2, 2, "("), edit(11, 11, ")")]) == .Some("f((a.b, c, d));\n")
+    assert repaired("a.ts", text, []) is .None
 }
