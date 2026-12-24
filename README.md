@@ -121,8 +121,9 @@ files' times instead, which sees every save at once but keeps the processor busy
 
 [`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
 
-When nothing changed since the last build, Bloodmoon says what that one said and stops. For this it
-keeps a small file in `node_modules/.cache/bloodmoon`, which you can delete at any time.
+When nothing changed since the last build, Bloodmoon says what that one said and stops. After a
+change it compiles only the files the change can reach, as yet without Flamework and `declaration`.
+For this it keeps two small files in `node_modules/.cache/bloodmoon`, which you can delete at any time.
 
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:

@@ -12,13 +12,7 @@ pub struct Site {
 }
 
 /// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
-/// `shared` stands for the declarations of its packages when it is given.
-pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> Problems needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
-    let held = Held { given: shared.clone() }
-    build_with(cmd, mut held)?
-}
-
-/// [[build]], taking over what is in `held`, and leaving there what the next build can use.
+/// It takes over what is in `held`, and leaves there what the next build can use.
 pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let notes = Problems {}
     try { run(cmd, mut held, mut notes)? } catch {
@@ -299,8 +293,12 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         wrong.join(p.problems)
     }
     let order = in_turn(p, turns)
+    // Not yet for what a transformer makes, nor for declarations.
+    let now: Option<Past> = if held.is_partial && c.transformers.len() == 0 && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
+    held.anew = order.len()
+    let kept: Option<Vec<Lowered>> = if now is .Some(known) { held.remake(c.path, known, p, router, site.options) } else { .None }
     // Declarations name the parts of unions, in the order one checker makes them.
-    let grouped = if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
+    let grouped = if kept is .Some(files) { Option.Some(Grouped.Done(files.clone())) } else if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
     if grouped is .Some(.Done(files)) {
         for f in files {
             if !wrong.is_clear() { break }
@@ -309,6 +307,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
             made.files.push((translator.output(p.ast.files[f.file].path), f.text.clone()))
         }
         wrong.settle()?
+        if now is .Some(known) { held.note(c.path, known, p, files) }
         notes.join(wrong)
         return made
     }
@@ -321,6 +320,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     for i in 0..p.ast.files.len() {
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
     }
+    let lowered: Vec<Lowered> = []
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
         wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives)))
@@ -331,9 +331,11 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
         made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
+        if now is .Some(_) { lowered.push(Lowered { file: i, text: done.code.clone(), diags: [], warnings: done.warnings.clone() }) }
         checker = move done.checker
     }
     wrong.settle()?
+    if now is .Some(known) { held.note(c.path, known, p, lowered) }
     if c.declares() {
         name_packages(mut p.ast, site.modules)
         for i in p.order {

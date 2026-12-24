@@ -1,0 +1,35 @@
+namespace project
+
+priv fn shape_of(text: str) -> str fails { syntax.Syntax } { shape(syntax.parse_as(syntax.Ast.new(), "/a.ts", text, .Module)?, 0) }
+
+priv fn is_same(before: str, after: str) -> bool fails { syntax.Syntax } { shape_of(before)? == shape_of(after)? }
+
+test "what importers cannot see is not in the shape" {
+    let base = "import { a } from \"./a\";\nexport function f(x: number): number { return x + a; }\nfunction own() { return 1; }\nprint(own());\n"
+    assert is_same(base, "$base\nconst extra = 5;\n")?
+    assert is_same(base, base.replace("x + a", "x - a"))?
+    assert is_same("export class A { m(): void { print(1); } }", "export class A { m(): void { let x = 2; x += 1; } }")?
+    assert is_same("export const f = (): number => 1;", "export const f = (): number => 2;")?
+    assert is_same("interface Own { a: 1 }\nexport const x = 1;", "interface Own { a: 2 }\nexport const x = 1;")?
+}
+
+test "what importers may see is in the shape" {
+    let pairs: [(str, str); 15] = [
+        ("export const x = 1;", "export const x = 2;"), ("export function f() { return 1; }", "export function f() { return \"\"; }"),
+        ("export function f(): number { return 1; }", "export function f(): string { return \"\"; }"),
+        // Through names that are not exported.
+        ("type T = 1;\nexport type U = T;", "type T = 2;\nexport type U = T;"), ("const y = 1;\nexport const x = y;", "const y = 2;\nexport const x = y;"),
+        ("const { y } = { y: 1 };\nexport { y };", "const { y } = { y: 2 };\nexport { y };"),
+        ("import { T } from \"./a\";\nexport type U = T;", "import { T } from \"./b\";\nexport type U = T;"),
+        ("import * as N from \"./a\";\nexport type U = N.T;", "import * as N from \"./b\";\nexport type U = N.T;"),
+        ("export * from \"./a\";", "export * from \"./b\";"), ("class A {}\nexport default A;", "class A { x = 1; }\nexport default A;"),
+        // A constructor gives fields their types.
+        ("export class A { x; constructor() { this.x = 1; } }", "export class A { x; constructor() { this.x = \"\"; } }"),
+        // What runs can change what is known.
+        ("let y: string | number = 1;\nexport const x = y;", "let y: string | number = 1;\nconst z = (y = \"\");\nexport const x = y;"),
+        ("const y = [];\nexport const x = y;", "const y = [];\nconst z = y.push(1);\nexport const x = y;"),
+        ("function f(): void {}\nf.x = 1;\nexport { f };", "function f(): void {}\nf.x = \"\";\nexport { f };"),
+        ("export const x = 1;", "export let x = 1;")
+    ]
+    for p in pairs { assert !is_same(p.0, p.1)? }
+}
