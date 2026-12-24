@@ -12,3 +12,7 @@ interface Purchase {
 }
 type Event = Kill | Purchase;
 export type Unstamped = Event extends infer E ? (E extends Event ? Omit<E, "at"> : never) : never;
+
+// The same with the keys written out: `Exclude<keyof E, "at">` is a subset of `keyof E`. Bloodmoon
+// reports TS2344 "Type 'a conditional type' does not satisfy the constraint 'keyof E'".
+export type Picked = Event extends infer E ? (E extends Event ? Pick<E, Exclude<keyof E, "at">> : never) : never;
