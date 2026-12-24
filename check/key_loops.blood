@@ -1,0 +1,27 @@
+namespace check
+
+// `for (const key in object)`, which roblox-ts refuses once its types are right. The tree has it as
+// a loop over an empty string, beside the object.
+
+/// The object whose keys the loop `id` goes over.
+pub fn keyed_object(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[a.parent(id)].data {
+        .Refused { why, kids } if why == rbxts.NO_FOR_IN_STATEMENT && kids[1] == id => .Some(kids[0])
+        _ => .None
+    }
+}
+
+/// Reports the object of the loop `id` when it has no keys to go over.
+pub fn Checker.check_keyed(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Some(object) = keyed_object(a, id) else { return }
+    if a.nodes[id].data is .ForOf { init, .. } && a.nodes[init].data is .Var { decls, .. } {
+        for d in decls {
+            if a.nodes[d].data is .Decl { name, .. } && a.nodes[name].data is .ArrPat(_) | .ObjPat(_) { c.report(name, 2491, "The left-hand side of a 'for...in' statement cannot be a destructuring pattern.") }
+        }
+    }
+    let ty = c.non_null(c.node_ty[object])
+    let fits = c.t.parts(ty).all { p => c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. } || c.assignable(a, p, NON_PRIMITIVE) }
+    if ty == NEVER || !fits {
+        c.report(object, 2407, "The right-hand side of a 'for...in' statement must be of type 'any', an object type or a type parameter, but here has type '${c.shown(a, ty)}'.")
+    }
+}

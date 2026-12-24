@@ -4,6 +4,7 @@ namespace check
 pub fn Checker.module_statement(mut c: Checker, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .ExportDefault(expr) | .ExportEquals(expr) => {
+            if in_namespace(a, id) { return }
             // The name of a type alone is no value to check.
             let names_type = a.nodes[expr].data is .Ident(_) && c.b.of[expr] == NO_SYM
             if names_type { return }
@@ -110,9 +111,11 @@ pub fn Checker.import_call(mut c: Checker, a: syntax.Ast, id: u32, args: Vec<u32
     if args.len() == 1 && a.nodes[args[0]].data is .Str(_) {
         if linked(a, args[0]) == NO_SYM { return ANY }
         given = c.whole_of(a, args[0]) ?? ANY
-    } else if args.len() == 1 && !c.assignable(a, c.node_ty[args[0]], STR) {
-        c.report(args[0], 7036, "Dynamic import's specifier must be of type 'string', but here has type '${c.shown(a, c.node_ty[args[0]])}'.")
-    } else if args.len() != 1 {
+    } else if args.len() == 1 {
+        let path = c.node_ty[args[0]]
+        if a.nodes[args[0]].data is .Spread(_) { path = c.iterated(a, path) ?? ANY }
+        if !c.assignable(a, path, STR) { c.report(args[0], 7036, "Dynamic import's specifier must be of type 'string', but here has type '${c.shown(a, path)}'.") }
+    } else if args.len() > 1 {
         c.report(id, 1450, "Dynamic imports can only accept a module specifier and an optional set of attributes as arguments")
     }
     let promise = c.b.lib_type("Promise")
