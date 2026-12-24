@@ -241,10 +241,14 @@ pub const PATTERN_ANY: u32 = 25
 pub const WILD: u32 = 26
 
 pub struct Types {
+    /// Whether an intersection of unions came to more types than TypeScript holds.
+    pub crowded: bool
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
     pub forms: Vec<Form>
+    /// The symbols of the library, which are written `Symbol.iterator`.
+    pub well_known: Set<u32> = Set.new()
     /// By number: whether some tuple is that long.
     priv lengths: Vec<bool> = []
     /// By reference without a name of its own: its members, once they were worked out.
@@ -280,6 +284,8 @@ pub struct Types {
     priv pairs: Map<(u32, u32), u32>
     /// By type parameter: its default, for those shown so far.
     pub defaults: Map<u32, u32> = Map.new()
+    /// By type parameter of a signature: the ones around it that its default names.
+    pub outer: Map<u32, Outer> = Map.new()
     /// By type: the alias that made it.
     pub names: Map<u32, AliasName>
     /// By union: what it was made of, when that has unions with names.
@@ -293,7 +299,7 @@ pub struct Types {
 }
 
 pub fn Types.new() -> Types {
-    let t = Types { kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new(), pairs: Map.new(), names: Map.new(), origins: Map.new(), labels: ["x"] }
+    let t = Types { crowded: false, kinds: [], shapes: [], sigs: [], forms: [Form {}], drawn: Map.new(), delayed: Map.new(), brands: Set.new(), enums: Map.new(), interned: Map.new(), pairs: Map.new(), names: Map.new(), origins: Map.new(), labels: ["x"] }
     t.kinds.push(.Any)
     t.kinds.push(.Unknown)
     t.kinds.push(.Undefined)
@@ -381,9 +387,10 @@ pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this
 
 /// The type parameter `sym` with another bound: a generic signature inside a type whose
 /// own arguments became known.
-pub fn Types.rebound(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+pub fn Types.rebound(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    t.intern("p$sym:$limit", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}", .Param { sym, name: name.clone(), bound })
+    t.with_outer(own, made)
 }
 
 /// One of several type parameters whose new bounds, which `key` lists, have each other in them.
@@ -392,15 +399,28 @@ pub fn Types.twin_param(mut t: Types, sym: u32, name: str, key: str, bound: u32)
 }
 
 /// The type parameter `sym` under another name, for a function that keeps two of one name.
-pub fn Types.renamed_param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+pub fn Types.renamed_param(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    t.intern("p$sym:$limit:$name", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}:$name", .Param { sym, name: name.clone(), bound })
+    t.with_outer(own, made)
 }
 
 /// The type parameter `sym` as a call inside its own function has it.
-pub fn Types.inner_param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
+pub fn Types.inner_param(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    t.intern("p$sym:$limit/", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}/", .Param { sym, name: name.clone(), bound })
+    t.with_outer(own, made)
+}
+
+/// The type parameter `own` where those its default names stand for `to`.
+pub fn Types.with_default(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>, move to: Vec<u32>) -> u32 {
+    let limit = if bound is .Some(b) { "$b" } else { "-" }
+    let key = "p$sym:$limit"
+    for ty in to { key.push("=$ty") }
+    let made = t.intern(move key, .Param { sym, name: name.clone(), bound })
+    let from: Vec<u32> = if t.outer.get_view(own) is .Some(o) { o.from.clone() } else { [] }
+    t.outer.insert(made, Outer { from: move from, to: move to })
+    made
 }
 
 /// The type parameter `sym` as one that neither `args` nor the signature `sig` has.
@@ -573,6 +593,22 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
     whole
 }
 
+/// A union that keeps its literals beside `string` and the like, for what a context asks.
+pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
+    let least = t.union(ids)
+    if least == ANY || least == UNKNOWN || t.kinds[least] is .Any { return least }
+    let flat: Vec<u32> = []
+    for id in ids {
+        for p in t.parts(id) {
+            if !flat.contains(p) { flat.push(p) }
+        }
+    }
+    if flat.len() == t.parts(least).len() { return least }
+    flat.sort()
+    let key = list_key("u:", flat)
+    t.intern(move key, .Union(move flat))
+}
+
 priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
     let flat: Vec<u32> = []
     let any: u32 = NEVER
@@ -679,6 +715,8 @@ pub fn Types.mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
     t.finds(id, params, mut seen)
 }
 
+pub fn Types.any_mentions(t: Types, ids: Vec<u32>, params: Vec<u32>) -> bool { ids.any { id => t.mentions(id, params) } }
+
 pub fn Types.sig_mentions(t: Types, id: u32, params: Vec<u32>) -> bool {
     let seen: Set<u32> = Set.new()
     t.sig_finds(id, params, mut seen)
@@ -722,6 +760,7 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Set<u32>)
     if t.sigs[id].this_ty is .Some(ty) && t.finds(ty, params, mut seen) { return true }
     for p in t.sigs[id].type_params {
         if t.kinds[p] is .Param { bound: .Some(b), .. } && t.finds(b, params, mut seen) { return true }
+        if t.outer.get_view(p) is .Some(o) && t.any_finds(o.to, params, mut seen) { return true }
     }
     if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
     if t.sigs[id].put is .Some(put) && t.sigs[id].pending {
@@ -750,7 +789,7 @@ pub fn Types.drawn_shape(t: Types, id: u32) -> Option<u32> {
 
 /// A property's name as TypeScript writes it: `[key]` for a symbol, quoted if it is no word.
 pub fn Types.prop_name(t: Types, p: Prop) -> str {
-    if p.key != 0 && t.kinds[p.key] is .UniqueSym { name, .. } { return "[$name]" }
+    if p.key != 0 && t.kinds[p.key] is .UniqueSym { name, .. } { return if t.well_known.contains(p.key) { "[Symbol.$name]" } else { "[$name]" } }
     if p.name.starts_with("@@") { return "[Symbol.${p.name[2..]}]" }
     if is_plain_name(p.name) || is_numeric(p.name) || p.name.starts_with("[") || p.name.starts_with("#") { return p.name.clone() }
     "\"${p.name}\""

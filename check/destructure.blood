@@ -46,8 +46,12 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             for i in items {
                 if a.nodes[i].data is .Spread(target) {
                     // `[...a] = x` asks for a list rather than a tuple.
-                    if items.len() == 1 { return c.array_of(ANY) }
+                    if items.len() == 1 && !(a.nodes[a.skip_down(target)].data is .Array(_)) { return c.array_of(ANY) }
                     let held = c.pattern_want(a, target)
+                    if c.t.kinds[held] is .Tuple { items: more, .. } && a.nodes[a.skip_down(target)].data is .Array(_) {
+                        types.append_copy(more)
+                        return c.t.tuple(move types)
+                    }
                     let elem = if c.is_list(held) { c.element_type(a, held) ?? ANY } else { ANY }
                     let form = Form { flags: [Elem.Req for _ in types] }
                     types.push(elem)
@@ -428,8 +432,9 @@ priv fn Checker.pattern_asks(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
         .ObjPat(items) => {
             let shape = Shape { pattern: true }
             for i in items {
-                let .PatItem { key, name: inner, init, rest: false, .. } = a.nodes[i].data else {
-                    shape.pattern = false
+                let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
+                if rest {
+                    shape.str_index = .Some(PATTERN_ANY)
                     continue
                 }
                 c.meet_name(a, key ?? inner)

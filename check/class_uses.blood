@@ -33,6 +33,16 @@ pub fn Checker.is_in_reach(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, decl
     false
 }
 
+/// The class of the `this` that the function around `id` declares or gets from its context.
+priv fn Checker.this_class(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let func = this_home(a, id)
+    if !(a.nodes[func].data is .Func { .. }) { return .None }
+    let sig = c.f.sigs.lookup(func) ?? c.signature(a, func)
+    let .Some(ty) = c.t.sigs[sig].this_ty else { return .None }
+    let kind = c.t.kinds[c.apparent(a, ty)].clone()
+    if kind is .Ref { sym, .. } { .Some(sym) } else { .None }
+}
+
 /// Reports a private or protected member of `base` used at `id`, where it cannot be seen.
 pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) {
     // What some of them lack is reported as missing.
@@ -62,6 +72,8 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         for sym in around {
             if from is .None && c.is_within(a, sym, home) { from = .Some(sym) }
         }
+        // A function may say what class its `this` is of.
+        if from is .None && !is_static(a, p.decl) && c.this_class(a, id) is .Some(sym) && c.is_within(a, sym, home) { from = .Some(sym) }
         let .Some(seen) = from else {
             c.report_name(a, id, 2445, "Property '$name' is protected and only accessible within class '${c.class_name(a, home)}' and its subclasses.")
             return

@@ -12,9 +12,25 @@ pub fn Checker.op_fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Opt
     if target is .Cond { .. } && c.simple_cond(a, to) is .Some(s) { return .Some(c.fits_to(a, from, s)) }
     let waits = target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } || (target is .Mapped { .. } && c.is_generic_mapped(a, to))
     let starts = source is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }
+    if c.r.now.rel == Rel.Compare && source is .Tpl { texts: mine, .. } && target is .Tpl { texts: theirs, .. } { return .Some(may_meet(mine, theirs)) }
     let texts = target is .Tpl { .. } | .Casing { .. } || source is .Tpl { .. } | .Casing { .. }
     if waits || starts || texts { return .Some(c.waiting_fits(a, from, source, to, target)) }
     .None
+}
+
+/// Whether a text may have both templates: how it begins and ends does not tell them apart.
+priv fn may_meet(x: Vec<str>, y: Vec<str>) -> bool {
+    let start = x[0].starts_with(y[0]) || y[0].starts_with(x[0])
+    let first: view str = x[x.len() - 1]
+    let second: view str = y[y.len() - 1]
+    start && (first.ends_with(second) || second.ends_with(first))
+}
+
+/// `text` as `Uppercase<Lowercase<T>>` and the like have it.
+priv fn Checker.recased(mut c: Checker, a: syntax.Ast, ty: u32, text: u32) -> u32 {
+    let .Casing { how, of } = c.t.kinds[ty] else { return text }
+    let inner = c.recased(a, of, text)
+    c.casing_type(a, how, inner)
 }
 
 priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: Kind, to: u32, target: Kind) -> bool {
@@ -82,7 +98,9 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         }
         .Casing { how, of } => {
             if source is .Casing { how: other, of: mine } { return how == other && c.fits(a, mine, of) }
-            if c.casing_type(a, how, from) == from && c.fits_to(a, from, of) { return true }
+            let core = to
+            while c.t.kinds[core] is .Casing { of: inner, .. } { core = inner }
+            if c.recased(a, to, from) == from && c.fits_to(a, from, core) { return true }
         }
         _ => {}
     }
@@ -187,24 +205,26 @@ priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, n
     let root = c.map_root(a, node)
     if root.opt is .Add && (c.r.now.rel == Rel.Assign || c.r.now.rel == Rel.Compare) && c.is_empty_object(a, from) { return true }
     if c.t.kinds[from] is .Mapped { .. } && c.is_generic_mapped(a, from) { return c.maps_fit(a, from, to) }
-    if root.opt is .Remove || root.renamed is .Some(_) { return false }
+    if root.opt is .Remove { return false }
     let kind = c.t.kinds[to].clone()
     let .Mapped { args, .. } = kind else { return false }
     let held = c.subst(a, c.map_body(a, root), root.outer, args)
-    if held == c.t.access(from, root.key) { return true }
-    let wanted = c.map_keys(a, to)
+    // An `as` says itself which keys there are.
+    let named = c.map_name(a, to)
+    if named is .None && held == c.t.access(from, root.key) { return true }
+    let wanted = named ?? c.map_keys(a, to)
     let mine = c.keyof(a, from)
-    let key = root.key
+    let key = named ?? root.key
     if root.opt is .Add {
         // Only the keys that `from` has are compared.
         let common = c.t.intersection([wanted, mine])
         if common == NEVER { return false }
-        key = c.t.intersection([common, key])
+        key = if named is .Some(_) { common } else { c.t.intersection([common, key]) }
     } else if !c.fits(a, wanted, mine) {
         return false
     }
     let solid = c.non_null(held)
-    if c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
+    if named is .None && c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
     let slot = c.access(a, from, key) ?? UNKNOWN
     c.fits(a, slot, if root.opt is .Add { c.t.union([held, UNDEFINED]) } else { held })
 }
@@ -217,7 +237,7 @@ pub fn Checker.maps_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bo
     let .Mapped { node: other, .. } = target else { return false }
     let mine = c.map_root(a, node)
     let theirs = c.map_root(a, other)
-    if (c.r.now.rel != Rel.Compare && opt_state(mine) > opt_state(theirs)) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
+    if (c.r.now.rel != Rel.Compare && c.whole_opt_state(a, from) > c.whole_opt_state(a, to)) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
     let have = c.map_keys(a, from)
     let want = c.map_keys(a, to)
     if !c.fits(a, want, have) { return false }
@@ -234,7 +254,8 @@ pub fn Checker.unlike_in_maps(mut c: Checker, a: syntax.Ast, from: u32, to: u32)
     let .Mapped { node, .. } = source else { return .None }
     let .Mapped { node: other, .. } = target else { return .None }
     let theirs = c.map_root(a, other)
-    if !c.is_generic_mapped(a, from) || opt_state(c.map_root(a, node)) > opt_state(theirs) { return .None }
+    if !c.is_generic_mapped(a, from) || c.whole_opt_state(a, from) > c.whole_opt_state(a, to) { return .None }
+    let _ = node
     let have = c.map_keys(a, from)
     let want = c.map_keys(a, to)
     if !c.assignable(a, want, have) { return .Some((want, have)) }
@@ -254,6 +275,27 @@ pub fn Checker.same_maps(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool 
     let .Some(first) = c.mapped_at(a, x, theirs.key) else { return false }
     let .Some(second) = c.mapped_at(a, y, theirs.key) else { return false }
     c.identical(a, first, second)
+}
+
+/// What `?` does to the members of `ty`, a mapped type, or else to those it maps.
+priv fn Checker.whole_opt_state(mut c: Checker, a: syntax.Ast, ty: u32) -> i64 {
+    match c.t.kinds[ty].clone() {
+        .Mapped { node, args } => {
+            let root = c.map_root(a, node)
+            let mine = opt_state(root)
+            if mine != 0 { return mine }
+            let .Some(from) = root.from else { return 0 }
+            c.whole_opt_state(a, c.subst(a, from, root.outer, args))
+        }
+        .Inter(items) => {
+            let first = c.whole_opt_state(a, items[0])
+            for i in items {
+                if c.whole_opt_state(a, i) != first { return 0 }
+            }
+            first
+        }
+        _ => 0
+    }
 }
 
 priv fn opt_state(root: MapRoot) -> i64 {

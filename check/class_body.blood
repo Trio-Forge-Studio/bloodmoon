@@ -43,9 +43,20 @@ priv fn Checker.untyped_member(mut c: Checker, a: syntax.Ast, m: u32) {
     // Declarations do not say what is private to a class.
     if mods.access is .Private { return }
     let .Func { params, .. } = a.nodes[func].data else { return }
+    if is_hidden_member(a, m) { return }
     for p in params {
         if !(a.nodes[p].data is .Param { ty: .None, init: .None, .. }) { continue }
         for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
+    }
+}
+
+/// Whether the member `m` of an ambient class is only its own business, which says nothing
+/// of its types.
+priv fn is_hidden_member(a: syntax.Ast, m: u32) -> bool {
+    match a.nodes[m].data {
+        .Ctor { mods, .. } => mods.access == syntax.Access.Private
+        .CMethod { key, mods, .. } | .Accessor { key, mods, .. } => mods.access == syntax.Access.Private || a.is_private_name(key)
+        _ => false
     }
 }
 
@@ -178,11 +189,11 @@ pub fn spreads(a: syntax.Ast, decl: u32) -> bool {
 
 // ---- `super` ----
 
-/// Whether `id` is in the computed name of a member of a class.
-priv fn in_member_name(a: syntax.Ast, id: u32) -> bool {
+/// Whether `id` is in a computed name inside `home`.
+priv fn in_member_name(a: syntax.Ast, id: u32, home: u32) -> bool {
     let at = id
-    while !(a.nodes[at].data is .File(_) | .Func { .. } | .Class { .. }) {
-        if a.nodes[at].data is .Computed(_) && a.nodes[a.parent(a.parent(at))].data is .Class { .. } | .Object(_) { return true }
+    while at != home && !(a.nodes[at].data is .File(_)) {
+        if a.nodes[at].data is .Computed(_) { return true }
         at = a.parent(at)
     }
     false
@@ -199,13 +210,13 @@ priv fn in_ctor_default(a: syntax.Ast, id: u32) -> bool {
 priv fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base> {
     let home = this_home(a, id)
     let class_node = a.parent(home)
-    if in_member_name(a, id) {
-        c.report(id, 2466, "'super' cannot be referenced in a computed property name.")
-        return .None
-    }
     // In a method of an object literal it is `any`, which roblox-ts refuses.
     if a.nodes[class_node].data is .MethodDef { .. } | .Refused { .. } | .Object(_) { return .None }
     if !(a.nodes[class_node].data is .Class { .. }) {
+        if in_member_name(a, id, home) {
+            c.report(id, 2466, "'super' cannot be referenced in a computed property name.")
+            return .None
+        }
         c.report(id, 2660, "'super' can only be referenced in members of derived classes or object literal expressions.")
         return .None
     }
@@ -232,7 +243,7 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
     if base == ANY { return ANY }
     let kind = c.t.kinds[base].clone()
     let found = if kind is .Ref { sym, args, .. } {
-        let own = c.this_type(a, id)
+        let own = c.class_this(a, id) ?? c.this_type(a, id)
         c.member_of(a, sym, args, name, own)
     } else {
         c.prop(a, base, name)
