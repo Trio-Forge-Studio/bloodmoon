@@ -357,11 +357,11 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     let wide = c.r.now.wide
     if sides & FROM_SIDE != 0 {
         c.r.now.from.push(x)
-        if c.r.now.wide & FROM_SIDE == 0 && c.nests(a, x, true) { c.r.now.wide |= FROM_SIDE }
+        if c.r.now.wide & FROM_SIDE == 0 && c.nests(a, x, true, 3) { c.r.now.wide |= FROM_SIDE }
     }
     if sides & TO_SIDE != 0 {
         c.r.now.to.push(y)
-        if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false) { c.r.now.wide |= TO_SIDE }
+        if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false, 3) { c.r.now.wide |= TO_SIDE }
     }
     let out = if c.r.now.wide == BOTH_SIDES { MAYBE } else { c.relate_structure(a, rel, x, y, state) }
     if sides & FROM_SIDE != 0 { c.r.now.from.truncate(c.r.now.from.len() - 1) }
@@ -411,13 +411,13 @@ pub fn Checker.identity(c: Checker, a: syntax.Ast, ty: u32) -> u64 {
     }
 }
 
-/// Whether `ty` keeps coming back, each time as a newer type.
-pub fn Checker.nests(c: Checker, a: syntax.Ast, ty: u32, from: bool) -> bool {
+/// Whether `ty` keeps coming back, each time as a newer type, for the `most`th time.
+pub fn Checker.nests(c: Checker, a: syntax.Ast, ty: u32, from: bool, most: u64) -> bool {
     let n = if from { c.r.now.from.len() } else { c.r.now.to.len() }
-    if n < 3 { return false }
+    if n < most { return false }
     if c.t.kinds[ty] is .Inter(items) {
         for i in items {
-            if c.nests(a, i, from) { return true }
+            if c.nests(a, i, from, most) { return true }
         }
         return false
     }
@@ -431,7 +431,7 @@ pub fn Checker.nests(c: Checker, a: syntax.Ast, ty: u32, from: bool) -> bool {
         if c.identity(a, other) != who { continue }
         if delayed || other >= last {
             count += 1
-            if count >= 3 { return true }
+            if count >= most { return true }
         }
         last = other
     }
@@ -511,6 +511,13 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     let primitive = c.t.is_primitive(x)
     let shown = if x == NON_PRIMITIVE { DEFINED } else if source is .Tuple { .. } { x } else { c.apparent(a, x) }
     let mine = c.t.kinds[shown].clone()
+    if mine is .Union(items) && c.is_array(y) {
+        // A mapped type over a parameter that is one of several tuples.
+        if !items.all({ i => c.array_takes(i, y) }) { return NO }
+        let out = YES
+        for i in items { out = std.num.min(out, c.relate(a, rel, i, y, FROM_SIDE, state)) }
+        return out
+    }
     if c.is_heir(a, rel, shown, y) { return YES }
     if mine is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)

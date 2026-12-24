@@ -43,3 +43,7 @@ export type M = { [E in {}]: 1 };
 declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a = f({ a: { n: 1 }, b: { n: 2 } }, v => v.m);
 declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a: string = f({ a: 1, b: 2 }, (v, k) => v);
 type DP<T> = T extends object ? { [K in keyof T]?: DP<T[K]> } : T; declare function f<T extends object>(b: DP<T>): T; export const a: string = f({ a: { b: 1 } }).a.b;
+type L<T extends unknown[]> = T; export declare function f<C extends [1] | [1, 2]>(...c: C): L<{ [K in keyof C]: C[K] }>; export type T = LuaTuple<L<[1]>>;
+type L<T extends unknown[]> = T; export declare function f<C extends [1] | 1[]>(c: C): L<{ [K in keyof C]: C[K] }>; // wording: a mapped type is shown by its members
+export function f<C extends [1] | [1, 2]>(m: { [K in keyof C]: C[K] }) { const a: number[] = m; const b: readonly number[] = m; const c: string[] = m; return [a, b, c]; } // wording: a mapped type is shown by its members
+export function f<C extends [1] | readonly [1, 2]>(m: { [K in keyof C]: C[K] }) { const b: readonly number[] = m; const a: number[] = m; return [a, b]; } // wording: a mapped type is shown by its members
