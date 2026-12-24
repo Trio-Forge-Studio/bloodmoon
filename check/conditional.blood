@@ -89,6 +89,7 @@ priv fn Checker.must_wait(mut c: Checker, a: syntax.Ast, ty: u32, tuples: bool) 
     let kind = c.t.kinds[ty].clone()
     let .Tuple { items, .. } = kind else { return false }
     for i in items {
+        c.fill_early(a, i)
         if c.is_generic(a, i) { return true }
     }
     false
@@ -106,6 +107,9 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let check = c.subst(a, root.check, root.outer, args)
         let bound = c.subst(a, root.bound, root.outer, args)
         if check == WILD || bound == WILD { return WILD }
+        // A tuple written in an alias may still wait, and what is in it decides.
+        c.fill_early(a, check)
+        c.fill_early(a, bound)
         if c.t.kinds[check] is .Later(_) { return check }
         if c.t.kinds[bound] is .Later(_) { return bound }
         let waits = c.must_wait(a, check, root.tuples)
@@ -113,34 +117,48 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let actual = args.clone()
         if root.infers.len() > 0 {
             let found: Vec<u32> = root.infers.clone()
-            if !waits { found = c.inferred(a, check, bound, root.infers, root.outer, args) }
+            if !waits {
+                let aside = c.begin_compare()
+                found = c.inferred(a, check, bound, root.infers, root.outer, args)
+                c.end_compare(aside)
+            }
             params.append_copy(root.infers)
             actual.append_copy(found)
-            if !waits { bound = c.subst(a, root.bound, params, actual) }
+            if !waits {
+                bound = c.subst(a, root.bound, params, actual)
+                c.fill_early(a, bound)
+            }
         }
         if waits || c.must_wait(a, bound, root.tuples) {
             extra.push(c.t.cond(node, args.clone()))
             return c.t.union(extra)
         }
         let next: u32 = NEVER
+        let aside = c.begin_compare()
         let open_check = c.opened(a, check, true)
         let open_bound = c.opened(a, bound, true)
-        if bound != ANY && bound != UNKNOWN && (check == ANY || !c.assignable(a, open_check, open_bound)) {
-            let either_way = check == ANY
-            if for_bound && !either_way && bound != NEVER {
-                for p in c.t.parts(open_bound) {
-                    if c.assignable(a, p, open_check) { either_way = true }
-                }
+        let goes_no = bound != ANY && bound != UNKNOWN && (check == ANY || !c.assignable(a, open_check, open_bound))
+        let either_way = goes_no && check == ANY
+        if goes_no && for_bound && !either_way && bound != NEVER {
+            for p in c.t.parts(open_bound) {
+                if c.assignable(a, p, open_check) { either_way = true }
             }
+        }
+        let certain = true
+        if !goes_no && bound != ANY && bound != UNKNOWN {
+            let shut_check = c.opened(a, check, false)
+            let shut_bound = c.opened(a, bound, false)
+            certain = c.assignable(a, shut_check, shut_bound)
+        }
+        c.end_compare(aside)
+        if goes_no {
             if either_way {
                 let first = if check == ANY { c.written(a, yes) } else { c.known_yes(a, node) }
                 extra.push(c.subst(a, first, params, actual))
             }
             next = c.written(a, no)
         } else {
-            let shut_check = c.opened(a, check, false)
-            let shut_bound = c.opened(a, bound, false)
-            if bound != ANY && bound != UNKNOWN && !c.assignable(a, shut_check, shut_bound) {
+            if !certain {
                 extra.push(c.t.cond(node, args.clone()))
                 return c.t.union(extra)
             }

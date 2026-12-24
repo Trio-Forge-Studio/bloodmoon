@@ -61,6 +61,9 @@ pub struct Ops {
     pub spreading: Set<u32> = Set.new()
     /// Delayed references whose alias is still being worked out.
     pub waiting: Vec<u32> = []
+    /// Those that waited when a conditional type inside the alias had to compare. Each is worked
+    /// out when the comparison comes to it.
+    pub held: Vec<u32> = []
     /// By delayed reference: the type it turned out to be, unless it leads back to itself.
     pub known: Map<u32, u32> = Map.new()
     pub again: Set<u32> = Set.new()
@@ -497,6 +500,8 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
     if made.1 {
         c.ops.waiting.push(made.0)
         if c.ops.open == 0 { c.fill_delayed(a) }
+    } else if c.ops.held.contains(made.0) {
+        if c.ops.open == 0 { c.fill_early(a, made.0) }
     } else if !c.ops.known.contains(made.0) {
         // It leads back to itself, so it stays a type of its own.
         let _ = c.ops.again.insert(made.0)
@@ -550,16 +555,56 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
 /// Works out the delayed reference `id` now, though an alias is open: a member of it is read.
 /// So are those that an intersection or a union holds.
 pub fn Checker.fill_early(mut c: Checker, a: syntax.Ast, id: u32) {
-    if c.ops.waiting.len() == 0 { return }
+    if c.ops.waiting.len() + c.ops.held.len() == 0 { return }
     let held = match c.t.kinds[id] {
         .Inter(items) | .Union(items) => items.clone()
         _ => []
     }
     for i in held { c.fill_early(a, i) }
     if !(c.t.kinds[id] is .Unknown) || id == UNKNOWN { return }
-    let .Some(at) = c.ops.waiting.find_index({ w => w == id }) else { return }
-    let _ = c.ops.waiting.swap_remove(at) ?? id
+    if c.ops.held.contains(id) {
+        c.ops.held = [h for h in c.ops.held if h != id]
+    } else {
+        let .Some(at) = c.ops.waiting.find_index({ w => w == id }) else { return }
+        let _ = c.ops.waiting.swap_remove(at) ?? id
+    }
     c.fill_one(a, id)
+}
+
+/// What a comparison inside an open alias set aside.
+pub struct SetAside {
+    pub open: u64
+    pub held: Vec<u32>
+    pub unread: Vec<u32>
+}
+
+/// Begins a comparison that decides a conditional type. TypeScript reads what it compares now,
+/// also when an alias is still being worked out: what the comparison makes is filled at once,
+/// and what waited before when it comes to it.
+pub fn Checker.begin_compare(mut c: Checker) -> SetAside {
+    let aside = SetAside { open: c.ops.open, held: c.ops.held.clone(), unread: std.mem.replace(mut c.ops.unread, []) }
+    if aside.open == 0 { return aside }
+    let waited = std.mem.replace(mut c.ops.waiting, [])
+    c.ops.held.append_copy(waited)
+    c.ops.open = 0
+    aside
+}
+
+/// Ends it: what the comparison did not come to waits again.
+pub fn Checker.end_compare(mut c: Checker, aside: SetAside) {
+    if aside.open > 0 {
+        let left: Vec<u32> = []
+        for h in c.ops.held {
+            if !aside.held.contains(h) { left.push(h) }
+        }
+        left.append_copy(c.ops.waiting)
+        c.ops.waiting = move left
+        c.ops.held = [h for h in c.ops.held if aside.held.contains(h)]
+        c.ops.open = aside.open
+    }
+    let unread = aside.unread.clone()
+    unread.append_copy(c.ops.unread)
+    c.ops.unread = move unread
 }
 
 /// What an alias stands for, before its arguments are known.
