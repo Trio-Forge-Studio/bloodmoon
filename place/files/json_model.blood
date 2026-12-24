@@ -1,0 +1,46 @@
+namespace place.files
+
+/// The instance that the text of a `.model.json` describes. `name` is the one its file gives it, which
+/// counts instead of one inside.
+pub fn json_model(text: str, name: str, mut kit: place.Kit) -> place.Node fails { place.Wrong } {
+    let n = node_of(parse_json(text)?, mut kit)?
+    n.name = name.clone()
+    n
+}
+
+/// What Rojo takes for a field: its name, and that it had before.
+priv fn either(v: std.json.Value, name: str, old: str) -> Option<view std.json.Value> fails { place.Wrong } {
+    let a = v.get_view(name)
+    let b = v.get_view(old)
+    if a is .Some(_) && b is .Some(_) { fail place.Wrong { text: "there is both $name and $old" } }
+    if a is .Some(_) { a } else { b }
+}
+
+priv fn node_of(v: std.json.Value, mut kit: place.Kit) -> place.Node fails { place.Wrong } {
+    if !v.is_object() { fail place.Wrong { text: "an instance should be an object" } }
+    let .Some(said) = either(v, "className", "ClassName")? else { fail place.Wrong { text: "an instance has no className" } }
+    let class = said.as_str() ?? fail place.Wrong { text: "className should be a text" }
+    let name = class.clone()
+    if either(v, "name", "Name")? is .Some(x) && !x.is_null() { name = x.as_str() ?? fail place.Wrong { text: "name should be a text" } }
+    for key in ["id", "$$schema"] {
+        if v.get_view(key) is .Some(x) && !x.is_null() && !x.is_str() { fail place.Wrong { text: "$key should be a text" } }
+    }
+    let n = kit.pool.node(name, class)
+    if either(v, "properties", "Properties")? is .Some(all) {
+        let .Object { keys, values } = all else { fail place.Wrong { text: "$name: properties should be an object" } }
+        for i in 0..keys.len() {
+            if keys[i] == "Name" { fail place.Wrong { text: "$name: the name of an instance is the field name, not a property" } }
+            let value = resolve(class, keys[i], values[i], mut kit) catch { place.Wrong { text } => fail place.Wrong { text: "$name: $text" } }
+            n.set(keys[i], move value)
+        }
+    }
+    if v.get_view("attributes") is .Some(all) {
+        let attributes = attributes_of(all, mut kit) catch { place.Wrong { text } => fail place.Wrong { text: "$name: $text" } }
+        if attributes.len() > 0 { n.set("Attributes", .Attributes(move attributes)) }
+    }
+    if either(v, "children", "Children")? is .Some(all) {
+        let .List { items } = all else { fail place.Wrong { text: "$name: children should be a list" } }
+        for item in items.view_of() { n.children.push(node_of(item, mut kit)?) }
+    }
+    n
+}
