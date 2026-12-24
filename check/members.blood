@@ -274,11 +274,11 @@ priv fn Checker.with_this(c: Checker, sym: u32, self_ty: u32, mut formal: Vec<u3
 /// What a reference's bases become with its arguments.
 pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<u32> {
     if c.b.syms[sym].kind is .Class { let _ = c.own_shape(a, sym) }
-    if c.bases.lookup(sym) is .None {
+    if !c.bases.contains(sym) {
         let first = c.first_of_circle(a, sym)
-        if first != sym && c.bases.lookup(first) is .None { let _ = c.bases_of(a, first, c.formal(a, first)) }
+        if first != sym && !c.bases.contains(first) { let _ = c.bases_of(a, first, c.formal(a, first)) }
     }
-    if c.bases.lookup(sym) is .None {
+    if !c.bases.contains(sym) {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
         let types = c.straight_bases(a, sym)
@@ -289,12 +289,13 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
             if c.t.row_of(t) is .Some(row) { c.t.rows.insert(sym, row) }
         }
     }
-    let raw = c.bases.lookup(sym) ?? []
+    let .Some(raw) = c.bases.get_view(sym) else { return [] }
     if raw.len() == 0 { return [] }
     let closed = true
-    for t in raw { closed = closed && c.t.is_closed(t) }
-    if closed { return raw }
-    c.subst_all(a, raw, c.formal(a, sym), args)
+    for i in 0..raw.len() { closed = closed && c.t.is_closed(raw[i]) }
+    let held = raw.to_owned()
+    if closed { return held }
+    c.subst_all(a, held, c.formal(a, sym), args)
 }
 
 /// What the interfaces declared as `sym` extend, before their arguments are known.
@@ -331,7 +332,7 @@ pub fn Checker.listed_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> Shape {
 }
 
 /// The slot `i` of the members at `m`, given its type.
-priv fn Checker.slot_prop(c: Checker, m: u64, i: u64, ty: u32) -> Prop {
+pub fn Checker.slot_prop(c: Checker, m: u64, i: u64, ty: u32) -> Prop {
     let s: view Slot = c.ops.members[m].slots[i]
     Prop { name: s.name.clone(), ty, opt: s.opt, decl: s.decls[0], readonly: s.readonly, key: s.key }
 }
@@ -444,7 +445,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
         .ClassOf { sym, args, .. } => if c.prototype_of(a, sym, name) is .Some(p) { .Some(p) } else { c.static_of(a, sym, args, name) }
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
-            if c.bases.lookup(sym) is .None { let _ = c.bases_of(a, sym, args) }
+            if !c.bases.contains(sym) { let _ = c.bases_of(a, sym, args) }
             if c.ops.members[m].at.lookup(name) is .Some(i) {
                 let raw = c.member_slot(a, sym, i)
                 return .Some(c.slot_prop(m, i, c.placed_member(a, c.ops.members[m].slots[i].decls[0], raw, sym, args, self_ty)))
