@@ -5,7 +5,8 @@ with the checker the compiler has, so that rules which need types cost no second
 
 ```sh
 bloodmoon lint                  # the project of the current folder
-bloodmoon lint -p game src/a.ts # one file or folder of the project in `game`
+bloodmoon lint src/a.ts src/ui  # only these files and folders of it
+bloodmoon lint -p game          # the project in the folder `game`
 bloodmoon lint --fix            # repair what can be repaired, and tell of the rest
 bloodmoon lint --json           # the problems as a JSON array, as `bloodmoon --json` has them
 ```
@@ -58,7 +59,7 @@ nothing; that is not here yet.
 ## Rules
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place, same text and same fix: `node oracle-lint/refresh.mjs` writes what the real one says of the
+same place, same text and same fix (but that a text which names `eslint.config` names `bloodmoon.json`): `node oracle-lint/refresh.mjs` writes what the real one says of the
 files in `golden/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
