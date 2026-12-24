@@ -67,6 +67,8 @@ pub struct Checker {
     pub f: Functions = Functions {}
     /// By call: the signature chosen, with its type arguments applied.
     pub node_sig: Map<u32, u32> = Map.new()
+    /// By class expression: the type that was wanted there.
+    pub class_want: Map<u32, u32> = Map.new()
     /// By call of a generic: its signature before the type arguments are put in, and those.
     pub node_generic: Map<u32, Generic> = Map.new()
     pub r: Relating = Relating {}
@@ -150,6 +152,10 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
             if c.base_bound(a, ty) is .None && c.t.kinds[ty] is .Cond { .. } && c.like_array(a, ty) && c.list_bound(a, ty) is .Some(list) { c.ops.lists.insert(ty, list) }
             c.note_bare_maps(a, ty)
         }
+        // `{ ...pair }` still has all that a list has, which makes it one for roblox-ts.
+        if c.t.kinds[ty] is .Object(shape) && !c.ops.lists.contains(ty) && c.t.shapes[shape].props.any({ p => p.name == "size" }) {
+            if c.assignable(a, ty, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.ops.lists.insert(ty, c.array_of(c.t.shapes[shape].num_index ?? UNKNOWN)) }
+        }
     }
     for d in c.b.diags.clone() {
         if c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
@@ -208,9 +214,6 @@ pub fn Checker.is_nullish(c: Checker, ty: u32) -> bool {
     }
     false
 }
-
-/// Whether `ty` may be `undefined` or `null`, which `void` is not.
-pub fn Checker.is_absent(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p => p == UNDEFINED || p == NULL } }
 
 // ---- Declared types ----
 
@@ -843,14 +846,17 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.check_tested(a, cond, .Some(yes))
             let first = c.expr_in(a, yes, wanted)
             let second = c.expr_in(a, no, wanted)
-            c.narrow_union(a, [first, second])
+            c.widest_of(a, [first, second])
         }
         .Spread(expr) => c.expr_in(a, expr, .None)
         .Hole => UNDEFINED
         .ImportCall(args) => c.import_call(a, id, args)
         .Refused { why: "new.target", .. } => c.new_target(a, id)
         .Refused { kids, .. } => c.refused(a, kids)
-        .Class { .. } => c.class(a, id)
+        .Class { .. } => {
+            if wanted is .Some(w) { c.class_want.insert(id, w) }
+            c.class(a, id)
+        }
         .Super => c.super_value(a, id)
         .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
         _ => ANY
@@ -864,7 +870,7 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
         return ANY
     }
     if c.is_bound_lost(a, ty) { return ANY }
-    if !c.is_absent(ty) { return ty }
+    if !c.may_be_missing(a, ty) { return ty }
     c.not_solid(a, object, ty)
     let there = c.non_null(ty)
     if c.is_never(there) { ANY } else { there }
@@ -1062,7 +1068,8 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
 pub fn Checker.falsy_part(mut c: Checker, ty: u32) -> u32 {
     let out: Vec<u32> = []
     for part in c.t.parts(ty) {
-        let kind = if c.t.kinds[part] is .EnumLit { value: .Computed(_), .. } { Kind.Any } else { c.t.plain(part) }
+        // TypeScript does not count on a member it cannot work out.
+        let kind = if c.t.kinds[part] is .EnumLit { value: .Computed(_), .. } { Kind.Never } else { c.t.plain(part) }
         match kind {
             .Str => out.push(c.t.str_lit("", false))
             .Num => out.push(c.t.num_lit("0", false))
@@ -1122,7 +1129,7 @@ pub fn Checker.logical_type(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
     } else {
         c.narrowed_to(a, first, NOT_NULLISH)
     }
-    c.narrow_union(a, [kept, second])
+    c.widest_of(a, [kept, second])
 }
 
 /// The type of `left op right`, for every operator that reads both sides.
@@ -1235,10 +1242,12 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     }
     let given = c.expr(a, right, .None)
     let before = c.diags.len()
+    let fits = true
     let result = c.operator(a, id, op, left, now, right, given)
     // What came of operands that are no numbers is not held to the place.
     for i in before..c.diags.len() {
-        if c.diags[i].code == 2362 || c.diags[i].code == 2363 { return result }
+        if c.diags[i].code is 2362 | 2363 { return result }
+        if c.diags[i].code is 2365 | 2447 | 2469 { fits = false }
     }
     if c.writes_chain(a, left, 2779) { return result }
     // What it changes is read for this, so what it holds now is what counts, widened.
@@ -1247,7 +1256,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let owner = c.non_null(c.node_ty[object])
         if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.name) is .Some(ty) { takes = c.property(a, target, ty, .None) }
     }
-    if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
+    if fits && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
 

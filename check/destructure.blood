@@ -108,7 +108,9 @@ pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, nam
     if has_default && literal && c.prop(a, ty, name) is .None && c.index_by_name(a, ty, name) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
     let before = c.diags.len()
-    let held = c.member_type(a, node, ty, name, .None)
+    // TypeScript points at the key where the name is another.
+    let at = if a.nodes[node].data is .PatItem { key: .Some(key), .. } { key } else { node }
+    let held = c.member_type(a, at, ty, name, .None)
     if c.diags.len() > before && (ty == BOOL || !c.t.is_union(ty)) && !(c.t.kinds[ty] is .Param { .. }) {
         // A pattern looks into the `Number` that a number is.
         let from = "on type '${c.shown(a, ty)}'"
@@ -172,7 +174,7 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
                 out.push(UNDEFINED)
             } else {
                 c.report(node, 2493, "Tuple type '${c.shown(a, part)}' of length '${items.len()}' has no element at index '$n'.")
-                out.push(UNDEFINED)
+                return UNDEFINED
             }
         } else if c.iterated(a, part) is .Some(item) {
             out.push(c.maybe(item))
@@ -258,19 +260,18 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
         }
         .Object(props) => {
             if props.len() == 0 {
-                if given == UNKNOWN || (given != VOID && c.may_be_missing(a, given)) { c.not_solid(a, pattern, given) }
-            } else if c.is_nullish(given) && given != ANY {
+                if given == UNKNOWN || c.may_be_missing(a, given) { c.not_solid(a, pattern, given) }
+            } else if c.may_be_missing(a, given) && given != ANY {
                 c.lost_parts(a, props, given)
                 return
             }
-            let solid = c.non_null(given)
             for p in props {
                 match a.nodes[p].data {
                     .Short(name) | .ShortInit { name, .. } => {
                         let .Ident(text) = a.nodes[name].data else { continue }
                         c.meet_name(a, name)
                         let init: Option<u32> = if a.nodes[p].data is .ShortInit { init, .. } { .Some(init) } else { .None }
-                        let held = c.named_part(a, p, solid, text, source, init is .Some(_))
+                        let held = c.named_part(a, p, given, text, source, init is .Some(_))
                         c.assign_part(a, p, name, init, c.known_part(a, p, held), c.literal_part(a, source, text))
                         c.node_ty[p] = c.node_ty[init ?? name]
                     }
@@ -278,7 +279,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                     .Prop { key, value } => {
                         let pair = split_default(a, value)
                         c.meet_name(a, key)
-                        let held = c.keyed_part(a, p, solid, key, source, pair.1 is .Some(_))
+                        let held = c.keyed_part(a, p, given, key, source, pair.1 is .Some(_))
                         let from: Option<u32> = if c.key_name(a, key) is .Some(text) { c.literal_part(a, source, text) } else { .None }
                         c.assign_part(a, p, pair.0, pair.1, c.known_part(a, p, held), from)
                         // roblox-ts takes a key to have the type of what it is assigned to.

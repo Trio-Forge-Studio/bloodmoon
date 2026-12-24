@@ -13,7 +13,7 @@ const anyStatements = [
 	"if (V === D) use(V); else use(P);", "while (V === D) {\nuse(V);\nW = D;\n}", "do {\nuse(V);\n} while (V === D);", "for (const q of [V, D]) use(q, V);",
 	"const q = V;\nuse(q, P);", "let q = V;\nuse(q);", "const [q, r] = [V, P];\nuse(q, r);", "let [q, r] = [V, V];\nuse(q, r);", "const { q } = { q: V };\nuse(q);", "const q = { a: V, ...ob, b: P };\nuse(q);", "const q = [V, ...xs, P];\nuse(q);", "use(...xs, V, P);",
 	"let q = D;\n[q, W] = [V, q];\nuse(q);", "[W] = [D];", "[W, x] = [D, N];", "({ q: W } = { q: D });", "let q: unknown;\nq = W = D;", "ob2.z = V;", "ob2[S] = V;", "ob2[S] = [V, P];",
-	"const q = () => V;\nuse(q);", "const q = function () {\nreturn [V, P];\n};\nuse(q);", "const q = <T,>(y: T) => [y, V, P];\nuse(q);", "function q(y = V) {\nreturn y;\n}\nuse(q);", "const q = async () => {\nuse(V, await pn());\n};\nuse(q);",
+	"const q = () => V;\nuse(q);", "const q = function () {\nreturn [V, P];\n};\nuse(q);", "const q = <Y,>(y: Y) => [y, V, P];\nuse(q);", "function q(y = V) {\nreturn y;\n}\nuse(q);", "const q = async () => {\nuse(V, await pn());\n};\nuse(q);",
 	"class Q {\nq = V;\nr = [V, P];\n}\nuse(Q);", "class Q {\nstatic q = V;\n[S]() {\nreturn V;\n}\n}\nuse(Q);", "try {\nuse(V, P);\n} catch {\nuse(V);\n}", "throw V;", "{\nconst x = fn(V);\nuse(x, V);\n}",
 ];
 
