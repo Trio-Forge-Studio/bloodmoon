@@ -4,15 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-const binary = path.join(import.meta.dirname, "../../bloodmoon.exe");
+const binary = process.env.BLOODMOON ?? path.join(import.meta.dirname, "../../bloodmoon.exe");
 if (!fs.existsSync(binary)) throw new Error("run `blood build -o bloodmoon.exe` first");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-fuzz-"));
 process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 
 let project;
-/** The same as `run`, for programs that make one project with `modules`, which they import. */
-export function build(programs, { ext = ".ts", modules = {} } = {}) {
-	if (programs.length === 0) return [];
+/** Makes one project of `programs` and of `modules`, which they import. */
+function lay(programs, ext, modules) {
 	if (project === undefined) {
 		project = path.join(dir, "project");
 		const from = path.join(import.meta.dirname, "../../oracle");
@@ -27,6 +26,12 @@ export function build(programs, { ext = ".ts", modules = {} } = {}) {
 	}
 	for (const [name, text] of Object.entries(modules)) fs.writeFileSync(path.join(project, "src", name), text);
 	programs.forEach((text, i) => fs.writeFileSync(path.join(project, "src", `p${i}${ext}`), text));
+}
+
+/** The same as `run`, for programs of one project, as somebody would build it. */
+export function build(programs, { ext = ".ts", modules = {} } = {}) {
+	if (programs.length === 0) return [];
+	lay(programs, ext, modules);
 	const done = spawnSync(binary, ["--project", project, "--noInclude"], { encoding: "utf8", timeout: 10_000 + 1_000 * programs.length, maxBuffer: 1 << 28 });
 	if (done.status === 0) return programs.map((_, i) => ({ code: fs.readFileSync(path.join(project, "out", `p${i}.luau`), "utf8") }));
 	// One that is refused stops the others: leave out those that are named.
@@ -42,6 +47,29 @@ export function build(programs, { ext = ".ts", modules = {} } = {}) {
 	if (programs.length === 1) return [{ crash: `exit ${done.status ?? done.signal}: ${`${done.stdout}${done.stderr}`.slice(0, 2000)}` }];
 	const half = programs.length >> 1;
 	return [...build(programs.slice(0, half), { ext, modules }), ...build(programs.slice(half), { ext, modules })];
+}
+
+/** The same, with all that is wrong with each program, whatever the others are like. */
+export function each(programs, { ext = ".ts", modules = {} } = {}) {
+	if (programs.length === 0) return [];
+	lay(programs, ext, modules);
+	const list = path.join(project, "list.txt");
+	fs.writeFileSync(list, programs.map((_, i) => `src/p${i}${ext}\n`).join(""));
+	const done = spawnSync(binary, ["--each", project, list], { timeout: 20_000 + 5_000 * programs.length, maxBuffer: 1 << 30 });
+	if (done.status !== 0) {
+		if (programs.length === 1) return [{ crash: `exit ${done.status ?? done.signal}: ${done.stderr.toString().slice(0, 2000)}` }];
+		const half = programs.length >> 1;
+		return [...each(programs.slice(0, half), { ext, modules }), ...each(programs.slice(half), { ext, modules })];
+	}
+	const out = [];
+	for (let at = 0; at < done.stdout.length;) {
+		const end = done.stdout.indexOf(10, at);
+		const [, taken, size] = /^@@ \d+ (ok|no) (\d+)$/.exec(done.stdout.toString("utf8", at, end));
+		const text = done.stdout.toString("utf8", end + 1, end + 1 + +size);
+		out.push(taken === "ok" ? { code: text } : { refused: text.trim() });
+		at = end + 1 + +size + 1;
+	}
+	return out;
 }
 
 /** `{ code }`, `{ refused }` or `{ crash }` for each program. */

@@ -816,7 +816,7 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
         c.not_solid(a, object, ty)
         return ANY
     }
-    if !c.is_nullish(ty) { return ty }
+    if !c.may_be_missing(a, ty) { return ty }
     c.not_solid(a, object, ty)
     let there = c.non_null(ty)
     if c.is_never(there) { ANY } else { there }
@@ -879,7 +879,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             } else {
                 c.report(index, 2493, "Tuple type '${c.shown(a, base)}' of length '${items.len()}' has no element at index '$text'.")
             }
-            return ANY
+            return UNDEFINED
         }
         if c.t.is_union(base) && c.all_tuples(base) {
             return c.item_of_any(a, base, index, text)
@@ -975,7 +975,8 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
 pub fn Checker.falsy_part(mut c: Checker, ty: u32) -> u32 {
     let out: Vec<u32> = []
     for part in c.t.parts(ty) {
-        let kind = if c.t.kinds[part] is .EnumLit { value: .Computed(_), .. } { Kind.Any } else { c.t.plain(part) }
+        // TypeScript does not count on a member it cannot work out.
+        let kind = if c.t.kinds[part] is .EnumLit { value: .Computed(_), .. } { Kind.Never } else { c.t.plain(part) }
         match kind {
             .Str => out.push(c.t.str_lit("", false))
             .Num => out.push(c.t.num_lit("0", false))
@@ -1050,8 +1051,11 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
     match op {
         .Add => {
             if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
-            if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
-            if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
+            // `any` is neither here: with a text it makes one, with anything else `any`.
+            let is_any = x == ANY || y == ANY
+            if !is_any && c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
+            if (x != ANY && c.assignable(a, x, STR)) || (y != ANY && c.assignable(a, y, STR)) { return STR }
+            if is_any { return ANY }
             c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
             ANY
         }
@@ -1141,10 +1145,12 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     }
     let given = c.expr(a, right, .None)
     let before = c.diags.len()
+    let fits = true
     let result = c.operator(a, id, op, left, now, right, given)
     // What came of operands that are no numbers is not held to the place.
     for i in before..c.diags.len() {
-        if c.diags[i].code == 2362 || c.diags[i].code == 2363 { return result }
+        if c.diags[i].code is 2362 | 2363 { return result }
+        if c.diags[i].code is 2365 | 2447 | 2469 { fits = false }
     }
     if c.writes_chain(a, left, 2779) { return result }
     // What it changes is read for this, so what it holds now is what counts, widened.
@@ -1153,7 +1159,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let owner = c.non_null(c.node_ty[object])
         if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }
     }
-    if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
+    if fits && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
 

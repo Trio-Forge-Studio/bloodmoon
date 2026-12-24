@@ -651,6 +651,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
         }
         .Unary { op, expr } => l.unary(a, mut out, id, op, expr)
         .Step { expr, prefix, up } => {
+            l.not_any(a, expr)
             let slot = l.slot(a, mut out, expr, true)
             let op = if up { "+=" } else { "-=" }
             if prefix {
@@ -675,7 +676,8 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
             l.operator(mut out, move x, l.type_of(a, left), op, move y, l.type_of(a, right))
         }
         .Assign { op, left, right } => {
-            if !(op is .Set | .And | .Or | .Nullish) || !l.c.follows_writes(a, left) { l.not_any(a, left) }
+            // An object pattern has a type of its own, whatever it is given.
+            if (!(op is .Set | .And | .Or | .Nullish) || !l.c.follows_writes(a, left)) && !(a.nodes[left].data is .Object(_)) { l.not_any(a, left) }
             l.not_any(a, right)
             if is_pattern(a, left) { l.assign_pattern(a, mut out, id, left, right) } else { l.assign(a, mut out, op, left, right) }
         }
@@ -693,7 +695,7 @@ priv fn Lower.expr_of(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: 
 }
 
 pub fn Lower.unary(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, op: syntax.UnaryOp, expr: u32) -> luau.Expr {
-    if op is .Not | .Minus | .BitNot { l.not_any(a, expr) }
+    if op is .Not | .Minus | .Plus | .BitNot { l.not_any(a, expr) }
     match op {
         .Await => luau.call(l.ts(id, "await"), [l.expr(a, mut out, a.skip_down(expr))])
         .Not => {
