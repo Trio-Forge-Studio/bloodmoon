@@ -21,6 +21,20 @@ print(plain.FindFirstChild((held = next_name())));
 print(met.Destroy(), met.Own((held = next_name())));
 print(held);
 
+// Several of Roblox's meet one of our own, which has several signatures.
+interface Tests {
+	IsA(name: number | string): LuaTuple<[number, string]>;
+	IsA<T>(name: T, then: (value: number) => number): { made: T };
+	FindFirstChild(name: string): number;
+}
+declare const many: (Tool & Humanoid & Tests) | undefined;
+declare const tested: Instance & Tests;
+let count = 0;
+const found = many?.FindFirstChild(`${count++}`);
+print(found, tested.IsA(count++, (value) => value + count));
+const alone: Tool & Humanoid = many!;
+print(alone.FindFirstChild(`${count++}`), alone["FindFirstChild"]("x"), alone.GetTags());
+
 // A macro goes by the first type that has the member.
 interface Finds {
 	find(text: string): number;

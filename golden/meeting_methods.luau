@@ -23,6 +23,26 @@ local _fn_1 = met.Own
 held = next_name()
 print(_exp, _fn_1(met, held))
 print(held)
+-- Several of Roblox's meet one of our own, which has several signatures.
+local count = 0
+local _found = many
+if _found ~= nil then
+	local _fn_2 = _found.FindFirstChild
+	local _original = count
+	count += 1
+	_found = _fn_2(_found, `{_original}`)
+end
+local found = _found
+local _fn_2 = tested.IsA
+local _original = count
+count += 1
+print(found, _fn_2(tested, _original, function(value)
+	return value + count
+end))
+local alone = many
+local _original_1 = count
+count += 1
+print((alone:FindFirstChild(`{_original_1}`)), (alone:FindFirstChild("x")), alone:GetTags())
 -- A macro goes by the first type that has the member.
 print(first:find("x"), { string.find(last, "x") })
 print(first:size(), #last)
