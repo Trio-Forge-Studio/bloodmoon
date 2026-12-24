@@ -1,3 +1,4 @@
+// rules: roblox-ts/no-any [{ "fixToUnknown": true }]
 // What `any` is as a type, in each place a type stands.
 export const plain: unknown = 1;
 export let later: Array<unknown>;

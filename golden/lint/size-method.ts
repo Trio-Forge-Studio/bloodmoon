@@ -166,7 +166,7 @@ export class Holder extends Map<string, number> {
 	total = () => super.size;
 }
 declare const holder: Holder;
-print(holder.size);
+print(holder.size, list.\u006cength, list . /* a */ length);
 
 export type Length = typeof list.length;
 export type Size = (typeof map)["size"];

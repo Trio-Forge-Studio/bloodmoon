@@ -1,4 +1,4 @@
-// rules: roblox-ts/no-any
+// rules: roblox-ts/no-any [{ "fixToUnknown": true }]
 // fixes differ: the plugin's write `unknown` where that is no type for the place, or another one than `any`
 export type Fn = (value: unknown, ...rest: unknown[]) => unknown;
 export type Made = abstract new (value: unknown) => unknown;
