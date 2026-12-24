@@ -1,7 +1,9 @@
 # Tries the things of `testing/notes/roblox.md` that nobody has tried here, on Windows, with Studio installed and
 # logged in. Nothing is uploaded, and the place is a file of its own in a new folder under $env:TEMP.
 #
-#   powershell -ExecutionPolicy Bypass -File testing\notes\studio\try.ps1
+#   powershell -ExecutionPolicy Bypass -File testing\notes\studio\try.ps1 [-Only NAME]
+#
+# With -Only, just the trials whose name begins so: questions, trial, player, more.
 #
 # 1. questions.luau, once, in edit mode.
 # 2. trial.rbxlx, five times: does a script in Run mode get its result out, and how often is it lost?
@@ -9,6 +11,7 @@
 # 4. more.luau in edit mode and more.rbxlx in Play mode, once each: what the answers to 1 and 3 left open. Not run yet.
 # `results/` has what it said on 24 December 2026.
 # Every Studio it started is ended again by its process id. One that is open already is left alone.
+param([string]$Only = '')
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $command = (Get-ItemProperty -Path 'Registry::HKEY_CLASSES_ROOT\roblox-studio\shell\open\command').'(default)'
 $studio = [regex]::Match($command, '^"([^"]+)"').Groups[1].Value
@@ -17,6 +20,7 @@ $work = Join-Path $env:TEMP ("bloodmoon-studio-" + [guid]::NewGuid().ToString('N
 New-Item -ItemType Directory $work | Out-Null
 
 function Invoke-Trial($name, $from, $script, $last, $seconds) {
+	if ($Only -and -not $name.StartsWith($Only)) { return }
 	$place = Join-Path $work "$name.rbxlx"
 	$log = Join-Path $work "$name.log"
 	Copy-Item (Join-Path $here $from) $place
