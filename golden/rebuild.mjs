@@ -1,9 +1,10 @@
-// node golden/rebuild.mjs EXE [--watch] [--polling] [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--polling] [--cases] [--steps N] [--seed N] [NAME...]
 // A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
-// With --watch, one EXE that goes on watching builds the first copy instead.
+// With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
+// are the cases of `cases.txt`, one after the other, with the project as it was in between.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +22,8 @@ const polls = args.includes("--polling");
 if (polls) args.splice(args.indexOf("--polling"), 1);
 const watches = polls || args.includes("--watch");
 if (args.includes("--watch")) args.splice(args.indexOf("--watch"), 1);
+const goesByCase = args.includes("--cases");
+if (goesByCase) args.splice(args.indexOf("--cases"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -125,9 +128,10 @@ function edit(dir, first, cases, n, isWrong) {
 		const at = pick(digits).index;
 		return [`a digit of ${f}`, put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`)];
 	};
-	/** Puts something else for one match of `what` in some file. */
+	const declared = texts.filter(f => /^node_modules\/.*\.d\.ts$/.test(f) && !f.includes("transformer"));
+	/** Puts something else for one match of `what` in some file, now and then in one of a package. */
 	const swap = (title, what, by) => {
-		const places = code.flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
+		const places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
 		if (places.length === 0) return ["nothing", () => {}];
 		const [f, m] = pick(places);
 		const text = all.get(f);
@@ -201,12 +205,15 @@ function edit(dir, first, cases, n, isWrong) {
 		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
 		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 	];
+	const one = goesByCase && n % 2 === 1 ? cases[(n - 1) / 2] : undefined;
+	if (one !== undefined) return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
 	// Back to the project as it was, before all of it is too broken to compile.
-	if (n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
+	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
 		return ["everything back", side => {
 			for (const f of own) if (!first.has(f)) gone(f)(side);
 			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build") put(f, t)(side);
 			for (const f of ["node_modules/added", "src/node_modules"]) gone(f)(side);
+			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];
 	}
 	return pick(below(2) === 0 ? seen : kinds)();
@@ -247,7 +254,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let stood = 0;
 	let good = 0;
 	let isWrong = false;
-	for (let n = 1; n <= steps; n++) {
+	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
 		const [what, apply] = edit(again, first, cases, n, isWrong);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
