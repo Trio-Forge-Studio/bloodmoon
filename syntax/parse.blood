@@ -174,6 +174,8 @@ pub fn Parser.expect_word(mut p: Parser, w: str) {
 
 pub fn Parser.finish_at(mut p: Parser, full: u32, start: u32, move data: Data) -> u32 {
     let end = if p.pos == 0 { start } else { p.toks[p.pos - 1].end }
+    // One that took no token stands right behind the last.
+    let start = std.num.min(start, end)
     p.ast.nodes.push(Node { full, start, end, parent: 0, data: move data })
     (p.ast.nodes.len() - 1).to_u32()
 }
@@ -189,6 +191,11 @@ pub fn Parser.finish(mut p: Parser, from: u64, move data: Data) -> u32 {
 pub fn Parser.extend(mut p: Parser, left: u32, move data: Data) -> u32 {
     let full = p.ast.nodes[left].full
     let start = p.ast.nodes[left].start
+    if p.ast.is_absent(left) {
+        let i = p.pos
+        while i > 0 && p.toks[i - 1].start >= start { i -= 1 }
+        start = p.toks[i].start
+    }
     p.finish_at(full, start, move data)
 }
 
@@ -339,7 +346,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         if p.can_end() { p.end_statement() } else { p.unended(expr) }
         return p.finish(from, .Throw(expr))
     }
-    if word == "with" && p.peek(1) == Tok.LParen { return p.with_statement()? }
+    if word == "with" { return p.with_statement()? }
     if word == "try" || word == "catch" || word == "finally" { return p.try_statement()? }
     if word == "debugger" {
         p.pos += 1
@@ -397,7 +404,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     p.check_marks(marks, on, (0, 0), false)
     if on == Marked.Class { return p.class_like(from, move decorators, mods, false)? }
-    if !p.starts_declaration() {
+    if !p.at_word("let") && !p.starts_declaration() {
         p.error_behind(1146, "Declaration expected.")
         return p.finish(from, .Empty)
     }
@@ -414,6 +421,14 @@ pub fn Parser.starts_declaration(p: Parser) -> bool {
 
 /// A declaration after its modifiers; `from` is where they began.
 pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
+    let outer = p.words.ambient
+    p.words.ambient = outer || mods.declared
+    let id = p.bare_declaration(from, mods)?
+    p.words.ambient = outer
+    id
+}
+
+priv fn Parser.bare_declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     let word = p.text_at(p.pos)
     if word == "const" || word == "let" || word == "var" {
         if p.peek_word(1, "enum") { return p.enum_declaration(from, mods)? }
@@ -494,7 +509,9 @@ pub fn Parser.var_list(mut p: Parser, from: u64, mods: Mods, in_loop: bool) -> u
     p.pos += 1
     let decls: Vec<u32> = []
     let outer = p.open_list(.Vars)
-    while p.more() {
+    // In `for (const of list)` the name is what is missing.
+    let nameless = p.at_word("of") && p.can_name(1) && p.peek(2) == Tok.RParen
+    while !nameless && p.more() {
         let at = p.pos
         let name = p.binding_or(18029, "Private identifiers are not allowed in variable declarations.")?
         // A loop's variable takes none.
@@ -880,16 +897,13 @@ pub fn Parser.unary(mut p: Parser) -> u32 fails { Syntax } {
     if p.at(.PlusPlus) || p.at(.MinusMinus) {
         let up = p.at(.PlusPlus)
         p.pos += 1
-        let expr = p.unary()?
-        if !p.ast.can_step(expr) { return p.no_step(from, expr) }
+        let expr = p.postfix()?
         return p.finish(from, .Step { expr, prefix: true, up })
     }
     let expr = p.postfix()?
     if (p.at(.PlusPlus) || p.at(.MinusMinus)) && !p.newline() {
         let up = p.at(.PlusPlus)
-        let from = p.pos
         p.pos += 1
-        if !p.ast.can_step(expr) { return p.no_step(from, expr) }
         return p.extend(expr, .Step { expr, prefix: false, up })
     }
     expr
@@ -923,16 +937,6 @@ priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
         return []
     }
     given
-}
-
-/// Whether `++` and `--` can change an expression.
-priv fn Ast.can_step(a: Ast, id: u32) -> bool { a.nodes[a.skip_down(id)].data is .Ident(_) | .Member { .. } | .Index { .. } }
-
-/// `++` or `--`, at token `from`, on what they cannot change.
-priv fn Parser.no_step(mut p: Parser, from: u64, expr: u32) -> u32 {
-    if !p.ast.is_missing(expr) { p.note(expr, 2357, "The operand of an increment or decrement operator must be a variable or a property access.") }
-    let first = std.num.min(p.ast.nodes[expr].start, p.toks[from].start)
-    p.finish_at(first, first, .Refused { why: "", kids: [expr] })
 }
 
 priv fn unary_text(op: UnaryOp) -> str {
@@ -999,6 +1003,14 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
                     let index = p.index()?
                     p.expect(.RBracket, "]")
                     left = p.extend(left, .Index { object: left, index, opt: true })
+                } else if p.tok() is .TplWhole | .TplHead {
+                    let known = p.later.len()
+                    left = p.tagged(left, [])?
+                    let .Tagged { tpl, .. } = p.ast.nodes[left].data else { continue }
+                    if p.later.len() == known { p.late(p.ast.nodes[tpl].start, p.ast.nodes[tpl].end, 1358, "Tagged template expressions are not permitted in an optional chain.") }
+                } else if !(p.tok() is .Word | .Hash) {
+                    p.error(1003, "Identifier expected.")
+                    left = p.extend(left, .Member { object: left, name: "", opt: true })
                 } else {
                     p.no_member(left)
                     let name = p.member_name()
@@ -1097,25 +1109,31 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
             let expr = p.assign()?
             props.push(p.finish(at, .Spread(expr)))
         } else {
+            let marks = p.modifiers(false)
             if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
                 props.push(p.object_accessor()?)
+                p.no_marks(marks, false)
                 if !p.comma(at) { break }
                 continue
             }
-            let mods = p.method_mods()?
-            let plain = p.is_name(0) && !(p.words.awaits && p.at_word("await"))
+            let mods = Mods { is_async: has_mark(marks, .Async) }
+            p.star(mut mods)?
+            let plain = p.is_name(0)
             let key = p.prop_key()?
             if p.at(.Question) {
                 p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1162, "An object member cannot be declared optional.")
                 p.pos += 1
             }
-            if mods.is_async || mods.is_gen || p.at(.LParen) || p.at(.Lt) {
+            if mods.is_gen || p.at(.LParen) || p.at(.Lt) {
                 let func = p.function_rest(at, .Method, .None, mods)?
                 if p.ast.nodes[func].data is .Func { body: .None, .. } {
                     let end = p.ast.nodes[func].end
                     p.late(end - 1, end, 1005, "'{' expected.")
                 }
                 props.push(p.finish(at, .MethodDef { key, func }))
+                p.no_marks(marks, true)
+                if !p.comma(at) { break }
+                continue
             } else if !plain || p.at(.Colon) {
                 p.expect(.Colon, ":")
                 let value = p.assign()?
@@ -1126,6 +1144,7 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
             } else {
                 props.push(p.finish(at, .Short(key)))
             }
+            p.no_marks(marks, false)
         }
         if !p.comma(at) { break }
     }
@@ -1214,6 +1233,12 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     if word == "new" {
         if p.peek(1) == Tok.Dot { return p.new_target() }
         p.pos += 1
+        if p.eat(.Dot) {
+            let at = p.pos
+            let _ = p.member_name()
+            if p.pos > at && p.text_at(at) != "target" { p.late(p.toks[at].start, p.toks[at].end, 17012, "'${p.text_at(at)}' is not a valid meta-property for keyword 'new'. Did you mean 'target'?") }
+            return p.unported(from, "", [])
+        }
         let callee = p.new_callee()?
         if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
         let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
@@ -1222,7 +1247,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     }
     if word == "class" { return p.class_like(from, [], Mods {}, true)? }
     if word == "super" { return p.super_word()? }
-    if word == "import" { return p.import_call()? }
+    if word == "import" && p.peek(1) is .LParen | .Lt | .Dot { return p.import_call()? }
     p.name(1109, "Expression expected.")
 }
 
