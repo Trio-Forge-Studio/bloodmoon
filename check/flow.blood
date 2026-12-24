@@ -17,12 +17,22 @@ pub struct FlowState {
     /// Types of expressions asked for by flow, once they can no longer change.
     pub settled: Map<u32, u32>
     pub reached: Map<u32, bool>
+    /// The point `reaches` was last asked about, and its answer.
+    pub last_point: u32
+    pub last_reached: bool
+    /// Above zero while the way out of a `finally` stands in for all the ways into it.
+    pub reducing: u64
+    /// By condition: what it made of the variables in it.
+    priv tested: Map<u32, Vec<Tested>>
     pub covered: Map<u32, bool>
     /// By shared point: whether `super(...)` has run there.
     pub past_super: Map<u32, bool>
     pub covering: Set<u32>
     pub clause_types: Map<u32, Vec<u32>>
     pub effects: Map<u32, u32>
+    /// By the point of a call that says nothing of any reference: a point before it with the
+    /// same answers, past other such calls. `NO_FLOW` where that is not known.
+    priv past_calls: Vec<u32>
     /// Signatures that were looked at for a guard they do not say they are.
     pub implied: Set<u32>
     /// Above zero while something is read on the side, before or after its statement is checked.
@@ -52,6 +62,16 @@ priv struct LoopState {
     types: Vec<u32>
 }
 
+/// What a condition leaves of a variable's type.
+@derive(Copy)
+priv struct Tested {
+    sym: u32
+    holds: bool
+    declared: u32
+    was: u32
+    now: u32
+}
+
 /// A type, or as much of one as is known while a loop is being worked out.
 @derive(Copy)
 pub struct Answer {
@@ -66,13 +86,13 @@ pub struct Query {
     pub initial: u32
     /// The function around which `reference` is still known, or `NO_NODE`.
     pub container: u32
-    priv key: Option<str>
     priv shared_from: u64
 }
 
 pub fn FlowState.new(move g: Graph, nodes: u64) -> FlowState {
+    let points = g.nodes.len()
     FlowState {
-        g: move g, shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), covered: Map.new(), past_super: Map.new(),
+        g: move g, past_calls: Vec.filled(points, NO_FLOW), shared: [], loops: [], loop_start: 0, loop_types: Map.new(), settled: Map.new(), reached: Map.new(), last_point: NO_FLOW, last_reached: false, reducing: 0, tested: Map.new(), covered: Map.new(), past_super: Map.new(),
         covering: Set.new(), clause_types: Map.new(), effects: Map.new(), implied: Set.new(), aside: 0, seen: Vec.filled(nodes, false), kept: [], depth: 0, inlined: 0
     }
 }
@@ -92,7 +112,7 @@ priv fn Checker.answer(c: Checker, ty: u32, partial: bool) -> Answer {
 pub fn Checker.flow_type(mut c: Checker, a: syntax.Ast, reference: u32, declared: u32, initial: u32, container: u32, at: u32) -> u32 {
     if at == NO_FLOW { return declared }
     let q = Query {
-        reference, declared, initial, container, key: c.path_key(a, reference), shared_from: c.fl.shared.len()
+        reference, declared, initial, container, shared_from: c.fl.shared.len()
     }
     let depth = c.fl.depth
     let inlined = c.fl.inlined
@@ -360,6 +380,10 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
             shared = at
         }
         let kind = c.fl.g.nodes[at].kind
+        if kind == FlowKind.Call && c.fl.past_calls[at] != NO_FLOW {
+            at = c.fl.past_calls[at]
+            continue
+        }
         let node = c.fl.g.nodes[at].node
         let prev = c.fl.g.nodes[at].prev
         let made: Option<Answer> = match kind {
@@ -383,7 +407,9 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
                 let target = c.fl.g.nodes[at].from
                 let ways = c.fl.g.nodes[at].before.clone()
                 let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
+                c.fl.reducing += 1
                 let found = c.type_at(q, a, prev)
+                c.fl.reducing -= 1
                 c.fl.g.nodes[target].before = move old
                 .Some(found)
             }
@@ -402,6 +428,10 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
         if made is .Some(found) {
             out = found
             break
+        }
+        if kind == FlowKind.Call && c.is_silent(node) {
+            let skips = c.fl.g.nodes[prev].kind == FlowKind.Call && !c.fl.g.nodes[prev].shared && c.fl.past_calls[prev] != NO_FLOW
+            c.fl.past_calls[at] = if skips { c.fl.past_calls[prev] } else { prev }
         }
         at = prev
     }
@@ -498,9 +528,40 @@ priv fn Checker.at_condition(mut c: Checker, q: Query, a: syntax.Ast, node: u32,
     let was = c.type_at(q, a, prev)
     if c.is_never(was.ty) { return was }
     let ty = c.final_array(a, was.ty)
-    let now = c.narrow(q, a, ty, node, holds)
+    let now = c.tested_type(q, a, ty, node, holds)
     if now == ty { was } else { c.answer(now, was.partial) }
 }
+
+/// `narrow` for the condition at a point. Every reference after a test walks past it, so what
+/// it says of a variable is kept, once the types in the test can no longer change.
+priv fn Checker.tested_type(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, node: u32, holds: bool) -> u32 {
+    let sym = if a.nodes[q.reference].data is .Ident(_) { c.b.of[q.reference] } else { NO_SYM }
+    if sym == NO_SYM { return c.narrow(q, a, ty, node, holds) }
+    if c.fl.tested.get_view(node) is .Some(known) {
+        for i in 0..known.len() {
+            if known[i].sym == sym && known[i].was == ty && known[i].holds == holds && known[i].declared == q.declared { return known[i].now }
+        }
+    }
+    let now = c.narrow(q, a, ty, node, holds)
+    if c.fl.seen[node] && !c.unsure() && c.f.asks.len() == 0 && c.tests(a, node, sym) {
+        c.fl.tested.push_entry(node, Tested { sym, holds, declared: q.declared, was: ty, now })
+    }
+    now
+}
+
+/// Whether the condition `id` compares or reads `sym` itself, and calls nothing.
+priv fn Checker.tests(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) => c.b.of[id] == sym
+        .Paren(e) | .NonNull(e) => c.tests(a, e, sym)
+        .Unary { op: .Not | .Typeof, expr } => c.tests(a, expr, sym)
+        .Member { object, .. } => c.tests(a, object, sym)
+        .Binary { op: .Eq | .Ne | .LooseEq | .LooseNe, left, right } => (c.tests(a, left, sym) && is_simple(a, right)) || (c.tests(a, right, sym) && is_simple(a, left))
+        _ => false
+    }
+}
+
+priv fn is_simple(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Ident(_) | .Num(_) | .Str(_) | .True | .False | .Null }
 
 priv fn Checker.at_clause(mut c: Checker, q: Query, a: syntax.Ast, at: u32, node: u32, prev: u32) -> Answer {
     let was = c.type_at(q, a, prev)
@@ -539,7 +600,7 @@ priv fn Checker.at_branch(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> A
 }
 
 priv fn Checker.at_loop(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> Answer {
-    let .Some(path) = q.key else { return Answer { ty: q.declared, partial: false } }
+    let .Some(path) = c.path_key(a, q.reference) else { return Answer { ty: q.declared, partial: false } }
     let key = "${q.container}|${q.declared}|${q.initial}|$path"
     if c.fl.loop_type(at, key) is .Some(ty) { return Answer { ty, partial: false } }
     for i in c.fl.loop_start..c.fl.loops.len() {
@@ -756,6 +817,7 @@ pub fn Checker.forget_inside(mut c: Checker, a: syntax.Ast, func: u32) {
         let _ = c.fl.covered.remove(i)
         let _ = c.fl.clause_types.remove(i)
         let _ = c.fl.effects.remove(i)
+        let _ = c.fl.tested.remove(i)
         let _ = c.declared.remove(i)
         c.fl.seen[i] = false
         if i != func && a.nodes[i].data is .Func { body: .Some(_), .. } {
@@ -769,9 +831,11 @@ pub fn Checker.forget_inside(mut c: Checker, a: syntax.Ast, func: u32) {
         let _ = c.sym_ty.remove(sym)
         if c.b.syms[sym].kind is .Class { c.forget_class(sym) }
     }
+    c.fl.last_point = NO_FLOW
     c.fl.kept = [d.clone() for d in c.fl.kept if d.node < first || d.node > func]
     let .Some(span) = c.fl.g.spans.lookup(func) else { return }
     for at in span.0..span.1 {
+        c.fl.past_calls[at] = NO_FLOW
         let _ = c.fl.reached.remove(at)
         let _ = c.fl.loop_types.remove(at)
     }

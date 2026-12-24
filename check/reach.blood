@@ -4,16 +4,28 @@ namespace check
 
 /// Whether anything can reach `at`.
 pub fn Checker.reaches(mut c: Checker, a: syntax.Ast, start: u32) -> bool {
+    let found = c.can_reach(a, start)
+    // A name is asked about at every assignment to it, over and over. This is not for the
+    // walk out of a `finally`, which takes fewer ways than there are.
+    if c.fl.g.nodes[start].kind == FlowKind.Assign && c.fl.reducing == 0 && !c.unsure() && c.f.asks.len() == 0 { c.fl.reached.insert(start, found) }
+    // Statements are asked about one after the other: the next one only has to walk to here.
+    c.fl.last_point = start
+    c.fl.last_reached = found
+    found
+}
+
+/// TypeScript's `isReachableFlowNodeWorker`.
+priv fn Checker.can_reach(mut c: Checker, a: syntax.Ast, start: u32) -> bool {
     let at = start
-    let checked = false
     loop {
-        if c.fl.g.nodes[at].shared && !checked {
-            if c.fl.reached.lookup(at) is .Some(known) { return known }
+        if at == c.fl.last_point { return c.fl.last_reached }
+        let shared = c.fl.g.nodes[at].shared
+        if (shared || (c.fl.reducing == 0 && c.fl.g.nodes[at].kind == FlowKind.Assign)) && c.fl.reached.lookup(at) is .Some(known) { return known }
+        if shared {
             let found = c.reaches_past(a, at)
             c.fl.reached.insert(at, found)
             return found
         }
-        checked = false
         let next = c.step_back(a, at)
         if next is .Ok(found) { return found }
         let .Err(prev) = next else { return true }
@@ -37,7 +49,7 @@ pub fn Checker.visit_point(mut c: Checker, a: syntax.Ast, id: u32) {
 priv fn Checker.reaches_past(mut c: Checker, a: syntax.Ast, at: u32) -> bool {
     match c.step_back(a, at) {
         .Ok(found) => found
-        .Err(prev) => c.reaches(a, prev)
+        .Err(prev) => c.can_reach(a, prev)
     }
 }
 
@@ -59,19 +71,22 @@ priv fn Checker.step_back(mut c: Checker, a: syntax.Ast, at: u32) -> Result<bool
         }
         .Branch => {
             for from in c.fl.g.nodes[at].before.clone() {
-                if c.reaches(a, from) { return .Ok(true) }
+                if c.can_reach(a, from) { return .Ok(true) }
             }
             .Ok(false)
         }
         .Loop => if c.fl.g.nodes[at].before.len() == 0 { .Ok(false) } else { .Err(c.fl.g.nodes[at].before[0]) }
         .Switch => if c.fl.g.nodes[at].from == c.fl.g.nodes[at].to && c.is_covered(a, node) { .Ok(false) } else { .Err(prev) }
         .Reduce => {
+            c.fl.last_point = NO_FLOW
             let target = c.fl.g.nodes[at].from
             let ways = c.fl.g.nodes[at].before.clone()
             let old = std.mem.replace(mut c.fl.g.nodes[target].before, move ways)
             // What is kept may have gone through the label with all its paths. TypeScript uses it
             // all the same: the end of a `finally` with branches in it is then reachable.
-            let found = c.reaches(a, prev)
+            c.fl.reducing += 1
+            let found = c.can_reach(a, prev)
+            c.fl.reducing -= 1
             c.fl.g.nodes[target].before = move old
             .Ok(found)
         }
@@ -226,6 +241,9 @@ pub fn Checker.effect_of(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> 
     if !c.unsure() { c.fl.effects.insert(id, found ?? NO_SIG) }
     found
 }
+
+/// Whether the call `id` is known, for good, to narrow nothing and to return.
+pub fn Checker.is_silent(c: Checker, id: u32) -> bool { c.fl.effects.lookup(id) == .Some(NO_SIG) }
 
 priv fn Checker.find_effect(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let .Call { callee, .. } = a.nodes[id].data else { return .None }
