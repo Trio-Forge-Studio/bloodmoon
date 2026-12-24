@@ -21,3 +21,9 @@ same(class { static a = () => 1; });
 same(class { static a = b ? [1] : 2; });
 same(class { static a = same(1); }); // missed: whether a call looks for what is wanted is not known before it is read
 function* g() { const r = { a: yield } as object; }
+o.nope(...o);
+missing(...o);
+u(...o);
+(1)(...o); (u as any)(...o); new (u as any)(...o);
+o.nope(...[1], ...o); o.nope(...missing());
+o.nope(...(u as any), ...[1], ...undefined);
