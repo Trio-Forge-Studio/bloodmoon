@@ -95,3 +95,6 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 ## How far it is
 
 Instances, values and the database are there. The commands are not.
+
+`.rbxm` and `.rbxl` are read and written: `node oracle-rojo/models.mjs` finds the same bytes in every chunk of what
+Rojo builds from the test files of rbx-dom. More files go into `golden/place/models/`.

@@ -7,18 +7,20 @@ namespace place.binary
 priv const MAGIC: [u8; 16] = b"<roblox!\x89\xff\r\n\x1a\n\0\0"
 priv const ZSTD: [u8; 4] = b"\x28\xb5\x2f\xfd"
 
-/// Reads the next chunk into `data`, and answers its name.
-priv fn read_chunk(mut c: place.Cursor, mut data: Vec<u8>) -> str fails { place.Wrong } {
+priv struct Chunk {
+    name: str
+    data: Vec<u8>
+}
+
+/// Reads the next chunk.
+priv fn read_chunk(mut c: place.Cursor) -> Chunk fails { place.Wrong } {
     let name = std.text.from_utf8_lossy(c.bytes(4)?)
     let packed = c.u32()?.to_u64()
     let len = c.u32()?.to_u64()
     if c.u32()? != 0 { fail place.Wrong { text: "the head of the chunk $name is broken" } }
-    data.clear()
-    if packed == 0 {
-        data.push_bytes(c.bytes(len)?)
-        return name
-    }
+    if packed == 0 { return Chunk { name, data: c.bytes(len)?.to_vec() } }
     let from = c.bytes(packed)?
+    let data: Vec<u8> = []
     // Both grow `data` with what is there, whatever `len` claims.
     let got = if packed >= 4 && from[..4] == ZSTD {
         std.compress.zstd.decompress_into(from, len, mut data) catch { _ => fail broken(name) }
@@ -26,7 +28,7 @@ priv fn read_chunk(mut c: place.Cursor, mut data: Vec<u8>) -> str fails { place.
         lz4.decompress_block_into(from, len, mut data) catch { _ => fail broken(name) }
     }
     if got != len { fail broken(name) }
-    name
+    Chunk { name, data }
 }
 
 priv fn broken(name: str) -> place.Wrong { place.Wrong { text: "the chunk $name cannot be decompressed" } }
