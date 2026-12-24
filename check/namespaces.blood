@@ -321,14 +321,21 @@ pub fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     match a.nodes[id].data {
         .Ident(name) => {
             if b.open_alias(name) is .Some(_) { return .None }
-            to.value = b.find(name, .Value)
-            to.ty = b.find(name, .Type)
-            to.space = b.find(name, .Space)
+            // `import A = B` only takes a namespace; `B.C` may end in anything.
+            if a.nodes[a.parent(id)].data is .ImportAlias { .. } {
+                let whole = b.whole_space(name)
+                if whole.space is .None { return .None }
+                to.value = whole.value
+                to.ty = whole.ty
+                to.space = whole.space
+            } else {
+                to.value = b.find(name, .Value)
+                to.ty = b.find(name, .Type)
+                to.space = b.find(name, .Space)
+            }
             if to.value is .Some(s) && b.targets.lookup(s) is .Some(t) { to.value = known(t.value) }
             if to.ty is .Some(s) && b.targets.lookup(s) is .Some(t) { to.ty = known(t.ty) }
             if to.space is .Some(s) && b.targets.lookup(s) is .Some(t) { to.space = known(t.space) }
-            // `import A = B` only takes a namespace; `B.C` may end in anything.
-            if to.space is .None && a.nodes[a.parent(id)].data is .ImportAlias { .. } { return .None }
         }
         .Member { object, name, .. } => {
             let .Some(owner) = b.alias_target(a, object) else { return .None }
@@ -360,7 +367,7 @@ pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
     b.of[first] = NO_SYM
     b.check_isolated_alias(a, id)
     if text == "" { return }
-    if b.find(text, .Value) is .Some(found) {
+    if b.find(text, .Value) is .Some(found) && !b.is_adrift(found) {
         b.of[first] = b.follow(a, first, found, .Value)
         // A module that is not there is reported where it is imported.
         if b.targets.lookup(found) is .Some(t) && t.lost { return }

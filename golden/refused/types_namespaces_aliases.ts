@@ -53,3 +53,9 @@ namespace N { export import string = A.a; export const v = string; }
 namespace N { import P1 = P2; } import P2 = Missing.x;
 namespace N { import P1 = N.P3; export import P3 = P1.Q; }
 namespace N { export import P3 = O.P4; } namespace O { export import P4 = N.P3.Q; export const k = 1; } print(N.P3, O.P4);
+namespace N { export import P = Missing.q; } let v: N.P; let w: N.P.Q = N.P.r; print(v, w);
+namespace N { export import P = T.q; } let v: N.P; let w: N.P.Q = N.P.r; print(v, w);
+export import A8 = B8; import B8 = Missing;
+import A9 = B9; import B9 = Missing; print(A9);
+import A9 = B9; import B9 = Missing.z; export const t: typeof A9 = 1;
+namespace B { const A = 1; import Y = A; export const z: Y.C = new Y.C(); }
