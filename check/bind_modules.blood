@@ -577,6 +577,7 @@ priv fn Bound.names_module(b: Bound, name: str) -> bool {
 /// Reports a name that is not there, or that is only the other kind of thing.
 pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: bool) {
     if name == "" { return }
+    if !is_type && b.extended_interface(a, id, name) is .Some(whole) { return b.report(id, 2689, "Cannot extend an interface '$whole'. Did you mean 'implements'?") }
     if b.find(name, .Space) is .Some(sym) && b.is_space(sym, is_type) && b.find(name, if is_type { .Type } else { .Value }) is .None {
         b.report(id, if is_type { 2709 } else { 2708 }, "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.")
     } else if b.find(name, if is_type { .Value } else { .Type }) is .None || (!is_type && b.is_own_param(a, b.find(name, .Type) ?? NO_SYM)) {
@@ -598,13 +599,29 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
     }
 }
 
+/// Whether TypeScript has refused the names an import asks for by its grammar, and so does not
+/// look for them.
+priv fn has_wrong_clause(a: syntax.Ast, id: u32) -> bool {
+    let file = a.file_of(id)
+    a.problems.any { p => p.file == file && p.code is 1363 | 2206 && p.start >= a.nodes[id].start && p.end <= a.nodes[id].end }
+}
+
+/// The interface that `extends` names after `id`, as in `extends N.I`, written out.
+priv fn Bound.extended_interface(b: Bound, a: syntax.Ast, id: u32, space: str) -> Option<str> {
+    let .Some(whole) = b.extending else { return .None }
+    let .Member { object, name, .. } = a.nodes[whole].data else { return .None }
+    if object != id { return .None }
+    let .Some(owner) = b.find(space, .Space) else { return .None }
+    if b.member_of(owner, name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface { .Some("$space.$name") } else { .None }
+}
+
 /// Resolves a statement that imports or exports. Answers whether `id` is one.
 pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
     // Inside a block they are an error of grammar, and TypeScript looks no further.
     if a.nodes[id].data is .Import { .. } | .ExportList { .. } | .ExportAll { .. } && !a.is_top(a.parent(id)) { return true }
     match a.nodes[id].data {
         .Import { spec, name, space, items, bare, .. } => {
-            if bare { return true }
+            if bare || has_wrong_clause(a, id) { return true }
             if !b.has_module(a, spec) { return true }
             if name is .Some(n) { b.check_remote(a, n, "default", spec) }
             if space is .Some(n) { b.check_remote(a, n, EVERYTHING, spec) }

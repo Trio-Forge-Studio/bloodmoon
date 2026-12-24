@@ -20,8 +20,8 @@ import a, from "c";
 import a, b from "c";
 import a { b } from "c";
 import type from;
-import type a, { b } from "c"; // differs: the message or its place
-import type { type a } from "c"; // differs: the message or its place
+import type a, { b } from "c";
+import type { type a } from "c";
 import { type } from ;
 import { a } "c";
 import { a };

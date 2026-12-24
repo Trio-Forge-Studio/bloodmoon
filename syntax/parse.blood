@@ -228,10 +228,10 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
         while p.more() {
             let at = p.pos
             if p.eat(.Ellipsis) {
-                let name = p.ident()
+                let name = p.new_name(0, "")
                 items.push(p.finish(at, .PatItem { key: .None, name, init: .None, rest: true }))
             } else {
-                let plain = p.is_name(0)
+                let plain = p.can_name(0)
                 let key = p.prop_key()?
                 let name = key
                 let given: Option<u32> = .None
@@ -269,7 +269,7 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
         p.expect(.RBracket, "]")
         return p.finish(from, .ArrPat(move items))
     }
-    p.name(code, text)
+    p.new_name(code, text)
 }
 
 // ---- Statements ----
@@ -406,7 +406,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
-    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.is_name(1) }
+    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
     if one_of(["const", "var", "function", "class", "enum"], word) || p.at_import() || p.at_global() { return true }
     one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.declares()
 }
@@ -426,7 +426,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
         p.pos += 1
         let full = mods
         p.star(mut full)?
-        let name = p.ident()
+        let name = p.new_name(0, "")
         return p.function_rest(from, .Decl, .Some(name), full)?
     }
     if word == "async" {
@@ -1181,12 +1181,8 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         .LBrace => { return p.object()? }
         .Slash | .SlashEq => { return p.regex() }
+        .At => { return p.decorated_expression()? }
         .Word => {}
-        .At => {
-            let decorators = p.decorators()?
-            if !p.at_word("class") { return p.name(1109, "Expression expected.") }
-            return p.class_like(from, move decorators, Mods {}, true)?
-        }
         _ => { return p.name(1109, "Expression expected.") }
     }
     let word = p.text_at(p.pos)
@@ -1212,7 +1208,10 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         let mods = Mods { is_async: word == "async" }
         p.pos += if mods.is_async { 2 } else { 1 }
         p.star(mut mods)?
-        let name: Option<u32> = if p.at(.Word) { .Some(p.ident()) } else { .None }
+        let outer = p.words
+        if mods.is_async { p.words.awaits = true }
+        let name: Option<u32> = if p.at(.Word) { .Some(p.new_name(0, "")) } else { .None }
+        p.words = outer
         return p.function_rest(from, .Expr, name, mods)?
     }
     if word == "new" {
