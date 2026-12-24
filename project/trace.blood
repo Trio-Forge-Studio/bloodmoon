@@ -37,8 +37,12 @@ pub struct Asked {
     pub answer: str
     /// For `Names`: them, each after the letter of its kind.
     pub names: Vec<str> = []
-    /// What the file showed of itself when the answer was known to be right; see [[stamp_of]].
+    /// What the file showed of itself before it was read; see [[stamp_of]].
     pub stamp: str = ""
+    /// When it had last changed then, by the clock of its file system.
+    changed: i64 = 0
+    /// The device it is on.
+    dev: u64 = 0
 }
 
 /// Clocks of file systems go in steps: a file that changed this long ago cannot change again
@@ -55,6 +59,8 @@ pub struct Trace {
     open: str = ""
     /// Something happened that does not fit in here, so it says nothing of the next build.
     pub is_torn: bool = false
+    /// Whether to look at what a file shows of itself before each is read.
+    pub is_stamping: bool = false
 }
 
 
@@ -98,9 +104,17 @@ pub fn answer_now(ask: Ask, path: str) -> (str, Vec<str>) needs { std.sys.Fs } {
 
 /// What changes with a file or folder, if it last did so before `limit`.
 pub fn stamp_of(path: str, limit: i64) -> Option<str> needs { std.sys.Fs } {
+    let seen = seen_of(path)?
+    if seen.changed < limit { .Some(seen.stamp.clone()) } else { .None }
+}
+
+/// What a file shows of itself.
+pub struct Seen { stamp: str, changed: i64, dev: u64 }
+
+priv fn seen_of(path: str) -> Option<Seen> needs { std.sys.Fs } {
     let s = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => { return .None } }
-    if s.changed.ns <= 0 || s.changed.ns >= limit { return .None }
-    .Some("${s.len} ${s.modified.ns} ${s.changed.ns} ${s.dev} ${s.inode} ${s.inode_hi}")
+    if s.changed.ns <= 0 { return .None }
+    .Some(Seen { stamp: "${s.len} ${s.modified.ns} ${s.changed.ns} ${s.dev} ${s.inode} ${s.inode_hi}", changed: s.changed.ns, dev: s.dev })
 }
 
 /// Whether the answer is still the same.
@@ -163,13 +177,28 @@ priv fn Trace.note_filled(mut t: Trace, holds: str) {
     t.note_write(path, holds)
 }
 
-/// Notes what each file read shows of itself, where it last changed before `limit`: a time
-/// before the build began. Asks on `cores` cores.
-pub fn Trace.stamp(mut t: Trace, limit: i64, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } {
-    let read = [i for i in 0..t.asked.len() if t.asked[i].ask == Ask.Text && t.asked[i].answer.starts_with("=")]
-    let paths = [t.asked[i].path.clone() for i in read]
-    let stamps = std.tasks.par_map_dynamic(paths, share_of(paths.len(), cores)) { path => stamp_of(path, limit) ?? "" }
-    for n in 0..read.len() { t.asked[read[n]].stamp = stamps[n].clone() }
+/// Notes what the file at `path` showed of itself before it was read with this answer. A change
+/// after that look shows, whichever way the clock went meanwhile.
+pub fn Trace.note_seen(mut t: Trace, path: str, answer: str, seen: Seen) {
+    let .Some(i) = t.at.lookup("${Ask.Text.letter()}$path") else { return }
+    if t.asked[i].answer != answer || t.asked[i].stamp != "" { return }
+    t.asked[i].stamp = seen.stamp.clone()
+    t.asked[i].changed = seen.changed
+    t.asked[i].dev = seen.dev
+}
+
+/// Leaves only the stamps that can be believed: of files on the device `dev`, whose clock is the
+/// one `limit` is from, that last changed before `limit`, a time before the build began. A
+/// time of whole seconds may come from a file system that knows no better.
+pub fn Trace.keep_stamps(mut t: Trace, limit: i64, dev: u64) {
+    for i in 0..t.asked.len() {
+        let at = t.asked[i].changed
+        if at >= limit || at % 1000000000 == 0 || t.asked[i].dev != dev { t.asked[i].stamp = "" }
+    }
+}
+
+pub fn Trace.drop_stamps(mut t: Trace) {
+    for i in 0..t.asked.len() { t.asked[i].stamp = "" }
 }
 
 /// The answers to questions about paths, asked on `cores` cores.
@@ -197,6 +226,8 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
                 if !now.1.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
             }
         }
+        // What the file showed was of what it held before.
+        if now.0 != q.answer { t.asked[i].stamp = "" }
         t.asked[i].answer = now.0.clone()
     }
     let written: Vec<(Ask, str)> = []
@@ -229,13 +260,15 @@ pub fn trace_in(move state: std.sync.Shared<std.sync.Mutex<Trace>>) -> Trace {
 /// file changed would not do the same again.
 pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs needs { std.sys.Fs } {
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let seen = if is_to_stamp(state, path) { seen_of(path) } else { Option<Seen>.None }
         let held = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Text, path, kind, at) }
-        note(state, Ask.Text, path, digest(held), [])
+        note_text(state, path, digest(held), seen)
         held
     }
     fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        let seen = if is_to_stamp(state, path) { seen_of(path) } else { Option<Seen>.None }
         let held = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Text, path, kind, at) }
-        note(state, Ask.Text, path, digest(held), [])
+        note_text(state, path, digest(held), seen)
         std.text.from_utf8(held)?
     }
     fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
@@ -397,6 +430,18 @@ priv fn only_kind(s: std.sys.Stat) -> std.sys.Stat { std.sys.Stat { kind: s.kind
 
 priv fn note(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str, answer: str, move names: Vec<str>) {
     std.sync.Shared.with_mutex(state) { mut t => t.note(ask, path, answer, names.clone()) }
+}
+
+/// Whether nothing read the file at `path` yet, and stamps are asked for.
+priv fn is_to_stamp(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str) -> bool {
+    std.sync.Shared.with_mutex(state) { mut t => t.is_stamping && !t.at.contains("${Ask.Text.letter()}$path") }
+}
+
+priv fn note_text(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, answer: str, seen: Option<Seen>) {
+    std.sync.Shared.with_mutex(state) { mut t => {
+        t.note(Ask.Text, path, answer, [])
+        if seen is .Some(s) { t.note_seen(path, answer, s) }
+    } }
 }
 
 priv fn missed(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str, why: std.sys.IoKind, at: str) -> std.sys.IoError {

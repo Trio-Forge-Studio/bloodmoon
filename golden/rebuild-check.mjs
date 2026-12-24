@@ -22,6 +22,12 @@ const mistakes = [
 		from: "{ next.append_copy(more) }",
 		to: "{ let _ = more.len() }",
 	},
+	{
+		title: "an import that means another file now is not noticed",
+		file: "project/reach.blood",
+		from: "is .Some(was) && was.links == has.links {",
+		to: "is .Some(was) {",
+	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));

@@ -307,6 +307,8 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
             declared = c.type_node(a, t)
         } else if init is .Some(e) {
             declared = c.open_default(a, func, p, name, e)
+        } else if rest && a.nodes[name].data is .Ident(_) && !has_context(a, func) {
+            declared = c.array_of(ANY)
         } else if !rest && !has_context(a, func) {
             declared = c.pattern_type(a, name)
             c.tell_circled(p)
@@ -363,7 +365,8 @@ pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) 
     let found: Vec<u32> = []
     for part in c.t.parts(c.members_wanted(a, wanted, true)) {
         let calls = [s for s in c.calls_of(a, part) if c.has_rest(s) || c.param_count(s) >= takes]
-        if calls.len() == 0 { continue }
+        // Overloads ask nothing where parameters may stay without a type.
+        if calls.len() == 0 || (calls.len() > 1 && c.loose_any) { continue }
         let sig = if calls.len() == 1 { calls[0] } else { c.either_sig(a, calls) }
         if found.len() > 0 && c.same_sig(a, found[0], sig, false, true, true) == NO { return .None }
         found.push(sig)
@@ -408,7 +411,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     // `function` in an object literal is a method, as it is for roblox-ts.
     if kind is .Expr && c.t.sigs[own].this_ty is .None && a.nodes[a.parent(a.skip_up(id))].data is .Prop { .. } { c.t.sigs[own].is_method = true }
     let sensitive = is_sensitive(a, id)
-    let called = args_at_once(a, id)
+    let called: Option<Vec<Arg>> = .None
+    let written: u64 = 0
+    if args_at_once(a, id) is .Some(args) {
+        written = args.len()
+        called = .Some(c.arguments(a, args))
+    }
     if sensitive && c.i.mode & NO_FUNCTIONS != 0 { return c.without_context(a, id, own, wanted) }
     c.meet_patterns(a, params)
     let asked = wanted
@@ -453,8 +461,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         let _ = c.i.untyped.remove(p)
         let given: Option<u32> = .None
         if called is .Some(args) {
-            given = c.passed_at_once(a, args, at - 1, rest, init is .Some(_))
-            if params.len() > args.len() && !args.any({ x => a.nodes[x].data is .Spread(_) }) { next.params[at - 1].opt = true }
+            given = c.passed_at_once(a, id, args, at - 1, rest, init is .Some(_))
+            if at > written && !rest { next.params[at - 1].opt = true }
         } else if model is .Some(m) && sensitive && type_params.len() == 0 {
             if rest {
                 let list = c.t.sigs[m].params.clone()
@@ -602,26 +610,12 @@ priv fn args_at_once(a: syntax.Ast, id: u32) -> Option<Vec<u32>> {
 }
 
 /// The type of parameter `at` of a function called at once with `args`.
-priv fn Checker.passed_at_once(mut c: Checker, a: syntax.Ast, args: Vec<u32>, at: u64, rest: bool, has_default: bool) -> Option<u32> {
-    let types: Vec<u32> = []
-    if args.any({ x => a.nodes[x].data is .Spread(_) }) {
-        // What is spread stands for the arguments it holds.
-        let all = c.arguments(a, args)
-        if rest { return .Some(c.rest_given(a, Call { node: a.parent(args[0]), args: move all, given: [], given_at: [], wanted: .None }, at, ANY, .None, 0)) }
-        if at < all.len() {
-            let ty = c.argument(a, all[at], ANY, .None, 0)
-            return .Some(c.t.widen(ty))
-        }
-    }
-    for i in at..std.num.max(at, args.len()) {
-        if a.nodes[args[i]].data is .Spread(_) { break }
-        // The call reports what is wrong with its arguments.
-        let ty = c.value_type(a, args[i], .None)
-        types.push(c.t.widen(ty))
-    }
-    if rest { return .Some(c.t.tuple(move types)) }
-    if types.len() > 0 { return .Some(types[0]) }
-    if has_default { .None } else { .Some(UNDEFINED) }
+priv fn Checker.passed_at_once(mut c: Checker, a: syntax.Ast, func: u32, args: Vec<Arg>, at: u64, rest: bool, has_default: bool) -> Option<u32> {
+    if rest { return .Some(c.rest_given(a, Call { node: func, args: args.clone(), given: [], given_at: [], wanted: .None }, at, ANY, .None, 0)) }
+    if at >= args.len() { return if has_default { .None } else { .Some(UNDEFINED) } }
+    // The call reports what is wrong with its arguments.
+    let ty = if args[at] is .Node(node) && !(a.nodes[node].data is .Spread(_)) { c.value_type(a, node, .None) } else { c.argument(a, args[at], ANY, .None, 0) }
+    .Some(c.t.widen(ty))
 }
 
 /// Whether an expression holds a function that takes a type from its context: TypeScript's
@@ -1155,12 +1149,17 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
             let _ = c.expr(a, e, .None)
             return c.report(id, 2408, "Setters cannot return a value.")
         }
+        let member = a.parent(func)
+        if a.nodes[member].data is .Ctor { .. } && c.b.of[a.parent(member)] != NO_SYM {
+            let made = c.instance_of(a, c.b.of[a.parent(member)])
+            let given = c.expr(a, e, .Some(made))
+            if c.assignable(a, given, made) { return }
+            c.misfit(a, id, .Some(e), given, made, 2322)
+            return c.report(id, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")
+        }
         let raw = c.expr(a, e, c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top - 1].wanted }))
         let given = if declared is .Some(_) { c.settled_return(a, func, id, raw) } else { c.return_value(a, func, raw) }
         if declared is .Some(to) { c.expect_returned(a, func, id, e, given, to) }
-        if a.nodes[a.parent(func)].data is .Ctor { .. } && c.f.sigs.lookup(func) is .Some(made) && !c.assignable(a, given, c.t.sigs[made].ret) {
-            c.report(e, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")
-        }
     } else if declared is .Some(to) && !c.assignable(a, UNDEFINED, to) {
         c.report(id, 2322, "Type 'undefined' is not assignable to type '${c.shown(a, to)}'.")
     }

@@ -62,9 +62,10 @@ TypeScript does, also where only that order tells.
   changes to `check/lib*.blood` when you rebase.)
 - By hand, a fixture needs `./bloodmoon.exe --project oracle golden/NAME.ts`.
 
-- `golden/pending.txt` lists the fixtures and cases that still come out as roblox-ts 3.0.0 had
-  them. Take a line out when it is right again; `blood test` fails until you do. Do not add
-  lines, except for a branch begun before the pin moved.
+- `golden/pending.txt` lists the fixtures and cases that still come out as the roblox-ts before
+  had them. Take a line out when it is right again; `blood test` fails until you do. Only
+  `node oracle/move.mjs`, which moves the pin, adds lines (`docs/architecture.md`), and a branch
+  begun before the pin moved.
 - `golden/run/NAME.json` gives a fixture the names it declares and calls what it exports, so
   that `golden/run.mjs` can run it. The top of that script says how.
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after

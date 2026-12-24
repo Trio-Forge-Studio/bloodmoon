@@ -377,6 +377,7 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
         b.targets.insert(sym, t)
     }
     b.check_mixed(a)
+    b.check_isolated_clashes(a)
     for clash in b.clashes {
         let t = b.targets.lookup(clash.sym) ?? Meant {}
         if t.means(clash.what) { b.diags.push(Diag { node: clash.name, code: 2440, text: "Import declaration conflicts with local declaration of '${b.syms[clash.sym].name}'." }) }
@@ -568,7 +569,13 @@ pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meanin
         if what == Meaning.Value && !in_type_query(a, id) && !only_declares(a, id) { let _ = b.used.insert(sym) }
         return NO_SYM
     }
-    if !(b.syms[sym].kind is .Import) { return sym }
+    if !(b.syms[sym].kind is .Import) {
+        if what == Meaning.Value {
+            b.check_isolated_global(a, id, sym)
+            b.use_alias(a, id, sym)
+        }
+        return sym
+    }
     b.uses.insert(id, sym)
     let t = b.targets.lookup(sym) ?? Meant { lost: true }
     match what {
@@ -579,7 +586,7 @@ pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meanin
                 let declares = only_declares(a, id)
                 if t.type_only is .Imported && !declares && !names_unwritten(a, id) { b.report(id, 1361, "'$name' cannot be used as a value because it was imported using 'import type'.") }
                 if t.type_only is .Exported && !declares && !names_unwritten(a, id) { b.report(id, 1362, "'$name' cannot be used as a value because it was exported using 'export type'.") }
-                if !declares { let _ = b.used.insert(sym) }
+                if !declares && b.keeps_import(a, id, t.value) { let _ = b.used.insert(sym) }
             }
             t.value
         }
@@ -683,15 +690,18 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
                 for i in items {
                     let .Specifier { name: n, from, .. } = a.nodes[i].data else { continue }
                     b.check_remote(a, from ?? n, a.outer_name(from ?? n), at)
+                    if !type_only { b.check_isolated_export(a, i, .Some(at)) }
                 }
                 return true
             }
             for i in items {
                 let .Specifier { name, from, type_only: one } = a.nodes[i].data else { continue }
                 b.visit_exported(a, from ?? name, type_only || one)
+                if !type_only { b.check_isolated_export(a, i, .None) }
             }
         }
         .ExportDefault(expr) | .ExportEquals(expr) => {
+            b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
             if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
@@ -741,12 +751,13 @@ priv fn Bound.visit_exported(mut b: Bound, a: syntax.Ast, id: u32, type_only: bo
     let .Some(sym) = value else { return }
     if !(b.syms[sym].kind is .Import) {
         b.of[id] = sym
+        if !type_only { b.use_alias(a, id, sym) }
         return
     }
     b.uses.insert(id, sym)
     let t = b.targets.lookup(sym) ?? Meant { lost: true }
     b.of[id] = t.value
-    if !type_only && t.value != NO_SYM && t.type_only is .No { let _ = b.used.insert(sym) }
+    if !type_only && t.value != NO_SYM && t.type_only is .No && b.keeps_import(a, id, t.value) { let _ = b.used.insert(sym) }
 }
 
 /// Whether a file has something to import, reporting it at `spec` when it does not.
@@ -790,7 +801,7 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
     }
     if !t.lost { return }
     if t.circular {
-        b.report(id, 2303, "Circular definition of import alias '$name'.")
+        b.check_circle(a, id, from)
     } else {
         b.report_missing(a, id, name, spec, file)
     }

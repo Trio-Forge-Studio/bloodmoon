@@ -66,6 +66,45 @@ pub fn Problems.join(mut f: Problems, more: Problems) {
     }
 }
 
+/// Puts them in the order roblox-ts gives them: by the names of the files, whatever their case,
+/// and once each.
+pub fn Problems.arrange(mut f: Problems) {
+    let turns: Vec<(str, u64)> = [(std.text.ascii_lower_str(f.files[i].path), i) for i in 0..f.files.len()]
+    turns.sort_by { x, y => x.0.cmp(y.0) }
+    let files: Vec<syntax.SourceFile> = [f.files[t.1].clone() for t in turns]
+    for i in 0..f.problems.len() {
+        let from = f.problems[i].file
+        f.problems[i].file = turns.find_index({ t => t.1 == from }) ?? from
+    }
+    f.files = move files
+    syntax.tidy(mut f.problems)
+    f.text = ranked(f.text)
+}
+
+/// The lines about no file, in the order roblox-ts gives them: what it says itself, then
+/// TypeScript's errors by their numbers and texts, each once.
+priv fn ranked(text: str) -> str {
+    let first: Vec<str> = []
+    let errors: Vec<(u64, str)> = []
+    for line in text.trim_end().lines() {
+        let code = if line.starts_with("error TS") { std.num.parse_u64(line[8..line.find(":") ?? line.len()]) ?? 0 } else { 0 }
+        if code > 0 {
+            errors.push((code, line.clone()))
+        } else if errors.len() > 0 {
+            // It goes on with the error before it.
+            errors[errors.len() - 1].1.push("\n$line")
+        } else {
+            first.push(line.clone())
+        }
+    }
+    errors.sort_by { x, y => if x.0 == y.0 { x.1.cmp(y.1) } else { x.0.cmp(y.0) } }
+    for i in 0..errors.len() {
+        if i == 0 || errors[i].1 != errors[i - 1].1 { first.push(errors[i].1.clone()) }
+    }
+    let all = std.text.join(first, "\n")
+    if text.ends_with("\n") && all != "" { "$all\n" } else { all }
+}
+
 /// Where a file is in `files`.
 priv fn Problems.place(mut f: Problems, path: str, text: str) -> u64 {
     for i in 0..f.files.len() {
@@ -88,4 +127,17 @@ pub fn Problems.is_clear(f: Problems) -> bool { f.text == "" && !f.problems.any(
 pub fn Problems.settle(f: Problems) fails { Refused } {
     if f.is_clear() { return }
     fail Refused { text: f.text.trim().clone(), files: f.files.clone(), problems: f.problems.clone() }
+}
+
+test "problems are told by file, then by place" {
+    let f = Problems {}
+    f.at("src/lib/Net.ts", "abc", 1, 2, 2304, "one")
+    f.at("src/lib/index.ts", "abc", 2, 3, 2304, "two")
+    f.at("src/lib/index.ts", "abc", 0, 1, syntax.RBXTS, "three")
+    f.at("src/lib/Net.ts", "abc", 1, 2, 2304, "one")
+    f.arrange()
+    f.say("error TS6059: c\nerror TS5055: b\nerror TS5055: a\nerror TS5055: b")
+    f.arrange()
+    assert f.text == "error TS5055: a\nerror TS5055: b\nerror TS6059: c\n"
+    assert f.lines() == "src/lib/index.ts:1:1: error roblox-ts: three\nsrc/lib/index.ts:1:3: error TS2304: two\nsrc/lib/Net.ts:1:2: error TS2304: one\n"
 }

@@ -59,15 +59,15 @@ await writeFile(
 	JSON.stringify({ source: source.replace(/^.*?brand\//, "brand/"), width: crop.width, height: crop.height, drop: drop && Number(drop) }, null, "\t") + "\n",
 );
 
-// The grain: sparse dots of #2A102B, the night's lighter tone, from a fixed seed so that a
-// rerun gives the same file.
+// The grain: sparse dots a step above the near-black night, warm and without violet, from a
+// fixed seed so that a rerun gives the same file. Faint, so that it does not grey the black.
 const tile = 192;
 const grain = Buffer.alloc(tile * tile * 4);
 let seed = 0x9e3779b9;
 const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 for (let i = 0; i < tile * tile; i++) {
 	if (random() > 0.16) continue;
-	grain.set([0x2a, 0x10, 0x2b, Math.round(110 + random() * 145)], i * 4);
+	grain.set([0x1e, 0x17, 0x16, Math.round(60 + random() * 110)], i * 4);
 }
 await sharp(grain, { raw: { width: tile, height: tile, channels: 4 } }).png({ palette: true, colors: 16 }).toFile(`${out}grain.png`);
 

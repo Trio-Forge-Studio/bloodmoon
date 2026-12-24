@@ -29,16 +29,18 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
     }
     let cores = cores_for(args)
     if recall(place, cores) is .Some(said) { return said }
+    let clock = std.time.wall_ns()
     let began = begin(place)
     let held = Held { given: shared.clone(), is_partial: true }
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
-    let state = blank_trace()
+    let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
     let said = provide { Traced(state.share()), TracedEnv(state.share()), TracedClock(state.share()) } { build_said(args, here, style, mut held) }
     let t = trace_in(move state)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
     if began is .Some(from) && t.settle(cores) {
-        t.stamp(from - STEP, cores)
+        // Without stamps the next build reads the files.
+        if std.time.wall_ns() < clock || from.is_far { t.drop_stamps() } else { t.keep_stamps(from.at - STEP, from.dev) }
         let _ = keep(place, t, said)
     }
     said
@@ -101,11 +103,22 @@ pub fn own_stamp() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     .Some("${found.items_view()[0]}\t$stamp")
 }
 
-/// Takes away what was kept, and answers the time the files' own clock gives.
-priv fn begin(place: Place) -> Option<i64> needs { std.sys.Fs } {
+/// What the file system says of the beginning of a build.
+priv struct Start {
+    /// The time, by the clock that says when files change.
+    at: i64
+    dev: u64
+    /// Whether another machine keeps the files. It may not know when they really changed.
+    is_far: bool
+}
+
+/// Takes away what was kept, and looks at the file that is there instead.
+priv fn begin(place: Place) -> Option<Start> needs { std.sys.Fs } {
     try {
         put_file(place.path, std.bytes.of_str("building\n"))?
-        .Some(std.sys.Fs.stat(place.path)?.changed.ns)
+        let s = std.sys.Fs.stat(place.path)?
+        // A drive with a letter can stand for a folder of a server.
+        .Some(Start { at: s.changed.ns, dev: s.dev, is_far: real_path(place.path).starts_with("//") })
     } catch { std.sys.IoError { .. } => .None }
 }
 

@@ -166,20 +166,24 @@ priv fn Checker.enum_values(mut c: Checker, a: syntax.Ast, id: u32) {
     let .Enum { members, is_const, .. } = a.nodes[id].data else { return }
     let before = c.diags.len()
     let next: Option<f64> = .Some(0.0)
+    let last: Option<u32> = .None
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
         let value: Const = .Unknown
         if init is .Some(e) {
             value = c.member_value(a, m, e, is_const)
+            c.check_isolated_member(a, m, e, value)
         } else if is_ambient(a, id) && !is_const {
             value = .Unknown
         } else if next is .Some(n) {
             value = .Number(n)
+            if last is .Some(before) { c.check_isolated_next(a, m, before) }
         } else {
             c.report(key, 1061, "Enum member must have initializer.")
         }
         next = if value is .Number(n) { .Some(n + 1.0) } else { .None }
         c.constants.insert(m, move value)
+        last = .Some(m)
     }
     c.enum_said.insert(id, c.diags.slice(before, c.diags.len()))
     c.diags.truncate(before)
@@ -492,6 +496,7 @@ pub fn Checker.enum_use(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
         if !is_export && !reads && !indexes && !in_type_query(a, id) && !(a.nodes[up].data is .ImportAlias { .. }) {
             c.report(id, 2475, "'const' enums can only be used in property or index access expressions or the right hand side of an import declaration or export assignment or type query.")
         }
+        c.check_isolated_use(a, id, c.b.syms[sym].decls[0])
         if a.nodes[up].data is .Index { object, index, .. } && object == id && !(a.nodes[index].data is .Str(_) | .TplText(_)) {
             c.report(index, 2476, "A const enum member can only be accessed using a string literal.")
         }

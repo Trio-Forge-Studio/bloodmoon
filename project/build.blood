@@ -21,11 +21,13 @@ pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, 
         Refused { text, files, problems } => {
             let said = notes.text.clone()
             notes.join(Problems { files, problems })
-            fail Refused { text, files: notes.files.clone(), problems: notes.problems.clone(), notes: move said }
+            notes.arrange()
+            fail Refused { text: ranked(text), files: notes.files.clone(), problems: notes.problems.clone(), notes: move said }
         }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
     }
+    notes.arrange()
     notes
 }
 
@@ -140,7 +142,7 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
     let site = nodes[at].site.clone()
     let c = site.config.clone()
     let runtime: Vec<str> = []
-    let skips = Skips { declares: c.declares() && !is_survey, made: [], files: c.sources.clone(), dir: c.dir.clone() }
+    let skips = Skips { declares: c.declares() && !is_survey, made: [], files: [], kept: c.sources.clone(), dir: c.dir.clone() }
     for n in nodes {
         skips.made.append_move(n.site.outputs())
         if n.has_runtime {
@@ -149,10 +151,11 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
         }
         if n.resolver is .Some(r) { skips.files.append_cloned(r.configs) } else if n.site.rojo is .Some(_) { skips.files.append_cloned(read_rojo(n.site)?.configs) }
         for f in n.site.config.sources {
-            if !skips.files.contains(f) { skips.files.push(f.clone()) }
+            if !skips.kept.contains(f) { skips.kept.push(f.clone()) }
         }
-        if !n.is_solution { skips.files.append_move(build_infos(n.site.config, n.site.out)) }
+        if !n.is_solution { skips.kept.append_move(build_infos(n.site.config, n.site.out)) }
     }
+    skips.files.append_cloned(skips.kept)
     let o = outputs(site.translator(), c.root_dirs(), skips, runtime, site.outputs())?
     // It may name the Rojo project files that the build is to change.
     if o.configs.len() == 0 { o.resolver = nodes[at].resolver.clone() }
@@ -203,12 +206,25 @@ priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (synt
 }
 
 /// The declarations of the project's packages, what reads more, and the trees of its own files.
-/// Those that `unwritten` stands for are not read.
-priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+/// Those that `unwritten` stands for are not read. When little changed since the last build, it
+/// says which files need no tree.
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let roblox = rojo.join(site.modules, "@rbxts/types")
     let kept = held.trees_of(site.config.path)
-    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { kept: move kept }) }
-    let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f)], move kept)
+    let leaving = Leaving {}
+    let read: Map<str, syntax.Ast> = Map.new()
+    if held.is_partial && site.config.transformers.len() == 0 && !site.config.declares() && unwritten.len() == 0 {
+        if held.pasts.get_view(site.config.path) is .Some(past) {
+            let guess = past.leave(site.config.files, site.options)
+            if move guess is .Some(some) {
+                let (l, changed) = move some
+                leaving = move l
+                read = move changed
+            }
+        }
+    }
+    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
+    let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
         let known = try library_of(site.config, .Some(roblox), mut held)
@@ -219,7 +235,13 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
     let trees = own.trees(move found)
     match move known {
-        .Ok(read) => (read, move trees)
+        .Ok(all) => {
+            for path in [p.clone() for p in read.keys_view()] {
+                let tree = read.remove(path)
+                if move tree is .Some(one) { trees.read.insert(path.clone(), move one) }
+            }
+            (all, move trees, move leaving)
+        }
         .Err(why) => fail why
     }
 }
@@ -248,16 +270,42 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
 
 priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
-    let (known, ahead) = begin_reading(site, unwritten, mut held)?
-    // A transformer has the program read again.
-    let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
+    let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
     let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
-    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead)?
+    let round: u64 = 0
+    // The first guess at what needs no tree can be wrong, and a wrong program needs every tree to
+    // say why. What `read_program` itself refuses has no place in a file that was left, so that
+    // is said at once.
+    while leaving.is_some() {
+        let p = read_program(c, mut finder, std.mem.replace(mut known.0, syntax.Ast.new()), known.1.clone(), Map.new(), false, move ahead, move leaving)?
+        let more = missing_trees(p.ast)
+        if more.len() == 0 {
+            let to = o.clone()
+            let said = notes.clone()
+            let made = try compile_program(site, behind, translator, .None, given, mut p, mut finder, mut held, mut to, mut said, mut secrets)
+            if move made is .Ok(files) {
+                o = move to
+                notes = move said
+                held.left = [true for f in p.ast.files if f.left is .Some(_)].len()
+                held.keep(c.path, move p.ast, given, move p.kept)
+                return files
+            }
+        }
+        round += 1
+        leaving = if more.len() == 0 || round == 4 { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
+        leaving.need(move more)
+        ahead = Trees { read: trees_after(mut p.ast, given, Map.new()), kept: std.mem.replace(mut p.kept, Map.new()) }
+        known.0 = std.mem.replace(mut p.ast, syntax.Ast.new())
+    }
+    // A transformer has the program read again.
+    let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
+    held.left = 0
+    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
-    held.keep(c.path, move p.ast, given)
+    held.keep(c.path, move p.ast, given, Map.new())
     match move made {
         .Ok(files) => files
         .Err(why) => fail why
@@ -270,9 +318,17 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let c = site.config.clone()
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
+    let read: Set<str> = Set.new()
+    if c.declares() {
+        for f in p.ast.files { read.insert(f.path.clone()) }
+    }
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
-        if c.declares() { o.add(declarations_path(c, p, i), p.ast.files[i].path)? }
+        if !c.declares() { continue }
+        let to = declarations_path(c, p, i)
+        o.add(to, p.ast.files[i].path)?
+        // What an earlier build wrote may be read as a part of the project.
+        if read.contains(to) { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
@@ -281,8 +337,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
 
     let router = routes_of(site, translator, p.shown, std.mem.take(mut o.resolver), mut notes)?
     router.others = behind.luau.clone()
-    wrong.say(misplaced(router, site, p))
-    wrong.settle()?
+    // roblox-ts stops at these, and goes on with what is wrong so far.
+    let apart = misplaced(router, site, p)
+    if apart != "" { fail Refused { text: move apart } }
 
     for i in p.order {
         let f = p.ast.files[i].clone()
@@ -313,15 +370,22 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     let before = Before {}
+    // What the checker of the source made already, and what every file saw there.
+    let early: Map<str, str> = Map.new()
+    let seen: Vec<str> = []
     if again is .Some(start) {
         let done = transform(site, router.resolver, site.here, p, mut wrong, translator, mut finder, mut secrets)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
+        seen = seen_by_all(p.ast)
+        if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && !held.may_keep(c, o, p, translator) {
+            early = lower_untouched(p, move first, done.changed, router, site.options)
+        }
         // Flamework has checked it already.
         if c.entry(FLAMEWORK) is .None { before = Before { ast: p.ast.clone(), order: p.order.clone() } }
         // What was left alone does not have to be parsed again.
         let ahead = Trees { read: trees_after(mut p.ast, given, done.changed) }
-        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead)? } catch {
+        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead, Leaving {})? } catch {
             Refused { text, files, problems } => {
                 before.blame(site.options, mut wrong)?
                 fail Refused { text, files, problems }
@@ -342,6 +406,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let now: Option<Past> = if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
     let kept: Option<Vec<Lowered>> = if now is .Some(known) { held.remake(c.path, known, p, router, site.options) } else { .None }
+    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options) }
+    if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = if kept is .Some(files) { Option.Some(Grouped.Done(files.clone())) } else if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
     if grouped is .Some(.Done(files)) {
@@ -362,7 +428,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         .Some(.Checked(all)) => move all
         _ => check.check(p.ast)
     }
-    let found = checker.diags.clone()
+    let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
@@ -374,9 +440,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let is_told = own.len() > 0 && before.tell(p.ast.files[i].path, site.options, mut wrong)
         if !is_told { wrong.add(p.ast, own) }
         if !wrong.is_clear() { continue }
-        let place = router.place(p.ast, i)
-        place.logs_truthy = site.options.log_truthy
-        let done = lower.file(move checker, p.ast, i, move place)
+        let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
         made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
@@ -414,11 +478,20 @@ priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
     wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
 }
 
+/// Those of `found` that have a place. What every file lacks is said once, without one.
+priv fn placed(found: Vec<check.Diag>, mut wrong: Problems) -> Vec<check.Diag> {
+    for d in found {
+        if d.code == 2318 { wrong.say("error TS2318: ${d.text}") }
+    }
+    found.filter { d => d.code != 2318 }
+}
+
 /// What stands against the program before any of it is lowered.
 priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool, mut wrong: Problems) {
+    let all = placed(found, mut wrong)
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
-        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, silencing || !p.order.contains(i))))
+        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, all, silencing || !p.order.contains(i))))
     }
 }
 

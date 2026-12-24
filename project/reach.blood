@@ -9,6 +9,8 @@ pub struct Past {
     /// Tells apart all that every file depends on: options, routes, global declarations.
     pub world: str
     pub files: Map<str, Known> = Map.new()
+    /// Those among them that the others lead to.
+    pub roots: Vec<str> = []
 }
 
 /// What tells a file from what it was.
@@ -20,6 +22,12 @@ pub struct Known {
     pub links: str
     /// The Luau made of it, or "" when it was made with a warning, which has to be said again.
     pub made: str = ""
+    /// The modules it asks for, as [[syntax.Ast.spec_names]] has them.
+    pub names: Vec<str> = []
+    /// The files those mean, by their places in `Past.files`, but for files every file sees.
+    pub to: Vec<u32> = []
+    /// Whether these names say all that a program has to know of it when it is not made.
+    pub can_be_left: bool = false
 }
 
 priv fn known_digest(text: str) -> str { "${std.hash.xxh64(std.bytes.of_str(text), 0)}" }
@@ -29,6 +37,9 @@ priv fn is_seen_by_all(a: syntax.Ast, i: u64) -> bool {
     if a.files[i].origin is .Global | .Roblox { return true }
     a.children(a.files[i].root).any { s => a.nodes[s].data is .Global(_) | .Namespace { .. } | .ExportAs(_) && !is_named_space(a, s) }
 }
+
+/// `$getModuleTree` finds modules by what it is called with, which are no names of `spec_names`.
+priv fn can_be_left(a: syntax.Ast, i: u64) -> bool { !a.files[i].text.contains("$$getModuleTree") }
 
 /// A namespace with a name of its own, not `declare module "x"`.
 priv fn is_named_space(a: syntax.Ast, s: u32) -> bool {
@@ -44,6 +55,8 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
     r.tell(mut say)
     h.update(say)
     let out = Past { world: "" }
+    // By file: where it is in `out.files`.
+    let place: Vec<Option<u32>> = []
     for i in 0..p.ast.files.len() {
         let path = p.ast.files[i].path.clone()
         let links = std.bytes.Bytes.new()
@@ -55,12 +68,34 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
             h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
             h.update(std.bytes.of_str(p.ast.files[i].text))
             h.update(links)
+            place.push(.None)
+            continue
+        }
+        place.push(.Some(out.files.len().to_u32()))
+        if p.ast.is_left(i) && p.leaving.known.get_view(path) is .Some(was) {
+            let known = Known { text: was.text.clone(), shape: was.shape.clone(), links: "${std.hash.xxh64(links, 0)}", names: was.names.clone(), can_be_left: true }
+            out.files.insert(move path, move known)
             continue
         }
         let text = known_digest(p.ast.files[i].text)
         let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
-        out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}" })
+        out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
+    let paths = [p.clone() for p in out.files.keys_view()]
+    let roots: Set<str> = Set.new()
+    for i in 0..p.ast.files.len() {
+        let to: Vec<u32> = []
+        for name in p.ast.files[i].links.keys_view() {
+            if place[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()] is .Some(at) { to.push(at) }
+        }
+        if to.len() == 0 { continue }
+        if place[i] is .Some(at) {
+            out.files.with_value_mut(at.to_u64()) { known => known.to = to.clone() }
+        } else {
+            for at in to { let _ = roots.insert(paths[at.to_u64()].clone()) }
+        }
+    }
+    out.roots = [path.clone() for path in roots.items_view()]
     out.world = "${h.finish()}"
     out
 }
@@ -116,8 +151,8 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
     let next: Vec<u64> = []
     for i in 0..p.ast.files.len() {
         for name in p.ast.files[i].links.keys_view() { importers[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].push(i) }
-        let .Some(has) = now.files.lookup(p.ast.files[i].path) else { continue }
-        if old.files.lookup(p.ast.files[i].path) is .Some(was) && was.links == has.links {
+        let .Some(has) = now.files.get_view(p.ast.files[i].path) else { continue }
+        if old.files.get_view(p.ast.files[i].path) is .Some(was) && was.links == has.links {
             if was.text == has.text {
                 if was.made == "" && p.ast.files[i].origin == syntax.Origin.Module { out.insert(i) }
                 continue
@@ -156,9 +191,11 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, cores: u64) -> bool {
 /// Nothing when something is wrong, or an output is not what the last build made: a full build
 /// tells what. Nothing either when a full build is as fast, as it works on several cores.
 pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.tasks.Tasks } {
-    let .Some(old) = held.pasts.lookup(config) else { return .None }
+    let .Some(old) = held.pasts.get_view(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
-    if options.hands() != 1 && std.tasks.Tasks.width() > 1 && is_most(p.ast, reached, options.cores) { return .None }
+    let is_whole = !p.ast.leaves_some()
+    if !is_whole && reached.items_view().any({ i => p.ast.is_left(i) }) { return .None }
+    if is_whole && options.hands() != 1 && std.tasks.Tasks.width() > 1 && is_most(p.ast, reached, options.cores) { return .None }
     let made: Vec<Lowered> = []
     let anew: Vec<u64> = []
     let hands = options.hands()
@@ -173,7 +210,7 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
         }
         let text = std.mem.take(mut texts[n]) ?? { return .None }
         n += 1
-        let .Some(was) = old.files.lookup(p.ast.files[i].path) else { return .None }
+        let .Some(was) = old.files.get_view(p.ast.files[i].path) else { return .None }
         if known_digest(text) != was.made { return .None }
         made.push(Lowered { file: i, text: move text, is_there: true, diags: [], warnings: [] })
     }
@@ -184,9 +221,7 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
             let i = made[n].file
             if !reached.contains(i) { continue }
             if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
-            let place = router.place(p.ast, i)
-            place.logs_truthy = options.log_truthy
-            let done = lower.file(move checker, p.ast, i, move place)
+            let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options))
             if done.diags.len() > 0 { return .None }
             made[n].text = done.code.clone()
             made[n].warnings = done.warnings.clone()
@@ -206,9 +241,8 @@ pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<L
     let kept = now.clone()
     for m in made {
         let path = p.ast.files[m.file].path.clone()
-        let .Some(k) = kept.files.lookup(path) else { continue }
-        k.made = if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
-        kept.files.insert(move path, move k)
+        let made = if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        let _ = kept.files.modify(path) { k => k.made = made.clone() }
     }
     held.pasts.insert(config.clone(), move kept)
 }

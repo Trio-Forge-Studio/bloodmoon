@@ -1,8 +1,8 @@
-// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--keep]
+// node benchmark/check.mjs [--bloodmoon PATH] [--variants plain,flamework-v1] [--keep] [-- OPTION...]
 //
 // Compiles the small benchmark game, plain and with Flamework 1.3.2, with a Bloodmoon binary,
 // and compares what it writes with what stock roblox-ts 3.0.0-dev-d850993 writes, byte for byte.
-// It times nothing. Exit 0 when every file is the same, 1 otherwise.
+// Both get each OPTION too: `-- --no-optimizedLoops`. It times nothing. Exit 0 when every file is the same, 1 otherwise.
 //
 // The binary: `--bloodmoon PATH`, else $BLOODMOON, else `bloodmoon.exe` or `bloodmoon` at the top of
 // the checkout, else `bloodmoon` on the PATH.
@@ -28,7 +28,10 @@ const REPO = path.resolve(BENCH, "..");
 const WINDOWS = process.platform === "win32";
 const started = Date.now();
 
-const args = process.argv.slice(2);
+const [args, extras] = (all => {
+	const cut = all.indexOf("--");
+	return cut < 0 ? [all, []] : [all.slice(0, cut), all.slice(cut + 1)];
+})(process.argv.slice(2));
 const option = name => {
 	const i = args.indexOf(`--${name}`);
 	return i >= 0 ? args[i + 1] : undefined;
@@ -143,7 +146,8 @@ function outputs(dir) {
 
 /** Stock's output for `variant`, made once for this game, this assembly and these packages. */
 function reference(variant) {
-	const key = hashTree(GAME, hash().update(variant).update(stackKey).update(fs.readFileSync(path.join(BENCH, "lib/assemble.mjs"))))
+	const told = extras.length === 0 ? "" : JSON.stringify(extras);
+	const key = hashTree(GAME, hash().update(variant).update(told).update(stackKey).update(fs.readFileSync(path.join(BENCH, "lib/assemble.mjs"))))
 		.digest("hex")
 		.slice(0, 16);
 	const root = path.join(cacheRoot, "reference");
@@ -152,7 +156,7 @@ function reference(variant) {
 		console.log(`check: making stock roblox-ts's output for ${variant} (once for this game)`);
 		const dir = project("stock", variant);
 		const cli = path.join(modules, "roblox-ts/out/CLI/cli.js");
-		const built = run(process.execPath, [cli, "build", "-p", dir], { cwd: dir });
+		const built = run(process.execPath, [cli, "build", "-p", dir, ...extras], { cwd: dir });
 		if (built.status !== 0) {
 			console.error(built.stdout + built.stderr);
 			fail(`stock roblox-ts failed on ${variant}: the game is broken, not Bloodmoon`);
@@ -191,7 +195,7 @@ let failed = false;
 for (const variant of variants) {
 	const want = reference(variant);
 	const dir = project("bloodmoon", variant);
-	const built = run(bloodmoon, ["-p", dir], { cwd: dir });
+	const built = run(bloodmoon, ["-p", dir, ...extras], { cwd: dir });
 	if (built.error) fail(`cannot run ${bloodmoon}: ${built.error.message}`);
 	const got = outputs(dir);
 	const different = [];

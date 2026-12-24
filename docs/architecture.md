@@ -133,6 +133,12 @@ yet. Transformers always go over the whole project: what Flamework writes for a 
 any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
 is that text which is compared.
 
+For the same reason, a file that Flamework left alone, and that reaches no file it changed, has
+the Luau it had before the transform. When the last build's Luau is not all there to be kept, the
+checker that read the source for Flamework lowers those files before the program is read again,
+and only the others are checked anew (`project/first.blood`). Anything to say, or another set of
+files that every file sees, and the whole program is checked again instead.
+
 What a new pass takes from outside the files it is given has to join `past_of`.
 
 So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a
@@ -193,3 +199,23 @@ difference to a few lines. It needs a built `bloodmoon.exe`; the options are at 
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
+
+## Moving the pin
+
+roblox-ts publishes `@next` after a merge there. `node oracle/move.mjs next`, or with a version, takes
+the pin to it: the names of the version, the lock files, the oracles, `oracle/roblox-ts`,
+`project/include.blood` and every expected file. It adds the fixtures that differ to
+`golden/pending.txt`, which only this command may do, and ends with what changed. Then, by hand:
+
+1. Read `oracle/moved.diff`, the change of its source. Its texts go to `rbxts/messages.blood`, its
+   lowering to `lower/`, what it does with projects to `project/` and `rojo/`. A branch `next/NUMBER`
+   may hold the change of a pull request already: `git branch -r --list 'origin/next/*'`.
+2. Take lines out of `golden/pending.txt` until it is empty, or say in the pull request what stays.
+   Other expected files have no such list: `blood test` fails until they are right.
+3. Run what the move does not: `node golden/conformance.mjs --refresh` (its tests change as well),
+   `node golden/run.mjs`, `node benchmark/check.mjs`, `node golden/public.mjs` and, when TypeScript
+   moved too, `node golden/typescript.mjs`.
+
+`benchmark/results` keeps the version it was measured with. When TypeScript moves, the checker has to
+follow: read its release notes, and run `node oracle/types.mjs --compare`, `oracle/tree.mjs` and
+`oracle/order.mjs` over every fixture first.

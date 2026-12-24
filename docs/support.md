@@ -5,7 +5,7 @@ What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
 ## What works
 
 Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
-narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
+narrowing, enums, optional chains, every operator roblox-ts takes, all loops (with `optimizedLoops` on or off), `switch`, object and
 array literals with spreads (also of mapped types, enums, namespaces and classes), `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
 `Set` and value type (`Vector3.add`) macros, calls of a `Function`, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
@@ -38,12 +38,10 @@ sources go to the output too, printed again as TypeScript prints them, with the 
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
-`noUncheckedIndexedAccess` and `emitDecoratorMetadata` are followed, and so are
+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
-`allowUnusedLabels` and `useDefineForClassFields` when they are off, the last also where `target` is
-before ES2022. Not yet: what an index signature gives for a type parameter (`t[k]`) with
-`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
-`isolatedModules` and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+`allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
+before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables

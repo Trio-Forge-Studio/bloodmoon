@@ -454,7 +454,8 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             for i in items {
                 if c.prop_for(a, i, name, self_ty) is .Some(p) {
                     if found is .Some(old) {
-                        let both = c.t.intersection([old.ty, p.ty])
+                        // What one may leave out is `undefined` there, which the other may take.
+                        let both = if old.opt == p.opt { c.t.intersection([old.ty, p.ty]) } else { c.t.intersection([c.read_type(old), c.read_type(p)]) }
                         found = .Some(Prop { name: name.clone(), ty: both, opt: old.opt && p.opt, decl: old.decl, readonly: old.readonly && p.readonly, key: old.key })
                     } else {
                         found = .Some(p)
@@ -470,13 +471,19 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             let types: Vec<u32> = []
             let out = Prop { name: name.clone(), ty: NEVER, opt: false, decl: 0 }
             let some = false
+            // What one class hides is no property of a union, unless all have it from that class.
+            let hidden = false
+            let apart = false
             for i in items {
                 let .Some(p) = c.prop_for(a, i, name, i) else {
                     c.meet_text(name)
                     let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
                     types.push(ty)
+                    apart = true
                     continue
                 }
+                hidden = hidden || !(access_of(a, p.decl) is .Public)
+                apart = apart || (some && p.decl != out.decl)
                 some = true
                 types.push(p.ty)
                 out.opt = out.opt || p.opt
@@ -484,7 +491,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                 if out.decl == 0 { out.decl = p.decl }
                 out.key = p.key
             }
-            if !some { return .None }
+            if !some || (hidden && apart) { return .None }
             out.ty = c.t.union(types)
             .Some(out)
         }
@@ -574,6 +581,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
                         c.meet_text(p.name)
                         break false
                     }
+                    if q.decl != p.decl && !(access_of(a, p.decl) is .Public && access_of(a, q.decl) is .Public) { break false }
                     whole.opt = whole.opt || q.opt
                     whole.readonly = whole.readonly || q.readonly
                 } else {

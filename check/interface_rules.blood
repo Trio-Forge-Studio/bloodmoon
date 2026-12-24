@@ -184,8 +184,8 @@ priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32
             // What the base says of `this` holds for everything that extends this one too.
             for want in c.gather(a, base, this, true) {
                 let .Some(have) = c.prop(a, this, want.name) else { continue }
-                let given = c.read_type(have)
-                let wanted = c.read_type(want)
+                let given = c.own_type(have)
+                let wanted = c.own_type(want)
                 if c.assignable(a, given, wanted) || !c.t.mentions(wanted, [this]) { continue }
                 let why = c.explain_member(a, own, base, c.t.prop_name(want), given, wanted, 2430)
                 c.report(name, why.0, why.1.clone())
@@ -207,7 +207,7 @@ priv fn Checker.fits_as_this(mut c: Checker, a: syntax.Ast, this: u32, base: u32
             if want.opt { continue }
             return false
         }
-        if have.opt && !want.opt || !c.access_fits(a, have.decl, want.decl) || !c.assignable(a, c.read_type(have), c.read_type(want)) { return false }
+        if have.opt && !want.opt || !c.access_fits(a, have.decl, want.decl) || !c.assignable(a, c.own_type(have), c.own_type(want)) { return false }
     }
     true
 }
@@ -243,7 +243,7 @@ priv fn Checker.agree_on(mut c: Checker, a: syntax.Ast, x: Prop, y: Prop) -> boo
     if access != access_of(a, y.decl) || (!(access is .Public) && x.decl != y.decl) { return false }
     if x.opt != y.opt || x.readonly != y.readonly { return false }
     // What may be left out may be `undefined`, written down or not.
-    if x.opt { c.identical(a, c.t.union([x.ty, UNDEFINED]), c.t.union([y.ty, UNDEFINED])) } else { c.identical(a, x.ty, y.ty) }
+    if x.opt { c.identical(a, c.read_type(x), c.read_type(y)) } else { c.identical(a, x.ty, y.ty) }
 }
 
 // ---- Several declarations ----
@@ -324,7 +324,7 @@ priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members
         let .Some(p) = c.prop(a, whole, named.0) else { continue }
         let ty = c.read_type(p)
         let mine = if written is .Some(t) { c.type_node(a, t) } else { ANY }
-        if opt { mine = c.t.union([mine, UNDEFINED]) }
+        if opt { mine = c.t.union([mine, c.t.missing]) }
         if !c.identical(a, ty, mine) {
             c.report(key, 2717, "Subsequent property declarations must have the same type.  Property '${a.text(key)}' must be of type '${c.shown(a, ty)}', but here has type '${c.shown(a, mine)}'.")
         }
@@ -436,7 +436,7 @@ priv fn Checker.check_static_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym
         let .Some(p) = c.static_prop(a, sym, name) else { continue }
         if p.decl != m { continue }
         let by = c.key_type(p)
-        let held = c.read_type(p)
+        let held = c.own_type(p)
         for i in all {
             if c.key_applies(a, by, i.key) && !c.assignable(a, held, i.ty) { c.no_index_fit(a, m, p, held, i) }
         }
@@ -460,7 +460,7 @@ priv fn Checker.check_indexes(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, 
     }
     for p in c.all_props(a, ty) {
         let key = c.key_type(p)
-        let held = c.read_type(p)
+        let held = c.own_type(p)
         for i in all {
             if !c.key_applies(a, key, i.key) || c.assignable(a, held, i.ty) { continue }
             let at: Option<u32> = if c.is_own(a, id, sym, p.decl) { .Some(p.decl) } else { c.own_index(a, id, sym, i.key) }

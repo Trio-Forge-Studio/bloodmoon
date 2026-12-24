@@ -6,8 +6,6 @@ pub struct Held {
     pub given: Option<syntax.Ast> = .None
     /// Whether to keep what is read, for another build.
     pub is_kept: bool = false
-    /// The start of the build, less [[STEP]].
-    pub before: i64 = 0
     /// The folders the last build writes to, once it knows them.
     pub made: Vec<str> = []
     libraries: Vec<HeldLibrary> = []
@@ -17,6 +15,8 @@ pub struct Held {
     pub pasts: Map<str, Past> = Map.new()
     /// How many files the last build made anew, for tests.
     pub anew: u64 = 0
+    /// How many files it left without a tree, for tests.
+    pub left: u64 = 0
     /// By project file: the trees of the last build's program, by path, but for those of `libraries`.
     trees: Map<str, Map<str, syntax.Ast>> = Map.new()
 }
@@ -54,17 +54,22 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
         .Err(why) => fail why
     }
     if t.settle(1) {
-        t.stamp(h.before, 1)
         h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: syntax.Ast.new(), loader: loader.clone(), is_out: true })
     }
     (move ast, move loader)
 }
 
 /// Takes back the program of the project file at `config`, for the next build. Its first `count`
-/// files are what [[Held.library]] gave.
-pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64) {
+/// files are what [[Held.library]] gave. `kept` has trees of files that it left without one.
+pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64, move kept: Map<str, syntax.Ast>) {
     if !h.is_kept || program.files.len() < count { return }
-    h.trees.insert(config.clone(), trees_after(mut program, count, Map.new()))
+    let left = [f.path.clone() for f in program.files if f.left is .Some(_)]
+    let trees = trees_after(mut program, count, Map.new())
+    for path in left {
+        let tree = kept.remove(path)
+        if move tree is .Some(old) { trees.insert(path.clone(), move old) }
+    }
+    h.trees.insert(config.clone(), move trees)
     for i in 0..h.libraries.len() {
         if !h.libraries[i].is_out { continue }
         h.libraries[i].ast = move program

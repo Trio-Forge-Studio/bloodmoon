@@ -77,7 +77,12 @@ pub fn Checker.arguments(mut c: Checker, a: syntax.Ast, args: Vec<u32>) -> Vec<A
         if kind is .Tuple { items, form } {
             for i in 0..items.len() {
                 let how = c.t.elem(form, i)
-                out.push(.Item { node: x, ty: if how is .Rest { c.array_of(items[i]) } else { items[i] }, spread: how is .Rest | .Variadic })
+                let held = match how {
+                    .Rest => c.array_of(items[i])
+                    .Opt => c.t.union([items[i], UNDEFINED])
+                    _ => items[i]
+                }
+                out.push(.Item { node: x, ty: held, spread: how is .Rest | .Variadic })
             }
         } else {
             out.push(.Node(x))
@@ -190,17 +195,11 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
     if ty == NEVER { return (NEVER, true) }
     let solid = if c.t.kinds[ty] is .Cond { .. } { c.list_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
     if c.is_array(solid) || (ty != NEVER && c.t.parts(solid).all({ p => c.is_array(p) })) {
-        let kind = c.t.kinds[ty].clone()
-        if want is .Some(_) && c.is_fixed_list(ty) {
-            // It is copied: what gets it may change it.
-            if kind is .Tuple { items, form } {
-                let open = c.t.forms[form].clone()
-                open.readonly = false
-                return (c.tuple_type(a, items, open), true)
-            }
-            return (c.array_of(c.element_type(a, ty) ?? ANY), true)
-        }
-        return (ty, true)
+        if want is .None || !c.t.parts(ty).any({ p => c.is_fixed_list(p) }) { return (ty, true) }
+        // It is copied: what gets it may change it.
+        let open: Vec<u32> = []
+        for p in c.t.parts(ty).clone() { open.push(c.copied_list(a, p)) }
+        return (c.t.union(open), true)
     }
     if c.iterated(a, ty) is .Some(elem) {
         c.check_sent(a, node, ty, 2764)
@@ -208,6 +207,16 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
     }
     c.no_iterator(a, node, ty)
     (ANY, false)
+}
+
+/// The list `ty`, as one that can be changed.
+priv fn Checker.copied_list(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if !c.is_fixed_list(ty) { return ty }
+    let kind = c.t.kinds[ty].clone()
+    let .Tuple { items, form } = kind else { return c.array_of(c.element_type(a, ty) ?? ANY) }
+    let open = c.t.forms[form].clone()
+    open.readonly = false
+    c.tuple_type(a, items, open)
 }
 
 /// Whether `ty` is an array or a tuple that cannot be changed.

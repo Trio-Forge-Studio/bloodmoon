@@ -37,6 +37,11 @@ the line between the bulb and the falling drop. The page shows the picture twice
 line, so that only the drop falls; with reduced motion, the painting shows whole and still. The
 same script draws the dry grain of the night (`grain.png`).
 
+The night is near black, `#0B0909`, with no violet, so that the blood red of the painting,
+`#C92B2B`, is the one colour. A faint red light sits behind the moon. `npm run social` draws
+`public/social-preview.png` on that night: the brand's social preview, with the moon, the name in
+outlines from `brand/lockup-dark.svg`, and its line lifted off the plum. `brand/` is not changed.
+
 ## Examples come from the tests
 
 The code on the site is never typed in by hand. `src/lib/golden.ts` reads the fixtures of

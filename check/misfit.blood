@@ -103,8 +103,11 @@ priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, 
     }
     let found = false
     let spread = false
+    let is_sized = !(c.t.kinds[wanted] is .Tuple { .. }) && c.has_length(a, wanted)
     for i in 0..items.len() {
         if a.nodes[items[i]].data is .Hole { continue }
+        // Its length is what is wrong with it.
+        if is_sized && c.prop(a, wanted, "$i") is .None { continue }
         let key = c.t.num_lit("$i", false)
         let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
         if c.t.kinds[wanted] is .Tuple { items: slots, form } && i >= c.tuple_fixed(slots, form) { continue }
@@ -141,7 +144,8 @@ pub fn Checker.elaborate_part(mut c: Checker, a: syntax.Ast, at: u32, value: Opt
 priv fn Checker.elaborate_as(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32, code: u32) -> bool {
     if c.t.kinds[slot] is .Access { .. } || c.assignable(a, mine, slot) { return false }
     let deeper = if value is .Some(v) { c.elaborate(a, v, mine, slot, 2322) } else { false }
-    if !deeper { c.blame(a, at, mine, slot, code) }
+    if deeper { return true }
+    if c.is_inexact(mine, slot) { c.blame_exact(a, at, mine, slot) } else { c.blame(a, at, mine, c.t.without_missing(slot), code) }
     true
 }
 

@@ -119,6 +119,18 @@ pub fn Writer.renamed(w: Writer, a: syntax.Ast, whole: u32, sym: u32) -> Option<
     .None
 }
 
+/// Whether `sym` is declared at the top of another file, and no file exports it.
+pub fn Writer.is_private(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let decl = w.c.b.syms[sym].decls[0]
+    let home = a.file_of(decl)
+    if home == w.file || w.c.b.syms[sym].home != check.NO_SYM || !(a.files[home].origin is .Module | .Package) || home_of(a, decl) != a.files[home].root { return false }
+    // Others can only have it from there.
+    for e in w.c.b.exports[home].list {
+        if e.ty == sym || e.value == sym { return false }
+    }
+    w.way(a, home.to_u32(), sym, .Type) is .None
+}
+
 /// Reports a type of another file that nothing exports, as TypeScript does where a variable or
 /// the result of a function has it. Answers whether it did.
 pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
@@ -126,12 +138,8 @@ pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
     let is_variable = a.nodes[w.at].data is .Decl { .. }
     // The members of a class would be written instead.
     if s.kind is .TypeParam | .Class || s.home != check.NO_SYM || !(is_variable || a.nodes[w.at].data is .Func { name: .Some(_), ret: .None, .. }) { return false }
-    let decl = s.decls[0]
-    let home = a.file_of(decl)
-    if home == w.file || !(a.files[home].origin is .Module | .Package) || home_of(a, decl) != a.files[home].root { return false }
-    for i in 0..a.files.len() {
-        if a.files[i].origin is .Module | .Package && w.way(a, i.to_u32(), sym, .Type) is .Some(_) { return false }
-    }
+    if !w.is_private(a, sym) { return false }
+    let home = a.file_of(s.decls[0])
     for d in w.diags {
         if d.node == w.at { return true }
     }

@@ -9,9 +9,16 @@ priv fn Checker.wants_tuple(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
         // A type mapped over a parameter keeps what it is given apart.
         if c.t.kinds[p] is .Mapped { .. } && c.is_generic_mapped(a, p) && c.t.kinds[c.map_keys(a, p)] is .Keyof(_) { return true }
         if c.t.is_object(p) && c.prop(a, p, "0") is .Some(_) { return true }
-        if !c.t.is_primitive(p) && c.prop(a, p, "length") is .Some(size) && c.t.parts(c.read_type(size)).all({ n => c.t.kinds[n] is .NumLit { .. } }) { return true }
+        if c.has_length(a, p) { return true }
     }
     false
+}
+
+/// Whether `ty` says how long it is, as `number[] & { length: 2 }` does.
+pub fn Checker.has_length(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    if c.t.is_primitive(ty) { return false }
+    let .Some(size) = c.prop(a, ty, "length") else { return false }
+    c.t.parts(c.read_type(size)).all({ n => c.t.kinds[n] is .NumLit { .. } })
 }
 
 /// What the element `i` of an array literal of `n` is asked to be. `first` and `last` are
@@ -236,7 +243,7 @@ pub fn Checker.wanted_prop(mut c: Checker, a: syntax.Ast, target: Option<u32>, n
         } else if c.is_generic_mapped(a, part) && c.only_leaves_out(a, part) {
             if c.mapped_want(a, part, name) is .Some(ty) { types.push(ty) }
         } else if c.prop(a, part, name) is .Some(p) {
-            types.push(c.read_type(p))
+            types.push(c.own_type(p))
         } else if c.index_want(a, part, name) is .Some(ty) {
             types.push(ty)
         }
@@ -257,7 +264,7 @@ priv fn Checker.wanted_of_all(mut c: Checker, a: syntax.Ast, members: Vec<u32>, 
             if c.mapped_want(a, m, name) is .Some(ty) { types.push(ty) }
         } else if c.prop(a, m, name) is .Some(p) {
             named = true
-            types.push(c.read_type(p))
+            types.push(c.own_type(p))
         } else {
             indexed.push(m)
         }
