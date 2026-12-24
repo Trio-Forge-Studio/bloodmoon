@@ -1,7 +1,8 @@
 # Rules of a project's own: a design
 
-A proposal of 2026-12-24 for [the linter](lint.md). Nothing here is built. The words "measured" and
-"cited" say where a figure is from; [the last part](#how-the-figures-were-made) says how it was made.
+A design of 2026-12-24 for [the linter](lint.md). Nothing here is built yet, and
+[what is decided](#decided) stands near the end. The words "measured" and "cited" say where a
+figure is from; [the last part](#how-the-figures-were-made) says how it was made.
 
 ## In short
 
@@ -16,8 +17,8 @@ A project should be able to forbid what only it forbids. There are three ways to
 | Adds to the program | our own code | about 0.9 MB of C++ (Luau) | nothing, but needs Node |
 | A bad rule can | give wrong advice | the same, and be stopped | do all that you can do |
 
-**Recommendation: build 1 now. Build 2 later, with Luau, once people bring rules that patterns cannot
-write. Do not build 3.** Speed does not decide between 1 and 2: both are small beside a full build of the
+**Decided: 1 first, after the general rules. 2 later, with Luau, once people bring rules that patterns cannot
+write. Not 3.** Speed does not decide between 1 and 2: both are small beside a full build of the
 same game, which took 1.8 s. What decides is what each costs to build, to keep and to trust.
 
 - Patterns do the common case, need no new dependency, and are safe in a repository somebody cloned.
@@ -458,18 +459,20 @@ place in `bloodmoon.json`.
 
 ## Decided
 
+On 2026-12-24:
+
+- Patterns with type conditions are the first version, as described above. `lint.md` will say what they
+  cannot do. Programs in Luau wait for rules that patterns cannot write.
+- They are built after the rules of eslint-plugin-roblox-ts and the general rules of ESLint, which many
+  public projects use.
 - The rules live in `bloodmoon.json`; `"own": "lint/rules.json"` may come when it gets long.
 - `bloodmoon-disable` and its kin mean the same as `eslint-disable`, for all rules. ESLint does not
   complain of names in them.
 - `--fix` applies a project's own rules like any other, without a question, but never writes a file that
   no longer parses.
 - No ESLint plugins. ESLint can run beside, and the documentation says so.
-
-## Open questions
-
-1. **Are patterns enough for the first version?** Proposed: yes. Say so in `lint.md`, with what they
-   cannot do.
-2. **When?** Proposed: after the general rules of ESLint, which many public projects use.
+- The first examples come from what public Roblox projects and guides warn about: players kept as keys,
+  connections that nothing disconnects, and the like.
 
 ## What is uncertain
 
