@@ -34,3 +34,5 @@ class C2 implements Held { plain = "a"; [Word.Yes] = 1; }
 keyed(0);
 keyed(Msg.Join);
 keyed("a");
+enum Odd { "a b" = "odd" } keyed(Odd["a b"]);
+interface D { a: string; "x y": number; [Word.No]: number } class C3 implements D { "a" = 1; ["x y"] = ""; "no" = ""; }
