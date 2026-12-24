@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What the macros become, by where they stand.
 local token = "from the session"
 local withDefault = "a 'default'\t"
 local template = `the {8080} {token}`
