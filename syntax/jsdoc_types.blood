@@ -1,0 +1,40 @@
+namespace syntax
+
+// `function(number, string): boolean`, which only documentation comments may have. TypeScript reads
+// it, says so, and takes it for the function type it stands for.
+
+pub const JSDOC_FUNCTION: str = "function"
+
+/// Such a type, from the word `function`.
+pub fn Parser.jsdoc_function(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    p.pos += 2
+    let params: Vec<u32> = []
+    // What `new` is said to give.
+    let made: Option<u32> = .None
+    let outer = p.open_list(.Params)
+    while p.more() {
+        let at = p.pos
+        let named = p.peek(1) == Tok.Colon && (p.at_word("this") || p.at_word("new"))
+        let is_new = named && p.at_word("new")
+        if named { p.pos += 2 }
+        let ty = p.type_expr()?
+        if is_new {
+            made = .Some(ty)
+        } else {
+            let end = p.ast.nodes[ty].start
+            let place = if made is .Some(_) { params.len() + 1 } else { params.len() }
+            let name = p.finish_at(end, end, if named { .This } else { .Ident("arg$place") })
+            params.push(p.finish(at, .Param { name, ty: .Some(ty), init: .None, opt: false, rest: false }))
+        }
+        if !p.comma(at) { break }
+    }
+    p.close_list(outer)
+    p.expect(.RParen, ")")
+    let end = p.behind()
+    let ret: u32 = 0
+    if p.eat(.Colon) { ret = p.return_type()? } else { ret = made ?? p.finish_at(end, end, .TName { name: "any", args: [] }) }
+    let func = p.finish(from, .Func { kind: .Type, name: .None, type_params: p.ast.add_list([]), params: move params, ret: .Some(ret), body: .None, mods: Mods {} })
+    let whole = if made is .Some(_) { p.finish(from, .TNew { func, is_abstract: false }) } else { p.finish(from, .TFunc(func)) }
+    p.finish(from, .TJsdoc { ty: .Some(whole), mark: JSDOC_FUNCTION, behind: false })
+}
