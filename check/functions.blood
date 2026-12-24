@@ -59,6 +59,10 @@ pub struct Functions {
     pub yielded: Map<u32, Yielded> = Map.new()
     /// Errors that hold however often the code around them is read.
     pub circles: Vec<Diag> = []
+    /// The defaults that signatures being made read their parameters' types from.
+    pub defaults: Vec<OpenDefault> = []
+    /// By parameter: the names of its pattern that its default asks for.
+    pub circled: Map<u32, Vec<u32>> = Map.new()
     /// By object literal: the type its context wants, and its own.
     pub literal_want: Map<u32, u32> = Map.new()
     pub literal_ty: Map<u32, u32> = Map.new()
@@ -206,11 +210,25 @@ pub fn Checker.param_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32, ro
     } else if init is .Some(e) {
         if !c.ask(root) { return ANY }
         let given = c.value_type(a, e, .None)
-        if c.answered() { held = c.t.widen(given) } else { c.self_typed(sym) }
+        if c.answered() { held = c.t.widen(given) } else { c.param_circles(a, root) }
     }
     if root == decl { return held }
+    // The defaults in its pattern may ask for it.
+    if !c.ask(root) { return ANY }
     c.bind_types(a, name, held)
+    if !c.answered() {
+        c.self_typed(sym)
+        return ANY
+    }
     c.sym_ty.lookup(sym) ?? ANY
+}
+
+/// Reports the parameter `decl`, whose default depends on what the parameter is.
+pub fn Checker.param_circles(mut c: Checker, a: syntax.Ast, decl: u32) {
+    let .Param { name, ty, .. } = a.nodes[decl].data else { return }
+    for sym in c.names_of(a, name) {
+        if ty is .Some(_) { c.annotated_by_itself(decl, c.b.syms[sym].name) } else { c.self_typed(sym) }
+    }
 }
 
 /// The variables a name or pattern declares.
@@ -273,13 +291,17 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         if a.nodes[name].data is .This {
             if ty is .Some(t) { this_ty = .Some(c.type_node(a, t)) }
             is_method = this_ty != Option<u32>.Some(VOID)
+            // The defaults may use it.
+            c.t.sigs[sig].this_ty = this_ty
             continue
         }
         let declared: u32 = ANY
         if ty is .Some(t) {
             declared = c.type_node(a, t)
         } else if init is .Some(e) {
-            declared = c.param_default(a, name, e)
+            declared = c.open_default(a, func, p, name, e)
+        } else {
+            declared = c.untyped_slot(a, name)
         }
         let text = pattern_text(a, name)
         if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
@@ -393,6 +415,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         }
         // It may have been worked out where nothing is reported.
         for p in params {
+            if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
             if !c.i.untyped.contains(p) { continue }
             for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
         }
@@ -424,12 +447,16 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             given = if rest { .Some(c.rest_from(a, c.param_list(a, m), at - 1)) } else { c.param_at(a, m, at - 1) }
         }
         let .Some(g) = given else {
-            if init is .Some(_) { continue }
-            next.params[at - 1].ty = if rest { c.array_of(ANY) } else { ANY }
+            if init is .Some(_) {
+                if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
+                continue
+            }
+            next.params[at - 1].ty = if rest { c.array_of(ANY) } else { c.untyped_slot(a, name) }
             let _ = c.i.untyped.insert(p)
             for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
             continue
         }
+        let _ = c.f.circled.remove(p)
         if called is .Some(_) {
             next.params[at - 1].ty = g
             continue
@@ -670,6 +697,7 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
 
 /// The return type of a signature, reading the body when it was not written down.
 pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
+    if c.f.defaults.len() > 0 { c.returns_default(a, c.t.sigs[sig].node) }
     if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
     if c.t.sigs[sig].put.clone() is .Some(put) {
         let raw = c.ret_of(a, put.sig)
@@ -690,16 +718,21 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     let ret = c.outer_return(a, func, inner)
     if !c.answered() {
         ret = ANY
-        let why = "because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."
-        if name_place(a, func) is .Some(at) {
-            c.f.circles.push(Diag { node: at.0, code: 7023, text: "'${at.2}' implicitly has return type 'any' $why", span: at.1 })
-        } else {
-            c.f.circles.push(Diag { node: func, code: 7024, text: "Function implicitly has return type 'any' $why" })
-        }
+        c.self_returned(a, func)
     }
     c.t.sigs[sig].ret = ret
     c.t.sigs[sig].pending = false
     ret
+}
+
+/// Reports a function whose return type depends on itself.
+pub fn Checker.self_returned(mut c: Checker, a: syntax.Ast, func: u32) {
+    let why = "because it does not have a return type annotation and is referenced directly or indirectly in one of its return expressions."
+    if name_place(a, func) is .Some(at) {
+        c.f.circles.push(Diag { node: at.0, code: 7023, text: "'${at.2}' implicitly has return type 'any' $why", span: at.1 })
+    } else {
+        c.f.circles.push(Diag { node: func, code: 7024, text: "Function implicitly has return type 'any' $why" })
+    }
 }
 
 /// The name a function has, or that of what holds it: a node, the bytes when that is not all of
@@ -935,8 +968,10 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32) {
         if declared is .Some(to) && ret is .Some(r) && falls && !a.is_absent(body) { c.lacks_return(a, func, r, to) }
     } else {
         let raw = c.expr(a, body, c.return_context(a, func, body, if declared is .Some(_) { declared } else { wanted }))
-        let given = c.return_value(a, func, raw)
-        if declared is .Some(to) { c.expect_returned(a, func, checked_node(a, body), body, given, to) }
+        if declared is .Some(to) {
+            let given = c.settled_return(a, func, body, raw)
+            c.expect_returned(a, func, checked_node(a, body), body, given, to)
+        }
     }
     c.f.running.truncate(c.f.running.len() - 1)
 }
@@ -957,7 +992,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         at += 1
         if opt { held = c.t.union([held, UNDEFINED]) }
         // The default may use the parameter's own type.
-        if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) }
+        if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) } else if opt { c.report(p, 2463, "A binding pattern parameter cannot be optional in an implementation signature.") }
         if init is .Some(e) {
             let given = c.expr(a, e, .Some(held))
             if ty is .Some(_) { c.expect_assignable(a, p, e, given, held, 2322) }
@@ -995,7 +1030,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
             return c.report(id, 2408, "Setters cannot return a value.")
         }
         let raw = c.expr(a, e, c.return_context(a, func, e, if declared is .Some(_) { declared } else { c.funcs[top - 1].wanted }))
-        let given = c.return_value(a, func, raw)
+        let given = if declared is .Some(_) { c.settled_return(a, func, id, raw) } else { c.return_value(a, func, raw) }
         if declared is .Some(to) { c.expect_returned(a, func, id, e, given, to) }
         if a.nodes[a.parent(func)].data is .Ctor { .. } && c.f.sigs.lookup(func) is .Some(made) && !c.assignable(a, given, c.t.sigs[made].ret) {
             c.report(e, 2409, "Return type of constructor signature must be assignable to the instance type of the class.")

@@ -1,7 +1,10 @@
 namespace check
 
 /// Whether a type node is the `const` of `x as const`.
-pub fn is_const_word(a: syntax.Ast, ty: u32) -> bool { a.nodes[ty].data is .TName { name: "const", args } && args.len() == 0 }
+pub fn is_const_word(a: syntax.Ast, ty: u32) -> bool { a.nodes[ty].data is .TName { name: "const", args } && args.len() == 0 && is_cast(a, ty) }
+
+/// Whether the type node `ty` is what `as` or `<>` gives an expression.
+priv fn is_cast(a: syntax.Ast, ty: u32) -> bool { a.nodes[a.parent(ty)].data is .As { ty: own, .. } && own == ty }
 
 /// Whether TypeScript lets `as const` stand after an expression.
 pub fn Checker.takes_const(c: Checker, a: syntax.Ast, id: u32) -> bool {
@@ -57,7 +60,7 @@ pub fn Checker.template_value(mut c: Checker, a: syntax.Ast, id: u32, wanted: Op
                 break
             }
         }
-        types.push(if c.is_primitive(ty) { ty } else { STR })
+        types.push(if c.is_primitive(a, ty) { ty } else { STR })
     }
     let up = a.parent(a.skip_up(id))
     if a.nodes[a.parent(id)].data is .Tagged { .. } { return STR }
@@ -73,8 +76,13 @@ pub fn Checker.template_value(mut c: Checker, a: syntax.Ast, id: u32, wanted: Op
 }
 
 /// Whether a template keeps the type of what it holds.
-priv fn Checker.is_primitive(c: Checker, ty: u32) -> bool {
+priv fn Checker.is_primitive(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     for p in c.t.parts(ty) {
+        if c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. } {
+            let .Some(bound) = c.base_bound(a, p) else { return false }
+            if bound == p || !c.is_primitive(a, bound) { return false }
+            continue
+        }
         if !(p == STR || p == NUM || p == UNDEFINED || c.t.is_unit(p) || c.t.is_stringy(p)) || c.t.kinds[p] is .UniqueSym { .. } { return false }
     }
     true

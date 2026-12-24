@@ -88,7 +88,7 @@ pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u3
 }
 
 /// Whether an interface can extend `ty`.
-priv fn Checker.can_be_base(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+pub fn Checker.can_be_base(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Any | .NonPrimitive => true
@@ -302,39 +302,11 @@ pub fn Checker.signature_writable(mut c: Checker, a: syntax.Ast, target: u32) {
     }
 }
 
-/// Reports the type `key` of the index signature `n` when names cannot have it.
-priv fn Checker.check_index_key(mut c: Checker, a: syntax.Ast, n: u32, key: u32) {
-    // What is wrong with its form is reported already.
-    if a.nodes[key].data is .TName { name: "", .. } { return }
-    let ty = c.type_node(a, key)
-    let parts = c.t.parts(ty)
-    let code: u32 = 0
-    if parts.any({ p => c.t.kinds[p] is .StrLit { .. } | .NumLit { .. } | .UniqueSym { .. } | .EnumLit { .. } }) || c.t.kinds[ty] is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } {
-        code = 1337
-    } else if !parts.all({ p => p == STR || p == NUM || c.t.is_symbol(p) || c.t.kinds[p] is .Tpl { .. } | .Inter(_) | .Casing { .. } }) {
-        code = 1268
-    }
-    if code == 0 { return }
-    // The name of the parameter is all that stands between the bracket and the colon.
-    let text = a.files[a.file_of(n)].text
-    let end = a.nodes[key].start.to_u64()
-    while end > 0 && (text.byte(end - 1) is ' ' | ':' | '\t' | '\n' | '\r') { end -= 1 }
-    let start = end
-    while start > 0 && (syntax.is_word_part(text.byte(start - 1)) || text.byte(start - 1) >= 128) { start -= 1 }
-    let said = if code == 1337 {
-        "An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead."
-    } else {
-        "An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type."
-    }
-    c.report_over(n, .Some((start.to_u32(), end.to_u32())), code, said)
-}
-
 /// Reports the index signatures among `nodes` that share a kind of key.
 priv fn Checker.twice_indexed(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>) {
     let found: Map<u32, Vec<u32>> = Map.new()
     for n in nodes {
         let .MIndex { key, .. } = a.nodes[n].data else { continue }
-        c.check_index_key(a, n, key)
         for k in c.t.parts(c.type_node(a, key)) {
             let all = found.lookup(k) ?? []
             all.push(n)

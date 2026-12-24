@@ -11,7 +11,7 @@ pub fn split_default(a: syntax.Ast, item: u32) -> (u32, Option<u32>) {
 /// The type a place takes. `target_of` tells the checker that it is not read.
 pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, target: u32) -> u32 {
     let slot = c.expr(a, target, .None)
-    if c.writable(a, target) { return slot }
+    if c.writable(a, target) { return c.written_slot(a, target, slot) }
     c.node_ty[target] = ANY
     ANY
 }
@@ -38,16 +38,16 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             c.t.tuple(move types)
         }
         .Object(props) => {
-            let shape = Shape {}
+            let shape = Shape { pattern: true }
             for p in props {
                 match a.nodes[p].data {
                     .Short(name) | .ShortInit { name, .. } => {
                         if a.nodes[name].data is .Ident(text) { shape.props.push(Prop { name: text.clone(), ty: c.slot_type(a, name), opt: false, decl: p }) }
                     }
                     .Prop { key, value } => {
-                        if c.key_name(a, key) is .Some(text) { shape.props.push(Prop { name: text, ty: c.pattern_want(a, split_default(a, value).0), opt: false, decl: p }) }
+                        if c.key_name(a, key) is .Some(text) { shape.props.push(Prop { name: text, ty: c.pattern_want(a, split_default(a, value).0), opt: false, decl: p }) } else { shape.pattern = false }
                     }
-                    _ => {}
+                    _ => shape.pattern = false
                 }
             }
             c.t.object(move shape)
@@ -79,7 +79,7 @@ pub fn Checker.literal_part(mut c: Checker, a: syntax.Ast, source: Option<u32>, 
 /// out a property the pattern has a default for.
 pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, name: str, source: Option<u32>, has_default: bool) -> u32 {
     if c.is_never(ty) { return NEVER }
-    let literal = source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)
+    let literal = (source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
     if has_default && literal && c.prop(a, ty, name) is .None && c.index_by_name(a, ty, name) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
     c.member_type(a, node, ty, name, .None)
@@ -211,7 +211,9 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
             }
         }
         .Object(props) => {
-            if c.is_nullish(given) && given != ANY { c.report(pattern, 2532, "Object is possibly 'undefined'.") }
+            if props.len() == 0 {
+                if given == UNKNOWN || (given != VOID && c.may_be_missing(a, given)) { c.not_solid(a, pattern, given) }
+            } else if c.is_nullish(given) && given != ANY { c.report(pattern, 2532, "Object is possibly 'undefined'.") }
             let solid = c.non_null(given)
             for p in props {
                 match a.nodes[p].data {
@@ -280,18 +282,7 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
         return
     }
     let place = a.skip_down(target)
-    if !(a.nodes[place].data is .Ident(_) | .Member { .. } | .Index { .. }) {
-        if a.nodes[a.parent(target)].data is .Spread(_) && a.nodes[a.parent(a.parent(target))].data is .Object(_) {
-            c.report(target, 2701, "The target of an object rest assignment must be a variable or a property access.")
-        } else {
-            c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
-        }
-        return
-    }
-    if a.nodes[place].data is .Member { opt: true, .. } | .Index { opt: true, .. } {
-        c.report(target, 2779, "The left-hand side of an assignment expression may not be an optional property access.")
-        return
-    }
+    if !c.is_place(a, target, place) { return }
     let slot = c.slot_type(a, place)
     c.node_ty[target] = slot
     if init is .Some(e) {
@@ -360,9 +351,12 @@ priv fn Checker.pattern_asks(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
             c.tuple_type(a, types, form)
         }
         .ObjPat(items) => {
-            let shape = Shape {}
+            let shape = Shape { pattern: true }
             for i in items {
-                let .PatItem { key, name: inner, init, rest: false, .. } = a.nodes[i].data else { continue }
+                let .PatItem { key, name: inner, init, rest: false, .. } = a.nodes[i].data else {
+                    shape.pattern = false
+                    continue
+                }
                 if c.key_name(a, key ?? inner) is .Some(text) { shape.props.push(Prop { name: text, ty: c.item_want(a, inner, init), opt: init is .Some(_), decl: i }) }
             }
             c.t.object(move shape)
@@ -379,8 +373,16 @@ priv fn Checker.item_want(mut c: Checker, a: syntax.Ast, name: u32, init: Option
     c.fl.aside += 1
     let ty = c.item_default(a, name, e)
     c.fl.aside -= 1
-    c.take_back(a, e, told)
+    c.unasked_only(a, e, told)
     if ty == ANY { PATTERN_ANY } else { c.t.union([ty, UNDEFINED]) }
+}
+
+/// Takes back what was reported under `id` since there were `told`, but for the properties that
+/// its pattern has no place for, which a later reading does not look for.
+priv fn Checker.unasked_only(mut c: Checker, a: syntax.Ast, id: u32, told: u64) {
+    let extra = [d.clone() for d in c.diags[told..c.diags.len()] if d.code == 2353]
+    c.take_back(a, id, told)
+    for d in extra { c.diags.push(d.clone()) }
 }
 
 /// Whether `id`, which means `sym`, stands in the pattern that declares it while that is read
@@ -410,6 +412,7 @@ pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) { c
 /// `bind_types` for a value that came from the expression `source`.
 pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, source: Option<u32>) {
     c.node_ty[name] = ty
+    c.empty_pattern(a, name, ty, source)
     match a.nodes[name].data {
         .Ident(_) => {
             let sym = c.b.of[name]
@@ -431,7 +434,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             }
         }
         .ArrPat(items) => {
-            let ty = c.taken_apart(a, name, ty, source)
+            let ty = if takes_nothing(a, name) { ty } else { c.taken_apart(a, name, ty, source) }
             for n in 0..items.len() {
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
                 if rest {

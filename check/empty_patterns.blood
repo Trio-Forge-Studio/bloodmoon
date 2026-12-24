@@ -1,0 +1,79 @@
+namespace check
+
+// `const {} = x` and `const [] = x` read nothing, yet want what a pattern with names wants.
+
+/// Checks what an empty binding pattern takes apart.
+pub fn Checker.empty_pattern(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32, source: Option<u32>) {
+    let is_list = a.nodes[pattern].data is .ArrPat(_)
+    if !takes_nothing(a, pattern) || is_ambient(a, pattern) || in_signature(a, pattern) { return }
+    let up = a.parent(pattern)
+    let at = if a.nodes[up].data is .Param { .. } { up } else { pattern }
+    if !is_list {
+        if ty == UNKNOWN || c.may_be_missing(a, ty) { c.not_solid(a, at, ty) }
+        return
+    }
+    if ty == ANY { return }
+    // A `const` keeps the type of the literal it takes apart.
+    let keeps = a.nodes[a.parent(up)].data is .Var { kind: .Const, .. }
+    c.check_iterable(a, at, if source is .Some(e) && keeps { c.node_ty[e] } else { ty })
+    if source is .Some(_) && (ty == UNKNOWN || c.may_be_missing(a, ty)) { c.not_solid(a, at, ty) }
+}
+
+/// Whether a pattern has no item, or only holes.
+pub fn takes_nothing(a: syntax.Ast, pattern: u32) -> bool {
+    match a.nodes[pattern].data {
+        .ArrPat(items) | .Array(items) | .ObjPat(items) | .Object(items) => {
+            for i in items {
+                if !(a.nodes[i].data is .Hole) { return false }
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// Reports at `at` a value of type `ty` that a list pattern cannot go over.
+pub fn Checker.check_iterable(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) {
+    if ty == ANY { return }
+    if c.is_never(ty) { return c.report(at, 2488, "Type 'never' must have a '[Symbol.iterator]()' method that returns an iterator.") }
+    for part in c.t.parts(ty) {
+        if c.t.kinds[c.list_of(part)] is .Tuple { .. } || c.iterated(a, part) is .Some(_) { continue }
+        return c.report(at, 2488, "Type '${c.shown(a, ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+    }
+}
+
+/// The type of a parameter that has neither a type nor a default: `{}` for an empty pattern.
+pub fn Checker.untyped_slot(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => if items.len() == 0 { c.t.object(Shape {}) } else { ANY }
+        _ => ANY
+    }
+}
+
+/// `ty` as a type that takes any literal, when it is what a pattern asks for.
+pub fn Checker.unpatterned(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Object(at) && c.t.shapes[at].pattern {
+        let shape = c.t.shapes[at].clone()
+        shape.pattern = false
+        for p in mut shape.props { p.ty = c.unpatterned(a, p.ty) }
+        return c.t.object(move shape)
+    }
+    if kind is .Tuple { items, form } {
+        let own = c.t.forms[form].clone()
+        let parts = [c.unpatterned(a, i) for i in items]
+        return if parts == items { ty } else { c.tuple_type(a, parts, own) }
+    }
+    ty
+}
+
+/// Whether `id` is in the parameters of a function without a body.
+priv fn in_signature(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Param { .. } | .Var { .. } | .File(_)) { at = a.parent(at) }
+    if !(a.nodes[at].data is .Param { .. }) { return false }
+    match a.nodes[a.parent(at)].data {
+        .Func { body: .Some(_), .. } => false
+        _ => true
+    }
+}

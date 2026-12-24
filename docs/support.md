@@ -53,6 +53,8 @@ declarations must agree, and properties must fit the index signatures beside the
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
 crashes.
+A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
+as much of its value as another, and a default sees only the parameters before its own.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
@@ -63,6 +65,9 @@ optional chains, conditions kept in a `const`, type predicates, also those a fun
 saying so, assertion functions and calls that never return. A `let x;` and a `[]` without a type take
 the types of what is put in them. Uses before assignment and functions that end without a value are
 reported.
+
+As in TypeScript, `await` takes anything with a method `then` that calls back. What a type predicate, an assertion function or an
+index signature may say is checked, and so is what can stand before `=`, `++` and `delete`.
 
 `LuaTuple` works as roblox-ts has it: `$tuple`, returns, `const [a, b] = f()`, `f()[n]`, spreads and
 loops over iterable functions that give one. A generic call or a

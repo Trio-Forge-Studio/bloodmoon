@@ -3,24 +3,137 @@ namespace check
 // The type a parameter gets from its default when that is all there is: with a pattern,
 // what the pattern has defaults for may be left out by callers too.
 
+/// A default that the signature of `func` reads the type of `param` from.
+@derive(Copy)
+pub struct OpenDefault {
+    pub func: u32
+    pub param: u32
+    /// It asks for that type itself.
+    pub circular: bool = false
+    /// Its type is known, and only the rest of it is being read.
+    pub quiet: bool = false
+}
+
+/// The type `init` gives the parameter `param`, which is `any` when that depends on itself.
+pub fn Checker.open_default(mut c: Checker, a: syntax.Ast, func: u32, param: u32, name: u32, init: u32) -> u32 {
+    let at = c.f.defaults.len()
+    c.f.defaults.push(OpenDefault { func, param })
+    let quick = c.quick_call(a, init)
+    if quick is .Some(_) { c.f.defaults[at].quiet = true }
+    let whole = c.param_default(a, name, init)
+    let ty = quick ?? whole
+    let circular = c.f.defaults[at].circular
+    c.f.defaults.truncate(at)
+    if !takes_context(a, func) { c.tell_circled(param) }
+    if !circular { return ty }
+    c.param_circles(a, param)
+    ANY
+}
+
+/// Reports the names in the pattern of `param` whose types go in a circle, once it is known that
+/// no context says what the parameter is.
+pub fn Checker.tell_circled(mut c: Checker, param: u32) {
+    let .Some(syms) = c.f.circled.remove(param) else { return }
+    for sym in syms { c.self_typed(sym) }
+}
+
+/// Whether the parameters of `func` may take their types from where it stands.
+priv fn takes_context(a: syntax.Ast, func: u32) -> bool {
+    if a.nodes[func].data is .Func { kind: .Decl, .. } { return false }
+    !(a.nodes[a.parent(func)].data is .CMethod { .. } | .Ctor { .. } | .Accessor { .. })
+}
+
+/// The type of a call that its function alone decides. TypeScript does not look at the arguments
+/// for it, which may ask for the parameter.
+priv fn Checker.quick_call(mut c: Checker, a: syntax.Ast, init: u32) -> Option<u32> {
+    let .Call { callee, .. } = a.nodes[a.skip_down(init)].data else { return .None }
+    if a.nodes[callee].data is .Super || in_optional_chain(a, callee) { return .None }
+    let sigs = c.calls_of(a, c.non_null(c.expr(a, callee, .None)))
+    if sigs.len() != 1 || c.t.sigs[sigs[0]].type_params.len() > 0 { return .None }
+    .Some(c.t.widen(c.ret_of(a, sigs[0])))
+}
+
+/// Looks for a circle when a default asks what `func` returns, whose parameters are not known yet.
+pub fn Checker.returns_default(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Some(from) = c.open_at(func) else { return }
+    if !c.gives_param(a, c.f.defaults[from]) { return }
+    for i in from..c.f.defaults.len() {
+        let one = c.f.defaults[i]
+        c.f.defaults[i].circular = true
+        if c.gives_param(a, one) { c.self_returned(a, one.func) }
+    }
+}
+
+/// The same when a default passes `func` its argument `at`.
+pub fn Checker.takes_default(mut c: Checker, a: syntax.Ast, func: u32, at: u64) {
+    let .Some(from) = c.open_at(func) else { return }
+    let .Func { params, .. } = a.nodes[func].data else { return }
+    let real = [p for p in params if !(a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This)]
+    if at >= real.len() || real[at] != c.f.defaults[from].param { return }
+    for i in from..c.f.defaults.len() { c.f.defaults[i].circular = true }
+}
+
+/// Where the default of `func` that is being read is in `defaults`.
+priv fn Checker.open_at(c: Checker, func: u32) -> Option<u64> {
+    let count = c.f.defaults.len()
+    if c.f.defaults[count - 1].quiet { return .None }
+    for i in 0..count {
+        if c.f.defaults[i].func == func { return .Some(i) }
+    }
+    .None
+}
+
+/// Whether the return type of a function comes from its parameter.
+priv fn Checker.gives_param(mut c: Checker, a: syntax.Ast, one: OpenDefault) -> bool {
+    let .Func { ret: .None, body: .Some(body), .. } = a.nodes[one.func].data else { return false }
+    let seen: Vec<u32> = []
+    if !(a.nodes[body].data is .Block(_)) { return c.comes_from(a, body, one, mut seen) }
+    let found: Vec<Option<u32>> = []
+    returned_by(a, body, mut found)
+    for e in found {
+        if e is .Some(expr) && c.comes_from(a, expr, one, mut seen) { return true }
+    }
+    false
+}
+
+/// Whether the type of `id` needs that of the parameter, by itself or through variables
+/// of the function, which are then reported.
+priv fn Checker.comes_from(mut c: Checker, a: syntax.Ast, id: u32, one: OpenDefault, mut seen: Vec<u32>) -> bool {
+    match a.nodes[id].data {
+        // What these hold is only read once their type is asked for.
+        .Func { .. } => { return false }
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            if sym == NO_SYM || seen.contains(sym) { return false }
+            seen.push(sym)
+            let decl = c.b.syms[sym].decls[0]
+            if !a.within(decl, one.func) { return false }
+            let root = root_of(a, decl)
+            if root == one.param { return true }
+            let .Decl { ty: .None, init: .Some(e), .. } = a.nodes[root].data else { return false }
+            if !c.comes_from(a, e, one, mut seen) { return false }
+            c.self_typed(sym)
+            return true
+        }
+        _ => {}
+    }
+    for child in a.children(id) {
+        if c.comes_from(a, child, one, mut seen) { return true }
+    }
+    false
+}
+
 /// The type of the parameter `name`, whose default is `init`.
 pub fn Checker.param_default(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> u32 {
     let has_parts = a.nodes[name].data is .ObjPat(items) && items.len() > 0
     if !has_parts && a.nodes[name].data is .ArrPat(items) { has_parts = items.len() > 0 }
-    if !has_parts {
-        let decl = a.parent(name)
-        if !(a.nodes[decl].data is .Param { .. }) { return c.t.widen(c.expr(a, init, .None)) }
-        if !c.ask(decl) { return ANY }
-        let ty = c.t.widen(c.expr(a, init, .None))
-        if c.answered() { return ty }
-        if a.nodes[name].data is .Ident(_) { c.self_typed(c.b.of[name]) }
-        return ANY
-    }
+    if !has_parts { return c.t.widen(c.expr(a, init, .None)) }
     let want = c.binding_want(a, name)
     let before = std.mem.replace(mut c.i.by_pattern, a.skip_down(init))
     let given = c.expr(a, init, .Some(want))
     c.i.by_pattern = before
-    c.t.widen(c.padded(a, name, given))
+    // Only what callers leave out is made up for.
+    c.t.widen(if a.nodes[root_of(a, a.parent(name))].data is .Param { .. } { c.padded(a, name, given) } else { given })
 }
 
 /// `ty` with an optional member for each default of the pattern that it has none for.
@@ -36,6 +149,7 @@ priv fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> 
             if a.nodes[items[i]].data is .PatItem { name: inner, init, rest, .. } {
                 if rest { continue }
                 if init is .Some(e) {
+                    c.asked_parts(a, e, pattern)
                     part = c.item_default(a, inner, e)
                 } else {
                     c.report(items[i], 7031, "Binding element '${a.text(inner)}' implicitly has an 'any' type.")
@@ -55,9 +169,40 @@ priv fn Checker.padded(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32) -> 
         let .PatItem { key, name: inner, init: .Some(e), .. } = a.nodes[i].data else { continue }
         let .Some(text) = c.key_name(a, key ?? inner) else { continue }
         if c.prop(a, ty, text) is .Some(_) { continue }
+        c.asked_parts(a, e, pattern)
         out.props.push(Prop { name: text, ty: c.item_default(a, inner, e), opt: true, decl: i })
     }
     if out.props.len() == count { ty } else { c.t.object(move out) }
+}
+
+/// Collects the names of a parameter's pattern that `id` needs the types of: what they are
+/// depends on the whole default, which `id`, the default of a part it lacks, belongs to.
+priv fn Checker.asked_parts(mut c: Checker, a: syntax.Ast, id: u32, pattern: u32) {
+    match a.nodes[id].data {
+        .Func { .. } | .Class { .. } => { return }
+        .As { ty, .. } => {
+            if !is_const_word(a, ty) { return }
+        }
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            if sym == NO_SYM { return }
+            let decl = c.b.syms[sym].decls[0]
+            let root = root_of(a, decl)
+            if decl != root && root == root_of(a, a.parent(pattern)) && a.nodes[root].data is .Param { ty: .None, .. } {
+                let syms = c.f.circled.lookup(root) ?? []
+                if syms.contains(sym) { return }
+                syms.push(sym)
+                c.f.circled.insert(root, syms)
+            }
+            return
+        }
+        // Only what is called decides.
+        .Call { callee, .. } => {
+            if c.quick_call(a, id) is .Some(_) { return c.asked_parts(a, callee, pattern) }
+        }
+        _ => {}
+    }
+    for child in a.children(id) { c.asked_parts(a, child, pattern) }
 }
 
 /// The type a part of a pattern has by its default alone.

@@ -1,0 +1,28 @@
+namespace check
+
+// `arguments` and `eval`, which strict mode keeps from being declared or assigned.
+
+/// Reports `arguments` and `eval` where the name `id` is declared or assigned.
+pub fn Bound.strict_name(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Ident(name) = a.nodes[id].data else { return }
+    if !(name == "arguments" || name == "eval") || is_ambient(a, id) { return }
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        if a.nodes[at].data is .Class { .. } {
+            return b.report(id, 1210, "Code contained in a class is evaluated in JavaScript's strict mode which does not allow this use of '$name'. For more information, see https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Strict_mode.")
+        }
+    }
+    b.report(id, 1215, "Invalid use of '$name'. Modules are automatically in strict mode.")
+}
+
+test "strict mode keeps two names" {
+    let cases: Vec<(str, u32)> = [
+        ("function f() { return () => arguments; }", 0), ("function f() { let arguments = 1; }", 1215), ("class C { m(eval) {} }", 1210)
+    ]
+    for (src, code) in cases {
+        let b = bind(syntax.parse_file(syntax.Ast.new(), "t", src)?)
+        let first: u32 = if b.diags.len() == 0 { 0 } else { b.diags[0].code }
+        assert first == code
+    }
+}

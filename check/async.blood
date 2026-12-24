@@ -9,8 +9,9 @@ pub fn Checker.promised(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             for base in c.bases_of(a, sym, args) {
                 if c.promised(a, base) is .Some(inner) { return .Some(inner) }
             }
-            .None
+            c.settles_to(a, ty)
         }
+        .Object(_) => c.settles_to(a, ty)
         .Param { bound: .Some(b), .. } => c.promised(a, b)
         .Inter(items) => {
             for i in items {
@@ -20,6 +21,24 @@ pub fn Checker.promised(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         }
         _ => .None
     }
+}
+
+/// What the method `then` of `ty` calls its first argument with.
+priv fn Checker.settles_to(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Some(then) = c.prop(a, ty, "then") else { return .None }
+    if then.opt { return .None }
+    let callbacks: Vec<u32> = []
+    for sig in c.calls_of(a, then.ty) {
+        if c.param_at(a, sig, 0) is .Some(first) { callbacks.push(first) }
+    }
+    let callback = c.t.union(callbacks)
+    let given: Vec<u32> = []
+    let sigs = c.calls_of(a, c.non_null(callback))
+    if sigs.len() == 0 { return .None }
+    for sig in sigs {
+        if c.param_at(a, sig, 0) is .Some(first) { given.push(first) }
+    }
+    .Some(c.t.union(given))
 }
 
 /// `ty` with every promise in it settled. What waits for a type parameter stays as it is.
@@ -81,7 +100,8 @@ priv fn Checker.says_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 
 priv fn Checker.has_then(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let .Some(p) = c.prop(a, ty, "then") else { return false }
-    c.calls_of(a, p.ty).len() > 0
+    let ty = c.non_null(p.ty)
+    c.calls_of(a, ty).len() > 0
 }
 
 /// `ty` with each `Awaited<T>` in it as `T`.
@@ -100,7 +120,8 @@ priv fn Checker.awaited(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u3
             continue
         }
         if c.awaited_param(a, part) is .None && c.has_then(a, part) {
-            c.report(node, 0, "Bloodmoon can only await a `Promise`, not another type with a method `then`")
+            c.report(node, 1320, "Type of 'await' operand must either be a valid promise or must not contain a callable 'then' member.")
+            return ANY
         }
         out.push(part)
     }
@@ -133,11 +154,23 @@ pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option
     if mods_of(a, func).is_async { .Some(c.unpromised(a, outer)) } else { ty }
 }
 
+/// Reports `node` when a promise cannot settle to `ty`, because that has a method `then`.
+/// Answers whether it can.
+priv fn Checker.no_then(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> bool {
+    for part in c.t.parts(ty) {
+        if c.awaits_param(a, part) || c.awaited_param(a, part) is .Some(_) || !c.has_then(a, part) { continue }
+        c.report(node, 1058, "The return type of an async function must either be a valid promise or must not contain a callable 'then' member.")
+        return false
+    }
+    true
+}
+
 /// What callers of `func` get when its body gives `ty`.
 pub fn Checker.outer_return(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 {
     if is_generator(a, func) { return c.generator_type(a, func, ty) }
     if !mods_of(a, func).is_async { return ty }
     let settled = c.unpromised(a, ty)
+    if !c.no_then(a, func, settled) { return c.promise_of(ANY) }
     let plain = c.unwrapped(a, settled)
     c.promise_of(plain)
 }
@@ -148,6 +181,13 @@ pub fn Checker.return_context(mut c: Checker, a: syntax.Ast, func: u32, expr: u3
 }
 
 pub fn Checker.return_value(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> u32 { if mods_of(a, func).is_async { c.unpromised(a, ty) } else { ty } }
+
+/// The same for what the statement `node`, or the body `node` of an arrow, gives where the
+/// return type is written.
+pub fn Checker.settled_return(mut c: Checker, a: syntax.Ast, func: u32, node: u32, ty: u32) -> u32 {
+    let settled = c.return_value(a, func, ty)
+    if !mods_of(a, func).is_async || c.no_then(a, node, settled) { settled } else { ANY }
+}
 
 /// What a `return` gives, without the parentheses and the `await` that change nothing.
 pub fn returned_expr(a: syntax.Ast, func: u32, expr: u32) -> u32 {
@@ -163,7 +203,12 @@ pub fn returned_expr(a: syntax.Ast, func: u32, expr: u32) -> u32 {
 /// Reports a return type an async function or a generator cannot have.
 pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node: u32, ty: u32) {
     if is_generator(a, func) { c.check_generator_type(a, node, ty) }
-    if !mods_of(a, func).is_async || (c.t.kinds[ty] is .Ref { sym, .. } && sym == c.promise_sym) { return }
+    if !mods_of(a, func).is_async { return }
+    if c.t.kinds[ty] is .Ref { sym, .. } && sym == c.promise_sym {
+        let settled = c.unpromised(a, ty)
+        let _ = c.no_then(a, func, settled)
+        return
+    }
     let plain = c.unpromised(a, ty)
     c.report(node, 1064, "The return type of an async function or method must be the global Promise<T> type. Did you mean to write 'Promise<${c.shown(a, plain)}>'?")
 }

@@ -377,7 +377,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         .Param { .. } => { return c.param_type(a, sym, decl, root) }
         .Decl { .. } => {
             if c.is_asked(root) {
-                // Its own initializer asks for it.
+                // Its own type or initializer asks for it.
                 if c.told_early(a, decl, root) is .Some(ty) { return ty }
                 let _ = c.ask(root)
                 if !(a.nodes[root].data is .Decl { ty: .Some(_), .. }) { c.self_typed(sym) }
@@ -465,7 +465,8 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         return .None
     }
     let kept = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
-    let widened = c.t.any_symbol(c.widened(a, kept))
+    // A pattern takes apart what the literal says of itself.
+    let widened = c.t.any_symbol(if a.nodes[name].data is .Ident(_) { c.widened(a, kept) } else { kept })
     c.bind_from(a, name, widened, .Some(e))
     .Some(given)
 }
@@ -500,6 +501,7 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
 
 /// The type a call at position `i` must match, if the signature takes one.
 pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Option<u32> {
+    if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
     let list = c.param_list(a, sig)
     c.listed_at(a, list, i)
 }
@@ -579,14 +581,15 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .ForOf { init, expr, body } => {
             let list = c.expr(a, expr, .None)
             c.fl.settled.insert(expr, list)
-            list = c.solid(a, expr, list)
+            let there = c.solid(a, expr, list)
             let elem: u32 = ANY
-            if c.iterated(a, list) is .Some(e) {
+            if there == ANY {
+            } else if c.iterated(a, there) is .Some(e) {
                 elem = e
             } else {
-                c.report(expr, 2488, "Type '${c.shown(a, list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+                c.report(expr, 2488, "Type '${c.shown(a, there)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
-            c.check_sent(a, expr, list, 2763)
+            c.check_sent(a, expr, there, 2763)
             if a.nodes[init].data is .Var { .. } {
                 c.statement(a, init)
             } else {
@@ -740,7 +743,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let link = c.link(a, object, from, opt)
-            let base = c.receiver(a, object, link.ty)
+            let base = c.accessed(a, id, c.receiver(a, object, link.ty))
             let ty = c.member_type(a, id, base, name, .Some(id))
             c.check_access(a, id, base, name)
             c.check_ready(a, id, name)
@@ -750,7 +753,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Index { object, index, opt } => {
             let from = c.expr(a, object, .None)
             let link = c.link(a, object, from, opt)
-            let base = c.receiver(a, object, link.ty)
+            let base = c.accessed(a, id, c.receiver(a, object, link.ty))
             let by = c.expr(a, index, .None)
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let ty = c.index_type(a, id, base, index, by)
@@ -763,10 +766,13 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Yield { expr, all } => c.yield_expression(a, id, expr, all, wanted)
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
-            let ty = c.expr(a, expr, .None)
-            let _ = c.writable(a, a.skip_down(expr))
+            let place = a.skip_down(expr)
+            let ty = c.written_slot(a, place, c.expr(a, expr, .None))
+            let _ = c.writable(a, place)
             let there = c.solid(a, expr, ty)
-            if !c.assignable(a, there, NUM) {
+            if c.assignable(a, there, NUM) {
+                c.steps_there(a, expr)
+            } else {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
             NUM
@@ -907,7 +913,8 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
     match op {
         .Not => {
             c.check_truth(a, expr)
-            BOOL
+            let known = c.facts(a, ty) & (TRUTHY | FALSY)
+            if known == TRUTHY { FRESH_FALSE } else if known == FALSY { FRESH_TRUE } else { BOOL }
         }
         .Minus => {
             if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
@@ -1034,6 +1041,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
+            if c.joins_booleans(a, id, op, x, y) { return NUM }
             if !c.assignable(a, x, NUM) { c.report(left, 2362, "The left-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
             if !c.assignable(a, y, NUM) { c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.") }
             NUM
@@ -1098,7 +1106,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     if op is .Set | .And | .Or | .Nullish {
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
-        c.expect_assignable(a, left, right, given, slot, 2322)
+        if c.not_optional(a, left, target) { c.expect_assignable(a, left, right, given, slot, 2322) }
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
     }
     let given = c.expr(a, right, .None)
@@ -1108,12 +1116,10 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     for i in before..c.diags.len() {
         if c.diags[i].code == 2362 || c.diags[i].code == 2363 { return result }
     }
-    let takes = slot
-    if a.nodes[target].data is .Member { object, name, .. } {
-        let owner = c.non_null(c.node_ty[object])
-        if c.prop(a, owner, name) is .Some(p) { takes = c.read_type(p) }
-    }
-    if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
+    let clean = c.diags.len() == before
+    // What it changes is read for this, so what it holds now is what counts, widened.
+    let takes = c.base_literal(now)
+    if c.not_optional(a, left, target) && clean && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
 

@@ -1,0 +1,181 @@
+namespace syntax
+
+// Grammar that depends on where a declaration, a parameter or a comma stands. TypeScript has
+// it in the `checkGrammar...` functions and in the checks of single nodes.
+
+/// Reports what cannot stand where the node `id` has it.
+pub fn Ast.check_placement(a: Ast, text: str, id: u32, mut f: Findings) {
+    match a.nodes[id].data {
+        .Var { kind, mods, .. } => {
+            a.check_nested_declare(text, id, mut f)
+            if kind != VarKind.Var && !mods.exported && !mods.declared && !a.in_block(id) { f.note(a.range(id), 1156, "'${if kind == VarKind.Const { "const" } else { "let" }}' declarations can only be declared inside a block.") }
+        }
+        .Interface { name, .. } => {
+            a.check_nested_declare(text, id, mut f)
+            if !a.in_block(id) { f.late(a.range(name), 1156, "'interface' declarations can only be declared inside a block.") }
+        }
+        .Alias { name, .. } => {
+            a.check_nested_declare(text, id, mut f)
+            if !a.in_block(id) { f.late(a.range(name), 1156, "'type' declarations can only be declared inside a block.") }
+        }
+        .Class { .. } | .Enum { .. } | .Namespace { .. } | .Global(_) => a.check_nested_declare(text, id, mut f)
+        .Func { kind, params, body, mods, .. } => {
+            if kind == FuncKind.Decl { a.check_nested_declare(text, id, mut f) }
+            a.check_rest_comma(text, id, params, mut f)
+            if body is .Some(b) {
+                a.check_strict_params(b, params, mut f)
+                return
+            }
+            for p in params {
+                let .Param { name, init, .. } = a.nodes[p].data else { continue }
+                a.check_no_defaults(name, mut f)
+                if init is .Some(_) { f.note(a.range(p), 2371, "A parameter initializer is only allowed in a function or constructor implementation.") }
+            }
+            if mods.is_gen && !a.is_declared(text, id) { f.late(seek(text, a.nodes[id].start, "*"), 1222, "An overload signature cannot be declared as a generator.") }
+        }
+        .TypeParam { name, .. } => a.check_param_marks(text, id, name, mut f)
+        .ObjPat(items) | .ArrPat(items) => {
+            if items.len() == 0 { return }
+            let last = items[items.len() - 1]
+            if a.nodes[last].data is .PatItem { rest: true, .. } { trailing_comma(text, a.nodes[last].end, mut f) }
+        }
+        .ForOf { init, .. } => {
+            if a.nodes[init].data is .Ident("async") && !a.in_async(id) { f.late(a.range(init), 1106, "The left-hand side of a 'for...of' statement may not be 'async'.") }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the statement `id` stands among others, or opens a `for`.
+priv fn Ast.in_block(a: Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.nodes[at].parent
+        match a.nodes[up].data {
+            .If { .. } | .While { .. } | .Do { .. } => return false
+            .For { body, .. } | .ForOf { body, .. } => return body != at
+            // A label is as good as what it is on.
+            .Refused { why, .. } if why == rbxts.NO_LABELED_STATEMENT => { at = up }
+            _ => return true
+        }
+    }
+    true
+}
+
+/// Reports `declare` on what stands in something declared.
+priv fn Ast.check_nested_declare(a: Ast, text: str, id: u32, mut f: Findings) {
+    let says = match a.nodes[id].data {
+        .Var { mods, .. } | .Func { mods, .. } | .Class { mods, .. } | .Interface { mods, .. } | .Alias { mods, .. } | .Enum { mods, .. } | .Namespace { mods, .. } => mods.declared
+        .Global(_) => a.says_declare(text, id)
+        _ => false
+    }
+    let up = a.nodes[id].parent
+    if !says || !(a.nodes[up].data is .Block(_)) || !a.is_top(up) || !a.is_declared(text, a.nodes[up].parent) { return }
+    f.late(seek(text, a.nodes[id].start, "declare"), 1038, "A 'declare' modifier cannot be used in an already ambient context.")
+}
+
+/// Where the comma is that follows `from`.
+priv fn next_comma(text: str, from: u32) -> Option<(u32, u32)> {
+    let newline = false
+    let wrong: Vec<Wrong> = []
+    let at = trivia_end(text, from.to_u64(), mut newline, mut wrong)
+    if byte_at(text, at) == ',' { .Some((at.to_u32(), at.to_u32() + 1)) } else { .None }
+}
+
+/// Where the comma is that follows the node `id`.
+pub fn Ast.comma_after(a: Ast, id: u32) -> Option<(u32, u32)> { next_comma(a.files[a.file_of(id)].text, a.nodes[id].end) }
+
+/// Reports a comma after `from`, where a `...rest` ends.
+priv fn trailing_comma(text: str, from: u32, mut f: Findings) {
+    if next_comma(text, from) is .Some(at) { f.late(at, 1013, "A rest parameter or binding pattern may not have a trailing comma.") }
+}
+
+/// Reports a comma after the last parameter when that is a `...rest`.
+priv fn Ast.check_rest_comma(a: Ast, text: str, id: u32, params: Vec<u32>, mut f: Findings) {
+    if params.len() == 0 { return }
+    let last = params[params.len() - 1]
+    if a.nodes[last].data is .Param { rest: true, .. } && !a.is_declared(text, id) { trailing_comma(text, a.nodes[last].end, mut f) }
+}
+
+/// Reports defaults inside the pattern `name` of a parameter that nothing runs.
+priv fn Ast.check_no_defaults(a: Ast, name: u32, mut f: Findings) {
+    let .ObjPat(items) | .ArrPat(items) = a.nodes[name].data else { return }
+    for i in items {
+        let .PatItem { name: inner, init, .. } = a.nodes[i].data else { continue }
+        if init is .Some(_) { f.note(a.range(inner), 2371, "A parameter initializer is only allowed in a function or constructor implementation.") }
+        a.check_no_defaults(inner, mut f)
+    }
+}
+
+/// Reports `"use strict"` at the top of `body` when `params` are more than names.
+priv fn Ast.check_strict_params(a: Ast, body: u32, params: Vec<u32>, mut f: Findings) {
+    let .Block(stmts) = a.nodes[body].data else { return }
+    for s in stmts {
+        let .Eval(expr) = a.nodes[s].data else { return }
+        let .Str(raw) = a.nodes[expr].data else { return }
+        if raw != "use strict" { continue }
+        let found = false
+        for p in params {
+            let .Param { name, init, rest, .. } = a.nodes[p].data else { continue }
+            if init is .None && !rest && !(a.nodes[name].data is .ObjPat(_) | .ArrPat(_)) { continue }
+            found = true
+            f.note(a.range(p), 1346, "This parameter is not allowed with 'use strict' directive.")
+        }
+        if found { f.note(a.range(s), 1347, "'use strict' directive cannot be used with non-simple parameter list.") }
+        return
+    }
+}
+
+/// Whether the nearest function around `id` is async.
+priv fn Ast.in_async(a: Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        at = a.nodes[at].parent
+        match a.nodes[at].data {
+            .Func { mods, .. } => return mods.is_async
+            .File(_) => return false
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Reports the first of `const`, `in` and `out` that the type parameter `id` cannot have.
+priv fn Ast.check_param_marks(a: Ast, text: str, id: u32, name: u32, mut f: Findings) {
+    let up = a.nodes[a.nodes[id].parent].data
+    let names_type = up is .Interface { .. } | .Alias { .. }
+    let varies = names_type || up is .Class { .. }
+    let seen: Vec<str> = []
+    let at = a.nodes[id].start.to_u64()
+    let end = a.nodes[name].start.to_u64()
+    while at < end {
+        let newline = false
+        let wrong: Vec<Wrong> = []
+        at = trivia_end(text, at, mut newline, mut wrong)
+        if at >= end { return }
+        let from = at
+        while at < end && is_word_part(text.byte(at)) { at += 1 }
+        if at == from { return }
+        let word = text[from..at]
+        let place = (from.to_u32(), at.to_u32())
+        if word == "const" {
+            if names_type { return f.late(place, 1277, "'const' modifier can only appear on a type parameter of a function, method or class") }
+        } else {
+            if !varies { return f.late(place, 1274, "'$word' modifier can only appear on a type parameter of a class, interface or type alias") }
+            if seen.contains(word) { return f.late(place, 1030, "'$word' modifier already seen.") }
+            if word == "in" && seen.contains("out") { return f.late(place, 1029, "'in' modifier must precede 'out' modifier.") }
+        }
+        seen.push(word.clone())
+    }
+}
+
+/// Where the index signature `id` names its parameter.
+pub fn Ast.index_name(a: Ast, id: u32) -> (u32, u32) {
+    let text = a.files[a.file_of(id)].text
+    let newline = false
+    let wrong: Vec<Wrong> = []
+    let start = trivia_end(text, seek(text, a.nodes[id].start, "[").1.to_u64(), mut newline, mut wrong)
+    let end = start
+    while end < text.len() && is_word_part(text.byte(end)) { end += 1 }
+    (start.to_u32(), end.to_u32())
+}

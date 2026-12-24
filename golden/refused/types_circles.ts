@@ -81,8 +81,8 @@ function h3() { const y = h3(); return y; }
 function h4() { const y = h4(); return 1; }
 async function h5() { return h5(); }
 enum I1 { a = I1.b, b = I1.a }
-function e3(x = y, y = x) {} // differs: TS2373 is not checked yet
-function e4(x = x) {} // differs: TS2372 is not checked yet
+function e3(x = y, y = x) {}
+function e4(x = x) {}
 function e7(x: typeof x = 1) {}
 function e8<T extends V8, V8 extends T | string>(x: T) {}
 function e9<T extends V9, V9 extends V9>(x: T) {}

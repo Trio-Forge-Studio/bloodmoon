@@ -1,0 +1,36 @@
+namespace check
+
+/// Reports the name `id` in the default of a parameter, or in its pattern, when it is that
+/// parameter or a later one: neither has its value yet.
+pub fn Checker.param_too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
+    let decl = c.b.syms[sym].decls[0]
+    let root = root_of(a, decl)
+    if a.file_of(decl) != a.file_of(id) || !(a.nodes[root].data is .Param { .. }) { return }
+    let func = a.parent(root)
+    if !a.within(id, func) { return }
+    let holder = NO_NODE
+    let from = id
+    while from != func {
+        let at = a.parent(from)
+        if at == func { break }
+        match a.nodes[at].data {
+            .Param { name, init, .. } | .PatItem { name, init, .. } => {
+                let inside = init is .Some(e) && e == from || name == from && a.nodes[name].data is .ObjPat(_) | .ArrPat(_)
+                if holder == NO_NODE && inside && a.nodes[root_of(a, at)].data is .Param { .. } { holder = at }
+            }
+            // What is only made here runs later, when the parameters have their values.
+            .Func { .. } => if !called_at_once(a, at) { return }
+            .TTypeof { .. } => { return }
+            .CField { mods, key, .. } => if !mods.is_static && key != from { return }
+            _ => {}
+        }
+        from = at
+    }
+    if holder == NO_NODE { return }
+    let .Param { name, .. } | .PatItem { name, .. } = a.nodes[holder].data else { return }
+    if decl == holder {
+        c.report(id, 2372, "Parameter '${a.text(name)}' cannot reference itself.")
+    } else if a.nodes[decl].full > a.nodes[holder].full && a.parent(root_of(a, holder)) == func {
+        c.report(id, 2373, "Parameter '${a.text(name)}' cannot reference identifier '${a.text(id)}' declared after it.")
+    }
+}

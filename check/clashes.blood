@@ -40,6 +40,47 @@ pub fn Bound.clash(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) 
     }
 }
 
+/// Reports the names of the `var` declaration `decl` that a block around it, up to the
+/// function's, declares in another way.
+pub fn Bound.clash_outside(mut b: Bound, a: syntax.Ast, name: u32, decl: u32) {
+    let .Ident(text) = a.nodes[name].data else {
+        for i in a.children(name) {
+            if a.nodes[i].data is .PatItem { name: inner, .. } { b.clash_outside(a, inner, i) }
+        }
+        return
+    }
+    let i = b.scopes.len() - 1
+    while i > 0 {
+        i -= 1
+        let .Some(old) = b.scopes[i].values.lookup(text) else { continue }
+        if !(b.syms[old].kind is .Let | .Const | .Class | .Enum | .ConstEnum | .Func) || b.syms[old].lib { return }
+        let first = b.syms[old].decls[0]
+        if func_of(a, first) != func_of(a, decl) || is_var(a, first) { return }
+        if is_outermost(a, first) {
+            b.clash(a, name, decl, old)
+            return
+        }
+        if b.syms[old].kind is .Let | .Const {
+            b.report(name, 2481, "Cannot initialize outer scoped variable '$text' in the same scope as block scoped declaration '$text'.")
+        }
+    }
+}
+
+/// Whether `decl` stands in the body of a function, a file or a namespace, and in no block of it.
+priv fn is_outermost(a: syntax.Ast, decl: u32) -> bool {
+    let at = decl
+    while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+    let around = a.parent(at)
+    a.nodes[around].data is .File(_) || (a.nodes[around].data is .Block(_) && a.nodes[a.parent(around)].data is .Func { .. } | .Namespace { .. })
+}
+
+/// Whether `decl` declares its name with `var`.
+priv fn is_var(a: syntax.Ast, decl: u32) -> bool {
+    let at = decl
+    while (a.nodes[at].data is .Decl { .. } | .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+    a.nodes[at].data is .Var { kind: .Var, .. }
+}
+
 /// Reports what the body of a function declares under the name of a parameter. The innermost
 /// scope is the body's.
 pub fn Bound.clash_params(mut b: Bound, a: syntax.Ast) {
