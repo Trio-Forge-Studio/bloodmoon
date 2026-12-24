@@ -6,18 +6,24 @@ namespace check
 /// Checks every type written in the file `i`, once the rest of it is checked. The bodies of aliases
 /// and the branches of conditional types are otherwise only looked at when something needs them.
 pub fn Checker.check_types(mut c: Checker, a: syntax.Ast, i: u64) {
-    for id in a.files[i].first..a.files[i].root + 1 { c.check_type(a, id) }
+    for id in a.files[i].first..a.files[i].root + 1 {
+        if !(c.ops.sound.get_cloned(id.to_u64()) ?? false) { c.check_type(a, id) }
+    }
 }
 
-/// Checks the type `id` where it stands, when TypeScript does not leave that for the end of the file.
-/// What is wrong is said again then, as nothing may be reported here.
+/// Checks the type `id` where it stands. What is wrong is said again at the end of the file, as
+/// nothing may be reported here.
 pub fn Checker.check_in_place(mut c: Checker, a: syntax.Ast, id: u32) {
-    if !(a.nodes[id].data is .TIndex { .. } | .TMapped { .. } | .TTpl { .. }) || c.is_lib(id) { return }
+    if c.is_lib(id) || (c.ops.sound.get_cloned(id.to_u64()) ?? false) { return }
     let site = c.site
     let count = c.ops.count
+    let told = c.ops.told
     c.check_type(a, id)
     c.site = site
     c.ops.count = count
+    if c.ops.told > told { return }
+    if c.ops.sound.len() == 0 { c.ops.sound = [false for _ in a.nodes] }
+    c.ops.sound[id] = true
 }
 
 priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
