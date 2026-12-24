@@ -59,8 +59,9 @@ nothing; that is not here yet.
 ## Rules
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place, same text and same fix (but that a text which names `eslint.config` names `bloodmoon.json`): `node oracle-lint/refresh.mjs` writes what the real one says of the
-files in `golden/lint`, and the tests compare.
+same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
+but for [those listed below](#where-our-fix-is-not-the-plugins). `node oracle-lint/refresh.mjs` writes what
+the real one says of the files in `golden/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
