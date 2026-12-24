@@ -31,6 +31,8 @@ pub struct FileDone {
     pub failures: Vec<Failure> = []
     pub output: Vec<str> = []
     pub seconds: f64 = 0.0
+    /// Whether it asks for the real Roblox, and so did not run.
+    pub is_for_roblox: bool = false
     /// The Luau it was compiled to, and all that it loaded.
     pub luau: str = ""
     pub loaded: Vec<str> = []
@@ -60,6 +62,22 @@ priv fn Scripts.failures(mut s: Scripts, v: std.json.Value) -> Vec<Failure> need
 }
 
 priv fn printed(v: std.json.Value) -> Vec<str> { [field(o, "text") for o in items(v, "output")] }
+
+/// The TypeScript that the Luau file at `path` was made of.
+pub fn source_of(path: str) -> str needs { std.sys.Fs } {
+    let luau = text_at(path) ?? ""
+    if origin_in(luau, luau.lines().len()) is .Some(o) { o.path.clone() } else { path.clone() }
+}
+
+/// Whether the comments a spec begins with ask for the real Roblox: `// @test-environment roblox`.
+pub fn asks_for_roblox(text: str) -> bool {
+    for l in text.lines() {
+        let line = l.trim()
+        if line.contains("@test-environment roblox") { return line.starts_with("/") || line.starts_with("*") }
+        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return false }
+    }
+    false
+}
 
 /// Reads what a run printed. A line that is no JSON is what the machine itself had to say.
 pub fn read_results(text: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs } {
@@ -96,8 +114,7 @@ pub fn read_results(text: str, mut stray: str) -> Vec<FileDone> needs { std.sys.
             })
         } else if field(v, "kind") == "file" {
             let file = field(v, "file")
-            let luau = text_at(file) ?? ""
-            now.path = if origin_in(luau, luau.lines().len()) is .Some(o) { o.path.clone() } else { file.clone() }
+            now.path = source_of(file)
             now.failures = s.failures(v)
             now.output = printed(v)
             now.seconds = seconds(v)
@@ -107,4 +124,9 @@ pub fn read_results(text: str, mut stray: str) -> Vec<FileDone> needs { std.sys.
         }
     }
     out
+}
+
+test "a spec asks for Roblox in the comments at its top" {
+    assert asks_for_roblox("// @test-environment roblox\nimport x;\n") && asks_for_roblox("/**\n * Falls.\n *\n * @test-environment roblox-player\n */\n")
+    assert !asks_for_roblox("import x;\n// @test-environment roblox\n") && !asks_for_roblox("const a = \"@test-environment roblox\";\n") && !asks_for_roblox("")
 }

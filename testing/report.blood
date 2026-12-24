@@ -89,6 +89,12 @@ priv fn Page.printed(mut p: Page, output: Vec<str>) {
 /// What there is to say of one file, once it is done.
 pub fn file_text(f: FileDone, home: str, is_color: bool) -> str needs { std.sys.Fs } {
     let p = Page { home: home.clone(), is_color }
+    if f.is_for_roblox {
+        p.put("SKIP", "$BOLD$YELLOW")
+        p.out.push(" ${p.path(f.path)}")
+        p.put(" (needs Roblox)\n", GREY)
+        return move p.out
+    }
     p.put(if f.is_ok() { "PASS" } else { "FAIL" }, if f.is_ok() { "$BOLD$GREEN" } else { "$BOLD$RED" })
     p.out.push(" ${p.path(f.path)}")
     let ran = f.tests.filter { t => t.status != Status.Skipped && t.status != Status.Todo }
@@ -126,7 +132,9 @@ pub fn summary(files: Vec<FileDone>, seconds: f64, is_color: bool) -> str {
     let p = Page { home: "", is_color }
     let of: Vec<u64> = [0, 0, 0, 0]
     let failed: u64 = 0
+    let skipped: u64 = 0
     for f in files {
+        if f.is_for_roblox { skipped += 1 }
         if !f.is_ok() { failed += 1 }
         for t in f.tests {
             let i: u64 = match t.status {
@@ -138,10 +146,11 @@ pub fn summary(files: Vec<FileDone>, seconds: f64, is_color: bool) -> str {
             of[i] += 1
         }
     }
-    p.counts("Files: ", failed, 0, 0, files.len() - failed)
+    p.counts("Files: ", failed, skipped, 0, files.len() - failed - skipped)
     p.counts("Tests: ", of[0], of[1], of[2], of[3])
     p.put("Time:  ", BOLD)
     p.out.push("${time_of(seconds)}\n")
+    if skipped > 0 { p.out.push("$skipped of the files ${if skipped == 1 { "needs" } else { "need" }} Roblox itself, which this command cannot start yet.\n") }
     move p.out
 }
 
@@ -159,6 +168,9 @@ test "a failure is shown at its line" {
         }
         let said = file_text(f, "/p", false)
         assert said == "FAIL src/a.spec.ts (1 test, 12 ms)\n\n  ● a › adds\n\n    Expected: 4\n    Received: 5\n\n      1 | one\n      2 | two\n    > 3 |   three\n      4 | four\n      5 | five\n\n      at src/a.spec.ts:3\n\n  printed\n    hello\n\n"
+        let other = FileDone { path: "/p/src/b.spec.ts", is_for_roblox: true }
+        assert file_text(other, "/p", false) == "SKIP src/b.spec.ts (needs Roblox)\n"
+        assert summary([other], 0.5, false) == "Files: 1 skipped, 1 total\nTests: 0 total\nTime:  500 ms\n1 of the files needs Roblox itself, which this command cannot start yet.\n"
         assert summary([f.clone()], 1.234, false) == "Files: 1 failed, 1 total\nTests: 1 failed, 1 todo, 2 total\nTime:  1.23 s\n"
     }
 }
