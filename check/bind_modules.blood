@@ -233,7 +233,7 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
                 if !implicit && of_values && e.ty != NO_SYM && !b.syms[e.ty].exported && e.ty != e.value { e.ty = NO_SYM }
                 let half = !implicit && b.half_exported(a, s, e.ty, text)
                 for sym in [e.value, e.ty] {
-                    if !half && sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
+                    if !half && !b.is_torn(a, sym) && sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
                         b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
                     }
                 }
@@ -243,12 +243,17 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
     }
 }
 
+/// Whether the declarations of `sym` cannot be one, as those of a type alias. That is the error then.
+priv fn Bound.is_torn(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    sym != NO_SYM && b.syms[sym].decls.len() > 1 && b.syms[sym].decls.any { d => a.nodes[d].data is .Alias { .. } }
+}
+
 /// Whether only some declarations of the interface or class `sym` are exported. Reports each of
 /// them, at `s`, the first that is.
 priv fn Bound.half_exported(mut b: Bound, a: syntax.Ast, s: u32, sym: u32, text: str) -> bool {
     if sym == NO_SYM || !(b.syms[sym].kind is .Interface | .Class) { return false }
     let decls = b.syms[sym].decls.clone()
-    if decls.all({ d => declares(a, d).1.exported }) { return false }
+    if b.is_torn(a, sym) || decls.all({ d => declares(a, d).1.exported }) { return false }
     if (decls.find_index({ d => declares(a, d).1.exported }) ?? 0) != (decls.find_index({ d => d == s }) ?? 0) { return true }
     for d in decls {
         for n in declares(a, d).0 { b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.") }
