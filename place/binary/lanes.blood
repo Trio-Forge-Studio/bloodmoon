@@ -1,0 +1,79 @@
+namespace place.binary
+
+// Numbers of 32 and 64 bits are written in lanes: the highest byte of each number, then the second of
+// each, and so on. That is easier to compress.
+
+/// Reads `count` numbers for each of `n` instances: the first one of all, then the second of all.
+priv fn read_lanes(mut c: place.Cursor, n: u64, count: u64) -> Vec<u32> fails { place.Wrong } {
+    let all = c.bytes(4 * n * count)?
+    let out: Vec<u32> = Vec.with_capacity(n * count)
+    for k in 0..count {
+        let lane = all[4 * n * k..4 * n * (k + 1)]
+        let a = lane[..n]
+        let b = lane[n..2 * n]
+        let c = lane[2 * n..3 * n]
+        let d = lane[3 * n..]
+        for i in 0..n { out.push(a[i].to_u32() << 24 | b[i].to_u32() << 16 | c[i].to_u32() << 8 | d[i].to_u32()) }
+    }
+    out
+}
+
+/// The same for one number of 64 bits.
+priv fn read_wide(mut c: place.Cursor, n: u64) -> Vec<u64> fails { place.Wrong } {
+    let halves = read_lanes(mut c, n, 2)?
+    [halves[i].to_u64() << 32 | halves[n + i].to_u64() for i in 0..n]
+}
+
+/// Writes what `read_lanes` reads.
+priv fn push_lanes(mut out: Vec<u8>, all: [u32], n: u64) {
+    if n == 0 { return }
+    for k in 0..all.len / n {
+        let lane = all[n * k..n * (k + 1)]
+        for x in lane { out.push((x >> 24).to_u8()) }
+        for x in lane { out.push((x >> 16).to_u8()) }
+        for x in lane { out.push((x >> 8).to_u8()) }
+        for x in lane { out.push(x.to_u8()) }
+    }
+}
+
+priv fn push_wide(mut out: Vec<u8>, all: [u64]) {
+    let halves: Vec<u32> = Vec.with_capacity(2 * all.len)
+    for x in all { halves.push((x >> 32).to_u32()) }
+    for x in all { halves.push(x.to_u32()) }
+    push_lanes(mut out, halves, all.len)
+}
+
+// The sign of a number goes into its lowest bit.
+
+priv fn to_float(lane: u32) -> f32 { std.f32.from_bits(lane.rotate_right(1)) }
+
+priv fn of_float(x: f32) -> u32 { std.f32.to_bits(x).rotate_left(1) }
+
+priv fn to_int(lane: u32) -> i32 { (if lane & 1 == 0 { lane >> 1 } else { ~(lane >> 1) }).to_i32() }
+
+priv fn of_int(x: i32) -> u32 { if x < 0 { ~(x.to_u32() << 1) } else { x.to_u32() << 1 } }
+
+priv fn to_long(lane: u64) -> i64 { (if lane & 1 == 0 { lane >> 1 } else { ~(lane >> 1) }).to_i64() }
+
+priv fn of_long(x: i64) -> u64 { if x < 0 { ~(x.to_u64() << 1) } else { x.to_u64() << 1 } }
+
+/// Reads the numbers of `n` instances, each written as what it is more than the one before.
+priv fn read_referents(mut c: place.Cursor, n: u64) -> Vec<i32> fails { place.Wrong } {
+    let last: i32 = 0
+    let out: Vec<i32> = Vec.with_capacity(if 4 * n <= c.left() { n } else { 0 })
+    for lane in read_lanes(mut c, n, 1)? {
+        last = last.wrapping_add(to_int(lane))
+        out.push(last)
+    }
+    out
+}
+
+priv fn push_referents(mut out: Vec<u8>, all: [i32]) {
+    let last: i32 = 0
+    let lanes: Vec<u32> = Vec.with_capacity(all.len)
+    for x in all {
+        lanes.push(of_int(x.wrapping_sub(last)))
+        last = x
+    }
+    push_lanes(mut out, lanes, all.len)
+}

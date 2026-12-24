@@ -1,0 +1,238 @@
+namespace place.binary
+
+/// What the values of a file name: its shared strings, and its instances.
+priv struct Names {
+    /// Their numbers in the `Pool`.
+    shared: Vec<u32>
+    /// The `id` of the node that each referent is.
+    nodes: Map<i32, u64>
+}
+
+/// Reads `n` values that the file has as the kind `id`. `kind` is the one Roblox has them as.
+priv fn take_values(mut c: place.Cursor, id: u8, kind: str, n: u64, names: Names, pool: place.Pool) -> Vec<place.Value> fails { place.Wrong } {
+    match id {
+        0x02 if kind == "Bool" => [.Bool(b != 0) for b in c.bytes(n)?]
+        0x03 if kind == "Int32" => [.Int32(to_int(x)) for x in read_lanes(mut c, n, 1)?]
+        0x03 if kind == "Int64" => [.Int64(to_int(x).to_i64()) for x in read_lanes(mut c, n, 1)?]
+        0x04 if kind == "Float32" => [.Float32(to_float(x)) for x in read_lanes(mut c, n, 1)?]
+        0x06 if kind == "UDim" => {
+            let x = read_lanes(mut c, n, 2)?
+            [.UDim(place.UDim { scale: to_float(x[i]), offset: to_int(x[n + i]) }) for i in 0..n]
+        }
+        0x07 if kind == "UDim2" => {
+            let x = read_lanes(mut c, n, 4)?
+            [.UDim2(place.UDim2 {
+                x: place.UDim { scale: to_float(x[i]), offset: to_int(x[2 * n + i]) }
+                y: place.UDim { scale: to_float(x[n + i]), offset: to_int(x[3 * n + i]) }
+            }) for i in 0..n]
+        }
+        0x09 if kind == "Faces" => [.Faces(take_bits(b, 63)?) for b in c.bytes(n)?]
+        0x0a if kind == "Axes" => [.Axes(take_bits(b, 7)?) for b in c.bytes(n)?]
+        0x0b if kind == "BrickColor" => {
+            let out: Vec<place.Value> = []
+            for x in read_lanes(mut c, n, 1)? {
+                if x > 65535 || place.brick_color(x.to_u16()) is .None { fail place.Wrong { text: "there is no BrickColor $x" } }
+                out.push(.BrickColor(x.to_u16()))
+            }
+            out
+        }
+        0x0c if kind == "Color3" => {
+            let x = read_lanes(mut c, n, 3)?
+            [.Color3(vector_at(x, n, i)) for i in 0..n]
+        }
+        0x0d if kind == "Vector2" => {
+            let x = read_lanes(mut c, n, 2)?
+            [.Vector2(place.Vector2 { x: to_float(x[i]), y: to_float(x[n + i]) }) for i in 0..n]
+        }
+        0x0e if kind == "Vector3" => {
+            let x = read_lanes(mut c, n, 3)?
+            [.Vector3(vector_at(x, n, i)) for i in 0..n]
+        }
+        0x10 if kind == "CFrame" => [.CFrame(f) for f in take_frames(mut c, n)?]
+        0x12 if kind == "Enum" => [.Enum(x) for x in read_lanes(mut c, n, 1)?]
+        0x13 if kind == "Ref" => [.Ref(names.nodes.lookup(r) ?? 0) for r in read_referents(mut c, n)?]
+        0x18 if kind == "Rect" => {
+            let x = read_lanes(mut c, n, 4)?
+            [.Rect(place.Rect {
+                min: place.Vector2 { x: to_float(x[i]), y: to_float(x[n + i]) }
+                max: place.Vector2 { x: to_float(x[2 * n + i]), y: to_float(x[3 * n + i]) }
+            }) for i in 0..n]
+        }
+        0x1a if kind == "Color3" => {
+            let x = c.bytes(3 * n)?
+            [.Color3uint8(place.Rgb { r: x[i], g: x[n + i], b: x[2 * n + i] }) for i in 0..n]
+        }
+        0x1b if kind == "Int64" => [.Int64(to_long(x)) for x in read_wide(mut c, n)?]
+        0x1c => take_shared(mut c, kind, n, names, pool)?
+        0x1e if kind == "OptionalCFrame" => {
+            // The kinds of what follows stand before it.
+            if c.u8()? != 0x10 { fail place.Wrong { text: "the rotations are missing" } }
+            let frames = take_frames(mut c, n)?
+            if c.u8()? != 0x02 { fail place.Wrong { text: "it does not say which frames are there" } }
+            let is_there = c.bytes(n)?
+            [.OptionalCFrame(if is_there[i] == 0 { .None } else { .Some(frames[i]) }) for i in 0..n]
+        }
+        0x1f if kind == "UniqueId" => {
+            let x = read_lanes(mut c, n, 2)?
+            let random = read_wide(mut c, n)?
+            [.UniqueId(place.UniqueId { index: x[i], time: x[n + i], random: random[i].rotate_right(1).to_i64() }) for i in 0..n]
+        }
+        0x21 if kind == "SecurityCapabilities" => [.SecurityCapabilities(to_long(x).to_u64()) for x in read_wide(mut c, n)?]
+        0x22 if kind == "Content" => take_contents(mut c, n, names)?
+        _ => {
+            let out: Vec<place.Value> = []
+            for _ in 0..n { out.push(take_value(mut c, id, kind)?) }
+            out
+        }
+    }
+}
+
+/// Reads one value of a kind whose values stand one after the other.
+priv fn take_value(mut c: place.Cursor, id: u8, kind: str) -> place.Value fails { place.Wrong } {
+    match id {
+        0x01 => take_text(c.blob()?, kind)?
+        0x05 if kind == "Float64" => .Float64(std.f64.from_bits(c.u64()?))
+        0x08 if kind == "Ray" => .Ray(place.Region3 { min: c.vector3()?, max: c.vector3()? })
+        0x14 if kind == "Vector3int16" => .Vector3int16(place.Vector3int16 { x: c.u16()?.to_i16(), y: c.u16()?.to_i16(), z: c.u16()?.to_i16() })
+        0x15 if kind == "NumberSequence" => {
+            let points: Vec<place.NumberPoint> = []
+            for _ in 0..c.u32()? { points.push(place.NumberPoint { time: c.f32()?, value: c.f32()?, envelope: c.f32()? }) }
+            .NumberSequence(points)
+        }
+        0x16 if kind == "ColorSequence" => {
+            let points: Vec<place.ColorPoint> = []
+            for _ in 0..c.u32()? {
+                points.push(place.ColorPoint { time: c.f32()?, color: c.vector3()? })
+                // An envelope, which nothing uses.
+                let _ = c.u32()?
+            }
+            .ColorSequence(points)
+        }
+        0x17 if kind == "NumberRange" => .NumberRange(c.vector2()?)
+        0x19 if kind == "PhysicalProperties" => .PhysicalProperties(take_physics(mut c)?)
+        0x20 if kind == "Font" => {
+            let family = c.text()?
+            let weight = c.u16()?
+            let style = c.u8()?
+            .Font(place.font_of(family, weight, style, c.text()?))
+        }
+        0x23 if kind == "AssetContentMap" => .AssetContentMap(take_asset_map(mut c)?)
+        _ => fail unfit(id, kind)
+    }
+}
+
+priv fn unfit(id: u8, kind: str) -> place.Wrong { place.Wrong { text: "the file has a ${kind_name(id)}, and it is a $kind" } }
+
+/// What the bytes of a text are, as the kind that Roblox has them as.
+priv fn take_text(bytes: [u8], kind: str) -> place.Value fails { place.Wrong } {
+    match kind {
+        "String" => .String(std.text.from_utf8_lossy(bytes))
+        "ContentId" => .ContentId(std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail place.Wrong { text: "a text that is not UTF-8" } })
+        "BinaryString" => .BinaryString(bytes.to_vec())
+        "Tags" => .Tags(place.read_tags(bytes)?)
+        // What cannot be read of these two stays as it is.
+        "Attributes" => try { .Attributes(place.read_attributes(bytes)?) } catch { place.Wrong { .. } => .BinaryString(bytes.to_vec()) }
+        "MaterialColors" => try { .MaterialColors(place.read_material_colors(bytes)?) } catch { place.Wrong { .. } => .BinaryString(bytes.to_vec()) }
+        _ => fail unfit(1, kind)
+    }
+}
+
+priv fn take_shared(mut c: place.Cursor, kind: str, n: u64, names: Names, pool: place.Pool) -> Vec<place.Value> fails { place.Wrong } {
+    if kind != "SharedString" && kind != "NetAssetRef" && kind != "Tags" { fail unfit(0x1c, kind) }
+    let out: Vec<place.Value> = []
+    for x in read_lanes(mut c, n, 1)? {
+        if x >= names.shared.len() { fail place.Wrong { text: "there is no shared string $x" } }
+        let blob = names.shared[x.to_u64()]
+        out.push(match kind {
+            "SharedString" => .SharedString(blob)
+            "NetAssetRef" => .NetAssetRef(blob)
+            // So since June 2026.
+            _ => .Tags(place.read_tags(pool.blobs[blob.to_u64()])?)
+        })
+    }
+    out
+}
+
+priv fn vector_at(x: [u32], n: u64, i: u64) -> place.Vector3 {
+    place.Vector3 { x: to_float(x[i]), y: to_float(x[n + i]), z: to_float(x[2 * n + i]) }
+}
+
+priv fn take_bits(b: u8, most: u8) -> u8 fails { place.Wrong } {
+    if b > most { fail place.Wrong { text: "$b is more than $most" } }
+    b
+}
+
+/// The rotations of all, then where they are.
+priv fn take_frames(mut c: place.Cursor, n: u64) -> Vec<place.CFrame> fails { place.Wrong } {
+    let out: Vec<place.CFrame> = []
+    for _ in 0..n { out.push(c.rotation()?) }
+    let x = read_lanes(mut c, n, 3)?
+    for i in 0..n { out[i].at = vector_at(x, n, i) }
+    out
+}
+
+priv fn take_physics(mut c: place.Cursor) -> Option<place.Physics> fails { place.Wrong } {
+    let how = c.u8()?
+    if how > 3 { fail place.Wrong { text: "there are no physical properties of the kind $how" } }
+    if how & 1 == 0 { return .None }
+    .Some(place.Physics {
+        density: c.f32()?
+        friction: c.f32()?
+        elasticity: c.f32()?
+        friction_weight: c.f32()?
+        elasticity_weight: c.f32()?
+        acoustic_absorption: if how == 3 { c.f32()? } else { 1.0 }
+    })
+}
+
+priv fn take_contents(mut c: place.Cursor, n: u64, names: Names) -> Vec<place.Value> fails { place.Wrong } {
+    let kinds = read_lanes(mut c, n, 1)?
+    let uris: Vec<str> = []
+    for _ in 0..c.u32()? { uris.push(c.text()?) }
+    let count = c.u32()?
+    let objects = read_referents(mut c, count.to_u64())?
+    // Then come numbers of instances elsewhere, which mean nothing outside Roblox.
+    let _ = c.u32()?
+    let next_uri: u64 = 0
+    let next_object: u64 = 0
+    let out: Vec<place.Value> = []
+    for kind in kinds {
+        out.push(match to_int(kind) {
+            0 => .Content(.None)
+            1 => {
+                let uri = uris.get_cloned(next_uri) ?? fail place.Wrong { text: "too few texts" }
+                next_uri += 1
+                .Content(.Uri(uri))
+            }
+            2 => {
+                let object = objects.get_cloned(next_object) ?? fail place.Wrong { text: "too few objects" }
+                next_object += 1
+                if names.nodes.lookup(object) is .Some(id) { .Content(.Object(id)) } else { .Content(.None) }
+            }
+            other => fail place.Wrong { text: "there is no content of the kind $other" }
+        })
+    }
+    out
+}
+
+priv fn take_asset_map(mut c: place.Cursor) -> place.AssetContentMap fails { place.Wrong } {
+    let map = place.AssetContentMap {}
+    let has = c.u8()?
+    if has & 1 != 0 {
+        let digits = c.text()?
+        map.bundle = std.num.parse_i64(digits) catch { _ => fail place.Wrong { text: "$digits is no asset" } }
+    }
+    if has & 2 != 0 {
+        let count = c.u64()?.to_i64()
+        if count < 0 { fail place.Wrong { text: "it has $count entries" } }
+        for _ in 0..count.to_u64() { map.entries.push(place.AssetContent { key: c.text()?, bytes: c.blob()?.to_vec() }) }
+        // Of two with one key, the first counts.
+        map.entries.sort_by { x, y => x.key.cmp(y.key) }
+        let kept: Vec<place.AssetContent> = []
+        for e in move map.entries {
+            if kept.len() == 0 || kept[kept.len() - 1].key != e.key { kept.push(e) }
+        }
+        map.entries = kept
+    }
+    map
+}
