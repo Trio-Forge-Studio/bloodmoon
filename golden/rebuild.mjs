@@ -54,6 +54,8 @@ function files(dir) {
 	return out;
 }
 
+/** `text` without the time of the build, which rbxts-transform-debug writes and the two builds do not share. */
+const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8" });
@@ -221,6 +223,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		fs.cpSync(project, side, { recursive: true });
 		if (isOther) return;
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
+		if (fs.existsSync(path.join(side, "dot-git"))) fs.renameSync(path.join(side, "dot-git"), path.join(side, ".git"));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
@@ -268,7 +271,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
 		const compare = () => {
 			const [a, b] = sides.map(files);
-			return [...new Set([...a.keys(), ...b.keys()])].filter(f => a.get(f) !== b.get(f));
+			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)));
 		};
 		let differs = compare();
 		// The machine may be busy with other things.
