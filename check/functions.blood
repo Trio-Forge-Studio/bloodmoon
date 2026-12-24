@@ -111,6 +111,35 @@ pub fn Checker.initial(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> O
     .None
 }
 
+/// The type of what `decl` declares, asked for while the initializer of `root`, a variable or
+/// a field, is read. It may be told without the rest: `const next = step(last)`, where
+/// `last = next` comes later.
+pub fn Checker.told_early(mut c: Checker, a: syntax.Ast, decl: u32, root: u32) -> Option<u32> {
+    let plain = false
+    let fixed = false
+    let from = NO_NODE
+    match a.nodes[root].data {
+        .Decl { name, init: .Some(e), .. } => {
+            from = e
+            plain = a.nodes[name].data is .Ident(_)
+            fixed = plain && a.nodes[a.parent(root)].data is .Var { kind: .Const, .. }
+        }
+        .CField { ty: .None, init: .Some(e), mods, .. } => {
+            from = e
+            plain = true
+            fixed = mods.readonly
+        }
+        _ => {}
+    }
+    // A default may read the names before it in its pattern.
+    if from == NO_NODE || !c.ask(if decl == root { from } else { decl }) { return .None }
+    let whole = c.quick_type(a, from)
+    let ty = if whole is .Some(own) { if plain { own } else { c.given_type(a, decl, .None) } } else { ANY }
+    if !c.answered() || whole is .None { return .None }
+    let kept = if fixed { ty } else { c.t.widen(ty) }
+    .Some(c.t.any_symbol(c.widened(a, kept)))
+}
+
 /// What the declared `name` asks of its initializer. Only a pattern asks for something.
 pub fn Checker.source_want(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> Option<u32> {
     let parts: u64 = match a.nodes[name].data {
