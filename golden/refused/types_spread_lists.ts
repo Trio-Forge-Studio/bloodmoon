@@ -34,7 +34,7 @@ type S1 = [...[a: 1, b?: 2], ...3[]]; type S6 = [...(1[] | [2])]; type S7 = [0, 
 // ---
 type Labels = [first: string, second?: number, ...rest: boolean[]]; declare function f(...a: Labels): void; export const p: 0 = f; f("a", "b"); f(); f("a", 1, 2);
 // ---
-declare function g<A extends unknown[]>(f: (...a: A) => void): A; export const q: 0 = g((a: 1, b?: 2, ...c: 3[]) => {}); export const r: 0 = g((...c: Labels) => {}); export const s: 0 = g((x: 0, ...c: Labels) => {}); export const t: 0 = g(() => {});
+type Labels = [first: string, second?: number, ...rest: boolean[]];⏎declare function g<A extends unknown[]>(f: (...a: A) => void): A; export const q: 0 = g((a: 1, b?: 2, ...c: 3[]) => {}); export const r: 0 = g((...c: Labels) => {}); export const s: 0 = g((x: 0, ...c: Labels) => {}); export const t: 0 = g(() => {});
 // ---
 const u1 = [1, "a"] as const; export const u: 0 = [...u1, ...u1, 2] as const;
 // ---
