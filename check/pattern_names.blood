@@ -1,0 +1,60 @@
+namespace check
+
+// TypeScript makes the literal type of a name when it checks the item of a pattern that has it,
+// also in `[key, value]`, where nothing is read by it, and when it looks for a property that is
+// not there, or not in every member of a union. A union has its members in the order they
+// were made, so a later `keyof { value: V; key: K }` tells.
+
+/// Makes the literal type of `name`, the key or the name of an item of a pattern.
+pub fn Checker.meet_name(mut c: Checker, a: syntax.Ast, name: u32) {
+    match a.nodes[name].data {
+        .Ident(text) | .Str(text) => {
+            if text != "" { let _ = c.t.str_lit(text, false) }
+        }
+        .Num(text) => { let _ = c.t.num_lit(text, false) }
+        _ => {}
+    }
+}
+
+/// The same where the property `name` is looked for in vain in an object, or in one member of a
+/// union: TypeScript asks the index signatures next, with the literal type of the name.
+pub fn Checker.meet_text(mut c: Checker, name: str) {
+    if name != "" && !name.starts_with("@@") && !is_numeric(name) { let _ = c.t.str_lit(name, false) }
+}
+
+/// Makes those of the parameters of a function expression, which are checked where it stands,
+/// long before its body is.
+pub fn Checker.meet_patterns(mut c: Checker, a: syntax.Ast, params: Vec<u32>) {
+    for p in params {
+        if a.nodes[p].data is .Param { name, .. } { c.meet_inside(a, name) }
+    }
+}
+
+priv fn Checker.meet_inside(mut c: Checker, a: syntax.Ast, pattern: u32) {
+    let items: Vec<u32> = match a.nodes[pattern].data {
+        .ObjPat(held) | .ArrPat(held) => held.clone()
+        _ => { return }
+    }
+    for i in items {
+        let .PatItem { key, name, .. } = a.nodes[i].data else { continue }
+        c.meet_name(a, key ?? name)
+        c.meet_inside(a, name)
+    }
+}
+
+/// Makes those of the properties of an object literal that may tell the members of a union apart.
+pub fn Checker.meet_keys(mut c: Checker, a: syntax.Ast, props: Vec<u32>) {
+    for p in props {
+        match a.nodes[p].data {
+            .Prop { key, value } if tells_apart(a, value) => c.meet_name(a, key)
+            .Short(name) => c.meet_name(a, name)
+            _ => {}
+        }
+    }
+}
+
+/// The same for the item at `n` of an array pattern over `ty`, which is read by its place when
+/// that is a list.
+pub fn Checker.meet_place(mut c: Checker, a: syntax.Ast, ty: u32, n: u64) {
+    if ty != ANY && c.t.parts(ty).all({ p => c.is_list(p) }) { let _ = c.t.num_lit("$n", false) }
+}

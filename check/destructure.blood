@@ -245,6 +245,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                     continue
                 }
                 let pair = split_default(a, item)
+                c.meet_place(a, given, n)
                 let held = c.nth_part(a, item, given, n, pair.1 is .Some(_))
                 let from: Option<u32> = .None
                 if source is .Some(s) && a.nodes[a.skip_down(s)].data is .Array(values) && n < values.len() { from = .Some(values[n]) }
@@ -263,6 +264,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                 match a.nodes[p].data {
                     .Short(name) | .ShortInit { name, .. } => {
                         let .Ident(text) = a.nodes[name].data else { continue }
+                        c.meet_name(a, name)
                         let init: Option<u32> = if a.nodes[p].data is .ShortInit { init, .. } { .Some(init) } else { .None }
                         let held = c.named_part(a, p, solid, text, source, init is .Some(_))
                         c.assign_part(a, p, name, init, c.known_part(a, p, held), c.literal_part(a, source, text))
@@ -271,6 +273,7 @@ pub fn Checker.assign_parts(mut c: Checker, a: syntax.Ast, pattern: u32, given: 
                     .Prop { key, .. } if a.is_getter(p) is .Some(_) => c.report(key, 1136, "Property assignment expected.")
                     .Prop { key, value } => {
                         let pair = split_default(a, value)
+                        c.meet_name(a, key)
                         let held = c.keyed_part(a, p, solid, key, source, pair.1 is .Some(_))
                         let from: Option<u32> = if c.key_name(a, key) is .Some(text) { c.literal_part(a, source, text) } else { .None }
                         c.assign_part(a, p, pair.0, pair.1, c.known_part(a, p, held), from)
@@ -429,6 +432,7 @@ priv fn Checker.pattern_asks(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
                     shape.pattern = false
                     continue
                 }
+                c.meet_name(a, key ?? inner)
                 if c.key_name(a, key ?? inner) is .Some(text) {
                     shape.props.push(Prop { name: text, ty: c.item_want(a, inner, init), opt: init is .Some(_), decl: i })
                 } else {
@@ -531,6 +535,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
         .ObjPat(items) => {
             for i in items {
                 let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
+                c.meet_name(a, key ?? inner)
                 if rest {
                     c.rest_stands_last(a, inner, i == items[items.len() - 1], init)
                     let left = c.rest_props(a, inner, ty, taken_keys(a, items), true)
@@ -547,12 +552,15 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
             let ty = if takes_nothing(a, name) { ty } else { c.taken_apart(a, name, ty, source) }
             for n in 0..items.len() {
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
+                // What a function returns asks for the types of these alone, not to check them.
+                if c.fl.aside == 0 { c.meet_name(a, inner) }
                 if rest {
                     c.rest_stands_last(a, inner, n + 1 == items.len(), init)
                     let left = if ty == ANY { ANY } else { c.rest_items(a, items[n], ty, n) }
                     c.bind_from(a, inner, left, .None)
                     continue
                 }
+                c.meet_place(a, ty, n)
                 let whole = c.nth_part(a, items[n], ty, n, init is .Some(_))
                 let held = c.known_part(a, items[n], whole)
                 let from: Option<u32> = .None
