@@ -115,6 +115,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
+        if f.origin == syntax.Origin.Module && f.rules.exact { c.t.missing = MISSING }
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
@@ -203,14 +204,14 @@ pub fn Checker.non_null(mut c: Checker, ty: u32) -> u32 {
     if ty == UNKNOWN { return ty }
     let kept: Vec<u32> = []
     for part in c.t.parts(ty) {
-        if part != UNDEFINED && part != NULL && part != VOID { kept.push(part) }
+        if !is_undefined(part) && part != NULL && part != VOID { kept.push(part) }
     }
     c.t.union(kept)
 }
 
 pub fn Checker.is_nullish(c: Checker, ty: u32) -> bool {
     for part in c.t.parts(ty) {
-        if part == UNDEFINED || part == NULL || part == VOID { return true }
+        if is_undefined(part) || part == NULL || part == VOID { return true }
     }
     false
 }
@@ -517,7 +518,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
 
 /// What reading a property gives: `undefined` too, when it is optional.
 pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
-    if p.opt { c.t.union([p.ty, UNDEFINED]) } else { p.ty }
+    if p.opt { c.t.union([p.ty, c.t.missing]) } else { p.ty }
 }
 
 /// Whether `ty` is an array or a tuple, or an interface built on one. `ArrayLike` is
@@ -679,7 +680,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         let .Case { cond, stmts } = a.nodes[id].data else { continue }
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
-            if ty != UNDEFINED && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
+            if !is_undefined(ty) && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
                 let why = c.explain_compared(a, ty, subject, 2678)
                 c.report(e, 2678, why.1.clone())
             }
@@ -849,7 +850,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             c.widest_of(a, [first, second])
         }
         .Spread(expr) => c.expr_in(a, expr, .None)
-        .Hole => UNDEFINED
+        .Hole => c.t.missing
         .ImportCall(args) => c.import_call(a, id, args)
         .Refused { why: "new.target", .. } => c.new_target(a, id)
         .Refused { kids, .. } => c.refused(a, kids)
@@ -904,7 +905,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
             c.node_prop.insert(s, p.decl)
             if a.nodes[s].data is .Index { .. } && access_of(a, p.decl) is .Private { c.touch(a, s, p.decl) }
         }
-        return c.read_type(p)
+        return if site is .Some(s) && p.opt { c.taken_at(a, s, c.read_type(p)) } else { c.read_type(p) }
     }
     if c.index_by_name(a, base, name) is .Some(ty) {
         c.check_signature_name(a, node, name)
@@ -950,7 +951,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         let whole = c.t.kinds[base].clone()
         if whole is .Tuple { items, form } {
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
-            if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
+            if at < c.tuple_fixed(items, form) { return c.taken_at(a, id, c.tuple_reads(a, items, form)[at]) }
             if c.tuple_fixed(items, form) < items.len() {
                 let past = c.tuple_past(a, base)
                 return c.maybe_at(a, id, past)
@@ -969,7 +970,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if listed is .Tuple { items, form } {
             // An intersection has the tuple's items, and past them only its number index.
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
-            if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
+            if at < c.tuple_fixed(items, form) { return c.taken_at(a, id, c.tuple_reads(a, items, form)[at]) }
             if c.element_type(a, base) is .Some(ty) { return c.maybe_at(a, id, ty) }
         }
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
@@ -1036,17 +1037,20 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
         .Delete => {
             // Its declared type decides, whatever was written to it since.
             let is_named = false
+            let must_stay = false
             if a.nodes[a.skip_down(expr)].data is .Member { object, name, .. } {
                 let owner = c.non_null(c.node_ty[object])
                 if c.prop(a, owner, name) is .Some(p) {
                     ty = c.read_type(p)
                     is_named = true
+                    must_stay = c.t.is_exact() && !p.opt
                 }
             } else if a.nodes[a.skip_down(expr)].data is .Index { object, index, .. } && a.nodes[a.skip_down(index)].data is .Str(raw) {
                 let owner = c.non_null(c.node_ty[object])
                 if c.prop(a, owner, raw) is .Some(p) {
                     ty = c.read_type(p)
                     is_named = true
+                    must_stay = c.t.is_exact() && !p.opt
                 }
             }
             let gone = expr
@@ -1055,7 +1059,7 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             c.kept_private(a, gone)
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && (must_stay || !c.is_nullish(ty)) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
                 c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL
@@ -1236,7 +1240,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
         if !c.writes_chain(a, left, 2779) {
-            c.expect_assignable(a, left, right, given, if op == syntax.Op.Set || cast { slot } else { c.write_type(a, target, slot) }, 2322)
+            c.expect_assignable(a, left, right, given, if op == syntax.Op.Set || cast { slot } else { c.write_type(a, target, slot) }, c.exact_code(a, left, given))
         }
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
     }

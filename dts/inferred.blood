@@ -171,7 +171,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
         if i > 0 { w.put(", ") }
         let elem = w.c.t.elem(form, i)
         let label = how.names.get_cloned(i) ?? ""
-        let ty = if elem is .Opt { w.c.t.union([items[i], check.UNDEFINED]) } else { items[i] }
+        let ty = if elem is .Opt && !w.c.t.is_exact() { w.c.t.union([items[i], check.UNDEFINED]) } else { items[i] }
         if elem is .Rest | .Variadic { w.put("...") }
         if label != "" { w.put(if elem is .Opt { "$label?: " } else { "$label: " }) }
         let wrap = (elem is .Rest || (elem is .Opt && label == "")) && w.needs_parens(a, ty)
@@ -226,7 +226,7 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     }
     let some = parts.len() + others.len() > 0
     if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
-    if items.contains(check.UNDEFINED) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
+    if (items.any { i => check.is_undefined(i) }) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
 }
 
 /// Whether a union has every member of the enum `owner`.
@@ -439,7 +439,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     } else if from is .Some(value) {
         w.of_value(a, value, p.ty)
     } else {
-        w.of_type(a, if p.opt { w.c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+        w.of_type(a, if p.opt && !w.c.t.is_exact() { w.c.t.union([p.ty, check.UNDEFINED]) } else if p.opt { w.c.t.without_missing(p.ty) } else { p.ty })
     }
     w.put(";")
 }

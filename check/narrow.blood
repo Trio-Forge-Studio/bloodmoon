@@ -59,6 +59,7 @@ priv fn Checker.by_binary(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, op: 
         .Eq | .Ne | .LooseEq | .LooseNe => c.by_comparison(q, a, ty, op, left, right, holds)
         .In => {
             let target = candidate(a, right)
+            if c.by_left_out(a, q.reference, ty, left, target, holds) is .Some(kept) { return kept }
             if !c.matches(a, q.reference, target) { return ty }
             let name = c.value_type(a, left, .None)
             c.by_key(a, ty, name, holds)
@@ -153,7 +154,7 @@ priv fn Checker.by_chain_comparison(mut c: Checker, a: syntax.Ast, ty: u32, valu
     let all_gone = true
     let none_gone = true
     for p in c.t.parts(given) {
-        let gone = p == UNDEFINED || (loose && p == NULL)
+        let gone = is_undefined(p) || (loose && p == NULL)
         all_gone = all_gone && gone
         none_gone = none_gone && !gone && p != ANY && p != UNKNOWN
     }
@@ -163,7 +164,7 @@ priv fn Checker.by_chain_comparison(mut c: Checker, a: syntax.Ast, ty: u32, valu
 /// `ty` when it equals something of type `value`, or does not.
 priv fn Checker.by_equality(mut c: Checker, a: syntax.Ast, ty: u32, value: u32, equal: bool, loose: bool) -> u32 {
     if ty == ANY { return ty }
-    if value == UNDEFINED || value == NULL {
+    if is_undefined(value) || value == NULL {
         let fact = if loose {
             if equal { IS_NULLISH } else { NOT_NULLISH }
         } else if value == NULL {
@@ -394,7 +395,7 @@ priv fn Checker.tells_apart(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -
     let differs = false
     let literal = false
     for p in c.t.parts(ty) {
-        if p == UNDEFINED || p == NULL { continue }
+        if is_undefined(p) || p == NULL { continue }
         let .Some(one) = c.holds(a, p, name) else { continue }
         if c.is_open(one) { return false }
         if first is .Some(other) { differs = differs || other != one } else { first = .Some(one) }
@@ -408,7 +409,7 @@ priv fn Checker.discriminant_type(mut c: Checker, a: syntax.Ast, ty: u32, access
     let .Some(name) = c.accessed_name(a, access) else { return .None }
     let chained = is_chain(a, access)
     let there = is_access(a, access) && a.nodes[chain_object(a, access)].data is .NonNull(_)
-    let nullish = c.t.parts(ty).contains(UNDEFINED) || c.t.parts(ty).contains(NULL)
+    let nullish = c.t.has_undefined(ty) || c.t.parts(ty).contains(NULL)
     let whole = if (chained || there) && nullish { c.with_fact(a, ty, NOT_NULLISH) } else { ty }
     let .Some(held) = c.holds(a, whole, name) else { return .None }
     .Some(if chained && nullish { c.t.union([held, UNDEFINED]) } else { held })
@@ -465,7 +466,7 @@ pub fn Checker.by_predicate(mut c: Checker, q: Query, a: syntax.Ast, start: u32,
     if c.matches(a, q.reference, given) { return c.narrowed(a, ty, to, holds, false) }
     if c.chain_holds(a, given, q.reference) {
         let only_nullish = true
-        for part in c.t.parts(to) { only_nullish = only_nullish && (part == UNDEFINED || part == NULL) }
+        for part in c.t.parts(to) { only_nullish = only_nullish && (is_undefined(part) || part == NULL) }
         if (holds && !c.has_fact(a, to, IS_UNDEFINED)) || (!holds && only_nullish) { ty = c.narrowed_to(a, ty, NOT_NULLISH) }
     }
     if c.discriminant(q, a, given, ty) is .Some(access) {
@@ -565,7 +566,7 @@ pub fn Checker.by_clause(mut c: Checker, q: Query, a: syntax.Ast, start: u32, id
     } else if c.chain_holds(a, expr, q.reference) && from != to {
         let types = c.clause_types(a, id)
         let there = true
-        for i in from..to { there = there && !c.is_never(types[i]) && types[i] != UNDEFINED }
+        for i in from..to { there = there && !c.is_never(types[i]) && !is_undefined(types[i]) }
         if there { ty = c.with_fact(a, ty, NOT_NULLISH) }
     }
     if c.discriminant(q, a, expr, ty) is .Some(access) {

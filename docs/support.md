@@ -38,11 +38,11 @@ sources go to the output too, printed again as TypeScript prints them, with the 
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
-`noUncheckedIndexedAccess`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels` and `useDefineForClassFields` when they are off, the last also where `target` is
 before ES2022. Not yet: what an index signature gives for a type parameter (`t[k]`) with
-`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes` and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+`noUncheckedIndexedAccess`, and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables

@@ -1,0 +1,78 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `exactOptionalPropertyTypes`: a property that may be left out may not be `undefined`, unless
+// its type says so. What `?` adds to its type is `MISSING` then, a second `undefined`.
+
+const EXACT: str = " with 'exactOptionalPropertyTypes: true'. Consider adding 'undefined' to the"
+
+pub fn is_undefined(ty: u32) -> bool { ty == UNDEFINED || ty == MISSING }
+
+pub fn Types.has_undefined(t: Types, ty: u32) -> bool { t.parts(ty).any { p => is_undefined(p) } }
+
+pub fn Types.is_exact(t: Types) -> bool { t.missing == MISSING }
+
+/// `ty` without what `?` adds to it, where that is told apart.
+pub fn Types.without_missing(mut t: Types, ty: u32) -> u32 {
+    if ty == MISSING { return NEVER }
+    if !t.is_exact() || !t.parts(ty).contains(MISSING) { return ty }
+    t.union([p for p in t.parts(ty) if p != MISSING])
+}
+
+/// The type of a property as others compare it: with `undefined` for its `?`, unless the project
+/// tells those apart.
+pub fn Checker.own_type(mut c: Checker, p: Prop) -> u32 { if p.opt && c.t.is_exact() { c.t.without_missing(p.ty) } else { c.read_type(p) } }
+
+/// What the optional property or element at `id` takes or gives, where reading it gives `ty`.
+pub fn Checker.taken_at(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> u32 { if c.t.is_exact() && target_kind(a, id) == 1 { c.t.without_missing(ty) } else { ty } }
+
+/// `ty` without the `undefined` that goes with a `?`.
+pub fn Checker.unmarked(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 { if c.t.is_exact() { c.t.without_missing(ty) } else { c.with_fact(a, ty, NOT_UNDEFINED) } }
+
+/// Whether `given` may be `undefined`, and `slot` may only be left out.
+pub fn Checker.is_inexact(c: Checker, given: u32, slot: u32) -> bool { c.t.parts(slot).contains(MISSING) && c.t.has_undefined(given) }
+
+/// Whether that is so for a property of both.
+pub fn Checker.has_inexact(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if !c.t.is_exact() || c.t.is_primitive(to) || (c.t.kinds[from] is .Tuple { .. } && c.t.kinds[to] is .Tuple { .. }) { return false }
+    for p in c.all_props(a, to) {
+        if !p.opt { continue }
+        let slot = c.read_type(p)
+        if c.prop(a, from, p.name) is .Some(mine) {
+            let given = c.read_type(mine)
+            if c.is_inexact(given, slot) { return true }
+        }
+    }
+    false
+}
+
+/// The error for `given` where the property `place` does not take it.
+pub fn Checker.exact_code(mut c: Checker, a: syntax.Ast, place: u32, given: u32) -> u32 {
+    if !c.t.is_exact() || !c.t.has_undefined(given) { return 2322 }
+    let .Member { object, name, .. } = a.nodes[place].data else { return 2322 }
+    let owner = c.non_null(c.node_ty[object])
+    let .Some(p) = c.prop(a, owner, name) else { return 2322 }
+    let slot = c.read_type(p)
+    if c.is_inexact(given, slot) { 2412 } else { 2322 }
+}
+
+/// Reports a part of a literal that is `undefined` where it may only be left out.
+pub fn Checker.blame_exact(mut c: Checker, a: syntax.Ast, at: u32, given: u32, slot: u32) {
+    let from = c.shown(a, given)
+    let to = c.shown(a, slot)
+    c.report(at, 2412, "Type '$from' is not assignable to type '$to'$EXACT type of the target.")
+}
+
+/// What `"a" in o` says of `o.a`, which `reference` reads as `ty`: that it was not left out.
+pub fn Checker.by_left_out(mut c: Checker, a: syntax.Ast, reference: u32, ty: u32, key: u32, target: u32, holds: bool) -> Option<u32> {
+    if !c.t.parts(ty).contains(MISSING) { return .None }
+    let object = match a.nodes[reference].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => { return .None }
+    }
+    if !c.matches(a, object, target) { return .None }
+    let by = c.value_type(a, key, .None)
+    let .Some(named) = c.key_from(by) else { return .None }
+    if c.accessed_name(a, reference) != .Some(named.0.clone()) { return .None }
+    .Some(c.with_fact(a, ty, if holds { NOT_UNDEFINED } else { IS_UNDEFINED }))
+}
