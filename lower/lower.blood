@@ -380,13 +380,24 @@ const TAKEN: [str; 27] = [
     "tostring", "type", "typeof", "unpack", "game"
 ]
 
+/// Whether `id` is an element, or picks one. Without the types of a JSX library the checker
+/// calls it `any`; TypeScript has a type of its own there, which roblox-ts takes.
+priv fn is_element(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.skip_down(id)].data {
+        .Jsx { .. } | .JsxFragment(_) => true
+        .Cond { yes, no, .. } => is_element(a, yes) || is_element(a, no)
+        .Binary { op: .And | .Or | .Nullish, left, right } => is_element(a, left) || is_element(a, right)
+        _ => false
+    }
+}
+
 /// Reports a value of type `any`, once for each variable.
 pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     let ty = l.type_of(a, id)
     if !l.c.is_lua_tuple(ty) && l.always(ty, .Array, .None) && !l.c.has_error_any(ty) { ty = l.c.element_type(a, ty) ?? ty }
     // `ReturnType<T>` of any function.
     if l.c.t.parts(ty).any({ p => l.c.t.kinds[p] is .Cond { .. } }) { ty = l.bound(ty) }
-    if ty != check.ANY { return }
+    if ty != check.ANY || is_element(a, id) { return }
     let at = a.skip_down(id)
     if a.nodes[at].data is .Ident(_) && !l.any_seen.insert(l.c.b.of[at]) { return }
     l.refuse(id, rbxts.NO_ANY)

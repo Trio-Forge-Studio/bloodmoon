@@ -217,6 +217,7 @@ export function plain(x: number): number {\nreturn x;\n}
 export enum Kind { A, B = 5, C }
 export class Made {\n${MEMBERS}\n}
 export default num_const;\n`,
+	"elements.d.ts": `declare namespace JSX {\ninterface Element { made: true }\ninterface ElementChildrenAttribute { children: unknown }\n}\n`,
 	"again.ts": `export * from "./shared";
 export namespace Space {\nexport const st = 1;\nexport let n = 1;\nexport function sm(x: number) {\nreturn x;\n}\n}
 export default function (x: number): number {\nreturn x;\n}\n`,

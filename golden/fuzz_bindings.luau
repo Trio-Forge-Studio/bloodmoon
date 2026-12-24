@@ -47,10 +47,22 @@ local outside = function()
 	later = 1
 	return later
 end
+-- A key that is not known when it compiles may take any property.
+local function byKey(_param, x)
+	local key = _param.key
+	local _binding = {
+		a = 3,
+		b = x,
+	}
+	local _key = key
+	local found = _binding[_key]
+	return found
+end
 return {
 	returned = returned,
 	returnedAfter = returnedAfter,
 	given = given,
 	defaults = defaults,
+	byKey = byKey,
 	outside = outside,
 }

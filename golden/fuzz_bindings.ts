@@ -36,3 +36,9 @@ export const outside = () => {
 	const later = 1;
 	return later;
 };
+
+// A key that is not known when it compiles may take any property.
+export function byKey({ key }: { key: "a" | "b" }, x: number) {
+	const { [key]: found } = { a: 3, b: x };
+	return found;
+}
