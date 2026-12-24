@@ -3,9 +3,7 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 -- Attributes whose types are marked by a unique symbol, as the interface `Boolean` is.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
-local _components = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "components", "out")
-local BaseComponent = _components.BaseComponent
-local Component = _components.Component
+-- @metadata intrinsic-component-decorator injectable
 local Door
 do
 	local super = BaseComponent
@@ -29,7 +27,7 @@ do
 	end
 end
 -- (Flamework) Door decorators
-Reflect.decorate(Door, "$c:components@Component", Component, { {
+Reflect.decorate(Door, "attributes_marked@Component", Component, { {
 	tag = "Door",
 	defaults = {
 		Open = false,
@@ -41,6 +39,4 @@ Reflect.decorate(Door, "$c:components@Component", Component, { {
 	},
 	instanceGuard = t.instanceIsA("BasePart"),
 } })
-return {
-	Door = Door,
-}
+return nil
