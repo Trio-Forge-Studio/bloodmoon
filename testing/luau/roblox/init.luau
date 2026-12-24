@@ -12,6 +12,10 @@ local make_runservice = require("@self/runservice")
 local make_collection = require("@self/collection")
 local make_bindables = require("@self/bindable")
 local make_spatial = require("@self/spatial")
+local make_httpservice = require("@self/httpservice")
+local make_players = require("@self/players")
+local make_input = require("@self/input")
+local make_tweens = require("@self/tween")
 local enum = require("@self/enum")
 local vectors = require("@self/vector")
 local udims = require("@self/udim")
@@ -42,6 +46,11 @@ export type World = {
 	source_of: (any) -> any?,
 	wait_for: (done: () -> boolean, seconds: number) -> "done" | "late" | "stuck",
 	waiting: () -> { string },
+	-- For what only Roblox itself does: a player joins, an event fires (`InputBegan`, `Touched`), an instance is made that
+	-- `Instance.new` refuses (`InputObject`).
+	add_player: (name: string?, user_id: number?) -> any,
+	fire: (object: any, event: string, ...any) -> (),
+	create: (class: string) -> any,
 	on_error: ((thrown: any, trace: string) -> ())?,
 }
 
@@ -115,15 +124,19 @@ return function(options: Options): World
 		end,
 	})
 	collection = make_collection({ instances = instances, clock = clock, is_deferred = is_deferred })
-	make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
+	local on_frame = make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
+	local new_random = make_random()
+	-- Its own numbers, so that a GUID more does not change those of a `Random` of the program.
+	make_httpservice({ instances = instances, random = new_random.new(1) })
+	make_input({ instances = instances })
+	make_tweens({ instances = instances, clock = clock, on_frame = on_frame })
+	local players = make_players({ instances = instances, is_server = is_server, is_client = is_client })
 	make_bindables({
 		instances = instances,
 		clock = clock,
 		is_server = is_server,
 		is_client = is_client,
-		local_player = function(): any
-			return nil
-		end,
+		local_player = players.local_player,
 	})
 	make_spatial({ instances = instances })
 	local datamodel = make_datamodel({ classes = classes, instances = instances })
@@ -134,7 +147,12 @@ return function(options: Options): World
 	end
 	env.game = datamodel.game
 	env.workspace = datamodel.get_service("Workspace")
-	instances.set(env.workspace, "SignalBehavior", enum.library.SignalBehavior[if deferred then "Deferred" else "Default"])
+	local camera = instances.create("Camera")
+	camera.Parent = env.workspace
+	env.workspace.CurrentCamera = camera
+	if not is_server then
+		players.add(nil, nil, true)
+	end
 	env.Instance = instances.library
 	env.Enum = enum.library
 	env.Vector2 = vectors.Vector2
@@ -146,7 +164,7 @@ return function(options: Options): World
 	env.CFrame = cframe
 	env.TweenInfo = tweeninfo
 	env.Font = font
-	env.Random = make_random()
+	env.Random = new_random
 	env.DateTime = make_datetime(clock.date)
 	for name, library in ranges do
 		env[name] = library
@@ -193,5 +211,14 @@ return function(options: Options): World
 	world.source_of = datamodel.source_of
 	world.wait_for = clock.wait_for :: any
 	world.waiting = clock.waiting
+	world.add_player = function(name: string?, user_id: number?): any
+		return players.add(name, user_id)
+	end
+	world.fire = function(object: any, event: string, ...: any)
+		-- Raises for a name that is no event of it.
+		assert(kind.typeof(object[event]) == "RBXScriptSignal", `{event} is not an event`)
+		instances.fire(object, event, ...)
+	end
+	world.create = instances.create
 	return world
 end

@@ -1,5 +1,6 @@
 -- RunService: which side runs, and the signals of a frame.
 
+local kind = require("./kind")
 local signal = require("./signal")
 
 local FRAME = 1 / 60
@@ -36,8 +37,47 @@ return function(parts: any)
 		end
 	end
 
+	-- What BindToRenderStep was given, sorted by priority and then by the order it came.
+	type Step = { name: string, priority: number, work: (number) -> () }
+	local steps: { Step } = {}
+
+	local function check_client(method: string)
+		if not is_client then
+			error(`RunService:{method} can only be called from the client`, 3)
+		end
+	end
+
+	local function bind(_: any, name: any, priority: any, work: any)
+		check_client("BindToRenderStep")
+		kind.check(name, "string", 1, "BindToRenderStep")
+		kind.check(work, "function", 3, "BindToRenderStep")
+		-- An item of Enum.RenderPriority counts as its number.
+		local number = if kind.typeof(priority) == "EnumItem" then priority.Value else priority
+		kind.check(number, "number", 2, "BindToRenderStep")
+		local at = #steps + 1
+		while at > 1 and steps[at - 1].priority > number do
+			at -= 1
+		end
+		table.insert(steps, at, { name = name, priority = number, work = work })
+	end
+
+	local function unbind(_: any, name: any)
+		check_client("UnbindFromRenderStep")
+		kind.check(name, "string", 1, "UnbindFromRenderStep")
+		for at = #steps, 1, -1 do
+			if steps[at].name == name then
+				table.remove(steps, at)
+			end
+		end
+	end
+
+	-- What other parts do in each frame.
+	local extras: { any } = {}
+
 	instances.define("RunService", {
 		methods = {
+			BindToRenderStep = bind,
+			UnbindFromRenderStep = unbind,
 			IsServer = answer(is_server),
 			IsClient = answer(is_client),
 			IsRunning = answer(not is_edit),
@@ -63,10 +103,18 @@ return function(parts: any)
 
 	clock.set_points({
 		PreRender = function()
+			for _, step in table.clone(steps) do
+				if table.find(steps, step) then
+					clock.resume(clock.create(step.work), FRAME)
+				end
+			end
 			fire("PreRender", FRAME)
 			fire("RenderStepped", FRAME)
 		end,
 		PreAnimation = function()
+			for _, extra in extras do
+				extra.run()
+			end
 			fire("PreAnimation", FRAME)
 		end,
 		PreSimulation = function()
@@ -80,7 +128,12 @@ return function(parts: any)
 			fire("Heartbeat", FRAME)
 		end,
 	}, function(): (number, number)
-		local functions, threads = 0, 0
+		local functions, threads = #steps, 0
+		for _, extra in extras do
+			local some, more = extra.count()
+			functions += some
+			threads += more
+		end
 		if service then
 			for _, name in EVENTS do
 				local some, more = signal.count(instances.event(service, name))
@@ -90,4 +143,9 @@ return function(parts: any)
 		end
 		return functions, threads
 	end)
+
+	-- `count` gives how many of them may go on for ever, and how many are sure to end.
+	return function(run: () -> (), count: () -> (number, number))
+		table.insert(extras, { run = run, count = count })
+	end
 end
