@@ -65,6 +65,8 @@ pub struct Checker {
     pub f: Functions = Functions {}
     /// By call: the signature chosen, with its type arguments applied.
     pub node_sig: Map<u32, u32> = Map.new()
+    /// By class expression: the type that was wanted there.
+    pub class_want: Map<u32, u32> = Map.new()
     /// By call of a generic: its signature before the type arguments are put in, and those.
     pub node_generic: Map<u32, Generic> = Map.new()
     pub r: Relating = Relating {}
@@ -821,7 +823,10 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Hole => UNDEFINED
         .ImportCall(args) => c.import_call(a, id, args)
         .Refused { kids, .. } => c.refused(a, kids)
-        .Class { .. } => c.class(a, id)
+        .Class { .. } => {
+            if wanted is .Some(w) { c.class_want.insert(id, w) }
+            c.class(a, id)
+        }
         .Super => c.super_value(a, id)
         .Jsx { .. } | .JsxFragment(_) => c.jsx(a, id)
         _ => ANY
@@ -1065,7 +1070,7 @@ pub fn Checker.logical_type(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
     let stops = if op == syntax.Op.Or { FALSY } else { IS_NULLISH }
     if !c.has_fact(a, first, stops) { return first }
     let kept = if op == syntax.Op.Or {
-        c.narrowed_to(a, c.with_fact(a, first, TRUTHY), NOT_UNDEFINED)
+        c.narrowed_to(a, c.with_fact(a, first, TRUTHY), NOT_NULLISH)
     } else {
         c.narrowed_to(a, first, NOT_NULLISH)
     }

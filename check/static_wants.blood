@@ -1,0 +1,28 @@
+namespace check
+
+/// What the static field `m` of a class expression is asked to be by what is wanted of the
+/// class: `n` is a number in `const C: { f: (n: number) => void } = class { static f = n => {} }`.
+pub fn Checker.static_want(mut c: Checker, a: syntax.Ast, m: u32) -> Option<u32> {
+    let .CField { key, ty: .None, init: .Some(init), mods, .. } = a.nodes[m].data else { return .None }
+    if !mods.is_static { return .None }
+    let class = a.parent(m)
+    let .Some(w) = c.class_want.lookup(class) else { return .None }
+    // A call that took the class for its type parameter asks each field to be what it is. That
+    // is a circle for TypeScript, but only where it looks for what is wanted.
+    if w == c.node_ty[class] && !c.looks_for_want(a, init) { return .None }
+    let .Some(name) = c.key_name(a, key) else { return .None }
+    c.wanted_prop(a, .Some(w), name)
+}
+
+/// Whether TypeScript asks what is wanted of `id` to type it. A call does too, when what it
+/// calls has type parameters to find.
+priv fn Checker.looks_for_want(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(e) | .NonNull(e) | .Unary { op: .Await, expr: e } => c.looks_for_want(a, e)
+        .Func { .. } | .Object(_) | .Array(_) | .Tpl { .. } | .Class { .. } => true
+        .Cond { yes, no, .. } => c.looks_for_want(a, yes) || c.looks_for_want(a, no)
+        .Binary { op: .Or | .Nullish, left, right } => c.looks_for_want(a, left) || c.looks_for_want(a, right)
+        .Binary { op: .And | .Comma, right, .. } => c.looks_for_want(a, right)
+        _ => false
+    }
+}

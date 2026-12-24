@@ -102,14 +102,21 @@ function check(files) {
 				if (line < first) return say("HEAD", `${said[0][0]?.text} | ${said[1][0]?.text}`, file.name);
 				if (typed[0] !== typed[1] && !said.flat().some(p => p.code.startsWith("TS"))) continue;
 				drop.add(line - first);
+				if (said[1].length > 0 && said[1].every(p => p.code === "TS2488") && said[0].every(p => !p.code.startsWith("TS"))) continue;
 				const [a, b] = said.map(list => list.map(p => `${p.column} ${p.code}`).sort().join(", "));
 				if (a === b || values.code) continue;
 				// Only what the other does not say.
 				const alone = (list, other) => list.filter(p => !other.some(q => q.column === p.column && q.code === p.code)).map(p => `${p.code} ${blunt(p.text)}`);
 				const show = (list, other) => (list.length === 0 ? "takes it" : [...new Set(alone(list, other))].join("; ") || "nothing more");
-				say("REFUSED", `\n  roblox-ts ${show(said[0], said[1])}\n  Bloodmoon ${show(said[1], said[0])}`, `${file.uses[line - first].about} (${a} | ${b})`);
+				say("REFUSED", `\n  roblox-ts ${show(said[0], said[1])}\n  Bloodmoon ${show(said[1], said[0])}`, `${file.uses[line - first]?.about ?? file.name} (${a} | ${b})`);
 			}
 			for (const p of y.refused === undefined ? [] : ourProblems(y.refused)) if (p.code === "TS2488") drop.add(p.line - first);
+			// Something is said past the last case, so one of them runs on: halve to find which.
+			if ([...drop].some(j => j >= file.uses.length)) {
+				const half = file.uses.length >> 1;
+				if (half > 0) next.push({ ...file, uses: file.uses.slice(0, half) }, { ...file, uses: file.uses.slice(half) });
+				return;
+			}
 			compared += drop.size;
 			next.push({ ...file, uses: file.uses.filter((_, j) => !drop.has(j)) });
 		});

@@ -3,12 +3,18 @@ namespace check
 /// Reports a function or a promise tested for being there when it always is, unless `body`
 /// goes on to use it. This is how a missing `()` or `await` shows.
 pub fn Checker.check_tested(mut c: Checker, a: syntax.Ast, cond: u32, body: Option<u32>) {
+    c.check_chain(a, cond, c.node_ty[cond], body)
+}
+
+/// `whole` is the type of all that is tested: TypeScript takes it for that of the first operand
+/// of `||`, so that `false || f` is blamed on the `false`.
+priv fn Checker.check_chain(mut c: Checker, a: syntax.Ast, cond: u32, whole: u32, body: Option<u32>) {
     let at = bare(a, cond)
-    c.check_operand(a, at, body)
+    c.check_operand(a, at, whole, body)
     while a.nodes[at].data is .Binary { op, left, .. } {
         if !(op is .Or | .Nullish) { return }
         at = bare(a, left)
-        c.check_operand(a, at, body)
+        c.check_operand(a, at, whole, body)
     }
 }
 
@@ -32,14 +38,14 @@ pub fn bare(a: syntax.Ast, id: u32) -> u32 {
 
 priv fn is_logical(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Binary { op, .. } && op is .And | .Or | .Nullish }
 
-priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, body: Option<u32>) {
+priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, whole: u32, body: Option<u32>) {
     let at = cond
     if is_logical(a, cond) && a.nodes[cond].data is .Binary { right, .. } { at = bare(a, right) }
     if is_logical(a, at) {
-        c.check_tested(a, at, body)
+        c.check_chain(a, at, whole, body)
         return
     }
-    let ty = c.node_ty[at]
+    let ty = if at == cond { whole } else { c.node_ty[at] }
     if a.nodes[at].data is .Member { object, .. } && c.names_enum(a, object) && c.t.kinds[ty] is .EnumLit { value, .. } && !(value is .Computed(_)) {
         let zero = value is .Number(n) && n == "0"
         let empty = value is .Text(text) && text.is_empty()
