@@ -83,12 +83,14 @@ local function casesOf(v)
 	until true
 end
 exports.ex = 1
-local ey, ez = pair()
-local _binding = nums()
-exports.ex = _binding
-local _binding_1, _binding_2 = pair()
+local _binding = { pair() }
+exports.ey = _binding[1]
+exports.ez = _binding[2]
+local _binding_1 = nums()
 exports.ex = _binding_1
-exports.ey = _binding_2
+local _binding_2, _binding_3 = pair()
+exports.ex = _binding_2
+exports.ey = _binding_3
 local function spreads()
 	print(nums())
 	local _array = {}

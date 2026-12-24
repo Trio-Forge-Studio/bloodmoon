@@ -433,10 +433,12 @@ local m4 = _binding.b
 if m4 == nil then
 	m4 = m3
 end
-local m5, _binding_1 = n(), get()
-exports.m6 = _binding_1.a
-local _binding_2 = exports.m6
-exports.m5 = _binding_2
+local _binding_1 = { n(), get() }
+exports.m5 = _binding_1[1]
+local _binding_2 = _binding_1[2]
+exports.m6 = _binding_2.a
+local _binding_3 = exports.m6
+exports.m5 = _binding_3
 exports.writes = writes
 exports.binds = binds
 exports.heads = heads
