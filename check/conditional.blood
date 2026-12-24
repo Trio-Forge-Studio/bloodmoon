@@ -195,6 +195,8 @@ priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Se
                 for p in c.t.shapes[shape].props { items.push(p.ty) }
                 for i in shape_indexes(c.t.shapes[shape]) { items.push(i.ty) }
                 for s in c.t.shapes[shape].calls {
+                    // Its own type parameters are not free.
+                    for p in c.t.sigs[s].type_params { let _ = seen.insert(p) }
                     for p in c.t.sigs[s].params { items.push(p.ty) }
                     if !c.t.sigs[s].pending { items.push(c.t.sigs[s].ret) }
                 }
@@ -291,8 +293,36 @@ priv fn Checker.known_yes(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
     }
     if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && bound != ANY {
         known = c.subst(a, known, [check], [c.intersect(a, [bound, check])])
+    } else if known == root.check && root.bound != UNKNOWN && root.bound != ANY {
+        // The same said of any other type.
+        known = c.intersect(a, [root.bound, known])
     }
     known
+}
+
+/// What a waiting conditional type comes to all the same: `T extends U ? T : never` is `T` when
+/// every `T` fits `U`, and `never` when none does.
+pub fn Checker.simple_cond(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let ways = c.branches(a, ty)
+    if ways.0 != NEVER && ways.1 != NEVER { return .None }
+    let sides = c.compared(a, ty)
+    let check = sides.0
+    if ways.1 == NEVER && ways.0 == check {
+        if check == ANY || c.always_fits(a, sides) { return .Some(check) }
+        return if c.intersect(a, [check, sides.1]) == NEVER { .Some(NEVER) } else { .None }
+    }
+    if ways.0 == NEVER && ways.1 == check {
+        if check != ANY && c.always_fits(a, sides) { return .Some(NEVER) }
+        return if check == ANY || c.intersect(a, [check, sides.1]) == NEVER { .Some(check) } else { .None }
+    }
+    .None
+}
+
+/// Whether the first fits the second whatever the type parameters in them are.
+priv fn Checker.always_fits(mut c: Checker, a: syntax.Ast, sides: (u32, u32)) -> bool {
+    let from = c.opened(a, sides.0, false)
+    let to = c.opened(a, sides.1, false)
+    c.assignable(a, from, to)
 }
 
 /// The element of a tuple that has only one.
@@ -330,6 +360,9 @@ pub fn Checker.spread_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     if limit == args[i] { return .None }
     let with_bound = args.clone()
     with_bound[i] = limit
+    // The bound may ask for this very type again: `T extends (...args: Parameters<T>) => void`.
+    if !c.ops.spreading.insert(ty) { return .None }
     let out = c.cond_in(a, node, with_bound, true)
+    let _ = c.ops.spreading.remove(ty)
     if out == NEVER || out == ty { .None } else { .Some(out) }
 }
