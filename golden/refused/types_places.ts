@@ -24,7 +24,7 @@ none() < 1; 1 > maybe;
 xs[none()]; xs[maybe];
 "n" in none(); none() in { a: 1 };
 -none();
-none()++; // differs: the parser refuses the operand before its type is known
+none()++;
 const { n } = none();
 const { n } = mixed;
 const {} = none();
