@@ -47,6 +47,13 @@ pub fn Checker.map_root(mut c: Checker, a: syntax.Ast, node: u32) -> MapRoot {
     if c.ops.maps.lookup(node) is .Some(known) { return known }
     let root = MapRoot { key: ANY, keys: NEVER, outer: c.outer_params(a, node), over: .None, from: .None, lists: false, renamed: .None, ty: .None, readonly: .Keep, opt: .Keep }
     let .TMapped { param, renamed, ty, readonly, opt } = a.nodes[node].data else { return root }
+    if c.ops.rooting.find_index({ r => r.0 == node }) is .Some(start) {
+        for i in start..c.ops.rooting.len() { c.ops.rooting[i].1 = true }
+        c.ops.looped += 1
+        return root
+    }
+    let depth = c.ops.rooting.len()
+    c.ops.rooting.push((node, false))
     root.ty = ty
     root.readonly = readonly
     root.opt = opt
@@ -58,6 +65,15 @@ pub fn Checker.map_root(mut c: Checker, a: syntax.Ast, node: u32) -> MapRoot {
             let from = c.written(a, of)
             root.from = .Some(c.reduced(a, from))
         }
+    }
+    let circular = c.ops.rooting[depth].1 || c.f.asks.any({ k => k.node == a.parent(node) && k.circular && a.nodes[k.node].data is .Alias { .. } })
+    c.ops.rooting.truncate(depth)
+    if circular {
+        // Its keys are those of the type it makes.
+        if a.nodes[param].data is .TypeParam { name, bound: .Some(b), .. } && !c.is_lib(b) { c.circle(b, 2313, "Type parameter '${a.text(name)}' has a circular constraint.") }
+        root.keys = NEVER
+        root.lists = false
+        root.from = .None
     }
     let kind = c.t.kinds[root.keys].clone()
     if kind is .Keyof(of) { root.over = root.outer.find_index { p => p == of } }
@@ -165,7 +181,9 @@ priv fn Checker.defined_part(mut c: Checker, ty: u32) -> u32 {
 }
 
 priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, ty: u32, was_readonly: bool) -> u32 {
+    let deep = c.ops.too_deep
     let elem = c.mapped_value(a, root, args, NUM, true)
+    if elem == ANY && c.ops.too_deep > deep { return ANY }
     if root.opt is .Add { elem = c.t.union([elem, c.t.missing]) }
     if c.t.kinds[elem] is .Later(_) { return elem }
     let _ = ty
@@ -175,6 +193,7 @@ priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Ve
 priv fn Checker.map_tuple(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoot, args: Vec<u32>, i: u64, whole: u32, items: Vec<u32>, form: u32) -> u32 {
     let fixed = c.tuple_fixed(items, form)
     let types: Vec<u32> = []
+    let deep = c.ops.too_deep
     let made = c.t.forms[form].clone()
     made.flags = []
     // What does not ask for the key is the same for each, and may go deep.
@@ -195,6 +214,8 @@ priv fn Checker.map_tuple(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoo
             let list = c.mapped_type(a, node, one)
             types.push(c.element_type(a, list) ?? UNKNOWN)
         }
+        // Nothing is left of a list with something that goes on forever in it.
+        if c.ops.too_deep > deep && types[n] == ANY { return ANY }
         if c.t.kinds[types[n]] is .Later(_) { return types[n] }
         made.flags.push(match root.opt {
             .Add => if flag is .Req { Elem.Opt } else { flag }
@@ -226,13 +247,24 @@ priv fn Checker.name_for(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
     c.subst(a, renamed, params, actual)
 }
 
+/// The type parameter of the mapped type `ty`, bounded by the keys that this one has.
+pub fn Checker.map_key(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return ANY }
+    let root = c.map_root(a, node)
+    if args == root.outer { return root.key }
+    let own = c.t.kinds[root.key].clone()
+    let .Param { sym, name, .. } = own else { return root.key }
+    c.t.rebound(root.key, sym, name, .Some(c.map_keys(a, ty)))
+}
+
 /// The `as` of the mapped type `ty`, for whichever key.
 pub fn Checker.map_name(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, args } = kind else { return .None }
     let root = c.map_root(a, node)
     if root.renamed is .None { return .None }
-    .Some(c.name_for(a, root, args, root.key))
+    .Some(c.name_for(a, root, args, c.map_key(a, ty)))
 }
 
 /// Whether the `as` of the mapped type `ty` keeps the names it does not leave out.
@@ -240,8 +272,8 @@ pub fn Checker.only_leaves_out(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let .Some(name) = c.map_name(a, ty) else { return true }
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, .. } = kind else { return false }
-    let key = c.map_root(a, node).key
-    c.assignable(a, name, key)
+    let _ = node
+    c.assignable(a, name, c.map_key(a, ty))
 }
 
 /// Whether the members of a mapped type wait for a type parameter.
@@ -395,7 +427,15 @@ priv fn Checker.map_prop(mut c: Checker, a: syntax.Ast, ty: u32, at: u64, i: u64
     if slot.busy {
         c.ops.looped += 1
         // Its own type needs it: TypeScript's error 2615.
-        c.report(c.site, 2615, "Type of property '${slot.name}' circularly references itself in mapped type '${c.t.show(ty)}'.")
+        c.ops.selves += 1
+        // Showing the type may ask for the member again.
+        if !c.ops.telling {
+            c.ops.telling = true
+            let named = if a.nodes[slot.decl].data is .MField { key, .. } { a.text(key) } else { slot.name.clone() }
+            let shown = c.shown(a, ty)
+            c.ops.telling = false
+            c.report(c.site, 2615, "Type of property '$named' circularly references itself in mapped type '$shown'.")
+        }
         out.ty = ANY
         return out
     }
@@ -437,10 +477,53 @@ pub fn Checker.mapped_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let .Mapped { node, args } = kind else { return NEVER }
     let root = c.map_root(a, node)
     let keys = c.map_keys(a, ty)
-    if root.renamed is .None { return keys }
-    if c.is_generic_mapped(a, ty) { return c.t.keyof(ty) }
+    let .Some(name) = root.renamed else { return keys }
+    if c.is_generic_mapped(a, ty) && (!c.goes_by_key(a, name, root.key) || !c.only_leaves_out(a, ty)) { return c.t.keyof(ty) }
+    c.mapped_names(a, ty)
+}
+
+/// Whether the `as` of a mapped type gives several keys the names it gives each: TypeScript's
+/// `hasDistributiveNameType`.
+priv fn Checker.goes_by_key(mut c: Checker, a: syntax.Ast, name: u32, key: u32) -> bool {
+    let kind = c.t.kinds[name].clone()
+    match kind {
+        .Cond { node, args } => if c.cond_root(a, node).spread is .Some(i) { args[i] == key } else { false }
+        .Union(items) | .Inter(items) | .Tpl { types: items, .. } => {
+            for i in items {
+                if !c.goes_by_key(a, i, key) { return false }
+            }
+            true
+        }
+        .Access { object, index } => c.goes_by_key(a, object, key) && c.goes_by_key(a, index, key)
+        .Casing { of, .. } => c.goes_by_key(a, of, key)
+        .Keyof(_) => false
+        _ => true
+    }
+}
+
+/// What the members of a mapped type with an `as` are named, key by key: TypeScript's
+/// `getIndexTypeForMappedType`.
+pub fn Checker.mapped_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return NEVER }
+    let root = c.map_root(a, node)
+    let keys = c.map_keys(a, ty)
+    if root.lists && c.is_generic_index(a, keys) { return c.t.keyof(ty) }
     let out: Vec<u32> = []
     for k in c.t.parts(keys) { out.push(c.name_for(a, root, args, k)) }
+    c.t.union(out)
+}
+
+/// What a mapped type that waits names the members its keys are known to have by now.
+pub fn Checker.known_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return NEVER }
+    let root = c.map_root(a, node)
+    let .Some(f) = root.from else { return NEVER }
+    let from = c.apparent_from(a, c.subst(a, f, root.outer, args))
+    let out: Vec<u32> = []
+    for p in c.key_names(a, from) { out.push(c.name_for(a, root, args, c.key_type(p))) }
+    for i in c.indexes_of(a, from) { out.push(c.name_for(a, root, args, i.key)) }
     c.t.union(out)
 }
 
@@ -469,7 +552,15 @@ pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> 
     let .Mapped { node, args } = kind else { return .None }
     let root = c.map_root(a, node)
     if root.renamed is .Some(_) && !c.only_leaves_out(a, ty) { return .None }
-    let held = c.mapped_value(a, root, args, index, false)
-    if root.opt is .Add { held = c.t.union([held, c.t.missing]) }
-    .Some(held)
+    .Some(c.map_slot(a, ty, index).1)
+}
+
+/// What the mapped type `ty` names the member it makes for `key`, and what that holds.
+pub fn Checker.map_slot(mut c: Checker, a: syntax.Ast, ty: u32, key: u32) -> (u32, u32) {
+    let kind = c.t.kinds[ty].clone()
+    let .Mapped { node, args } = kind else { return (key, ANY) }
+    let root = c.map_root(a, node)
+    let held = c.mapped_value(a, root, args, key, false)
+    if root.opt is .Add || (root.opt is .Keep && c.is_generic_mapped(a, ty) && c.whole_opt_state(a, ty) > 0) { held = c.t.union([held, c.t.missing]) }
+    (c.name_for(a, root, args, key), held)
 }
