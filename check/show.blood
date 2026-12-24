@@ -99,7 +99,7 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
         .BigInt => plain("bigint", mut room)
         .Symbol => plain("symbol", mut room)
         .UniqueSym { name, .. } => plain(if name == "" || !t.tags { "unique symbol" } else { "typeof $name" }, mut room)
-        .StrLit { value, .. } => plain("\"${in_quotes(value, '"')}\"", mut room)
+        .StrLit { value, .. } => plain(quoted(value), mut room)
         .NumLit { text, .. } => plain(text, mut room)
         .BigLit { text, .. } => plain("${text}n", mut room)
         .BoolLit { value, .. } => plain("$value", mut room)
@@ -158,8 +158,8 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
         }
         .Evolving(_) => plain("any[]", mut room)
         .Tpl { texts, types } => {
-            let out = "`${in_quotes(texts[0], '`')}"
-            for i in 0..types.len() { out.push("$${${t.show_at(types[i], mut room)}}${in_quotes(texts[i + 1], '`')}") }
+            let out = "`${in_template(texts[0])}"
+            for i in 0..types.len() { out.push("$${${t.show_at(types[i], mut room)}}${in_template(texts[i + 1])}") }
             out.push("`")
             room.used += 2
             out
@@ -508,34 +508,3 @@ test "a long type is cut short where TypeScript cuts it" {
 
 /// Whether an error writes `never` for the intersection `id`.
 pub fn Types.is_clash(t: Types, id: u32) -> bool { !t.plain && !t.whole && t.clashed.contains(id) }
-
-/// Text as TypeScript writes it between two of `quote`. A template keeps its line breaks.
-priv fn in_quotes(text: str, quote: u8) -> str {
-    let out = ""
-    let from: u64 = 0
-    for i in 0..text.len() {
-        let c = text.byte(i)
-        if quote == '`' && c == '\n' { continue }
-        if quote == '`' && c == '$' && i + 1 < text.len() && text.byte(i + 1) == '{' {
-            out.push(text[from..i])
-            out.push("\\")
-            from = i
-            continue
-        }
-        if c >= 32 && c != '\\' && c != quote { continue }
-        out.push(text[from..i])
-        from = i + 1
-        let digit = (c % 16).to_u64()
-        out.push(match c {
-            8 => "\\b"
-            9 => "\\t"
-            10 => "\\n"
-            11 => "\\v"
-            12 => "\\f"
-            13 => "\\r"
-            _ => if c >= 32 { "\\${text[i..i + 1]}" } else { "\\u00${if c >= 16 { "1" } else { "0" }}${"0123456789ABCDEF"[digit..digit + 1]}" }
-        })
-    }
-    out.push(text[from..])
-    out
-}
