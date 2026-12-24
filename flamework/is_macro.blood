@@ -1,0 +1,67 @@
+// Translated from Flamework's transformer (MIT, (c) 2021 Flamework), and changed.
+namespace flamework
+
+// Which calls are macros. Flamework asks TypeScript for the symbol of what is called, and any of its
+// declarations can say `@metadata macro`: the signature that the call uses does not matter.
+
+/// Whether the call `id` of `callee` is a macro.
+pub fn Pass.is_macro(w: Pass, a: syntax.Ast, id: u32, callee: u32) -> bool {
+    let decl: u32 = 0
+    match a.nodes[callee].data {
+        .Ident(_) => {
+            for d in w.declarations(a, callee) {
+                if w.metadata(a, d).asks("macro") { return true }
+            }
+            return false
+        }
+        .Member { .. } => { decl = w.c.node_prop.lookup(callee) ?? 0 }
+        // `(f)()`, `f!()`, `x["f"]()` and `f()()` have none. That of `super()` is the class, whose
+        // calls are left alone.
+        _ => { return false }
+    }
+    if decl == 0 {
+        // A property that TypeScript made up has the declarations of those it stands for.
+        return if w.c.node_sig.lookup(id) is .Some(sig) { doc_of(a, w.c.t.sigs[sig].node).asks("macro") } else { false }
+    }
+    for d in w.all_of(a, decl) {
+        if w.metadata(a, d).asks("macro") { return true }
+    }
+    false
+}
+
+/// The declarations that make one member or function with `decl`: its overloads, and those of the other
+/// declarations of an interface.
+priv fn Pass.all_of(w: Pass, a: syntax.Ast, decl: u32) -> Vec<u32> {
+    match a.nodes[decl].data {
+        .Func { name: .Some(name), .. } => {
+            let sym = w.c.b.of[name]
+            return if sym == check.NO_SYM { [decl] } else { w.c.b.syms[sym].decls.clone() }
+        }
+        .MMethod { .. } | .CMethod { .. } => {}
+        _ => { return [decl] }
+    }
+    let (called, is_static) = named_as(a, decl) ?? { return [decl] }
+    let owner = a.parent(decl)
+    let sym = match a.nodes[owner].data {
+        .Interface { name, .. } => w.c.b.of[name]
+        .Class { .. } => w.c.b.of[owner]
+        _ => check.NO_SYM
+    }
+    let out: Vec<u32> = []
+    let owners: Vec<u32> = if sym == check.NO_SYM { [owner] } else { w.c.b.syms[sym].decls.clone() }
+    for o in owners {
+        for m in a.children(o) {
+            if named_as(a, m) is .Some(own) && own.0 == called && own.1 == is_static { out.push(m) }
+        }
+    }
+    out
+}
+
+/// The name of a method, and whether it is static.
+priv fn named_as(a: syntax.Ast, m: u32) -> Option<(str, bool)> {
+    match a.nodes[m].data {
+        .MMethod { key, .. } => if member_name(a, key) is .Some(name) { .Some((name, false)) } else { .None }
+        .CMethod { key, mods, .. } => if member_name(a, key) is .Some(name) { .Some((name, mods.is_static)) } else { .None }
+        _ => .None
+    }
+}
