@@ -301,8 +301,8 @@ priv fn Bound.add_export(mut b: Bound, a: syntax.Ast, mut out: Exports, move e: 
     }
     let old = out.list[at].clone()
     if b.clash_exports(a, old, e) { return }
-    if e.name == "default" {
-        for node in [old.node, e.node] { b.report_once(node, 2528, "A module cannot have multiple default exports.") }
+    if e.name == "default" || e.name == EQUALS {
+        b.clash_default(a, old.node, e.node)
     } else {
         for node in [old.node, e.node] { b.report(node, 2300, "Duplicate identifier '${e.name}'.") }
     }
@@ -579,7 +579,7 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
     if name == "" { return }
     if !is_type && b.extended_interface(a, id, name) is .Some(whole) { return b.report(id, 2689, "Cannot extend an interface '$whole'. Did you mean 'implements'?") }
     if b.find(name, .Space) is .Some(sym) && b.is_space(sym, is_type) && b.find(name, if is_type { .Type } else { .Value }) is .None {
-        b.report(id, if is_type { 2709 } else { 2708 }, "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.")
+        b.diags.push(Diag { node: id, code: if is_type { 2709 } else { 2708 }, text: "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.", span: bare_name(a, id, name) })
     } else if b.find(name, if is_type { .Value } else { .Type }) is .None || (!is_type && b.is_own_param(a, b.find(name, .Type) ?? NO_SYM)) {
         // A class cannot extend its own type parameter, and does not see it there.
         if b.is_arguments(a, id, name, is_type) { return }
@@ -592,7 +592,7 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
         b.report(id, 2709, "Cannot use namespace '$name' as a type.")
     } else if is_type {
         b.report(id, 2749, "'$name' refers to a value, but is being used as a type here. Did you mean 'typeof $name'?")
-    } else if b.extending == .Some(id) && b.find(name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface {
+    } else if b.extended(a, id) == .Some(id) && b.find(name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface {
         b.report(id, 2689, "Cannot extend an interface '$name'. Did you mean 'implements'?")
     } else {
         b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.")
@@ -606,9 +606,18 @@ priv fn has_wrong_clause(a: syntax.Ast, id: u32) -> bool {
     a.problems.any { p => p.file == file && p.code is 1363 | 2206 && p.start >= a.nodes[id].start && p.end <= a.nodes[id].end }
 }
 
+/// What `extends` names, or stands before type arguments as in `Box<string>`, with `id` in it.
+/// To TypeScript that is the same.
+priv fn Bound.extended(b: Bound, a: syntax.Ast, id: u32) -> Option<u32> {
+    if b.extending is .Some(_) { return b.extending }
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    if a.nodes[a.parent(at)].data is .Applied { expr, .. } && expr == at { .Some(at) } else { .None }
+}
+
 /// The interface that `extends` names after `id`, as in `extends N.I`, written out.
 priv fn Bound.extended_interface(b: Bound, a: syntax.Ast, id: u32, space: str) -> Option<str> {
-    let .Some(whole) = b.extending else { return .None }
+    let .Some(whole) = b.extended(a, id) else { return .None }
     let .Member { object, name, .. } = a.nodes[whole].data else { return .None }
     if object != id { return .None }
     let .Some(owner) = b.find(space, .Space) else { return .None }

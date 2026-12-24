@@ -63,10 +63,10 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             for p in props {
                 match a.nodes[p].data {
                     .Short(name) | .ShortInit { name, .. } => {
-                        if a.nodes[name].data is .Ident(text) { shape.props.push(Prop { name: text.clone(), ty: c.slot_type(a, name), opt: false, decl: p }) }
+                        if a.nodes[name].data is .Ident(text) { shape.props.push(Prop { name: text.clone(), ty: c.slot_type(a, name), opt: a.nodes[p].data is .ShortInit { .. }, decl: p }) }
                     }
                     .Prop { key, value } => {
-                        if c.key_name(a, key) is .Some(text) { shape.props.push(Prop { name: text, ty: c.pattern_want(a, split_default(a, value).0), opt: false, decl: p }) } else { shape.pattern = false }
+                        if c.key_name(a, key) is .Some(text) { shape.props.push(Prop { name: text, ty: c.pattern_want(a, split_default(a, value).0), opt: split_default(a, value).1 is .Some(_), decl: p }) } else { shape.pattern = false }
                     }
                     _ => shape.pattern = false
                 }
@@ -168,7 +168,7 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
                 out.push(UNDEFINED)
             } else {
                 c.report(node, 2493, "Tuple type '${c.shown(a, part)}' of length '${items.len()}' has no element at index '$n'.")
-                return ANY
+                out.push(UNDEFINED)
             }
         } else if c.iterated(a, part) is .Some(item) {
             out.push(c.maybe(item))
@@ -216,6 +216,14 @@ pub fn Checker.list_of(c: Checker, ty: u32) -> u32 {
         }
     }
     ty
+}
+
+/// Reports the values of a `for...of` that do not fit what stands for a variable there, though
+/// it is none.
+priv fn Checker.no_loop_target(mut c: Checker, a: syntax.Ast, target: u32, value: u32) {
+    let held = c.expr(a, target, .None)
+    if a.nodes[a.skip_down(target)].data is .Array(_) { held = c.pattern_want(a, a.skip_down(target)) }
+    if !c.assignable(a, value, held) { c.misfit(a, target, .None, value, held, 2322) }
 }
 
 /// Assigns the parts of a value of type `given` to the places `pattern` holds. `source` is
@@ -343,7 +351,10 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
         if own is .Some(ty) { c.node_ty[target] = if is_in_rest(a, target) { c.t.union([value, ty]) } else { ty } }
         return
     }
-    if !c.is_target(a, target) { return }
+    if !c.is_target(a, target) {
+        if a.nodes[a.parent(target)].data is .ForOf { .. } && !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) { c.no_loop_target(a, target, value) }
+        return
+    }
     let slot = c.slot_type(a, target)
     c.node_ty[target] = slot
     if init is .Some(e) {
@@ -509,6 +520,7 @@ pub fn Checker.bind_types(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) { c
 /// `bind_types` for a value that came from the expression `source`.
 pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, source: Option<u32>) {
     c.node_ty[name] = ty
+    if !(a.nodes[name].data is .Ident(_)) && c.is_bound_lost(a, ty) { return c.bind_from(a, name, ANY, source) }
     c.empty_pattern(a, name, ty, source)
     match a.nodes[name].data {
         .Ident(_) => {
@@ -537,7 +549,7 @@ pub fn Checker.bind_from(mut c: Checker, a: syntax.Ast, name: u32, ty: u32, sour
                 let .PatItem { name: inner, init, rest, .. } = a.nodes[items[n]].data else { continue }
                 if rest {
                     c.rest_stands_last(a, inner, n + 1 == items.len(), init)
-                    let left = c.rest_items(a, items[n], ty, n)
+                    let left = if ty == ANY { ANY } else { c.rest_items(a, items[n], ty, n) }
                     c.bind_from(a, inner, left, .None)
                     continue
                 }

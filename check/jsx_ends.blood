@@ -1,0 +1,37 @@
+namespace check
+
+/// Reports what is wrong with the name of an element at its closing tag too, which TypeScript
+/// reads like the opening one.
+pub fn Checker.repeat_at_ends(mut c: Checker, a: syntax.Ast) {
+    let more: Vec<Diag> = []
+    for d in c.diags {
+        if !(d.code is 2304 | 2339 | 2454 | 2503 | 2532 | 2551 | 2552 | 2686 | 2693 | 2708 | 18047 | 18048 | 18049) { continue }
+        let .Some(tag) = tag_around(a, d.node) else { continue }
+        let .Some(there) = closing_name(a, tag) else { continue }
+        let from = a.nodes[tag].start
+        let span = d.span ?? a.error_span(d.node)
+        if span.0 < from || span.1 > a.nodes[tag].end { continue }
+        more.push(Diag { node: d.node, code: d.code, text: d.text.clone(), span: .Some((there + (span.0 - from), there + (span.1 - from))) })
+    }
+    c.diags.append_move(more)
+}
+
+/// The name of an element that `node` is, or is a part of.
+priv fn tag_around(a: syntax.Ast, node: u32) -> Option<u32> {
+    let at = node
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    if a.nodes[a.parent(at)].data is .Jsx { tag, .. } && tag == at { .Some(at) } else { .None }
+}
+
+/// Where the closing tag has the name `tag` again.
+priv fn closing_name(a: syntax.Ast, tag: u32) -> Option<u32> {
+    let id = a.parent(tag)
+    let text = a.files[a.file_of(id)].text
+    let whole = text[a.nodes[id].start.to_u64()..a.nodes[id].end.to_u64()]
+    if whole.ends_with("/>") { return .None }
+    let at = whole.len()
+    while at > 0 && whole.byte(at - 1) != '<' { at -= 1 }
+    if at < 2 || !whole[at - 1..].starts_with("</") { return .None }
+    let start = a.next_from(id, a.nodes[id].start + at.to_u32() + 1)
+    if text[start.to_u64()..].starts_with(a.text(tag)) { .Some(start) } else { .None }
+}

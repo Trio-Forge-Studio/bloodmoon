@@ -1,0 +1,65 @@
+namespace check
+
+// Functions without a body: overloads, function types and what `declare` declares. A name that
+// a pattern gives there is only good for the types behind it.
+
+/// Checks the patterns that functions without a body have for parameters.
+pub fn Checker.check_signatures(mut c: Checker, a: syntax.Ast) {
+    for id in c.b.user..a.nodes.len().to_u32() {
+        let .Func { params, body, .. } = a.nodes[id].data else { continue }
+        if c.is_lib(id) { continue }
+        if body is .Some(b) && !a.is_absent(b) { continue }
+        for p in params {
+            let .Param { name, .. } = a.nodes[p].data else { continue }
+            let before = c.diags.len()
+            c.renames_in(a, id, name)
+            if c.diags.len() == before || c.is_called(a, id) { continue }
+            // Nothing asks for the type of such a pattern when nothing calls the function.
+            let names = names_in(a, name)
+            if names.any({ n => !c.diags[before..].any({ d => d.node == n && d.code == 2842 }) }) { continue }
+            let kept = [d.clone() for d in c.diags if d.code != 7031 || !names.contains(d.node)]
+            c.diags = move kept
+        }
+    }
+}
+
+/// Whether the file has a use of the function `id`.
+priv fn Checker.is_called(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Func { name: .Some(name), .. } = a.nodes[id].data else { return false }
+    let sym = c.b.of[name]
+    if sym == NO_SYM { return false }
+    for i in c.b.user..a.nodes.len().to_u32() {
+        if c.b.of[i] == sym && i != name { return true }
+    }
+    false
+}
+
+/// The names that `pattern` declares.
+pub fn names_in(a: syntax.Ast, pattern: u32) -> Vec<u32> {
+    if !(a.nodes[pattern].data is .ObjPat(_) | .ArrPat(_)) { return [pattern] }
+    let out: Vec<u32> = []
+    for i in a.children(pattern) {
+        if a.nodes[i].data is .PatItem { name, .. } { out.append_move(names_in(a, name)) }
+    }
+    out
+}
+
+/// Reports each `{ a: b }` in a pattern where nothing uses `b`: it was likely meant as a type.
+priv fn Checker.renames_in(mut c: Checker, a: syntax.Ast, func: u32, pattern: u32) {
+    if !(a.nodes[pattern].data is .ObjPat(_) | .ArrPat(_)) { return }
+    for i in a.children(pattern) {
+        let .PatItem { key, name, .. } = a.nodes[i].data else { continue }
+        c.renames_in(a, func, name)
+        let named = a.nodes[name].data is .Ident(_)
+        if key is .Some(k) && named {
+            if !c.is_used(a, func, name) { c.report(name, 2842, "'${shown(a, name)}' is an unused renaming of '${shown(a, k)}'. Did you intend to use it as a type annotation?") }
+        }
+    }
+}
+
+/// Whether something under `at` uses what `name` declares.
+priv fn Checker.is_used(c: Checker, a: syntax.Ast, at: u32, name: u32) -> bool {
+    if a.is_missing(name) { return false }
+    if at != name && c.b.of[name] != NO_SYM && c.b.of[at] == c.b.of[name] { return true }
+    a.children(at).any { i => c.is_used(a, i, name) }
+}

@@ -39,8 +39,8 @@ let v = b; v &= b;
 let v = b; v ^= n;
 let t = "a"; t -= 1;
 o?.f | b;
-for (print() of nums) {} // differs: whether the number fits what is no place
-for (1 of nums) {} // differs: whether the number fits what is no place
+for (print() of nums) {}
+for (1 of nums) {}
 on?.a++;
 --on?.a;
 for (const x of on) {}
