@@ -1,0 +1,86 @@
+// Translated from Flamework's transformer (MIT, (c) 2021 Flamework), and changed.
+namespace flamework
+
+// `@metadata {@link TYPE constraint}`: what a class or a member must be to take a decorator.
+
+/// What `name` stands for at the top of the file that holds `at`.
+priv fn Pass.top_name(w: Pass, a: syntax.Ast, at: u32, name: str) -> Option<u32> fails { Refused } {
+    let up = at
+    while !(a.nodes[up].data is .File(_)) {
+        // Something nearer could have the name.
+        if a.nodes[up].data is .Func { .. } | .Namespace { .. } | .Block(_) { fail unsettled(name) }
+        up = a.parent(up)
+    }
+    for s in a.children(up) {
+        let found: Vec<u32> = match a.nodes[s].data {
+            .Import { items, name: whole, .. } => {
+                let all = [n for i in items if name_of_import(a, i) is .Some(n)]
+                if whole is .Some(n) { all.push(n) }
+                all
+            }
+            .Var { .. } => [n for d in a.children(s) if name_node(a, d) is .Some(n)]
+            _ => if name_node(a, s) is .Some(n) { [n] } else { [] }
+        }
+        for n in found {
+            if a.nodes[n].data is .Ident(text) && text == name { return .Some(w.c.b.of[n]) }
+        }
+    }
+    .None
+}
+
+priv fn name_of_import(a: syntax.Ast, item: u32) -> Option<u32> { if a.nodes[item].data is .Specifier { name, .. } { .Some(name) } else { .None } }
+
+priv fn unsettled(name: str) -> Refused { Refused { text: "Bloodmoon does not support `$name` as a Flamework constraint yet; use a type alias at the top of its file" } }
+
+/// The type a constraint asks for. None for an interface: the original looks for a value of its
+/// name, and takes the failure for a type that everything fits.
+priv fn Pass.constraint(mut w: Pass, a: syntax.Ast, link: Link) -> Option<u32> fails { Refused } {
+    if link.name.contains(".") { fail unsettled(link.name) }
+    let sym = w.top_name(a, link.at, link.name)? ?? w.c.b.lib_type(link.name)
+    if sym == check.NO_SYM { fail unsettled(link.name) }
+    if w.c.b.through(sym, .Type) is .Some(ty) {
+        let decl = w.c.b.syms[ty].decls[0]
+        if a.nodes[decl].data is .Alias { type_params, .. } {
+            if a.list(type_params).len() > 0 { fail unsettled(link.name) }
+            return .Some(w.c.symbol_named(a, decl, ty, link.name, []))
+        }
+    }
+    let value = w.c.b.value_of(sym)
+    if value == check.NO_SYM || w.c.b.syms[value].kind is .Interface { return .None }
+    .Some(w.c.symbol_type(a, value))
+}
+
+/// Reports what a class, or the member `id` of one, is not.
+pub fn Pass.check_constraints(mut w: Pass, a: syntax.Ast, id: u32, asked: Doc) fails { Refused } {
+    for link in asked.links {
+        if link.key != "constraint" { continue }
+        w.blame = id
+        let .Some(to) = w.constraint(a, link)? else { continue }
+        let .Some(from) = w.made_by(a, id) else { fail Refused { text: "Bloodmoon does not support a Flamework constraint here yet" } }
+        if w.c.assignable(a, from, to) { continue }
+        let place = name_node(a, id) ?? id
+        w.diags.push(check.Diag { node: place, code: 0, text: "Type '${w.spelled(a, from)}' does not satify constraint '${w.spelled(a, to)}'" })
+    }
+}
+
+/// A type as an error of Flamework has it, which says what an alias stands for.
+priv fn Pass.spelled(mut w: Pass, a: syntax.Ast, ty: u32) -> str {
+    let whole = ty
+    if w.c.t.kinds[ty].clone() is .Ref { sym, args, .. } && args.len() == 0 && a.nodes[w.c.b.syms[sym].decls[0]].data is .Alias { .. } {
+        whole = w.c.t.object(w.c.t.shapes[w.c.own_shape(a, sym)].clone())
+    }
+    w.c.shown(a, whole)
+}
+
+/// The type of what a class or a member declares.
+priv fn Pass.made_by(mut w: Pass, a: syntax.Ast, id: u32) -> Option<u32> {
+    let mods = match a.nodes[id].data {
+        .Class { .. } => { return .Some(w.c.symbol_type(a, w.c.b.of[id])) }
+        .CField { mods, .. } | .CMethod { mods, .. } => mods
+        _ => { return .None }
+    }
+    let .Some(name) = member_name(a, name_node(a, id) ?? id) else { return .None }
+    let sym = w.c.b.of[a.parent(id)]
+    let found = if mods.is_static { w.c.static_prop(a, sym, name) } else { w.c.prop(a, w.c.instance_of(a, sym), name) }
+    if found is .Some(p) { .Some(w.c.read_type(p)) } else { .None }
+}

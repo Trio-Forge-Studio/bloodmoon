@@ -10,3 +10,32 @@ pub fn Checker.meet(mut c: Checker, a: syntax.Ast, sym: u32) {
     let name = c.b.syms[sym].name.clone()
     let _ = c.t.reference(sym, name, move args)
 }
+
+/// Makes the types written in the declaration of an alias or an interface, those of members
+/// too. Bloodmoon reads members when something needs them, but TypeScript checks a declaration
+/// where it stands, from the inside out.
+pub fn Checker.meet_written(mut c: Checker, a: syntax.Ast, id: u32) {
+    for child in a.children(id) { c.meet_written(a, child) }
+    if a.nodes[id].data is .TName { .. } | .TQualified { .. } | .TArray(_) | .TTuple(_) | .TUnion(_) | .TInter(_) | .TObject(_) | .TLit(_) | .TReadonly(_) | .TIndex { .. } | .TFunc(_) | .TNew { .. } {
+        let _ = c.type_node(a, id)
+    }
+}
+
+/// Whether a type is written with members, which wait in Bloodmoon.
+priv fn holds_members(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } || a.children(id).any { x => holds_members(a, x) }
+}
+
+/// As `meet_written`, for the type a variable, a field or a parameter is declared with.
+pub fn Checker.meet_declared(mut c: Checker, a: syntax.Ast, ty: Option<u32>) {
+    if ty is .Some(t) && holds_members(a, t) { c.meet_written(a, t) }
+}
+
+/// As `meet_written`, for what a function says of its parameters and result.
+pub fn Checker.meet_params(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Func { params, ret, .. } = a.nodes[func].data else { return }
+    for p in params {
+        if a.nodes[p].data is .Param { ty, .. } { c.meet_declared(a, ty) }
+    }
+    c.meet_declared(a, ret)
+}

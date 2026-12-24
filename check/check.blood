@@ -502,10 +502,14 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     c.visit_point(a, id)
     match a.nodes[id].data {
         .Var { decls, .. } => {
-            for d in decls { c.declaration(a, d) }
+            for d in decls {
+                if a.nodes[d].data is .Decl { ty, .. } { c.meet_declared(a, ty) }
+                c.declaration(a, d)
+            }
         }
         .Func { name: .Some(name), body, .. } => {
             if c.b.of[name] == NO_SYM { return }
+            c.meet_params(a, id)
             let _ = c.symbol_type(a, c.b.of[name])
             c.check_overloads(a, id, c.b.of[name])
             if body is .Some(_) { c.declare_function(a, id, c.b.of[name]) }
@@ -560,12 +564,14 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Block(stmts) => c.statements(a, stmts)
         .Switch { expr, cases } => c.switch_statement(a, expr, cases)
         .Try { body, handler, last } => c.try_statement(a, body, handler, last)
-        .Interface { .. } => { c.meet(a, c.b.of[a.children(id)[0]])
+        .Interface { members, .. } => { c.meet(a, c.b.of[a.children(id)[0]])
             let sym = c.b.of[a.children(id)[0]]
             let _ = c.own_shape(a, sym)
-            c.check_merged(a, a.children(id)[0]) }
+            c.check_merged(a, a.children(id)[0])
+            for m in members { c.meet_written(a, m) } }
         .Refused { kids, .. } => { let _ = c.refused(a, kids) }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
+            c.meet_written(a, ty)
             let _ = c.type_node(a, ty) }
         .Enum { .. } => c.check_enum(a, id)
         .Class { name, .. } => {
