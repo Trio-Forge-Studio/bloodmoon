@@ -5,6 +5,8 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let sym = c.b.of[id]
     let .Class { name, is_expr, .. } = a.nodes[id].data else { return ANY }
     if sym == NO_SYM || c.b.syms[sym].decls[0] != id { return ANY }
+    if !is_expr { c.class_decorators(a, id) }
+    c.meet(a, sym)
     let ty = c.class_value(a, sym)
     if name is .Some(n) { c.node_ty[n] = ty }
     // What is in a class expression may ask for the variable that holds it.
@@ -15,23 +17,24 @@ pub fn Checker.class(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 /// Checks what a class is made of.
 pub fn Checker.class_inside(mut c: Checker, a: syntax.Ast, id: u32) {
     let sym = c.b.of[id]
-    let .Class { implements, members, .. } = a.nodes[id].data else { return }
+    let .Class { implements, members, is_expr, .. } = a.nodes[id].data else { return }
     let _ = c.formal(a, sym)
     let _ = c.class_base(a, sym)
     for i in a.list(implements) { let _ = c.type_node(a, i) }
     let own = c.own_shape(a, sym)
-    for i in 0..c.t.shapes[own].props.len() { let _ = c.settled(a, own, i) }
     let statics = c.static_shape(a, sym)
-    for i in 0..c.t.shapes[statics].props.len() { let _ = c.settled(a, statics, i) }
-    let _ = c.class_news(a, sym)
     c.class_rules(a, id, sym)
-    c.class_decorators(a, id)
+    if is_expr { c.class_decorators(a, id) }
     let ambient = is_ambient(a, id)
     for m in members {
         c.untyped_setter(a, members, m)
         c.check_pair(a, members, m)
-        if ambient { c.untyped_member(a, m) } else { c.class_member(a, m) }
+        if ambient { c.untyped_member(a, m) } else { c.class_member(a, m, if is_static(a, m) { statics } else { own }) }
     }
+    // What nothing asked for yet.
+    for i in 0..c.t.shapes[own].props.len() { let _ = c.settled(a, own, i) }
+    for i in 0..c.t.shapes[statics].props.len() { let _ = c.settled(a, statics, i) }
+    let _ = c.class_news(a, sym)
 }
 
 /// Reports the parameters of an ambient class's member that do not say what they take.
@@ -44,12 +47,18 @@ priv fn Checker.untyped_member(mut c: Checker, a: syntax.Ast, m: u32) {
     }
 }
 
-priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32) {
+/// Works out the type of the member `m`, which is in `shape`.
+priv fn Checker.settle_member(mut c: Checker, a: syntax.Ast, shape: u32, m: u32) {
+    if c.t.shapes[shape].props.find_index({ p => p.decl == m }) is .Some(i) { let _ = c.settled(a, shape, i) }
+}
+
+priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) {
     match a.nodes[m].data {
         .CField { key, ty, init, opt, .. } => {
             c.member_decorators(a, m)
             if a.nodes[key].data is .Computed(e) { let _ = c.expr(a, e, .None) }
             c.meet_declared(a, ty)
+            c.settle_member(a, shape, m)
             let .Some(e) = init else { return }
             let wanted: Option<u32> = if ty is .Some(t) { .Some(c.type_node(a, t)) } else { .None }
             let given = c.expr(a, e, wanted)
@@ -62,6 +71,7 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32) {
         }
         .Ctor { func, .. } => c.member_body(a, func)
         .Accessor { func, .. } => {
+            c.settle_member(a, shape, m)
             c.member_body(a, func)
         }
         .StaticBlock(body) => c.statement(a, body)
@@ -69,7 +79,7 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32) {
     }
 }
 
-/// Has the body of a method, a constructor or an accessor checked once its file is.
+/// Checks the body of a method, a constructor or an accessor.
 priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
     c.meet_params(a, func)
     let sig = c.signature(a, func)
@@ -86,7 +96,7 @@ priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
     let around = c.entered.lookup(whole_func(a, func)) ?? 0
     c.f.sigs.insert(func, sig)
     c.f.made.insert(sig, Making { wanted: .None, around })
-    c.wait(func)
+    c.body_here(a, sig)
 }
 
 /// Whether `at` is a field of an instance and `from` its initializer.

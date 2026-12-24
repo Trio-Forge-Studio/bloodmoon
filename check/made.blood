@@ -1,0 +1,121 @@
+namespace check
+
+// The order types are made in, which is that of the members of a union. TypeScript has the same,
+// and `oracle/order.mjs` compares the two.
+
+/// When and where types were made, for `Checker.dump_order`. Nothing is noted otherwise.
+pub struct Moments {
+    pub on: bool = false
+    /// The number of types there were when the checker went to a node.
+    at: Vec<(u32, u32)> = []
+}
+
+/// Notes that the checker is at `node` now.
+pub fn Checker.note_place(mut c: Checker, node: u32) {
+    if c.making.on { c.making.at.push((c.t.kinds.len().to_u32(), node)) }
+}
+
+/// Checks `a` and keeps where its types were made.
+pub fn check_noting(a: syntax.Ast) -> Checker {
+    let c = start(a)
+    c.making.on = true
+    for i in 0..a.files.len() { c.check_file(a, i) }
+    c.complete(a, [i for i in 0..a.files.len()])
+    c.making.on = false
+    c
+}
+
+/// The unions of file `file`, one line each: `U`, what it is the type of (an expression, a
+/// written type, what a function returns), its place, and its members in order, each after its
+/// number. Then a line for each of these members: `M`, its number, the place and text of what was being
+/// checked when it was made. Last the same for every literal, enum member, class and interface
+/// there is, after a `T` and with its name. Fields have tabs between them.
+pub fn Checker.dump_order(mut c: Checker, a: syntax.Ast, file: u64) -> str {
+    c.t.plain = true
+    let last = c.t.kinds.len().to_u32()
+    let labels: Map<u32, str> = Map.new()
+    let text = ""
+    c.dump_unions(a, a.files[file].root, last, mut labels, mut text)
+    let members: Vec<u32> = [m for m in labels.keys_view()]
+    members.sort()
+    let i: u64 = 0
+    for m in members { text.push("M\t$m\t${c.origin_of(a, file, m, mut i)}\n") }
+    i = 0
+    for ty in 0..last {
+        let name = match c.t.kinds[ty].clone() {
+            .StrLit { fresh, .. } | .NumLit { fresh, .. } | .EnumLit { fresh, .. } => "${if fresh { "fresh " } else { "" }}${same_type(mut c, a, ty, 0)}"
+            .Ref { name, args, .. } if args.len() == 0 => name.clone()
+            _ => { continue }
+        }
+        if name != "" { text.push("T\t$ty\t${c.origin_of(a, file, ty, mut i)}\t$name\n") }
+    }
+    text
+}
+
+/// Where the type `ty` was made. `i` is the note to begin at, for types asked for in order.
+priv fn Checker.origin_of(c: Checker, a: syntax.Ast, file: u64, ty: u32, mut i: u64) -> str {
+    while i + 1 < c.making.at.len() && c.making.at[i + 1].0 <= ty { i += 1 }
+    if c.making.at.len() > 0 && c.making.at[i].0 <= ty { place(a, file, c.making.at[i].1) } else { "start" }
+}
+
+priv fn place(a: syntax.Ast, file: u64, node: u32) -> str {
+    let n = a.nodes[node]
+    let own = a.files[a.file_of(node)].text.clone()
+    let from = syntax.line_col(own, n.start)
+    let shown = own[n.start.to_u64()..own.floor_char_boundary(std.num.min(n.end, n.start + 50).to_u64())].clone().replace("\n", " ").replace("\t", " ").replace("\r", " ")
+    "${if a.file_of(node) == file { "" } else { "${a.files[a.file_of(node)].path}:" }}${from.0}:${from.1} $shown"
+}
+
+priv fn Checker.dump_unions(mut c: Checker, a: syntax.Ast, id: u32, last: u32, mut labels: Map<u32, str>, mut text: str) {
+    let kind = ""
+    let ty = ANY
+    if a.is_type(id) {
+        kind = "written"
+        ty = c.type_node(a, id)
+    } else if a.nodes[id].data is .Func { body: .Some(_), .. } {
+        if c.f.sigs.lookup(id) is .Some(sig) && !c.t.sigs[sig].pending {
+            kind = "returned"
+            ty = c.t.sigs[sig].ret
+        }
+    } else {
+        kind = "expression"
+        ty = c.t.regular(c.node_ty[id])
+    }
+    if c.t.kinds[ty] is .Union(items) && ty != BOOL {
+        let members = items.clone()
+        // One that nothing made until now has no place in the order.
+        if members.all({ m => m < last }) {
+            let n = a.nodes[id]
+            let own = a.files[a.file_of(id)].text
+            let from = syntax.line_col(own, n.start)
+            let to = syntax.line_col(own, n.end)
+            text.push("U\t$kind\t${from.0}:${from.1}-${to.0}:${to.1}")
+            for m in members {
+                if !labels.contains(m) { labels.insert(m, same_type(mut c, a, m, 0)) }
+                text.push("\t$m ${labels.lookup(m) ?? ""}")
+            }
+            text.push("\n")
+        }
+    }
+    for child in a.children(id) { c.dump_unions(a, child, last, mut labels, mut text) }
+}
+
+/// The return type of the function `name` in `src`.
+priv fn returned(src: str, name: str) -> str fails { syntax.Syntax } {
+    let a = syntax.parse_file(syntax.Ast.new(), "t.ts", src)?
+    let c = check(a)
+    for i in 0..a.nodes.len() {
+        let .Func { name: .Some(n), .. } = a.nodes[i].data else { continue }
+        if a.text(n) == name && c.f.sigs.lookup(i.to_u32()) is .Some(sig) { return c.t.show(c.ret_of(a, sig)) }
+    }
+    "no such function"
+}
+
+test "the members of a union stand in the order TypeScript makes them" {
+    // A class before what its fields hold.
+    assert returned("class First { one = 1; }\nfunction pick(x: number) { if (x > 3) return new First(); if (x > 2) return 'text'; return 1; }", "pick")? == "First | 1 | \"text\""
+    // A body where it stands, and a function expression after the file.
+    assert returned("function early() { return ['b']; }\nconst late = () => { return ['c']; };\nfunction pick(x: number) { if (x > 3) return 'a'; if (x > 2) return 'c'; return 'b'; }", "pick")? == "\"b\" | \"a\" | \"c\""
+    // What there is before any file.
+    assert returned("function pick(x: number) { const a = 7 as 7 | 0 | 'string' | true | false; return a; }", "pick")? == "boolean | 0 | \"string\" | 7"
+}

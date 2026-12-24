@@ -80,6 +80,7 @@ pub struct Checker {
     pub number_sym: u32
     pub promise_sym: u32
     pub readonly_sym: u32 = NO_SYM
+    pub making: Moments = Moments {}
 }
 
 /// Checks every module of `a`.
@@ -111,6 +112,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
+    c.meet_first(a)
     c.sym_ty.insert(c.b.arguments, c.t.reference(c.b.lib_type("IArguments"), "IArguments", []))
     c.array_sym = c.b.lib_type("Array")
     c.readonly_sym = c.b.lib_type("ReadonlyArray")
@@ -311,6 +313,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         let body = c.alias_body(a, id, sym, ty)
         return c.subst(a, body, formal, given)
     }
+    c.meet(a, sym)
     // Lowering asks whether it is empty, and cannot list its members then.
     let plain = given.len() == 0
     if plain { let _ = c.list_members(a, sym) }
@@ -398,7 +401,8 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         }
         .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
-            let ty = c.t.callable(c.declared_calls(a, c.b.syms[sym].decls.clone()))
+            let place = c.func_place(decl)
+            let ty = c.func_filled(place, c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
             c.merge_space(a, sym)
         }
@@ -554,6 +558,7 @@ pub fn Checker.statements(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
 pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.is_lib(id) { c.site = id }
     c.ops.count = 0
+    c.note_place(id)
     c.visit_point(a, id)
     match a.nodes[id].data {
         .Var { decls, .. } => {
@@ -684,7 +689,9 @@ pub fn Checker.expr_in(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u3
     let outer = c.site
     if !c.is_lib(id) { c.site = id }
     c.ops.count = 0
+    c.note_place(id)
     let ty = c.expr_type(a, id, wanted)
+    c.note_place(outer)
     ty = c.as_plain(a, ty, wanted)
     if c.meets_later(ty) { ty = ANY }
     let left = if is_kept(a, id) { ty } else { c.reduced(a, ty) }

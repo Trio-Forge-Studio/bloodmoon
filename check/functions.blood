@@ -1,8 +1,9 @@
 namespace check
 
-// Functions: their signatures, what their bodies return, and `this`. A function's body is
-// checked at the end of its file. What it returns is worked out when something asks, from
-// its `return` expressions alone, so that a function may call itself anywhere else.
+// Functions: their signatures, what their bodies return, and `this`. The body of a declaration is
+// checked where it stands, and that of an expression at the end of its file. What a function
+// returns is worked out when something asks, from its `return` expressions alone, so that it may
+// call itself anywhere else.
 //
 // A function expression may be tried with several signatures before its context is settled.
 // `enter` gives its parameters the types of one of them, and forgets what followed from the
@@ -660,14 +661,29 @@ pub fn Checker.wait(mut c: Checker, func: u32) {
     if !c.f.waiting.contains(func) { c.f.waiting.push(func) }
 }
 
-/// Has the body of a function declaration checked, as its context stands here.
+/// Checks the body of a function declaration, as its context stands here.
 pub fn Checker.declare_function(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let sig = c.signature(a, id)
     c.node_ty[id] = c.symbol_type(a, sym)
     let around = c.entered.lookup(whole_func(a, id)) ?? 0
     c.f.sigs.insert(id, sig)
     c.f.made.insert(sig, Making { wanted: .None, around })
-    c.wait(id)
+    c.body_here(a, sig)
+}
+
+/// Checks the body of a declaration: its first `return` asks what it returns.
+pub fn Checker.body_here(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let at = std.mem.replace(mut c.i.at, .None)
+    let mode = std.mem.replace(mut c.i.mode, 0)
+    let site = c.site
+    // What a generator gives is gathered from yields nothing has read yet.
+    if is_generator(a, c.t.sigs[sig].node) { let _ = c.ret_of(a, sig) }
+    c.body(a, sig)
+    let _ = c.ret_of(a, sig)
+    let _ = c.guard_of(a, sig)
+    c.site = site
+    c.i.at = at
+    c.i.mode = mode
 }
 
 /// Checks the bodies that wait, and those inside them.
@@ -675,8 +691,10 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
     while c.f.waiting.len() > 0 {
         let later: Vec<u32> = []
         let progress = false
-        let funcs = std.mem.take(mut c.f.waiting)
-        for func in funcs {
+        let i: u64 = 0
+        while i < c.f.waiting.len() {
+            let func = c.f.waiting[i]
+            i += 1
             // The function around it settles what is known inside.
             let outer = whole_func(a, func)
             if a.nodes[outer].data is .Func { .. } && !c.done.contains(outer) {
@@ -694,6 +712,7 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
             c.body(a, sig)
             let _ = c.guard_of(a, sig)
         }
+        c.f.waiting = []
         if !progress && later.len() > 0 { let _ = c.done.insert(whole_func(a, later[0])) }
         for func in later { c.wait(func) }
     }
@@ -1058,6 +1077,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         return
     }
     let declared = c.funcs[top - 1].declared
+    if c.f.sigs.lookup(c.funcs[top - 1].func) is .Some(sig) { let _ = c.ret_of(a, sig) }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
         if is_setter(a, func) {
