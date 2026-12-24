@@ -56,8 +56,8 @@ priv fn Page.code(mut p: Page, at: Origin) needs { std.sys.Fs } {
     }
 }
 
-/// Whether a file belongs to the user, and not to a package.
-priv fn is_own(path: str) -> bool { !path.contains("node_modules") }
+/// Whether a file is TypeScript of the user's, and not of a package or of the runtime library.
+priv fn is_own(path: str) -> bool { (path.ends_with(".ts") || path.ends_with(".tsx")) && !path.contains("node_modules") }
 
 priv fn Page.failure(mut p: Page, title: str, f: Failure) needs { std.sys.Fs } {
     p.put("  ● $title\n\n", RED)
@@ -65,10 +65,12 @@ priv fn Page.failure(mut p: Page, title: str, f: Failure) needs { std.sys.Fs } {
     p.indented(f.message.replace("${p.home}/", ""), "    ")
     let own = f.stack.filter { o => is_own(o.path) }
     if own.len() > 0 { p.code(own[0]) }
-    if f.stack.len() > 0 { p.out.push("\n") }
+    // What a package or the runtime library did in between says something only when nothing else does.
+    let shown = if own.len() > 0 { move own } else { f.stack.clone() }
+    if shown.len() > 0 { p.out.push("\n") }
     let told: u64 = 0
     let last = ""
-    for o in f.stack {
+    for o in shown {
         let at = "${p.path(o.path)}:${o.line}"
         if at == last || told == 6 { continue }
         p.put("      at $at\n", GREY)
@@ -160,10 +162,11 @@ test "a failure is shown at its line" {
         std.sys.Fs.make_dir_all("/p/src")?
         std.sys.write_text("/p/src/a.spec.ts", "one\ntwo\n\tthree\nfour\nfive\nsix\n")?
         let at = Origin { path: "/p/src/a.spec.ts", line: 3 }
+        let library = Origin { path: "/p/include/Promise.luau", line: 7 }
         let f = FileDone {
             path: "/p/src/a.spec.ts", seconds: 0.0124,
             tests: [
-                Done { path: ["a", "adds"], status: .Failed, seconds: 0.001, failures: [Failure { message: "/p/src/a.spec.ts:3: Expected: 4\nReceived: 5", stack: [at] }], at: .None, output: ["hello"] },
+                Done { path: ["a", "adds"], status: .Failed, seconds: 0.001, failures: [Failure { message: "/p/src/a.spec.ts:3: Expected: 4\nReceived: 5", stack: [at, library] }], at: .None, output: ["hello"] },
                 Done { path: ["a", "waits"], status: .Todo, seconds: 0.0, failures: [], at: .None, output: [] }
             ],
         }
