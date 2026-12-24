@@ -111,8 +111,9 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## Known differences
 
-Bloodmoon is not a fork. It is written anew in Blood from a reading of roblox-ts's and
-Flamework's source, and checked against what they write. Where roblox-ts does something
+Bloodmoon is not a fork, but much of it is translated into Blood from the projects that
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) names, and it is checked against what
+roblox-ts and Flamework write. Where roblox-ts does something
 surprising, Bloodmoon does the same, since its output is defined as roblox-ts's. The
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.

@@ -20,8 +20,7 @@ Only the command changes.
 - **Flamework built in**, as 1.3.2, and so are `rbxts-transform-debug` and
   `rbxts-transform-env`.
 - **No guessing.** What Bloodmoon cannot build yet is an error at its place, never wrong Luau.
-- **One program.** A native executable written in [Blood](https://github.com/anomalyco/blood),
-  with its own checker that follows TypeScript 5.9.3. No Node.js.
+- **One program.** It runs without Node.js.
 
 ## Speed
 
@@ -77,7 +76,8 @@ return {
 ## Install
 
 There is no release yet. Prebuilt executables and an npm package are planned. Until then, build
-it from source with Blood, and a C compiler in `BLOOD_CC`:
+it from source with [Blood](https://github.com/anomalyco/blood), and a C compiler in `BLOOD_CC`
+(on Linux, Clang 16 or newer):
 
 ```sh
 git clone https://github.com/Trio-Forge-Studio/bloodmoon
@@ -143,3 +143,5 @@ changed. The name is Blood plus the moon Lua is named after.
 ## License
 
 [MIT](LICENSE). The parts ported from other projects keep their own licenses.
+
+Not affiliated with roblox-ts, Flamework or Roblox.
