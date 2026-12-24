@@ -52,6 +52,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         for item in items {
             let i = if t.is_hollow(item) { DEFINED } else { item }
             if i == NEVER { return NEVER }
+            if i == WILD { return WILD }
             if i == ANY { has_any = true }
             if i != UNKNOWN && i != ANY && !kept.contains(i) { kept.push(i) }
         }
@@ -74,6 +75,15 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         if at == kept.len() && t.is_union(kept[i]) { at = i }
     }
     if at < kept.len() {
+        t.drop_repeated(mut kept)
+        if kept.len() == 1 { return kept[0] }
+        if kept.len() > 2 && ids.len() > 2 {
+            // Half by half, what repeats goes before each is tried with each.
+            let middle = kept.len() / 2
+            let front = t.intersection(kept[0..middle].to_vec())
+            let back = t.intersection(kept[middle..].to_vec())
+            return t.intersection([front, back])
+        }
         let out: Vec<u32> = []
         // TypeScript made `false` before `true`.
         let parts = t.parts(kept[at])
@@ -92,6 +102,22 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
     }
     let key = list_key("i:", kept)
     t.intern(move key, .Inter(move kept))
+}
+
+/// Drops the unions that have the members of one before them under another name, such as the
+/// `keyof` of two interfaces alike. The first union in `kept` stays where it is.
+priv fn Types.drop_repeated(t: Types, mut kept: Vec<u32>) {
+    let seen: Set<Vec<u32>> = Set.new()
+    let out: Vec<u32> = []
+    for id in kept {
+        if t.is_union(id) {
+            let parts = t.parts(id)
+            parts.sort()
+            if !seen.insert(parts) { continue }
+        }
+        out.push(id)
+    }
+    kept = move out
 }
 
 /// Puts what the unions of primitives in `kept` share in place of the first of them, and drops

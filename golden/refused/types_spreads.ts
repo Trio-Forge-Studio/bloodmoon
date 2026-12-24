@@ -25,7 +25,7 @@ bus.fire("other");
 export const a = bind(three, 1, "-")("x");
 export const a = bind(three, "1");
 export const a = bind(three)(1, "");
-export function f<E>() { const a: { [K in keyof E]?: 1 } = { x: 1 }; return a; } // wording: mapped types are not written out
+export function f<E>() { const a: { [K in keyof E]?: 1 } = { x: 1 }; return a; }
 export function f<E>(e: { x: 1 }) { const a: { [K in keyof E]?: 1 } = e; return a; }
 export function f<S>(a: S, b?: S) { return (state: S | undefined = b): S => state; }
 export function f<T, K extends keyof T>(p: Pick<T, K>) { const a: Partial<T> = { ...p }; return a; } // wording: why the keys do not fit is not told
@@ -44,6 +44,6 @@ declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; e
 declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a: string = f({ a: 1, b: 2 }, (v, k) => v);
 type DP<T> = T extends object ? { [K in keyof T]?: DP<T[K]> } : T; declare function f<T extends object>(b: DP<T>): T; export const a: string = f({ a: { b: 1 } }).a.b;
 type L<T extends unknown[]> = T; export declare function f<C extends [1] | [1, 2]>(...c: C): L<{ [K in keyof C]: C[K] }>; export type T = LuaTuple<L<[1]>>;
-type L<T extends unknown[]> = T; export declare function f<C extends [1] | 1[]>(c: C): L<{ [K in keyof C]: C[K] }>; // wording: a mapped type is shown by its members
+type L<T extends unknown[]> = T; export declare function f<C extends [1] | 1[]>(c: C): L<{ [K in keyof C]: C[K] }>;
 export function f<C extends [1] | [1, 2]>(m: { [K in keyof C]: C[K] }) { const a: number[] = m; const b: readonly number[] = m; const c: string[] = m; return [a, b, c]; } // wording: a mapped type is shown by its members
-export function f<C extends [1] | readonly [1, 2]>(m: { [K in keyof C]: C[K] }) { const b: readonly number[] = m; const a: number[] = m; return [a, b]; } // wording: a mapped type is shown by its members
+export function f<C extends [1] | readonly [1, 2]>(m: { [K in keyof C]: C[K] }) { const b: readonly number[] = m; const a: number[] = m; return [a, b]; }
