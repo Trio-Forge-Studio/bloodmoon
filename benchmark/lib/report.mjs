@@ -1,6 +1,7 @@
 // The Markdown table of a run's results.
 const s = x => (x === undefined || Number.isNaN(x) ? "—" : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2));
 const mib = x => (x === undefined ? "—" : `${(x / 1048576).toFixed(0)}`);
+const percent = x => `${(x * 100).toFixed(1)}%`;
 const range = (m, f = s) => `${f(m.median)} (${f(m.min)}–${f(m.max)})`;
 
 const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub edited" };
@@ -27,8 +28,8 @@ function summary(results) {
 	const lines = [];
 	const order = ["full", "noop", "leaf", "hub"].filter(k => results.settings.scenarios?.includes(k) ?? true);
 	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
-	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.", "");
-	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Output |`, `|${"---|".repeat(head.length + 7)}`);
+	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.", "");
+	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 8)}`);
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			for (const [id, entry] of Object.entries(vr)) {
@@ -42,8 +43,9 @@ function summary(results) {
 					const w = vr.watch?.find(x => x.compiler === id && x.edit === edit);
 					return w?.wall ? s(w.wall.median) : "—";
 				};
+				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
 				const verdicts = [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
-				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${verdicts.join("; ")} |`);
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
 	}
@@ -90,7 +92,10 @@ export function writeReport(results) {
 			lines.push("");
 			if (vr.watch) {
 				lines.push("Watch mode, from saving the file to its Luau being written:", "", "| Compiler | Edit | Seconds | Output |", "|---|---|---|---|");
-				for (const w of vr.watch) lines.push(`| ${results.versions[w.compiler].label} | ${w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
+				for (const w of vr.watch) {
+					if (w.edit === "idle") lines.push(`| ${results.versions[w.compiler].label} | none, for ${w.window.toFixed(0)} s | — | ${s(w.cpu)} s of CPU: ${percent(w.share)} of one core |`);
+					else lines.push(`| ${results.versions[w.compiler].label} | ${w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
+				}
 				lines.push("");
 			}
 			for (const [id, entry] of Object.entries(vr)) {

@@ -117,7 +117,7 @@ export const COMPILERS = [
 			return JSON.parse(fs.readFileSync(BLOODMOON_STAMP, "utf8"));
 		},
 		build: dir => ({ file: BLOODMOON_EXE, args: ["-p", dir] }),
-		watch: undefined,
+		watch: dir => ({ file: BLOODMOON_EXE, args: ["-w", "-p", dir] }),
 	},
 	cargoTool({
 		id: "rbxts-rs",
@@ -140,5 +140,18 @@ export const COMPILERS = [
 		divergences: ["jsx-order", "ts7-order"],
 	}),
 ];
+
+// Bloodmoon on one core (`--cores 1`; it takes up to three by default), for the full build only.
+{
+	const bloodmoon = COMPILERS.find(c => c.id === "bloodmoon");
+	COMPILERS.splice(COMPILERS.indexOf(bloodmoon) + 1, 0, {
+		...bloodmoon,
+		id: "bloodmoon-cores-1",
+		label: "Bloodmoon --cores 1",
+		scenarios: ["full"],
+		build: dir => ({ file: BLOODMOON_EXE, args: ["--cores", "1", "-p", dir] }),
+		watch: undefined,
+	});
+}
 
 export const byId = id => COMPILERS.find(c => c.id === id);

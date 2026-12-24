@@ -3,7 +3,7 @@
 // the build scenarios.
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { applyEdit } from "./graph.mjs";
 
 export function outputOf(file) {
@@ -41,6 +41,31 @@ const has = (file, text) => {
 	}
 };
 
+// The CPU seconds a process and every process under it have used so far, from /proc: user and
+// system time of its threads, and of the children it waited for.
+const TICK = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim()) || 100;
+function treeCpu(root) {
+	const stats = [];
+	for (const name of fs.readdirSync("/proc")) {
+		if (!/^\d+$/.test(name)) continue;
+		try {
+			const text = fs.readFileSync(`/proc/${name}/stat`, "utf8");
+			// The name in brackets may hold spaces: the fields come after its last bracket.
+			const f = text.slice(text.lastIndexOf(")") + 2).split(" ");
+			stats.push({ pid: Number(name), ppid: Number(f[1]), ticks: Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14]) });
+		} catch {}
+	}
+	const inTree = new Set([root]);
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const s of stats) if (!inTree.has(s.pid) && inTree.has(s.ppid)) (inTree.add(s.pid), (grew = true));
+	}
+	return stats.filter(s => inTree.has(s.pid)).reduce((n, s) => n + s.ticks, 0) / TICK;
+}
+
+// How long a watcher is left alone to see what it costs while it waits.
+const IDLE_SECONDS = 30;
+
 export async function watchRuns({ compilers, projects, variant, edits, runs, originals }) {
 	const results = [];
 	for (const c of compilers) {
@@ -61,6 +86,12 @@ export async function watchRuns({ compilers, projects, variant, edits, runs, ori
 			continue;
 		}
 		await sleep(2000);
+		// While nothing changes: the share of one core the watcher takes.
+		const idleStart = treeCpu(child.pid);
+		const idleClock = process.hrtime.bigint();
+		await sleep(IDLE_SECONDS * 1000);
+		const idleWall = Number(process.hrtime.bigint() - idleClock) / 1e9;
+		results.push({ compiler: c.id, edit: "idle", window: idleWall, cpu: treeCpu(child.pid) - idleStart, share: (treeCpu(child.pid) - idleStart) / idleWall });
 		for (const [edit, target, out] of [
 			["leaf", edits.leaf, leafOut],
 			["hub", edits.hub, hubOut],
