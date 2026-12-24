@@ -52,7 +52,7 @@ const a: keyof F.I | keyof S.I = 1;
 const a: S.E = 9;
 const a: 5 = F.E.a;
 const a: F.K | S.K = 1;
-const a: F.Al | S.Al = 1;
+const a: F.Al | S.Al = 1; // wording: TypeScript makes the union of an alias where it checks the alias, before the next type
 if (fe === ({} as S.E.c)) { print(1); }
 if (fi === ({} as S.I)) { print(1); }
 print(fi + ({} as S.I));
@@ -69,3 +69,9 @@ class C extends F.K { x = ""; }
 class C implements F.I { a = ""; }
 const a = fe as S.E; const b = fi as S.I;
 const a = [fi, {} as S.I]; const b: string = a;
+declare const l: "a", m: 1, n: F.E.a, t: true; if (l === m) { print(1); }
+declare const l: "a", m: "b"; if (l === m) { print(1); }
+declare const n: F.E.a, t: true; if (n === t) { print(1); }
+declare const n: F.E.a, m: F.E.b; if (n === m) { print(1); }
+declare const n: F.E.a, t: true; print(n + t);
+declare const n: F.E.a, m: "b" | 2 | undefined; if (n === m) { print(1); } print(m === 3 as 3);
