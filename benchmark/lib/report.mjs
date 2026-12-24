@@ -36,7 +36,8 @@ function summary(results) {
 				if (id === "watch") continue;
 				const cells = order.flatMap(k => {
 					const r = entry.scenarios[k];
-					return r && r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
+					if (!r) return ["—", "—"];
+					return r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
 				});
 				const full = entry.scenarios.full;
 				const watch = edit => {

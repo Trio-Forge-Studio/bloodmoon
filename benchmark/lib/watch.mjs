@@ -85,7 +85,8 @@ export async function watchRuns({ compilers, projects, variant, edits, runs, ori
 			child.kill("SIGKILL");
 			continue;
 		}
-		await sleep(2000);
+		// Its first build may still be writing files when the two outputs exist.
+		await sleep(5000);
 		// While nothing changes: the share of one core the watcher takes.
 		const idleStart = treeCpu(child.pid);
 		const idleClock = process.hrtime.bigint();
