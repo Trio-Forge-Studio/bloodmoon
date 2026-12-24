@@ -410,20 +410,25 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
-    let grouped = if kept is .Some(files) { Option.Some(Grouped.Done(files.clone())) } else if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
-    if grouped is .Some(.Done(files)) {
-        for f in files {
-            if !wrong.is_clear() { break }
-            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.diags]))
-            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.warnings]))
-            if f.stays is .None { made.files.push((translator.output(p.ast.files[f.file].path), f.text.clone())) }
-        }
-        wrong.settle()?
-        if now is .Some(known) { held.note(c.path, known, p, files) }
-        notes.join(wrong)
-        return made
+    let grouped = match move kept {
+        .Some(files) => Option.Some(Grouped.Done(move files))
+        .None => if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
     }
     let checker = match move grouped {
+        .Some(.Done(files)) => {
+            // The texts go to `made` and only their digests stay: the Luau is kept once.
+            let digests = if now is .Some(_) { [note_of(f.file, f.text, f.stays, f.warnings) for f in files] } else { [] }
+            for f in move files {
+                if !wrong.is_clear() { break }
+                wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.diags]))
+                wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.warnings]))
+                if f.stays is .None { made.files.push((translator.output(p.ast.files[f.file].path), move f.text)) }
+            }
+            wrong.settle()?
+            if now is .Some(known) { held.note(c.path, known, p, digests) }
+            notes.join(wrong)
+            return made
+        }
         .Some(.Checked(all)) => move all
         _ => check.check(p.ast)
     }
@@ -432,7 +437,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     for i in 0..p.ast.files.len() {
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
     }
-    let lowered: Vec<Lowered> = []
+    let lowered: Vec<(u64, str)> = []
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
         let own = report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives))
@@ -442,8 +447,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, site.options))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.warnings]))
-        made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
-        if now is .Some(_) { lowered.push(Lowered { file: i, text: done.code.clone(), diags: [], warnings: done.warnings.clone() }) }
+        if now is .Some(_) { lowered.push(note_of(i, done.code, .None, done.warnings)) }
+        made.files.push((translator.output(p.ast.files[i].path), move done.code))
         checker = move done.checker
     }
     wrong.settle()?
