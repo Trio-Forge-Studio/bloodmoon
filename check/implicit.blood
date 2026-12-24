@@ -59,19 +59,36 @@ pub fn untyped_param(a: syntax.Ast, p: u32) -> Vec<Diag> {
 }
 
 priv fn untyped_items(a: syntax.Ast, pattern: u32, mut out: Vec<Diag>) {
-    let items = a.children(pattern)
-    let is_list = a.nodes[pattern].data is .ArrPat(_)
-    for i in items {
+    if is_empty_list(a, pattern) {
+        // What holds no more than a `...` is taken apart as `{}`.
+        if takes_apart(a, a.parent(pattern)) { out.push(Diag { node: pattern, code: 2488, text: "Type '{}' must have a '[Symbol.iterator]()' method that returns an iterator." }) }
+        return
+    }
+    for i in a.children(pattern) {
         let .PatItem { name, init: .None, rest, .. } = a.nodes[i].data else { continue }
-        // The rest of an object may hold anything, and that of a list with nothing before it is
-        // refused for what is taken apart.
-        if rest && (!is_list || items.len() == 1) { continue }
+        // What is left of an object needs no type.
+        if rest && a.nodes[pattern].data is .ObjPat(_) { continue }
         if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) {
             untyped_items(a, name, mut out)
         } else {
             out.push(Diag { node: name, code: 7031, text: "Binding element '${shown(a, name)}' implicitly has an 'any' type." })
         }
     }
+}
+
+/// Whether `at` declares a pattern that a value comes to, which no signature does.
+priv fn takes_apart(a: syntax.Ast, at: u32) -> bool {
+    match a.nodes[at].data {
+        .Decl { .. } => true
+        .Param { .. } => a.nodes[a.parent(at)].data is .Func { body: .Some(_), .. }
+        _ => false
+    }
+}
+
+/// Whether an array pattern has nothing but maybe a `...` in it.
+priv fn is_empty_list(a: syntax.Ast, pattern: u32) -> bool {
+    let .ArrPat(items) = a.nodes[pattern].data else { return false }
+    items.len() == 0 || (items.len() == 1 && a.nodes[items[0]].data is .PatItem { rest: true, .. })
 }
 
 /// Reports the member `id` of a type when it does not say what it holds.
@@ -134,7 +151,7 @@ pub fn Bound.untyped_variable(mut b: Bound, a: syntax.Ast, id: u32) {
 pub fn shown(a: syntax.Ast, name: u32) -> str {
     if a.nodes[name].data is .This { return "this" }
     let text = a.text(name)
-    if text == "" { "(Missing)" } else { text }
+    if text == "" { NAMELESS } else { text }
 }
 
 /// Reports two entries of an object literal with one name, unless they are its getter and its

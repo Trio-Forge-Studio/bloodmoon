@@ -1,6 +1,10 @@
 namespace project
 
-const FLAMEWORK: str = "rbxts-transformer-flamework"
+pub const FLAMEWORK: str = "rbxts-transformer-flamework"
+const DEBUG: str = "rbxts-transform-debug"
+
+/// What Bloodmoon has built in.
+priv fn is_ours(name: str) -> bool { name == FLAMEWORK || name == DEBUG }
 
 /// The plugins that name a transformer.
 pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
@@ -13,12 +17,12 @@ pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
 }
 
 /// Warns of the transformers that are not installed, which roblox-ts goes on without.
-/// Flamework's is part of Bloodmoon.
+/// Those that are part of Bloodmoon need not be.
 pub fn Config.drop_missing_transformers(mut c: Config) needs { std.sys.Fs } {
     let kept: Vec<std.json.Value> = []
     for t in c.transformers {
         let name = if t.get_view("transform") is .Some(v) { v.as_str() ?? "" } else { "" }
-        if name == FLAMEWORK || is_installed(c.dir, name) {
+        if is_ours(name) || is_installed(c.dir, name) {
             kept.push(t.clone())
         } else {
             c.notes.push("${rbxts.transformer_not_found(name, c.dir)}\n")
@@ -44,15 +48,33 @@ priv fn is_installed(dir: str, name: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-/// What is wrong with the project's transformers: only Flamework's can run, and once.
+priv fn name_of(t: std.json.Value) -> str {
+    let .Some(name) = t.get_view("transform") else { return "" }
+    name.as_str() ?? ""
+}
+
+/// The options given to one of Bloodmoon's own transformers, if the project has it.
+pub fn Config.entry(c: Config, name: str) -> Option<std.json.Value> {
+    for t in c.transformers {
+        if name_of(t) == name { return .Some(t.clone()) }
+    }
+    .None
+}
+
+/// What is wrong with the project's transformers: only Bloodmoon's own can run, and each once.
 pub fn other_transformers(c: Config) -> Vec<str> {
     let out: Vec<str> = []
-    let seen = false
+    let seen: Vec<str> = []
     for t in c.transformers {
-        let name = if t.get_view("transform") is .Some(v) { v.as_str() ?? "" } else { "" }
-        if name != FLAMEWORK { out.push("Bloodmoon does not support the transformer \"$name\"") }
-        if name == FLAMEWORK && seen { out.push("Bloodmoon does not run the transformer \"$name\" twice") }
-        if name == FLAMEWORK { seen = true }
+        let name = name_of(t)
+        if !is_ours(name) { out.push("Bloodmoon does not support the transformer \"$name\"") }
+        if is_ours(name) && seen.contains(name) { out.push("Bloodmoon does not run the transformer \"$name\" twice") }
+        if name == DEBUG {
+            for key in ["import", "type", "after", "afterDeclarations"] {
+                if t.get_view(key) is .Some(_) { out.push("Bloodmoon does not support \"$key\" for the transformer \"$name\"") }
+            }
+        }
+        seen.push(name.clone())
     }
     out
 }
@@ -65,12 +87,67 @@ pub struct Transformed {
     pub stale: Vec<str>
 }
 
-/// Checks `p` and runs Flamework over it. `routes` is the project's Rojo project. `wrong` holds what was wrong before.
-priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+/// Runs the project's transformers over `p`. `wrong` holds what was wrong before. `here` is the
+/// folder the compiler was started in, and `routes` the project's Rojo project.
+///
+/// Each only looks at what the source has, never at what another made, so what they change can
+/// be put together at the end.
+priv fn transform(site: Site, routes: rojo.Resolver, here: str, p: Program, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock } fails { Refused } {
+    let c = site.config.clone()
+    let done = debug.Edited { edits: [], calls: [], diags: [] }
+    if c.entry(DEBUG) is .Some(entry) { done = run_debug(c, here, p, entry, mut wrong, mut finder)? }
+    if c.entry(FLAMEWORK) is .Some(entry) { return run_flamework(site, routes, p, entry, move done, mut wrong, translator, mut finder)? }
+    let out = Transformed { changed: Map.new(), artifacts: [], stale: [] }
+    for i in p.order {
+        if i >= done.edits.len() || done.edits[i].len() == 0 { continue }
+        let text = p.ast.files[i].text.clone()
+        out.changed.insert(p.ast.files[i].path.clone(), flamework.apply(text, 0, text.len().to_u32(), done.edits[i].clone()))
+    }
+    out
+}
+
+/// The program as it was before its transformers, which did not look for errors. What is wrong
+/// with a file is told of the source when it has errors too, as roblox-ts does.
+pub struct Before {
+    pub ast: syntax.Ast = syntax.Ast.new()
+    pub order: Vec<u64> = []
+    found: Option<Vec<check.Diag>> = .None
+}
+
+/// Tells what is wrong with the source at `path`. Answers whether anything is.
+pub fn Before.tell(mut b: Before, path: str, options: Options, mut wrong: Problems) -> bool {
+    let .Some(at) = b.ast.files.find_index({ f => f.path == path }) else { return false }
+    if b.found is .None { b.found = .Some(check.check(b.ast).diags.clone()) }
+    let own = report.sorted(report.before_lowering(b.ast, at, b.found.clone() ?? [], options.comment_directives))
+    wrong.add(b.ast, own)
+    own.len() > 0
+}
+
+/// Stops when the source is wrong anywhere.
+pub fn Before.blame(mut b: Before, options: Options, mut wrong: Problems) fails { Refused } {
+    let paths = [b.ast.files[i].path.clone() for i in b.order]
+    for path in paths { let _ = b.tell(path, options, mut wrong) }
+    wrong.settle()?
+}
+
+/// What rbxts-transform-debug changes in each file.
+priv fn run_debug(c: Config, here: str, p: Program, entry: std.json.Value, mut wrong: Problems, mut finder: Finder) -> debug.Edited needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Refused } {
+    let none = debug.Edited { edits: [], calls: [], diags: [] }
+    let .Some(found) = finder.find(c.root_dirs()[0], DEBUG) else { return none }
+    // Without a file that imports it, there is nothing to do.
+    let .Some(module) = p.ast.files.find_index({ f => f.path == found.real }) else { return none }
+    let done = debug.rewrite(p.ast, debug.Setting { enabled: debug.is_enabled(entry), here: here.clone(), module: module.to_u32(), is_after: name_of(c.transformers[0]) == FLAMEWORK }, p.order)
+    wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
+    wrong.settle()?
+    done
+}
+
+/// Checks `p` and runs Flamework over it, with what another transformer changes.
+priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.json.Value, move before: debug.Edited, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let c = site.config.clone()
     // Flamework starts over unless roblox-ts goes on from its last build.
     let known = build_infos(c, site.out)
-    let home = flamework.Home { dir: c.dir.clone(), root: rojo.parent(site.modules), entry: c.transformers[0].clone(), goes_on: known.len() > 1 && rojo.is_file(known[1]) }
+    let home = flamework.Home { dir: c.dir.clone(), root: rojo.parent(site.modules), entry: entry.clone(), goes_on: known.len() > 1 && rojo.is_file(known[1]) }
     if home.goes_on && !rojo.is_file(home.build_path()) { fail stop("error: Flamework cannot be built in a dirty environment, please delete your tsbuildinfo") }
     let resolver: Option<rojo.Resolver> = if site.rojo is .Some(_) { .Some(routes.clone()) } else { .None }
     let given = try {
@@ -80,6 +157,8 @@ priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, mut wrong: 
             home.add(mut given, f.path, made)?
         }
         given.layout = .Some(flamework.Layout { dir: c.dir.clone(), root: home.root.clone(), translator: translator.clone(), resolver: move resolver })
+        given.apart = move before.calls
+        given.beside = move before.edits
         given.guard_library = guard_library(mut finder, c.root_dirs()[0])
         given
     } catch {

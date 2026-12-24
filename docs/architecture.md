@@ -36,6 +36,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `project/` | A project: `tsconfig.json`, which file an import means, and what goes to the output |
 | `rojo/` | Rojo project files, and where each file ends up in Roblox |
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
+| `debug/` | The same for `rbxts-transform-debug`; see `docs/transformers.md` |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
 | `pkg/watch/` | Blood's own package that tells of changes in a folder, copied. `package.blood` there says why, and until when |
@@ -43,6 +44,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
+| `oracle-transformers/` | The transformers besides Flamework's, for writing `golden/projects/`; see `docs/transformers.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
 
 ### Several cores
@@ -125,8 +127,10 @@ differ, or when a file it imports, in however many steps, shows something else. 
 global declarations reach every file. The others keep their Luau, if it is still what the last build
 made. `check.check_some` checks only some files, and learns of the rest what these need. When
 anything is wrong, a full build says what. When a change reaches more code than one core of a full
-build has to do, the full build is made, as it is as fast. Projects with `declaration` or with Flamework are built in
-full as yet.
+build has to do, the full build is made, as it is as fast. Projects with `declaration` are built in full as
+yet. Transformers always go over the whole project: what Flamework writes for a file can depend on
+any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
+is that text which is compared.
 
 What a new pass takes from outside the files it is given has to join `past_of`.
 

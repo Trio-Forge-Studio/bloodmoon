@@ -1,8 +1,9 @@
 namespace check
 
-// Functions: their signatures, what their bodies return, and `this`. A function's body is
-// checked at the end of its file. What it returns is worked out when something asks, from
-// its `return` expressions alone, so that a function may call itself anywhere else.
+// Functions: their signatures, what their bodies return, and `this`. The body of a declaration is
+// checked where it stands, and that of an expression at the end of its file. What a function
+// returns is worked out when something asks, from its `return` expressions alone, so that it may
+// call itself anywhere else.
 //
 // A function expression may be tried with several signatures before its context is settled.
 // `enter` gives its parameters the types of one of them, and forgets what followed from the
@@ -284,7 +285,9 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         soon.push(SigParam { name: "param", ty: ANY, opt: opt || init is .Some(_), rest, filled: init is .Some(_) })
     }
     c.t.sigs[sig].params = move soon
-    if ret is .Some(r) && !asks_params(a, r) { c.t.sigs[sig].ret = c.type_node(a, r) }
+    // Only a default can ask for it by then. TypeScript reads what is written in order.
+    let open = params.any({ p => a.nodes[p].data is .Param { ty: .None, .. } })
+    if open && ret is .Some(r) && !asks_params(a, r) { c.t.sigs[sig].ret = c.type_node(a, r) }
     // TypeScript writes the parameters of an arrow as the source does.
     let is_arrow = a.nodes[func].data is .Func { kind: .Arrow, .. }
     for p in params {
@@ -660,14 +663,29 @@ pub fn Checker.wait(mut c: Checker, func: u32) {
     if !c.f.waiting.contains(func) { c.f.waiting.push(func) }
 }
 
-/// Has the body of a function declaration checked, as its context stands here.
+/// Checks the body of a function declaration, as its context stands here.
 pub fn Checker.declare_function(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let sig = c.signature(a, id)
     c.node_ty[id] = c.symbol_type(a, sym)
     let around = c.entered.lookup(whole_func(a, id)) ?? 0
     c.f.sigs.insert(id, sig)
     c.f.made.insert(sig, Making { wanted: .None, around })
-    c.wait(id)
+    c.body_here(a, sig)
+}
+
+/// Checks the body of a declaration: its first `return` asks what it returns.
+pub fn Checker.body_here(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let at = std.mem.replace(mut c.i.at, .None)
+    let mode = std.mem.replace(mut c.i.mode, 0)
+    let site = c.site
+    // What a generator gives is gathered from yields nothing has read yet.
+    if is_generator(a, c.t.sigs[sig].node) { let _ = c.ret_of(a, sig) }
+    c.body(a, sig)
+    let _ = c.ret_of(a, sig)
+    let _ = c.guard_of(a, sig)
+    c.site = site
+    c.i.at = at
+    c.i.mode = mode
 }
 
 /// Checks the bodies that wait, and those inside them.
@@ -675,8 +693,10 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
     while c.f.waiting.len() > 0 {
         let later: Vec<u32> = []
         let progress = false
-        let funcs = std.mem.take(mut c.f.waiting)
-        for func in funcs {
+        let i: u64 = 0
+        while i < c.f.waiting.len() {
+            let func = c.f.waiting[i]
+            i += 1
             // The function around it settles what is known inside.
             let outer = whole_func(a, func)
             if a.nodes[outer].data is .Func { .. } && !c.done.contains(outer) {
@@ -700,6 +720,7 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
             c.body(a, sig)
             let _ = c.guard_of(a, sig)
         }
+        c.f.waiting = []
         if !progress && later.len() > 0 { let _ = c.done.insert(whole_func(a, later[0])) }
         for func in later { c.wait(func) }
     }
@@ -1006,7 +1027,9 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) } else if opt { c.report(p, 2463, "A binding pattern parameter cannot be optional in an implementation signature.") }
         if init is .Some(e) {
             let given = c.expr(a, e, .Some(held))
-            if ty is .Some(_) { c.expect_assignable(a, p, e, given, held, 2322) }
+            // A signature may not have one at all.
+            let is_real = a.nodes[c.t.sigs[sig].node].data is .Func { body: .Some(_), .. }
+            if ty is .Some(_) && is_real { c.expect_assignable(a, p, e, given, held, 2322) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
         if rest && !c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.report(p, 2370, "A rest parameter must be of an array type.") }
@@ -1022,6 +1045,34 @@ priv fn in_static_block(a: syntax.Ast, id: u32) -> bool {
     a.nodes[up].data is .StaticBlock(_)
 }
 
+/// Whether the error `d` of the binder is in what TypeScript does not look at, such as what a
+/// `return` outside of a function gives. What is declared twice it reports before.
+pub fn Checker.is_unread(c: Checker, a: syntax.Ast, d: Diag) -> bool {
+    if d.code is 2300 | 2451 | 2440 | 2567 { return false }
+    let at = d.node
+    let from = at
+    let inside = false
+    loop {
+        match a.nodes[at].data {
+            .Return(_) => { inside = true }
+            // What a loop goes over is only read for its variable.
+            .ForOf { init, expr, .. } if expr == from && a.nodes[init].data is .Var { decls, .. } && decls.len() == 0 => { return true }
+            .Func { .. } => { inside = false }
+            .StaticBlock(_) | .File(_) => { return inside }
+            _ => {}
+        }
+        from = at
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether `node` is the `a` of a literal `{ a = 1 }`, where TypeScript only reads the value.
+pub fn Checker.is_unasked(c: Checker, a: syntax.Ast, node: u32) -> bool {
+    let up = a.parent(node)
+    a.nodes[up].data is .ShortInit { name, .. } && name == node && c.diags.any({ d => d.node == up && d.code == 1312 })
+}
+
 /// `return`, with or without a value.
 pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Option<u32>) {
     let top = c.funcs.len()
@@ -1034,6 +1085,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
         return
     }
     let declared = c.funcs[top - 1].declared
+    if c.f.sigs.lookup(c.funcs[top - 1].func) is .Some(sig) { let _ = c.ret_of(a, sig) }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
         if is_setter(a, func) {

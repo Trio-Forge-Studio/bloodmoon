@@ -37,3 +37,13 @@ interface P { get x(): number; set x(value: number | string); } declare const p:
 function narrow(q: { get x(): string | undefined; set x(v: number | undefined) }) { q.x = undefined; const z: 5 = q.x; q.x = 1; const w: 5 = q.x; if (q.x !== undefined) { const v: 5 = q.x; } }
 // ---
 interface P { get x(): number; set x(value: number | string); } type O = { get x(): number; set x(v: string) }; declare const u: P | O; u.x = "a"; u.x = 1; u.x = true;
+// ---
+type O = { get x(): number; set x(v: string); b: string }; declare const o: O; const q: Partial<O> = {}; q.x = 1; q.x = "a"; type M<T> = { [K in keyof T]: T[K] }; declare const m: M<O>; m.x = 1; m.x = "a"; declare const p: Pick<O, "x">; p.x = 1; p.x = "a"; const r = { ...o }; r.x = 1; r.x = "a";
+// ---
+type O = { get x(): number; set x(v: string); b: string }; declare const o: O; declare const k: "x" | "b"; o[k] = "a"; o[k] = 1; declare const j: O & { x: number }; j.x = "a"; j.x = 1; declare const l: O & { c: 1 }; l.x = "a"; l.x = 1;
+// ---
+type O = { get x(): number; set x(v: string) }; type P = { get x(): number; set x(v: string | boolean) }; declare const u: O | P; u.x = true; u.x = "a"; u.x = 1; declare const w: O & { c: 1 } | { x: boolean }; w.x = "a"; w.x = true; w.x = 1;
+// ---
+interface P { get x(): number; set x(v: number | string) } function f<T extends P>(q: T) { q.x = "a"; q.x = true; const y: string = q.x; } function g<K extends keyof P>(q: P, k: K) { q[k] = 1; }
+// ---
+interface P { get x(): number; set x(v: number | string) } declare const p: P; p.x = "a"; p.x += 1; p.x = 1; p.x += 1; p.x = "b"; p.x -= 1;

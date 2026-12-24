@@ -53,7 +53,7 @@ return 1;
 break;
 continue;
 function g() { return 1
-function g( { return 1; } // differs: the message or its place
+function g( { return 1; }
 function g() return 1;
 function g(a b) { return 1; }
 function g(a, , b) { return 1; }

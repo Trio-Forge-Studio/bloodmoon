@@ -1,9 +1,10 @@
 namespace check
 
-// Decorators, under `experimentalDecorators` as roblox-ts requires.
+// Decorators, under `experimentalDecorators`.
 
 /// Checks the decorators of a class.
 pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
+    if has_newer(a, id) { return c.newer_decorators(a, id) }
     let .Class { decorators: held, is_expr, .. } = a.nodes[id].data else { return }
     let decorators = a.list(held)
     if decorators.len() == 0 { return }
@@ -17,13 +18,20 @@ pub fn Checker.class_decorators(mut c: Checker, a: syntax.Ast, id: u32) {
 }
 
 /// Reports a decorator that does not belong, at its `@`.
-priv fn Checker.no_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
+pub fn Checker.no_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
     let at = a.at_sign(node)
     c.report_over(node, .Some((at, at + 1)), 1206, "Decorators are not valid here.")
 }
 
+/// Reports a decorator of an overload, at its `@`.
+pub fn Checker.no_overload_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
+    let at = a.at_sign(node)
+    c.report_over(node, .Some((at, at + 1)), 1249, "A decorator can only decorate a method implementation, not an overload.")
+}
+
 /// Checks the decorators of a field or a method.
 pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
+    if has_newer(a, m) { return c.newer_decorators(a, m) }
     let (key, decorators, func) = match a.nodes[m].data {
         .CField { key, decorators, .. } => (key, decorators.clone(), Option<u32>.None)
         .CMethod { key, decorators, func, .. } => (key, decorators.clone(), Option.Some(func))
@@ -41,8 +49,7 @@ pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
         return
     }
     if a.nodes[f].data is .Func { body: .None, .. } {
-        let at = a.at_sign(decorators[0])
-        c.report_over(decorators[0], .Some((at, at + 1)), 1249, "A decorator can only decorate a method implementation, not an overload.")
+        c.no_overload_decorator(a, decorators[0])
         return
     }
     let ty = if c.key_name(a, key) is .Some(name) && c.prop(a, args[0], name) is .Some(p) { c.read_type(p) } else { ANY }
@@ -55,7 +62,7 @@ pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
 /// Checks the decorators of the parameter `p`, the one at `at` of a method or constructor.
 pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) {
     let .Param { decorators, .. } = a.nodes[p].data else { return }
-    if decorators.len() == 0 { return }
+    if decorators.len() == 0 || has_newer(a, p) { return }
     let m = a.parent(a.parent(p))
     let args: Vec<u32> = if a.nodes[m].data is .CMethod { key, .. } { c.decorated(a, m, key) } else { [c.class_value(a, c.b.of[a.parent(m)]), UNDEFINED] }
     args.push(c.t.num_lit("$at", false))
@@ -63,14 +70,14 @@ pub fn Checker.param_decorators(mut c: Checker, a: syntax.Ast, p: u32, at: u64) 
 }
 
 /// What a decorator is told of a member: whose it is, and its name.
-priv fn Checker.decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> Vec<u32> {
+pub fn Checker.decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> Vec<u32> {
     let sym = c.b.of[a.parent(m)]
     let target = if is_static(a, m) { c.class_value(a, sym) } else { c.instance_of(a, sym) }
     [target, if c.key_name(a, key) is .Some(name) { c.t.str_lit(name, false) } else { STR }]
 }
 
 /// Checks a decorator as a call with arguments of these types, which gives back `want`.
-priv fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what: str, args: Vec<u32>, want: u32) {
+pub fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what: str, args: Vec<u32>, want: u32) {
     if !is_decorator_form(a, d) { c.report(d, 1497, "Expression must be enclosed in parentheses to be used as a decorator.") }
     let ty = c.expr(a, d, .None)
     if ty == ANY { return }
@@ -177,6 +184,7 @@ priv fn Checker.decorates(mut c: Checker, a: syntax.Ast, d: u32, sigs: Vec<u32>,
 
 /// Whether the parameter `p` of `func` can have decorators.
 pub fn takes_decorators(a: syntax.Ast, func: u32, p: u32) -> bool {
+    if has_newer(a, func) { return false }
     let .Func { kind: .Ctor | .Method, body: .Some(_), .. } = a.nodes[func].data else { return false }
     if !(a.nodes[a.parent(a.parent(func))].data is .Class { is_expr: false, .. }) { return false }
     a.nodes[p].data is .Param { name, .. } && !(a.nodes[name].data is .This)

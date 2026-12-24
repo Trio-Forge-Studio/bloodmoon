@@ -7,7 +7,7 @@ What Bloodmoon compiles as roblox-ts does, and what it does not compile yet.
 Functions, overloads, `this`, closures, interfaces, type aliases, generics, unions and
 narrowing, enums, optional chains, every operator roblox-ts takes, all loops, `switch`, object and
 array literals with spreads (also of mapped types, enums, namespaces and classes), `text[index]`, destructuring, templates, tagged templates, the array, string, `Map`,
-`Set` and value type (`Vector3.add`) macros, `for of` and spreads over arrays, strings, maps,
+`Set` and value type (`Vector3.add`) macros, calls of a `Function`, `for of` and spreads over arrays, strings, maps,
 sets, iterable functions, generators and `$range`, `$getModuleTree`, `new` on
 constructors, maps, sets, `Array` and value types, `throw`, `try`, JSX with function and class
 components, and `export`ed declarations.
@@ -92,8 +92,10 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
+Without `experimentalDecorators` a decorator is refused, as Roblox's declarations have no types for the
+newer ones, and so is `new.target`, on which roblox-ts fails.
 
-`as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
+`as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
 literal is checked for unknown properties at any depth, through arrays, conditionals and unions.
 
@@ -107,10 +109,10 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 ## Known differences
 
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
-  TypeScript puts them in the order it first met each type anywhere in the program: `pick` in
-  `golden/declarations/order.ts` gives `First | 1 | "text"` there, and `1 | First | "text"` here.
-  The members are the same, and so is what the type means. `node oracle/declarations.mjs --compare`
-  names the files where this shows. The cause is when the checker makes each type.
+  TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
+  still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
+  the same, and so is what the type means. `node oracle/order.mjs --compare` counts such unions and
+  names the first moment where the two part.
 - To be fixed with it: that order can reach the Luau of another project through Flamework, which
   writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
   or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
@@ -120,11 +122,11 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 - In declarations: an inferred type that is an intersection or a spread
   object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, computed names, names declared in a function, and comments between the words of a type. Write the
+  that extends an expression, class expressions and classes nothing exports, names in brackets that are not a constant or a symbol, interfaces and enums declared in a function, and comments between the words of a type. Write the
   type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
-  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's,
+  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's and `rbxts-transform-debug`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.

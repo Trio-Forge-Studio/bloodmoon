@@ -70,7 +70,7 @@ const j: undefined = undefined! as Writable<{ readonly a: 1 }>;
 // ---
 const k: undefined = undefined! as WritablePropertyNames<{ readonly a: 1; b: 2 }>;
 // ---
-type ReadonlyPropertyNames2 = keyof WritableInstanceProperties<Part>; const l: undefined = undefined! as ReadonlyPropertyNames2; // wording: shown without its alias
+type ReadonlyPropertyNames2 = keyof WritableInstanceProperties<Part>; const l: undefined = undefined! as ReadonlyPropertyNames2;
 // ---
 const m: undefined = undefined! as ExtractKeys<{ a: 1; b: "x"; c: 2 }, number>;
 // ---

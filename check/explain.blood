@@ -335,14 +335,22 @@ pub fn Checker.is_enum_type(c: Checker, ty: u32) -> bool {
     c.t.enums.lookup(owner) is .Some(whole) && whole == ty
 }
 
-/// A union's members with `undefined` first, as TypeScript keeps them.
+/// A union's members with `undefined` first and `void` after what is primitive, as TypeScript
+/// keeps them.
 priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
     let out = [i for i in items if i == UNDEFINED]
+    let owed = items.contains(VOID)
     for i in items {
+        if i == VOID { continue }
+        if owed && i > SYMBOL {
+            out.push(VOID)
+            owed = false
+        }
         // `false` was made before `true`.
         if i == TRUE && items.contains(FALSE) { out.push(FALSE) }
         if i != UNDEFINED && !out.contains(i) { out.push(i) }
     }
+    if owed { out.push(VOID) }
     out
 }
 
@@ -412,6 +420,7 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
+    if c.t.kinds[to] is .ClassOf { .. } && !(c.t.kinds[from] is .ClassOf { .. }) && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.t.prop_name(p)) }
     }

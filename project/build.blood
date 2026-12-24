@@ -4,6 +4,8 @@ namespace project
 pub struct Site {
     config: Config
     options: Options
+    /// The folder the compiler was started in.
+    here: str
     is_package: bool
     modules: str
     include: str
@@ -13,7 +15,7 @@ pub struct Site {
 
 /// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
 /// It takes over what is in `held`, and leaves there what the next build can use.
-pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let notes = Problems {}
     try { run(cmd, mut held, mut notes)? } catch {
         Refused { text, files, problems } => {
@@ -68,7 +70,7 @@ priv fn make_site(c: Config, options: Options, here: str, mut notes: Problems) -
         if found.1 is .Some(why) { notes.say(why) }
     }
     if !c.is_solution() { check_options(c, dir)? }
-    Site { config: c.clone(), options: options.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
+    Site { config: c.clone(), options: options.clone(), here: here.clone(), is_package, modules: rojo.join(rojo.parent(about), "node_modules"), include: move include, rojo: move config, out: c.text("outDir") }
 }
 
 /// Whether it is built as a package, as far as that is known before its Rojo project is read.
@@ -104,7 +106,7 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
     }
 }
 
-priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
     held.made = []
     for n in nodes {
@@ -158,7 +160,7 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
 }
 
 /// What a build of the project at `at` would write. `unwritten` is what those before it gave.
-priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: Problems) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: Problems) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, true)?
     let held = Held {}
@@ -166,7 +168,7 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
 }
 
 /// Builds the project at `at`, after those it refers to.
-priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
@@ -228,7 +230,7 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file.
-priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let (known, ahead) = begin_reading(site, unwritten, mut held)?
     // A transformer has the program read again.
@@ -282,13 +284,21 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     if missing.len() > 0 { wrong.settle()? }
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
+    let before = Before {}
     if again is .Some(start) {
-        let done = run_flamework(site, router.resolver, p, mut wrong, translator, mut finder)?
+        let done = transform(site, router.resolver, site.here, p, mut wrong, translator, mut finder)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
-        // What it left alone does not have to be parsed again.
+        // Flamework has checked it already.
+        if c.entry(FLAMEWORK) is .None { before = Before { ast: p.ast.clone(), order: p.order.clone() } }
+        // What was left alone does not have to be parsed again.
         ahead = trees_after(mut p.ast, given, done.changed)
-        p = read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead)?
+        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead)? } catch {
+            Refused { text, files, problems } => {
+                before.blame(site.options, mut wrong)?
+                fail Refused { text, files, problems }
+            }
+        }
         if site.options.write_transformed {
             for i in p.order {
                 let to = translator.transformed(p.ast.files[i].path)
@@ -300,8 +310,8 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         wrong.join(p.problems)
     }
     let order = in_turn(p, turns)
-    // Not yet for what a transformer makes, nor for declarations.
-    let now: Option<Past> = if held.is_partial && c.transformers.len() == 0 && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
+    // Not yet for declarations. What a transformer made is compared as it left it.
+    let now: Option<Past> = if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
     let kept: Option<Vec<Lowered>> = if now is .Some(known) { held.remake(c.path, known, p, router, site.options) } else { .None }
     // Declarations name the parts of unions, in the order one checker makes them.
@@ -332,7 +342,9 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     let lowered: Vec<Lowered> = []
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
     for i in order {
-        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives)))
+        let own = report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives))
+        let is_told = own.len() > 0 && before.tell(p.ast.files[i].path, site.options, mut wrong)
+        if !is_told { wrong.add(p.ast, own) }
         if !wrong.is_clear() { continue }
         let place = router.place(p.ast, i)
         place.logs_truthy = site.options.log_truthy

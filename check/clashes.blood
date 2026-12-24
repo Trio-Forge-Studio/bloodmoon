@@ -2,10 +2,14 @@ namespace check
 
 // A name that is declared twice, by things that do not merge.
 
+/// What errors call a name that is missing.
+pub const NAMELESS: str = "(Missing)"
+
 /// Reports what is declared as `name` by `decl`, which `old` has already. TypeScript points
 /// at each of the declarations.
 pub fn Bound.clash(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) {
-    let .Ident(text) = a.nodes[name].data else { return }
+    let .Ident(written) = a.nodes[name].data else { return }
+    let text = if written == "" { NAMELESS } else { written.clone() }
     let kind = b.syms[old].kind
     if kind is .Import | .Module {
         b.report_once(declared_as(a, b.syms[old].decls[0], text), 2440, "Import declaration conflicts with local declaration of '$text'.")
@@ -98,6 +102,35 @@ pub fn Bound.clash_enum(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: 
         if d != decl { b.report_once(declared_as(a, d, text), 2567, "Enum declarations can only merge with namespace or other enum declarations.") }
     }
     b.report_once(name, 2567, "Enum declarations can only merge with namespace or other enum declarations.")
+}
+
+/// Reports two things that a module exports as its default.
+pub fn Bound.clash_default(mut b: Bound, a: syntax.Ast, old: u32, new: u32) {
+    let both: Vec<u32> = [old, new]
+    let funcs = [d for d in both if a.nodes[d].data is .Func { body: .Some(_), .. }]
+    let classes = [d for d in both if a.nodes[d].data is .Class { .. }]
+    for d in both {
+        if funcs.len() == 0 || funcs.len() + classes.len() < 2 {
+            b.report_default(a, d, 2528, "A module cannot have multiple default exports.")
+            continue
+        }
+        b.report_default(a, d, 2323, "Cannot redeclare exported variable 'default'.")
+        if classes.len() == 0 {
+            b.report_default(a, d, 2393, "Duplicate function implementation.")
+        } else if d == classes[0] {
+            b.report_default(a, d, 2813, "Class declaration cannot implement overload list for 'default'.")
+        } else {
+            b.report_default(a, d, 2814, "Function with bodies can only merge with classes that are ambient.")
+        }
+    }
+}
+
+/// Reports what `export default` stands before, at the `export` when that has no name.
+priv fn Bound.report_default(mut b: Bound, a: syntax.Ast, node: u32, code: u32, move text: str) {
+    if !(a.nodes[node].data is .Func { name: .None, .. }) { return b.report_once(node, code, text) }
+    if b.diags.any({ d => d.node == node && d.code == code }) { return }
+    let start = a.nodes[node].start
+    b.diags.push(Diag { node, code, text, span: .Some((start, start + "export".len().to_u32())) })
 }
 
 pub fn Bound.report_once(mut b: Bound, node: u32, code: u32, move text: str) {

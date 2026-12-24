@@ -49,36 +49,9 @@ function declarations(file) {
 	return diagnostics.map(d => `error TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}\n`).join("");
 }
 
-/**
- * Files with a union nobody wrote whose members TypeScript met in another order than Bloodmoon
- * did, which docs/support.md lists as a difference. Nothing else in them may differ.
- * golden_tests.blood has the same list.
- */
-const REORDERED = ["golden/declarations/order.ts"];
-
-/** The text of a declaration file with the members of every union sorted, and the rest as it is. */
-function sorted(text) {
-	const source = ts.createSourceFile("a.d.ts", text, ts.ScriptTarget.ESNext, true);
-	const write = node => {
-		const parts = [];
-		node.forEachChild(c => void parts.push([c.getStart(source), c.end, write(c)]));
-		if (ts.isUnionTypeNode(node)) return parts.map(p => p[2]).sort().join(" | ");
-		let out = "";
-		let at = node.getStart(source);
-		for (const [start, end, inner] of parts) {
-			out += text.slice(at, start) + inner;
-			at = end;
-		}
-		return out + text.slice(at, node.end);
-	};
-	const lead = text.slice(0, source.getStart(source));
-	return lead + write(source) + text.slice(source.end);
-}
-
 const exe = process.env.BLOODMOON ?? path.join(here, "../bloodmoon.exe");
 let same = 0;
 let refused = 0;
-let reordered = 0;
 let differing = 0;
 for (const file of files) {
 	const theirs = declarations(file);
@@ -102,10 +75,6 @@ for (const file of files) {
 		same += 1;
 		continue;
 	}
-	if (REORDERED.includes(path.relative(path.join(here, ".."), file).replaceAll("\\", "/")) && sorted(run.stdout) === sorted(theirs)) {
-		reordered += 1;
-		continue;
-	}
 	differing += 1;
 	console.log(`# ${name}`);
 	const [x, y] = [theirs.split("\n"), run.stdout.split("\n")];
@@ -116,4 +85,4 @@ for (const file of files) {
 		shown += 1;
 	}
 }
-if (comparing) console.log(`${same} the same, ${reordered} with a union in another order, ${refused} refused, ${differing} differ`);
+if (comparing) console.log(`${same} the same, ${refused} refused, ${differing} differ`);

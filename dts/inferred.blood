@@ -83,11 +83,13 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Void => w.put("void")
         .Str => w.put("string")
         .Num => w.put("number")
+        .BigInt => w.put("bigint")
         .NonPrimitive => w.put("object")
         .Symbol => w.put("symbol")
         .UniqueSym { .. } => w.refuse("its type is a symbol of its own")
         .StrLit { value, .. } => w.put(quoted(value, false))
         .NumLit { text, .. } => w.put(text)
+        .BigLit { text, .. } => w.put("${text}n")
         .BoolLit { value, .. } => w.put("$value")
         .Param { name, .. } => w.put(name)
         .Union(items) => w.union(a, items)
@@ -175,7 +177,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
 /// order of two of those is the order it met them in.
 pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     let parts: Vec<str> = []
-    for known in [(check.STR, "string"), (check.NUM, "number")] {
+    for known in [(check.STR, "string"), (check.NUM, "number"), (check.BIGINT, "bigint")] {
         if items.contains(known.0) { parts.push(known.1.clone()) }
     }
     let both = items.contains(check.TRUE) && items.contains(check.FALSE)
@@ -188,7 +190,7 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     let enums: Vec<u32> = []
     for i in items {
         match w.c.t.kinds[i] {
-            .Str | .Num | .Symbol | .Void | .NonPrimitive | .Undefined | .Null => {}
+            .Str | .Num | .BigInt | .Symbol | .Void | .NonPrimitive | .Undefined | .Null => {}
             .BoolLit { .. } if both => {}
             .EnumLit { owner, .. } => {
                 if enums.contains(owner) { continue }
@@ -448,6 +450,22 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
                 return "'$value'"
             }
             quoted(value, false)
+        }
+        .Computed(expr) if is_entity(a, expr) => {
+            let ty = w.c.expr(a, expr, .None)
+            match w.c.t.kinds[ty].clone() {
+                .StrLit { value, .. } => if is_word(value) { value.clone() } else { quoted(value, false) }
+                .NumLit { text, .. } if !text.starts_with("-") => text.clone()
+                .UniqueSym { .. } => {
+                    if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
+                    w.need_entity(a, expr)
+                    "[${a.text(expr)}]"
+                }
+                _ => {
+                    w.refuse("the name of a property has to be worked out")
+                    p.name.clone()
+                }
+            }
         }
         _ => {
             w.refuse("the name of a property has to be worked out")

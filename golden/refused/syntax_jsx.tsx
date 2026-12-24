@@ -43,7 +43,7 @@ print(<p>{...}</p>); // differs: the message or its place
 print(<p /><b />);
 print(<p /><b /><p />);
 const a = <p /> <b />;
-print(<A.B.></A.B.>); // differs: the message or its place
+print(<A.B.></A.B.>);
 print(<n.></n.>);
 print(<n.B-c></n.B-c>);
 print(<n.B></n.C>); // differs: the message or its place

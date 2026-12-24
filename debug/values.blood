@@ -1,0 +1,186 @@
+// Translated from rbxts-transform-debug (MIT, (c) 2020 Jonathan), and changed.
+namespace debug
+
+// What the macros know of where and when the program is compiled.
+
+priv fn member_name(a: syntax.Ast, id: u32) -> str {
+    match a.nodes[id].data {
+        .Member { name, .. } => name.clone()
+        _ => ""
+    }
+}
+
+/// A number, with a second `.` where a property of it is read.
+priv fn Pass.put_number(mut w: Pass, a: syntax.Ast, id: u32, text: str) {
+    let is_read = a.nodes[a.parent(id)].data is .Member { object, opt: false, .. } && object == id
+    let whole = is_read && !text.contains(".") && !text.contains("e")
+    w.replace(a, id, if whole { "$text." } else { text.clone() }, .Whole)
+}
+
+pub fn Pass.file_property(mut w: Pass, a: syntax.Ast, id: u32) fails { Refused } {
+    let at = w.place(a, id)
+    match member_name(a, id) {
+        "filePath" => w.replace(a, id, flamework.literal(at.0), .Whole)
+        "lineNumber" => w.put_number(a, id, "${at.1}")
+        name => fail Refused { text: "Unknown file property: $name" }
+    }
+}
+
+/// What every object of JavaScript has, which the original would find.
+priv fn is_builtin(name: str) -> bool {
+    match name {
+        "constructor" | "toString" | "valueOf" | "hasOwnProperty" | "isPrototypeOf" | "propertyIsEnumerable" | "toLocaleString" | "__proto__" => true
+        _ => false
+    }
+}
+
+/// `$$package.NAME`: a value of `package.json`. An object is declared once before the statement,
+/// for each use.
+pub fn Pass.package_property(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs } fails { Refused } {
+    let name = member_name(a, id)
+    if w.about is .None { w.about = .Some(read_about(w.s.here)?) }
+    let .Some(about) = w.about.clone() else { return }
+    let value: std.json.Value = .Null
+    let .Object { keys, values } = about else { fail Refused { text: "Bloodmoon does not support a package.json that is not an object with $$package" } }
+    let is_there = false
+    for i in 0..keys.len() {
+        // The last of several is the one that counts.
+        if keys[i] == name {
+            value = values[i].clone()
+            is_there = true
+        }
+    }
+    if !is_there {
+        if is_builtin(name) { fail Refused { text: "Bloodmoon does not support $$package.$name" } }
+        return w.replace(a, id, "undefined", .Whole)
+    }
+    match value {
+        // The original leaves a list as it was, and the macro has no value then.
+        .List(_) => {}
+        .Object { .. } => {
+            let own = w.unique(name)
+            w.first.push("const $own = ${json_text(value)?};")
+            w.replace(a, id, own, .Whole)
+        }
+        .Number(_) => w.put_number(a, id, json_text(value)?)
+        _ => w.replace(a, id, json_text(value)?, .Whole)
+    }
+}
+
+priv fn read_about(here: str) -> std.json.Value needs { std.sys.Fs } fails { Refused } {
+    let path = rojo.join(here, "package.json")
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Refused { text: "$$package reads package.json in the folder the compiler was started in, and $here has none" } }
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path is not JSON" } }
+}
+
+/// A value as TypeScript, without the lists in it.
+priv fn json_text(v: std.json.Value) -> str fails { Refused } {
+    match v {
+        .Bool(b) => if b { "true" } else { "false" }
+        .Str(text) => flamework.literal(text)
+        .Number(_) => {
+            let n = v.as_f64() ?? fail Refused { text: "Bloodmoon does not support a number of package.json" }
+            if n < 0.0 { fail Refused { text: "Negative numbers should be created in combination with createPrefixUnaryExpression" } }
+            check.js_number(n)
+        }
+        .Object { keys, values } => {
+            let parts: Vec<str> = []
+            let names: Vec<str> = []
+            for i in 0..keys.len() { names.push(keys[i].clone()) }
+            for i in in_order(names) {
+                if values[i] is .List(_) { continue }
+                parts.push("    ${flamework.literal(keys[i])}: ${json_text(values[i])?}")
+            }
+            if parts.len() == 0 { "{}" } else { "{\n${std.text.join(parts, ",\n")}\n}" }
+        }
+        _ => fail Refused { text: "Unsupported in AST: object" }
+    }
+}
+
+/// The places of the keys of an object, as JavaScript goes through them: numbers first, and of
+/// one that is there again, its first place with its last value.
+priv fn in_order(keys: Vec<str>) -> Vec<u64> {
+    let last: Map<str, u64> = Map.new()
+    for i in 0..keys.len() { last.insert(keys[i].clone(), i) }
+    let numbers: Vec<(u64, u64)> = []
+    let rest: Vec<u64> = []
+    let seen: Set<str> = Set.new()
+    for k in keys {
+        if !seen.insert(k.clone()) { continue }
+        let at = last.lookup(k) ?? 0
+        let n = std.num.parse_u64(k) ?? std.u64.MAX
+        if n < 4294967295 && "$n" == k { numbers.push((n, at)) } else { rest.push(at) }
+    }
+    numbers.sort_by { x, y => x.0.cmp(y.0) }
+    let out = [n.1 for n in numbers]
+    out.append_copy(rest)
+    out
+}
+
+/// The time of this build, in milliseconds.
+priv fn Pass.clock(mut w: Pass) -> i64 needs { std.sys.Clock } {
+    if w.now is .Some(ms) { return ms }
+    let ms = std.sys.Clock.wall().ns / 1000000
+    w.now = .Some(ms)
+    ms
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ`.
+priv fn iso(ms: i64) -> str {
+    let at = std.time.utc(std.time.Timestamp { ns: ms * 1000000 })
+    let part = (ms % 1000).to_u64()
+    let digits = if part < 10 { "00$part" } else if part < 100 { "0$part" } else { "$part" }
+    "${std.time.format_civil(at, "%Y-%m-%dT%H:%M:%S")}.${digits}Z"
+}
+
+pub fn Pass.compile_time(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Clock } fails { Refused } {
+    let args = args_of(a, id)
+    let kind = if args.len() > 0 && a.nodes[args[0]].data is .Str(raw) { raw.clone() } else { "UnixTimestamp" }
+    let ms = w.clock()
+    match kind {
+        "DateTime" => w.replace(a, id, "DateTime.fromIsoDate(${flamework.literal(iso(ms))})!", .Whole)
+        "UnixTimestamp" => w.put_number(a, id, "${ms / 1000}")
+        "UnixTimestampMillis" => w.put_number(a, id, "$ms")
+        "ISO-8601" => w.replace(a, id, flamework.literal(iso(ms)), .Whole)
+        _ => fail Refused { text: "Invalid input: $$compileTime($kind)" }
+    }
+}
+
+const ALL: [str; 6] = ["Branch", "Commit", "CommitHash", "LatestTag", "ISODate", "Timestamp"]
+
+/// `$$git()`: an object with what is known of the repository, or with what is asked for.
+pub fn Pass.git_call(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } {
+    let args = args_of(a, id)
+    let asked: Vec<str> = []
+    if args.len() > 0 {
+        for x in args {
+            if a.nodes[x].data is .Str(raw) { asked.push(raw.clone()) }
+        }
+    } else if a.nodes[a.parent(id)].data is .Member { name, .. } {
+        asked.push(name.clone())
+    } else {
+        for name in ALL { asked.push(name.clone()) }
+    }
+    if w.git is .None { w.git = .Some(repository(w.s.here)) }
+    let .Some(git) = w.git.clone() else { return }
+    let props: Vec<str> = []
+    for name in ALL {
+        if !asked.contains(name) { continue }
+        let value = match name {
+            "Branch" => flamework.literal(git.branch)
+            "Commit" => flamework.literal(git.commit[0..git.commit.floor_char_boundary(std.num.min(7, git.commit.len()))])
+            "CommitHash" => flamework.literal(git.commit)
+            "LatestTag" => flamework.literal(git.tag())
+            "ISODate" => {
+                let ms = if git.date is .Some(s) { s * 1000 } else { w.clock() }
+                flamework.literal(iso(ms))
+            }
+            _ => {
+                let seconds = git.date ?? ((w.clock() + 500) / 1000)
+                "$seconds"
+            }
+        }
+        props.push("$name: $value")
+    }
+    w.replace(a, id, if props.len() == 0 { "{} as $$git" } else { "{ ${std.text.join(props, ", ")} } as $$git" }, .Cast)
+}

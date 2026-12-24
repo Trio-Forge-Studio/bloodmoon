@@ -87,6 +87,8 @@ pub fn Checker.wrong_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Vec<u32
         return
     }
     let n = given.len()
+    // TypeScript waits for the end of a list that lacks its `)`.
+    if a.nodes[id].data is .Call { .. } && !a.text(id).ends_with(")") && sigs.any({ s => n <= c.param_count(s) }) { return }
     let least = c.min_args(a, sigs[0])
     let most: u64 = 0
     // The nearest counts that would do, below and above.
@@ -166,11 +168,14 @@ pub fn Checker.no_such_prop(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, n
     if !(a.nodes[node].data is .Member { .. }) { return (2339, out) }
     let more = ""
     if c.t.is_union(ty) && ty != BOOL && !c.is_enum_type(ty) {
-        for p in c.t.parts(ty) {
+        // To TypeScript `void` comes after the other types without members of their own.
+        let parts = [p for p in c.t.parts(ty) if c.t.is_primitive(p) && p != VOID]
+        parts.append_move([p for p in c.t.parts(ty) if p == VOID])
+        parts.append_move([p for p in c.t.parts(ty) if !c.t.is_primitive(p) && p != VOID])
+        for p in parts {
             if c.prop(a, p, name) is .Some(_) || c.index_by_name(a, p, name) is .Some(_) { continue }
             more = "\n  Property '$name' does not exist on type '${c.shown(a, p)}'."
-            // `void` comes after the other types that have no members written.
-            if p != VOID { break }
+            break
         }
     }
     // It may be meant for what a promise gives.
@@ -198,6 +203,7 @@ priv fn Checker.symbol_name(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
 /// What messages call the type `ty` that `node` reads from: the class for `this`, and what a type
 /// parameter is bound to unless the property is read by `x.name`.
 pub fn Checker.named_owner(mut c: Checker, a: syntax.Ast, node: u32, ty: u32) -> u32 {
+    if c.t.kinds[ty] is .BigInt | .BigLit { .. } && !(a.nodes[node].data is .Member { .. }) { return DEFINED }
     let .Param { sym, .. } = c.t.kinds[ty] else { return ty }
     let own = c.this_types.lookup(sym) == .Some(ty)
     if a.nodes[node].data is .Member { .. } && !own { ty } else { c.base_bound(a, ty) ?? ty }
@@ -233,6 +239,7 @@ pub fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if c.t.is_stringy(ty) { return "String" }
     if c.t.is_numeric(ty) { return "Number" }
     if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }
+    if c.t.kinds[ty] is .BigInt | .BigLit { .. } { return "{}" }
     if c.t.kinds[ty] is .Param { bound: .Some(b), .. } { return c.shown_apparent(a, b) }
     c.shown(a, ty)
 }
@@ -243,7 +250,8 @@ pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
     // Names are shown without the marks of a chain.
     let name = if is_entity(a, id) { a.text(id).replace("?.", ".") } else { "" }
     if ty == UNKNOWN { return c.report(id, if name != "" { 18046 } else { 2571 }, "${if name != "" { "'$name'" } else { "Object" }} is of type 'unknown'.") }
-    let has_undefined = ty == VOID || c.has_fact(a, ty, ONLY_UNDEFINED)
+    // `void` is only asked about where it counts as missing.
+    let has_undefined = c.has_fact(a, ty, ONLY_UNDEFINED) || ty == VOID
     let has_null = c.has_fact(a, ty, ONLY_NULL)
     let step: u32 = if has_null && has_undefined { 2 } else if has_undefined { 1 } else { 0 }
     let what = if step == 2 { "'null' or 'undefined'" } else if step == 1 { "'undefined'" } else { "'null'" }

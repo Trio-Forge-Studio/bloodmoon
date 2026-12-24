@@ -82,6 +82,9 @@ pub struct Checker {
     pub number_sym: u32
     pub promise_sym: u32
     pub readonly_sym: u32 = NO_SYM
+    pub making: Moments = Moments {}
+    /// The global types that decorators miss, once each.
+    pub contexts: Set<str> = Set.new()
 }
 
 /// Checks every module of `a`.
@@ -113,6 +116,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
+    c.meet_first(a)
     c.sym_ty.insert(c.b.arguments, c.t.reference(c.b.lib_type("IArguments"), "IArguments", []))
     c.array_sym = c.b.lib_type("Array")
     c.readonly_sym = c.b.lib_type("ReadonlyArray")
@@ -152,13 +156,15 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
         }
     }
     for d in c.b.diags.clone() {
-        if c.is_lib(d.node) { continue }
+        if c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
         let meant: Option<(u32, str)> = if d.code is 2304 | 18004 | 2552 { c.member_meant(a, d.node) } else { .None }
         if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
     for d in c.fl.kept.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     for d in c.f.circles.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+    c.check_signatures(a)
+    c.repeat_at_ends(a)
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
     c.say_once(a)
 }
@@ -278,6 +284,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
             "void" => VOID
             "string" => STR
             "number" => NUM
+            "bigint" => BIGINT
             "boolean" => BOOL
             "object" => NON_PRIMITIVE
             "symbol" => SYMBOL
@@ -311,6 +318,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         let body = c.alias_body(a, id, sym, ty)
         return c.subst(a, body, formal, given)
     }
+    c.meet(a, sym)
     // Lowering asks whether it is empty, and cannot list its members then.
     let plain = given.len() == 0
     if plain { let _ = c.list_members(a, sym) }
@@ -398,7 +406,8 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         }
         .EnumMember { .. } => { let _ = c.enum_member_type(a, sym) }
         .Func { .. } => {
-            let ty = c.t.callable(c.declared_calls(a, c.b.syms[sym].decls.clone()))
+            let place = c.func_place(decl)
+            let ty = c.func_filled(place, c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
             c.merge_space(a, sym)
         }
@@ -554,6 +563,7 @@ pub fn Checker.statements(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) {
 pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.is_lib(id) { c.site = id }
     c.ops.count = 0
+    c.note_place(id)
     c.visit_point(a, id)
     match a.nodes[id].data {
         .Var { decls, .. } => {
@@ -684,7 +694,9 @@ pub fn Checker.expr_in(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u3
     let outer = c.site
     if !c.is_lib(id) { c.site = id }
     c.ops.count = 0
+    c.note_place(id)
     let ty = c.expr_type(a, id, wanted)
+    c.note_place(outer)
     ty = c.as_plain(a, ty, wanted)
     if c.meets_later(ty) { ty = ANY }
     let left = if is_kept(a, id) { ty } else { c.reduced(a, ty) }
@@ -721,7 +733,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let at = c.fl.g.at[id]
             c.flow_type(a, id, own, own, NO_NODE, at)
         }
-        .Num(text) => c.t.num_lit(text, true)
+        .Num(text) => if a.is_bigint(id) { c.t.big_lit(text, true) } else { c.t.num_lit(text, true) }
         .Str(raw) => c.t.str_lit(cooked(raw), true)
         .TplText(_) | .Tpl { .. } if a.nodes[a.parent(id)].data is .Tagged { .. } => c.strings_type(a)
         .Tagged { tag, type_args, tpl } => c.tagged(a, id, tag, type_args, tpl, wanted)
@@ -798,12 +810,14 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
                 if !c.writable(a, place) && a.nodes[place].data is .Ident(_) { return NUM }
             }
             let there = c.solid(a, expr, ty)
-            if !c.assignable(a, there, NUM) {
+            if !c.assignable(a, there, NUM) && !(c.may_be_bigint(a, there) && c.assignable(a, there, c.t.union([NUM, BIGINT]))) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
+            } else if !(a.nodes[place].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+                c.report(expr, 2357, "The operand of an increment or decrement operator must be a variable or a property access.")
             } else {
                 let _ = c.writes_chain(a, expr, 2777)
             }
-            NUM
+            c.negated(there)
         }
         .Binary { op, left, right } => c.binary(a, id, op, left, right, wanted)
         .Assign { op, left, right } => {
@@ -822,6 +836,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Spread(expr) => c.expr_in(a, expr, .None)
         .Hole => UNDEFINED
         .ImportCall(args) => c.import_call(a, id, args)
+        .Refused { why: "new.target", .. } => c.new_target(a, id)
         .Refused { kids, .. } => c.refused(a, kids)
         .Class { .. } => {
             if wanted is .Some(w) { c.class_want.insert(id, w) }
@@ -839,10 +854,25 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
         c.not_solid(a, object, ty)
         return ANY
     }
+    if c.is_bound_lost(a, ty) { return ANY }
     if !c.may_be_missing(a, ty) { return ty }
     c.not_solid(a, object, ty)
     let there = c.non_null(ty)
     if c.is_never(there) { ANY } else { there }
+}
+
+/// Whether `ty` is a type parameter whose bound names what is not there: nothing more is said of
+/// what is done with it.
+pub fn Checker.is_bound_lost(c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let at = ty
+    for _ in 0..20 {
+        let .Param { sym, bound: .Some(bound), .. } = c.t.kinds[at] else { return false }
+        if bound == ANY {
+            return c.b.syms[sym].decls.any { d => a.nodes[d].data is .TypeParam { bound: .Some(b), .. } && a.nodes[b].data is .TName { .. } | .TQualified { .. } && c.b.of[b] == NO_SYM }
+        }
+        at = bound
+    }
+    false
 }
 
 /// The type of the property `name` of `base`. `site` is the access to remember it for.
@@ -967,16 +997,20 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
             if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
-            if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
+            if a.nodes[expr].data is .Num(_) && kind is .NumLit { text, fresh } && text != "0" { return c.t.num_lit("-$text", fresh) }
+            if kind is .BigLit { text, fresh } && a.is_bigint(expr) { return c.t.big_lit("-$text", fresh) }
+            c.negated(ty)
         }
         .Plus => {
             let _ = c.solid(a, expr, ty)
+            if c.may_be_bigint(a, ty) { c.report(expr, 2736, "Operator '+' cannot be applied to type '${c.shown(a, c.base_literal(ty))}'.") }
+            if a.nodes[expr].data is .Num(_) && c.t.kinds[ty] is .NumLit { .. } { return ty }
             NUM
         }
         .BitNot => {
             if c.symbol_operand("~", expr, ty, expr, ty) { return NUM }
             let _ = c.solid(a, expr, ty)
-            NUM
+            c.negated(ty)
         }
         .Typeof => STR
         .Void => UNDEFINED
@@ -1019,10 +1053,11 @@ pub fn Checker.falsy_part(mut c: Checker, ty: u32) -> u32 {
         match kind {
             .Str => out.push(c.t.str_lit("", false))
             .Num => out.push(c.t.num_lit("0", false))
+            .BigInt => out.push(c.t.big_lit("0", false))
             .StrLit { value, .. } => {
                 if value == "" { out.push(part) }
             }
-            .NumLit { text, .. } => {
+            .NumLit { text, .. } | .BigLit { text, .. } => {
                 if text == "0" { out.push(part) }
             }
             .BoolLit { value: false, .. } | .Undefined | .Null | .Void | .Any | .Unknown => out.push(part)
@@ -1087,14 +1122,15 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         x = c.solid(a, left, x)
         y = c.solid(a, right, y)
     }
+    if c.may_be_bigint(a, x) || c.may_be_bigint(a, y) {
+        if c.bigint_operator(a, id, op, left, x, right, y) is .Some(ty) { return ty }
+    }
     match op {
         .Add => {
             if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
-            // `any` is neither here: with a text it makes one, with anything else `any`.
-            let is_any = x == ANY || y == ANY
-            if !is_any && c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
-            if (x != ANY && c.assignable(a, x, STR)) || (y != ANY && c.assignable(a, y, STR)) { return STR }
-            if is_any { return ANY }
+            if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
+            if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
+            if x == ANY || y == ANY { return ANY }
             c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
             ANY
         }
@@ -1124,8 +1160,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
         .Lt | .Gt | .Le | .Ge => {
             if c.symbol_operand(a.operator_text(id), left, x, right, y) { return BOOL }
             if x == ANY || y == ANY { return BOOL }
-            let from = c.t.widen(x)
-            let to = c.t.widen(y)
+            let from = c.compared_as(x)
+            let to = c.compared_as(y)
             let left_num = c.assignable(a, from, NUM)
             let right_num = c.assignable(a, to, NUM)
             if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
@@ -1164,7 +1200,8 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let cast = is_cast_place(a, left)
     if !cast && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .ConstEnum {
         c.node_ty[left] = ANY
-        return c.expr(a, right, .None)
+        let given = c.expr(a, right, .None)
+        return if op is .Set | .And | .Or | .Nullish { given } else { c.operator(a, id, op, left, ANY, right, given) }
     }
     let slot = if op == syntax.Op.Set { c.slot_type(a, left) } else { c.held_slot(a, left) }
     let now = if op == syntax.Op.Set { slot } else { c.reread(a, left, slot) }
@@ -1172,7 +1209,8 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     if !cast && a.nodes[target].data is .Ident(_) && !c.is_variable(target) {
         // The binder has reported it.
         c.node_ty[left] = ANY
-        return c.expr(a, right, .None)
+        let given = c.expr(a, right, .None)
+        return if op is .Set | .And | .Or | .Nullish { given } else { c.operator(a, id, op, left, ANY, right, given) }
     }
     if op is .Set | .And | .Or | .Nullish {
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
@@ -1196,10 +1234,21 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let takes = if cast { now } else { c.base_literal(now) }
     if !cast && a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
-        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }
+        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.name) is .Some(ty) { takes = c.property(a, target, ty, .None) }
     }
     if fits && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
+}
+
+/// What `<` and the like take a type for: literals and the members of enums are as good as what
+/// they are made of.
+priv fn Checker.compared_as(mut c: Checker, ty: u32) -> u32 {
+    if c.t.kinds[ty] is .Never { return ty }
+    let out: Vec<u32> = []
+    for p in c.t.parts(ty).clone() {
+        out.push(if c.is_open(p) { p } else if c.t.is_stringy(p) { STR } else if c.t.is_numeric(p) { NUM } else if c.t.kinds[p] is .BoolLit { .. } { BOOL } else { p })
+    }
+    c.t.union(out)
 }
 
 /// Reports a write to a place that is read-only. Answers whether what it is given still has
@@ -1217,6 +1266,10 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
         .Index { object, .. } => {
             let from = c.node_ty[object]
             if c.t.kinds[from] is .Space { .. } {
+                if a.nodes[target].data is .Index { index, .. } && !c.t.is_stringy(c.node_ty[index]) {
+                    c.report(target, 2542, "Index signature in type '${c.shown(a, from)}' only permits reading.")
+                    return false
+                }
                 c.report_name(a, target, 2540, "Cannot assign to '${c.accessed_name(a, target) ?? a.text(target)}' because it is a read-only property.")
                 return false
             }
