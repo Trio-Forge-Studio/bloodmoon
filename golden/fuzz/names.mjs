@@ -16,6 +16,15 @@ const LIBRARY = {
 	"number[]": [["push", "1"], ["size", ""], ["includes", "1"], ["join", "s"], ["pop", ""], ["forEach", "y => print(y)"]], "Map<string, number>": [["get", "s"], ["set", "s, 1"], ["has", "s"], ["delete", "s"]], "Set<number>": [["add", "1"], ["has", "x"], ["size", ""]],
 	string: [["size", ""], ["sub", "1, 2"], ["find", "s"], ["byte", "1"]], Instance: [["IsA", "\"Part\""], ["GetChildren", ""], ["Clone", ""], ["FindFirstChild", "s"]], Vector3: [["add", "Vector3.one"], ["Dot", "Vector3.one"], ["mul", "2"]], "Promise<number>": [["andThen", "y => y"], ["await", ""]], CFrame: [["mul", "new CFrame()"], ["GetComponents", ""]],
 };
+/** Classes of Roblox, and methods of theirs with arguments that have an effect: whether the method is
+ * read before those shows in the Luau. */
+const CLASSES = ["Instance", "Part", "Model", "BasePart", "Folder", "Player", "Humanoid", "Workspace", "Script", "GuiObject", "Tool"];
+const METHODS = [
+	["FindFirstChild", ["`${x++}`", "pick()", "(s = \"b\")"]], ["IsA", ["(s = \"b\") as \"Part\"", "pick() as \"Part\""]], ["HasTag", ["`${x++}`", "pick()"]], ["SetAttribute", ["\"a\", x++", "pick(), x++"]], ["GetAttribute", ["`${x++}`"]],
+	["WaitForChild", ["pick()", "pick(), x++", "\"a\", x++"]], ["IsDescendantOf", ["x++ > 1 ? v : game", "v"]], ["GetPropertyChangedSignal", ["`${x++}` as \"Name\""]], ["FindFirstAncestorOfClass", ["pick() as \"Model\""]], ["Clone", [""]], ["GetChildren", [""]], ["FindFirstChildWhichIsA", ["pick() as \"Part\", x++ > 1"]],
+];
+const OWN = ["interface A { FindFirstChild(name: string): number }", "interface A { extra: number }", "interface A extends Instance { extra: number }", "interface A extends Part { IsA(name: string): boolean }", "interface A extends Model { this(): this }"];
+
 /** Uses of the call `C`, and of the member `M` alone. */
 const CALLS = ["return C;", "use(C);", "C;", "const [p, q] = C as never as LuaTuple<[number, string]>; use(p, q);", "const [p] = C; use(p);", "const w = C; use(w);", "use([C]);", "use(C === undefined);", "if (C) use(x);", "use(...[C]);", "use((C as unknown) ?? 1);", "return `${C}`;", "return C[0];", "for (const y of [C]) use(y);", "const f = () => C; use(f());", "use(x > 1 ? C : 1);", "use({ a: C });"];
 const ALONE = ["use(M);", "const f = M; use(f);", "const { m: f } = v; use(f);", "use(M !== undefined);"];
@@ -48,6 +57,18 @@ export function files({ from, count, random }) {
 		};
 
 		const uses = Array.from({ length: 60 }, () => {
+			if (chance(0.2)) {
+				const [method, args] = pick(METHODS);
+				const classes = Array.from({ length: some(1, 3) }, () => pick(CLASSES));
+				const own = chance(0.35) ? pick(OWN) : "";
+				if (own) classes.push("A");
+				const type = classes.join(own && !own.includes("extends") ? " & " : pick([" | ", " | ", " | ", " & "]));
+				const shape = pick(["(v: T)", "<U extends T>(v: U)", "(v: T | undefined)", "({ v }: { v: T })"]);
+				const access = shape.includes("undefined") ? `v?.${method}` : chance(0.1) ? `v["${method}"]` : `v.${method}`;
+				const text = pick(["return C;", "C;", "use(C);", "const w = C; use(w);", "if (C) use(x);"]).replace("C", () => `${access}(${pick(args)})`);
+				const inner = `const pick = () => { x += 1; return s; }; const g = ${shape.replace(/\bT\b/, () => type)} => { ${text} }; use(g, pick);`;
+				return { text: `export function NAME(x: number, s: string, u: unknown, o: O, xs: number[]) { ${own} ${inner} }`, about: `classes: ${own} ${inner}` };
+			}
 			const given = [];
 			const library = chance(0.2) ? pick(Object.keys(LIBRARY)) : undefined;
 			const [name, fits] = library ? pick(LIBRARY[library]) : ["m", undefined];
