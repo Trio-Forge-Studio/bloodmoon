@@ -33,7 +33,7 @@ declare const named: Named;
 { const x = { ...1 }; }
 { const x = { ...true }; }
 { const x: number = { ...named }[key]; }
-{ const x: number = { ...named, a: 1 }[key]; } // differs: the message or its place
+{ const x: number = { ...named, a: 1 }[key]; }
 { const x: number = { ...named, ...named }[key]; }
 { const x = { a: 1, a: 2 }; }
 { const x = { a: 1, ["a"]: 2 }; }

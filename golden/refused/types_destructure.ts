@@ -46,8 +46,8 @@ declare const ros: readonly number[];
 { ({ id: a + 1 } = o); }
 { ({ id() {} } = o); } // differs: the message or its place
 { ({ a }); }
-{ ({ a = 1 }); } // differs: the message or its place
-{ print({ a = 1 }); } // differs: the message or its place
+{ ({ a = 1 }); }
+{ print({ a = 1 }); }
 { ([a]) = [1]; }
 { ({ id: a }) = o; }
 { [a] += [1]; } // differs: the message or its place

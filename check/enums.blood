@@ -51,8 +51,10 @@ pub fn Bound.declare_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     for m in members {
         let .EnumMember { key, .. } = a.nodes[m].data else { continue }
         let .Some(own) = member_name(a, key) else { continue }
-        if held.values.contains(own) {
+        if held.values.lookup(own) is .Some(first) {
             b.report(key, 2300, "Duplicate identifier '$own'.")
+            let .EnumMember { key: other, .. } = a.nodes[b.syms[first].decls[0]].data else { continue }
+            b.report(other, 2300, "Duplicate identifier '$own'.")
             continue
         }
         let member = b.syms.len().to_u32()
@@ -101,7 +103,7 @@ pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
         b.report(id, 2749, "'$shown' refers to a value, but is being used as a type here. Did you mean 'typeof $shown'?")
         return
     }
-    b.report(id, 2694, "Namespace '${a.text(space)}' has no exported member '$name'.")
+    b.no_export(a, id, space, owner, name, .Type)
 }
 
 /// Resolves what stands before the last `.` of a qualified type.
@@ -111,13 +113,13 @@ pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
         .Ident(name) => {
             found = b.find(name, .Space)
             if found is .Some(sym) { found = .Some(b.follow(a, id, sym, .Space)) }
-            if found is .None && name != "" { b.report(id, 2503, "Cannot find namespace '$name'.") }
+            if found is .None { b.no_space(a, id, name) }
         }
         .Member { object, name, .. } => {
             let owner = b.visit_space(a, object)
             if owner == NO_SYM { return NO_SYM }
             if b.member_of(owner, name, .Space) is .Some(held) { found = b.through(held, .Space) }
-            if found is .None { b.report(id, 2694, "Namespace '${a.text(object)}' has no exported member '$name'.") }
+            if found is .None { b.no_export(a, id, object, owner, name, .Space) }
         }
         _ => {}
     }

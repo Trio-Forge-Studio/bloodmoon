@@ -123,3 +123,6 @@ only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-erro
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.
+An unknown name or property says what TypeScript says of it: the name close to it that exists, the
+library or package it belongs to, or that it is a type used as a value. A name declared twice is an
+error at each of its declarations.

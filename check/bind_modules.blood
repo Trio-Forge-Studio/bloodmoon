@@ -533,13 +533,13 @@ pub fn Bound.passes(b: Bound, sym: u32, what: Meaning) -> bool {
 }
 
 /// Reports a name that is not there, or that is only the other kind of thing.
-pub fn Bound.unknown(mut b: Bound, id: u32, name: str, is_type: bool) {
+pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: bool) {
     if name == "" { return }
     if b.find(name, .Space) is .Some(sym) && b.syms[sym].kind is .Namespace && b.find(name, if is_type { .Type } else { .Value }) is .None {
         b.report(id, if is_type { 2709 } else { 2708 }, "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.")
     } else if b.find(name, if is_type { .Value } else { .Type }) is .None {
         if !is_type && name is "any" | "string" | "number" | "boolean" | "never" | "unknown" { return b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.") }
-        b.report(id, 2304, "Cannot find name '$name'.")
+        b.no_name(a, id, name, if is_type { .Type } else { .Value })
     } else if is_type {
         b.report(id, 2749, "'$name' refers to a value, but is being used as a type here. Did you mean 'typeof $name'?")
     } else if b.extending == .Some(id) && b.find(name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface {
@@ -628,7 +628,7 @@ priv fn Bound.visit_exported(mut b: Bound, a: syntax.Ast, id: u32, type_only: bo
         if b.find(name, .Value) is .Some(_) || b.find(name, .Type) is .Some(_) {
             b.report(id, 2661, "Cannot export '$name'. Only local declarations can be exported from a module.")
         } else {
-            b.report(id, 2304, "Cannot find name '$name'.")
+            b.no_name(a, id, name, .Value)
         }
         return
     }
@@ -669,6 +669,7 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
     let from = Remote { file, name: name.clone(), type_only: false }
     let seen: Vec<(u32, str)> = []
     let t = b.remote(from, mut seen)
+    let known = [e.name.clone() for e in b.exports[file].list if e.name != "default" && e.name != EQUALS]
     let shown = "Module '\"${a.spec_text(spec)}\"'"
     if b.exports[file].at(EQUALS) is .Some(_) {
         let seen: Vec<(u32, str)> = []
@@ -687,6 +688,8 @@ priv fn Bound.check_remote(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec
         b.report(id, 2303, "Circular definition of import alias '$name'.")
     } else if name == "default" {
         b.report(id, 1192, "$shown has no default export.")
+    } else if syntax.closest(name, known) is .Some(near) {
+        b.report(id, 2724, "'\"${a.spec_text(spec)}\"' has no exported member named '$name'. Did you mean '$near'?")
     } else if b.exports[file].at("default") is .Some(_) {
         b.report(id, 2614, "$shown has no exported member '$name'. Did you mean to use 'import $name from \"${a.spec_text(spec)}\"' instead?")
     } else if b.files[file].values.contains(name) || b.files[file].types.contains(name) {

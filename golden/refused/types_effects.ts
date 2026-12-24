@@ -56,10 +56,10 @@ declare const arr: Array<number | undefined>;
 { const f = () => { delete o.a; }; }
 { const f = () => { delete o.r; }; }
 { const f = () => { delete o.q; }; }
-{ const f = () => { delete o; }; } // differs: the message or its place
-{ const f = () => { delete i; }; } // differs: the message or its place
+{ const f = () => { delete o; }; }
+{ const f = () => { delete i; }; }
 { const f = () => { delete arr[0]; }; }
-{ const f = () => { delete arr; }; } // differs: the message or its place
+{ const f = () => { delete arr; }; }
 { const f = () => { delete n(); }; }
 { const f = () => { const x: string = delete o.a; }; }
 { const f = () => { const x: string = void 0; }; }

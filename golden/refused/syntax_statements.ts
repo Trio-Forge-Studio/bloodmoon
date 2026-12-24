@@ -111,7 +111,7 @@ f.1;
 f?.;
 f[; // differs: the message or its place
 f[]; // differs: the message or its place
-f[1; // wording: the message
+f[1;
 const x = f. ;⏎f();
 throw;
 throw⏎f();
