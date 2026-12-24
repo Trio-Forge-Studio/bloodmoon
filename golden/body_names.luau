@@ -52,9 +52,6 @@ do
 end
 local function without(cache, name)
 	cache[name] = nil
-	for key in pairs(cache) do
-		cache[key] = nil
-	end
 	return #some
 end
 return {

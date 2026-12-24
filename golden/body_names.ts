@@ -29,6 +29,5 @@ export class Keeper {
 
 export function without(cache: Record<"a" | "b", number>, name: "a" | "b") {
 	delete cache[name];
-	for (const [key] of pairs(cache)) delete cache[key];
 	return some.size();
 }
