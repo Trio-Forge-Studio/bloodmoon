@@ -60,6 +60,71 @@ priv fn declares(a: syntax.Ast, s: u32, name: str) -> bool {
     false
 }
 
+/// What the label of a case compares, after what that needs done first.
+priv fn Lower.case_test(mut l: Lower, a: syntax.Ast, mut before: Vec<luau.Stmt>, label: u32, subject: luau.Expr) -> luau.Expr {
+    let wanted = l.expr(a, mut before, label)
+    if l.might_change(a, wanted, .Some(label)) { wanted = l.keep(mut before, move wanted, "caseValue") }
+    luau.binary(subject.clone(), "==", move wanted)
+}
+
+/// The statements of a case, and whether the next one follows them. With `tells`, `fell` says so.
+priv fn Lower.case_body(mut l: Lower, a: syntax.Ast, id: u32, fell: luau.Expr, tells: bool) -> (Vec<luau.Stmt>, bool) {
+    let .Case { stmts, .. } = a.nodes[id].data else { return ([], true) }
+    let real: Vec<u32> = []
+    for s in stmts {
+        if !(a.nodes[s].data is .Empty) { real.push(s) }
+    }
+    let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, id, stmts) }
+    let n = body.len()
+    while n > 0 && body[n - 1] is .Comment(_) { n -= 1 }
+    let falls = !ends_final(body[0..n].clone())
+    if falls && tells { body.push(.Assign { target: fell.clone(), op: "=", value: .True }) }
+    (move body, falls)
+}
+
+/// `default` with cases after it: they are all tested before it is chosen, but not when the case
+/// before it goes on into it. Answers whether `fell` is needed.
+priv fn Lower.default_first(mut l: Lower, a: syntax.Ast, mut code: Vec<luau.Stmt>, cases: Vec<u32>, subject: luau.Expr, fell: luau.Expr, falls_in: bool) -> bool {
+    let picked = l.temp("case")
+    let tests: Vec<(Vec<luau.Stmt>, luau.Expr)> = []
+    for i in 1..cases.len() {
+        let .Case { cond: .Some(label), .. } = a.nodes[cases[i]].data else { continue }
+        let before: Vec<luau.Stmt> = []
+        let holds = l.case_test(a, mut before, label, subject)
+        tests.push((move before, move holds))
+    }
+    let chosen: Vec<luau.Stmt> = []
+    for i in 0..tests.len() {
+        let before = tests[i].0.clone()
+        let is_open = luau.unary("not", picked.clone())
+        let holds = tests[i].1.clone()
+        if i > 0 && before.len() == 0 { holds = luau.binary(is_open.clone(), "and", move holds) }
+        let first = before.len() == 0
+        before.push(.If { cond: move holds, yes: [.Assign { target: picked.clone(), op: "=", value: luau.number(i.to_i64() + 1) }], no: [], chained: false })
+        if i == 0 || first { chosen.append_move(move before) } else { chosen.push(.If { cond: move is_open, yes: move before, no: [], chained: false }) }
+    }
+    if falls_in { chosen = [.If { cond: luau.unary("not", fell.clone()), yes: chosen.clone(), no: [], chained: false }] }
+    let bodies: Vec<luau.Stmt> = []
+    let (body, falls) = l.case_body(a, cases[0], fell, true)
+    let needs_flag = falls
+    bodies.push(.If { cond: luau.unary("not", picked.clone()), yes: move body, no: [], chained: false })
+    for i in 1..cases.len() {
+        let tells = i + 1 < cases.len()
+        let holds = luau.binary(picked.clone(), "==", luau.number(i.to_i64()))
+        if falls { holds = luau.binary(fell.clone(), "or", move holds) }
+        let (own, goes_on) = l.case_body(a, cases[i], fell, tells)
+        bodies.push(.If { cond: move holds, yes: move own, no: [], chained: false })
+        falls = goes_on
+        if falls && tells { needs_flag = true }
+    }
+    code.push(.Local { names: [picked.clone()], values: [] })
+    code.append_move(move chosen)
+    // Above the tests they would hide a variable that those compare.
+    for c in cases { l.push_hoists(mut code, c) }
+    code.append_move(move bodies)
+    needs_flag
+}
+
 /// A `switch` becomes a loop that runs once, so `break` still works.
 pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, mut done: Vec<luau.Stmt>, expr: u32, cases: Vec<u32>) {
     let value = l.expr(a, mut out, expr)
@@ -72,13 +137,17 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
     for i in 0..cases.len() {
         let .Case { cond, stmts } = a.nodes[cases[i]].data else { continue }
         let .Some(label) = cond else {
-            code.append_move(l.statements(a, cases[i], stmts))
+            if i + 1 < cases.len() {
+                if l.default_first(a, mut code, cases[i..].clone(), subject, fell, falls_in) { needs_flag = true }
+            } else {
+                let body = l.statements(a, cases[i], stmts)
+                l.push_hoists(mut code, cases[i])
+                code.append_move(move body)
+            }
             break
         }
         let before: Vec<luau.Stmt> = []
-        let wanted = l.expr(a, mut before, label)
-        if l.might_change(a, wanted, .Some(label)) { wanted = l.keep(mut before, move wanted, "caseValue") }
-        let holds = luau.binary(subject.clone(), "==", move wanted)
+        let holds = l.case_test(a, mut before, label, subject)
         if falls_in {
             if before.len() > 0 {
                 before.push(.Assign { target: fell.clone(), op: "=", value: move holds })
@@ -88,17 +157,11 @@ pub fn Lower.switch_statement(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stm
                 holds = luau.binary(fell.clone(), "or", move holds)
             }
         }
-        let real: Vec<u32> = []
-        for s in stmts {
-            if !(a.nodes[s].data is .Empty) { real.push(s) }
-        }
-        let body = if real.len() == 1 && a.nodes[real[0]].data is .Block(inner) { l.statements(a, real[0], inner) } else { l.statements(a, cases[i], stmts) }
-        falls_in = !ends_final(body)
-        // Only another `case` reads the flag.
-        if falls_in && i + 1 < cases.len() && a.nodes[cases[i + 1]].data is .Case { cond: .Some(_), .. } {
-            body.push(.Assign { target: fell.clone(), op: "=", value: .True })
-            needs_flag = true
-        }
+        // What comes last and is no `case` needs no flag.
+        let tells = i + 1 < cases.len() && (i + 2 < cases.len() || a.nodes[cases[i + 1]].data is .Case { cond: .Some(_), .. })
+        let (body, falls) = l.case_body(a, cases[i], fell, tells)
+        falls_in = falls
+        if falls && tells { needs_flag = true }
         code.append_move(move before)
         l.push_hoists(mut code, cases[i])
         code.push(.If { cond: move holds, yes: move body, no: [], chained: false })
