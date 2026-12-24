@@ -43,8 +43,8 @@ let a: A. ;
 let a: A.1;
 let a: A["b";
 let a: A[;
-let a: import("a"; // differs: the message or its place
-let a: import(a); // differs: the message or its place
+let a: import("a";
+let a: import(a);
 let a: `a${number`;
 let a: `a${}`;
 let a: - ;

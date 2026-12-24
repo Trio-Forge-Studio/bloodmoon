@@ -23,8 +23,10 @@ pub struct Writer {
     pub bodies: Vec<u32> = []
     /// The declaration being written, which is blamed for what cannot be.
     pub at: u32 = 0
-    /// By module name: what stands for it, when the project's `paths` do not hold for its users.
-    pub modules: Map<str, str> = Map.new()
+    pub naming: Naming = Naming {}
+    /// How many `import()` types what is being written is an argument of. roblox-ts does not look
+    /// there for modules to call by their place.
+    pub inside: u64 = 0
     /// Object types and signatures being written, to notice one that holds itself.
     pub open: Vec<u32> = []
     /// Aliases an inferred type may come from, once something asks.
@@ -46,10 +48,9 @@ pub struct Done {
     pub checker: check.Checker
 }
 
-/// The declarations of file `at` of `a`. `modules` has other names for some it imports, and
-/// `strips` is for `stripInternal`.
-pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move modules: Map<str, str>, strips: bool) -> Done {
-    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), modules: move modules, strips }
+/// The declarations of file `at` of `a`. `strips` is for `stripInternal`.
+pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move naming: Naming, strips: bool) -> Done {
+    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), naming: move naming, strips }
     // What is written can need more, which is then written too.
     loop {
         let before = w.needed.len()
@@ -106,7 +107,7 @@ pub fn Writer.echo(mut w: Writer, a: syntax.Ast, id: u32) {
 }
 
 /// Writes a module name, which is a string.
-pub fn Writer.spec(mut w: Writer, a: syntax.Ast, id: u32) { if w.modules.lookup(a.spec_text(id)) is .Some(other) { w.put(quoted(other, true)) } else { w.echo(a, id) } }
+pub fn Writer.spec(mut w: Writer, a: syntax.Ast, id: u32) { if w.inside == 0 && w.naming.modules.lookup(a.spec_text(id)) is .Some(other) { w.put(quoted(other, true)) } else { w.echo(a, id) } }
 
 // ---- Statements ----
 
@@ -523,6 +524,7 @@ priv fn Writer.pattern(mut w: Writer, a: syntax.Ast, name: u32, exported: bool, 
 /// What follows the name of a variable.
 priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>, init: Option<u32>, is_const: bool) {
     if ty is .Some(t) {
+        if is_const && w.imports_literal(a, t) { return }
         w.put(": ")
         w.written(a, t)
         return
@@ -539,6 +541,16 @@ priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>
     if init is .Some(e) { w.of_value(a, e, given) } else { w.of_type(a, given) }
 }
 
+/// As `literal`, for the type written as `typeof import("x").v`. Every other type someone writes
+/// is for good what it says.
+pub fn Writer.imports_literal(mut w: Writer, a: syntax.Ast, node: u32) -> bool {
+    let at = node
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    if !(a.nodes[at].data is .TImport { is_typeof: true, .. }) { return false }
+    let ty = w.c.type_node(a, at)
+    w.literal(a, ty)
+}
+
 /// Writes ` = value` for what holds one literal for good, and says whether it did.
 pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
     let text = match w.c.t.kinds[ty] {
@@ -547,6 +559,7 @@ pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
         .BoolLit { value, fresh: true } => "$value"
         .EnumLit { owner, member, fresh: true, .. } => {
             let space = w.name_of(a, owner, .Value)
+            if space.starts_with("import(") { w.refuse("its value is of an enum that this file does not name") }
             let dot = member.find(".") ?? 0
             "$space${member[dot..]}"
         }

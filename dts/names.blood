@@ -3,7 +3,7 @@ namespace dts
 // Which names the declarations use, and what an inferred type can call the things it names.
 
 /// The list of statements that declares what `node` is part of: a file or a body.
-priv fn home_of(a: syntax.Ast, node: u32) -> u32 {
+pub fn home_of(a: syntax.Ast, node: u32) -> u32 {
     let at = a.parent(node)
     while !(a.nodes[at].data is .File(_) | .Block(_)) && at != a.parent(at) { at = a.parent(at) }
     at
@@ -58,12 +58,13 @@ priv fn Writer.stands_for(w: Writer, name: str, what: check.Meaning) -> u32 {
 }
 
 /// How the place being written can name `sym`. Notes the use. Refuses what it cannot name,
-/// where TypeScript would write `import("./file").Name` or an error.
+/// where TypeScript would write an error.
 pub fn Writer.name_of(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> str {
     let found = w.find_name(a, sym, what)
     if found is .Some(name) { return name }
+    if w.reach(a, sym, what) is .Some(name) { return name }
     let name = w.c.b.syms[sym].name.clone()
-    w.refuse("its type uses `$name`, which this file does not name")
+    if !w.report_unnamed(a, sym) { w.refuse("its type uses `$name`, which this file does not name") }
     name
 }
 
@@ -108,6 +109,11 @@ priv fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
         if w.c.b.member_of(whole, name, what) == .Some(sym) {
             w.need(a, near)
             return .Some("$other.$name")
+        }
+        // Its file may export it by another name.
+        if home == check.NO_SYM && w.renamed(a, whole, sym) is .Some(there) {
+            w.need(a, near)
+            return .Some("$other.$there")
         }
     }
     if home != check.NO_SYM {

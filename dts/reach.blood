@@ -1,0 +1,168 @@
+// Translated from TypeScript's checker.ts and moduleSpecifiers.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// `import("./file").Name`: what an inferred type calls something of a file that the one being
+// written does not import it from.
+
+/// How the project calls its modules in declarations.
+pub struct Naming {
+    /// By module name: what stands for it, when the project's `paths` do not hold for its users.
+    pub modules: Map<str, str> = Map.new()
+    /// Every module goes by the place of its file, for the same reason.
+    pub by_place: bool = false
+    /// `rootDirs` give places other names.
+    pub has_roots: bool = false
+    /// The project's folder.
+    pub dir: str = ""
+}
+
+/// A file that exports something: its name for it, and the module name of the file.
+priv struct Way {
+    file: u32
+    name: str
+    spec: str
+}
+
+/// Text that names `sym` through the file that exports it. None when Bloodmoon is not sure of
+/// what TypeScript would write.
+pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> {
+    let s = w.c.b.syms[sym].clone()
+    if s.kind is .TypeParam || s.decls.len() == 0 { return .None }
+    let decl = s.decls[0]
+    let home = a.file_of(decl).to_u32()
+    if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
+    if s.home != check.NO_SYM {
+        let .Some(outer) = w.reach(a, s.home, .Space) else { return .None }
+        return .Some("$outer.${s.name}")
+    }
+    if a.nodes[decl].data is .File(_) || home_of(a, decl) != a.files[home].root { return .None }
+    let .Some(own) = w.way(a, home, sym, what) else { return .None }
+    let ways: Vec<Way> = [own]
+    // Those that the file imports come before all others.
+    for id in a.specs(w.file) {
+        if a.files[w.file].links.lookup(a.spec_text(id)) is .Some(to) && w.way(a, to, sym, what) is .Some(other) { ways.push(other) }
+    }
+    if ways.len() == 1 {
+        for i in 0..a.files.len() {
+            if i != w.file && i != home.to_u64() && a.files[i].origin is .Module | .Package && w.way(a, i.to_u32(), sym, what) is .Some(other) { ways.push(other) }
+        }
+    }
+    let best: u64 = 0
+    let ties = false
+    for i in 0..ways.len() {
+        if ways[i].spec == "" { return .None }
+        let order = compare_specs(ways[i].spec, ways[best].spec)
+        if order is .Less {
+            best = i
+            ties = false
+        } else if order is .Equal && best != 0 && ways[i].file != ways[best].file {
+            ties = true
+        }
+    }
+    if ties || ways[best].name == "" { return .None }
+    let to = ways[best].file
+    let shown = if w.naming.by_place && w.inside == 0 && !in_package(a.files[to].path) { place_of(a.files[w.file].path, a.files[to].path, true) } else { ways[best].spec.clone() }
+    .Some("import(${quoted(shown, true)}).${ways[best].name}")
+}
+
+/// What `file` exports `sym` as, if it does. The name is "" when there is more than one, or when
+/// the file is what it exports.
+priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Meaning) -> Option<Way> {
+    let found: Vec<str> = []
+    if w.c.b.exports[file].at(check.EQUALS) is .Some(_) {
+        let seen: Vec<(u32, str)> = []
+        let t = w.c.b.exported(file, check.EQUALS, mut seen)
+        if t.value != sym && t.ty != sym && t.space != sym { return .None }
+        return .Some(Way { file, name: "", spec: w.spec_of(a, file) })
+    }
+    for name in w.c.b.names_of(file) {
+        let seen: Vec<(u32, str)> = []
+        let t = w.c.b.exported(file, name, mut seen)
+        if t.value == sym || t.ty == sym || t.space == sym { found.push(name.clone()) }
+    }
+    if found.len() == 0 { return .None }
+    .Some(Way { file, name: if found.len() == 1 { found[0].clone() } else { "" }, spec: w.spec_of(a, file) })
+}
+
+/// The first name the module `whole` exports `sym` as.
+pub fn Writer.renamed(w: Writer, a: syntax.Ast, whole: u32, sym: u32) -> Option<str> {
+    if !(w.c.b.syms[whole].kind is .Module) { return .None }
+    let file = a.file_of(w.c.b.syms[whole].decls[0]).to_u32()
+    for name in w.c.b.names_of(file) {
+        // TypeScript passes over a default that is something with a name of its own.
+        if name == "default" && w.c.b.exports[file].at(name) is .Some(i) && (w.c.b.exports[file].list[i].from is .Some(_) || w.c.b.is_listed(w.c.b.exports[file].list[i])) { continue }
+        let seen: Vec<(u32, str)> = []
+        let t = w.c.b.exported(file, name, mut seen)
+        if t.value == sym || t.ty == sym || t.space == sym { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// Reports a type of another file that nothing exports, as TypeScript does where a variable or
+/// the result of a function has it. Answers whether it did.
+pub fn Writer.report_unnamed(mut w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let s = w.c.b.syms[sym].clone()
+    let is_variable = a.nodes[w.at].data is .Decl { .. }
+    // The members of a class would be written instead.
+    if s.kind is .TypeParam | .Class || s.home != check.NO_SYM || !(is_variable || a.nodes[w.at].data is .Func { name: .Some(_), ret: .None, .. }) { return false }
+    let decl = s.decls[0]
+    let home = a.file_of(decl)
+    if home == w.file || !(a.files[home].origin is .Module | .Package) || home_of(a, decl) != a.files[home].root { return false }
+    for i in 0..a.files.len() {
+        if a.files[i].origin is .Module | .Package && w.way(a, i.to_u32(), sym, .Type) is .Some(_) { return false }
+    }
+    for d in w.diags {
+        if d.node == w.at { return true }
+    }
+    let rest = "has or is using name '${s.name}' from external module \"${check.without_ext(a.files[home].path)}\" but cannot be named."
+    let own = match a.nodes[w.at].data {
+        .Decl { name, .. } => a.text(name)
+        _ => ""
+    }
+    w.diags.push(if is_variable { check.Diag { node: w.at, code: 4023, text: "Exported variable '$own' $rest" } } else { check.Diag { node: w.at, code: 4058, text: "Return type of exported function $rest" } })
+    true
+}
+
+/// What the file being written would import `file` as. "" when Bloodmoon does not know.
+priv fn Writer.spec_of(w: Writer, a: syntax.Ast, file: u32) -> str {
+    for id in a.specs(w.file) {
+        let name = a.spec_text(id)
+        if a.files[w.file].links.lookup(name) == .Some(file) { return name }
+    }
+    let path = a.files[file].path.clone()
+    if in_package(path) { return a.files[file].module_name.clone() }
+    if w.naming.has_roots || !rojo.is_under(path, w.naming.dir) { return "" }
+    place_of(a.files[w.file].path, path, false)
+}
+
+priv fn in_package(path: str) -> bool { path.contains("/node_modules/") }
+
+/// The way from one file to another. `whole` keeps the name `index`.
+priv fn place_of(from: str, to: str, whole: bool) -> str {
+    let stem = to.clone()
+    for e in [".d.ts", ".tsx", ".ts"] {
+        if to.ends_with(e) {
+            stem = to[0..to.len() - e.len()].clone()
+            break
+        }
+    }
+    let near = rojo.relative(rojo.parent(from), stem)
+    if !near.starts_with(".") { near = "./$near" }
+    if !whole && near.ends_with("/index") { near[0..near.len() - "/index".len()].clone() } else { near }
+}
+
+/// A package before a file of the project, then the one with fewer parts.
+priv fn compare_specs(x: str, y: str) -> Ordering {
+    if x.starts_with(".") != y.starts_with(".") { return if y.starts_with(".") { .Less } else { .Greater } }
+    let n = parts_in(x)
+    let m = parts_in(y)
+    if n < m { .Less } else if n == m { .Equal } else { .Greater }
+}
+
+priv fn parts_in(spec: str) -> u64 {
+    let n: u64 = 0
+    for i in (if spec.starts_with("./") { 2u64 } else { 0 })..spec.len() {
+        if spec.byte(i) == '/' { n += 1 }
+    }
+    n
+}

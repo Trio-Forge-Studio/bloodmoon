@@ -1,0 +1,134 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `import("x").T`, which names a type of another file without importing it, and
+// `typeof import("x").v`, the type of a value there.
+
+/// What the file `spec` names is as a whole.
+priv fn Bound.whole(b: Bound, a: syntax.Ast, spec: u32) -> Meant {
+    let seen: Vec<(u32, str)> = []
+    b.remote(Remote { file: linked(a, spec), name: EQUALS.clone(), type_only: false }, mut seen)
+}
+
+/// Resolves the type `import("x").N.T`.
+pub fn Bound.visit_import_type(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .TImport { path, names, args, is_typeof } = a.nodes[id].data else { return }
+    b.visit_all(a, args)
+    // The parser reported it, but it is still read as a type.
+    if a.nodes[path].data is .Ident(name) && b.find(name, .Type) is .None { b.unknown(a, path, name, true) }
+    // The checker looks for values, which may be properties of one.
+    if !b.has_module(a, path) || is_typeof { return }
+    let t = b.whole(a, path)
+    if t.lost { return }
+    if names.len() == 0 {
+        if t.ty != NO_SYM && b.through(t.ty, .Type) is .Some(sym) {
+            b.of[id] = sym
+            return
+        }
+        let name = a.spec_text(path)
+        b.report(id, 1340, "Module '$name' does not refer to a type, but is used as a type here. Did you mean 'typeof import('$name')'?")
+        return
+    }
+    let owner = t.space
+    let shown = b.full_name(a, if owner != NO_SYM { owner } else if t.ty != NO_SYM { t.ty } else { t.value })
+    for i in 0..names.len() {
+        let what = if i + 1 < names.len() { Meaning.Space } else { Meaning.Type }
+        let name = a.text(names[i])
+        let found: Option<u32> = .None
+        if b.member_of(owner, name, what) is .Some(held) { found = b.through(held, what) }
+        let .Some(sym) = found else {
+            // One the file takes from where there is no such thing is an error there.
+            if i > 0 || !b.is_lost(linked(a, path), name) { b.report(names[i], 2694, "Namespace '$shown' has no exported member '$name'.") }
+            return
+        }
+        b.of[names[i]] = sym
+        shown = if i == 0 { b.name_in(a, linked(a, path), name, sym) } else { b.full_name(a, sym) }
+        owner = sym
+    }
+    b.of[id] = owner
+}
+
+/// Whether `file` exports `name`, but nothing stands behind it.
+priv fn Bound.is_lost(b: Bound, file: u32, name: str) -> bool {
+    let seen: Vec<(u32, str)> = []
+    b.exports[file].at(name) is .Some(_) && b.exported(file, name, mut seen).lost
+}
+
+/// `sym` with the namespaces and the file it is exported from, as TypeScript's messages have it.
+priv fn Bound.full_name(b: Bound, a: syntax.Ast, sym: u32) -> str {
+    let s = b.syms[sym].clone()
+    let file = a.file_of(s.decls[0]).to_u32()
+    if s.kind is .Module { return "\"${without_ext(a.files[file].path)}\"" }
+    if s.home != NO_SYM { return "${b.full_name(a, s.home)}.${s.name}" }
+    if b.exports[file].at(s.name) is .Some(i) && b.exports[file].list[i].from is .None && !b.is_listed(b.exports[file].list[i]) {
+        return "\"${without_ext(a.files[file].path)}\".${s.name}"
+    }
+    s.name
+}
+
+/// As `full_name`, for what `file` exports as `name`: when it takes that from elsewhere, the
+/// name is still its own.
+priv fn Bound.name_in(b: Bound, a: syntax.Ast, file: u32, name: str, sym: u32) -> str {
+    let .Some(i) = b.exports[file].at(name) else { return b.full_name(a, sym) }
+    let e = b.exports[file].list[i].clone()
+    if name == EQUALS { b.full_name(a, sym) } else if e.from is .Some(_) || b.is_listed(e) { "\"${without_ext(a.files[file].path)}\".$name" } else { b.full_name(a, sym) }
+}
+
+/// The type `import("x")...` stands for. TypeScript never lets it wait, as it does names.
+pub fn Checker.import_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let .TImport { names, args, is_typeof, .. } = a.nodes[id].data else { return ANY }
+    if is_typeof { return c.import_query(a, id) }
+    let sym = c.b.of[id]
+    if sym == NO_SYM { return ANY }
+    let name = if names.len() > 0 { a.text(names[names.len() - 1]) } else { c.b.syms[sym].name.clone() }
+    c.named_now(a, id, name, args)
+}
+
+priv fn Checker.import_query(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let .TImport { path, names, args, .. } = a.nodes[id].data else { return ANY }
+    let file = linked(a, path)
+    if file == NO_SYM || !has_own_names(a, file.to_u64()) { return ANY }
+    if args.len() > 0 { return c.unsupported_type(id, "type arguments after `typeof`") }
+    let t = c.b.whole(a, path)
+    if t.lost { return ANY }
+    if t.value == NO_SYM {
+        let name = a.spec_text(path)
+        if names.len() == 0 {
+            c.report(id, 1339, "Module '$name' does not refer to a value, but is used as a value here.")
+        } else {
+            c.report(names[0], 2694, "Namespace '${c.b.full_name(a, t.ty)}' has no exported member '${a.text(names[0])}'.")
+        }
+        return ANY
+    }
+    let shown = c.b.full_name(a, t.value)
+    let ty = ANY
+    let first: u64 = 0
+    if names.len() > 0 && c.b.exports[file].at(EQUALS) is .None {
+        // A value counts though it is exported as a type.
+        let name = a.text(names[0])
+        let seen: Vec<(u32, str)> = []
+        let held = c.b.exported(file, name, mut seen)
+        if held.lost && c.b.is_lost(file, name) { return ANY }
+        if held.value == NO_SYM {
+            c.report(names[0], 2694, "Namespace '$shown' has no exported member '$name'.")
+            return ANY
+        }
+        ty = c.symbol_type(a, held.value)
+        shown = c.b.name_in(a, file, name, held.value)
+        first = 1
+    } else {
+        ty = c.symbol_type(a, t.value)
+    }
+    for i in first..names.len() {
+        if ty == ANY { return ANY }
+        let name = a.text(names[i])
+        let .Some(p) = c.prop(a, ty, name) else {
+            c.report(names[i], 2694, "Namespace '$shown' has no exported member '$name'.")
+            return ANY
+        }
+        ty = c.read_type(p)
+        shown = "$shown.$name"
+    }
+    // `typeof v` would forget that this may be a literal still to be widened. TypeScript does not here.
+    ty
+}
