@@ -78,6 +78,9 @@ you start, and use `blood test -k TEXT` while working.
 ## Pull requests
 
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
+- `main` takes only pull requests, squashed, whose last commit has "blood check, lint, test" green on
+  GitHub (`.github/workflows/checks.yml`). It runs by itself at each push, in about two minutes, on Linux.
+  Conformance, Windows and timings are not in it.
 - Before merging: rebase on `origin/main`, then run `blood test`, `blood check`,
   `blood lint` and `node golden/conformance.mjs` on the result. `blood test` does not see what
   the last one does: when it says LOST for something `main` still has right, fix it first, or
