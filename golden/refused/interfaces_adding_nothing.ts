@@ -99,4 +99,4 @@ loose({} as FromPoint | Plain);
 { const f: { x: string } = {} as OverPlain; }
 { class C { [name: string]: number; x = 1; } const f: C = point; }
 { function g<T>(t: T) { interface In extends Point {} tight({} as In); } }
-{ function g<T>(t: T) { interface In { t: T } interface Out extends In {} tight({} as Out); } } // wording: a type declared in a function is written without the type parameters of that function
+{ function g<T>(t: T) { interface In { t: T } interface Out extends In {} tight({} as Out); } }
