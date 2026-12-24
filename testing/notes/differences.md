@@ -15,6 +15,8 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 - The hooks of a TestEZ block in which every test is skipped do not run, so they cannot fail.
 - A module that fails to load gives its own error to all who require it. Roblox says "Requested module experienced an
   error while loading" to them, which matters to a test that looks at that text.
+- With fake timers, a thread given to `task.delay` runs, `runAllTimers` runs in order what timers add before others, and stops
+  after 100000 timers. On Roblox the first fails, the second can skip or repeat a timer, and the third never ends.
 
 ## Fails here, can pass on Roblox
 
@@ -31,6 +33,11 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 - A spy on a method gets the object as its first argument: `expect(spy).toHaveBeenCalledWith(object, 1)`.
 - In Jest on Roblox a test gets the context first and `done` second: `it("name", (context, done) => ...)`. A test of `each`
   gets its values, then the context, and never `done`.
+- `jest.mock` needs the function that gives the mock, and only changes what is required after it: an `import` at the top of
+  the spec has already run. `jest.requireMock`, `jest.runAllTicks`, `jest.setTimeout` and `jest.retryTimes` do not exist.
+- `jest.globalEnv` has `print`, `warn` and `math.random`, and nothing else can be mocked with it.
+- With fake timers `task.spawn`, `task.defer`, the old `wait` and `spawn`, and the events of `RunService` stay real, and
+  `task.cancel` only cancels what fake timers have set.
 - `%#` in the title of an `each` counts from 1.
 - One error inside a `describe` of Jest, and no test of the file runs. In TestEZ those declared before it do.
 

@@ -3,14 +3,6 @@
 -- `jest.fn()` answers two values, as on Roblox: the mock, a table that can be called and that has
 -- `mockReturnValue` and the others, and a plain function that calls it, for code that wants a function.
 
--- What needs the machine that loads modules. core.luau or host.luau can put its own in their place.
-local ELSEWHERE = {
-	"mock", "unmock", "doMock", "dontMock", "setMock", "requireActual", "requireMock", "resetModules",
-	"isolateModules", "useFakeTimers", "useRealTimers", "clearAllTimers", "getTimerCount", "setSystemTime",
-	"getRealSystemTime", "runAllTicks", "runAllTimers", "runOnlyPendingTimers", "advanceTimersByTime",
-	"advanceTimersToNextTimer", "setEngineFrameTime", "getEngineFrameTime",
-}
-
 -- With `self` in front or not: roblox-ts writes `mock.mockClear()`, unless other declarations say otherwise.
 local function either(owner, f)
 	return function(...)
@@ -177,7 +169,57 @@ local function make(host)
 		return mock, call
 	end
 
-	local jest = {}
+	-- The globals that Jest on Roblox can mock are mocks from the start, which do what they always did.
+	local global_mocks = {}
+	local function mocked_global(original)
+		local mock, call
+		mock, call = new(original, function()
+			mock.mockImplementation(original)
+		end)
+		local about = mocks[mock]
+		local reset = about.reset
+		function about.reset()
+			reset()
+			mock.mockImplementation(original)
+		end
+		return mock, call
+	end
+	-- `library` is "" for the globals themselves.
+	local function global_library(names, originals, library: string, inner)
+		local own = {}
+		for name in names do
+			own[name] = names[name]
+		end
+		local object = setmetatable({}, {
+			__index = function(_, name)
+				if inner and inner[name] then
+					return inner[name]
+				elseif originals[name] and own[name] then
+					return originals[name]
+				end
+				error(`Jest does not yet support mocking the {library}{tostring(name)} global.`, 2)
+			end,
+		})
+		global_mocks[object] = own
+		return object
+	end
+	local global_env
+	if host.env then
+		local env = host.env
+		local originals = { print = env.print, warn = env.warn }
+		local names, random = {}, nil
+		names.print, env.print = mocked_global(env.print)
+		names.warn, env.warn = mocked_global(env.warn)
+		local originals_of_math = env.math
+		local library = table.clone(env.math)
+		random, library.random = mocked_global(env.math.random)
+		env.math = table.freeze(library)
+		global_env = global_library(names, originals, "", {
+			math = global_library({ random = random }, originals_of_math, "math."),
+		})
+	end
+
+	local jest = { globalEnv = global_env }
 
 	function jest.fn(implementation)
 		return new(implementation)
@@ -194,6 +236,10 @@ local function make(host)
 	-- Calls of a method have the object as the first argument, as on Roblox: `object:method(1)` is
 	-- `toHaveBeenCalledWith(object, 1)`.
 	function jest.spyOn(object, name, access)
+		local own = global_mocks[object]
+		if own then
+			return own[name] or error(spied(name, nil), 0)
+		end
 		if access ~= nil then
 			error("jest.spyOn with an access type is not supported, as in Jest on Roblox", 0)
 		elseif host.typeof(object) == "Instance" then
@@ -273,12 +319,6 @@ local function make(host)
 			spies[place].restore()
 		end
 		return jest
-	end
-
-	for _, name in ELSEWHERE do
-		jest[name] = function()
-			error(`jest.{name} is not supported yet by \`bloodmoon test\``, 0)
-		end
 	end
 
 	-- The host puts `useFakeTimers` and its other fields in by assignment, so they are looked up when called.

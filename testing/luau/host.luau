@@ -15,15 +15,37 @@ local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
-local make_core = require("./core")
-local failure = require("./failure")
-local make_expect = require("./expect").make
-local make_chain = require("./chain").make
-local make_coroutine = require("./coroutines")
-local make_mock = require("./mock").make
-local make_modules = require("./modules").make
-local make_show = require("./show").make
-local make_world = require("./roblox")
+-- Where a function of a script that Lune loaded comes from: `[string "/a/b"]`.
+local OWN = string.match(string.gsub(debug.info(1, "s") :: string, '^%[string "(.*)"%]$', "%1"), "^(.*)[/\\]") or "."
+
+-- Our own modules are loaded here and not by Lune's `require`, which compiles them to machine code: that takes much
+-- longer than a run of tests gets back from it.
+local own: { [string]: any } = {}
+local function own_module(path: string): any
+	if own[path] == nil then
+		local file, dir = path .. ".luau", string.match(path, "^(.*)/") :: string
+		if not fs.isFile(file) then
+			file, dir = path .. "/init.luau", path
+		end
+		local code = luau.compile("local require = ...; " .. fs.readFile(file), { optimizationLevel = 2, debugLevel = 1 })
+		own[path] = luau.load(code, { debugName = "=" .. path, codegenEnabled = false })(function(name: string): any
+			local self = string.match(name, "^@self/(.*)")
+			return own_module(if self then `{dir}/{self}` else `{string.match(path, "^(.*)/")}/{string.match(name, "^%./(.*)")}`)
+		end)
+	end
+	return own[path]
+end
+
+local make_core = own_module(OWN .. "/core")
+local failure = own_module(OWN .. "/failure")
+local make_expect = own_module(OWN .. "/expect").make
+local make_chain = own_module(OWN .. "/chain").make
+local make_coroutine = own_module(OWN .. "/coroutines")
+local make_mock = own_module(OWN .. "/mock").make
+local make_modules = own_module(OWN .. "/modules").make
+local make_show = own_module(OWN .. "/show").make
+local make_timers = own_module(OWN .. "/timers").make
+local make_world = own_module(OWN .. "/roblox")
 
 local job = serde.decode("json", fs.readFile(process.args[1]))
 -- What Luau itself gives every script. The rest is the world's, or an error.
@@ -224,12 +246,20 @@ end
 -- file it was read from. With `--watch`, a spec runs again when one of them has changed.
 local names: { [string]: string } = {}
 
+-- `jest.useFakeTimers().mock(...)`: those of `jest` that give `jest` itself.
+local RETURNS_ITSELF: { [string]: boolean } = {}
+for _, name in { "mock", "doMock", "setMock", "unmock", "dontMock", "resetModules", "isolateModules", "useFakeTimers", "useRealTimers" } do
+	RETURNS_ITSELF[name] = true
+end
+
 local function run_spec(path: string)
 	local began = os.clock()
 	names = {}
 	local output: { any } = {}
 	local world = make_world({
+		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
 		is_server = true,
+		is_client = true,
 		now = os.clock,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
@@ -245,13 +275,21 @@ local function run_spec(path: string)
 
 	local host: any = {
 		typeof = world.typeof,
+		-- The real one, as the program's may be faked.
 		task = env.task,
 		now = os.clock,
 		wait_for = world.wait_for,
-		waiting = world.waiting,
 		seconds = job.seconds,
 		env = env,
 	}
+	local timers = make_timers(host)
+	host.waiting = function(): { string }
+		local waits = world.waiting()
+		for _, reason in timers.waiting() do
+			table.insert(waits, reason)
+		end
+		return waits
+	end
 	host.show = make_show(host).line
 	local expected = make_expect(host)
 	host.expect = expected
@@ -297,7 +335,18 @@ local function run_spec(path: string)
 		return luau.load(code_of(source, name), { debugName = "=" .. name, environment = env, injectGlobals = false })
 	end
 	host.failure_of = core.failure_of
-	env.require = make_modules(host).require
+	local modules = make_modules(host)
+	env.require = modules.require
+	for _, family in { timers.jest, modules.jest } do
+		for name, run in family do
+			mocks.jest[name] = if RETURNS_ITSELF[name]
+				then function(...)
+					run(...)
+					return mocks.jest
+				end
+				else run
+		end
+	end
 
 	local function find(at: any, is_it: (string) -> boolean): any
 		local source = world.source_of(at)
@@ -325,6 +374,26 @@ local function run_spec(path: string)
 		return if runtime then runtime.Promise else nil
 	end
 
+	-- The files of TestEZ for a whole folder: `init.spec`, whose hooks are around all specs in it. The outermost first.
+	local function load_around(module: any)
+		local folder = if module.Name == "init.spec" then module.Parent.Parent else module.Parent
+		local found = {}
+		while folder and folder ~= root do
+			local init = folder:FindFirstChild("init.spec")
+			local source = init and world.source_of(init)
+			if source and not string.find(texts[source] or "", "jest-globals", 1, true) then
+				table.insert(found, 1, init)
+			end
+			folder = folder.Parent
+		end
+		for _, init in found do
+			local value = env.require(init)
+			if type(value) == "function" then
+				core.around(value)
+			end
+		end
+	end
+
 	local function load_spec(module: any)
 		-- The code of a package asks `_G` for the runtime library, where `TS.import` leaves it for each module it
 		-- loads. Nothing imported the spec, so it is left there before.
@@ -335,6 +404,7 @@ local function run_spec(path: string)
 			end
 			env._G[module] = runtime
 		end
+		load_around(module)
 		local value = env.require(module)
 		if type(value) == "function" then
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
@@ -353,6 +423,7 @@ local function run_spec(path: string)
 	local module = find(root, function(source)
 		return source == path
 	end)
+	host.spec = module
 	if not module then
 		add("the Rojo project has no place for this file")
 	else
@@ -366,7 +437,7 @@ local function run_spec(path: string)
 			return is_loaded
 		end, 30)
 		if how ~= "done" then
-			local waits = world.waiting()
+			local waits = host.waiting()
 			add(if how == "stuck"
 				then `the file never ends loading. {if #waits > 0 then `It waits for {table.concat(waits, ", ")}, and nothing` else "Nothing"} that is left can still go on.`
 				else "the file takes more than 30 seconds to load")
