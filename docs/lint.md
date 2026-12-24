@@ -73,22 +73,41 @@ the real one says of the files in `golden/lint`, and the tests compare.
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
 | `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
+| `roblox-ts/no-any` | error | | yes |
 | `roblox-ts/no-array-pairs` | error | yes | |
+| `roblox-ts/no-enum-merging` | off, refused | | |
+| `roblox-ts/no-export-assignment-let` | off, refused | | |
+| `roblox-ts/no-for-in` | error | | yes |
+| `roblox-ts/no-function-expression-name` | error | | yes |
+| `roblox-ts/no-get-set` | off, refused | | |
+| `roblox-ts/no-implicit-self` | error | | yes |
+| `roblox-ts/no-invalid-identifier` | off, refused | | |
+| `roblox-ts/no-namespace-merging` | off, refused | | |
 | `roblox-ts/no-null` | error | | yes |
 | `roblox-ts/no-object-math` | error | yes | yes |
 | `roblox-ts/no-post-fix-new` | error | yes | yes |
 | `roblox-ts/no-preceding-spread-element` | off, refused | | |
+| `roblox-ts/no-private-identifier` | error | | yes |
 | `roblox-ts/no-undeclared-scope` | off, refused | | |
+| `roblox-ts/no-unsupported-syntax` | off, refused | | |
+| `roblox-ts/no-user-defined-lua-tuple` | error | | yes |
+| `roblox-ts/no-value-typeof` | off, refused | | |
 | `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
 | `roblox-ts/size-method` | error | yes | yes |
 
 "Refused" means that the compiler refuses what the rule is about, with or without the linter, and that
 the rule has no fix to add to that. The plugin has these on. Here they wait until the settings name them.
-Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`.
+Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`. It also takes
+`[a, ...b] = list`, which `no-unsupported-syntax` is against, and a namespace of types beside a value of its
+name, which `no-namespace-merging` and `no-enum-merging` are against.
 
-Options: `roblox-ts/prefer-get-players` takes `{ "validateType": true }`, to go by the type and not by the
-name `Players`.
+Options, as in the plugin:
+
+- `roblox-ts/no-any`: `{ "fixToUnknown": false }` to have no fix.
+- `roblox-ts/no-user-defined-lua-tuple`: `{ "shouldFix": false }` to have no fix, and
+  `{ "allowTupleMacro": true }` to allow `$tuple`.
+- `roblox-ts/prefer-get-players`: `{ "validateType": true }`, to go by the type and not by the name `Players`.
 
 Other differences:
 
@@ -116,6 +135,15 @@ same, also in its spaces.
 - `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
   `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
   `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+- `no-any`: none where `unknown` does not do for `any`: in the parameters of a function type, as in
+  `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and `any extends T ? A : B`,
+  and for a cast to `any` in a place that asks for a type.
+- `no-for-in`: `for ((k) in (o))` becomes `for ((k) of (o))`, not `for ((k of o))`, and `for (k in a, b)` becomes
+  `for (k of (a, b))`. Comments between the two stay.
+- `no-function-expression-name`: none for a function that uses its own name, such as one that calls itself.
+  `function*name() {}` becomes `function*() {}`, not `function() {}`.
+- `no-implicit-self`: none for `a:(b)()`, `a:new B()` and `a:"b".c()`, where no name follows the colon. A comment
+  beside the colon stays.
 - `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
   `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
   `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
@@ -123,6 +151,14 @@ same, also in its spaces.
 - `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
   `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
   `new` after all, such as `{ new: any }`.
+- `no-private-identifier`: none for a name that an interface called like the class has too, and none for `#new`
+  and `#__index`, which the compiler keeps to itself.
+- `no-user-defined-lua-tuple`: `(a) as LuaTuple<[T]>` becomes `(a)`, not `(a`, and stays where `a` is not known to
+  fit without the cast. `$tuple((a, b))` becomes `[(a, b)]`, and comments in the parentheses stay. None where
+  the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
+  `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
+  interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
 - `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or where the
   file has another `task`.
