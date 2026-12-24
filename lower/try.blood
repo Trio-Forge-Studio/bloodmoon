@@ -63,11 +63,16 @@ pub fn Lower.continue_statement(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<lua
     [.Return([l.ts(id, "TRY_CONTINUE")])]
 }
 
-/// A `continue` of the closest loop around `id`, after what that loop does before each. A
-/// `switch` is a loop in Luau too.
-priv fn Lower.go_on(l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
-    let at = id
+/// A `continue` of the closest loop around the statement `id`, after what that loop does before
+/// each. A `switch` is a loop in Luau too: a flag tells what comes after it to go on from there.
+pub fn Lower.go_on(mut l: Lower, a: syntax.Ast, id: u32) -> Vec<luau.Stmt> {
+    let at = a.parent(id)
     while !(a.nodes[at].data is .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Switch { .. } | .File(_)) { at = a.parent(at) }
+    if a.nodes[at].data is .Switch { .. } {
+        let flag = l.leaving.lookup(at) ?? l.temp("continue")
+        l.leaving.insert(at, flag.clone())
+        return [.Assign { target: move flag, op: "=", value: .True }, .Break]
+    }
     let out = l.finishers.lookup(at) ?? []
     out.push(.Continue)
     out
@@ -136,7 +141,7 @@ priv fn Lower.after_try(mut l: Lower, a: syntax.Ast, id: u32, uses: TryUses, exi
         if (uses.breaks || uses.continues) && !(uses.returns && from_return) { cases.push((.Nil, [.Return([exit.clone()])])) }
     } else {
         if uses.breaks { cases.push((l.ts(id, "TRY_BREAK"), [.Break])) }
-        if uses.continues { cases.push((l.ts(id, "TRY_CONTINUE"), l.go_on(a, up))) }
+        if uses.continues { cases.push((l.ts(id, "TRY_CONTINUE"), l.go_on(a, id))) }
     }
     // The last case is whatever is left.
     let at = cases.len() - 1
