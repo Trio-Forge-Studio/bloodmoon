@@ -409,13 +409,20 @@ pub fn Checker.finish(mut c: Checker, a: syntax.Ast, ty: u32) {
     }
 }
 
+/// Whether a function type has a return type that was not read yet.
+priv fn Checker.waits(c: Checker, ty: u32) -> bool {
+    let .Object(shape) = c.t.kinds[ty] else { return false }
+    c.t.shapes[shape].calls.any { s => c.t.sigs[s].pending }
+}
+
 /// Property `i` of the own shape of `sym`, as `receiver` has it.
 priv fn Checker.received(mut c: Checker, a: syntax.Ast, sym: u32, own: u32, i: u64, args: Vec<u32>, receiver: u32) -> Prop {
     let p = c.settled(a, own, i)
     let params = c.formal(a, sym)
     let actual = args.clone()
-    // Reading what a method returns may be the first to need `this`.
-    if a.nodes[p.decl].data is .CMethod { .. } && c.this_types.lookup(sym) != Option<u32>.Some(receiver) { c.finish(a, p.ty) }
+    // What a method returns may be the first to need `this`. It is not read here: asking for a
+    // method does not make its type depend on what it returns.
+    if a.nodes[p.decl].data is .CMethod { .. } && c.waits(p.ty) { let _ = c.self_type(a, sym) }
     if c.this_types.lookup(sym) is .Some(own_this) && own_this != receiver {
         params.push(own_this)
         actual.push(receiver)
