@@ -30,6 +30,8 @@ pub struct Checker {
     pub node_prop: Map<u32, u32>
     /// `noUncheckedIndexedAccess`
     pub unchecked: bool = false
+    /// `noImplicitAny` is off: what has no type is `any`, and nobody says so.
+    pub loose_any: bool = false
     /// The private members something reads.
     pub touched: Set<u32> = Set.new()
     /// By property of an object literal: the type its context wants there.
@@ -115,6 +117,7 @@ pub fn start(a: syntax.Ast) -> Checker {
     }
     for f in a.files {
         if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
+        if f.origin == syntax.Origin.Module && f.rules.loose_any { c.loose_any = true }
         if f.origin == syntax.Origin.Module && f.rules.exact { c.t.missing = MISSING }
     }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
@@ -490,7 +493,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
     let plain = a.nodes[name].data is .Ident(_)
     let outside = a.nodes[a.parent(a.parent(name))].data is .Var { mods, .. } && (mods.exported || mods.declared)
     let unset = init is .None || (init is .Some(e) && c.is_undefined(a, e))
-    if plain && !outside && ((!is_const && unset) || (init is .Some(e) && is_empty_array(a, e))) {
+    if plain && !outside && !c.loose_any && ((!is_const && unset) || (init is .Some(e) && is_empty_array(a, e))) {
         // Its type follows what is assigned to it.
         let held = if unset { AUTO } else { c.auto_array }
         c.bind_types(a, name, held)
@@ -930,11 +933,8 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if base == ANY || c.is_never(base) { return base }
     if by == SILENT { return by }
     if c.is_generic_index(a, by) {
-        if c.only_by_string(a, base, by) is .Some(held) { return held }
-        if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) {
-            c.check_open_read(a, id, base, ty)
-            return ty
-        }
+        if c.only_by_string(a, base, by) is .Some(held) { return if c.reads_unsure(a, id) { c.maybe(held) } else { held } }
+        if c.fits_keys(a, base, by) && c.access_by(a, base, by, c.reads_unsure(a, id)) is .Some(ty) { return ty }
         c.report(id, 2536, "Type '${c.shown(a, by)}' cannot be used to index type '${c.shown(a, base)}'.")
         return ANY
     }
@@ -1258,7 +1258,14 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     let takes = if cast { now } else { c.base_literal(now) }
     if !cast && a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
-        if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.name) is .Some(ty) { takes = c.property(a, target, ty, .None) }
+        if c.prop(a, owner, name) is .Some(p) {
+            let known = c.read_type(p)
+            if c.taken_by(a, owner, p.name) is .Some(ty) {
+                takes = c.property(a, target, ty, .None)
+            } else if c.t.without_missing(known) != known {
+                takes = c.property(a, target, c.t.without_missing(known), .None)
+            }
+        }
     }
     if fits && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result

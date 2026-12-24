@@ -210,6 +210,14 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         c.fill_early(a, given)
         c.fill_early(a, wanted)
     }
+    // Two uses of one alias are told apart by their arguments, however deep the types go.
+    if c.alias_pair(a, given, wanted) is .Some(pair) {
+        for i in 0..pair.args.len() {
+            let turned = if pair.how.get_cloned(i) is .Some(v) { v & INDEPENDENT == 0 && v & BIVARIANT == CONTRAVARIANT } else { false }
+            if turned { c.match_contra(a, pair.args[i], pair.wanted[i], mut m) } else { c.match_in(a, pair.args[i], pair.wanted[i], mut m) }
+        }
+        return
+    }
     if given == wanted {
         let held: Vec<u32> = match c.t.kinds[given] {
             .Union(items) | .Inter(items) => items.clone()
@@ -255,6 +263,16 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
     if want is .Access { object, index } {
         if c.simpler(a, target) is .Some(s) && s != target {
             c.match_in(a, source, s, mut m)
+            return
+        }
+        // `(T & { a: string })[K]` is `T[K] & { a: string }[K]` here, though not elsewhere.
+        if c.is_generic_index(a, index) && c.t.kinds[object] is .Inter(_) | .Union(_) {
+            let whole = c.t.is_union(object)
+            let out: Vec<u32> = []
+            for i in if whole { c.t.parts(object) } else { c.t.inter_parts(object) } {
+                if c.access_by(a, i, index, c.t.unsure.contains(target)) is .Some(held) { out.push(held) }
+            }
+            if out.len() > 0 { c.match_in(a, source, if whole { c.t.union(out) } else { c.t.intersection(out) }, mut m) }
             return
         }
         if have is .Access { object: from, index: by } {
@@ -400,6 +418,23 @@ priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets:
         }
     }
     for t in bare { c.match_with(a, source, t, NAKED, mut m) }
+    // `T & (X | Y)` is a union of intersections by now: `T` may still be all of the source.
+    if bare.len() == 0 && c.shared_param(targets, m.params) is .Some(t) { c.match_with(a, source, t, NAKED, mut m) }
+}
+
+/// The one of `params` that is a member of each of `types`, all of them intersections.
+priv fn Checker.shared_param(c: Checker, types: Vec<u32>, params: Vec<u32>) -> Option<u32> {
+    let found: Option<u32> = .None
+    for t in types {
+        let .Inter(items) = c.t.kinds[t] else { return .None }
+        let first: Option<u32> = .None
+        for i in items {
+            if first is .None && params.contains(i) { first = .Some(i) }
+        }
+        if first is .None || (found is .Some(_) && found != first) { return .None }
+        found = first
+    }
+    found
 }
 
 priv fn Checker.match_cond(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
@@ -887,6 +922,13 @@ pub fn Checker.at_bounds(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if own.len() == 0 { return sig }
     let limits: Vec<u32> = []
     for p in own { limits.push(c.base_bound(a, p) ?? UNKNOWN) }
+    if limits.any({ l => c.t.mentions(l, own) }) {
+        // One may be bound by another, and by itself: `S extends S[]` is `any[]`.
+        let first = limits.clone()
+        for _ in 1..own.len() { limits = [c.subst(a, l, own, first) for l in limits] }
+        let gone: Vec<u32> = Vec.filled(own.len(), ANY)
+        limits = [c.subst(a, l, own, gone) for l in limits]
+    }
     c.subst_sig(a, sig, own, limits)
 }
 
