@@ -251,7 +251,7 @@ const judge = p => {
 	if (right.found.length === 0) {
 		// It stops before it compiles, for how the project is set up. So must Bloodmoon.
 		r.detail.push(plain(right.said).trim().slice(0, 600));
-		const words = s => plain(s).replace(/error TS roblox-ts:/g, "").replace(/\W+/g, " ").trim();
+		const words = s => plain(s).replace(/error( TS roblox-ts)?:/g, "").replace(/\W+/g, " ").trim();
 		if (!ours.ok && words(right.said) === words(ours.said)) return { ...r, causes: new Map(), is: "same refusals" };
 		return { ...r, is: "roblox-ts stops" };
 	}
