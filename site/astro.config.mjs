@@ -90,6 +90,7 @@ export default defineConfig({
 						page("How TypeScript becomes Luau", "typescript-to-luau"),
 						page("Rojo projects", "rojo"),
 						page("Flamework", "flamework"),
+						page("Transformers", "transformers"),
 						page("JSX", "jsx"),
 					],
 				},

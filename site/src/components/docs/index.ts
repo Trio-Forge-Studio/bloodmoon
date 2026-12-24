@@ -6,3 +6,4 @@ export { default as RepoFile } from "./RepoFile.astro";
 export { default as Usage } from "./Usage.astro";
 export { default as OptionList } from "./OptionList.astro";
 export { default as Messages } from "./Messages.astro";
+export { default as SetAside } from "./SetAside.astro";

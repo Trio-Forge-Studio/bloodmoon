@@ -161,6 +161,8 @@ export interface Conformance {
 	files: [number, number];
 	cases: [number, number];
 	snippets: [number, number];
+	/** Cases and snippets left aside on purpose because they only compile under `@ts-nocheck`. */
+	nocheck: number;
 }
 
 export function conformance(): Conformance | undefined {
@@ -171,7 +173,8 @@ export function conformance(): Conformance | undefined {
 		if (!m) throw new Error(`golden/conformance.txt has no line for ${label}`);
 		return [+m[1], +m[2]];
 	};
-	return { files: pick("files"), cases: pick("cases"), snippets: pick("snippets") };
+	const nocheck = text.split("\n").filter((l) => /^on purpose\s/.test(l) && l.includes("@ts-nocheck")).length;
+	return { files: pick("files"), cases: pick("cases"), snippets: pick("snippets"), nocheck };
 }
 
 /** How many output fixtures there are, Flamework's included. */
