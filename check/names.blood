@@ -36,12 +36,13 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     c.too_early(a, id, sym)
     if c.in_own_pattern(a, id, sym) { return ANY }
     let raw = c.symbol_type(a, sym)
+    if sym == c.b.arguments { return raw }
     if kind is .Func | .Class | .Namespace | .Module | .Enum | .ConstEnum | .EnumMember || c.meets_later(raw) { return raw }
     if c.pattern_part(a, sym, id) is .Some(part) { raw = part }
     let use_ = target_of(a, id)
     // The binder reports the assignment.
     if use_ != Assigned.No && kind is .Const { return ANY }
-    if use_ == Assigned.Definite { return c.settled_auto(raw) }
+    if use_ == Assigned.Definite { return c.settled_auto(if is_like_update(a, id) { c.base_literal(raw) } else { raw }) }
     let ty = c.read_as(a, id, raw, wanted)
     let root = root_of(a, decl)
     let is_param = a.nodes[root].data is .Param { .. }
@@ -88,6 +89,15 @@ pub fn Checker.identifier(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     // roblox-ts refuses arrays of `any`, but not one that is still growing.
     if grows { return found }
     if use_ == Assigned.Compound { c.base_literal(found) } else { c.settled_auto(found) }
+}
+
+/// Whether `id` names a variable whose type follows what is assigned to it. TypeScript does
+/// not take what is written there for `any`.
+pub fn Checker.follows_writes(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = a.skip_down(id)
+    if !(a.nodes[at].data is .Ident(_)) || c.b.of[at] == NO_SYM { return false }
+    let raw = c.sym_ty.lookup(c.b.of[at]) ?? ANY
+    raw == AUTO || raw == c.auto_array
 }
 
 /// `any` and `any[]` for the types that follow assignments.
@@ -205,6 +215,7 @@ pub fn home_of(a: syntax.Ast, id: u32) -> u32 {
 pub fn Checker.too_early(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let kind = c.b.syms[sym].kind
     if kind is .Class { c.class_too_early(a, id, sym) }
+    if kind is .Param { c.param_too_early(a, id, sym) }
     if c.b.syms[sym].lib || !(kind is .Const | .Let) || declared_before(a, c.b.syms[sym].decls[0], id) || is_ambient(a, c.b.syms[sym].decls[0]) { return }
     // A `var` is there from the start of its function.
     let root = root_of(a, c.b.syms[sym].decls[0])

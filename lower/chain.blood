@@ -43,9 +43,9 @@ priv fn split(a: syntax.Ast, id: u32) -> (Vec<Item>, u32) {
                     }
                 }
             }
-            // `a?.b!.c` is still one chain.
+            // `a?.b!.c` is still one chain, but `a?.b!?.c` is two.
             .NonNull(expr) => {
-                if !is_chained(a, expr) { break }
+                if !check.is_chain(a, at) { break }
                 at = expr
             }
             _ => break
@@ -95,7 +95,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     // What runs once the object is there: a computed key, then the test of the member.
     let body: Vec<luau.Stmt> = []
     if compound {
-        takes_self = l.takes_self(a, item.access, l.c.node_ty[item.access])
+        takes_self = l.takes_self(a, item.access, l.type_of(a, item.access))
         let is_super = a.nodes[a.children(item.access)[0]].data is .Super
         if item.call_opt && takes_self {
             if is_super {
@@ -122,7 +122,7 @@ pub fn Lower.steps(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, items: 
     let inside: Vec<luau.Stmt> = []
     let next: luau.Expr = .None
     if compound && item.call_opt {
-        if l.macro_of(a, item.access) is .Some(_) {
+        if l.called_macro(a, item.access) is .Some(_) {
             l.refuse(item.node, rbxts.NO_OPTIONAL_MACRO_CALL)
             return .None
         }
@@ -347,7 +347,7 @@ pub fn Lower.member_call(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, i
     if a.nodes[access].data is .Index { index, .. } { l.not_any(a, index) }
     l.not_any(a, access)
     if a.nodes[object].data is .Super { return l.super_call(a, mut out, id, access, args) }
-    if l.macro_of(a, access) is .Some(found) { return l.macro_call(a, mut out, id, access, move base, args, .Some(found)) }
+    if l.called_macro(a, access) is .Some(found) { return l.macro_call(a, mut out, id, access, move base, args, .Some(found)) }
     let from = move base
     let key: luau.Expr = .None
     if a.nodes[access].data is .Member { name, .. } {

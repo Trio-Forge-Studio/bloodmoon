@@ -1,0 +1,51 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What a list of type parameters may say of its own parameters.
+
+/// Reports the parameters of `params` whose bounds lead back to them, and the defaults that
+/// name themselves or what comes after them.
+pub fn Checker.param_list_rules(mut c: Checker, a: syntax.Ast, params: Vec<u32>) {
+    for i in 0..params.len() {
+        let .TypeParam { bound, fallback, .. } = a.nodes[params[i]].data else { continue }
+        if bound is .Some(b) {
+            let own = c.type_param(a, params[i])
+            let seen: Vec<u32> = []
+            if c.t.kinds[own] is .Param { bound: .Some(limit), .. } && c.bound_reaches(limit, own, mut seen) {
+                c.report(b, 2313, "Type parameter '${c.t.show(own)}' has a circular constraint.")
+            }
+        }
+        if fallback is .Some(f) {
+            let later: Vec<u32> = []
+            for p in params[i..] { later.push(c.name_sym(a, p)) }
+            c.names_none(a, f, later)
+        }
+    }
+}
+
+/// Whether the bound `ty` is `own`, or something that is bound by it.
+priv fn Checker.bound_reaches(c: Checker, ty: u32, own: u32, mut seen: Vec<u32>) -> bool {
+    if ty == own { return true }
+    match c.t.kinds[ty] {
+        .Param { bound: .Some(limit), .. } => {
+            if seen.contains(ty) { return false }
+            seen.push(ty)
+            c.bound_reaches(limit, own, mut seen)
+        }
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if c.bound_reaches(i, own, mut seen) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Reports where the type `id` names one of the parameters `later`.
+priv fn Checker.names_none(mut c: Checker, a: syntax.Ast, id: u32, later: Vec<u32>) {
+    if a.nodes[id].data is .TName { .. } && c.b.of[id] != NO_SYM && later.contains(c.b.of[id]) {
+        c.report(id, 2744, "Type parameter defaults can only reference previously declared type parameters.")
+    }
+    for i in a.children(id) { c.names_none(a, i, later) }
+}

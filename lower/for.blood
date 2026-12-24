@@ -146,6 +146,8 @@ priv fn Lower.numeric_for(mut l: Lower, a: syntax.Ast, id: u32) -> Option<Vec<lu
         if is_written(a, r) { return .None }
     }
     let out: Vec<luau.Stmt> = []
+    // roblox-ts does not look at the name here. One that Luau has not makes it crash.
+    if !luau.is_name(a.text(name)) { l.check_name(a, name) }
     let var = l.declared(a, name)
     let from = l.expr(a, mut out, first)
     let to = l.expr(a, mut out, limit)
@@ -178,7 +180,10 @@ priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
         if l.uses(a, sym, init).len() > 0 { text.push("Copy") }
         l.renamed.insert(sym, l.temp(text))
     }
-    for d in decls { l.declaration(a, mut out, d) }
+    for d in decls {
+        if a.nodes[d].data is .Decl { name, .. } { l.check_name(a, name) }
+        l.declaration(a, mut out, d)
+    }
     let finish: Vec<luau.Stmt> = []
     for name in copied {
         let sym = l.c.b.of[name]
@@ -197,7 +202,8 @@ priv fn Lower.needs_copy(mut l: Lower, a: syntax.Ast, sym: u32, id: u32, update:
         if is_written(a, r) && !(update is .Some(u) && a.within(r, u)) { return true }
         let at = r
         while at != id {
-            if a.nodes[at].data is .Func { .. } { return true }
+            // For roblox-ts the decorators and the key of a method are inside it.
+            if a.nodes[at].data is .Func { .. } | .CMethod { .. } | .MethodDef { .. } | .Accessor { .. } { return true }
             at = a.parent(at)
         }
     }

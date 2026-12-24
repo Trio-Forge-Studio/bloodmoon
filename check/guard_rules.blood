@@ -1,0 +1,107 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What TypeScript asks of `x is T` and `asserts x`, of the calls that rely on them, and of the
+// keys of index signatures.
+
+/// Checks the guard `id`, of the parameter `name` and the type `ty` when it has one.
+pub fn Checker.guard_rules(mut c: Checker, a: syntax.Ast, id: u32, name: str, ty: Option<u32>) {
+    let func = a.parent(id)
+    let .Func { params, ret: .Some(ret), .. } = a.nodes[func].data else { return }
+    if ret != id { return }
+    if a.nodes[a.parent(func)].data is .MNew(_) | .TNew { .. } | .Accessor { .. } | .MAccessor { .. } {
+        c.report(id, 1228, "A type predicate is only allowed in return type position for functions and methods.")
+        return
+    }
+    if name == "this" { return }
+    for p in params {
+        let .Param { name: own, rest, .. } = a.nodes[p].data else { continue }
+        let .Ident(text) = a.nodes[own].data else { continue }
+        if text != name { continue }
+        if rest {
+            c.report_over(id, guarded_place(a, id, name), 1229, "A type predicate cannot reference a rest parameter.")
+        } else if ty is .Some(t) && c.b.of[own] != NO_SYM {
+            let given = c.type_node(a, t)
+            let limit = c.symbol_type(a, c.b.of[own])
+            if c.assignable(a, given, limit) { return }
+            let why = c.explain(a, given, limit, 2322)
+            c.report(t, 2677, "A type predicate's type must be assignable to its parameter's type.\n  ${why.1.replace("\n", "\n  ")}")
+        }
+        return
+    }
+    let place = guarded_place(a, id, name)
+    for p in params {
+        if a.nodes[p].data is .Param { name: own, .. } && binds(a, own, name) {
+            c.report_over(id, place, 1230, "A type predicate cannot reference element '$name' in a binding pattern.")
+            return
+        }
+    }
+    c.report_over(id, place, 1225, "Cannot find parameter '$name'.")
+}
+
+/// Whether a pattern has a variable `name`.
+priv fn binds(a: syntax.Ast, pattern: u32, name: str) -> bool {
+    let .ObjPat(items) | .ArrPat(items) = a.nodes[pattern].data else { return false }
+    for i in items {
+        let .PatItem { name: own, .. } = a.nodes[i].data else { continue }
+        if (a.nodes[own].data is .Ident(text) && text == name) || binds(a, own, name) { return true }
+    }
+    false
+}
+
+/// Where the guard `id` names its parameter.
+priv fn guarded_place(a: syntax.Ast, id: u32, name: str) -> Option<(u32, u32)> {
+    let from = a.nodes[id].start
+    if a.nodes[id].data is .TAsserts { .. } { from += 7 }
+    let at = a.files[a.file_of(id)].text.find_from(name, from.to_u64()) ?? { return .None }
+    .Some((at.to_u32(), (at + name.len()).to_u32()))
+}
+
+/// Checks that the statement `id` can rely on what the function it calls asserts.
+pub fn Checker.assertion_rules(mut c: Checker, a: syntax.Ast, id: u32) {
+    let .Call { callee, opt: false, .. } = a.nodes[id].data else { return }
+    // One that `?.` may skip asserts nothing.
+    if !(a.nodes[a.parent(id)].data is .Eval(_)) || c.t.kinds[c.node_ty[id]] is .Union(_) { return }
+    let .Some(sig) = c.node_sig.lookup(id) else { return }
+    if !(asserted(a, c.t.sigs[sig].node) is .Some(_) || asserts_this(a, c.t.sigs[sig].node)) { return }
+    if !all_names(a, callee) {
+        c.report(callee, 2776, "Assertions require the call target to be an identifier or qualified name.")
+    } else if c.effect_of(a, id) is .None {
+        c.report(callee, 2775, "Assertions require every name in the call target to be declared with an explicit type annotation.")
+    }
+}
+
+/// Whether `id` is `a.b.c`.
+priv fn all_names(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) | .This | .Super => true
+        .Paren(e) => all_names(a, e)
+        .Member { object, .. } => all_names(a, object)
+        _ => false
+    }
+}
+
+/// Checks the type `key` of the parameter of the index signature `id`.
+pub fn Checker.index_key_rules(mut c: Checker, a: syntax.Ast, id: u32, key: u32) {
+    // What is wrong with its form is reported already.
+    if a.nodes[key].data is .TName { name: "", .. } { return }
+    let ty = c.type_node(a, key)
+    let parts = c.t.parts(ty)
+    let literal = c.is_generic(a, ty) || parts.any { p => c.t.kinds[p] is .StrLit { .. } | .NumLit { .. } | .EnumLit { .. } | .UniqueSym { .. } }
+    if literal {
+        c.report_over(id, .Some(a.index_name(id)), 1337, "An index signature parameter type cannot be a literal type or generic type. Consider using a mapped object type instead.")
+    } else if c.is_never(ty) || parts.any({ p => !c.can_index(p) }) {
+        c.report_over(id, .Some(a.index_name(id)), 1268, "An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.")
+    }
+}
+
+/// Whether the keys of an index signature can be the type `ty`, which is no union.
+priv fn Checker.can_index(c: Checker, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Str | .Num | .Symbol => true
+        .Tpl { .. } | .Casing { .. } => c.t.is_pattern(ty)
+        .Inter(items) => items.any { i => c.can_index(i) }
+        _ => false
+    }
+}

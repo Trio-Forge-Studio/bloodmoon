@@ -13,12 +13,11 @@ struct Brought {
 /// `named` has the members written before it.
 pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, named: Map<str, u32>, mut forms: Vec<Shape>, mut whole: Vec<Vec<u32>>) {
     let from = c.spread_forms(a, expr, ty)
-    for s in from {
-        for p in s.shape.props {
-            if !p.opt && named.lookup(p.name) is .Some(old) {
-                c.report_over(old, .Some((a.nodes[old].start, a.nodes[old].end)), 2783, "'${p.name}' is specified more than once, so this usage will be overwritten.")
-            }
-        }
+    for name in named.keys_view() {
+        // What only some of a union has may leave it alone.
+        let .Some(p) = c.prop(a, ty, name) else { continue }
+        if from.len() == 1 && from[0].shape.props.any({ f => f.opt && f.name == name }) { continue }
+        if !p.opt && named.lookup(name) is .Some(old) { c.report_over(old, .Some((a.nodes[old].start, a.nodes[old].end)), 2783, "'$name' is specified more than once, so this usage will be overwritten.") }
     }
     let next: Vec<Shape> = []
     let before: Vec<Vec<u32>> = []
@@ -37,26 +36,13 @@ pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, na
             let both = f.clone()
             both.num_index = if empty { s.shape.num_index } else { c.both_ways(f.num_index, s.shape.num_index) }
             both.str_index = if empty { s.shape.str_index } else { c.both_ways(f.str_index, s.shape.str_index) }
-            for p in s.shape.props { c.spread_prop(mut both, p) }
-            lead_with(mut both, s.shape)
+            c.lay_over(mut both, s.shape.props)
             next.push(move both)
             before.push(move types)
         }
     }
     forms = move next
     whole = move before
-}
-
-/// Puts what `shape` has from `over` first, as TypeScript lists what came last.
-pub fn lead_with(mut shape: Shape, over: Shape) {
-    if shape.props.len() == over.props.len() { return }
-    let names = Set.new()
-    for p in over.props { let _ = names.insert(p.name.clone()) }
-    let props = [p.clone() for p in shape.props if names.contains(p.name)]
-    for p in shape.props {
-        if !names.contains(p.name) { props.push(p.clone()) }
-    }
-    shape.props = move props
 }
 
 /// The type of an object made of `forms`, each after its part of `whole`.
@@ -83,6 +69,12 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
     let maybe = false
     let some = false
     for part in c.t.parts(ty) {
+        // Of a union, what has no members only says that the rest may not be there.
+        if ty != part && c.is_empty_object(a, part) {
+            maybe = true
+            some = true
+            continue
+        }
         let kind = c.t.kinds[part].clone()
         match kind {
             .Undefined | .Null | .Void | .BoolLit { value: false, .. } | .StrLit { value: "", .. } | .NumLit { text: "0", .. } => { maybe = true }
@@ -122,16 +114,23 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
     out
 }
 
-/// Adds a property that was spread: an optional one may leave what was there.
-priv fn Checker.spread_prop(mut c: Checker, mut shape: Shape, p: Prop) {
-    for i in 0..shape.props.len() {
-        if shape.props[i].name == p.name && p.opt {
-            let solid = c.non_null(p.ty)
-            shape.props[i].ty = c.t.union([shape.props[i].ty, solid])
-            return
+/// Puts `props` over those of `shape`: an optional one may leave what was there. As in
+/// TypeScript, what comes last is listed first.
+pub fn Checker.lay_over(mut c: Checker, mut shape: Shape, props: Vec<Prop>) {
+    let old = std.mem.replace(mut shape.props, props.clone())
+    if old.len() == 0 { return }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..props.len() { at.insert(props[i].name.clone(), i) }
+    for p in old {
+        let .Some(i) = at.lookup(p.name) else {
+            shape.props.push(p.clone())
+            continue
+        }
+        if props[i].opt {
+            let solid = c.non_null(props[i].ty)
+            shape.props[i] = Prop { ty: c.t.union([p.ty, solid]), ..p.clone() }
         }
     }
-    put_prop(mut shape, p)
 }
 
 /// Whether something of type `ty`, a type parameter's constraint, may be spread.

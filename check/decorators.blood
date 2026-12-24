@@ -71,6 +71,7 @@ priv fn Checker.decorated(mut c: Checker, a: syntax.Ast, m: u32, key: u32) -> Ve
 
 /// Checks a decorator as a call with arguments of these types, which gives back `want`.
 priv fn Checker.decorator(mut c: Checker, a: syntax.Ast, d: u32, code: u32, what: str, args: Vec<u32>, want: u32) {
+    if !is_decorator_form(a, d) { c.report(d, 1497, "Expression must be enclosed in parentheses to be used as a decorator.") }
     let ty = c.expr(a, d, .None)
     if ty == ANY { return }
     let sigs = c.calls_of(a, ty)
@@ -129,6 +130,29 @@ priv fn Checker.no_decorator_call(mut c: Checker, a: syntax.Ast, d: u32, sigs: V
         }
     }
     c.report(d, code, head)
+}
+
+/// Whether `d` is a name with members, called once at most, or stands in parentheses.
+priv fn is_decorator_form(a: syntax.Ast, d: u32) -> bool {
+    if a.nodes[d].data is .Paren(_) { return true }
+    let at = d
+    let can_call = true
+    loop {
+        match a.nodes[at].data {
+            .NonNull(inner) => { at = inner }
+            .Call { callee, opt: false, .. } => {
+                if !can_call { return false }
+                can_call = false
+                at = callee
+            }
+            .Member { object, opt: false, .. } => {
+                can_call = false
+                at = object
+            }
+            .Ident(_) => { return true }
+            _ => { return false }
+        }
+    }
 }
 
 /// How many of `args` a signature is given: the descriptor is left out for one that takes two.

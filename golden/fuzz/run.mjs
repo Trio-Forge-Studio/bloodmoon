@@ -5,14 +5,16 @@
 //   --count N    how many programs, unless --seconds N runs out first
 //   --keep N     how many differences of a kind to show; the rest are only counted
 //   --size N, --depth N   how long programs are, and how deep expressions nest
-//   --skip WORD  leave `destructured`, `class`, `slow` (async and generators) or `try` out; can repeat
+//   --skip WORD  leave `destructured`, `class`, `slow` (async and generators), `space` (namespaces) or `try` out; can repeat
+//   --refused    write a wrong type now and then, and look at what roblox-ts refuses: each such
+//                statement goes back alone into the rest of its program
 //   --comments   put comments and line breaks between tokens
 //   --fixtures   change the fixtures of `golden/` a little instead of generating
 //   --broken     damage the fixtures, and only look for crashes
 //   --raw        do not shrink
 import fs from "node:fs";
 import { parseArgs } from "node:util";
-import { compile, ts } from "./oracle.mjs";
+import { compile, ts, typed } from "./oracle.mjs";
 import { program, sprinkle } from "./gen.mjs";
 import { damage, mutate } from "./mutate.mjs";
 import { shrink } from "./shrink.mjs";
@@ -26,6 +28,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	size: { type: "string", default: "40" },
 	depth: { type: "string", default: "4" },
 	skip: { type: "string", multiple: true, default: [] },
+	refused: { type: "boolean", default: false },
 	comments: { type: "boolean", default: false },
 	fixtures: { type: "boolean", default: false },
 	broken: { type: "boolean", default: false },
@@ -56,28 +59,36 @@ function shows(texts, kind) {
 
 const whole = p => p.prelude + p.statements.join("\n");
 
-/** Drops the statements roblox-ts refuses, until it takes the rest. */
-function settle(made) {
-	const left = [...made];
+/** Drops the statements roblox-ts refuses, until it takes the rest. `lost` gets those dropped. */
+function settle(made, lost = []) {
+	const left = made.map(p => ({ ...p, places: p.statements.map((_, i) => i) }));
 	for (let round = 0; round < 6; round++) {
 		const results = compile(left.map(whole));
 		let changed = false;
 		left.forEach((p, i) => {
 			if (results[i].code !== undefined) return;
 			let at = p.prelude.length;
-			const kept = p.statements.filter(s => {
+			const fine = p.statements.map(s => {
 				const from = at;
 				at += s.length + 1;
 				return !results[i].problems.some(problem => problem.at >= from && problem.at < at);
 			});
-			if (kept.length === p.statements.length) return;
-			left[i] = { ...p, statements: kept };
+			if (fine.every(Boolean)) return;
+			fine.forEach((ok, j) => ok || lost.push({ program: i, place: p.places[j], text: p.statements[j] }));
+			left[i] = { ...p, statements: p.statements.filter((_, j) => fine[j]), places: p.places.filter((_, j) => fine[j]) };
 			changed = true;
 		});
 		if (!changed) break;
 	}
-	return left.map(whole);
+	return left;
 }
+
+/** The programs with one of the lost statements each. */
+const restored = (left, lost) => lost.map(({ program: i, place, text }) => {
+	const p = left[i];
+	const at = p.places.filter(other => other < place).length;
+	return whole({ ...p, statements: p.statements.toSpliced(at, 0, text) });
+});
 
 const seen = new Map();
 let compared = 0;
@@ -117,15 +128,18 @@ if (positionals.length > 0) {
 	for (let n = 0; n < +values.count && Date.now() < until; n += GROUP) {
 		const seeds = Array.from({ length: Math.min(GROUP, +values.count - n) }, (_, i) => +values.seed + n + i);
 		if (values.fixtures || values.broken) {
-			check(seeds.map(seed => (values.broken ? damage : mutate)(ts, seed)), seeds.map(seed => `seed ${seed}`));
+			check(seeds.map(seed => (values.broken ? damage(ts, seed) : mutate(ts, typed, seed))), seeds.map(seed => `seed ${seed}`));
 			continue;
 		}
 		const made = seeds.map(seed => {
-			const p = program(seed, { size: +values.size, depth: +values.depth, skip: values.skip });
+			const p = program(seed, { size: +values.size, depth: +values.depth, skip: values.skip, wrong: values.refused ? 0.02 : 0 });
 			if (values.comments) p.statements = p.statements.map((s, i) => sprinkle(ts, s, seed * 31 + i, 0.08));
 			return p;
 		});
-		check(settle(made), seeds.map(seed => `seed ${seed}`));
+		const lost = [];
+		const left = settle(made, lost);
+		if (values.refused) check(restored(left, lost), lost.map(l => `seed ${seeds[l.program]}`));
+		else check(left.map(whole), seeds.map(seed => `seed ${seed}`));
 	}
 }
 console.log(`compared ${compared} programs, ${taken} of which roblox-ts takes`);

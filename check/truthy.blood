@@ -67,10 +67,18 @@ priv fn Checker.check_operand(mut c: Checker, a: syntax.Ast, cond: u32, body: Op
     }
 }
 
-/// Whether `id` is the name of an enum.
+/// Whether `id` is the name of an enum. TypeScript does not see one behind an import or in
+/// what a module or a namespace exports by its declaration.
 priv fn Checker.names_enum(c: Checker, a: syntax.Ast, id: u32) -> bool {
-    let at = bare(a, id)
-    a.nodes[at].data is .Ident(_) && c.b.of[at] != NO_SYM && c.b.syms[c.b.of[at]].kind is .Enum
+    if a.nodes[id].data is .Member { .. } { return c.t.kinds[c.node_ty[id]] is .Space { sym, .. } && c.b.syms[sym].kind is .Enum | .ConstEnum }
+    let at = id
+    a.nodes[at].data is .Ident(_) && c.b.of[at] != NO_SYM && c.b.syms[c.b.of[at]].kind is .Enum | .ConstEnum && !c.is_exported_enum(a, c.b.of[at], at)
+}
+
+priv fn Checker.is_exported_enum(c: Checker, a: syntax.Ast, sym: u32, at: u32) -> bool {
+    let decl = c.b.syms[sym].decls[0]
+    if a.file_of(decl) != a.file_of(at) && c.b.globals.values.lookup(c.b.syms[sym].name) is .None { return true }
+    a.nodes[decl].data is .Enum { mods: syntax.Mods { exported: true, .. }, .. }
 }
 
 /// Whether what follows `cond` in its run of `&&` names `tested`.

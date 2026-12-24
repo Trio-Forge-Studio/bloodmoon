@@ -179,6 +179,8 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         return c.t.reference(sym, name, move whole)
     }
     let sigs = c.news_of(a, ctor)
+    // TypeScript takes one of several classes, and then gives the class nothing of any.
+    if sigs.len() > 0 && c.t.kinds[ctor] is .Union(_) { return NEVER }
     if sigs.len() == 0 {
         c.report(node, 2507, "Type '${c.shown(a, ctor)}' is not a constructor function type.")
         return NEVER
@@ -187,7 +189,11 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         let formal = c.t.sigs[s].type_params.clone()
         let .Some(all) = c.with_defaults(a, formal, given) else { continue }
         let ret = c.ret_of(a, s)
-        return c.subst(a, ret, formal, all)
+        let made = c.subst(a, ret, formal, all)
+        if c.can_be_base(a, made) { return made }
+        let place = if a.nodes[node].data is .Extends { expr, .. } { expr } else { node }
+        c.report(place, 2509, "Base constructor return type '${c.shown(a, made)}' is not an object type or intersection of object types with statically known members.")
+        return NEVER
     }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER

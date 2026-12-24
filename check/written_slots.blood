@@ -1,0 +1,90 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Places that are written through a chain or under one of several keys.
+
+/// Whether `id` ends a chain with a `?.` in it, which cannot be written.
+priv fn may_stop(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Member { object, opt, .. } | .Index { object, opt, .. } => {
+                if opt { return true }
+                at = object
+            }
+            .Call { callee, opt, .. } => {
+                if opt { return true }
+                at = callee
+            }
+            .NonNull(e) => { at = e }
+            _ => { return false }
+        }
+    }
+    false
+}
+
+/// Whether the place `target`, written as `left`, can be written. Reports a chain that may stop before it.
+pub fn Checker.not_optional(mut c: Checker, a: syntax.Ast, left: u32, target: u32) -> bool {
+    if !may_stop(a, target) { return true }
+    c.report(left, 2779, "The left-hand side of an assignment expression may not be an optional property access.")
+    false
+}
+
+/// Whether `place`, written as `target` in a pattern or a loop, is one. Reports what is not.
+pub fn Checker.is_place(mut c: Checker, a: syntax.Ast, target: u32, place: u32) -> bool {
+    let up = a.parent(target)
+    let in_loop = a.nodes[up].data is .ForOf { init, .. } && init == target
+    let in_rest = a.nodes[up].data is .Spread(_) && a.nodes[a.parent(up)].data is .Object(_)
+    if !(a.nodes[place].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+        if in_loop {
+            c.report(target, 2487, "The left-hand side of a 'for...of' statement must be a variable or a property access.")
+        } else if in_rest {
+            c.report(target, 2701, "The target of an object rest assignment must be a variable or a property access.")
+        } else {
+            c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+        }
+        return false
+    }
+    if !may_stop(a, place) { return true }
+    if in_loop {
+        c.report(target, 2781, "The left-hand side of a 'for...of' statement may not be an optional property access.")
+    } else if in_rest {
+        c.report(target, 2778, "The target of an object rest assignment may not be an optional property access.")
+    } else {
+        c.report(target, 2779, "The left-hand side of an assignment expression may not be an optional property access.")
+    }
+    false
+}
+
+/// Reports `&`, `|` and `^` between two booleans.
+pub fn Checker.joins_booleans(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, x: u32, y: u32) -> bool {
+    let instead = match op {
+        .BitAnd => "&&"
+        .BitOr => "||"
+        .BitXor => "!=="
+        _ => { return false }
+    }
+    if x == ANY || y == ANY || c.is_never(x) || c.is_never(y) || !c.assignable(a, x, BOOL) || !c.assignable(a, y, BOOL) { return false }
+    c.report(id, 2447, "The '${a.operator_text(id)}' operator is not allowed for boolean types. Consider using '$instead' instead.")
+    true
+}
+
+/// Reports a chain that may stop before the operand of `++` and `--`.
+pub fn Checker.steps_there(mut c: Checker, a: syntax.Ast, expr: u32) {
+    if may_stop(a, a.skip_down(expr)) { c.report(expr, 2777, "The operand of an increment or decrement operator may not be an optional property access.") }
+}
+
+/// What `target` takes, which reads as `held`: `o[k]` takes what suits every key `k` can be.
+pub fn Checker.written_slot(mut c: Checker, a: syntax.Ast, target: u32, held: u32) -> u32 {
+    let .Index { object, index, .. } = a.nodes[target].data else { return held }
+    let keys = c.t.parts(c.node_ty[index])
+    if keys.len() < 2 { return held }
+    let base = c.non_null(c.node_ty[object])
+    let types: Vec<u32> = []
+    for k in keys {
+        let .Some(named) = c.key_from(k) else { return held }
+        let .Some(p) = c.prop(a, base, named.0) else { return held }
+        types.push(c.read_type(p))
+    }
+    c.intersect(a, types)
+}

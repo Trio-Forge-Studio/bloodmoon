@@ -1,0 +1,17 @@
+import { Wheel } from "@rbxts/wheel";
+export * from "./more";
+export declare const first: import("@rbxts/wheel").Wheel;
+export declare const sided: (side: import("@rbxts/wheel").Side) => import("@rbxts/wheel").Wheel<import("@rbxts/wheel").Side>[];
+export declare function bolt(): import("@rbxts/wheel").Parts.Bolt;
+export declare function nut(): import("@rbxts/wheel").Parts.Deep.Nut;
+export declare const axle: import("@rbxts/wheel").Axle;
+export declare const Axle: typeof import("@rbxts/wheel").Axle;
+export declare const wheel: typeof import("@rbxts/wheel");
+export declare const count: typeof import("@rbxts/wheel").Parts.Deep.count;
+export declare const kind: import("@rbxts/wheel").Kind;
+export declare const made: import("@rbxts/wheel").default;
+export declare const options: import("@rbxts/whole").Options;
+export declare const whole: typeof import("@rbxts/whole");
+export declare const same: Wheel;
+export type Mapped<T> = { [K in keyof T]: import("@rbxts/wheel").Wheel<T[K]> };
+export type Nested = import("@rbxts/wheel").Wheel<Nested> | number;

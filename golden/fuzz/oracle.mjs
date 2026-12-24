@@ -41,6 +41,13 @@ host.getSourceFile = (file, target) => {
 	return kept.get(at);
 };
 
+/** One TypeScript program over all of `programs`, and its file for each. */
+export function typed(programs) {
+	texts = new Map(programs.map((text, i) => [slashes(path.join(src, `t${i}.ts`)), text]));
+	const program = ts.createProgram([...texts.keys()], options, host);
+	return { checker: program.getTypeChecker(), files: [...texts.keys()].map(file => program.getSourceFile(file)) };
+}
+
 /**
  * What roblox-ts makes of each program: `{ code }`, or `{ problems, crash }`.
  * A problem has the place it starts at and its text.
