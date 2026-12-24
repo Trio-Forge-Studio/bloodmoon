@@ -1,4 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
+--/ <reference types="shop" />
+--/ <reference types="street" />
 local both = function(price)
 	return price + price
 end
