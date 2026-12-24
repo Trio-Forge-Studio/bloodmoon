@@ -76,7 +76,7 @@ const x = 'abc⏎const y = 1;
 const x = `abc;
 const x = `abc${1`;
 const x = `abc${}`;
-const x = `abc${1 2}`; // differs: the message or its place
+const x = `abc${1 2}`;
 const x = 1 ? 2;
 const x = 1 ? 2 : ;
 const x = 1 ? : 2;
