@@ -1,0 +1,194 @@
+namespace place
+
+// What Roblox's classes are like, read from `classes.blood`. A class is read when it is first asked
+// for, so a run pays only for the classes it meets.
+
+/// A class of Roblox.
+pub struct Class {
+    pub name: str
+    /// "-" for the one that has none.
+    pub superclass: str
+    pub is_service: bool
+    pub can_be_created: bool
+    /// Its own properties, by name. Those of its superclasses are theirs.
+    pub properties: Vec<Described>
+    /// Its default values in full, by name and with those of its superclasses, still as text.
+    priv defaults: Vec<(str, str)>
+}
+
+/// A property of a class.
+pub struct Described {
+    pub name: str
+    pub kind: Kind
+    pub access: Access
+    pub stored: Stored
+}
+
+pub enum Kind {
+    /// A kind of `Value`, by its name.
+    Value(str)
+    /// An enum of Roblox, by its name.
+    Enum(str)
+}
+
+/// What a script may do with a property.
+@derive(Copy, Eq)
+pub enum Access { ReadWrite, Read, Write, Custom, None }
+
+/// How a property is in a file.
+pub enum Stored {
+    AsItself
+    Never
+    As(str)
+    /// It is another name of this property.
+    AliasOf(str)
+    /// It became these properties, by this operation.
+    Moved { by: str, to: Vec<str> }
+}
+
+/// The classes that were asked for.
+pub struct Database {
+    priv classes: Map<str, Class>
+}
+
+pub fn Database.new() -> Database { Database { classes: Map.new() } }
+
+/// The class called `name`, if Roblox has one.
+pub fn Database.class(mut d: Database, name: str) -> Option<view Class> {
+    if !d.classes.contains(name) {
+        let .Some(text) = find(CLASSES, name) else { return .None }
+        d.classes.insert(name.clone(), read_class(text))
+    }
+    d.classes.get_view(name)
+}
+
+/// The property `name` of `class` or of a class above it, and the class that has it.
+pub fn Database.described(mut d: Database, class: str, name: str) -> Option<Described> {
+    let at = class.clone()
+    loop {
+        let .Some(c) = d.class(at) else { return .None }
+        let i = std.slice.partition_point(c.properties.view_of()) { p => p.name < name }
+        if i < c.properties.len() && c.properties[i].name == name { return .Some(c.properties[i].clone()) }
+        at = c.superclass.clone()
+    }
+}
+
+/// The value `class` gives the property `name` when nothing says another.
+pub fn Database.default_of(mut d: Database, class: str, name: str, mut pool: Pool) -> Option<Value> {
+    let at = class.clone()
+    loop {
+        let .Some(c) = d.class(at) else { return .None }
+        for (known, text) in c.defaults {
+            if known == name { return try { .Some(from_json(std.json.Value.parse(text)?, mut pool)?) } catch { Wrong { .. } | std.json.Bad { .. } => .None } }
+        }
+        at = c.superclass.clone()
+    }
+}
+
+/// Whether `class` is `other` or below it, as `Instance:IsA` says.
+pub fn Database.is_a(mut d: Database, class: str, other: str) -> bool {
+    let at = class.clone()
+    loop {
+        if at == other { return true }
+        let .Some(c) = d.class(at) else { return false }
+        at = c.superclass.clone()
+    }
+}
+
+/// The number of an enum's item.
+pub fn enum_item(name: str, item: str) -> Option<u32> {
+    let .Some(items) = enum_items(name) else { return .None }
+    for (known, n) in items {
+        if known == item { return .Some(n) }
+    }
+    .None
+}
+
+/// Every item of an enum with its number, by number.
+pub fn enum_items(name: str) -> Option<Vec<(str, u32)>> {
+    let .Some(text) = find(ENUMS, name) else { return .None }
+    let out: Vec<(str, u32)> = []
+    let lines = text.lines()
+    for i in 1..lines.len() {
+        let at = lines[i].find("\t") ?? 0
+        out.push((lines[i][..at].clone(), (std.num.parse_u64(lines[i][at + 1..]) ?? 0).to_u32()))
+    }
+    .Some(out)
+}
+
+/// The names of all classes.
+pub fn class_names() -> Vec<str> { [first_word(text).to_owned() for text in CLASSES] }
+
+/// The names of all enums.
+pub fn enum_names() -> Vec<str> { [first_word(text).to_owned() for text in ENUMS] }
+
+/// The first word of a class or an enum, its name.
+priv fn first_word(text: str) -> view str {
+    let i: u64 = 0
+    while i < text.len() && text.byte(i) != '\t' && text.byte(i) != '\n' { i += 1 }
+    text[..i]
+}
+
+/// The one called `name` of texts that are in the order of their names.
+priv fn find(all: [str], name: str) -> Option<view str> {
+    let from: u64 = 0
+    let to = all.len
+    while from < to {
+        let mid = (from + to) / 2
+        if first_word(all[mid]) < name { from = mid + 1 } else { to = mid }
+    }
+    if from < all.len && first_word(all[from]) == name { .Some(all[from]) } else { .None }
+}
+
+priv fn read_class(text: str) -> Class {
+    let lines = text.lines()
+    let head = lines[0].split("\t")
+    let c = Class {
+        name: head[0].clone()
+        superclass: head[1].clone()
+        is_service: head.contains("Service")
+        can_be_created: !head.contains("NotCreatable")
+        properties: []
+        defaults: []
+    }
+    let i: u64 = 1
+    while i < lines.len() && lines[i] != "" {
+        c.properties.push(read_property(lines[i]))
+        i += 1
+    }
+    for j in i + 1..lines.len() {
+        if lines[j] == "*" {
+            for line in USUAL_DEFAULTS.lines() { c.defaults.push(read_default(line)) }
+        } else {
+            c.defaults.push(read_default(lines[j]))
+        }
+    }
+    c
+}
+
+priv fn read_default(line: str) -> (str, str) {
+    let at = line.find("\t") ?? line.len()
+    (line[..at].clone(), line[at + 1..].clone())
+}
+
+priv fn read_property(line: str) -> Described {
+    let words = line.split("\t")
+    let how = words[3]
+    let rest = how[1..]
+    Described {
+        name: words[0].clone()
+        kind: if words[1].starts_with("Enum.") { .Enum(words[1][5..].clone()) } else { .Value(words[1].clone()) }
+        access: match words[2] { "rw" => .ReadWrite, "r" => .Read, "w" => .Write, "c" => .Custom, _ => .None }
+        stored: match how.byte(0) {
+            '=' => .AsItself
+            '>' => .As(rest.clone())
+            '@' => .AliasOf(rest.clone())
+            '!' => {
+                let at = rest.find(":") ?? 0
+                let to = rest[at + 1..].clone()
+                .Moved { by: rest[..at].clone(), to: to.split(",") }
+            }
+            _ => .Never
+        }
+    }
+}

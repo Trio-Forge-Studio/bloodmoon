@@ -1,0 +1,105 @@
+namespace place
+
+// `bloodmoon pack`, `bloodmoon sourcemap` and `bloodmoon serve`.
+
+pub const USAGE: str = "       bloodmoon pack [PROJECT] -o FILE.rbxl|.rbxm|.rbxlx|.rbxmx [--watch]\n       bloodmoon sourcemap [PROJECT] [-o FILE.json] [--include-non-scripts] [--absolute] [--watch]\n       bloodmoon serve [PROJECT] [--port N] [--address IP] [--allowed-hosts HOST,...]\n"
+
+/// What the words after a command ask for.
+pub struct Asked {
+    /// The project file, or a folder.
+    pub project: str = "."
+    /// `-o`
+    pub output: str = ""
+    /// `--plugin`
+    pub plugin: str = ""
+    pub is_watch: bool = false
+    pub has_all: bool = false
+    pub is_absolute: bool = false
+    pub port: Option<u16> = .None
+    pub address: str = ""
+    pub hosts: Vec<str> = []
+}
+
+/// Whether the first word of a command line is one of these commands.
+pub fn is_command(word: str) -> bool { word == "pack" || word == "sourcemap" || word == "serve" }
+
+/// Runs the command that `args` begins with. Answers the exit status.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let asked = match read_words(args) {
+        .Ok(asked) => asked
+        .Err(why) => {
+            std.sys.Stdio.eprintln("error bloodmoon: $why\nusage:\n$USAGE")
+            return 2
+        }
+    }
+    std.sys.Stdio.eprintln("error bloodmoon: ${args[0]} ${asked.project} is not there yet")
+    1
+}
+
+/// What the words after the command mean, or why they mean nothing.
+pub fn read_words(args: Vec<str>) -> Result<Asked, str> {
+    let command = args[0].clone()
+    let out = Asked {}
+    let has_project = false
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i].clone()
+        i += 1
+        let given = ""
+        // `--port=1` is `--port 1`.
+        if word.starts_with("--") && word.contains("=") {
+            let at = word.find("=") ?? 0
+            given = word[at + 1..].clone()
+            word = word[..at].clone()
+        }
+        let of = match word {
+            "-o" | "--output" => "pack sourcemap"
+            "-p" | "--plugin" => "pack"
+            "--port" | "--address" | "--allowed-hosts" => "serve"
+            "--watch" => {
+                out.is_watch = true
+                if command == "serve" { return .Err("serve always watches: it has no --watch") }
+                continue
+            }
+            "--include-non-scripts" | "--absolute" => {
+                if command != "sourcemap" { return .Err("$command has no option $word") }
+                if word == "--absolute" { out.is_absolute = true } else { out.has_all = true }
+                continue
+            }
+            _ => {
+                if word.starts_with("-") { return .Err("$command has no option $word") }
+                if has_project { return .Err("two projects: ${out.project} and $word") }
+                out.project = word.clone()
+                has_project = true
+                continue
+            }
+        }
+        if !of.contains(command) { return .Err("$command has no option $word") }
+        if given == "" {
+            if i == args.len() { return .Err("$word needs a value") }
+            given = args[i].clone()
+            i += 1
+        }
+        match word {
+            "-o" | "--output" => out.output = given.clone()
+            "-p" | "--plugin" => out.plugin = given.clone()
+            "--address" => out.address = given.clone()
+            "--allowed-hosts" => { for host in given.split(",") { out.hosts.push(host.clone()) } }
+            _ => {
+                let n = std.num.parse_u64(given) ?? 65536
+                if n > 65535 { return .Err("$given is no port") }
+                out.port = .Some(n.to_u16())
+            }
+        }
+    }
+    if command == "pack" && (out.output == "") == (out.plugin == "") { return .Err("pack needs either -o or --plugin") }
+    .Ok(out)
+}
+
+test "the words of a command" {
+    assert read_words(["pack", "a", "-o", "b.rbxl", "--watch"]) is .Ok(x) && x.project == "a" && x.output == "b.rbxl" && x.is_watch
+    assert read_words(["serve", "--port=5", "--allowed-hosts", "a,b"]) is .Ok(x) && x.port == .Some(5) && x.hosts.len() == 2 && x.project == "."
+    assert read_words(["pack"]) is .Err(_)
+    assert read_words(["serve", "--absolute"]) is .Err(_)
+    assert read_words(["sourcemap", "--port", "1"]) is .Err(_)
+}

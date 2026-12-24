@@ -1,0 +1,236 @@
+namespace place
+
+/// A value written in full that is not one. `text` says what was wanted.
+pub struct Wrong { pub text: str }
+
+/// Reads a value in full, `{"Kind":...}`.
+pub fn from_json(v: std.json.Value, mut pool: Pool) -> Value fails { Wrong } {
+    if v is .Object { keys, values } && keys.len() == 1 { return of_kind(keys[0], values[0], mut pool)? }
+    fail wrong("a value in full, such as {\"Bool\": true}", v)
+}
+
+/// Reads a value of the kind `kind` from the form that kind has in full.
+pub fn of_kind(kind: str, v: std.json.Value, mut pool: Pool) -> Value fails { Wrong } {
+    match kind {
+        "Axes" => .Axes(bits(v, AXES)?)
+        "BinaryString" => .BinaryString(base64(v)?)
+        "Bool" => .Bool(v.as_bool() ?? fail wrong("true or false", v))
+        "BrickColor" => .BrickColor(whole(v, 0, 65535)?.to_u16())
+        "CFrame" => .CFrame(cframe(v)?)
+        "Color3" => .Color3(vector3(v)?)
+        "Color3uint8" => .Color3uint8(rgb(v)?)
+        "ColorSequence" => {
+            let points: Vec<ColorPoint> = []
+            for p in items(member(v, "keypoints")?)? { points.push(ColorPoint { time: float(member(p, "time")?)?, color: vector3(member(p, "color")?)? }) }
+            .ColorSequence(points)
+        }
+        "ContentId" => .ContentId(text(v)?)
+        "Enum" => .Enum(whole(v, 0, 4294967295)?.to_u32())
+        "Faces" => .Faces(bits(v, FACES)?)
+        "Float32" => .Float32(float(v)?)
+        "Float64" => .Float64(double(v)?)
+        "Int32" => .Int32(whole(v, -2147483648, 2147483647)?.to_i32())
+        "Int64" => .Int64(v.as_i64() ?? fail wrong("a whole number", v))
+        "NumberRange" => .NumberRange(vector2(v)?)
+        "NumberSequence" => {
+            let points: Vec<NumberPoint> = []
+            for p in items(member(v, "keypoints")?)? {
+                points.push(NumberPoint { time: float(member(p, "time")?)?, value: float(member(p, "value")?)?, envelope: float(member(p, "envelope")?)? })
+            }
+            .NumberSequence(points)
+        }
+        "PhysicalProperties" => .PhysicalProperties(physics(v)?)
+        "Ray" => .Ray(Region3 { min: vector3(member(v, "origin")?)?, max: vector3(member(v, "direction")?)? })
+        "Rect" => {
+            let both = pair(v)?
+            .Rect(Rect { min: vector2(both.0)?, max: vector2(both.1)? })
+        }
+        "Region3" => {
+            let both = pair(v)?
+            .Region3(Region3 { min: vector3(both.0)?, max: vector3(both.1)? })
+        }
+        "Region3int16" => {
+            let both = pair(v)?
+            .Region3int16(Region3int16 { min: vector3int16(both.0)?, max: vector3int16(both.1)? })
+        }
+        "SharedString" => .SharedString(pool.blob(base64(v)?))
+        "String" => .String(text(v)?)
+        "UDim" => .UDim(udim(v)?)
+        "UDim2" => {
+            let both = pair(v)?
+            .UDim2(UDim2 { x: udim(both.0)?, y: udim(both.1)? })
+        }
+        "Vector2" => .Vector2(vector2(v)?)
+        "Vector2int16" => {
+            let both = pair(v)?
+            .Vector2int16(Vector2int16 { x: short(both.0)?, y: short(both.1)? })
+        }
+        "Vector3" => .Vector3(vector3(v)?)
+        "Vector3int16" => .Vector3int16(vector3int16(v)?)
+        "OptionalCFrame" => if v.is_null() { .OptionalCFrame(.None) } else { .OptionalCFrame(.Some(cframe(v)?)) }
+        "Tags" => {
+            let names: Vec<str> = []
+            for name in items(v)? { names.push(text(name)?) }
+            .Tags(names)
+        }
+        "Attributes" => {
+            let .Object { keys, values } = v else { fail wrong("an object of attributes", v) }
+            let all: Vec<Property> = []
+            for i in 0..keys.len() { all.push(Property { name: keys[i].clone(), value: from_json(values[i], mut pool)? }) }
+            .Attributes(all)
+        }
+        "Font" => {
+            let weight = named(member(v, "weight")?, WEIGHTS)?
+            let style = member(v, "style")?
+            let face = v.get_view("cachedFaceId")
+            .Font(Font {
+                family: text(member(v, "family")?)?
+                weight: (100 * (weight + 1)).to_u16()
+                is_italic: match text(style)? { "Normal" => false, "Italic" => true, _ => fail wrong("Normal or Italic", style) }
+                cached_face: if face is .Some(f) && !f.is_null() { .Some(text(f)?) } else { .None }
+            })
+        }
+        "UniqueId" => .UniqueId(unique(text(v)?) ?? fail wrong("32 hexadecimal digits", v))
+        "MaterialColors" => {
+            let colors: Vec<Rgb> = []
+            for name in MATERIALS { colors.push(rgb(member(v, name)?)?) }
+            .MaterialColors(colors)
+        }
+        "SecurityCapabilities" => .SecurityCapabilities(v.as_u64() ?? fail wrong("a whole number", v))
+        "EnumItem" => .EnumItem(EnumItem { kind: text(member(v, "type")?)?, value: whole(member(v, "value")?, 0, 4294967295)?.to_u32() })
+        "Content" => .Content(content(v)?)
+        "NetAssetRef" => .NetAssetRef(pool.blob(base64(v)?))
+        "AssetContentMap" => {
+            let .Object { keys, values } = member(v, "entries")? else { fail wrong("an object of entries", v) }
+            let entries: Vec<AssetContent> = []
+            for i in 0..keys.len() { entries.push(AssetContent { key: keys[i].clone(), bytes: base64(values[i])? }) }
+            entries.sort_by { x, y => x.key.cmp(y.key) }
+            let bundle: i64 = if v.get_view("bundleAssetId") is .Some(id) { id.as_i64() ?? 0 } else { 0 }
+            .AssetContentMap(AssetContentMap { bundle, entries })
+        }
+        _ => fail Wrong { text: "there is no kind of value called $kind" }
+    }
+}
+
+priv fn wrong(wanted: str, got: std.json.Value) -> Wrong {
+    let shown = got.encode()
+    Wrong { text: "expected $wanted, got ${if shown.len() > 80 { "something else" } else { shown }}" }
+}
+
+priv fn member(v: std.json.Value, name: str) -> view std.json.Value fails { Wrong } {
+    if v.get_view(name) is .Some(found) { return found }
+    fail wrong("an object with \"$name\"", v)
+}
+
+priv fn items(v: std.json.Value) -> [std.json.Value] fails { Wrong } {
+    let .List { items: all } = v else { fail wrong("a list", v) }
+    all.view_of()
+}
+
+priv fn pair(v: std.json.Value) -> (view std.json.Value, view std.json.Value) fails { Wrong } {
+    let all = items(v)?
+    if all.len != 2 { fail wrong("a list of 2", v) }
+    (all[0], all[1])
+}
+
+priv fn text(v: std.json.Value) -> str fails { Wrong } { v.as_str() ?? fail wrong("a text", v) }
+
+priv fn whole(v: std.json.Value, least: i64, most: i64) -> i64 fails { Wrong } {
+    if v.as_i64() is .Some(n) && n >= least && n <= most { return n }
+    fail wrong("a whole number from $least to $most", v)
+}
+
+priv fn short(v: std.json.Value) -> i16 fails { Wrong } { whole(v, -32768, 32767)?.to_i16() }
+
+priv fn double(v: std.json.Value) -> f64 fails { Wrong } {
+    if v.as_f64() is .Some(x) { return x }
+    // As `to_json` writes what is infinite.
+    if v is .Number(n) && n.text == "1e999" { return std.f64.INFINITY }
+    if v is .Number(n) && n.text == "-1e999" { return std.f64.NEG_INFINITY }
+    fail wrong("a number", v)
+}
+
+priv fn float(v: std.json.Value) -> f32 fails { Wrong } { double(v)?.to_f32() }
+
+priv fn base64(v: std.json.Value) -> Vec<u8> fails { Wrong } {
+    let said = std.bytes.of_str(text(v)?)
+    std.enc.base64_decode_vec(said, .Standard) catch { std.Malformed { .. } => fail wrong("base64", v) }
+}
+
+priv fn bits(v: std.json.Value, names: [str]) -> u8 fails { Wrong } {
+    let out: u8 = 0
+    for item in items(v)? { out = out | (1u8 << named(item, names)?.to_u8()) }
+    out
+}
+
+/// Which of `names` it is.
+priv fn named(v: std.json.Value, names: [str]) -> u64 fails { Wrong } {
+    let name = text(v)?
+    for i in 0..names.len {
+        if names[i] == name { return i }
+    }
+    fail wrong("one of ${std.text.join(names.to_vec(), ", ")}", v)
+}
+
+priv fn vector2(v: std.json.Value) -> Vector2 fails { Wrong } {
+    let both = pair(v)?
+    Vector2 { x: float(both.0)?, y: float(both.1)? }
+}
+
+priv fn vector3(v: std.json.Value) -> Vector3 fails { Wrong } {
+    let all = items(v)?
+    if all.len != 3 { fail wrong("a list of 3", v) }
+    Vector3 { x: float(all[0])?, y: float(all[1])?, z: float(all[2])? }
+}
+
+priv fn vector3int16(v: std.json.Value) -> Vector3int16 fails { Wrong } {
+    let all = items(v)?
+    if all.len != 3 { fail wrong("a list of 3", v) }
+    Vector3int16 { x: short(all[0])?, y: short(all[1])?, z: short(all[2])? }
+}
+
+priv fn rgb(v: std.json.Value) -> Rgb fails { Wrong } {
+    let all = items(v)?
+    if all.len != 3 { fail wrong("a list of 3", v) }
+    Rgb { r: whole(all[0], 0, 255)?.to_u8(), g: whole(all[1], 0, 255)?.to_u8(), b: whole(all[2], 0, 255)?.to_u8() }
+}
+
+priv fn udim(v: std.json.Value) -> UDim fails { Wrong } {
+    let both = pair(v)?
+    UDim { scale: float(both.0)?, offset: whole(both.1, -2147483648, 2147483647)?.to_i32() }
+}
+
+priv fn cframe(v: std.json.Value) -> CFrame fails { Wrong } {
+    let rows = items(member(v, "orientation")?)?
+    if rows.len != 3 { fail wrong("three rows of a rotation", v) }
+    CFrame { at: vector3(member(v, "position")?)?, x: vector3(rows[0])?, y: vector3(rows[1])?, z: vector3(rows[2])? }
+}
+
+priv fn physics(v: std.json.Value) -> Option<Physics> fails { Wrong } {
+    if v.is_str() {
+        if text(v)? == "Default" { return .None }
+        fail wrong("\"Default\" or the physical properties", v)
+    }
+    .Some(Physics {
+        density: float(member(v, "density")?)?
+        friction: float(member(v, "friction")?)?
+        elasticity: float(member(v, "elasticity")?)?
+        friction_weight: float(member(v, "frictionWeight")?)?
+        elasticity_weight: float(member(v, "elasticityWeight")?)?
+        acoustic_absorption: if v.get_view("acousticAbsorption") is .Some(x) { float(x)? } else { 1.0 }
+    })
+}
+
+priv fn content(v: std.json.Value) -> Content fails { Wrong } {
+    if v.as_str() is .Some(word) && word == "None" { return .None }
+    if v.get_view("Uri") is .Some(uri) { return .Uri(text(uri)?) }
+    fail wrong("\"None\" or {\"Uri\": ...}", v)
+}
+
+/// The `UniqueId` that these 32 digits are.
+pub fn unique(digits: str) -> Option<UniqueId> {
+    if digits.len() != 32 { return .None }
+    let bytes = std.enc.hex_decode_vec(digits) catch { std.Malformed { .. } => { return .None } }
+    let r = std.bytes.Reader.new(bytes)
+    .Some(UniqueId { random: (r.u64_be() ?? 0).to_i64(), time: r.u32_be() ?? 0, index: r.u32_be() ?? 0 })
+}

@@ -1,0 +1,85 @@
+namespace place
+
+/// An instance with everything below it, as it was read from a file or a project.
+pub struct Node {
+    /// Its number in the `Pool`, which a `Value.Ref` of another names.
+    pub id: u64
+    pub name: str
+    pub class: str
+    /// Without `Name` and `Parent`, each name once, in no order that means anything.
+    pub properties: Vec<Property> = []
+    pub children: Vec<Node> = []
+    pub origin: Origin = Origin {}
+}
+
+/// Where a node came from. Only a project's files give one.
+pub struct Origin {
+    /// The files that say what it is, that of its code or its model first. Absolute paths.
+    pub files: Vec<str> = []
+    /// Whether Studio keeps instances below it that the project does not know, `$ignoreUnknownInstances`.
+    pub keeps_unknown: bool = false
+}
+
+/// What the nodes of one project share: their numbers, and blobs that many properties hold.
+pub struct Pool {
+    priv next: u64 = 1
+    pub blobs: Vec<Vec<u8>> = []
+    /// The blobs with a hash.
+    priv by_hash: Map<u64, Vec<u32>>
+}
+
+pub fn Pool.new() -> Pool { Pool { by_hash: Map.new() } }
+
+/// What reading and writing nodes takes along.
+pub struct Kit {
+    pub pool: Pool
+    pub data: Database
+}
+
+pub fn Kit.new() -> Kit { Kit { pool: Pool.new(), data: Database.new() } }
+
+pub fn Pool.node(mut p: Pool, name: str, class: str) -> Node {
+    p.next += 1
+    Node { id: p.next - 1, name: name.clone(), class: class.clone() }
+}
+
+/// The number of a blob that has these bytes.
+pub fn Pool.blob(mut p: Pool, bytes: [u8]) -> u32 {
+    let hash = std.hash.xxh64(bytes, 0)
+    if p.by_hash.get_view(hash) is .Some(all) {
+        for j in 0..all.len() {
+            let i = all[j]
+            if p.blobs[i.to_u64()].view_of() == bytes { return i }
+        }
+    }
+    let at = p.blobs.len().to_u32()
+    p.blobs.push(bytes.to_vec())
+    let all = p.by_hash.lookup(hash) ?? []
+    all.push(at)
+    p.by_hash.insert(hash, move all)
+    at
+}
+
+pub fn Node.property(n: Node, name: str) -> Option<view Value> {
+    for p in n.properties {
+        if p.name == name { return .Some(p.value) }
+    }
+    .None
+}
+
+/// Gives it a property, instead of the value it had.
+pub fn Node.set(mut n: Node, name: str, move value: Value) {
+    for i in 0..n.properties.len() {
+        if n.properties[i].name == name {
+            n.properties[i].value = move value
+            return
+        }
+    }
+    n.properties.push(Property { name: name.clone(), value: move value })
+}
+
+/// What is wrong with a file of a project, or with a model.
+pub struct Problem {
+    pub path: str
+    pub text: str
+}
