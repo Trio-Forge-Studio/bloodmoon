@@ -4,21 +4,53 @@ namespace check
 
 /// What a write to `target` takes, where reading it gives `slot`.
 pub fn Checker.write_type(mut c: Checker, a: syntax.Ast, target: u32, slot: u32) -> u32 {
-    let object = match a.nodes[target].data {
-        .Member { object, .. } | .Index { object, .. } => object
+    let (object, name) = match a.nodes[target].data {
+        .Member { object, name, .. } => (object, name.clone())
+        .Index { object, index, .. } => {
+            let .Some(key) = c.key_from(c.node_ty[index]) else { return slot }
+            (object, key.0)
+        }
         _ => { return slot }
     }
     let .Some(decl) = c.node_prop.lookup(target) else { return slot }
-    c.taken_by(a, c.node_ty[object], decl) ?? slot
+    let owner = c.non_null(c.node_ty[object])
+    // Of several types, any may be the one with a setter.
+    if !(c.t.kinds[owner] is .Union(_) | .Inter(_)) && accessor_parts(a, decl) is .None { return slot }
+    c.taken_by(a, owner, name) ?? slot
 }
 
-/// What the property of `owner` that `decl` declares takes, when a setter says so.
-pub fn Checker.taken_by(mut c: Checker, a: syntax.Ast, owner: u32, decl: u32) -> Option<u32> {
-    let .Some(written) = setter_type(a, decl) else { return .None }
-    let ty = c.type_node(a, written)
-    if c.t.is_closed(ty) { return .Some(ty) }
-    let from = c.apparent(a, owner)
-    c.as_seen_from(a, ty, from, a.parent(decl))
+/// What the property `name` of `owner` takes, when a setter says so.
+pub fn Checker.taken_by(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<u32> {
+    let kind = c.t.kinds[owner].clone()
+    match kind {
+        // What is made of the properties of another type takes what they give.
+        .Mapped { .. } => .None
+        .Union(items) | .Inter(items) => {
+            let types: Vec<u32> = []
+            let some = false
+            for i in items {
+                if c.taken_by(a, i, name) is .Some(ty) {
+                    types.push(ty)
+                    some = true
+                } else if c.prop(a, i, name) is .Some(p) {
+                    types.push(c.read_type(p))
+                }
+            }
+            if !some { return .None }
+            .Some(if kind is .Union(_) { c.t.union(types) } else { c.intersect(a, types) })
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let up = c.apparent(a, owner)
+            if up == owner { .None } else { c.taken_by(a, up, name) }
+        }
+        _ => {
+            let .Some(p) = c.prop(a, owner, name) else { return .None }
+            let .Some(written) = setter_type(a, p.decl) else { return .None }
+            let ty = c.type_node(a, written)
+            if c.t.is_closed(ty) { return .Some(ty) }
+            c.as_seen_from(a, ty, owner, a.parent(p.decl))
+        }
+    }
 }
 
 /// The type written on the setter that belongs to the accessor `decl`.

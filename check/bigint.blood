@@ -1,0 +1,162 @@
+namespace check
+
+// `bigint`: roblox-ts takes the type, and refuses the literals once the types are right.
+
+pub fn Types.big_lit(mut t: Types, text: str, fresh: bool) -> u32 {
+    let plain = plain_bigint(text)
+    t.intern("b$fresh:$plain", .BigLit { text: plain.clone(), fresh })
+}
+
+/// The number that `text` writes, in decimal, with or without an `n` at its end.
+pub fn plain_bigint(text: str) -> str {
+    let start: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let base: u32 = 10
+    if text.len() > start + 1 && text.byte(start) == '0' {
+        base = match text.byte(start + 1) {
+            'x' | 'X' => 16
+            'o' | 'O' => 8
+            'b' | 'B' => 2
+            _ => 10
+        }
+    }
+    // The digits, the smallest first.
+    let digits: Vec<u32> = []
+    for i in (if base == 10 { start } else { start + 2 })..text.len() {
+        let .Some(more) = digit_of(text.byte(i)) else { continue }
+        if base == 10 {
+            digits.push(more)
+            continue
+        }
+        for at in 0..digits.len() {
+            let sum = digits[at] * base + more
+            digits[at] = sum % 10
+            more = sum / 10
+        }
+        while more > 0 {
+            digits.push(more % 10)
+            more = more / 10
+        }
+    }
+    if base != 10 { digits.reverse() }
+    let out = ""
+    for d in digits {
+        if d != 0 || out != "" { out.push("$d") }
+    }
+    if out == "" { "0" } else if start == 1 { "-$out" } else { out }
+}
+
+/// What a digit is worth; nothing for `_` and the last `n`.
+priv fn digit_of(c: u8) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_u32() + 10) }
+    if c >= 'A' && c <= 'F' { return .Some((c - 'A').to_u32() + 10) }
+    .None
+}
+
+/// Whether `text` is a bigint literal once an `n` follows it.
+pub fn is_bigint_text(text: str) -> bool {
+    let digits: view str = if text.starts_with("-") { text[1..] } else { text[0..] }
+    if digits == "" { return false }
+    let base: u32 = 10
+    if digits.len() > 1 && digits.byte(0) == '0' {
+        base = match digits.byte(1) {
+            'x' | 'X' => 16
+            'o' | 'O' => 8
+            'b' | 'B' => 2
+            _ => { return false }
+        }
+        digits = digits[2..]
+    }
+    for i in 0..digits.len() {
+        let .Some(d) = digit_of(digits.byte(i)) else { return false }
+        if d >= base { return false }
+    }
+    digits != ""
+}
+
+/// Whether `ty` is a `bigint`, or holds one.
+pub fn Checker.has_bigint_in(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .BigInt | .BigLit { .. } => true
+        .Union(items) | .Inter(items) => items.any { i => c.has_bigint_in(i) }
+        _ => false
+    }
+}
+
+/// Whether an operator has to treat `ty` as a bigint, a type parameter bound by one included.
+pub fn Checker.may_be_bigint(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.has_bigint_in(ty) || (c.is_open(ty) && c.has_bigint_in(c.constraint(a, ty)))
+}
+
+/// Whether a literal of `ty` is a bigint.
+pub fn Checker.has_bigint(c: Checker, ty: u32) -> bool { c.t.parts(ty).any { p => c.t.kinds[p] is .BigLit { .. } } }
+
+/// What `-x`, `~x`, `x++` and `x--` give for an `x` of type `ty`.
+pub fn Checker.negated(mut c: Checker, ty: u32) -> u32 {
+    if !c.has_bigint_in(ty) { return NUM }
+    if c.t.parts(ty).any({ p => c.t.is_numeric(p) }) { c.t.union([NUM, BIGINT]) } else { BIGINT }
+}
+
+/// The type of `left op right` where a side may be a bigint, for the operators that treat
+/// those apart.
+pub fn Checker.bigint_operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, x: u32, right: u32, y: u32) -> Option<u32> {
+    let either = c.t.union([NUM, BIGINT])
+    match op {
+        .Add => {
+            if c.sure_of(a, x, BIGINT) && c.sure_of(a, y, BIGINT) { return .Some(BIGINT) }
+            if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) || x == ANY || y == ANY { return .None }
+            c.no_operator(a, id, op, x, y, false)
+            .Some(ANY)
+        }
+        .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
+            if !c.assignable(a, x, either) {
+                c.report(left, 2362, "The left-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.")
+            }
+            if !c.assignable(a, y, either) {
+                c.report(right, 2363, "The right-hand side of an arithmetic operation must be of type 'any', 'number', 'bigint' or an enum type.")
+            }
+            // TypeScript takes what is only bound by `bigint` for a number.
+            if !c.has_bigint_in(x) && !c.has_bigint_in(y) { return .Some(NUM) }
+            let both = c.assignable(a, x, BIGINT) && c.assignable(a, y, BIGINT)
+            if both && op != syntax.Op.UShr { return .Some(BIGINT) }
+            c.no_operator(a, id, op, x, y, both)
+            .Some(if both { BIGINT } else { ANY })
+        }
+        .Lt | .Gt | .Le | .Ge => {
+            if x == ANY || y == ANY { return .Some(BOOL) }
+            let from = c.base_literal(x)
+            let to = c.base_literal(y)
+            let left_num = c.assignable(a, from, either)
+            let right_num = c.assignable(a, to, either)
+            if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) { c.no_operator(a, id, op, from, to, false) }
+            .Some(BOOL)
+        }
+        _ => .None
+    }
+}
+
+/// Whether `ty` is all text, all numbers or all bigints.
+priv fn Checker.is_addable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.assignable(a, ty, STR) || c.assignable(a, ty, NUM) || c.assignable(a, ty, BIGINT)
+}
+
+/// Whether `ty` is certain to be a `kind`: `any` is not.
+pub fn Checker.sure_of(mut c: Checker, a: syntax.Ast, ty: u32, kind: u32) -> bool { ty != ANY && c.assignable(a, ty, kind) }
+
+priv fn Checker.no_operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, x: u32, y: u32, exact: bool) {
+    let l = if exact { x } else { c.base_literal(x) }
+    let r = if exact { y } else { c.base_literal(y) }
+    // Both would do, were the other the same: then a literal is named as it is.
+    if op is .Add && c.is_addable(a, l) && c.is_addable(a, r) {
+        l = x
+        r = y
+    }
+    c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, l)}' and '${c.shown(a, r)}'.")
+}
+
+test "bigints are read as JavaScript reads them" {
+    assert plain_bigint("1_0n") == "10" && plain_bigint("0x10n") == "16" && plain_bigint("0b11") == "3" && plain_bigint("0o17n") == "15"
+    assert plain_bigint("0xFFFFFFFFFFFFFFFFFFn") == "4722366482869645213695" && plain_bigint("-0n") == "0" && plain_bigint("-12") == "-12"
+    assert is_bigint_text("10") && is_bigint_text("-1") && is_bigint_text("0x1F") && is_bigint_text("0")
+    assert !is_bigint_text("") && !is_bigint_text("-") && !is_bigint_text("01") && !is_bigint_text("1.5") && !is_bigint_text("1n") && !is_bigint_text("0x") && !is_bigint_text(" 1")
+}
