@@ -19,5 +19,5 @@ let x: InstanceType<typeof Box<number>> = new Box("a");
 let x: ReturnType<typeof mixed<string>> = 1;
 type Made<T extends string> = ReturnType<typeof one<T>>;⏎let x: Made<"a"> = "b";
 type Made<T> = ReturnType<typeof one<T>>;
-let x: typeof one<"a"> = (a: "b") => a;
-let x: typeof Box<string>;⏎new x!(1);
+let x: typeof one<"a"> = (a: "b") => a; // wording: the name of the type
+declare const x: typeof Box<string>;⏎new x!(1);
