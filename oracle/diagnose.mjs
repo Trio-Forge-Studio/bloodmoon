@@ -1,6 +1,10 @@
 // What stock roblox-ts says about each of some files, compiled on its own.
 //   node oracle/diagnose.mjs FILE.ts...   prints it
 //   diagnose({ "a.ts": text })            answers { "a.ts": [{ start, length, code, text }] }
+//
+// The files share one program, which is what makes this fast. Only the order of a union's members
+// tells: it is that in which types were first made, also by the files before. So what speaks of a
+// union is asked again of a program that holds nothing but its file.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -18,6 +22,7 @@ export function diagnose(files) {
 	const { createProjectProgram } = load("Project/functions/createProjectProgram.js");
 	const { createPathTranslator } = load("Project/functions/createPathTranslator.js");
 	const { compileFiles } = load("Project/functions/compileFiles.js");
+	const { RojoResolver } = require("@roblox-ts/rojo-resolver");
 	const { DEFAULT_PROJECT_OPTIONS } = load("Shared/constants.js");
 	const { DiagnosticService } = load("TSTransformer/classes/DiagnosticService.js");
 	const src = path.join(here, "src");
@@ -28,23 +33,28 @@ export function diagnose(files) {
 	process.chdir(here);
 	try {
 		const data = createProjectData(path.join(here, "tsconfig.json"), { ...DEFAULT_PROJECT_OPTIONS });
+		// It would go through all the folders again for each file.
+		data.rojoResolver ??= RojoResolver.fromPath(data.rojoConfigPath);
 		const builder = createProjectProgram(data);
 		const paths = createPathTranslator(builder, data);
 		const program = builder.getProgram();
-		const out = {};
-		for (const name in files) {
+		const options = program.getCompilerOptions();
+		const host = ts.createCompilerHost(options, true);
+		const read = host.getSourceFile;
+		host.getSourceFile = (name, ...rest) => program.getSourceFile(name) ?? read(name, ...rest);
+		const others = program.getRootFileNames().filter(f => f.endsWith(".d.ts"));
+		const ask = (program, name) => {
 			// One file at a time: an error in one would keep roblox-ts from checking the next.
 			const file = program.getSourceFile(path.join(src, name).replaceAll("\\", "/"));
 			const seen = new Set();
-			out[name] = [];
+			const out = [];
 			let diagnostics;
 			try {
 				diagnostics = compileFiles(program, data, paths, [file]).diagnostics;
 			} catch (error) {
 				// A few programs crash roblox-ts, which is a refusal too.
 				DiagnosticService.flush();
-				out[name].push({ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] });
-				continue;
+				return [{ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] }];
 			}
 			for (const d of diagnostics) {
 				if (d.category !== ts.DiagnosticCategory.Error) continue;
@@ -56,9 +66,14 @@ export function diagnose(files) {
 				const found = { start: d.start, length, code, text };
 				if (seen.has(JSON.stringify(found))) continue;
 				seen.add(JSON.stringify(found));
-				out[name].push(found);
+				out.push(found);
 			}
-			out[name].sort((a, b) => a.start - b.start || a.length - b.length);
+			return out.sort((a, b) => a.start - b.start || a.length - b.length);
+		};
+		const out = {};
+		for (const name in files) {
+			out[name] = ask(program, name);
+			if (out[name].some(d => d.text.includes(" | "))) out[name] = ask(ts.createProgram([...others, path.join(src, name).replaceAll("\\", "/")], options, host), name);
 		}
 		return out;
 	} finally {

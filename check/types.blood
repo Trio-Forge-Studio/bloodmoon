@@ -241,6 +241,8 @@ pub struct Types {
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
     pub forms: Vec<Form>
+    /// By number: whether some tuple is that long.
+    priv lengths: Vec<bool> = []
     /// By reference without a name of its own: its members, once they were worked out.
     pub drawn: Map<u32, u32>
     /// References standing for a type node of a recursive alias: the node, and what the
@@ -460,7 +462,26 @@ pub fn Types.tuple(mut t: Types, move items: Vec<u32>) -> u32 { t.tuple_in(move 
 
 pub fn Types.tuple_in(mut t: Types, move items: Vec<u32>, form: u32) -> u32 {
     let key = list_key("t$form:", items)
+    if t.interned.lookup(key) is .Some(id) { return id }
+    let least: u64 = 0
+    for i in 0..items.len() {
+        if t.elem(form, i) is .Req | .Variadic { least += 1 }
+    }
+    if !t.forms[form].flags.any({ f => f is .Rest | .Variadic }) { t.meet_lengths(least, items.len()) }
     t.intern(move key, .Tuple { items: move items, form })
+}
+
+/// Makes the lengths a tuple can have, which TypeScript does before it reads the elements.
+pub fn Types.meet_lengths(mut t: Types, least: u64, most: u64) {
+    let i = least
+    while i <= most {
+        while t.lengths.len() <= i { t.lengths.push(false) }
+        if !t.lengths[i] {
+            t.lengths[i] = true
+            let _ = t.num_lit("$i", false)
+        }
+        i += 1
+    }
 }
 
 pub fn Types.form(mut t: Types, move form: Form) -> u32 {
