@@ -144,7 +144,7 @@ local function make(host)
 						local label = if marked
 							then `->{string.format("%6d", at)}`
 							else string.format("%8d", at)
-						local changed = if changes and (marked or mode == "any") then changes(at, "          ") else nil
+						local changed = if changes and (marked or mode == "any") then changes(at, "        ") else nil
 						table.insert(
 							lines,
 							if changed then `{label}:\n{changed}` else `{label}: {gap}{history.text(at)}`
