@@ -92,6 +92,8 @@ program runs, which fails if `N` only holds types, and an exported alias of a `l
 
 Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
 may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
+Without `experimentalDecorators` a decorator is refused, as Roblox's declarations have no types for the
+newer ones, and so is `new.target`, on which roblox-ts fails.
 
 `as const` and `satisfies` keep and check what TypeScript does. `bigint` works as a type, without its literals. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object

@@ -52,8 +52,9 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             for base in c.bases_of(a, sym, args) {
                 if c.iterated(a, base) is .Some(elem) { return .Some(elem) }
             }
-            .None
+            c.own_items(a, ty)
         }
+        .Object(_) => c.own_items(a, ty)
         _ => .None
     }
 }
@@ -74,6 +75,20 @@ pub fn Checker.say_once(mut c: Checker, a: syntax.Ast) {
         kept.push(d.clone())
     }
     c.diags = move kept
+}
+
+/// What a type of its own with a method `[Symbol.iterator]` gives. roblox-ts then refuses the loop.
+priv fn Checker.own_items(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let .Some(p) = c.iterator_of(a, ty) else { return .None }
+    if p.opt { return .None }
+    for sig in c.calls_of(a, c.read_type(p)) {
+        if c.required(sig) > 0 { continue }
+        let made = c.ret_of(a, sig)
+        if made == ANY { return .Some(ANY) }
+        if c.generated(a, made) is .Some(found) { return .Some(found.yields) }
+        if c.prop(a, made, "next") is .Some(_) { return .Some(ANY) }
+    }
+    .None
 }
 
 /// The member `[Symbol.iterator]` of `ty`.

@@ -1,0 +1,46 @@
+namespace check
+
+// Decorators without `experimentalDecorators`: those of JavaScript. What they are told of comes
+// in types that Roblox's declarations do not have, so roblox-ts refuses every program with one.
+
+/// Whether `id` is in a file of a project without `experimentalDecorators`.
+pub fn has_newer(a: syntax.Ast, id: u32) -> bool { a.files[a.file_of(id)].rules.newer_decorators }
+
+/// Checks the decorators of `node`, a class, a field or a method.
+pub fn Checker.newer_decorators(mut c: Checker, a: syntax.Ast, node: u32) {
+    let decorators: Vec<u32> = match a.nodes[node].data {
+        .Class { decorators, .. } => a.list(decorators).to_vec()
+        .CField { decorators, .. } | .CMethod { decorators, .. } => decorators.clone()
+        _ => []
+    }
+    if decorators.len() == 0 { return }
+    let args: Vec<u32> = [UNDEFINED, DEFINED]
+    match a.nodes[node].data {
+        .Class { .. } => { args[0] = c.class_value(a, c.b.of[node]) }
+        .CField { mods, .. } => if mods.is_abstract || mods.declared { return c.no_decorator(a, decorators[0]) }
+        .CMethod { key, func, .. } => {
+            if a.nodes[func].data is .Func { body: .None, .. } { return c.no_overload_decorator(a, decorators[0]) }
+            let owner = c.decorated(a, node, key)[0]
+            args[0] = if c.key_name(a, key) is .Some(name) && c.prop(a, owner, name) is .Some(p) { c.read_type(p) } else { ANY }
+        }
+        _ => {}
+    }
+    let code: u32 = 1238
+    let what = "class"
+    let context = "ClassDecoratorContext"
+    if a.nodes[node].data is .CField { .. } {
+        code = 1240
+        what = "property"
+        context = "ClassFieldDecoratorContext"
+    } else if a.nodes[node].data is .CMethod { .. } {
+        code = 1241
+        what = "method"
+        context = "ClassMethodDecoratorContext"
+    }
+    if c.b.lib_type(context) != NO_SYM {
+        c.report(decorators[0], 0, "Bloodmoon does not support decorators without `experimentalDecorators` yet")
+        return
+    }
+    if c.contexts.insert(context.clone()) { c.report(decorators[0], 2318, "Cannot find global type '$context'.") }
+    for d in decorators { c.decorator(a, d, code, what, args, ANY) }
+}
