@@ -100,8 +100,9 @@ bloodmoon --json               # print problems as JSON
 
 It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tsconfig.json`:
 `--type`, `--rojo`, `-i`/`--includePath`, `--noInclude`, `--luau`, `--verbose`,
-`--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. Watch mode is
-not supported yet.
+`--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. A file that
+would not change is never written again, with or without `--writeOnlyChanged`. Watch mode is not
+supported yet.
 
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:

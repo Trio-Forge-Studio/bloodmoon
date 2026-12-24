@@ -110,7 +110,7 @@ priv fn Outputs.look(mut o: Outputs, dir: str) needs { std.sys.Fs } fails { std.
 pub fn Outputs.set_configs(o: Outputs, after: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     for c in o.configs {
         match if after { c.after.clone() } else { c.before.clone() } {
-            .Some(text) => put_file(c.path, std.bytes.of_str(text), false)?
+            .Some(text) => put_file(c.path, std.bytes.of_str(text))?
             .None => {
                 if std.sys.Fs.exists(c.path)? { std.sys.Fs.remove(c.path)? }
             }
@@ -119,8 +119,8 @@ pub fn Outputs.set_configs(o: Outputs, after: bool) needs { std.sys.Fs } fails {
 }
 
 /// Copies files, then removes what no source accounts for.
-pub fn Outputs.sync(o: Outputs, only_changed: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for c in o.copies { put_file(c.1, std.sys.Fs.read(c.0)?, only_changed)? }
+pub fn Outputs.sync(o: Outputs) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for c in o.copies { put_file(c.1, std.sys.Fs.read(c.0)?)? }
     for f in o.old {
         if !o.from.contains(rojo.key(f)) { std.sys.Fs.remove(f)? }
     }
@@ -141,11 +141,22 @@ pub fn link_in(dir: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoE
     .None
 }
 
-/// Writes a file and the folders around it, unless it is there already and that matters.
-pub fn put_file(path: str, bytes: Vec<u8>, only_changed: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
-    if only_changed && std.sys.Fs.exists(path)? && std.sys.Fs.read(path)? == bytes { return }
-    std.sys.Fs.make_dir_all(rojo.parent(path))?
-    std.sys.Fs.write(path, bytes)?
+/// Writes a file and the folders around it, unless that is what it holds. It is written in place
+/// and not flushed to the disk, which would take longer than the whole build: the next build
+/// compares, and mends what a crash of the machine left.
+pub fn put_file(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let is_same = try { std.sys.Fs.read(path)? == bytes } catch { std.sys.IoError { .. } => false }
+    if is_same { return }
+    let file = std.sys.Fs.open(path, .Truncate) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Fs.make_dir_all(rojo.parent(path))?
+            std.sys.Fs.open(path, .Truncate)?
+        }
+    }
+    let wrong: Option<std.sys.IoError> = .None
+    std.sys.Fs.write_all(file, bytes) catch { std.sys.IoError { kind, path: at } => { wrong = .Some(std.sys.IoError { kind, path: at }) } }
+    std.sys.Fs.close(move file)?
+    if wrong is .Some(why) { fail why }
 }
 
 /// The files of the runtime library in the folder `dir`, with the extension of the project's Luau.
@@ -157,6 +168,6 @@ pub fn put_include(dir: str, ext: str) needs { std.sys.Fs } fails { std.sys.IoEr
         if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? }
     }
     let to = runtime_files(dir, ext)
-    put_file(to[0], std.bytes.of_str(PROMISE), false)?
-    put_file(to[1], std.bytes.of_str(RUNTIME_LIB), false)?
+    put_file(to[0], std.bytes.of_str(PROMISE))?
+    put_file(to[1], std.bytes.of_str(RUNTIME_LIB))?
 }
