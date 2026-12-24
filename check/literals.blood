@@ -59,6 +59,9 @@ priv fn Checker.element_want(mut c: Checker, a: syntax.Ast, wanted: Option<u32>,
 
 pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<u32>, wanted: Option<u32>) -> u32 {
     let target: Option<u32> = if wanted is .Some(w) { .Some(c.members_wanted(a, w, false)) } else { .None }
+    let for_funcs = c.want_of_funcs(a, id, wanted)
+    let bounded = for_funcs is .Some(_)
+    if for_funcs is .Some(w) { for_funcs = .Some(c.members_wanted(a, w, true)) }
     let is_tuple = a.nodes[a.parent(id)].data is .Spread(_) && a.nodes[a.parent(a.parent(id))].data is .Call { .. } | .New { .. }
     if target is .Some(t) && c.wants_tuple(a, t) { is_tuple = true }
     let fixed = c.in_const(a, id, wanted)
@@ -95,9 +98,10 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
             continue
         }
         let want = c.element_want(a, target, i, items.len(), first, last)
+        c.want_in_funcs(a, items[i], if bounded { c.element_want(a, for_funcs, i, items.len(), first, last) } else { .None })
         let given = c.expr_in(a, items[i], want)
         let ty = if fixed { c.t.regular(given) } else { c.in_place(a, items[i], given, want) }
-        if is_tuple { c.add_site(a, items[i], ty, want) }
+        if is_tuple && !bounded { c.add_site(a, items[i], ty, want) }
         types.push(ty)
         form.flags.push(.Req)
     }
@@ -154,9 +158,10 @@ priv fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
 }
 
 /// The type an object literal is written for: of a union, the members its properties fit.
-pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: Option<u32>) -> Option<u32> {
+/// `as_sig` when a function among them looks for its parameters.
+pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: Option<u32>, as_sig: bool) -> Option<u32> {
     let .Some(w) = wanted else { return .None }
-    let whole = c.members_wanted(a, w, false)
+    let whole = c.members_wanted(a, w, as_sig)
     if whole == ANY { return .None }
     if !c.t.is_union(whole) { return .Some(whole) }
     let names: Vec<str> = []

@@ -109,8 +109,8 @@ new ;
 f.;
 f.1;
 f?.;
-f[; // differs: the message or its place
-f[]; // differs: the message or its place
+f[;
+f[];
 f[1;
 const x = f. ;⏎f();
 throw;

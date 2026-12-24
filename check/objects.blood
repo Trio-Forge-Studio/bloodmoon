@@ -22,7 +22,10 @@ pub fn is_numeric(name: str) -> bool {
 
 pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec<u32>, wanted: Option<u32>) -> u32 {
     let fixed = c.in_const(a, id, wanted)
-    let target = c.literal_target(a, props, wanted)
+    let target = c.literal_target(a, props, wanted, false)
+    let for_funcs = c.want_of_funcs(a, id, wanted)
+    let bounded = for_funcs is .Some(_)
+    if bounded { for_funcs = c.literal_target(a, props, for_funcs, true) }
     if target is .Some(w) { c.f.literal_want.insert(id, w) } else { let _ = c.f.literal_want.remove(id) }
     let _ = c.f.literal_ty.remove(id)
     // Every shape the literal can take, once a union was spread into it.
@@ -83,6 +86,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         }
         let want: Option<u32> = .None
         if name is .Some(n) { want = c.wanted_prop(a, target, n) } else if target is .Some(t) { want = c.wanted_index(a, t, by) }
+        c.want_in_funcs(a, value, if name is .Some(n) { c.wanted_prop(a, for_funcs, n) } else { .None })
         if want is .Some(w) { c.node_want.insert(p, w) }
         let ty = c.expr_in(a, value, want)
         if fixed {
@@ -90,7 +94,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         } else if !(a.nodes[p].data is .MethodDef { .. }) {
             ty = c.in_place(a, value, ty, want)
         }
-        c.add_site(a, value, ty, want)
+        if !bounded { c.add_site(a, value, ty, want) }
         let .Some(n) = name else {
             if c.t.is_symbol(by) {
                 run.symbols.push(ty)

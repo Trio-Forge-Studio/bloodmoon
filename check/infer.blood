@@ -59,6 +59,9 @@ pub struct Inferring {
     pub by_pattern: u32 = 0
     /// Patterns read for what they ask, whose names mean nothing yet.
     pub patterns: Vec<u32> = []
+    /// By node: what is asked of a function, or of the functions in a literal, where that is
+    /// told more than the rest.
+    pub func_wants: Map<u32, u32> = Map.new()
     /// Literals whose parts keep what they say.
     pub fixed: Set<u32> = Set.new()
 }
@@ -365,6 +368,35 @@ pub fn Checker.want_for(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig: bool
     // A union with `boolean` in it does not keep `true` apart from `false`.
     if parts.len() > 1 && parts.contains(TRUE) && parts.contains(FALSE) { return c.t.union([p for p in parts if p != TRUE && p != FALSE]) }
     out
+}
+
+/// Whether what is asked for is a type parameter of the call around it.
+pub fn Checker.waits_on_call(mut c: Checker, a: syntax.Ast, wanted: u32) -> bool {
+    c.i.at is .Some(_) && c.t.kinds[c.want_for(a, wanted, false)] is .Param { .. } | .Access { .. }
+}
+
+/// What the literal `id` asks of the functions in it, when that is more than what it asks of
+/// the rest: what is only known by the bound of a type parameter is told to them with what the
+/// call has found by now.
+pub fn Checker.want_of_funcs(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) -> Option<u32> {
+    if c.i.mode & INFERRING == 0 || c.i.at is .None { return .None }
+    if wanted is .Some(w) && c.waits_on_call(a, w) { return wanted }
+    c.i.func_wants.lookup(id)
+}
+
+/// Notes what is asked of the functions in `id`, which `want_of_funcs` found.
+pub fn Checker.want_in_funcs(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u32>) {
+    match a.nodes[id].data {
+        .Paren(inner) => c.want_in_funcs(a, inner, wanted)
+        .Cond { yes, no, .. } => {
+            c.want_in_funcs(a, yes, wanted)
+            c.want_in_funcs(a, no, wanted)
+        }
+        .Func { .. } | .Object(_) | .Array(_) => {
+            if wanted is .Some(w) { c.i.func_wants.insert(id, w) } else { let _ = c.i.func_wants.remove(id) }
+        }
+        _ => {}
+    }
 }
 
 /// The type asked for with type parameters replaced by what they are bound to, so that its
