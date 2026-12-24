@@ -42,6 +42,8 @@ pub struct File {
     pub path: str
     pub text: str
     pub origin: syntax.Origin
+    /// Its tokens, when telling whether it is a module read them already. [[Loader.parse]] takes them.
+    pub toks: Vec<syntax.Token> = []
 }
 
 /// Finds declaration files the way TypeScript does, each once, in its order: a file comes
@@ -141,24 +143,25 @@ priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missin
     if !l.seen.insert(real.clone()) { return }
     let .Some(text) = read(real) else { fail Missing { code: 6053, text: "File '$path' not found." } }
     l.refs_of(real, text)?
+    let (own, toks) = module_tokens(text)
     // The names of a module are its own: whoever imports it loads it.
-    if is_module(text) {
+    if own {
         if text.contains("declare global") || text.contains("declare module") || text.contains("export as namespace") { l.modules.push(move real) } else { l.unread.push(move real) }
         return
     }
     let origin = if l.is_roblox(real) { syntax.Origin.Roblox } else { syntax.Origin.Global }
-    l.files.push(File { path: move real, text: move text, origin })
+    l.files.push(File { path: move real, text: move text, origin, toks: move toks })
 }
 
 /// Parses what was found, as the first files of a program.
-pub fn Loader.parse(l: Loader) -> syntax.Ast fails { Broken } {
+pub fn Loader.parse(mut l: Loader) -> syntax.Ast fails { Broken } {
     let a = syntax.Ast.new()
     // Room for all of them at once: declarations take some 28 bytes of text to a node.
     let size: u64 = 0
     for f in l.files { size += f.text.len() }
     a.nodes.reserve(size / 24)
-    for f in l.files {
-        a = try { syntax.parse_as(move a, f.path, f.text, f.origin)? } catch {
+    for f in mut l.files {
+        a = try { syntax.parse_scanned(move a, f.path, f.text, f.origin, std.mem.take(mut f.toks))? } catch {
             syntax.Syntax { at, text } => { fail Broken { path: f.path.clone(), at: syntax.line_col(f.text, at), text } }
         }
     }
@@ -256,9 +259,12 @@ priv fn may_open(text: str, word: str) -> bool {
 }
 
 /// Whether a declaration file imports or exports, so that its names are its own.
-pub fn is_module(text: str) -> bool {
-    if !may_open(text, "export") && !may_open(text, "import") { return false }
-    let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return false } }
+pub fn is_module(text: str) -> bool { module_tokens(text).0 }
+
+/// [[is_module]], and the tokens of `text` when that took reading them all.
+pub fn module_tokens(text: str) -> (bool, Vec<syntax.Token>) {
+    if !may_open(text, "export") && !may_open(text, "import") { return (false, []) }
+    let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return (false, []) } }
     let depth: u64 = 0
     for i in 0..toks.len() {
         match toks[i].tok {
@@ -269,12 +275,12 @@ pub fn is_module(text: str) -> bool {
             .Word => {
                 let word = text[toks[i].start..toks[i].end]
                 let starts = i == 0 || toks[i - 1].tok is .Semi | .RBrace || toks[i].newline
-                if depth == 0 && starts && (word == "export" || word == "import") { return true }
+                if depth == 0 && starts && (word == "export" || word == "import") { return (true, []) }
             }
             _ => {}
         }
     }
-    false
+    (false, move toks)
 }
 
 /// `path` from the root, through links, with `/` between folders on Windows too.
