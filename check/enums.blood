@@ -98,6 +98,7 @@ pub fn Bound.visit_qualified(mut b: Bound, a: syntax.Ast, id: u32) {
     let owner = b.visit_space(a, space)
     if owner == NO_SYM { return }
     let found = b.member_of(owner, name, .Type)
+    if found is .Some(held) && b.is_adrift(held) { return }
     if found is .Some(held) && b.through(held, .Type) is .Some(sym) {
         b.of[id] = sym
         return
@@ -122,7 +123,10 @@ pub fn Bound.visit_space(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
         .Member { object, name, .. } => {
             let owner = b.visit_space(a, object)
             if owner == NO_SYM { return NO_SYM }
-            if b.member_of(owner, name, .Space) is .Some(held) { found = b.through(held, .Space) }
+            if b.member_of(owner, name, .Space) is .Some(held) {
+                if b.is_adrift(held) { return NO_SYM }
+                found = b.through(held, .Space)
+            }
             if found is .None { b.no_export(a, id, object, owner, name, .Space) }
         }
         _ => {}
@@ -355,6 +359,7 @@ pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 
 /// The property `name` of what an enum's name gives.
 pub fn Checker.space_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
     let .Some(sym) = c.b.member_of(owner, name, .Value) else { return .None }
+    if c.b.is_adrift(sym) { return .Some(Prop { name: name.clone(), ty: ANY, opt: false, decl: c.b.syms[sym].decls[0] }) }
     // What an alias stands for may only be a type.
     if c.b.value_of(sym) == NO_SYM { return .None }
     if owner == c.b.global_this && is_hidden_global(c.b, a, sym) { return .None }
