@@ -1,0 +1,110 @@
+namespace lint
+
+// Where the parts of a function stand for ESLint, and what it calls one. Its functions begin at
+// `function` or `async`, not at `export`, and what a method has for one begins behind the name.
+
+/// Where the function `id` begins.
+pub fn function_start(a: syntax.Ast, id: u32) -> u32 {
+    if is_method(a, id) { return behind_name(a, id) }
+    let whole = a.files[a.file_of(id)].text
+    let at = a.nodes[id].start
+    loop {
+        let word = word_at(whole, at)
+        if !(word == "export" || word == "default" || word == "declare") { return at }
+        at = a.next_from(id, at + word.len().to_u32())
+    }
+}
+
+/// Where the parenthesis before the parameters of `id` is, which is no arrow function.
+pub fn opening(a: syntax.Ast, id: u32) -> u32 {
+    let whole = a.files[a.file_of(id)].text
+    let at = behind_name(a, id)
+    if a.nodes[id].data is .Func { type_params, .. } {
+        let params = a.list(type_params)
+        if params.len() > 0 { at = a.next_mark(params[params.len() - 1]) }
+    }
+    while at.to_u64() < whole.len() && whole.byte(at.to_u64()) != '(' { at = a.next_from(id, at + 1) }
+    at
+}
+
+/// The first mark behind the name of `id`, or behind `function` when it has none: `<` or `(`.
+priv fn behind_name(a: syntax.Ast, id: u32) -> u32 {
+    let whole = a.files[a.file_of(id)].text
+    let up = a.parent(id)
+    let at = match a.nodes[up].data {
+        .MethodDef { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => a.nodes[key].end
+        .Refused { .. } => if a.nodes[a.parent(up)].data is .Prop { key, .. } { a.nodes[key].end } else { a.nodes[id].start }
+        _ => if a.nodes[id].data is .Func { name: .Some(name), .. } { a.nodes[name].end } else { a.nodes[id].start }
+    }
+    // The words before a function without a name or a key, and the star; `?` behind a key.
+    loop {
+        at = a.next_from(id, at)
+        if at.to_u64() >= whole.len() { return at }
+        let word = word_at(whole, at)
+        if word != "" {
+            at += word.len().to_u32()
+        } else if whole.byte(at.to_u64()) is '*' | '?' | '"' | '\'' {
+            at += 1
+        } else {
+            return at
+        }
+    }
+}
+
+priv fn word_at(text: str, at: u32) -> str {
+    let end = at.to_u64()
+    while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+    text[at..end].clone()
+}
+
+/// Whether the function `id` is what a method, a getter, a setter or a constructor does.
+priv fn is_method(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    a.nodes[up].data is .MethodDef { .. } | .CMethod { .. } | .Accessor { .. } | .Ctor { .. } || a.is_getter(a.parent(up)) is .Some(_)
+}
+
+/// How ESLint calls the function `id` in its texts: `async arrow function`, `static method 'a'`.
+pub fn function_name(a: syntax.Ast, id: u32) -> str {
+    let .Func { kind, name, mods, .. } = a.nodes[id].data else { return "" }
+    let owner = around(a, id)
+    if a.nodes[owner].data is .Refused { .. } { owner = a.parent(owner) }
+    let sort = if kind == syntax.FuncKind.Arrow { "arrow function" } else { "function" }
+    let key: Option<u32> = .None
+    let is_static = false
+    match a.nodes[owner].data {
+        .Ctor { .. } => { return "constructor" }
+        .CMethod { key: own, mods: more, .. } | .CField { key: own, mods: more, .. } => {
+            sort = "method"
+            key = .Some(own)
+            is_static = more.is_static
+        }
+        .Accessor { key: own, is_get, mods: more, .. } => {
+            sort = if is_get { "getter" } else { "setter" }
+            key = .Some(own)
+            is_static = more.is_static
+        }
+        .MethodDef { key: own, .. } | .Prop { key: own, .. } => {
+            sort = if a.is_getter(owner) is .Some(is_get) { if is_get { "getter" } else { "setter" } } else { "method" }
+            key = .Some(own)
+        }
+        _ => {}
+    }
+    let out = if is_static { "static " } else { "" }
+    let is_private = key is .Some(own) && a.text(own).starts_with("#")
+    if is_private && !(a.nodes[owner].data is .MethodDef { .. } | .Prop { .. }) { out.push("private ") }
+    if mods.is_async { out.push("async ") }
+    if mods.is_gen { out.push("generator ") }
+    out.push(sort)
+    if key is .Some(own) {
+        if is_private {
+            out.push(" ${a.text(own)}")
+            return out
+        }
+        if property_name(a, own) is .Some(shown) {
+            out.push(" '$shown'")
+            return out
+        }
+    }
+    if name is .Some(own) { out.push(" '${a.text(own)}'") }
+    out
+}

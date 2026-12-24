@@ -1,0 +1,45 @@
+namespace lint
+
+/// `@typescript-eslint/no-empty-function`: a function with nothing in it, not even a comment.
+priv fn no_empty_function(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Func { body: .Some(body), .. } = a.nodes[id].data else { return }
+    let .Block(stmts) = a.nodes[body].data else { return }
+    if stmts.len() > 0 || has_comments(a, body) || l.may_be_empty(a, id) { return }
+    l.report(a, body, "Unexpected empty ${function_name(a, id)}.", .None)
+}
+
+/// Whether the option `allow` lets the function `id` be empty, or a parameter that is a property too.
+priv fn Look.may_be_empty(l: Look, a: syntax.Ast, id: u32) -> bool {
+    let .Func { kind, mods, params, .. } = a.nodes[id].data else { return false }
+    if kind == syntax.FuncKind.Arrow { return l.lists("allow", "arrowFunctions") }
+    let owner = around(a, id)
+    let sort = "functions"
+    match a.nodes[owner].data {
+        .Ctor { mods: own, .. } => {
+            if l.lists("allow", "constructors") || params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } }) { return true }
+            if own.access == syntax.Access.Private { return l.lists("allow", "private-constructors") || l.lists("allow", "privateConstructors") }
+            return own.access == syntax.Access.Protected && (l.lists("allow", "protected-constructors") || l.lists("allow", "protectedConstructors"))
+        }
+        .Accessor { is_get, mods: own, .. } => { return l.lists("allow", if is_get { "getters" } else { "setters" }) || l.is_excused(a, owner, own) }
+        .Refused { .. } => { return l.lists("allow", if a.is_getter(a.parent(owner)) == .Some(true) { "getters" } else { "setters" }) }
+        .CMethod { mods: own, .. } => {
+            if l.is_excused(a, owner, own) { return true }
+            sort = "methods"
+        }
+        .MethodDef { .. } => { sort = "methods" }
+        _ => {}
+    }
+    let word = if mods.is_gen {
+        if sort == "methods" { "generatorMethods" } else { "generatorFunctions" }
+    } else if mods.is_async {
+        if sort == "methods" { "asyncMethods" } else { "asyncFunctions" }
+    } else {
+        sort
+    }
+    l.lists("allow", word)
+}
+
+/// Whether the settings let the member `id` be empty for its decorators or for its `override`.
+priv fn Look.is_excused(l: Look, a: syntax.Ast, id: u32, mods: syntax.MemberMods) -> bool {
+    (a.text(id).starts_with("@") && l.lists("allow", "decoratedFunctions")) || (mods.is_override && l.lists("allow", "overrideMethods"))
+}
