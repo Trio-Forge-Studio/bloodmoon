@@ -30,6 +30,8 @@ pub struct Matching {
     best: i64 = NONE
     visited: Map<str, i64> = Map.new()
     depth: u64 = 0
+    /// The references whose arguments are being matched.
+    refs: Vec<(u32, u32)> = []
     /// The target the matching started with.
     pub whole: u32 = 0
 }
@@ -116,6 +118,8 @@ priv fn Checker.note(mut c: Checker, a: syntax.Ast, mut m: Matching, at: u64, ty
 
 /// Whether `ty` stands for an expression that was passed over, or holds one that was.
 pub fn Checker.is_stub(c: Checker, ty: u32) -> bool {
+    // A delayed reference may lead back to itself, and was not written in place.
+    if c.t.delayed.contains(ty) { return false }
     if ty == ANY_FUNC || ty == SILENT { return true }
     match c.t.kinds[ty] {
         .Object(at) => c.t.shapes[at].stub || (c.t.shapes[at].literal != 0 && c.t.shapes[at].props.any({ p => c.is_stub(p.ty) }))
@@ -234,6 +238,14 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
     }
     if want is .Ref { sym, args, name } && have is .Ref { sym: other, args: mine, .. } {
         if sym == other || (name != "" && c.is_list(source) && c.is_list(target)) {
+            // A recursive alias comes back to the pair it is in.
+            let pair = (source, target)
+            if m.refs.contains(pair) || m.refs.len() > 50 {
+                m.best = CIRCULAR
+                return
+            }
+            m.refs.push(pair)
+            defer { let _ = m.refs.pop() catch { std.NotFound { .. } => pair } }
             let how: Vec<u8> = if sym == other { c.variances_of(a, sym) } else { [] }
             for i in 0..std.num.min(args.len(), mine.len()) {
                 let turned = if how.get_cloned(i) is .Some(v) { v & INDEPENDENT == 0 && v & BIVARIANT == CONTRAVARIANT } else { false }
