@@ -129,6 +129,9 @@ local function make(host)
 	local expect = {}
 
 	local function extend(added)
+		if #scopes == 0 then
+			error('Cannot call "expect.extend" from within a "describe" node: call it in a hook or a test', 0)
+		end
 		for name, matcher in added do
 			if scope[name] ~= nil then
 				error(`Cannot reassign "{name}" in expect.extend`, 0)
