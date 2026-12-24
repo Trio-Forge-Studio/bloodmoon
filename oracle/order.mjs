@@ -102,7 +102,7 @@ function theirs(file) {
 	const made = new Map();
 	const named = [];
 	for (const type of all) {
-		const plain = type.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral);
+		const plain = type.flags & (ts.TypeFlags.StringLiteral | ts.TypeFlags.NumberLiteral | ts.TypeFlags.BigIntLiteral);
 		if (plain) named.push({ id: type.id, label: `${type.freshType === type ? "fresh " : ""}${sameType(type)}` });
 		else if (type.isClassOrInterface() && !type.typeParameters) named.push({ id: type.id, label: type.symbol.name });
 	}
