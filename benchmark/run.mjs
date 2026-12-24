@@ -17,7 +17,7 @@
 //   --untimed a,b                compilers built only for the output others are compared with: once
 //                                for each state of the source, never timed, no watch mode, no Lune
 //   --slot PATH                  take turns of a shared machine through this script (bm-slot.sh):
-//                                each warm-up, each round of a scenario and each watcher alone
+//                                the warm-ups, each scenario (its rounds) and each watcher alone
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -188,21 +188,24 @@ for (const size of sizes) {
 
 		// A cold build of each, not timed, which also gives the first comparison.
 		const warm = {};
-		for (const c of compilers) {
-			setState(c, 0, 0);
-			warm[c.id] = await slot("measure", `${variant} ${c.id} warm-up`, () => buildOnce(c, "full"));
-			log(`  ${variant} ${c.id}: warm-up ${warm[c.id].wall.toFixed(2)}s exit ${warm[c.id].code}, ${warm[c.id].luauFiles} Luau files`);
-		}
+		await slot("measure", `${variant} warm-ups`, async () => {
+			for (const c of compilers) {
+				setState(c, 0, 0);
+				warm[c.id] = await buildOnce(c, "full");
+				log(`  ${variant} ${c.id}: warm-up ${warm[c.id].wall.toFixed(2)}s exit ${warm[c.id].code}, ${warm[c.id].luauFiles} Luau files`);
+			}
+		});
 
+		// One turn of the machine for each scenario: its rounds, interleaved, and the way back.
 		const timed = Object.fromEntries(compilers.map(c => [c.id, {}]));
 		for (const scenario of scenarios) {
 			// A compiler may be timed in some scenarios only (Bloodmoon --cores 1: the full build).
 			const here = compilers.filter(c => !c.scenarios || c.scenarios.includes(scenario));
-			for (let r = 0; r < runs; r++) {
-				if (scenario === "leaf") state.leaf = (r % 2) + 1;
-				if (scenario === "hub" || scenario === "hubType") state.hub = (r % 2) + 1;
-				state.typed = scenario === "hubType";
-				await slot("measure", `${variant} ${scenario} run ${r + 1}`, async () => {
+			await slot("measure", `${variant} ${scenario}`, async () => {
+				for (let r = 0; r < runs; r++) {
+					if (scenario === "leaf") state.leaf = (r % 2) + 1;
+					if (scenario === "hub" || scenario === "hubType") state.hub = (r % 2) + 1;
+					state.typed = scenario === "hubType";
 					for (const c of here) {
 						// Untimed: its output for this state is all that is wanted of it.
 						if (untimed.has(c.id) && refSnapshots.has(`${c.id}|${key()}`)) continue;
@@ -210,21 +213,19 @@ for (const size of sizes) {
 						const result = await buildOnce(c, scenario);
 						(timed[c.id][scenario] ??= []).push(result);
 					}
-				});
-				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.filter(c => !untimed.has(c.id)).map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
-			}
-			// Back to the original source, built, before the next scenario.
-			if (scenario === "leaf" || scenario === "hub" || scenario === "hubType") {
-				state.leaf = 0;
-				state.hub = 0;
-				state.typed = false;
-				await slot("build", `${variant} back to the original source`, async () => {
+					log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.filter(c => !untimed.has(c.id)).map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
+				}
+				// Back to the original source, built, before the next scenario.
+				if (scenario === "leaf" || scenario === "hub" || scenario === "hubType") {
+					state.leaf = 0;
+					state.hub = 0;
+					state.typed = false;
 					for (const c of here.filter(c => !untimed.has(c.id))) {
 						setState(c, 0, 0);
 						await buildOnce(c, "settle");
 					}
-				});
-			}
+				}
+			});
 		}
 
 		for (const c of compilers) {

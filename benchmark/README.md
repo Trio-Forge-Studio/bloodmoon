@@ -15,10 +15,11 @@ node benchmark/generator/generate.mjs medium  # look at what the generator makes
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
 
-With `--slot`, each warm-up, each round of a scenario (one build by each compiler) and each watcher
-waits for a `measure` turn of that script: the builds of the other threads end first, and new ones
-wait for it. Builds that are not timed (back to the original source) take a `build` turn. Each turn
-stays short, a few minutes at most on the large game, so the others are not kept waiting long.
+With `--slot`, the warm-ups, each scenario (its rounds, interleaved across compilers, and the build
+back to the original source) and each watcher wait for a `measure` turn of that script: the builds
+of the other threads end first, and new ones wait for it. A turn lasts up to about 7 minutes (the
+medium game with stock timed, or the large one with stock `--untimed`); with stock timed on the
+large game a scenario takes longer, so leave that for a machine of its own.
 
 ## The check before a merge
 
