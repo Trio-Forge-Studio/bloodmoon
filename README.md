@@ -155,8 +155,9 @@ build, then memory.
   `relate_props` typed every member of both classes before comparing any, walking the bases twice per member; tsc reads
   presence by name, then modifiers, then the target's type, then the source's, and stops at the first that fails (the
   protected `decide` of another brain). `first_unit` typed every Array method of each tuple, where tsc stops at `length`.
-  Branch `speed/lazy-props` does both as tsc does: large 5.86 -> 5.15 s, median of 7 interleaved, same output, order.mjs
-  union counts unchanged.
+  Branch `speed/lazy-props` (#252) does both as tsc does. Its first version gave 5.86 -> 5.15 s on large, but it had a
+  fault (it refused a function where a `Function` is wanted) that may have ended comparisons too early: that figure does
+  not count, the corrected version is being measured.
 - In the checker, allocating, copying and freeing is 14.7 % of a large build and map probes 12.1 %. `bases_of` alone is
   4.4 % (three lookups, each cloning its list). Blood's Map is a swiss table with an index: several misses per probe.
 - No hardware counters on that machine (`perf_event_paranoid` 3): only long interleaved series; noise about 5 %.
