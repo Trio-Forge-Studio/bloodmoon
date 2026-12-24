@@ -1,5 +1,7 @@
 # Running specs in the real Roblox
 
+**Put aside:** the command runs specs only on the user's computer (`docs/testing.md`). This is kept for the day somebody wants it.
+
 Research of 2026-12-24, for `bloodmoon test`. All was read and not tried, but for the section "Tried in Studio": no
 account of ours, no key. "Reported" means a tool's author or a forum user says it. "We assume" is ours. The times
 are other people's, not ours.

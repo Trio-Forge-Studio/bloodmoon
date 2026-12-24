@@ -1,6 +1,7 @@
 # `bloodmoon test`: the design
 
-A proposal. The trial behind it is in `testing/`. Two questions at the end are for the owner of the project.
+What the command is to be. It is being built in `testing/`; until the machine below is built in, it needs
+[Lune](https://github.com/lune-org/lune) and is not for users yet.
 
 ## What it is for
 
@@ -44,8 +45,8 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
 - A failure shows your TypeScript, never the Luau made from it.
 - `bloodmoon test --watch` stays open. After a save it runs only the specs that use what changed. It does not
   guess: each run says which files each spec has loaded.
-- Nothing new to learn: tests written for `@rbxts/jest-globals` or TestEZ are to work as they are. We try that on the specs of
-  public projects.
+- Nothing new to learn and nothing to install: the tests people already have for `@rbxts/jest-globals` and TestEZ are to run as
+  they are. We try that on the specs of public projects.
 - Your `out` folder is not touched, and a normal build does no more work than before.
 
 ## How it works
@@ -59,15 +60,11 @@ FAIL src/shared/units.spec.ts (1 test, 12 ms)
 Each spec file gets a Roblox of its own, so no file can disturb another. Time is not real there: `task.wait(5)`
 waits five seconds of the game, and none of yours.
 
-## Where do the tests run?
+## What runs them
 
-This is the large question. There are two places, and both are needed in the end.
-
-### On your computer, without Roblox
-
-Fast, works everywhere, needs no account. This is what most tests want: of 174 spec files in public projects that
-could run outside Studio, about 158 (91 %) use only parts of Roblox that can be imitated. (That
-counts what they name; running them comes next.) The machine that the Luau can come from three places:
+**Roblox's own Luau, built into Bloodmoon.** Roblox publishes the program that runs Luau, in C++. With it inside, a test runs the
+Luau that Bloodmoon makes, on your computer, without Roblox and without an account. The language itself surely behaves as
+in Roblox; the rest of Roblox is our stand-ins. Compared before the choice:
 
 | | **Roblox's own, built in** | **Lune, beside it** | **Our own, in Blood** |
 |---|---|---|---|
@@ -85,30 +82,11 @@ counts what they name; running them comes next.) The machine that the Luau can c
 The times are of one run each on a busy computer, without our stand-ins for Roblox. With them, the trial in Lune takes 0.2 to 0.5 s of
 work and 22 MB for a hundred small tests in ten files.
 
-**Recommended: build in Roblox's own.** It is the only one that surely treats the language itself as Roblox does (our
-stand-ins for the rest of Roblox are the same with all three), and it is the fastest. The command speaks to the machine through nine functions, so a machine in Blood can take its place later without a
-change for anybody. That one would need the official one anyway, to be compared with. So choosing it now closes no door.
+What is not known yet: it was tried on Linux, not on Windows, where it may need a library of Microsoft's that most computers have.
+And building Bloodmoon itself may get slower for those who work on it. If it gets much slower, the machine becomes a small second
+program that comes along with Bloodmoon. You would not notice.
 
-What we do not know yet: it was tried on Linux, not on Windows, where it may need a library of Microsoft's that most computers have.
-And building Bloodmoon itself may get slower for those who work on it. If
-it does, the machine becomes a small second program that comes along with Bloodmoon. You would not notice.
-
-### In the real Roblox
-
-Slow, but nothing is imitated. Some tests need it: physics, the size of an interface on the screen, ray casts.
-A spec says so in its first line: `// @test-environment roblox`. `bloodmoon test` then counts it as skipped and
-says so, and `bloodmoon test --roblox` runs it.
-
-| | Roblox Studio on your computer | Open Cloud, Roblox's servers |
-|---|---|---|
-| Needs | Studio, logged in | An account's key, a place for tests, an upload |
-| Time | 20 to 29 s, measured | About 13 s with the upload, others report |
-| Physics | Yes | No, in the kind that is stable today |
-| Limits | None known | 5 runs a minute, and people report far fewer |
-
-**Recommended: Studio first, Open Cloud later**, for checks that run on GitHub. We tried Studio with a small script: the
-result comes back, physics runs. In 5 of 18 tries Studio lost the result, which can be seen, so the command would try
-again. Open Cloud we have only read about.
+The command speaks to the machine through nine functions, so another one could take its place without a change for anybody.
 
 ## Which parts of Roblox are there
 
@@ -118,26 +96,30 @@ again. Open Cloud we have only read about.
 | **Imitated** | `task` and the clock, `RunService`, remotes, `Players`, keyboard and mouse, `TweenService`, the properties of instances |
 | **Not there** | Physics, ray casts, path finding, text and interface sizes, data stores, the network |
 
-What is not there stops the test with a sentence that says so, and what to do about it: replace it with a mock,
-or run that spec in Roblox. It never gives a made-up answer. The class database from the Rojo work says which
+The stand-ins go as far as the tests of real projects need, and no further: of 174 spec files in public projects that could run
+outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
+
+What is not there stops the test with a sentence that says so. The class database from the Rojo work says which
 classes, properties and values exist.
 
-**The danger of any imitation** is a test that passes here and fails in Roblox. Three things hold it small: what we do
-not have raises an error; the list of known differences is part of the documentation; and `--roblox=all` can run
-every spec in the real one, to compare.
+**The danger of any imitation** is a test that passes here and fails in Roblox. Two things hold it small: what we do not have
+raises an error, and the list of known differences is part of the documentation. We asked Roblox Studio about 300 questions, and a test
+of ours compares the answers of the stand-ins with Studio's, line by line.
 
 ## The order of the work
 
-1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the report,
-   `--watch`.
-2. **Then:** snapshots, how much of the code the tests reach, results as JSON or for GitHub.
-3. **Then:** Studio.
-4. **Later:** Open Cloud.
+1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the
+   report, `--watch`, with the machine built in.
+2. **Then,** as people ask for it: snapshots, how much of the code the tests reach, results as JSON or for GitHub.
 
-## To decide
+## Later, perhaps
 
-1. **Which machine runs the tests on your computer?** We recommend Roblox's own Luau, built in. Until it is ready the trial goes on
-   with Lune, and nobody has to install it for a released Bloodmoon. The others: stay with Lune, or begin with a machine in Blood.
-   With Roblox's own, do you want one in Blood later? It can wait until all else is done.
-2. **Is "Studio first, Open Cloud later" right for tests that need the real Roblox?** Studio needs no key and has physics. Open Cloud
-   needs an account's key and an upload, but works for checks on GitHub.
+Running specs in the real Roblox, for what cannot be imitated: physics, the size of an interface on the screen, ray casts. It is put
+aside, and nothing of it is in the command. What we found, so that nobody has to try again (`testing/notes/roblox.md`):
+
+| | Roblox Studio on your computer | Open Cloud, Roblox's servers |
+|---|---|---|
+| Needs | Studio, logged in; no plugin | An account's key, a place for tests, an upload |
+| Time | 20 to 47 s for one run, measured | About 13 s with the upload, others report |
+| Physics | Yes | No, in the kind that is stable today |
+| Limits | None known. 6 of 20 lost the result, which can be seen and tried again | 5 runs a minute, and people report far fewer |
