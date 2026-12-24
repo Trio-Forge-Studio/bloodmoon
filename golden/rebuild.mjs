@@ -1,4 +1,4 @@
-// node golden/rebuild.mjs EXE [--watch] [--steps N] [--seed N] [NAME...]
+// node golden/rebuild.mjs EXE [--watch] [--polling] [--steps N] [--seed N] [NAME...]
 // A NAME with a slash in it is the folder of another project, whose packages stay as they are.
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
@@ -17,8 +17,10 @@ const option = (name, otherwise) => {
 	const at = args.indexOf(name);
 	return at < 0 ? otherwise : Number(args.splice(at, 2)[1]);
 };
-const watches = args.includes("--watch");
-if (watches) args.splice(args.indexOf("--watch"), 1);
+const polls = args.includes("--polling");
+if (polls) args.splice(args.indexOf("--polling"), 1);
+const watches = polls || args.includes("--watch");
+if (args.includes("--watch")) args.splice(args.indexOf("--watch"), 1);
 const steps = option("--steps", 60);
 const seed = option("--seed", 1);
 const [given, ...only] = args;
@@ -68,7 +70,7 @@ class Watcher {
 		this.path = log;
 		// One file for both streams keeps their order.
 		this.log = fs.openSync(log, "w+");
-		this.process = spawn(exe, [...words, "-w"], { cwd: dir, stdio: ["ignore", this.log, this.log] });
+		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log] });
 	}
 	#read() {
 		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);

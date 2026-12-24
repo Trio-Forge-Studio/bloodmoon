@@ -10,6 +10,7 @@ follows [roblox-ts](https://github.com/roblox-ts/roblox-ts) `@next`, pinned to
 3.0.0-dev-d850993: the same Luau, byte for byte, and the same programs refused. The name is Blood plus the moon Lua is named after.
 
 ```sh
+blood pkg fetch                          # once per machine
 blood build -o bloodmoon.exe
 ./bloodmoon.exe [-p DIR] [--json]        # a project, as `rbxtsc` does
 ./bloodmoon.exe FILE.ts [-o FILE.luau] [--json]   # one file
@@ -122,15 +123,21 @@ random edits to the projects of `golden/projects`. Run it when you change `proje
 
 ### Watching
 
-`project.watch` in `project/watch.blood` is `-w`. Each round is a whole build, but for the
+`project.keep_building` in `project/watch.blood` is `-w`. Each round is a whole build, but for the
 declarations of packages: `project.Held` keeps them for as long as each file they were read from,
 and each place looked in, gives the same answer. What to look at between rounds is what `Traced`
-noted, without packages and output, which roblox-ts does not watch either. `wait` asks for the time
-of each such file four times a second, and is the one place that would change to be told by
-the system instead.
+noted, without packages and output, which roblox-ts does not watch either.
+
+`wait_told` in `project/hear.blood` has the system tell of changes, through Blood's package `watch`.
+What it says only picks the questions to ask again. Every ten seconds everything is asked: the
+system says nothing of some places, and once that shows, `wait_told` goes on asking. `wait` only
+asks, four times a second, for `--usePolling` and where the system cannot be asked to tell.
+
+`package.blood` has `ffi: Ffi {}` for this alone, as `watch` needs `std.os.Libc` to wait. It names
+no C function, and nothing else may lean on it.
 
 `node golden/rebuild.mjs ./bloodmoon.exe --watch` does the random edits with a compiler that goes on
-watching.
+watching, and with `--polling` one that was given `--usePolling`.
 
 ## How far it is
 
