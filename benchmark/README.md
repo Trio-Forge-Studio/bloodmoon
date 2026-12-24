@@ -169,15 +169,24 @@ Flamework's ignition or the plain wiring. It reports errors, not gameplay.
 
 ## Results
 
-Each run writes `results/NAME.md` (the tables) and `NAME.json` (every build). So far:
+Each run writes `results/NAME.md` (the tables, a summary first) and `NAME.json` (every build).
+`node benchmark/report.mjs results/NAME.json` writes the Markdown again from the JSON. Only the
+newest results of each size are kept here; older ones are in the history of git.
 
 | File | What |
 |---|---|
-| `small.md` | small game, every compiler but Bloodmoon (it crashed then), 5 runs, watch and Lune |
-| `small-bloodmoon.md` | Bloodmoon 7853659 against roblox-ts dev, small game, 5 runs |
-| `small-bloodmoon-f700158.md` | Bloodmoon f700158: plain crashes (fixed by #147), flamework-v1 identical, 1.9 s |
-| `medium.md` | medium game (594 files), every compiler, Bloodmoon 7853659, 5 runs, watch and Lune |
+| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon ad5cd5a |
+| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon ad5cd5a |
+| `medium-flamework.md` | the same with Flamework v1 and v2 |
+| `large-plain.md` | large game (2,401 files), plain, every compiler, Bloodmoon 813cbec |
+| `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
 
-Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 1.15 s
-against 27.9 s with Flamework), the medium game gives rbxts-rs 1.00 s against 21.3 s, and
-flamework-rs 1.24 s against 32.4 s: its own figures hold here, and stock is slower on this VPS.
+Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
+ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
+has one, and Bloodmoon's full build is timed with `--cores 1` too.
+
+Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
+as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s
+against 20.3 s, 13 times (17 times in a quieter run before, 0.98 s against 16.7 s), and flamework-rs
+1.43 s against 35.5 s, 25 times: its figures hold here. Times of the tools that take several cores
+move most with the load of this shared machine; the range next to each median says by how much.
