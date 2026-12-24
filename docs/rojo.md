@@ -94,4 +94,15 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 
 ## How far it is
 
-Instances, values and the database are there. The commands are not.
+Instances, values and the database are there. `pack` and `sourcemap` read a project with everything in it, with `--watch`
+too, and give what Rojo gives for the projects of `golden/place`, but for what these still wait for: files with data and models,
+and properties written the short way (`"Anchored": true`). `serve` is not there.
+
+`node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders.
+
+What is not as in Rojo, on purpose:
+
+- With `--watch`, a sourcemap is also made again when only a name in the project file or a `.meta.json` has changed. Rojo
+  waits for the next script that comes or goes.
+- A `.meta.json` with the property `Name` is read without it, with a warning. Rojo writes the name twice.
+- A project file without a name that is not called `default.project.json` is refused. Rojo ends with a crash.
