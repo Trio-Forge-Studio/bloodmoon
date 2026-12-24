@@ -197,7 +197,7 @@ newest results of each size are kept here; older ones are in the history of git.
 | `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon 8dc50a1 |
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
 | `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
-| `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
+| `large-flamework-v1.md`, `large-flamework-v2.md` | large game with Flamework, one variant each, every compiler, Bloodmoon 813cbec: older than the rest, and without "Hub, type"; the next complete series replaces them |
 | `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 
 Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
