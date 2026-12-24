@@ -24,4 +24,4 @@ declare const k: string & { readonly mark: 1 }; const o: Record<number & { reado
 // ---
 type P = { x: { v: string }; y: { v: number } }; declare const h: { [K in keyof P]: (p: P[K]) => void }; export function f<K extends keyof P>(k: K) { h[k](1); }
 // ---
-type P = { x: { v: string }; y: { v: number } }; declare const h: { [K in keyof P]: (p: P[K]) => void }; export function f<K extends keyof P>(k: K) { const n: number = h[k]; return n; }
+type P = { x: { v: string }; y: { v: number } }; declare const h: { [K in keyof P]: (p: P[K]) => void }; export function f<K extends keyof P>(k: K) { const n: number = h[k]; return n; } // wording: TypeScript looks at the bound first
