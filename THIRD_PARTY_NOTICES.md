@@ -16,6 +16,7 @@ project's license and copyright notice follows in full.
 | [roblox-lua-promise](https://github.com/evaera/roblox-lua-promise) | as in roblox-ts | MIT | `Promise.luau`, shipped as it is with the runtime library |
 | [rbxts-transformer-flamework](https://github.com/rbxts-flamework/transformer) | 1.3.2 | MIT | `flamework/`, translated from it |
 | [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `flamework/hashids.blood` |
+| [Blood](https://github.com/anomalyco/blood) | 0.1.0 of `watch`, commit 2d107f13 | MIT | `pkg/watch`, copied as it is: it tells of changes in a folder |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt` |
 
 ## Changes to TypeScript's code
@@ -252,4 +253,30 @@ Except as contained in this notice, the name of a copyright holder shall
 not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
+```
+
+## Blood
+
+```text
+MIT License
+
+Copyright (c) 2026 Anomaly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
