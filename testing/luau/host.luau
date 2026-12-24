@@ -220,11 +220,13 @@ local function code_of(path: string, name: string): any
 	return code
 end
 
--- By the name a script has in Roblox, which errors and tracebacks use: the file it was read from.
+-- What the spec that runs has loaded: by the name a script has in Roblox, which errors and tracebacks use, the
+-- file it was read from. With `--watch`, a spec runs again when one of them has changed.
 local names: { [string]: string } = {}
 
 local function run_spec(path: string)
 	local began = os.clock()
+	names = {}
 	local output: { any } = {}
 	local world = make_world({
 		is_server = true,

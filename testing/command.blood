@@ -1,12 +1,13 @@
 namespace testing
 
-pub const USAGE: str = "usage: bloodmoon test [TEXT...] [-t NAME] [-p DIR] [--rojo FILE]\n\n  TEXT           only the spec files whose path has one of these\n  -t, --name     only the tests whose name has this\n  -p DIR         the project, or its tsconfig.json\n  --rojo FILE    the Rojo project that says where the files are in Roblox\n"
+pub const USAGE: str = "usage: bloodmoon test [TEXT...] [-t NAME] [-p DIR] [--rojo FILE] [-w]\n\n  TEXT           only the spec files whose path has one of these\n  -t, --name     only the tests whose name has this\n  -p DIR         the project, or its tsconfig.json\n  --rojo FILE    the Rojo project that says where the files are in Roblox\n  -w, --watch    go on, and after each change run the specs that it reaches\n"
 
 /// What the command line asks of the tests; `words` is for the build.
-priv struct Wish {
-    texts: Vec<str> = []
-    name: str = ""
-    words: Vec<str> = []
+pub struct Wish {
+    pub texts: Vec<str> = []
+    pub name: str = ""
+    pub words: Vec<str> = []
+    pub is_watch: bool = false
 }
 
 priv fn read_wish(args: Vec<str>) -> Option<Wish> {
@@ -19,6 +20,8 @@ priv fn read_wish(args: Vec<str>) -> Option<Wish> {
             if i == args.len() { return .None }
             if arg is "-t" | "--name" { w.name = args[i].clone() } else { w.words.append_move([arg.clone(), args[i].clone()]) }
             i += 1
+        } else if arg is "-w" | "--watch" {
+            w.is_watch = true
         } else if arg.starts_with("-") {
             return .None
         } else {
@@ -49,7 +52,7 @@ priv fn is_wanted(path: str, texts: Vec<str>) -> bool {
 }
 
 /// The specs in the folder `dir` of the output, in the order of their paths.
-priv fn specs_in(dir: str, from: str, texts: Vec<str>, mut into: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn specs_in(dir: str, from: str, texts: Vec<str>, mut into: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let found = std.sys.Fs.list(dir)?
     found.sort_by({ x, y => x.name.cmp(y.name) })
     for e in found {
@@ -64,12 +67,13 @@ priv fn specs_in(dir: str, from: str, texts: Vec<str>, mut into: Vec<str>) needs
 }
 
 /// `bloodmoon test`: compiles the project, runs its specs, and says how they went.
-pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
     let began = std.sys.Clock.now()
     let .Some(wish) = read_wish(args) else {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
+    if wish.is_watch { return keep_testing(wish, style) }
     try { run_all(wish, style, began)? } catch {
         project.Refused { text, files, problems, notes } => {
             std.sys.Stdio.eprintln(project.Refused { text, files, problems, notes }.show(style))
@@ -83,29 +87,34 @@ pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sy
 }
 
 priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } fails { project.Refused, std.sys.IoError } {
-    let is_color = style == report.Style.Color
     let d = derive(wish.words, ".")?
-    let words: Vec<str> = ["-p", d.config.clone(), "--rojo", d.rojo.clone(), "--includePath", rojo.join(d.dir, "include"), "--markLines"]
-    let built = project.build_again(words, ".", style, project.own_stamp(), .None)
+    let built = project.build_again(d.words(), ".", style, project.own_stamp(), .None)
     if built.text != "" { std.sys.Stdio.eprintln(built.text) }
     if !built.is_ok { return 1 }
     let specs: Vec<str> = []
     specs_in(rojo.join(d.dir, "out"), "", wish.texts, mut specs)?
     if specs.is_empty() {
-        std.sys.Stdio.eprintln("error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if wish.texts.is_empty() { "" } else { ", with that in their path" }}")
+        std.sys.Stdio.eprintln(none_found(wish.texts))
         return 1
     }
+    let done = run_specs(d, specs, wish.name, style)?
+    std.sys.Stdio.write_out("\n${summary(done, (std.sys.Clock.now() - began).to_f64() / 1e9, style == report.Style.Color)}")?
+    if done.len() < specs.len() || done.any({ f => !f.is_ok() }) { 1 } else { 0 }
+}
+
+/// The command line of the build.
+pub fn Derived.words(d: Derived) -> Vec<str> { ["-p", d.config.clone(), "--rojo", d.rojo.clone(), "--includePath", rojo.join(d.dir, "include"), "--markLines"] }
+
+pub fn none_found(texts: Vec<str>) -> str { "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if texts.is_empty() { "" } else { ", with that in their path" }}" }
+
+/// Runs the specs, compiled already, and says how each went.
+pub fn run_specs(d: Derived, specs: Vec<str>, name: str, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { project.Refused, std.sys.IoError } {
     let stray = ""
-    let done = run_in_lune(d, specs, wish.name, mut stray)?
-    for f in done { std.sys.Stdio.write_out(file_text(f, d.home, is_color))? }
+    let done = run_in_lune(d, specs, name, mut stray)?
+    for f in done { std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))? }
     if stray != "" { std.sys.Stdio.eprintln(stray.trim_end()) }
-    let seconds = (std.sys.Clock.now() - began).to_f64() / 1e9
-    std.sys.Stdio.write_out("\n${summary(done, seconds, is_color)}")?
-    if done.len() < specs.len() {
-        std.sys.Stdio.eprintln("error bloodmoon: the run ended before ${specs.len() - done.len()} of the spec files were done")
-        return 1
-    }
-    if done.any({ f => !f.is_ok() }) { 1 } else { 0 }
+    if done.len() < specs.len() { std.sys.Stdio.eprintln("error bloodmoon: the run ended before ${specs.len() - done.len()} of the spec files were done") }
+    done
 }
 
 /// Runs the specs in Lune.
@@ -127,6 +136,7 @@ priv fn run_in_lune(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> V
 
 test "the command line of the tests" {
     assert read_wish(["units", "-p", "game", "-t", "adds"]) is .Some(w) && w.texts == ["units"] && w.name == "adds" && w.words == ["-p", "game"]
+    assert read_wish(["-w"]) is .Some(w) && w.is_watch && w.texts.is_empty()
     assert read_wish(["--what"]) is .None && read_wish(["-t"]) is .None
     assert is_wanted("shared/units.spec", ["units.spec.ts"]) && is_wanted("a.spec", []) && !is_wanted("a.spec", ["b"])
 }
