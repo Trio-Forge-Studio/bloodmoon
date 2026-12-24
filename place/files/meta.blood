@@ -1,0 +1,57 @@
+namespace place.files
+
+// Properties and attributes that a project file or a `.meta.json` gives a node.
+
+/// Does to `n` what the `.meta.json` at `path` says. Only that of a folder can give a class.
+priv fn apply_meta(mut n: place.Node, path: str, is_folder: bool, mut notes: Notes, mut kit: place.Kit) needs { std.sys.Fs } fails { place.Problem } {
+    let text = read_text(path)?
+    try {
+        let v = parse_json(text)?
+        if !v.is_object() { fail place.Wrong { text: "this should be an object" } }
+        for key in ["properties", "attributes"] {
+            if v.get_view(key) is .Some(x) && !x.is_object() { fail place.Wrong { text: "$key should be an object" } }
+        }
+        if is_folder && field(v, "className")? is .Some(class) {
+            if n.class != "Folder" { fail place.Wrong { text: "it cannot give a className to a ${n.class}, only to a folder" } }
+            n.class = move class
+        }
+        if field(v, "id")? is .Some(mark) { n.origin.mark = move mark }
+        if v.get_view("ignoreUnknownInstances") is .Some(x) && !x.is_null() { n.origin.keeps_unknown = bool_of(x, "ignoreUnknownInstances")? }
+        if v.get_view("properties") is .Some(all) { set_properties(mut n, all, path, mut notes, mut kit)? }
+        if v.get_view("attributes") is .Some(all) { set_attributes(mut n, all, path, mut kit)? }
+    } catch {
+        place.Wrong { text } => fail place.Problem { path: path.clone(), text }
+        _ => ?
+    }
+    n.origin.files.push(path.clone())
+}
+
+/// Gives `n` the properties of the object `all`, which stands in `file`.
+priv fn set_properties(mut n: place.Node, all: std.json.Value, file: str, mut notes: Notes, mut kit: place.Kit) fails { place.Problem } {
+    let .Object { keys, values } = all else { return }
+    for i in 0..keys.len() {
+        if keys[i] == "Name" {
+            notes.warnings.push("$file: the property Name of ${n.name} is ignored")
+            continue
+        }
+        let v = resolve(n.class, keys[i], values[i], mut kit) catch {
+            place.Wrong { text } => fail place.Problem { path: file.clone(), text: "${n.name}: $text" }
+        }
+        n.set(keys[i], move v)
+    }
+}
+
+/// Gives `n` the attributes of the object `all`, instead of all that it had. An empty one changes nothing.
+priv fn set_attributes(mut n: place.Node, all: std.json.Value, file: str, mut kit: place.Kit) fails { place.Problem } {
+    let .Object { keys, values } = all else { return }
+    let out: Vec<place.Property> = []
+    for i in 0..keys.len() {
+        let value = attribute_of(values[i], mut kit) catch {
+            place.Wrong { text } => fail place.Problem { path: file.clone(), text: "${n.name}: the attribute ${keys[i]}: $text" }
+        }
+        out.push(place.Property { name: keys[i].clone(), value: move value })
+    }
+    if out.len() == 0 { return }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    n.set("Attributes", .Attributes(move out))
+}

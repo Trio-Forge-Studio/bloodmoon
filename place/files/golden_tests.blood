@@ -1,0 +1,72 @@
+namespace place.files
+
+// Holds what is made of the projects in `golden/place` to what Rojo makes of them.
+
+/// Those that are not right yet, and the function that they wait for. A test fails when one of them is right.
+const LATER: [(str, str); 14] = [
+    ("data", "module_of")
+    ("json_models", "json_model")
+    ("links_models", "json_model")
+    ("metas", "resolve")
+    ("models", "xml.read")
+    ("nested", "resolve")
+    ("path_properties", "resolve")
+    ("paths", "resolve")
+    ("pivots", "resolve")
+    ("plain", "module_of")
+    ("rules_uses", "xml.read")
+    ("rules_uses_no_legacy", "xml.read")
+    ("same_name", "resolve")
+    ("services", "resolve")
+]
+
+test "projects become what Rojo makes of them" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for e in std.sys.Fs.list("golden/place")? {
+            if !rojo.is_dir("golden/place/${e.name}/project") { continue }
+            let why = difference("golden/place/${e.name}")
+            let is_late = LATER.any({ late => late.0 == e.name })
+            if why != "" && !is_late { wrong.push("${e.name}: $why") }
+            if why == "" && is_late { wrong.push("${e.name} is right now: take it out of LATER") }
+        }
+        for line in wrong { std.sys.Stdio.eprintln(line) }
+        assert wrong.len() == 0
+    }
+}
+
+/// What is not as in Rojo in the project of the folder `dir`, or "".
+priv fn difference(dir: str) -> str needs { std.sys.Fs } {
+    let is_refused = rojo.is_file("$dir/refused.txt")
+    let kit = place.Kit.new()
+    try {
+        let p = read("$dir/project", mut kit)?
+        let how = Mapping { home: p.settings.home.clone() }
+        let map = sourcemap(p.root, how)
+        let all = sourcemap(p.root, Mapping { has_all: true, ..how })
+        // As `golden/place.mjs` tells a place.
+        let is_place = std.sys.Fs.read_text(p.settings.path)?.contains("\"$$className\": \"DataModel\"")
+        let made = if is_place { place.write_model("a.rbxlx", p.root.children, mut kit)? } else { place.write_model("a.rbxmx", [p.root], mut kit)? }
+        if is_refused { return "Rojo refuses it" }
+        if "$map\n" != std.sys.Fs.read_text("$dir/sourcemap.json")? { return "another sourcemap: $map" }
+        if "$all\n" != std.sys.Fs.read_text("$dir/all.json")? { return "another sourcemap of all: $all" }
+        first_other(std.text.from_utf8_lossy(made), std.text.from_utf8_lossy(std.sys.Fs.read("$dir/made.xml")?))
+    } catch {
+        place.Problem { path, text } => if is_refused { "" } else { "$path: $text" }
+        place.Wrong { text } => if is_refused { "" } else { text }
+        std.sys.IoError { path, .. } => "cannot read $path"
+        std.Malformed { .. } => "an expected file is not UTF-8"
+    }
+}
+
+/// The first line of `ours` that is not as in `theirs`, or "".
+priv fn first_other(ours: str, theirs: str) -> str {
+    let x = ours.split("\n")
+    let y = theirs.split("\n")
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let a = x.get_cloned(i) ?? "nothing"
+        let b = y.get_cloned(i) ?? "nothing"
+        if a != b { return "line ${i + 1} is $a and should be $b" }
+    }
+    ""
+}
