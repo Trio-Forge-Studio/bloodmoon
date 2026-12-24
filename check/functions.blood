@@ -302,7 +302,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     for p in params {
         let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
-            if ty is .Some(t) { this_ty = .Some(c.type_node(a, t)) }
+            if ty is .Some(t) && p == params[0] { this_ty = .Some(c.type_node(a, t)) }
             is_method = this_ty != Option<u32>.Some(VOID)
             // The defaults may use it.
             c.t.sigs[sig].this_ty = this_ty
@@ -541,7 +541,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     // What it returns is part of what the call around it learns from it.
     if ret is .None && model is .Some(_) && k is .Some(_) { let _ = c.ret_of(a, sig) }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
-    let ty = c.t.callable([sig])
+    let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
     if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
     if !c.unsure() { c.i.settled.insert(id, ty) }
     ty
@@ -1068,7 +1068,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
             if ty is .Some(_) && is_real { c.expect_given(a, p, name, e, given, held) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
-        if rest && !c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.report(p, 2370, "A rest parameter must be of an array type.") }
+        if rest { c.check_rest(a, p, held) }
         c.node_ty[p] = held
         if a.nodes[name].data is .Ident(_) { continue }
         c.bind_types(a, name, if c.f.raw_defaults.lookup(p) is .Some(both) && both.0 == held { both.1 } else { held })
@@ -1243,7 +1243,7 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         if c.t.sigs[sig].this_ty is .Some(ty) { return ty }
         if c.written_this(a, func) is .Some(ty) { return ty }
         // One without a type has been reported.
-        if a.nodes[func].data is .Func { params, .. } && params.any({ p => a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This }) { return ANY }
+        if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { name, .. } && a.nodes[name].data is .This { return ANY }
     }
     // A module's own `this` is nothing.
     if a.nodes[func].data is .File(_) && !in_member && has_own_names(a, a.file_of(id)) { return UNDEFINED }

@@ -103,3 +103,5 @@ you start, and use `blood test -k TEXT` while working.
 - In `f(p, g(mut p))`, `f` can see what `g` changed. Copy to a local first.
 - Closures cannot be stored in locals or fields.
 - `s[a..b]` is a view; `.clone()` it to keep it.
+- A chain of several `is` patterns with `|` and `&&` in one expression can hang `blood check` for
+  minutes without a word. Take it apart with `let … else`.

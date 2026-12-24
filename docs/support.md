@@ -17,7 +17,8 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` 
 decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
-act as an index signature. A declared class can be a function as well.
+act as an index signature. A declared class can be a function as well. A function can have properties
+that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
@@ -134,6 +135,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
+- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
+  declaration where `declaration` writes a `.d.ts` file.
 - `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
