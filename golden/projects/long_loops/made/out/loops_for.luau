@@ -567,11 +567,17 @@ do
 			_i = i
 			continue
 		end
+		local _continue = false
 		repeat
 			if i == 99 then
-				continue
+				_continue = true
+				break
 			end
 		until true
+		if _continue then
+			_i = i
+			continue
+		end
 		for _1, x in list do
 			if x > i then
 				continue

@@ -135,15 +135,20 @@ local function find(rows, wanted)
 				end
 			end
 			local _exp = #row
+			local _continue = false
 			repeat
 				if _exp == 0 then
-					continue
+					_continue = true
+					break
 				end
 				if _exp == 1 then
 					break
 				end
 				return TS.TRY_RETURN, table.pack(nil)
 			until true
+			if _continue then
+				continue
+			end
 		end, function()
 			return TS.TRY_RETURN, table.pack(nil)
 		end)
