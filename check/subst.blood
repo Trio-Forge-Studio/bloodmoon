@@ -77,6 +77,8 @@ pub struct Ops {
     pub written_as: Map<u32, u32> = Map.new()
     /// By signature, type parameters and arguments: the signature whose return type waits.
     pub puts: Map<str, u32> = Map.new()
+    /// How many bounds are being read.
+    pub reading: u64 = 0
     /// By union: what can be called on it, and what `new` can use.
     pub shared_calls: Map<u32, Vec<u32>> = Map.new()
     pub shared_news: Map<u32, Vec<u32>> = Map.new()
@@ -231,8 +233,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         grew = false
         for p in own {
             if known.contains(p) { continue }
-            let .Param { bound: .Some(b), .. } = c.t.kinds[p] else { continue }
-            if !c.t.mentions(b, known) { continue }
+            if !c.t.bound_mentions(p, known) { continue }
             known.push(p)
             news.push(p)
             grew = true
@@ -241,8 +242,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
     let ahead = false
     for i in 0..own.len() {
         if !news.contains(own[i]) { continue }
-        let .Param { bound: .Some(b), .. } = c.t.kinds[own[i]] else { continue }
-        if c.t.mentions(b, [p for p in own.slice(i, own.len()) if news.contains(p)]) { ahead = true }
+        if c.t.bound_mentions(own[i], [p for p in own.slice(i, own.len()) if news.contains(p)]) { ahead = true }
     }
     if !ahead { return false }
     // Their name is every bound with only the arguments in it, and then they get their own.
@@ -265,7 +265,7 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         if !c.ops.twins.insert(twin) { continue }
         let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
         let limit = c.subst(a, c.limit_of(a, news[i]) ?? UNKNOWN, full, twins)
-        c.t.kinds[twin] = .Param { sym, name, bound: .Some(limit) }
+        c.t.kinds[twin] = .Param { sym, name, bound: .By(limit) }
     }
     for t in twins.slice(to.len(), twins.len()) { let _ = c.ops.bounds.remove(t) }
     from = full
@@ -294,9 +294,9 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let from = params.clone()
     let to = args.clone()
     // What leads back to itself may grow each time, so it only goes as far as it is asked to.
-    let waits = sig.pending || c.t.returns_itself(id)
+    let grows = (sig.pending && (sig.inferred || sig.parts.len() > 0)) || c.t.returns_itself(id)
     let key = "$id"
-    if waits {
+    if grows {
         for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
         if c.ops.puts.lookup(key) is .Some(made) { return made }
     }
@@ -304,30 +304,20 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let ahead = c.look_ahead(a, sig.type_params, mut from, mut to)
     for i in 0..sig.type_params.len() {
         let own = sig.type_params[i]
-        let kind = c.t.kinds[own].clone()
         if ahead && from.find_index({ x => x == own }) is .Some(at) {
             sig.type_params[i] = to[at]
             continue
         }
         if from.contains(own) { continue }
-        let .Param { sym, name, bound } = kind else { continue }
         let around = c.t.outer_of(own)
         let named = c.t.any_mentions(around, from)
-        let bounded = bound is .Some(b) && c.t.mentions(b, from)
+        let bounded = c.t.bound_mentions(own, from)
         // `map<U>(): Box<U>` of a `Box<U>`: that `U` is another one.
         let taken = args.any { x => c.t.mentions(x, [own, SURELY]) }
         if bounded || taken || named {
-            let limit = bound
-            if bound is .Some(b) && bounded { limit = .Some(c.subst(a, b, from, to)) }
-            let fresh: u32 = own
-            if taken {
-                fresh = c.t.free_param(sym, name, limit, args, id)
-                if around.len() > 0 { c.t.set_outer(own, fresh, c.subst_all(a, around, from, to)) }
-            } else if named {
-                fresh = c.t.with_default(own, sym, name, limit, c.subst_all(a, around, from, to))
-            } else {
-                fresh = c.t.rebound(own, sym, name, limit)
-            }
+            if named { around = c.subst_all(a, around, from, to) }
+            let fresh = if taken { c.free_param(a, own, from, to, id) } else { c.t.put_param(own, from, to, around.clone()) }
+            if taken && around.len() > 0 { c.t.set_outer(own, fresh, move around) }
             from.push(own)
             to.push(fresh)
             sig.type_params[i] = fresh
@@ -335,23 +325,31 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     }
     // One that got an argument is no parameter any more.
     sig.type_params = [p for p in sig.type_params if !(params.find_index { x => x == p } is .Some(i) && args[i] != p)]
+    // TypeScript puts the arguments into a parameter's type when something asks for that.
     for p in mut sig.params {
-        let ty = c.subst(a, p.ty, from, to)
-        if ty != p.ty { p.near = false }
-        p.ty = ty
+        if p.held == LATE { continue }
+        if from.find_index({ x => x == p.held }) is .Some(i) {
+            p.near = p.near && p.held == to[i]
+            p.held = to[i]
+        } else if c.t.mentions(p.held, from) {
+            // How many arguments a rest parameter takes has to be known, unless it is an array.
+            p.held = if p.rest && !(c.t.kinds[p.held] is .Ref { .. }) { c.subst(a, p.held, from, to) } else { LATE }
+        }
     }
     if sig.this_ty is .Some(ty) {
         let this = c.subst(a, ty, from, to)
         sig.this_ty = .Some(this)
         sig.is_method = this != VOID
     }
-    if !waits { sig.ret = c.subst(a, sig.ret, from, to) }
-    if sig.guard is .Some(g) { sig.guard = .Some(Guard { param: g.param, ty: c.subst(a, g.ty, from, to) }) }
-    if !waits { return c.t.sig(move sig) }
-    sig.pending = true
+    if grows {
+        sig.pending = true
+    } else if !sig.pending {
+        if from.find_index({ x => x == sig.ret }) is .Some(i) { sig.ret = to[i] } else if c.t.mentions(sig.ret, from) { sig.pending = true }
+    }
+    if sig.guard is .Some(g) && g.ty != LATE && c.t.mentions(g.ty, from) { sig.guard = .Some(Guard { param: g.param, ty: LATE }) }
     sig.put = .Some(Put { sig: id, params: move from, args: move to })
     let made = c.t.sig(move sig)
-    c.ops.puts.insert(move key, made)
+    if grows { c.ops.puts.insert(move key, made) }
     made
 }
 

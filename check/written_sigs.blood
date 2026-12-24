@@ -1,0 +1,137 @@
+namespace check
+
+// What a signature is written with. TypeScript reads the type of a parameter, what a function returns
+// and what a guard says when something asks for it: the library's functions have many of which a call
+// needs one. Until then the signature only knows which type parameters the rest of it can name.
+
+/// The type of what a signature has and nothing asked for yet.
+pub const LATE: u32 = 4294967295
+
+/// What the parameter `i` of `sig` is declared to take: for a rest parameter, the array.
+pub fn Checker.param_ty(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> u32 {
+    let known = c.t.sigs[sig].params[i].held
+    if known != LATE { return known }
+    // A parameter's type may lead back here, as in `(f: typeof f) => void`.
+    c.t.sigs[sig].params[i].held = ANY
+    let ty = if c.t.sigs[sig].put.clone() is .Some(put) {
+        let raw = c.param_ty(a, put.sig, i)
+        let made = c.subst(a, raw, put.params, put.args)
+        if made != raw { c.t.sigs[sig].params[i].near = false }
+        made
+    } else if written_param(a, c.t.sigs[sig].node, i) is .Some(t) {
+        c.read_written(a, t)
+    } else {
+        ANY
+    }
+    c.t.sigs[sig].params[i].held = ty
+    ty
+}
+
+/// The type node of the parameter `i` of `func`, `this` not counted.
+priv fn written_param(a: syntax.Ast, func: u32, i: u64) -> Option<u32> {
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    let at: u64 = 0
+    for p in params {
+        let .Param { name, ty, .. } = a.nodes[p].data else { continue }
+        if a.nodes[name].data is .This { continue }
+        if at == i { return ty }
+        at += 1
+    }
+    .None
+}
+
+priv fn Checker.read_written(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    c.t.filling += 1
+    let ty = c.type_node(a, node)
+    c.t.filling -= 1
+    ty
+}
+
+/// Reads what `sig` is written to return, if that waits.
+pub fn Checker.written_ret(mut c: Checker, a: syntax.Ast, sig: u32) -> Option<u32> {
+    if c.t.sigs[sig].inferred { return .None }
+    let func = c.t.sigs[sig].node
+    let .Func { ret: .Some(r), .. } = a.nodes[func].data else { return .None }
+    // `typeof x` in it may ask what `sig` returns.
+    let asks = !c.is_lib(r) && asks_params(a, r)
+    if asks && !c.ask(func) { return .Some(ANY) }
+    c.t.sigs[sig].ret = ANY
+    c.t.sigs[sig].pending = asks
+    let ty = c.read_written(a, r)
+    c.t.sigs[sig].pending = false
+    if asks && !c.answered() {
+        c.circle(r, 2577, "Return type annotation circularly references itself.")
+        ty = ANY
+    }
+    c.t.sigs[sig].ret = ty
+    .Some(ty)
+}
+
+/// Whether a return type may lead to the parameters.
+priv fn asks_params(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .TTypeof { .. } | .TPred { .. } | .TAsserts { .. } || a.children(id).any({ x => asks_params(a, x) })
+}
+
+/// Reads what the guard of `sig` is written to say, if that waits.
+pub fn Checker.written_guard(mut c: Checker, a: syntax.Ast, sig: u32, g: Guard) -> Guard {
+    if g.ty != LATE { return g }
+    let ty: u32 = ANY
+    if c.t.sigs[sig].put.clone() is .Some(put) {
+        if c.guard_of(a, put.sig) is .Some(raw) { ty = c.subst(a, raw.ty, put.params, put.args) }
+    } else if a.nodes[c.t.sigs[sig].node].data is .Func { ret: .Some(r), .. } {
+        let said: Option<u32> = match a.nodes[r].data {
+            .TPred { ty: t, .. } => .Some(t)
+            .TAsserts { ty: t, .. } => t
+            _ => .None
+        }
+        if said is .Some(t) { ty = c.read_written(a, t) }
+    }
+    let out = Guard { param: g.param, ty }
+    c.t.sigs[sig].guard = .Some(out)
+    out
+}
+
+/// Reads everything `sig` is written with, in its order.
+pub fn Checker.read_sig(mut c: Checker, a: syntax.Ast, sig: u32) {
+    c.read_params(a, sig)
+    if c.t.sigs[sig].pending && !c.t.sigs[sig].inferred && c.t.sigs[sig].parts.len() == 0 { let _ = c.ret_of(a, sig) }
+    if c.t.sigs[sig].guard is .Some(g) { let _ = c.written_guard(a, sig, g) }
+}
+
+/// Reads what the declaration `func` is written with before its body: the bounds and defaults of its
+/// type parameters, then its signature.
+pub fn Checker.check_head(mut c: Checker, a: syntax.Ast, func: u32) {
+    let .Func { type_params, .. } = a.nodes[func].data else { return }
+    for p in a.list(type_params) {
+        let _ = c.bound(a, c.type_param(a, p))
+        if a.nodes[p].data is .TypeParam { fallback: .Some(node), .. } { let _ = c.type_node(a, node) }
+    }
+    c.read_sig(a, c.signature(a, func))
+}
+
+pub fn Checker.read_params(mut c: Checker, a: syntax.Ast, sig: u32) {
+    for i in 0..c.t.sigs[sig].params.len() { let _ = c.param_ty(a, sig, i) }
+}
+
+/// The type parameters, and the `this`, that what `func` is written with can name: its own ones and
+/// those around it.
+pub fn Checker.sig_uses(mut c: Checker, a: syntax.Ast, func: u32, own: Vec<u32>) -> Vec<u32> {
+    let out = own.clone()
+    let .Func { params, ret, .. } = a.nodes[func].data else { return out }
+    let written: Vec<u32> = []
+    for p in params {
+        if a.nodes[p].data is .Param { ty: .Some(t), .. } { written.push(t) }
+    }
+    if ret is .Some(r) { written.push(r) }
+    for t in written {
+        for p in c.outer_params(a, t) {
+            if !out.contains(p) { out.push(p) }
+        }
+    }
+    out
+}
+
+/// Whether something in `sig` waits to be read.
+pub fn Sig.waits(s: Sig) -> bool {
+    s.pending || s.params.any({ p => p.held == LATE }) || (s.guard is .Some(g) && g.ty == LATE)
+}

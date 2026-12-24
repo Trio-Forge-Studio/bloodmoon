@@ -18,22 +18,20 @@ pub fn Checker.is_unrelated(mut c: Checker, a: syntax.Ast, source: u32, target: 
         return !open && (held_open(c.t, items, form) || wanted.len() < items.len())
     }
     if c.is_list(source) && c.is_list(target) || have is .Mapped { .. } || want is .Mapped { .. } { return false }
-    let extra = for p in c.prop_names(a, source) {
-        if !p.opt && c.prop(a, target, p.name) is .None { break true }
-    } else {
-        false
-    }
-    if !extra { return false }
-    let wanted = c.prop_names(a, target)
-    for p in wanted {
-        if !p.opt && c.prop(a, source, p.name) is .None { return true }
-    }
-    for p in wanted {
+    // What `target` lacks is looked for only when `source` lacks something, as TypeScript does.
+    let lacks = for p in c.prop_names(a, target) {
         if p.opt { continue }
+        if c.has_prop(a, source, p.name) is .None { break true }
         let .Some(there) = c.prop(a, target, p.name) else { continue }
         if !c.t.is_unit(there.ty) { continue }
         let .Some(mine) = c.prop(a, source, p.name) else { continue }
-        if mine.ty != ANY && c.t.regular(mine.ty) != c.t.regular(there.ty) { return true }
+        if mine.ty != ANY && c.t.regular(mine.ty) != c.t.regular(there.ty) { break true }
+    } else {
+        false
+    }
+    if !lacks { return false }
+    for p in c.prop_names(a, source) {
+        if !p.opt && c.has_prop(a, target, p.name) is .None { return true }
     }
     false
 }

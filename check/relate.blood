@@ -74,6 +74,10 @@ pub struct Relating {
     /// By object literal type: itself without its freshness, and widened.
     pub regulars: Map<u32, u32> = Map.new()
     pub widened: Map<u32, u32> = Map.new()
+    /// By interface of the library.
+    pub heirs: Map<u32, Heirs> = Map.new()
+    /// By member: whether it is the same one in every type that has it.
+    pub ones: Map<u32, bool> = Map.new()
 }
 
 /// Whether a value of type `from` can go where `to` is wanted.
@@ -266,7 +270,7 @@ pub fn Checker.relate(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u3
         if c.t.is_primitive(x) || c.t.is_primitive(y) || !c.t.is_structured(x) || !c.t.is_structured(y) { return NO }
         return c.relate_deep(a, rel, x, y, sides, 0)
     }
-    if c.t.kinds[x] is .Param { bound: .Some(b), .. } && b == y { return YES }
+    if c.bound(a, x) is .Some(b) && b == y { return YES }
     if c.is_solid(x) && c.t.is_union(y) {
         let there = c.non_null(y)
         if !c.t.is_union(there) && there != NEVER && there != y {
@@ -563,7 +567,6 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
         for i in items { out = std.num.min(out, c.relate(a, rel, i, y, FROM_SIDE, state)) }
         return out
     }
-    if c.is_heir(a, rel, shown, y) { return YES }
     if mine is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // Still being worked out.
@@ -613,18 +616,6 @@ priv fn Checker.stands_for_nothing(mut c: Checker, a: syntax.Ast, items: Vec<u32
         }
     }
     open && c.t.kinds[c.t.intersection(bounds)] is .Unknown | .Never | .Undefined | .Null | .Void
-}
-
-/// Whether `x` is a type of the library written to extend `y`, which needs no comparing.
-pub fn Checker.is_heir(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
-    if rel != Rel.Assign && rel != Rel.Compare { return false }
-    let kind = c.t.kinds[x].clone()
-    let .Ref { sym, args, .. } = kind else { return false }
-    if !c.b.syms[sym].lib { return false }
-    for up in c.bases_of(a, sym, args) {
-        if up == y || c.is_heir(a, rel, up, y) { return true }
-    }
-    false
 }
 
 pub fn Checker.any_param(c: Checker, ty: u32) -> bool {
@@ -693,10 +684,12 @@ pub fn Checker.same_inside(mut c: Checker, a: syntax.Ast, x: u32, source: Kind, 
     if source is .Mapped { .. } && target is .Mapped { .. } && c.is_generic_mapped(a, x) && c.is_generic_mapped(a, y) { return if c.same_maps(a, x, y) { YES } else { NO } }
     if !c.t.is_object(x) || !c.t.is_object(y) { return NO }
     if c.is_list(x) != c.is_list(y) { return NO }
-    let mine = c.all_props(a, x)
-    if mine.len() != c.all_props(a, y).len() { return NO }
+    let mine = c.prop_names(a, x)
+    if mine.len() != c.prop_names(a, y).len() { return NO }
     let out = YES
-    for p in mine {
+    for head in mine {
+        if c.has_prop(a, y, head.name) is .None { return NO }
+        let p = c.prop(a, x, head.name) ?? head.clone()
         let .Some(q) = c.prop(a, y, p.name) else { return NO }
         if p.opt != q.opt || p.readonly != q.readonly { return NO }
         out = std.num.min(out, c.relate(a, .Same, p.ty, q.ty, BOTH_SIDES, 0))

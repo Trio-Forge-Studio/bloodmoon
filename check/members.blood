@@ -37,10 +37,11 @@ pub struct Members {
 pub fn symbol_key(decl: u32) -> str { "@@$decl" }
 
 /// The name of a property key and the type of the key itself, when both are known before
-/// the program runs.
+/// the program runs. For a number that is written there it is `NUM`, as its own type is only made
+/// when `key_type` asks.
 pub fn Checker.key_of(mut c: Checker, a: syntax.Ast, key: u32) -> Option<(str, u32)> {
     match a.nodes[key].data {
-        .Num(text) => { return .Some((syntax.plain_number(text), c.t.num_lit(text, false))) }
+        .Num(text) => { return .Some((syntax.plain_number(text), NUM)) }
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
             return c.key_from(ty)
@@ -621,6 +622,7 @@ priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<
 /// The property `name` of `ty` without its type.
 pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
     let kind = c.t.kinds[ty].clone()
+    if c.no_infer_of(ty) is .Some(inner) { return c.has_prop(a, inner, name) }
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
@@ -631,6 +633,19 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
             .None
         }
         .Object(_) => c.prop(a, ty, name)
+        .Ref { sym, args, .. } => {
+            for p in c.t.shapes[c.own_shape(a, sym)].props {
+                if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
+            }
+            for base in c.bases_of(a, sym, args) {
+                if c.has_prop(a, base, name) is .Some(p) { return .Some(p) }
+            }
+            .None
+        }
+        .Mapped { .. } => {
+            let least = c.mapped_least(a, ty)
+            if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
+        }
         .Union(items) => {
             let whole: Option<Prop> = .None
             for i in items {
