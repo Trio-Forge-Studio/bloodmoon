@@ -105,10 +105,19 @@ function train(program, aside, into) {
 	const compile = (words, ends, options) => {
 		const done = ask(program, words, options);
 		if (!ends.includes(done.status)) throw new Error(`the program with counters ended with ${done.status ?? done.signal} on ${words.join(" ")}: ${done.stderr.slice(0, 500)}`);
+		return done;
 	};
 	const sources = dir => fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith(".ts") && !f.endsWith(".d.ts")).sort().map(f => `${dir}/${f}`);
 	// Some fixtures are only compiled in part as yet, and `blood test` says which.
-	for (const f of [...sources("golden"), ...sources("golden/refused")]) compile(["--project", "oracle", f, "-o", path.join(into, "out.luau")], [0, 1]);
+	const lone = (f, ends) => compile(["--project", "oracle", f, "-o", path.join(into, "out.luau")], ends);
+	for (const f of sources("golden")) lone(f, [0, 1]);
+	// These hold many small programs, which `blood test` compiles one by one. Here they are one
+	// program with every name declared many times. A crash on it (101) is worth a line, but it is
+	// `blood test` that says whether the compiler is right.
+	for (const f of sources("golden/refused")) {
+		const done = lone(f, [0, 1, 101]);
+		if (done.status === 101) console.error(`release: nothing learned from ${f}, taken as one program: ${done.stderr.split("\n")[0]}`);
+	}
 	const projects = check(program, { ...process.env, LLVM_PROFILE_FILE: path.join(aside, "%p.profraw") }, true);
 	try {
 		for (const dir of projects) {
