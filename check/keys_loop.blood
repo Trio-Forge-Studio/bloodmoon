@@ -1,0 +1,27 @@
+namespace check
+
+// `for (const k in x)`, whose variable is a key of `x`. The parser keeps one as a loop over an
+// empty string, next to `x`.
+
+/// What the `for...in` that declares `decl` takes the keys of.
+pub fn keys_source(a: syntax.Ast, decl: u32) -> Option<u32> {
+    if !(a.nodes[decl].data is .Decl { .. }) { return .None }
+    let loop_ = a.parent(a.parent(decl))
+    if !(a.nodes[loop_].data is .ForOf { .. }) { return .None }
+    let .Refused { why, kids } = a.nodes[a.parent(loop_)].data else { return .None }
+    if why == rbxts.NO_FOR_IN_STATEMENT { .Some(kids[0]) } else { .None }
+}
+
+/// The type of a key of `object`: a string, and `Extract<keyof T, string>` for a type parameter.
+pub fn Checker.loop_key(mut c: Checker, a: syntax.Ast, object: u32) -> u32 {
+    let whole = c.non_null(c.value_type(a, object, .None))
+    let keys = c.keyof(a, whole)
+    if !(c.t.kinds[keys] is .Param { .. } | .Keyof(_)) { return STR }
+    let sym = c.b.lib_type("Extract")
+    if sym == NO_SYM { return STR }
+    let decl = c.b.syms[sym].decls[0]
+    let .Alias { ty: body, .. } = a.nodes[decl].data else { return STR }
+    let formal = c.type_param_types(a, c.params_of(a, sym))
+    let made = c.alias_body(a, decl, sym, body)
+    c.subst(a, made, formal, [keys, STR])
+}

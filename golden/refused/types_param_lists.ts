@@ -13,9 +13,9 @@ gen(args, (kind, v) => { v + 1; });
 const o: { m: F } = { m(kind, v) { if (kind === "a") v + 1; else v.size(); } };
 const f: (x: number, ...a: Args) => void = (x, kind, v) => { if (kind === "a") v + 1; };
 const f: F = (k, v) => { const isA = k === "a"; if (isA) v + 1; else v.size(); };
-type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { if (k === "a") { v + 1; w.size(); } else if (k === "b") { v.size(); } else { const z: undefined = v; } }; // wording: the parameters are shown without the undefined of a shorter list
-type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { const z: 1 = v; const y: 1 = w; }; // wording: the parameters are shown without the undefined of a shorter list
-type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { if (k === "b") { const y: 1 = w; } }; // wording: the parameters are shown without the undefined of a shorter list
+type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { if (k === "a") { v + 1; w.size(); } else if (k === "b") { v.size(); } else { const z: undefined = v; } };
+type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { const z: 1 = v; const y: 1 = w; };
+type G = (...a: ["a", number, string] | ["b", string] | ["c"]) => void; const f: G = (k, v, w) => { if (k === "b") { const y: 1 = w; } };
 type G = (...a: [number | undefined, string] | [string, boolean]) => void; const f: G = (x, v) => { if (x === undefined) v.size(); };
 type G = (...a: [err: undefined, data: string] | [err: string]) => void; const f: G = (e, d) => { if (e === undefined) print(d.size()); else print(e.size()); };
 const f: F = ({}, v) => { v + 1; };

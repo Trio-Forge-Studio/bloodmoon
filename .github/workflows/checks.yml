@@ -1,0 +1,48 @@
+# What every pull request and every commit on main has to pass: `blood check`, `blood lint` and
+# `blood test`. It runs the code of a pull request, also of a stranger's, so it only reads the
+# repository, and has no secret to give away. Keep it on `pull_request`, never `pull_request_target`.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The version of Blood that package.lock is made with.
+  BLOOD: "0.0.22"
+
+jobs:
+  blood:
+    name: blood check, lint, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # The installer checks what it installs against its SHA-256. Clang 18 is a part of the image.
+      - name: Install Blood
+        run: |
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          /usr/bin/clang-18 --version
+          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood lint
+      # The tests compile with the declarations of the stock roblox-ts that this installs.
+      - run: node oracle/setup.mjs
+      - run: blood test
