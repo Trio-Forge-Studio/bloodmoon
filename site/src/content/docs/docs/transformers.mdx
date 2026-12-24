@@ -1,43 +1,37 @@
 ---
 title: Transformers
-description: "The two transformers built into Bloodmoon, Flamework's and rbxts-transform-debug: how to turn them on, and what the debug macros become."
+description: "The three transformers built into Bloodmoon, Flamework's, rbxts-transform-debug and rbxts-transform-env: how to turn them on, and what their macros become."
 ---
 
-A transformer rewrites your program before roblox-ts compiles it. Bloodmoon has two built in:
+Three are built in. Each turns on as with roblox-ts, when `plugins` in `tsconfig.json` lists it.
 
-- **Flamework's**, `rbxts-transformer-flamework`. See [Flamework](/docs/flamework/).
-- **`rbxts-transform-debug`**, the `$print`, `$dbg` and `$nameof` macros. This page.
+| Transformer | For |
+|---|---|
+| `rbxts-transformer-flamework` | [Flamework](/docs/flamework/) |
+| `rbxts-transform-debug` | `$print`, `$dbg`, `$nameof` and the other debug macros |
+| `rbxts-transform-env` | `$env` and `$NODE_ENV`, values from the environment |
 
-Each turns on as with roblox-ts: list it in `plugins` in `tsconfig.json`. Bloodmoon does not run
-the package's JavaScript, so it works whether the package is installed or not. Any other
-transformer in `plugins` is refused with `Bloodmoon does not support the transformer "…"`.
+Any other is refused: `Bloodmoon does not support the transformer "…"`.
+
+## The order
+
+List them in this order:
 
 ```jsonc
 {
 	"compilerOptions": {
 		"plugins": [
 			{ "transform": "rbxts-transform-debug" },
-			{ "transform": "rbxts-transformer-flamework" }
+			{ "transform": "rbxts-transformer-flamework" },
+			{ "transform": "rbxts-transform-env" }
 		]
 	}
 }
 ```
 
-## Both together
+The other way round, roblox-ts crashes on some macros, and Bloodmoon gives an error there.
 
-Bloodmoon runs both on your source and puts their changes together. The debug macros work inside
-Flamework's code too, also in the arguments of a decorator.
-
-List `rbxts-transform-debug` first, as above. The other way round, the original crashes on a
-debug macro that holds something Flamework rewrites: one of its macros, or a function with
-statements. Bloodmoon then gives an error at that macro. Everything else comes out the same in
-both orders.
-
-## The debug macros
-
-Bloodmoon follows the main branch of
-[rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug). Version 2.2.0 on
-npm differs in one way: with TypeScript 5 it crashes on a `$dbg` whose value is used.
+## rbxts-transform-debug
 
 | Macro | Becomes |
 |---|---|
@@ -45,34 +39,24 @@ npm differs in one way: with TypeScript 5 it crashes on a `$dbg` whose value is 
 | `$error(message, level)` | `error('[FILE:LINE]' + message, level)` |
 | `$assert(x, message)` | `assert(x, …)`, with the place, the source of `x` and the message |
 | `$dbg(x);` | `print('[FILE:LINE] x =', x)` |
-| `$dbg(x)` as a value | a call of a function that prints it and gives it back |
-| `$dbg(x, handler)` | the same with the code of `handler`, or a call of it when it is a name |
+| `$dbg(x)` as a value | a function that prints it and gives it back |
 | `$nameof(x)`, `$nameof<T>()` | the name as a string |
 | `$file.filePath`, `$file.lineNumber` | a string, a number |
-| `$package.NAME` | the value in `package.json`; an object without the lists in it |
-| `$git()`, `$git("Branch")`, `$git().Commit` | an object with what is asked for |
+| `$package.NAME` | the value in `package.json` |
+| `$git()`, `$git().Commit` | what Git says of the repository |
 | `$compileTime(kind)` | the time of the build |
-| `$keysof` | `void 0`: it was never finished |
 
-The options `enabled` and `environmentRequires` only turn `$dbg` off; the other macros stay.
-`verbose` changes nothing here. Where the original would throw, Bloodmoon gives an error at the
-macro.
+`FILE`, `package.json` and Git are read from the folder you run Bloodmoon in.
 
-The original's quirks are kept:
+## rbxts-transform-env
 
-- A handler written as `x => f(x)` is forgotten, and `$dbg` prints as without one.
-- A macro that is the whole argument of a `$dbg` that is turned off stays as it is, and roblox-ts
-  then refuses it. So it does `$package.keywords`, any list, and `$package["name"]`.
+| Macro | Becomes |
+|---|---|
+| `$NODE_ENV` | `"production"`, unless set |
+| `$NODE_ENV === "x"` | `true` or `false` |
+| `$env.string(name, default)` | the value, or `default` |
+| `$env.number(name, default)` | the value as a number, or `default` |
+| `$env.boolean(name, default)` | `true` unless the value is `false` |
 
-## What it reads
-
-- **The folder you run Bloodmoon in.** `FILE` is the path from there, and `package.json` and the
-  Git repository are looked for there, not in the project's folder.
-- **`package.json`**, for `$package`.
-- **The environment variables** that `environmentRequires` names.
-- **`.git`**, for `$git`. Branches, tags and commits packed by Git are not read, as in the
-  original: then the date is the time of the build, and only a tag on the very commit is found.
-- **The time**, for `$compileTime`.
-
-A new commit or another `package.json` counts as a change for the next build. A build that read
-an environment variable or the time is always built again.
+The values come from the environment, then from `.env` in the folder you run Bloodmoon in.
+**They can be secret:** they end up in the Luau, as with roblox-ts.

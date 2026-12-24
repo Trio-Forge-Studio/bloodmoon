@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rules = [
-	{ text: /\b(?:golden|oracle)\//, allowed: ["docs/how-it-works/", "docs/contributing/"], what: "a test folder" },
+	{ text: /\b(?:golden|oracle)\//, allowed: ["docs/contributing/"], what: "a test folder" },
 	{ text: /3\.0\.0-dev/, allowed: ["docs/contributing/"], what: "the pinned roblox-ts version" },
 ];
 
@@ -39,7 +39,7 @@ export default function noPlumbing() {
 				}
 				if (found.length) {
 					for (const f of found) logger.error(f);
-					throw new Error(`${found.length} place(s) show what only how-it-works and contributing may show`);
+					throw new Error(`${found.length} place(s) show what only contributing may show`);
 				}
 			},
 		},

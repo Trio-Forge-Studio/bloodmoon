@@ -91,7 +91,6 @@ export default defineConfig({
 						page("Rojo projects", "rojo"),
 						page("Flamework", "flamework"),
 						page("Transformers", "transformers"),
-						page("JSX", "jsx"),
 					],
 				},
 				{
@@ -103,10 +102,7 @@ export default defineConfig({
 						page("Differences and limits", "limits"),
 					],
 				},
-				{
-					label: "Inside",
-					items: [page("How it works", "how-it-works"), page("Contributing", "contributing")],
-				},
+				page("Contributing", "contributing"),
 			],
 		}),
 		noPlumbing(),

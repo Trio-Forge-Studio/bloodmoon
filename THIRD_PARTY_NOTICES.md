@@ -26,6 +26,8 @@ project's license and copyright notice follows in full.
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt` |
 
+The website in `site/` has notices of its own, for its theme and its fonts: [`site/THIRD_PARTY_NOTICES.md`](site/THIRD_PARTY_NOTICES.md).
+
 ## Changes to TypeScript's code
 
 The parts of Bloodmoon that come from TypeScript are changed. They are translated from
