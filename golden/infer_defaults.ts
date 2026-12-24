@@ -66,3 +66,25 @@ export function classes() {
 	for (const shape of shapes) area += shape.area();
 	return [area, shapes[1] instanceof Circle];
 }
+
+// Literals that a field or a parameter starts with.
+
+class Registry {
+	entries = [{ id: 1 }, { name: "two" }];
+	readonly limits = { most: 3, least: 1 };
+	extra = {};
+	list = [];
+}
+function widened(entries = [{ id: 1 }, { name: "two" }], extra = {}) {
+	entries[0].name = "one";
+	extra = { more: 1 };
+	return `${entries[0].name} ${entries.size()} ${typeIs(extra, "table")}`;
+}
+
+export function literals() {
+	const registry = new Registry();
+	registry.entries[0].name = "first";
+	registry.extra = { more: 1 };
+	const most: { most: number } = registry.limits;
+	return [registry.entries[0].name, registry.entries[1].id ?? "none", most.most, registry.list.size(), widened()];
+}

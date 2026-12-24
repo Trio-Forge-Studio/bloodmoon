@@ -137,7 +137,66 @@ local function classes()
 	end
 	return { area, TS.instanceof(shapes[2], Circle) }
 end
+-- Literals that a field or a parameter starts with.
+local Registry
+do
+	Registry = setmetatable({}, {
+		__tostring = function()
+			return "Registry"
+		end,
+	})
+	Registry.__index = Registry
+	function Registry.new(...)
+		local self = setmetatable({}, Registry)
+		return self:constructor(...) or self
+	end
+	function Registry:constructor()
+		self.entries = { {
+			id = 1,
+		}, {
+			name = "two",
+		} }
+		self.limits = {
+			most = 3,
+			least = 1,
+		}
+		self.extra = {}
+		self.list = {}
+	end
+end
+local function widened(entries, extra)
+	if entries == nil then
+		entries = { {
+			id = 1,
+		}, {
+			name = "two",
+		} }
+	end
+	if extra == nil then
+		extra = {}
+	end
+	entries[1].name = "one"
+	extra = {
+		more = 1,
+	}
+	return `{entries[1].name} {#entries} {type(extra) == "table"}`
+end
+local function literals()
+	local registry = Registry.new()
+	registry.entries[1].name = "first"
+	registry.extra = {
+		more = 1,
+	}
+	local most = registry.limits
+	local _exp = registry.entries[1].name
+	local _condition = registry.entries[2].id
+	if _condition == nil then
+		_condition = "none"
+	end
+	return { _exp, _condition, most.most, #registry.list, widened() }
+end
 return {
 	defaults = defaults,
 	classes = classes,
+	literals = literals,
 }
