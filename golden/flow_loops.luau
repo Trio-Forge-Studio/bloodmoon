@@ -93,15 +93,20 @@ local function i(s, o)
 	o.b.c = 1
 	for _, x in { 1, 2 } do
 		if x > 1 then
+			local _continue = false
 			repeat
 				if x == 8 then
 					s = nil
-					continue
+					_continue = true
+					break
 				end
 				if x == 9 then
 					break
 				end
 			until true
+			if _continue then
+				continue
+			end
 		end
 		local _value = o.a
 		if _value ~= "" and _value then

@@ -198,24 +198,36 @@ end
 -- 2899, 3125: `continue` in a `switch` in a loop.
 local function goes_on(list)
 	for _, n in list do
+		local _continue = false
 		repeat
 			if n == 0 then
-				continue
+				_continue = true
+				break
 			end
 			if n == 1 then
 				if num() > 1 then
-					continue
+					_continue = true
+					break
 				end
 				break
 			end
 			local _exp = num()
+			local _continue_1 = false
 			repeat
 				if _exp == 5 then
-					continue
+					_continue_1 = true
+					break
 				end
 			until true
+			if _continue_1 then
+				_continue = true
+				break
+			end
 			print(n)
 		until true
+		if _continue then
+			continue
+		end
 		print("after")
 	end
 	do
@@ -231,12 +243,18 @@ local function goes_on(list)
 			if not (i < 3) then
 				break
 			end
+			local _continue = false
 			repeat
 				if i == 1 then
 					i += 1
-					continue
+					_continue = true
+					break
 				end
 			until true
+			if _continue then
+				_i = i
+				continue
+			end
 			print(i)
 			_i = i
 		end
@@ -244,33 +262,48 @@ local function goes_on(list)
 	local left = 3
 	while left > 0 do
 		left -= 1
+		local _continue = false
 		repeat
 			if left == 1 then
-				continue
+				_continue = true
+				break
 			end
 		until true
+		if _continue then
+			continue
+		end
 		print(left)
 	end
 	repeat
 		do
 			left += 1
+			local _continue = false
 			repeat
 				if left == 1 then
-					continue
+					_continue = true
+					break
 				end
 			until true
+			if _continue then
+				continue
+			end
 		end
 	until not (left < 3)
 	for _, n in list do
 		TS.try(function()
+			local _continue = false
 			repeat
 				if n == 1 then
-					continue
+					_continue = true
+					break
 				end
 				if n == 2 then
 					break
 				end
 			until true
+			if _continue then
+				continue
+			end
 			print(n)
 		end, function() end)
 	end
