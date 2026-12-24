@@ -11,6 +11,7 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | `testing/luau/chain.luau` | `expect` as TestEZ has it: `expect(x).to.equal(y)`, `.never` |
 | `testing/luau/mock.luau` | `jest.fn`, `jest.spyOn` and what they remember |
 | `testing/luau/show.luau` | Writes a value for a message |
+| `testing/luau/failure.luau` | Raises a failure |
 | `testing/luau/roblox/` | The stand-ins for Roblox: `game`, `Instance`, `Vector3`, `task`, ... |
 | `testing/luau/tests/` | Tests of the Luau above: `lune run testing/luau/tests/run.luau [TEXT]` |
 
@@ -43,6 +44,7 @@ long it took, and the failures.
 
 ## How roblox-ts calls these
 
-`expect(x).toBe(4)` compiles to `expect(x):toBe(4)`, and a function kept in a field to `x.equal(4)`: which one
-follows from the declarations of the package. `undefined` and `null` are `nil`, so a table has no trailing
+A call becomes `x.f()` or `x:f()` in Luau after how the package declares `f`. `@rbxts/jest-globals` gives
+`expect(x).toBe(4)`; TestEZ mixes both, `to.equal(4)` but `to:throw()`. Everything here takes both forms.
+`undefined` and `null` are `nil`, so a table has no trailing
 `undefined`, and `toHaveBeenCalledWith(undefined)` needs `select("#", ...)`.
