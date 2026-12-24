@@ -29,7 +29,8 @@ priv enum Maker { Function, Class, Either }
 /// The type of an element or a fragment, once everything in it is checked.
 pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let sym = c.b.of[id]
-    if sym != NO_SYM { c.too_early(a, id, sym) }
+    let file = a.file_of(id)
+    if sym != NO_SYM && !a.files[file].jsx_lax { c.too_early(a, id, sym) }
     if c.i.calls.get_view(id) is .Some(r) {
         let said = r.said.clone()
         let ty = r.ty
@@ -46,6 +47,12 @@ pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     }
     let at = std.mem.replace(mut c.i.at, .None)
     let mode = std.mem.replace(mut c.i.mode, 0)
+    let wants = a.files[file].jsx_module.clone()
+    // Once in a file, where TypeScript first meets an element.
+    if wants != "" && !c.unsure() && c.jsx_asked.insert(file.to_u32()) {
+        let open = if a.nodes[id].data is .JsxFragment(_) { tag_end(a.files[file].text, a.nodes[id].start) } else { a.nodes[id].end }
+        c.report_over(id, .Some((a.nodes[id].start, open)), 2875, "This JSX tag requires the module path '$wants' to exist, but none could be found. Make sure you have types for the appropriate package installed.")
+    }
     match a.nodes[id].data {
         .JsxFragment(children) => c.jsx_fragment(a, id, children)
         .Jsx { tag, type_args, attrs, children } => c.jsx_element(a, id, tag, a.list(type_args), attrs, children)
@@ -110,7 +117,8 @@ priv fn Checker.jsx_fragment(mut c: Checker, a: syntax.Ast, id: u32, children: V
         _ => {}
     }
     let ty = ANY
-    let root = if c.b.jsx.lookup(id) is .Some(names) { names.group_value } else { NO_SYM }
+    let lax = a.files[a.file_of(id)].jsx_group_lax
+    let root = if !lax && c.b.jsx.lookup(id) is .Some(names) { names.group_value } else { NO_SYM }
     if root != NO_SYM {
         if c.b.syms[root].name == "Fragment" {
             ty = c.symbol_type(a, root)
@@ -756,9 +764,12 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     for i in 0..names.len() {
         let path = names[i].clone()
         let root = path[0..path.find(".") ?? path.len()].clone()
+        let lax = if i == 0 { a.files[file].jsx_lax } else { a.files[file].jsx_group_lax }
         if b.find(root, .Value) is .Some(sym) {
             // An element is a use of what makes it, so an import of that stays.
+            let told = b.diags.len()
             let made = b.follow(a, id, sym, .Value)
+            if lax { b.diags.truncate(told) }
             if i == 0 {
                 b.of[id] = made
                 known.root = sym
@@ -766,10 +777,13 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
                 known.group = if is_named { sym } else { b.find("Fragment", .Value) ?? NO_SYM }
                 known.group_value = made
             }
+        } else if lax {
+            // Whatever comes to read what is compiled is left to make it.
+            continue
         } else if i == 0 {
             b.no_factory(a, id, place, root, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.")
         } else {
-            if root != own { b.no_factory(a, id, place, root, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.") }
+            if root != own && !a.files[file].jsx_lax { b.no_factory(a, id, place, root, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.") }
             b.no_factory(a, id, place, root, 2879, "Using JSX fragments requires fragment factory '$root' to be in scope, but it could not be found.")
         }
     }

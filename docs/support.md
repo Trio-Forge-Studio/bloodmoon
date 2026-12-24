@@ -149,9 +149,12 @@ Bloodmoon refuses those.
   declaration where `declaration` writes a `.d.ts` file.
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
-- `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
-  `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
-  none of them names is made from a variable `Fragment`.
+- Elements of a module, which `react-jsx`, `react-jsxdev`, `jsxImportSource` and their comments ask
+  for: refused where the module is there, and as roblox-ts does where it is not, as for
+  `@rbxts/react`. `jsxFactory`, `jsxFragmentFactory`, `reactNamespace`, and the `@jsx`, `@jsxFrag`
+  and `@jsxRuntime classic` comments work. As in roblox-ts, a fragment that none of them names is
+  made from a variable `Fragment`, and with `"jsx": "preserve"` or `"react-native"` nobody asks
+  whether what makes the elements is there.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
