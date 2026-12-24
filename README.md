@@ -104,6 +104,9 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 would not change is never written again, with or without `--writeOnlyChanged`. Watch mode is not
 supported yet.
 
+When nothing changed since the last build, Bloodmoon says what that one said and stops. For this it
+keeps a small file in `node_modules/.cache/bloodmoon`, which you can delete at any time.
+
 To see the Luau of one file, give its path. It uses the packages of the nearest folder whose
 `node_modules` has `@rbxts/compiler-types`:
 
