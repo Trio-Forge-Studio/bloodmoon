@@ -40,8 +40,8 @@ print(CE.Z);
 print(Num.Z);
 print(Num["Z"]); // differs: the message or its place
 print(Num[n], Num[num]);
-print(Str[n]); // wording: the message
-print(Str[s]); // wording: the message
+print(Str[n]);
+print(Str[s]);
 print(DE[n]);
 const c3: keyof typeof Num = "A";
 const c4: keyof typeof Num = "Z";

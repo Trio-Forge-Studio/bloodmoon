@@ -185,9 +185,9 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
     }
     for s in sigs {
         let formal = c.t.sigs[s].type_params.clone()
-        if formal.len() != given.len() { continue }
+        let .Some(all) = c.with_defaults(a, formal, given) else { continue }
         let ret = c.ret_of(a, s)
-        return c.subst(a, ret, formal, given)
+        return c.subst(a, ret, formal, all)
     }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER
@@ -195,30 +195,19 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
 
 /// `given` with the defaults of the class's own type parameters after it.
 priv fn Checker.class_args(mut c: Checker, a: syntax.Ast, node: u32, sym: u32, given: Vec<u32>) -> Option<Vec<u32>> {
-    let type_params = c.params_of(a, sym)
-    let out = given.clone()
-    let formal = c.type_param_types(a, type_params)
-    let least: u64 = 0
-    for i in 0..type_params.len() {
-        let fallback = c.fallback_of(a, type_params[i])
-        if fallback is .None {
-            least = i + 1
-        } else if i >= out.len() && fallback is .Some(ty) {
-            let made = c.type_node(a, ty)
-            out.push(c.subst(a, made, formal.slice(0, out.len()), out.clone()))
-        }
-    }
-    if given.len() < least || given.len() > type_params.len() {
+    let formal = c.type_param_types(a, c.params_of(a, sym))
+    let out = c.with_defaults(a, formal, given)
+    if out is .None {
         let name = c.b.syms[sym].name.clone()
-        if type_params.len() == 0 {
+        if formal.len() == 0 {
             c.report(node, 2315, "Type '$name' is not generic.")
         } else {
             let shown = "$name<${std.text.join([c.t.show(p) for p in formal], ", ")}>"
-            c.wrong_args(node, shown, least, type_params.len())
+            let least = c.fewest_type_args(a, formal)
+            c.wrong_args(node, shown, least, formal.len())
         }
-        return .None
     }
-    .Some(out)
+    out
 }
 
 // ---- Members ----
@@ -559,8 +548,8 @@ pub fn Checker.extended_news(mut c: Checker, a: syntax.Ast, node: u32, base: Bas
     let out: Vec<u32> = []
     for s in c.news_of(a, base.ctor) {
         let formal = c.t.sigs[s].type_params.clone()
-        if formal.len() != given.len() { continue }
-        let sig = c.t.sigs[c.subst_sig(a, s, formal, given)].clone()
+        let .Some(all) = c.with_defaults(a, formal, given) else { continue }
+        let sig = c.t.sigs[c.subst_sig(a, s, formal, all)].clone()
         sig.type_params = []
         out.push(c.t.sig(move sig))
     }
