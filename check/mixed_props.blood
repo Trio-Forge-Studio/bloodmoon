@@ -1,0 +1,52 @@
+namespace check
+
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+/// What `key` names in `ty`, when a member that has no property of that name has an index
+/// signature for it: `readonly string[] | [number]` has a `0`. It is read-only as soon as one
+/// of them is.
+pub fn Checker.mixed_prop(mut c: Checker, a: syntax.Ast, ty: u32, key: u32) -> Option<Prop> {
+    let .Some(named) = c.key_from(key) else { return .None }
+    let first: Option<Prop> = .None
+    let fixed = false
+    for part in c.t.parts(ty) {
+        if c.prop(a, part, named.0) is .Some(p) {
+            if p.readonly { fixed = true }
+            if first is .None { first = .Some(p) }
+        } else if c.index_for(a, part, key) is .Some(i) {
+            if i.readonly { fixed = true }
+        } else {
+            return .None
+        }
+    }
+    let .Some(out) = first else { return .None }
+    out.readonly = fixed
+    .Some(out)
+}
+
+/// The literal of `items` as a tuple, which TypeScript compares element by element where it is
+/// blamed. `[...xs]` and `[...xs, x, ...ys]` make none, and are blamed as a whole.
+pub fn Checker.as_tuple(mut c: Checker, a: syntax.Ast, items: Vec<u32>, wanted: u32) -> Option<u32> {
+    let types: Vec<u32> = []
+    let form = Form {}
+    let any_list = c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])
+    for i in 0..items.len() {
+        let item = items[i]
+        let .Spread(of) = a.nodes[item].data else {
+            types.push(c.in_place(a, item, c.node_ty[item], c.access(a, wanted, c.t.num_lit("$i", false))))
+            form.flags.push(.Req)
+            continue
+        }
+        let ty = c.node_ty[of]
+        if ty != ANY && !c.may_be_missing(a, ty) && c.assignable(a, ty, any_list) {
+            types.push(ty)
+            form.flags.push(.Variadic)
+        } else {
+            types.push(c.iterated(a, ty) ?? ANY)
+            form.flags.push(.Rest)
+        }
+    }
+    let whole = c.tuple_type(a, types, form)
+    let counted = if c.t.kinds[whole] is .Tuple { items: kept, form: how } { kept.len() != 1 || !(c.t.elem(how, 0) is .Rest) } else { c.prop(a, whole, "0") is .Some(_) }
+    if counted { .Some(whole) } else { .None }
+}
