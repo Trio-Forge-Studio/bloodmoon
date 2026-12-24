@@ -417,7 +417,11 @@ pub fn Checker.members_wanted(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig
     let given = c.want_for(a, wanted, as_sig)
     if !c.has_waiting(given) { return given }
     let out: Vec<u32> = []
-    for p in c.t.parts(given) { out.push(if c.t.is_waiting(p) { c.apparent(a, p) } else { p }) }
+    for p in c.t.parts(given) {
+        let bound = if c.t.is_waiting(p) { c.base_bound(a, p) ?? p } else { p }
+        // What is known of a tuple is more than the array it can be used as.
+        out.push(if c.t.is_waiting(p) && !(c.t.kinds[bound] is .Tuple { .. }) { c.apparent(a, p) } else { bound })
+    }
     c.t.union(out)
 }
 
@@ -425,29 +429,34 @@ pub fn Checker.members_wanted(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig
 
 /// A generic function given where a plain one is asked for, as the function it is there.
 pub fn Checker.as_plain(mut c: Checker, a: syntax.Ast, ty: u32, wanted: Option<u32>) -> u32 {
-    if c.i.mode & (INFERRING | NO_GENERICS) == 0 || !(c.t.kinds[ty] is .Object(_) | .Ref { .. }) || ty == ANY_FUNC { return ty }
-    let calls = c.calls_of(a, ty)
-    if calls.len() != 1 || c.t.sigs[calls[0]].type_params.len() == 0 { return ty }
-    let sig = calls[0]
+    if c.i.mode & (INFERRING | NO_GENERICS) == 0 || !(c.t.kinds[ty] is .Object(_) | .Ref { .. } | .ClassOf { .. }) || ty == ANY_FUNC { return ty }
+    let sigs = c.calls_of(a, ty)
+    let news = c.news_of(a, ty)
+    // A class is the function that makes its objects.
+    let built = sigs.len() == 0
+    if built { sigs = move news } else if news.len() > 0 { return ty }
+    if sigs.len() != 1 || c.t.sigs[sigs[0]].type_params.len() == 0 { return ty }
+    let sig = sigs[0]
     let .Some(w) = wanted else { return ty }
     let asked = c.want_for(a, w, false)
     if c.t.kinds[asked] is .Param { .. } | .Access { .. } { return ty }
-    let .Some(want) = c.lone_sig(a, c.non_null(c.members_wanted(a, w, false))) else { return ty }
+    let taker = c.non_null(c.members_wanted(a, w, false))
+    let .Some(want) = if built { c.lone_new(a, taker) } else { c.lone_sig(a, taker) } else { return ty }
     if c.t.sigs[want].type_params.len() > 0 { return ty }
-    let .Some(k) = c.i.at else { return ty }
     if c.i.mode & NO_GENERICS != 0 {
-        if c.i.mode & INFERRING != 0 { c.i.open[k].skipped = true }
+        if c.i.mode & INFERRING != 0 && c.i.at is .Some(k) { c.i.open[k].skipped = true }
         return ANY_FUNC
     }
-    if c.keeps_params(a, k, sig, want) is .Some(kept) { return c.t.callable([kept]) }
-    c.t.callable([c.sig_for(a, sig, want, .Some(k))])
+    let .Some(k) = c.i.at else { return ty }
+    let plain = c.keeps_params(a, k, sig, want) ?? c.sig_for(a, sig, want, .Some(k))
+    if built { c.t.object(Shape { news: [plain] }) } else { c.t.callable([plain]) }
 }
 
 /// The generic signature `sig` with its own type parameters kept, for a call that answers a
 /// function: `compose(box, list)` is generic itself.
 priv fn Checker.keeps_params(mut c: Checker, a: syntax.Ast, k: u64, sig: u32, want: u32) -> Option<u32> {
-    let made = c.lone_sig(a, c.ret_of(a, c.i.open[k].sig))
-    let .Some(answer) = made else { return .None }
+    let whole = c.ret_of(a, c.i.open[k].sig)
+    let .Some(answer) = c.lone_any(a, whole) else { return .None }
     if c.t.sigs[answer].type_params.len() > 0 { return .None }
     if c.i.open[k].found.all({ f => has_candidates(f) }) { return .None }
     let own = c.t.sigs[sig].type_params.clone()

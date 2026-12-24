@@ -27,11 +27,7 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             let least = c.mapped_least(a, ty)
             if least != ty { return c.iterated(a, least) }
             // Made of the members of one that can be.
-            let .Some(p) = c.iterator_of(a, ty) else { return .None }
-            let sigs = c.calls_of(a, c.read_type(p))
-            if sigs.len() != 1 { return .None }
-            let steps = c.ret_of(a, sigs[0])
-            if c.t.kinds[steps] is .Ref { sym, name: "Iterator", args } && c.b.syms[sym].lib { .Some(args[0]) } else { c.iterated(a, steps) }
+            c.by_own_iterator(a, ty)
         }
         .Tuple { .. } => c.element_type(a, ty)
         .Param { .. } | .Access { .. } | .Cond { .. } => {
@@ -49,12 +45,13 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         }
         .Ref { sym, name, args } => {
             if c.b.syms[sym].lib && (name == "Iterable" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
+            if !c.b.syms[sym].lib && c.by_own_iterator(a, ty) is .Some(elem) { return .Some(elem) }
             for base in c.bases_of(a, sym, args) {
                 if c.iterated(a, base) is .Some(elem) { return .Some(elem) }
             }
-            c.own_items(a, ty)
+            c.by_own_iterator(a, ty)
         }
-        .Object(_) => c.own_items(a, ty)
+        .Object(_) => c.by_own_iterator(a, ty)
         _ => .None
     }
 }
@@ -77,18 +74,38 @@ pub fn Checker.say_once(mut c: Checker, a: syntax.Ast) {
     c.diags = move kept
 }
 
-/// What a type of its own with a method `[Symbol.iterator]` gives. roblox-ts then refuses the loop.
-priv fn Checker.own_items(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+/// What the iterators give that `ty[Symbol.iterator]()` returns.
+priv fn Checker.by_own_iterator(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let .Some(p) = c.iterator_of(a, ty) else { return .None }
     if p.opt { return .None }
+    let out: Vec<u32> = []
     for sig in c.calls_of(a, c.read_type(p)) {
         if c.required(sig) > 0 { continue }
-        let made = c.ret_of(a, sig)
-        if made == ANY { return .Some(ANY) }
-        if c.generated(a, made) is .Some(found) { return .Some(found.yields) }
-        if c.prop(a, made, "next") is .Some(_) { return .Some(ANY) }
+        let given = c.ret_of(a, sig)
+        for part in c.t.parts(given) {
+            let .Some(elem) = c.given_by(a, part) else { return .None }
+            out.push(elem)
+        }
     }
-    .None
+    if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
+}
+
+/// What the iterator `ty` gives before it is done, if it is one.
+priv fn Checker.given_by(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if ty == ANY { return .Some(ANY) }
+    if c.t.kinds[ty] is .Ref { sym, name, args } && c.b.syms[sym].lib && args.len() > 0 && (name == "Iterator" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
+    let .Some(next) = c.prop(a, ty, "next") else { return .None }
+    let out: Vec<u32> = []
+    for sig in c.calls_of(a, c.read_type(next)) {
+        let given = c.ret_of(a, sig)
+        for part in c.t.parts(given) {
+            if part == ANY { return .Some(ANY) }
+            if c.prop(a, part, "done") is .Some(done) && c.t.regular(done.ty) == TRUE && !done.opt { continue }
+            let .Some(value) = c.prop(a, part, "value") else { return .None }
+            out.push(c.read_type(value))
+        }
+    }
+    if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
 }
 
 /// The member `[Symbol.iterator]` of `ty`.
