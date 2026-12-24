@@ -9,6 +9,9 @@
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
 //
+// Strangers read `public.txt`. The terminal shows the messages of both compilers, which quote the
+// code of a project and name folders of this machine; the file gets only their codes and counts.
+//
 // Nothing of theirs runs: packages are installed without their scripts, and only those the
 // code uses, as they were on one day. The one exception is Flamework's transformer,
 // which roblox-ts loads. It, `@rbxts/compiler-types` and `@rbxts/types` have the versions that
@@ -215,7 +218,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
 	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// The reason without what is particular to one file, so that equal gaps count together.
@@ -248,11 +251,16 @@ const judge = p => {
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
 	const hides = salted(file);
-	const right = compile("stock", ["node", stock, "build"], dir, config, home, hides);
+	const byStock = () => compile("stock", ["node", stock, "build"], dir, config, home, hides);
+	let right = byStock();
+	const inTransformer = s => /isDiagnosticWithLocation|transformers?[\\/.]/.test(s.said);
+	// One that names nothing wrong may have broken off for want of memory, so it is asked again.
+	if (!right.ok && !right.found.length && !inTransformer(right)) right = byStock();
+	if (right.signal) throw new Error(`roblox-ts broke off: ${right.signal}`);
 	// Without a transformer that the project names, what stock makes is no reference.
 	const unrun = plain(right.said).match(/Transformer `?([^`\n]+?)`? was not found!/);
 	if (unrun) throw new Error(`roblox-ts did not run the transformer ${unrun[1]}: ${plain(right.said).slice(unrun.index).split("\n").slice(1, 4).join(" ").trim().slice(0, 200)}`);
-	const crashed = !right.ok && right.found.length === 0 && /isDiagnosticWithLocation|transformers?[\\/.]/.test(right.said);
+	const crashed = !right.ok && right.found.length === 0 && inTransformer(right);
 	if (crashed) {
 		// Flamework's transformer fails on any type error, with this TypeScript. Its own list stands.
 		const tsc = spawnSync("node", [path.join(path.dirname(createRequire(stock).resolve("typescript")), "tsc.js"), "-p", file, "--noEmit", "--skipLibCheck", "--pretty", "false"], { cwd: home, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -328,21 +336,44 @@ for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.rep
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
 	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
 }
+/// A cause as `public.txt` has it: by the code of the message, without its words.
+const cause = why => {
+	const [, how, what] = why.match(/^(refused|also refuses|misses): ([\s\S]*)$/) ?? [];
+	if (how) {
+		const code = what.match(/^(TS\d+|roblox-ts|bloodmoon)(?=:|$)/)?.[1];
+		return `${how}: ${{ "roblox-ts": "a rule of roblox-ts", bloodmoon: "not supported yet" }[code] ?? code ?? "without a place in the code"}`;
+	}
+	const [, kind, end] = why.match(/^(missing:|extra:|different) (\.\S+)$/) ?? [];
+	return kind ? `${kind} ${/^\.(luau?|ts|json|rbxmx?)$/.test(end) ? end : "another kind of file"}` : why;
+};
 const good = is => is === "same" || is === "same refusals";
-/// What `public.txt` says of the set `n`.
-const part = (n, all) => {
+/// What came of the set `n`: for `public.txt`, or with the words of the messages for the terminal.
+const part = (n, all, worded) => {
 	const causes = new Map();
-	for (const r of all) for (const [why, times] of r.causes) {
-		const c = causes.get(why) ?? { projects: 0, times: 0 };
-		c.projects++;
-		c.times += times;
-		causes.set(why, c);
+	for (const r of all) {
+		const own = new Map();
+		for (const [why, times] of r.causes) {
+			const as = worded ? why : cause(why);
+			own.set(as, (own.get(as) ?? 0) + times);
+		}
+		for (const [why, times] of own) {
+			const c = causes.get(why) ?? { projects: 0, times: 0 };
+			c.projects++;
+			c.times += times;
+			causes.set(why, c);
+		}
 	}
 	const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
-	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => r.shown), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
+	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
 };
-const parts = new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n))]));
+const told = worded => new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n), worded)]));
 const table = path.join(here, "public.txt");
+const HEAD = `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.
+
+These are other people's projects, at the commits that golden/public.json names. None of their
+code is in this repository. Where the two compilers differ, that is a fault of Bloodmoon, not of
+the project. A project that roblox-ts itself refuses, often because it was written for an older
+version of it, comes out the same when Bloodmoon refuses it with the same errors.`;
 const saved = (fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").replace(/\r\n/g, "\n");
 const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
@@ -350,14 +381,17 @@ const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 }));
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
 const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
-if (!only) console.log(`\n${[...parts.values()].join("\n\n")}\n`);
+if (!only) console.log(`\n${[...told(true).values()].join("\n\n")}\n`);
 if (!only && args.includes("--save")) {
+	const parts = told(false);
 	for (const old of saved.split(/^(?=Set \d+: )/m).slice(1)) {
 		const n = Number(old.match(/\d+/)[0]);
 		if (!parts.has(n)) parts.set(n, old.trimEnd());
 	}
 	const text = [...parts].sort((a, b) => a[0] - b[0]).map(([, said]) => `${said}\n`).join("\n");
-	fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${text}`);
+	const path_in = text.match(/^.*(?:\b[A-Za-z]:[\\/]|\\|(?:^|\s|['"`(])\/\w).*$/m);
+	if (path_in) throw new Error(`public.txt would name a folder of this machine: ${path_in[0]}`);
+	fs.writeFileSync(table, `${HEAD}\n\n${text}`);
 }
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
