@@ -241,8 +241,14 @@ pub fn Checker.only_leaves_out(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 
 /// Whether the members of a mapped type wait for a type parameter.
 pub fn Checker.is_generic_mapped(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    // Members are only listed once nothing they are named by waits.
-    if c.ops.mapped.contains(ty) { return false }
+    if c.ops.waits.lookup(ty) is .Some(known) { return known }
+    let waits = c.waits_for_keys(a, ty)
+    // What an open alias stands for is not known yet.
+    if c.ops.open == 0 { c.ops.waits.insert(ty, waits) }
+    waits
+}
+
+priv fn Checker.waits_for_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     let .Mapped { node, args } = kind else { return false }
     let keys = c.map_keys(a, ty)
@@ -253,7 +259,8 @@ pub fn Checker.is_generic_mapped(mut c: Checker, a: syntax.Ast, ty: u32) -> bool
     c.is_generic_index(a, name)
 }
 
-/// The members of a mapped type whose keys are known: its place in `ops.slots`.
+/// The members of a mapped type: its place in `ops.slots`. A type parameter it lists the keys
+/// of has at least those of its bound.
 priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
     if c.ops.mapped.lookup(ty) is .Some(at) { return at }
     let out = Slots {}
@@ -261,7 +268,7 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
     if kind is .Mapped { node, args } {
         let root = c.map_root(a, node)
         let from = UNKNOWN
-        if root.from is .Some(f) { from = c.subst(a, f, root.outer, args) }
+        if root.from is .Some(f) { from = c.apparent_from(a, c.subst(a, f, root.outer, args)) }
         let keys: Vec<u32> = []
         if root.lists {
             if from == ANY {
@@ -271,7 +278,7 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
                 for i in c.indexes_of(a, from) { keys.push(i.key) }
             }
         } else {
-            keys = c.t.parts(c.subst(a, root.keys, root.outer, args))
+            keys = c.t.parts(c.least_keys(a, c.subst(a, root.keys, root.outer, args)))
         }
         for key in keys {
             let name = c.name_for(a, root, args, key)
@@ -282,6 +289,40 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
     let at = c.ops.slots.len() - 1
     c.ops.mapped.insert(ty, at)
     at
+}
+
+/// What the keys of `from` are listed from: its bound where it waits for a type parameter.
+priv fn Checker.apparent_from(mut c: Checker, a: syntax.Ast, from: u32) -> u32 {
+    if !c.is_open(from) { return from }
+    let limit = c.apparent(a, from)
+    if limit == from { UNKNOWN } else { limit }
+}
+
+/// The keys `ty` has at the least: TypeScript's `getLowerBoundOfKeyType`.
+priv fn Checker.least_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Keyof(of) => c.keyof(a, c.apparent_from(a, of))
+        .Union(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.least_keys(a, i)) }
+            c.t.union(out)
+        }
+        .Inter(items) => {
+            let out: Vec<u32> = []
+            for i in items { out.push(c.least_keys(a, i)) }
+            c.t.intersection(out)
+        }
+        .Cond { node, args } => {
+            let .Some(i) = c.cond_root(a, node).spread else { return ty }
+            let least = c.least_keys(a, args[i])
+            if least == args[i] { return ty }
+            let given = args.clone()
+            given[i] = least
+            c.cond_type(a, node, given)
+        }
+        _ => ty
+    }
 }
 
 priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, from: u32, key: u32, name: u32, mut out: Slots) {
