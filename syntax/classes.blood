@@ -94,26 +94,39 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
     })
 }
 
+/// Reports decorators where none may stand, at the first `@`.
+priv fn Parser.no_decorators(mut p: Parser, from: u64) {
+    let at = p.toks[from].start
+    p.late(at, at + 1, 1206, "Decorators are not valid here.")
+}
+
 /// A member of a class; `open` when that class is abstract.
 pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
     let from = p.pos
     let decorators = p.decorators()?
     if p.at_word("static") && p.peek(1) == Tok.LBrace {
         p.pos += 1
+        if decorators.len() > 0 { p.no_decorators(from) }
+        let words = p.enter_static()
         let body = p.block()?
+        p.words = words
         return p.finish(from, .StaticBlock(body))
     }
     let marks = p.modifiers(true)
     if marks.len() > 0 && p.at_word("static") && p.peek(1) == Tok.LBrace {
         p.late(p.toks[marks[0].at].start, p.toks[marks[0].at].end, 1184, "Modifiers cannot appear here.")
         p.pos += 1
+        if decorators.len() > 0 { p.no_decorators(from) }
+        let words = p.enter_static()
         let body = p.block()?
+        p.words = words
         return p.finish(from, .StaticBlock(body))
     }
     let mods = member_mods_of(marks)
     let made = Mods { is_async: has_mark(marks, .Async) }
     p.star(mut made)?
     if p.at(.LBracket) && p.peek(1) == Tok.Word && p.peek(2) == Tok.Colon {
+        if decorators.len() > 0 { p.no_decorators(from) }
         let index = p.member(false)?
         if p.ast.nodes[index].data is .MIndex { key, value, .. } {
             p.ast.nodes[index].data = .MIndex { key, value, readonly: mods.readonly, is_static: mods.is_static }
@@ -126,6 +139,7 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
     }
     let quoted = p.at(.Str) && p.peek(1) == Tok.LParen && one_of(["\"constructor\"", "'constructor'"], p.text_at(p.pos))
     if quoted || (p.at_word("constructor") && p.peek(1) is .LParen | .Lt) {
+        if decorators.len() > 0 { p.no_decorators(from) }
         if made.is_gen { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1368, "Class constructor may not be a generator.") }
         p.pos += 1
         let named = p.behind()
