@@ -180,6 +180,8 @@ return function(host: any)
 	local running: Test? = nil
 	local stray: { Failure } = {}
 	local root_failures: { Failure } = {}
+	-- Set while a file around this one declares: only its hooks count here.
+	local is_around = false
 	-- Whether something went wrong while a file of Jest declared its tests: then Jest runs none of them.
 	local is_broken = false
 
@@ -257,6 +259,9 @@ return function(host: any)
 	local function add_block(of: Style, mode: Mode, title: any, body: any)
 		local name = tostring(title)
 		declare(of, "describe", name)
+		if is_around then
+			return
+		end
 		if type(body) ~= "function" then
 			error("describe needs a function as its second argument", 0)
 		end
@@ -289,6 +294,9 @@ return function(host: any)
 	local function add_test(of: Style, how: How, title: any, body: any, args: any, milliseconds: number?)
 		local name = tostring(title)
 		declare(of, "it", name)
+		if is_around then
+			return
+		end
 		if how.mode ~= "todo" and type(body) ~= "function" then
 			error("a test needs a function as its second argument; use it.todo for one still to write", 0)
 		elseif of == "testez" then
@@ -723,6 +731,12 @@ return function(host: any)
 		run = run,
 		failure_of = failure_of,
 		thrown_aside = thrown_aside,
+		-- Runs what an `init.spec` of TestEZ gives, whose hooks are for all specs in its folder. Its tests are its own.
+		around = function(declares: () -> ())
+			is_around = true
+			declares()
+			is_around = false
+		end,
 		-- How many tests there are, and whether they may run.
 		count = function(): number
 			return tests

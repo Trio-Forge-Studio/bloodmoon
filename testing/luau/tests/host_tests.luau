@@ -157,6 +157,27 @@ tests["a package gets the runtime library from _G, and mocks its promises"] = fu
 	assert(string.find(message(done.a), "there is no include/RuntimeLib.lua", 1, true), message(done.a))
 end
 
+tests["TestEZ: an init.spec is around all specs of its folder"] = function()
+	local function hooks(name: string): string
+		return `return function() beforeEach(function(context) print("{name}") end) it("of {name}", function() end) end`
+	end
+	local done = run({
+		["out/init.spec.luau"] = "_G.is_set = true " .. hooks("outer"),
+		["out/deep/init.spec.luau"] = hooks("inner"),
+		["out/deep/a.spec.luau"] = [[local is_set = _G.is_set
+			return function() it("a", function() expect(is_set).to.equal(true) end) end]],
+	}, { "out/deep/a.spec.luau", "out/deep/init.spec.luau" })[1]
+	for name, wanted in { a = "a", init = "of inner" } do
+		help.same(message(done[name]), "none")
+		help.same(#done[name].tests, 1)
+		local test = done[name].tests[1]
+		help.same(test.path[1], wanted)
+		help.same(test.status, "passed")
+		help.same(test.output[1].text, "outer")
+		help.same(test.output[2].text, "inner")
+	end
+end
+
 tests["what one spec changes is not there for the next"] = function()
 	local files = {}
 	for _, name in { "a", "b" } do

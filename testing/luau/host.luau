@@ -348,6 +348,26 @@ local function run_spec(path: string)
 		return if runtime then runtime.Promise else nil
 	end
 
+	-- The files of TestEZ for a whole folder: `init.spec`, whose hooks are around all specs in it. The outermost first.
+	local function load_around(module: any)
+		local folder = if module.Name == "init.spec" then module.Parent.Parent else module.Parent
+		local found = {}
+		while folder and folder ~= root do
+			local init = folder:FindFirstChild("init.spec")
+			local source = init and world.source_of(init)
+			if source and not string.find(texts[source] or "", "jest-globals", 1, true) then
+				table.insert(found, 1, init)
+			end
+			folder = folder.Parent
+		end
+		for _, init in found do
+			local value = env.require(init)
+			if type(value) == "function" then
+				core.around(value)
+			end
+		end
+	end
+
 	local function load_spec(module: any)
 		-- The code of a package asks `_G` for the runtime library, where `TS.import` leaves it for each module it
 		-- loads. Nothing imported the spec, so it is left there before.
@@ -358,6 +378,7 @@ local function run_spec(path: string)
 			end
 			env._G[module] = runtime
 		end
+		load_around(module)
 		local value = env.require(module)
 		if type(value) == "function" then
 			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
