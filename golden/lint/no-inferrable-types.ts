@@ -1,7 +1,7 @@
 // rules: @typescript-eslint/no-inferrable-types
 let a: number = 1, b: string = "b", c: boolean = true, d : number = -1, e: (number) = (2), f: string = `f`, g: string = `${a}`;
-let h: number = + 1, i: boolean = !a;
-const j: undefined = undefined, k: undefined = void 0, l: symbol = Symbol("l"), m: null = null, ii: string = `${a}`;
+let h: number = + 1, i: boolean = !a, l: symbol = Symbol("l");
+const j: undefined = undefined, k: undefined = void 0, m: null = null, ii: string = `${a}`;
 let n: number /* n */ = 1, o /* o */ : /* o */ number = 1, p: number=1, q:string="q", r: symbol = Symbol?.("r"), s: boolean = false;
 export function one(a: number = 1, b?: string, c: string = "c", ...d: Array<number>) {}
 export const two = (a: boolean = !b, { b }: { b: number } = { b: 1 }) => a, three = function (a: number = 1) {};

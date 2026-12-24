@@ -37,7 +37,7 @@ priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u3
     // The colon is the token before the type, and `?` or `!` the one before that.
     let colon = a.nodes[ty].full - 1
     let mark = a.next_from(name, a.nodes[name].end)
-    let fix: Option<Edit> = if is_known == Known.ByName || is_narrow(a, value) {
+    let fix: Option<Edit> = if is_known == Known.ByName || is_needed(a, value, shown) {
         .None
     } else if mark < colon {
         .Some(Edit { start: mark, end: a.nodes[ty].end, text: a.files[l.file].text[mark + 1..colon].clone() })
@@ -47,18 +47,16 @@ priv fn Look.inferrable(mut l: Look, a: syntax.Ast, c: check.Checker, place: (u3
     l.report_at(place.0, place.1, "Type $shown trivially inferred from a $shown literal, remove type annotation.", fix)
 }
 
-/// Whether `value` is what a `const` is given, and alone would make its type that one value: then
-/// `level === 1` is an error where `level` is 2.
-priv fn is_narrow(a: syntax.Ast, value: u32) -> bool {
+/// Whether a variable given `value` has another type without the one that is written: a `const` that
+/// of the one value, so that `level === 1` is an error where `level` is 2, and a `let` that begins as
+/// `undefined` or `null` the type `any`.
+priv fn is_needed(a: syntax.Ast, value: u32, shown: str) -> bool {
     let up = around(a, value)
     if !(a.nodes[up].data is .Decl { .. }) { return false }
     let .Var { kind, .. } = a.nodes[a.parent(up)].data else { return false }
-    if kind != syntax.VarKind.Const { return false }
-    match a.nodes[value].data {
-        .Str(_) | .TplText(_) | .Num(_) | .True | .False => true
-        .Unary { op, .. } => op != syntax.UnaryOp.Void
-        _ => false
-    }
+    let is_nothing = shown == "undefined" || shown == "null"
+    if kind != syntax.VarKind.Const { return is_nothing }
+    !is_nothing && !(a.nodes[value].data is .Tpl { .. })
 }
 
 /// Whether a value has a type for sure. `ByName`: it is called like something of JavaScript that has
