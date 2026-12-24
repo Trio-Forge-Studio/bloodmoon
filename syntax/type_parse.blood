@@ -51,9 +51,12 @@ pub fn Parser.type_params(mut p: Parser) -> Ids fails { Syntax } {
     while p.more() {
         let from = p.pos
         let is_const = false
-        // `in` and `out` only state what TypeScript finds out by itself.
-        while (p.at_word("const") || p.at_word("in") || p.at_word("out")) && p.peek(1) == Tok.Word && !p.peek_word(1, "extends") {
+        let is_out = false
+        let is_in = false
+        while p.at_param_mark() {
             is_const = is_const || p.at_word("const")
+            is_out = is_out || p.at_word("out")
+            is_in = is_in || p.at_word("in")
             p.pos += 1
         }
         let name = p.ident()
@@ -63,7 +66,7 @@ pub fn Parser.type_params(mut p: Parser) -> Ids fails { Syntax } {
             if p.starts_type(0, false) || !p.starts_expression(0) { bound = .Some(p.type_expr()?) } else { let _ = p.unary()? }
         }
         let fallback: Option<u32> = if p.eat(.Eq) { .Some(p.type_expr()?) } else { .None }
-        out.push(p.finish(from, .TypeParam { name, bound, fallback, is_const }))
+        out.push(p.finish(from, .TypeParam { name, bound, fallback, is_const, is_out, is_in }))
         if !p.comma(from) { break }
     }
     p.close_list(outer)
@@ -210,7 +213,7 @@ priv fn Parser.type_operator(mut p: Parser) -> u32 fails { Syntax } {
         let at = p.pos
         let name = p.ident()
         let bound = p.infer_bound()
-        let param = p.finish(at, .TypeParam { name, bound, fallback: .None, is_const: false })
+        let param = p.finish(at, .TypeParam { name, bound, fallback: .None, is_const: false, is_out: false, is_in: false })
         return p.finish(from, .TInfer(param))
     }
     // Brackets of any kind lift the ban on conditional types.
@@ -464,7 +467,7 @@ priv fn Parser.mapped(mut p: Parser) -> u32 fails { Syntax } {
     let name = p.ident()
     p.expect_word("in")
     let bound = p.type_expr()?
-    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None, is_const: false })
+    let param = p.finish(at, .TypeParam { name, bound: .Some(bound), fallback: .None, is_const: false, is_out: false, is_in: false })
     let renamed: Option<u32> = if p.eat_word("as") { .Some(p.type_expr()?) } else { .None }
     p.expect(.RBracket, "]")
     let opt = p.change(.Question, "?")?

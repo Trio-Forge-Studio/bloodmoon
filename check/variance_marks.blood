@@ -1,0 +1,85 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// `in` and `out` before a type parameter: how it counts when two uses of its type are compared.
+
+/// How the type parameter `param` counts as it is written, or nothing when that is left to be
+/// found out.
+pub fn Checker.written_variance(c: Checker, a: syntax.Ast, param: u32) -> Option<u8> {
+    let .Param { sym, .. } = c.t.kinds[param] else { return .None }
+    if sym.to_u64() >= c.b.syms.len() { return .None }
+    let ins = false
+    let outs = false
+    for d in c.b.syms[sym].decls {
+        let at = if a.nodes[d].data is .TypeParam { .. } { d } else { a.parent(d) }
+        if a.nodes[at].data is .TypeParam { is_in, is_out, .. } {
+            ins = ins || is_in
+            outs = outs || is_out
+        }
+    }
+    if ins && outs { return .Some(0) }
+    if outs { .Some(COVARIANT) } else if ins { .Some(CONTRAVARIANT) } else { .None }
+}
+
+/// Reports those of `params`, the type parameters of the declaration `id`, that do not count as
+/// they say.
+pub fn Checker.check_variances(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>) {
+    if !params.any({ p => a.nodes[p].data is .TypeParam { is_in, is_out, .. } && (is_in || is_out) }) { return }
+    let sym = match a.nodes[id].data {
+        .Interface { name, .. } | .Alias { name, .. } => c.b.of[name]
+        _ => c.b.of[id]
+    }
+    // What an alias of something else than members stands for.
+    let body: Option<u32> = if a.nodes[id].data is .Alias { ty, .. } && !(a.nodes[ty].data is .TObject(_)) { .Some(ty) } else { .None }
+    if sym == NO_SYM { return }
+    let formal = c.formal(a, sym)
+    for param in params {
+        let ty = c.type_param(a, param)
+        let .Some(how) = c.written_variance(a, ty) else { continue }
+        if body is .Some(node) && !c.takes_marks(c.alias_body(a, id, sym, node)) {
+            c.report(param, 2637, "Variance annotations are only supported in type aliases for object, function, constructor, and mapped types.")
+            continue
+        }
+        if how == 0 { continue }
+        let (above, below) = c.marks_for(ty)
+        let from = c.marked(a, id, sym, body, formal, ty, if how == COVARIANT { below } else { above })
+        let to = c.marked(a, id, sym, body, formal, ty, if how == COVARIANT { above } else { below })
+        let fits = if body is .None { c.by_members(a, from, to) } else { c.fits_afresh(a, from, to) }
+        if fits { continue }
+        let why = c.explain(a, from, to, 2636)
+        c.report(param, why.0, why.1.clone())
+    }
+}
+
+/// Whether an alias of `body` can say how its parameters count.
+priv fn Checker.takes_marks(c: Checker, body: u32) -> bool {
+    c.t.kinds[body] is .Any | .Object(_) | .Mapped { .. } | .ClassOf { .. } | .Space { .. } | .Ref { name: "", .. }
+}
+
+/// Where the type parameters that stand for a wide and a narrow type begin. No symbol is near.
+const MARK_SYMS: u32 = 4294961000
+
+/// Whether `ty` is `super-T` or `sub-T`.
+pub fn Checker.is_mark(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Param { sym, .. } && sym >= MARK_SYMS }
+
+/// `super-T` and `sub-T` for the type parameter `param`, the second of which fits the first.
+priv fn Checker.marks_for(mut c: Checker, param: u32) -> (u32, u32) {
+    let name = if c.t.kinds[param] is .Param { name, .. } { name.clone() } else { "" }
+    let at = c.r.mark_names.find_index({ n => n == name }) ?? c.r.mark_names.len()
+    if at == c.r.mark_names.len() { c.r.mark_names.push(name.clone()) }
+    let sym = MARK_SYMS + 2 * at.to_u32()
+    let above = c.t.param(sym, "super-$name", .None)
+    (above, c.t.param(sym + 1, "sub-$name", .Some(above)))
+}
+
+/// The type `sym` with `mark` for `param`, which is compared by what is in it.
+priv fn Checker.marked(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, body: Option<u32>, formal: Vec<u32>, param: u32, mark: u32) -> u32 {
+    let given = [if f == param { mark } else { f } for f in formal]
+    let out = if body is .Some(node) {
+        c.subst(a, c.alias_body(a, id, sym, node), formal, given)
+    } else {
+        c.t.reference(sym, c.b.syms[sym].name.clone(), given)
+    }
+    let _ = c.r.marked.insert(out)
+    out
+}

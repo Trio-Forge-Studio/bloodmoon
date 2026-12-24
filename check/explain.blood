@@ -181,7 +181,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     let source = c.general(a, from, to)
     let given = c.shown(a, source)
     let wanted = c.shown(a, to)
-    if c.is_param_like(from, to) {
+    if c.is_param_like(from, to) && !c.is_mark(to) {
         let bound = c.base_bound(a, to)
         let fits = if bound is .Some(b) { c.assignable(a, source, b) || c.assignable(a, from, b) } else { false }
         if fits && bound is .Some(b) {
@@ -197,6 +197,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if code == 2418 { return c.add_line(a, mut say, 2418, "Type of computed property's value is '$given', which is not assignable to type '$wanted'.") }
     if code == 2344 { return c.add_line(a, mut say, 2344, "Type '$given' does not satisfy the constraint '$wanted'.") }
     if code == 2684 { return c.add_line(a, mut say, 2684, "The 'this' context of type '$given' is not assignable to method's 'this' of type '$wanted'.") }
+    if code == 2636 { return c.add_line(a, mut say, 2636, "Type '$given' is not assignable to type '$wanted' as implied by variance annotation.") }
     if code == 2430 { return c.add_line(a, mut say, 2430, "Interface '$given' incorrectly extends interface '$wanted'.") }
     if code == 1360 { return c.add_line(a, mut say, 1360, "Type '$given' does not satisfy the expected type '$wanted'.") }
     // What only looks the same is named by where it is declared.
@@ -290,8 +291,13 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
-        let inside = how.len() != args.len() || how.any({ v => v & UNRELIABLE != 0 || v & 7 == 0 })
+        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & UNRELIABLE != 0 || v & 7 == 0 })
         if !inside {
+            c.tell_args(a, mut say, args, wanted, how)
+            return
+        }
+        // Where `in out` is written, the members may all fit.
+        if how.any({ v => v == 0 }) && !c.r.marked.contains(from) && c.by_members(a, from, to) {
             c.tell_args(a, mut say, args, wanted, how)
             return
         }
@@ -334,6 +340,10 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
             }
             BIVARIANT => {
                 if !there && !back { return c.tell(a, mut say, args[i], wanted[i], 2322) }
+            }
+            0 => {
+                if !there { return c.tell(a, mut say, args[i], wanted[i], 2322) }
+                if !back { return c.tell(a, mut say, wanted[i], args[i], 2322) }
             }
             _ => {}
         }
