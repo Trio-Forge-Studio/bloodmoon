@@ -1058,9 +1058,23 @@ pub fn Checker.is_unread(c: Checker, a: syntax.Ast, d: Diag) -> bool {
     let at = d.node
     let from = at
     let inside = false
+    // Whether it is in a default, and in one of a pattern that has a default itself.
+    let given = false
+    let twice = false
     loop {
         match a.nodes[at].data {
             .Return(_) => { inside = true }
+            .Yield { .. } => {
+                let func = func_of(a, at)
+                if !(a.nodes[func].data is .Func { mods, .. } && mods.is_gen) { return true }
+            }
+            .PatItem { init: .Some(e), .. } if e == from => { given = true }
+            .Param { init: .Some(e), .. } => {
+                twice = given && e != from
+                given = given || e == from
+                // TypeScript only says that no default belongs there, unless something asks for its type.
+                if given && a.nodes[a.parent(at)].data is .Func { .. } && lacks_code(a, a.parent(at)) && (twice || !c.has_code(a, a.parent(at))) { return true }
+            }
             // What a loop goes over is only read for its variable.
             .ForOf { init, expr, .. } if expr == from && a.nodes[init].data is .Var { decls, .. } && decls.len() == 0 => { return true }
             .Func { .. } => { inside = false }
@@ -1071,6 +1085,32 @@ pub fn Checker.is_unread(c: Checker, a: syntax.Ast, d: Diag) -> bool {
         at = a.parent(at)
     }
     false
+}
+
+/// Whether the function `func` is only a signature.
+priv fn lacks_code(a: syntax.Ast, func: u32) -> bool {
+    match a.nodes[func].data {
+        .Func { body: .Some(b), .. } => a.is_absent(b)
+        _ => true
+    }
+}
+
+/// Whether another declaration of what `func` declares has code, so that both are compared.
+priv fn Checker.has_code(c: Checker, a: syntax.Ast, func: u32) -> bool {
+    let .Func { name: .Some(name), .. } = a.nodes[func].data else {
+        let own = a.parent(func)
+        for m in a.children(a.parent(own)) {
+            let other = match (a.nodes[m].data, a.nodes[own].data) {
+                (.Ctor { func: f, .. }, .Ctor { .. }) => f
+                (.CMethod { key, func: f, .. }, .CMethod { key: mine, .. }) if a.text(key) == a.text(mine) => f
+                _ => func
+            }
+            if !lacks_code(a, other) { return true }
+        }
+        return false
+    }
+    let sym = c.b.of[name]
+    sym != NO_SYM && c.b.syms[sym].decls.any({ d => a.nodes[d].data is .Func { .. } && !lacks_code(a, d) })
 }
 
 /// Whether `node` is the `a` of a literal `{ a = 1 }`, where TypeScript only reads the value.

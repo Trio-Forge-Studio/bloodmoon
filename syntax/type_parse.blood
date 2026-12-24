@@ -368,6 +368,7 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         p.pos += 1
         let expr = if p.at_word("this") { p.primary()? } else { p.word() }
+        p.check_kept(expr)
         while p.eat(.Dot) { expr = p.dotted(expr)? }
         let args = p.name_args()?
         return p.finish(from, .TTypeof { expr, args: move args })
@@ -377,6 +378,8 @@ pub fn Parser.type_primary(mut p: Parser) -> u32 fails { Syntax } {
         p.pos += 1
         return if word == "this" { p.finish(from, .TThis) } else { p.finish(from, .TName { name: move word, args: [] }) }
     }
+    // Types are read outside of any `async`.
+    if word != "await" || !p.words.nested { p.check_word(word, p.toks[p.pos].start) }
     if p.peek(1) == Tok.Dot { return p.qualified_type()? }
     p.pos += 1
     // `x as number < 2` compares: these take no type arguments.
@@ -424,8 +427,14 @@ priv fn Parser.template_type(mut p: Parser) -> u32 fails { Syntax } {
         if p.eat(.TplMid) {
             texts.push(p.inside(at, 2))
         } else {
-            texts.push(if p.at(.TplTail) { p.inside(at, 1) } else { "" })
-            p.expect(.TplTail, "}")
+            if p.eat(.TplTail) {
+                texts.push(p.inside(at, 1))
+                break
+            }
+            texts.push("")
+            p.leave_template(from)
+            p.reach(p.pos)
+            p.lacks("}")
             break
         }
     }

@@ -184,7 +184,7 @@ pub fn Checker.report_name(mut c: Checker, a: syntax.Ast, node: u32, code: u32, 
             c.report_over(node, .Some((end - name.len().to_u32(), end)), code, move text)
         }
         .Index { index, .. } => c.report(index, code, move text)
-        .Prop { key, .. } => c.report(key, code, move text)
+        .Prop { key, .. } | .PatItem { key: .Some(key), .. } => c.report(key, code, move text)
         _ => c.report(node, code, move text)
     }
 }
@@ -291,7 +291,11 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         }
     }
     let decl = c.b.syms[sym].decls[0]
-    if c.b.syms[sym].kind is .TypeParam { return c.type_param(a, decl) }
+    if c.b.syms[sym].kind is .TypeParam {
+        if given.len() == 0 { return c.type_param(a, decl) }
+        c.report(id, 2315, "Type '$name' is not generic.")
+        return ANY
+    }
     if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
         if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
@@ -489,7 +493,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
         return .Some(c.expr(a, e, .None))
     }
     let .Some(e) = init else {
-        c.bind_types(a, name, ANY)
+        c.bind_types(a, name, if plain { ANY } else { c.pattern_type(a, name) })
         if plain && !is_const && !is_ambient(a, name) && a.nodes[a.parent(a.parent(name))].data is .Var { .. } && !(a.nodes[a.parent(a.parent(a.parent(name)))].data is .ForOf { .. }) {
             c.report(name, 7005, "Variable '${a.text(name)}' implicitly has an 'any' type.")
         }
@@ -865,12 +869,15 @@ pub fn Checker.receiver(mut c: Checker, a: syntax.Ast, object: u32, ty: u32) -> 
 
 /// Whether `ty` is a type parameter whose bound names what is not there: nothing more is said of
 /// what is done with it.
-pub fn Checker.is_bound_lost(c: Checker, a: syntax.Ast, ty: u32) -> bool {
+pub fn Checker.is_bound_lost(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let at = ty
     for _ in 0..20 {
         let .Param { sym, bound: .Some(bound), .. } = c.t.kinds[at] else { return false }
         if bound == ANY {
-            return c.b.syms[sym].decls.any { d => a.nodes[d].data is .TypeParam { bound: .Some(b), .. } && a.nodes[b].data is .TName { .. } | .TQualified { .. } && c.b.of[b] == NO_SYM }
+            for d in c.b.syms[sym].decls.clone() {
+                if a.nodes[d].data is .TypeParam { bound: .Some(b), .. } && c.names_nothing(a, b) { return true }
+            }
+            return false
         }
         at = bound
     }

@@ -166,12 +166,16 @@ pub fn Parser.new_name(mut p: Parser, code: u32, text: str) -> u32 {
 
 /// Reports the name `id` when it is a word this place keeps for itself.
 pub fn Parser.check_kept(mut p: Parser, id: u32) {
-    if p.at_kept(id) is .Some(why) { p.late(p.ast.nodes[id].start, p.ast.nodes[id].end, why.0, why.1) }
+    if p.ast.nodes[id].data is .Ident(name) { p.check_word(name, p.ast.nodes[id].start) }
 }
 
-/// What TypeScript says of the name `id` when it is a word this place keeps for itself.
-priv fn Parser.at_kept(p: Parser, id: u32) -> Option<(u32, str)> {
-    let .Ident(name) = p.ast.nodes[id].data else { return .None }
+/// Reports the word `name`, which begins at `start`, when this place keeps it for itself.
+pub fn Parser.check_word(mut p: Parser, name: str, start: u32) {
+    if p.at_kept(name) is .Some(why) { p.late(start, start + name.len().to_u32(), why.0, why.1) }
+}
+
+/// What TypeScript says of the name `name` when it is a word this place keeps for itself.
+priv fn Parser.at_kept(p: Parser, name: str) -> Option<(u32, str)> {
     if !p.keeps(name) { return .None }
     if name == "await" && (p.words.in_static || p.words.nested || p.words.awaits) { return .Some((1359, "Identifier expected. 'await' is a reserved word that cannot be used here.")) }
     if name == "await" { return .Some((1262, "Identifier expected. 'await' is a reserved word at the top-level of a module.")) }
@@ -248,6 +252,31 @@ pub fn Parser.member_name(mut p: Parser) -> str {
     name
 }
 
+// ---- Templates ----
+
+/// Gives up the template that token `head` opened, as TypeScript does where a `}` is missing: what
+/// comes is read as if the template had not begun.
+pub fn Parser.leave_template(mut p: Parser, head: u64) {
+    p.toks[head].tok = Tok.TplWhole
+    p.rescan(p.toks[p.pos].start)
+}
+
+/// The token that opened the template around the one here.
+priv fn Parser.open_template(p: Parser) -> u64 {
+    let at = p.pos
+    let depth: u64 = 0
+    while at > 0 {
+        at -= 1
+        if p.toks[at].tok is .TplTail {
+            depth += 1
+        } else if p.toks[at].tok is .TplHead {
+            if depth == 0 { return at }
+            depth -= 1
+        }
+    }
+    0
+}
+
 // ---- Ends of statements ----
 
 /// Whether a statement can end here.
@@ -269,7 +298,7 @@ pub fn Parser.unended(mut p: Parser, expr: u32) {
     let end = p.ast.nodes[expr].end
     let name = if p.ast.nodes[expr].data is .Ident(n) { n.clone() } else { "" }
     match name {
-        "" => return p.lacks(";")
+        "" if !(p.ast.nodes[expr].data is .Tagged { .. }) => return p.lacks(";")
         "const" | "let" | "var" => return p.error_at(start, end, 1440, "Variable declaration not allowed at this location.")
         "declare" => return
         "interface" => return p.bad_name(.LBrace, 2427, "Interface name", 1438, "Interface")
@@ -277,6 +306,9 @@ pub fn Parser.unended(mut p: Parser, expr: u32) {
         "module" | "namespace" => return p.bad_name(.LBrace, 2819, "Namespace name", 1437, "Namespace")
         "type" => return p.bad_name(.Eq, 2457, "Type alias name", 1439, "Type alias")
         _ => {}
+    }
+    if p.ast.nodes[expr].data is .Tagged { tpl, .. } {
+        return p.error_at(p.ast.nodes[tpl].start, p.ast.nodes[tpl].end, 1443, "Module declaration names may only use ' or \" quoted strings.")
     }
     if closest(name, KEYWORDS) is .Some(word) { return p.error_at(start, end, 1435, "Unknown keyword or identifier. Did you mean '$word'?") }
     for w in KEYWORDS {
@@ -531,6 +563,7 @@ pub fn Parser.close_list(mut p: Parser, outer: u64) { p.lists.truncate(outer) }
 pub fn Parser.more(mut p: Parser) -> bool {
     let list = p.lists[p.lists.len() - 1]
     loop {
+        if p.at(.TplMid) || p.at(.TplTail) { p.leave_template(p.open_template()) }
         if p.item_here(list, false) {
             // An item that takes nothing would be read forever.
             if p.stuck_at != p.pos { p.stuck = 0 }
