@@ -28,15 +28,17 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
         return build_said(args, here, style, mut held)
     }
     let cores = cores_for(args)
-    if recall(place, cores) is .Some(said) { return said }
+    let (last, unread) = recall(place, cores)
+    if last is .Some(said) { return said }
     let clock = std.time.wall_ns()
     let began = begin(place)
-    let held = Held { given: shared.clone(), is_partial: true }
+    let held = Held { given: shared.clone(), is_partial: true, unread: move unread }
     let files = pasts_path(args, here)
     if files is .Some(path) && own is .Some(me) { held.load(path, me) }
     let state = std.sync.Shared.new_mutex<Trace>(Trace { is_stamping: true })
     let said = provide { Traced(state.share()), TracedEnv(state.share()), TracedClock(state.share()) } { build_said(args, here, style, mut held) }
     let t = trace_in(move state)
+    held.unread.tell(mut t)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
     if began is .Some(from) && t.settle(cores) {
         // Without stamps the next build reads the files.
@@ -144,44 +146,57 @@ priv fn keep(place: Place, t: Trace, said: Said) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => false }
 }
 
-/// What the last build said, if it stands.
-priv fn recall(place: Place, cores: u64) -> Option<Said> needs { std.sys.Fs, std.tasks.Tasks } {
-    let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
-    let cut = whole.find("\n") catch { NotFound { .. } => { return .None } }
+/// What the last build said, if it stands. If not, the files that still are as it found them.
+priv fn recall(place: Place, cores: u64) -> (Option<Said>, Unread) needs { std.sys.Fs, std.tasks.Tasks } {
+    let unread = Unread {}
+    let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return (.None, move unread) } }
+    let cut = whole.find("\n") catch { NotFound { .. } => { return (.None, move unread) } }
     let rest = whole[cut + 1..]
-    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(rest.clone()), 0)}" || !rest.starts_with(place.key) { return .None }
+    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(rest.clone()), 0)}" || !rest.starts_with(place.key) { return (.None, move unread) }
     let after = rest[place.key.len()..].clone()
-    let line = after.find("\n") catch { NotFound { .. } => { return .None } }
+    let line = after.find("\n") catch { NotFound { .. } => { return (.None, move unread) } }
     let head = after[0..line].clone().split(" ")
-    let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return (.None, move unread) } }
     let text = after[line + 1..line + 1 + size].clone()
-    if !all_still(after[line + 2 + size..].clone().split("\n"), cores) { return .None }
-    .Some(Said { is_ok: head[0] == "ok", text })
-}
-
-/// Whether the question in every line has the same answer. Several cores take one line after the
-/// other, and all stop at the first that does not.
-priv fn all_still(lines: Vec<str>, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    let lines = after[line + 2 + size..].clone().split("\n")
     let next = std.sync.Atomic.new(0u64)
+    let is_over = std.sync.Atomic.new(false)
     let hands = [i for i in 0..cores]
-    std.tasks.par_map_dynamic(hands, 1) { _ => are_still(lines, next) }.all { fine => fine }
+    let vouched = std.tasks.par_map_dynamic(hands, 1) { _ => ask_again(lines, next, is_over) }
+    if !is_over.load(.Relaxed) { return (.Some(Said { is_ok: head[0] == "ok", text }), move unread) }
+    for part in vouched {
+        for i in part {
+            if asked_in(lines[i]) is .Some(q) { unread.add(q) }
+        }
+    }
+    (.None, move unread)
 }
 
-priv fn are_still(lines: Vec<str>, next: std.sync.Atomic<u64>) -> bool needs { std.sys.Fs } {
+/// Asks the question in every line again. Several cores take one line after the other. At the
+/// first other answer `is_over` is set, and from then on they only look for the lines with files
+/// that are as they were. Answers which those are.
+priv fn ask_again(lines: Vec<str>, next: std.sync.Atomic<u64>, is_over: std.sync.Atomic<bool>) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
     loop {
         let i = next.fetch_add(1, .Relaxed)
-        if i >= lines.len() { return true }
-        if lines[i] != "" && !still(lines[i]) {
-            next.store(lines.len(), .Relaxed)
-            return false
+        if i >= lines.len() { return move out }
+        if lines[i] == "" { continue }
+        let .Some(q) = asked_in(lines[i]) else {
+            is_over.store(true, .Relaxed)
+            continue
+        }
+        if q.is_vouched_for() {
+            out.push(i)
+        } else if !is_over.load(.Relaxed) && answer_now(q.ask, q.path).0 != q.answer {
+            is_over.store(true, .Relaxed)
         }
     }
 }
 
-/// Whether the question in a line has the same answer.
-priv fn still(line: str) -> bool needs { std.sys.Fs } {
+/// The question in a line that [[keep]] wrote.
+priv fn asked_in(line: str) -> Option<Asked> {
     let parts = line.split("\t")
-    if parts.len() != 3 { return false }
+    if parts.len() != 3 { return .None }
     let ask = match parts[0].byte(0) {
         't' => Ask.Text
         'n' => Ask.Names
@@ -189,7 +204,7 @@ priv fn still(line: str) -> bool needs { std.sys.Fs } {
         'b' => Ask.Behind
         'e' => Ask.There
         'r' => Ask.Real
-        _ => { return false }
+        _ => { return .None }
     }
-    Asked { ask, path: parts[0][1..].clone(), answer: parts[1].clone(), stamp: parts[2].clone() }.stands()
+    .Some(Asked { ask, path: parts[0][1..].clone(), answer: parts[1].clone(), stamp: parts[2].clone() })
 }

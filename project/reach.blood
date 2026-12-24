@@ -38,8 +38,12 @@ priv fn is_seen_by_all(a: syntax.Ast, i: u64) -> bool {
     a.children(a.files[i].root).any { s => a.nodes[s].data is .Global(_) | .Namespace { .. } | .ExportAs(_) && !is_named_space(a, s) }
 }
 
-/// `$getModuleTree` finds modules by what it is called with, which are no names of `spec_names`.
-priv fn can_be_left(a: syntax.Ast, i: u64) -> bool { !a.files[i].text.contains("$$getModuleTree") }
+/// `$getModuleTree` finds modules by what it is called with, which are no names of `spec_names`,
+/// and neither are references. Those of packages are read all the same.
+priv fn can_be_left(a: syntax.Ast, i: u64) -> bool {
+    let text = a.files[i].text
+    !text.contains("$$getModuleTree") && (a.files[i].origin != syntax.Origin.Module || library.refs(text).len() == 0)
+}
 
 /// A namespace with a name of its own, not `declare module "x"`.
 priv fn is_named_space(a: syntax.Ast, s: u32) -> bool {
@@ -199,21 +203,22 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     let made: Vec<Lowered> = []
     let anew: Vec<u64> = []
     let hands = options.hands()
-    let rest = [router.translator.output(p.ast.files[i].path) for i in p.order if !reached.contains(i)]
-    let texts = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { path => text_at(path) }
-    let n: u64 = 0
+    // By output that stays, and is read to see that it is what it was: what it was.
+    let rest: Vec<(str, str)> = []
+    let known: Vec<str> = []
     for i in p.order {
         if reached.contains(i) {
             anew.push(i)
             made.push(Lowered { file: i, text: "", diags: [], warnings: [] })
             continue
         }
-        let text = std.mem.take(mut texts[n]) ?? { return .None }
-        n += 1
         let .Some(was) = old.files.get_view(p.ast.files[i].path) else { return .None }
-        if known_digest(text) != was.made { return .None }
-        made.push(Lowered { file: i, text: move text, is_there: true, diags: [], warnings: [] })
+        let to = router.translator.output(p.ast.files[i].path)
+        if held.unread.holds(to, was.made) { known.push(move to) } else { rest.push((move to, was.made.clone())) }
+        made.push(Lowered { file: i, text: "", stays: .Some(was.made.clone()), diags: [], warnings: [] })
     }
+    let stay = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { r => text_at(r.0) is .Some(text) && known_digest(text) == r.1 }
+    if stay.any({ is_same => !is_same }) { return .None }
     if anew.len() > 0 {
         let checker = check.check_some(p.ast, anew)
         if checker.diags.len() > 0 { return .None }
@@ -229,6 +234,7 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
         }
     }
     held.anew = anew.len()
+    for path in known { held.unread.use(path) }
     .Some(made)
 }
 
@@ -241,7 +247,7 @@ pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<L
     let kept = now.clone()
     for m in made {
         let path = p.ast.files[m.file].path.clone()
-        let made = if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        let made = m.stays ?? if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
         let _ = kept.files.modify(path) { k => k.made = made.clone() }
     }
     held.pasts.insert(config.clone(), move kept)
