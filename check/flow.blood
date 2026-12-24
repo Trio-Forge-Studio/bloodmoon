@@ -770,7 +770,8 @@ pub fn Checker.value_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     let ty = c.expr(a, id, wanted)
     c.i.at = call
     c.fl.aside -= 1
-    if !c.unsure() { c.fl.settled.insert(id, ty) }
+    // While a pattern is read for what it asks, its own names are `any`.
+    if !c.unsure() && c.i.patterns.len() == 0 { c.fl.settled.insert(id, ty) }
     c.take_back(a, id, told)
     ty
 }
@@ -853,7 +854,7 @@ pub fn first_node(a: syntax.Ast, id: u32) -> u32 {
 }
 
 /// The type of an expression that can be told without reading all of it.
-priv fn Checker.quick_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+pub fn Checker.quick_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let at = skip_parens(a, id)
     match a.nodes[at].data {
         .As { ty, .. } => {
@@ -866,12 +867,17 @@ priv fn Checker.quick_type(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32
             if sigs.len() != 1 || c.t.sigs[sigs[0]].type_params.len() > 0 { return .None }
             .Some(c.ret_of(a, sigs[0]))
         }
+        .Unary { op: .Await, expr } => {
+            let .Some(ty) = c.quick_type(a, expr) else { return .None }
+            if c.t.parts(ty).any({ p => c.t.is_waiting(p) }) { return .None }
+            .Some(c.unpromised(a, ty))
+        }
         _ => .None
     }
 }
 
 /// The type assigned to `node`: a declaration, an item of a pattern, or an assigned expression.
-priv fn Checker.given_type(mut c: Checker, a: syntax.Ast, node: u32, wanted: Option<u32>) -> u32 {
+pub fn Checker.given_type(mut c: Checker, a: syntax.Ast, node: u32, wanted: Option<u32>) -> u32 {
     match a.nodes[node].data {
         .Decl { init, .. } => {
             if init is .Some(e) { return c.value_type(a, e, if wanted is .Some(_) { wanted } else { c.source_want(a, a.children(node)[0], e) }) }
