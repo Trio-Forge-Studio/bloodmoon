@@ -26,7 +26,6 @@ game:if (a) b();
 game.await0();
 game:-b();
 game:for (const x of [1]) x;
-game:var x = b();
 game:b(), c();
 game.b(
 	c(),
