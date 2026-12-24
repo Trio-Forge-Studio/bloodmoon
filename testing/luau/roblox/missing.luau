@@ -8,8 +8,9 @@ function missing.text(name: string, why: string?): string
 	return `{name} does not exist in bloodmoon test{reason}. Mock it, or run this spec in Roblox.`
 end
 
+-- Level 0 gives no place, for where the one who calls is not the program.
 function missing.raise(name: string, why: string?, level: number?): never
-	error(missing.text(name, why), (level or 1) + 1)
+	error(missing.text(name, why), if level == 0 then 0 else (level or 1) + 1)
 end
 
 -- Stands where a whole global is absent. It raises when something is read from it, so naming it is harmless.

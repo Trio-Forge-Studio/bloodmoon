@@ -75,6 +75,9 @@ return function(parts: any)
 		leaves = function(self: any, child: any)
 			if child:IsA("Player") then
 				instances.fire(self, "PlayerRemoving", child)
+				if child.Character then
+					instances.fire(child, "CharacterRemoving", child.Character)
+				end
 			end
 		end,
 	})
@@ -151,11 +154,7 @@ return function(parts: any)
 		end
 		instances.set(self, "Health", now)
 		instances.fire(self, "HealthChanged", now)
-		-- Dead is for ever, and Roblox lets only those in the Workspace die.
-		if now == 0 and not instances.kept(self).is_dead and self:FindFirstAncestorOfClass("Workspace") then
-			instances.kept(self).is_dead = true
-			instances.fire(self, "Died")
-		end
+		-- `Died` does not fire: Roblox does not do it for a Humanoid alone in a model, and what makes it do so are the physics.
 	end
 
 	instances.define("Humanoid", {

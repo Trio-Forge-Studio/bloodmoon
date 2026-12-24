@@ -202,14 +202,14 @@ return function(parts: any)
 		end
 		for name, goal in goals do
 			if type(name) ~= "string" or not instances.kind_of(target, name) then
-				error(`TweenService:Create no property named '{tostring(name)}' for object '{target.Name}'`, 2)
+				error(`TweenService:Create no property named '{tostring(name)}' for object '{target.Name}'`, 0)
 			end
 			local has, given = kind.typeof(target[name]), kind.typeof(goal)
 			if has ~= given then
 				error(
 					`TweenService:Create property named '{name}' cannot be tweened due to type mismatch `
 						.. `(property is a '{has}', but given type is '{given}')`,
-					2
+					0
 				)
 			elseif not MIX[has] then
 				missing.raise(`A tween of a {has}`, nil, 2)

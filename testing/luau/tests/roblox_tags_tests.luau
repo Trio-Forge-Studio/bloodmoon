@@ -35,10 +35,9 @@ tests["what cannot be an attribute is refused"] = function()
 	local part = world().env.Instance.new("Folder")
 	raises(function()
 		part:SetAttribute("a", {})
-	end, "table is not a supported attribute type")
-	raises(function()
-		part:SetAttribute("a", part)
-	end, "Instance is not a supported attribute type")
+	end, "Array is not a supported attribute type")
+	part:SetAttribute("a", part)
+	same(part:GetAttribute("a"), part)
 	raises(function()
 		part:SetAttribute("a b", 1)
 	end, "a b")
@@ -137,9 +136,17 @@ tests["properties have Roblox's defaults and types"] = function()
 	same(part.Material, env.Enum.Material.Plastic)
 	part.Material = "Wood"
 	same(part.Material, env.Enum.Material.Wood)
+	part.Anchored = 1
+	same(part.Anchored, true)
 	raises(function()
-		part.Anchored = 1
-	end, "Unable to assign property Anchored. boolean expected, got number")
+		part.Material = "Nothing"
+	end, 'Unable to assign property Material. Invalid value "Nothing" for enum Material')
+	raises(function()
+		return part:getMass()
+	end, "BasePart:getMass does not exist in bloodmoon test")
+	raises(function()
+		return part.DataCost
+	end, "only Roblox itself or plugins may use it")
 	raises(function()
 		part.ClassName = "x"
 	end, "Unable to assign property ClassName. Property is read only")

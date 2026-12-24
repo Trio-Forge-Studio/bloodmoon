@@ -11,7 +11,7 @@ end
 
 tests["a bindable gives a copy without metatable"] = function()
 	local event = world().env.Instance.new("BindableEvent")
-	local sent, got = setmetatable({ a = 1, f = print, [true] = 2 }, { __index = { b = 2 } }), nil :: any
+	local sent, got = setmetatable({ a = 1, f = print }, { __index = { b = 2 } }), nil :: any
 	event.Event:Connect(function(value, ...)
 		got = value
 		same(select("#", ...), 2)
@@ -21,7 +21,15 @@ tests["a bindable gives a copy without metatable"] = function()
 	same(got.a, 1)
 	same(got.b, nil)
 	same(got.f, print)
-	same(got["<boolean> (true)"], 2)
+	event:Fire({ [2] = "two", [5] = "five" }, nil, nil)
+	same(got["5"], "five")
+	same(got[5], nil)
+	event:Fire({ "one", key = "lost" }, nil, nil)
+	same(got[1], "one")
+	same(got.key, nil)
+	raises(function()
+		event:Fire({ [true] = 1 })
+	end, "Invalid table key type used")
 	raises(function()
 		local loop: any = {}
 		loop.loop = loop
@@ -46,9 +54,11 @@ tests["Invoke gives what the callback returns, and its error"] = function()
 	raises(function()
 		return call.OnInvoke
 	end, "OnInvoke is a callback member of BindableFunction; you can only set the callback value, get is not available")
+	-- Roblox takes this. What it does when it is called nobody has asked.
+	call.OnInvoke = 1
 	raises(function()
-		call.OnInvoke = 1
-	end, "OnInvoke")
+		call:Invoke()
+	end, "Calling a OnInvoke that is no function does not exist in bloodmoon test")
 end
 
 tests["Invoke waits for the callback"] = function()
@@ -78,7 +88,7 @@ tests["Invoke without callback is stuck and says why"] = function()
 		end),
 		"stuck"
 	)
-	list(w.waiting(), "BindableFunction.OnInvoke to be set")
+	list(w.waiting(), "Function.OnInvoke to be set")
 end
 
 tests["each side has its own half of a remote"] = function()

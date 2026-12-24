@@ -36,9 +36,13 @@ local function write(value: any, out: { string }, open: { [any]: boolean })
 		table.insert(out, tostring(value))
 	elseif found == "number" then
 		if value ~= value or value == math.huge or value == -math.huge then
-			missing.raise("A number that is not finite in JSON", "how Roblox writes it is not known", 0)
+			local text = if value ~= value then "nan" elseif value > 0 then "inf" else "-inf"
+			table.insert(out, `\{"m":null,"t":"numeric","v":"{text}"}`)
+		else
+			table.insert(out, tostring(value))
 		end
-		table.insert(out, tostring(value))
+	elseif found == "Vector3" then
+		table.insert(out, "null")
 	elseif found == "table" then
 		if open[value] then
 			error("tables cannot be cyclic", 0)

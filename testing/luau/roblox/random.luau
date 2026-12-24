@@ -1,9 +1,10 @@
--- Random: PCG32, with the constants and the ways of seeding and choosing that Luau's `math.random` has. Roblox says it uses
--- the same generator for both, but not how `Random` seeds it, so the numbers may not be the ones Roblox gives.
+-- Random: PCG32, with the constants and the ways of seeding and choosing that Luau's `math.random` has. The numbers are those of
+-- Roblox: `NextInteger`, `NextNumber`, `NextUnitVector` and `Shuffle` were compared there with five seeds.
 
 local value = require("./value")
 local vectors = require("./vector")
 
+local float = value.float
 local LIMIT = 2 ^ 32
 -- 6364136223846793005 and 105, the numbers of PCG32, in two halves of 32 bits.
 local MULTIPLY_HIGH, MULTIPLY_LOW = 0x5851F42D, 0x4C957F2D
@@ -63,7 +64,11 @@ local function integer(state: State, low: number, high: number): number
 		-- The upper half of the product is the even choice of one of `span`.
 		return low + (product(next_bits(state), span))
 	end
-	return low + math.floor(fraction(state) * span)
+	-- The same with 64 bits, but Roblox adds up the parts of the product without what they carry over.
+	local below = next_bits(state)
+	local above = next_bits(state)
+	local whole, rest = span // LIMIT, span % LIMIT
+	return low + above * whole + (product(above, rest)) + (product(below, whole))
 end
 
 local function truncate(given: number): number
@@ -95,11 +100,11 @@ end
 
 function methods.NextUnitVector(self: any): any
 	local state = state_of(self, "NextUnitVector")
-	-- Even over the ball: the height is even, and so is the angle.
-	local height = fraction(state) * 2 - 1
-	local angle = fraction(state) * 2 * math.pi
-	local radius = math.sqrt(1 - height * height)
-	return vectors.Vector3.new(radius * math.cos(angle), radius * math.sin(angle), height)
+	-- Even over the ball: the angle is even, and so is the height. Each step is rounded to 32 bits, as Roblox does.
+	local angle = float(float(next_bits(state) / LIMIT) * float(2 * math.pi))
+	local height = float(float(next_bits(state) / LIMIT) * 2 - 1)
+	local radius = float(math.sqrt(float(1 - float(height * height))))
+	return vectors.Vector3.new(radius * float(math.cos(angle)), radius * float(math.sin(angle)), height)
 end
 
 function methods.Shuffle(self: any, list: any)

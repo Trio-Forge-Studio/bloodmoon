@@ -19,7 +19,7 @@ export type Definition = {
 }
 
 function value.define(name: string, given: Definition): any
-	local get, methods = given.get, given.methods or {}
+	local get, methods, lua_type = given.get, given.methods or {}, given.lua_type
 	local absent = {}
 	for word in string.gmatch(given.absent or "", "%S+") do
 		absent[word] = true
@@ -34,10 +34,21 @@ function value.define(name: string, given: Definition): any
 		elseif absent[key] then
 			missing.raise(`{name}.{key}`, nil, 2)
 		end
-		error(`{tostring(key)} is not a valid member of {name}`, 2)
+		error(`{tostring(key)} is not a valid member of {name}`, 0)
 	end
 	meta.__newindex = function(_, key: any)
-		error(`{tostring(key)} cannot be assigned to`, 2)
+		error(
+			if lua_type == "vector"
+				then `{tostring(key)} cannot be assigned to`
+				else `{tostring(key)} member of {name} is read-only and cannot be assigned to`,
+			0
+		)
+	end
+	meta.__lt = function(a: any, b: any): never
+		error(`attempt to compare {kind.typeof(a)} < {kind.typeof(b)}`, 2)
+	end
+	meta.__le = function(a: any, b: any): never
+		error(`attempt to compare {kind.typeof(a)} <= {kind.typeof(b)}`, 2)
 	end
 	meta.__tostring = function(self: any): string
 		return given.tostring(rawget(self, RAW))
@@ -93,17 +104,22 @@ function value.is(given: any, meta: any): boolean
 end
 
 -- For an operator or a method: the other side must be of this type.
-function value.expect(given: any, meta: any, name: string, position: number, called: string?): any
+function value.expect(given: any, meta: any, name: string, position: number, called: string?, level: number?): any
 	if type(given) ~= "table" or getmetatable(given) ~= meta then
 		local where = if called then ` to '{called}'` else ""
-		error(`invalid argument #{position}{where} ({name} expected, got {kind.typeof(given)})`, 3)
+		error(`invalid argument #{position}{where} ({name} expected, got {kind.typeof(given)})`, level or 3)
 	end
 	return rawget(given, RAW)
 end
 
--- A 32-bit number as Roblox writes it: nine digits are enough to read the same one back.
+-- A 32-bit number as Roblox writes it in most types: nine digits are enough to read the same one back.
 function value.text(number: number): string
-	return (string.format("%.9g", number))
+	return if number ~= number then "NAN" else (string.format("%.9g", number))
+end
+
+-- As ranges, sequences and TweenInfo write it.
+function value.short(number: number): string
+	return if number ~= number then "NAN" else (string.format("%g", number))
 end
 
 return value

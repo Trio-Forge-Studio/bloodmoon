@@ -6,8 +6,10 @@ local kind = require("./kind")
 local copy = {}
 
 local function key_text(key: any): string
-	local found = kind.typeof(key)
-	return if found == "number" then tostring(key) else `<{found}> ({tostring(key)})`
+	if type(key) ~= "number" then
+		error("Invalid table key type used", 0)
+	end
+	return tostring(key)
 end
 
 local function one(value: any, far: boolean, open: { [any]: boolean }): any

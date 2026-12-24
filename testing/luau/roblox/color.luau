@@ -101,7 +101,7 @@ local function from_hex(hex: any): any
 	end
 	local r, g, b = string.match(digits, "^(%x%x)(%x%x)(%x%x)$")
 	if not r then
-		error("Unable to convert characters to hex value", 2)
+		error("Unable to convert characters to hex value", 0)
 	end
 	local function part(two: any): number
 		return (tonumber(two, 16) :: number) / 255

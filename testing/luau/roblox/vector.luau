@@ -221,7 +221,7 @@ local function operand2(given: any, position: number): any
 	if type(given) == "number" then
 		return vector.create(given, given, 1)
 	end
-	return expect(given, V2, "Vector2", position)
+	return expect(given, V2, "Vector2", position, nil, 4)
 end
 
 local function other2(self: any, other: any, method: string): (vector, vector)

@@ -229,6 +229,25 @@ tests["CFrame: angles there and back"] = function()
 	end
 end
 
+tests["a wrong operand is the fault of the line that has it"] = function()
+	for _, work in
+		{
+			function()
+				return Vector2.one * "x"
+			end,
+			function()
+				return Vector2.one + 1
+			end,
+			function()
+				return Vector2.one < Vector2.one
+			end,
+		}
+	do
+		local _, thrown = pcall(work)
+		assert(string.find(thrown, "roblox_types_tests", 1, true), thrown)
+	end
+end
+
 tests["CFrame: looking, turning and mixing"] = function()
 	local from, to = Vector3.new(1, 1, 1), Vector3.new(4, 5, -2)
 	local looking = CFrame.lookAt(from, to)
@@ -238,7 +257,7 @@ tests["CFrame: looking, turning and mixing"] = function()
 	same(CFrame.new(from, to), looking)
 	assert(CFrame.lookAt(Vector3.zero, -Vector3.zAxis):FuzzyEq(CFrame.identity))
 	raises(function()
-		CFrame.lookAt(Vector3.zero, Vector3.yAxis)
+		CFrame.lookAt(Vector3.zero, -Vector3.yAxis)
 	end, "which way Roblox then turns is not known")
 
 	local half = CFrame.new():Lerp(CFrame.new(2, 0, 0) * CFrame.Angles(0, 1, 0), 0.5)

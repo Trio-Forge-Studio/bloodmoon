@@ -19,7 +19,7 @@ local T: any = value.define("TweenInfo", {
 		DelayTime = field("delay"),
 	},
 	tostring = function(raw: any): string
-		return `Time:{value.text(raw.time)} DelayTime:{value.text(raw.delay)} RepeatCount:{raw.count}`
+		return `Time:{value.short(raw.time)} DelayTime:{value.short(raw.delay)} RepeatCount:{raw.count}`
 			.. ` Reverses:{if raw.reverses then "True" else "False"} EasingDirection:{raw.direction.Name}`
 			.. ` EasingStyle:{raw.style.Name}`
 	end,

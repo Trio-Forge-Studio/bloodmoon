@@ -57,7 +57,7 @@ return function(parts: any)
 			if classes.class(name) == nil then
 				text ..= "\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox."
 			end
-			error(text, 3)
+			error(text, 0)
 		end
 	end
 
@@ -92,7 +92,7 @@ return function(parts: any)
 		{ "DefineFastFlag", "DefineFastInt", "DefineFastString", "GetFastFlag", "GetFastInt", "GetFastString" }
 	do
 		closed[name] = function()
-			error(`The current thread cannot call '{name}' (lacking capability RobloxScript)`, 2)
+			error(`The current thread cannot call '{name}' (lacking capability RobloxScript)`, 0)
 		end
 	end
 	instances.define("DataModel", { methods = closed })

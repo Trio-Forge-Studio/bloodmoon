@@ -4,7 +4,7 @@ local value = require("./value")
 
 local new, raw_of, expect, number, float, text = value.new, value.raw, value.expect, value.number, value.float, value.text
 
--- The offset is a whole number of 32 bits. A fraction is cut off.
+-- The offset is a whole number of 32 bits. A fraction is cut off, but `Lerp` rounds.
 local function whole(given: number): number
 	if given ~= given then
 		return 0
@@ -72,7 +72,7 @@ function methods.Lerp(self: any, goal: any, alpha: any): any
 	local function between(from: Raw, to: Raw): any
 		return udim(
 			from.scale + (to.scale - from.scale) * part,
-			from.offset + (to.offset - from.offset) * part
+			math.round(from.offset + (to.offset - from.offset) * part)
 		)
 	end
 	return udim2(between(raw_of(a.x), raw_of(b.x)), between(raw_of(a.y), raw_of(b.y)))

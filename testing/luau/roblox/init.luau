@@ -102,6 +102,10 @@ return function(options: Options): World
 		end
 	end, options.now)
 
+	function clock.say(text: string)
+		options.print("error", text)
+	end
+
 	local function warn(...: any)
 		options.print("warn", join(...))
 	end

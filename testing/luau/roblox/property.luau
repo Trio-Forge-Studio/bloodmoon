@@ -5,6 +5,7 @@ local colors = require("./color")
 local enum = require("./enum")
 local font = require("./font")
 local kind = require("./kind")
+local missing = require("./missing")
 local ranges = require("./range")
 local udims = require("./udim")
 local value = require("./value")
@@ -23,14 +24,17 @@ do
 	SAME[name] = true
 end
 
-local function whole(number: number): number
-	return if number < 0 then math.ceil(number) else math.floor(number)
-end
-
--- What a property of this kind keeps of `given`. nil and what was expected when it does not take it.
+-- What a property of this kind keeps of `given`. nil and what is wrong when it does not take it: the type it expects, or a
+-- whole sentence with a point.
 function property.convert(of: string, stored: string, given: any): (any, string?)
 	local found = kind.typeof(given)
 	if of == "Bool" then
+		if found == "number" then
+			if given == 0 then
+				missing.raise("Setting a boolean property to 0", "Roblox takes numbers, but what 0 is there is not known", 0)
+			end
+			return true, nil
+		end
 		return given, if found == "boolean" then nil else "boolean"
 	elseif of == "String" or of == "ContentId" then
 		if found == "number" then
@@ -44,7 +48,7 @@ function property.convert(of: string, stored: string, given: any): (any, string?
 		elseif of == "Float32" then
 			return value.float(number), nil
 		end
-		return if of == "Float64" then number else whole(number), nil
+		return if of == "Float64" then number else math.round(number), nil
 	elseif of == "Ref" then
 		return given, if given == nil or found == "Instance" then nil else "Instance"
 	elseif string.sub(of, 1, 5) == "Enum." then
@@ -52,7 +56,8 @@ function property.convert(of: string, stored: string, given: any): (any, string?
 		if not list then
 			return given, if found == "EnumItem" then nil else of
 		elseif found == "string" then
-			return list:FromName(given), if list:FromName(given) then nil else of
+			local item = list:FromName(given)
+			return item, if item then nil else `Invalid value "{given}" for enum {string.sub(of, 6)}.`
 		elseif found == "number" then
 			return list:FromValue(given), if list:FromValue(given) then nil else of
 		end

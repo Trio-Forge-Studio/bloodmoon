@@ -52,10 +52,10 @@ enum_meta.__index = function(self: any, key: any): any
 	elseif raw.by_name[key] then
 		return raw.by_name[key]
 	end
-	error(`{tostring(key)} is not a valid member of "Enum.{raw.name}"`, 2)
+	error(`{tostring(key)} is not a valid member of "Enum.{raw.name}"`, 0)
 end
 enum_meta.__newindex = function(_, key: any)
-	error(`{tostring(key)} cannot be assigned to`, 2)
+	error(`{tostring(key)} cannot be assigned to`, 0)
 end
 enum_meta.__tostring = function(self: any): string
 	return value.raw(self).name
@@ -116,13 +116,13 @@ all_meta.__index = function(_: any, key: any): any
 	if not found then
 		error(
 			`{tostring(key)} is not a valid member of "Enum"\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`,
-			2
+			0
 		)
 	end
 	return found
 end
 all_meta.__newindex = function(_, key: any)
-	error(`{tostring(key)} cannot be assigned to`, 2)
+	error(`{tostring(key)} cannot be assigned to`, 0)
 end
 all_meta.__tostring = function(): string
 	return "Enums"

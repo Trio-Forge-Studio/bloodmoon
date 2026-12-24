@@ -32,7 +32,7 @@ return function(parts: any)
 	local function client_only(name: string)
 		return function()
 			if not is_client then
-				error(`{name} event can only be used from local scripts`, 4)
+				error(`{name} event can only be used from local scripts`, 0)
 			end
 		end
 	end
@@ -43,7 +43,7 @@ return function(parts: any)
 
 	local function check_client(method: string)
 		if not is_client then
-			error(`RunService:{method} can only be called from the client`, 3)
+			error(`RunService:{method} can only be called from the client`, 0)
 		end
 	end
 

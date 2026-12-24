@@ -18,7 +18,7 @@ local ATTRIBUTES = {}
 for name in
 	string.gmatch(
 		"string boolean number UDim UDim2 BrickColor Color3 Vector2 Vector3 CFrame NumberSequence ColorSequence"
-			.. " NumberRange Rect Font EnumItem",
+			.. " NumberRange Rect Font EnumItem Instance",
 		"%S+"
 	)
 do
@@ -26,7 +26,16 @@ do
 end
 
 -- A new instance has the name of its class, except these.
-local NAMES: { [string]: string } = { BlockMesh = "Mesh", CylinderMesh = "Mesh", SpecialMesh = "Mesh" }
+local NAMES: { [string]: string } = {
+	BindableEvent = "Event",
+	BindableFunction = "Function",
+	BlockMesh = "Mesh",
+	CornerWedgePart = "CornerWedge",
+	CylinderMesh = "Mesh",
+	SpecialMesh = "Mesh",
+	TrussPart = "Truss",
+	WedgePart = "Wedge",
+}
 for name in
 	string.gmatch(
 		"BinaryString Bool BrickColor CFrame Color3 DoubleConstrained Int IntConstrained Number Object Ray String Vector3",
@@ -292,12 +301,15 @@ return function(parts: any)
 		end
 	end
 
-	local function not_member(object: any, name: any, level: number): never
+	local function not_member(object: any, name: any): never
 		local state = state_of(object)
 		local text = `{tostring(name)} is not a valid member of {state.class} "{full_name(object)}"`
-		-- The names of methods and events are not all known. Do not say that Roblox lacks it when we only do not know.
-		text ..= `\nIf Roblox has it: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`
-		error(text, level + 1)
+		if not classes.class(state.class) then
+			-- Do not say that Roblox lacks it when we only do not know.
+			text ..= `\nbloodmoon test does not know the class {state.class}. Mock it, or run this spec in Roblox.`
+		end
+		-- No place in front, as in all that Roblox's engine throws and not Luau.
+		error(text, 0)
 	end
 
 	-- Those who wait for a child hear of it when it comes, and when one that is there gets the name.
@@ -332,7 +344,7 @@ return function(parts: any)
 		end
 	end
 
-	local function set_parent(object: any, parent: any, level: number)
+	local function set_parent(object: any, parent: any)
 		local state = state_of(object)
 		local old = state.parent
 		if state.locked then
@@ -340,19 +352,19 @@ return function(parts: any)
 			local after = if parent then state_of(parent).name else "NULL"
 			error(
 				`The Parent property of {state.name} is locked, current parent: {before}, new parent {after}`,
-				level + 1
+				0
 			)
 		elseif old == parent then
 			return
 		elseif parent == object then
-			error(`Attempt to set {full_name(object)} as its own parent`, level + 1)
+			error(`Attempt to set {full_name(object)} as its own parent`, 0)
 		end
 		local above = parent
 		while above do
 			if above == object then
 				error(
 					`Attempt to set parent of {full_name(object)} to {full_name(parent)} would result in circular reference`,
-					level + 1
+					0
 				)
 			end
 			above = state_of(above).parent
@@ -457,7 +469,7 @@ return function(parts: any)
 		end
 		fire(object, "Destroying")
 		if not state.locked then
-			set_parent(object, nil, 1)
+			set_parent(object, nil)
 			state.locked = true
 		end
 		state.destroyed = true
@@ -478,7 +490,7 @@ return function(parts: any)
 	function base.Destroy(self: any)
 		local state = self_of(self, "Destroy")
 		if state.locked and not state.destroyed then
-			error(`The Parent property of {state.name} is locked, current parent: Game, new parent NULL`, 2)
+			error(`The Parent property of {state.name} is locked, current parent: Game, new parent NULL`, 0)
 		end
 		destroy(self)
 	end
@@ -671,7 +683,7 @@ return function(parts: any)
 		kind.check(name, "string", 1, "GetPropertyChangedSignal")
 		if not find_property(state.class, name) and not find_behavior(state.class, "get", name) then
 			if classes.class(state.class) then
-				error(`{name} is not a valid property name.`, 2)
+				error(`{name} is not a valid property name.`, 0)
 			end
 			missing.raise(`The property {state.class}.{name}`, nil, 2)
 		end
@@ -687,12 +699,15 @@ return function(parts: any)
 
 	local function check_attribute(name: any, method: string)
 		kind.check(name, "string", 1, method, 2)
-		if #name > 100 then
-			error("Attribute name is longer than 100 characters", 3)
-		elseif not string.match(name, "^[%w_%.%-/]+$") then
-			error(`"{name}" is not a name for an attribute: only letters, digits and _ . - / are`, 3)
+		local illegal = string.match(name, "[^%w_%.%-/]")
+		if name == "" then
+			error('Attribute name cannot be empty ("")', 0)
+		elseif #name > 100 then
+			error(`Attribute name exceeds 100 character limit ("{name}")`, 0)
+		elseif illegal then
+			error(`Attribute name contains illegal character '{illegal}' ("{name}")`, 0)
 		elseif string.sub(name, 1, 3) == "RBX" then
-			error("Attribute names cannot begin with RBX", 3)
+			error(`Attempt to assign attribute {name}. CoreScript permission required`, 0)
 		end
 	end
 
@@ -710,7 +725,11 @@ return function(parts: any)
 		local state = self_of(self, "SetAttribute")
 		check_attribute(name, "SetAttribute")
 		if value ~= nil and not ATTRIBUTES[kind.typeof(value)] then
-			error(`{kind.typeof(value)} is not a supported attribute type`, 2)
+			local found = kind.typeof(value)
+			if found == "table" then
+				found = if #value > 0 or next(value) == nil then "Array" else "Dictionary"
+			end
+			error(`{found} is not a supported attribute type`, 0)
 		elseif state.attributes[name] == value then
 			return
 		end
@@ -833,7 +852,7 @@ return function(parts: any)
 		elseif key == "ClassName" then
 			return state.class
 		elseif type(key) ~= "string" then
-			not_member(object, key, 2)
+			not_member(object, key)
 		end
 		local method = find_behavior(state.class, "methods", key)
 		if method then
@@ -853,28 +872,27 @@ return function(parts: any)
 			return event(object, key)
 		elseif member == "method" then
 			missing.raise(`{class}:{key}`, nil, 2)
+		elseif member == "closed" then
+			missing.raise(`{class}.{key}`, "only Roblox itself or plugins may use it", 2)
 		elseif member == "callback" then
-			error(`{key} is a callback member of {state.class}; you can only set the callback value, get is not available`, 2)
+			error(`{key} is a callback member of {state.class}; you can only set the callback value, get is not available`, 0)
 		end
 		local child = find_child(state, key)
 		if child then
 			return child
 		end
-		not_member(object, key, 2)
+		not_member(object, key)
 	end
 
 	meta.__newindex = function(object: any, key: any, value: any)
 		local state = state_of(object)
 		if type(key) ~= "string" then
-			not_member(object, key, 2)
+			not_member(object, key)
 		end
 		local found = find_property(state.class, key)
 		if not found then
 			local member, class = find_member(state.class, key)
 			if member == "callback" then
-				if value ~= nil and type(value) ~= "function" then
-					error(`Unable to assign property {key}. Function expected, got {kind.typeof(value)}`, 2)
-				end
 				local set = find_behavior(state.class, "callback", key)
 				if not set then
 					missing.raise(`{class}.{key}`, nil, 2)
@@ -882,21 +900,26 @@ return function(parts: any)
 				set(object, value)
 				return
 			elseif member then
-				error(`{key} cannot be assigned to`, 2)
+				error(`{key} cannot be assigned to`, 0)
 			end
-			not_member(object, key, 2)
+			not_member(object, key)
 		elseif found.access == "r" then
-			error(`Unable to assign property {key}. Property is read only`, 2)
+			error(`Unable to assign property {key}. Property is read only`, 0)
 		elseif found.access == "c" then
 			missing.raise(`Setting {found.class}.{key}`, nil, 2)
 		end
 		local kept, wanted = property.convert(found.kind, found.stored, value)
 		if wanted then
-			error(`Unable to assign property {key}. {wanted} expected, got {kind.typeof(value)}`, 2)
+			local is_sentence = string.sub(wanted, -1) == "."
+			error(
+				`Unable to assign property {key}. `
+					.. if is_sentence then string.sub(wanted, 1, -2) else `{wanted} expected, got {kind.typeof(value)}`,
+				0
+			)
 		end
 		local name = found.name
 		if name == "Parent" then
-			set_parent(object, kept, 2)
+			set_parent(object, kept)
 		elseif name == "Name" then
 			if state.name ~= kept then
 				state.name = kept
@@ -936,10 +959,10 @@ return function(parts: any)
 			if not found then
 				error(
 					`Unable to create an Instance of type "{class}"\nIf Roblox has this class: bloodmoon test does not know it yet. Mock it, or run this spec in Roblox.`,
-					2
+					0
 				)
 			elseif not found.creatable then
-				error(`Unable to create an Instance of type "{class}"`, 2)
+				error(`Unable to create an Instance of type "{class}"`, 0)
 			end
 			local object = create(class)
 			if parent ~= nil then
@@ -978,7 +1001,7 @@ return function(parts: any)
 
 	-- Puts a child where a program may not: a service into the DataModel.
 	function instances.place(object: any, parent: any)
-		set_parent(object, parent, 1)
+		set_parent(object, parent)
 		state_of(object).locked = true
 	end
 

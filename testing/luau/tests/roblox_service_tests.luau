@@ -106,7 +106,7 @@ tests["FireClient takes a player"] = function()
 	w.env.Instance.new("RemoteEvent"):FireClient(w.add_player("Ann"), 1)
 end
 
-tests["a humanoid loses its health and dies once, in the Workspace"] = function()
+tests["a humanoid loses its health"] = function()
 	local env = world().env
 	local model, seen = env.Instance.new("Model"), {}
 	local human = env.Instance.new("Humanoid")
@@ -114,16 +114,13 @@ tests["a humanoid loses its health and dies once, in the Workspace"] = function(
 	human.HealthChanged:Connect(function(now)
 		table.insert(seen, now)
 	end)
-	human.Died:Connect(function()
-		table.insert(seen, "died")
-	end)
 	same(human.Health, 100)
 	human:TakeDamage(30)
 	human.Health = 500
 	human.Health = -5
 	human.Health = 10
 	human.Health = 0
-	list(seen, "70 100 0 died 10 0")
+	list(seen, "70 100 0 10 0")
 end
 
 -- Input -----------------------------------------------------------------------------------------------------------

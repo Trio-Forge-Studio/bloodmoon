@@ -129,9 +129,8 @@ tests["a signal is not a table to a program"] = function()
 	same(kind.type(s), "userdata")
 	same(tostring(s), "Signal Test")
 	same(kind.typeof(s:Connect(print)), "RBXScriptConnection")
-	raises(function()
-		s:Connect(nil)
-	end, "Attempt to connect failed: Passed value is not a function")
+	-- Roblox writes "Attempt to connect failed", and gives a connection all the same.
+	same(kind.typeof(s:Connect(nil)), "RBXScriptConnection")
 	raises(function()
 		return s.Fire
 	end, "Fire is not a valid member of RBXScriptSignal")

@@ -266,6 +266,9 @@ return function(report: (any, string) -> (), epoch: () -> number)
 
 	-- For the other parts, not for programs.
 
+	-- For what Roblox writes to the output and does not throw.
+	function clock.say(_: string) end
+
 	clock.now = now
 	clock.read = read
 	clock.resume = resume

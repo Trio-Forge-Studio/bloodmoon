@@ -1,5 +1,5 @@
 -- CFrame. The place and the three rows of the rotation are held in Luau's vectors, 32 bits each. Roblox's own steps are
--- not public: the last digit of a rotation can differ from Roblox's.
+-- not public. `Angles`, `Inverse` and `Lerp` give its digits where they were compared; elsewhere the last one can differ.
 
 local enum = require("./enum")
 local kind = require("./kind")
@@ -44,7 +44,7 @@ end
 local function inverse(raw: Raw): any
 	local x, y, z = columns(raw)
 	local turned: Raw = { at = vector.zero, x = x, y = y, z = z }
-	return cframe(-turn(turned, raw.at), x, y, z)
+	return cframe(turn(turned, -raw.at), x, y, z)
 end
 
 local X, Y, Z = create(1, 0, 0), create(0, 1, 0), create(0, 0, 1)
@@ -136,6 +136,55 @@ local function to_quaternion(raw: Raw): (number, number, number, number)
 	return (a.z + c.x) / s, (b.z + c.y) / s, s / 4, (b.x - a.y) / s
 end
 
+-- Between two rotations by their quaternions. Every step is rounded to 32 bits, in the one order of those tried that gives
+-- the same digits as Roblox.
+local function between(at: vector, a: Raw, b: Raw, part: number): any
+	local function quaternion(raw: Raw): { number }
+		local x, y, z = raw.x, raw.y, raw.z
+		if x.x + y.y + z.z <= 0 then
+			return { to_quaternion(raw) }
+		end
+		local root = float(math.sqrt(float(float(float(1 + x.x) + y.y) + z.z)))
+		local by = float(0.5 / root)
+		return {
+			float(float(z.y - y.z) * by),
+			float(float(x.z - z.x) * by),
+			float(float(y.x - x.y) * by),
+			float(0.5 * root),
+		}
+	end
+	-- (a + b) + (c + d), of the products of the parts.
+	local function dot4(p: { number }, q: { number }): number
+		return float(
+			float(float(p[1] * q[1]) + float(p[2] * q[2])) + float(float(p[3] * q[3]) + float(p[4] * q[4]))
+		)
+	end
+	local from, to = quaternion(a), quaternion(b)
+	local cosine = dot4(from, to)
+	local sign = if cosine < 0 then -1 else 1
+	cosine *= sign
+	local old, new = float(1 - part), part
+	if cosine < 1 then
+		local angle = float(math.acos(cosine))
+		local by = float(1 / float(math.sqrt(float(1 - float(cosine * cosine)))))
+		old = float(float(math.sin(float(old * angle))) * by)
+		new = float(float(math.sin(float(part * angle))) * by)
+	end
+	local q = {}
+	for i = 1, 4 do
+		q[i] = float(float(old * from[i]) + float(new * to[i] * sign))
+	end
+	local size = float(math.sqrt(dot4(q, q)))
+	local x, y, z, w = float(q[1] / size), float(q[2] / size), float(q[3] / size), float(q[4] / size)
+	local x2, y2, z2 = 2 * x, 2 * y, 2 * z
+	return cframe(
+		at,
+		create(1 - float(float(y * y2) + float(z * z2)), float(x * y2) - float(w * z2), float(x * z2) + float(w * y2)),
+		create(float(x * y2) + float(w * z2), 1 - float(float(x * x2) + float(z * z2)), float(y * z2) - float(w * x2)),
+		create(float(x * z2) - float(w * y2), float(y * z2) + float(w * x2), 1 - float(float(x * x2) + float(y * y2)))
+	)
+end
+
 local function to_axis_angle(raw: Raw): (vector, number)
 	local x, y, z, w = to_quaternion(raw)
 	local length = math.sqrt(x * x + y * y + z * z)
@@ -155,7 +204,10 @@ local function look(at: vector, direction: vector, up: vector, called: string): 
 	local forward = vector.normalize(direction)
 	local right = vector.cross(forward, up)
 	local size = vector.magnitude(right)
-	if not (size > 1e-6) then
+	if forward == Y and up == Y then
+		-- What Roblox gives there, with its zeros below zero.
+		return cframe(at, create(0, 1, -0), create(0, -0, -1), create(-1, 0, -0))
+	elseif not (size > 1e-6) then
 		missing.raise(
 			`{called} along its own up direction, or to where it stands,`,
 			"which way Roblox then turns is not known",
@@ -198,10 +250,7 @@ function methods.Lerp(self: any, goal: any, alpha: any): any
 	elseif part == 1 then
 		return goal
 	end
-	local at = a.at + (b.at - a.at) * part
-	local axis, angle = to_axis_angle(raw_of(multiply(raw_of(inverse(a)), b)))
-	local turned = raw_of(multiply(a, raw_of(from_axis_angle(axis, angle * part, vector.zero))))
-	return cframe(at, turned.x, turned.y, turned.z)
+	return between(a.at + (b.at - a.at) * part, a, b, float(part))
 end
 
 function methods.Orthonormalize(self: any): any

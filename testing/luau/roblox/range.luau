@@ -4,8 +4,8 @@ local color = require("./color")
 local value = require("./value")
 local vectors = require("./vector")
 
-local new, raw_of, expect, number, float, text =
-	value.new, value.raw, value.expect, value.number, value.float, value.text
+local new, raw_of, expect, number, float, short =
+	value.new, value.raw, value.expect, value.number, value.float, value.short
 
 -- A property that is a field of the hidden table.
 local function field(name: string): (any) -> any
@@ -65,7 +65,7 @@ local Rect = value.library("Rect", {
 local N: any = value.define("NumberRange", {
 	get = { Min = field("min"), Max = field("max") },
 	tostring = function(raw: any): string
-		return `{text(raw.min)} {text(raw.max)} `
+		return `{short(raw.min)} {short(raw.max)} `
 	end,
 })
 N.__eq = same_fields({ "min", "max" })
@@ -78,7 +78,7 @@ local NumberRange = value.library("NumberRange", {
 		local min = float(number(low, 1, "new"))
 		local max = if high == nil then min else float(number(high, 2, "new"))
 		if min > max then
-			error("NumberRange: invalid range", 2)
+			error("NumberRange: invalid range", 0)
 		end
 		return new(N, { min = min, max = max })
 	end,
@@ -89,7 +89,7 @@ local NumberRange = value.library("NumberRange", {
 local NK: any = value.define("NumberSequenceKeypoint", {
 	get = { Time = field("time"), Value = field("value"), Envelope = field("envelope") },
 	tostring = function(raw: any): string
-		return `{text(raw.time)} {text(raw.value)} {text(raw.envelope)} `
+		return `{short(raw.time)} {short(raw.value)} {short(raw.envelope)} `
 	end,
 })
 NK.__eq = same_fields({ "time", "value", "envelope" })
@@ -102,7 +102,7 @@ local CK: any = value.define("ColorSequenceKeypoint", {
 	get = { Time = field("time"), Value = field("value") },
 	tostring = function(raw: any): string
 		local c = raw.value
-		return `{text(raw.time)} {text(c.R)} {text(c.G)} {text(c.B)} 0 `
+		return `{short(raw.time)} {short(c.R)} {short(c.G)} {short(c.B)} 0 `
 	end,
 })
 CK.__eq = same_fields({ "time", "value" })
@@ -116,22 +116,22 @@ end
 -- Roblox takes 20 keypoints at most, the first at 0, the last at 1, none before the one it follows.
 local function check(points: { any }, meta: any, name: string)
 	if #points < 2 then
-		error(`{name}: requires at least 2 keypoints`, 3)
+		error(`{name}: requires at least 2 keypoints`, 0)
 	elseif #points > 20 then
-		error(`{name}: table is too long.`, 3)
+		error(`{name}: table is too long.`, 0)
 	end
 	local last = 0
 	for at, point in points do
 		local time = expect(point, meta, `{name}Keypoint`, at, "new").time
 		if at == 1 and time ~= 0 then
-			error(`{name} must begin at time=0.0`, 3)
+			error(`{name} must begin at time=0.0`, 0)
 		elseif time < last then
-			error(`{name}: all timestamps must be in order`, 3)
+			error(`{name}: all timestamps must be in order`, 0)
 		end
 		last = time
 	end
 	if last ~= 1 then
-		error(`{name} must end at time=1.0`, 3)
+		error(`{name} must end at time=1.0`, 0)
 	end
 end
 

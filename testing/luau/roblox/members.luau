@@ -1,11 +1,11 @@
--- Which names of a class are methods, events or callbacks. A name listed here that no part of the stand-ins answers raises
--- "does not exist in bloodmoon test".
+-- Which names of a class are methods, events or callbacks, or "closed": only Roblox itself or plugins may use those. A name
+-- listed here that no part of the stand-ins answers raises "does not exist in bloodmoon test".
 
 local texts = require("./names")
 
-export type Kind = "method" | "event" | "callback"
+export type Kind = "method" | "event" | "callback" | "closed"
 
-local KINDS: { Kind } = { "method", "event", "callback" }
+local KINDS: { Kind } = { "method", "event", "callback", "closed" }
 
 local names: { [string]: { [string]: Kind } } = {}
 
@@ -21,22 +21,6 @@ local unread: { [string]: string } = {}
 for _, text in texts.classes do
 	unread[string.match(text, "^%w+") :: string] = text
 end
-
--- What the declarations leave out, as it is old or only for plugins, or have in another form.
-add(
-	"Instance",
-	"method",
-	[[
-	children clone destroy findFirstChild GetDebugId GetPropertyChangedSignal getChildren IsA isA isDescendantOf remove
-	Remove
-]]
-)
-add("Instance", "event", "Changed")
-add("DataModel", "method", "GetJobsInfo GetObjects SetPlaceId SetUniverseId")
-add("RunService", "method", "Pause Run Stop")
-add("Players", "method", "getPlayers playerFromCharacter players")
-add("BasePart", "method", "GetRenderCFrame")
-add("Model", "method", "GetModelCFrame GetModelSize GetPrimaryPartCFrame SetPrimaryPartCFrame")
 
 return function(class: string, name: string): Kind?
 	local text = unread[class]

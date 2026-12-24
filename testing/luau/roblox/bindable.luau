@@ -2,6 +2,7 @@
 -- a client only where the world is both, as a place open in Studio without playing is.
 
 local copy = require("./copy")
+local missing = require("./missing")
 
 -- parts: instances, clock, is_server, is_client, local_player()
 return function(parts: any)
@@ -11,7 +12,14 @@ return function(parts: any)
 	-- Callbacks ---------------------------------------------------------------------------------------------------
 
 	local function set_callback(name: string)
-		return function(object: any, work: any)
+		return function(object: any, given: any)
+			local work = given
+			if given ~= nil and type(given) ~= "function" then
+				-- Roblox takes it without a word.
+				work = function()
+					missing.raise(`Calling a {name} that is no function`, nil, 0)
+				end
+			end
 			local kept = instances.kept(object)
 			kept[name] = work
 			local waiting = kept.waiting
@@ -66,15 +74,15 @@ return function(parts: any)
 
 	-- Remotes -----------------------------------------------------------------------------------------------------
 
-	local function only(allowed: boolean, side: string, name: string, how: string, level: number)
+	local function only(allowed: boolean, side: string, name: string, how: string)
 		if not allowed then
-			error(`{name} can only be {how} the {side}`, level + 1)
+			error(`{name} can only be {how} the {side}`, 0)
 		end
 	end
 
 	local function check_player(player: any, method: string)
 		if not instances.is_instance(player) or not instances.is_a(player, "Player") then
-			error(`{method}: player argument must be a Player object`, 3)
+			error(`{method}: player argument must be a Player object`, 0)
 		end
 	end
 
@@ -103,7 +111,7 @@ return function(parts: any)
 
 	local function guard(allowed: boolean, side: string, event: string)
 		return function()
-			only(allowed, side, event, "used on", 4)
+			only(allowed, side, event, "used on")
 		end
 	end
 
@@ -112,14 +120,14 @@ return function(parts: any)
 			methods = {
 				FireServer = function(self: any, ...: any)
 					self_of(self, class, "FireServer")
-					only(is_client, "client", "FireServer", "called from", 2)
+					only(is_client, "client", "FireServer", "called from")
 					if is_server then
 						send(self, "OnServerEvent", parts.local_player(), ...)
 					end
 				end,
 				FireClient = function(self: any, player: any, ...: any)
 					self_of(self, class, "FireClient")
-					only(is_server, "server", "FireClient", "called from", 2)
+					only(is_server, "server", "FireClient", "called from")
 					check_player(player, "FireClient")
 					if is_client and player == parts.local_player() then
 						send(self, "OnClientEvent", ...)
@@ -127,7 +135,7 @@ return function(parts: any)
 				end,
 				FireAllClients = function(self: any, ...: any)
 					self_of(self, class, "FireAllClients")
-					only(is_server, "server", "FireAllClients", "called from", 2)
+					only(is_server, "server", "FireAllClients", "called from")
 					if is_client then
 						send(self, "OnClientEvent", ...)
 					end
@@ -151,7 +159,7 @@ return function(parts: any)
 		methods = {
 			InvokeServer = function(self: any, ...: any): ...any
 				self_of(self, "RemoteFunction", "InvokeServer")
-				only(is_client, "client", "InvokeServer", "called from", 2)
+				only(is_client, "client", "InvokeServer", "called from")
 				if not is_server then
 					unanswered(self, "InvokeServer")
 				end
@@ -159,7 +167,7 @@ return function(parts: any)
 			end,
 			InvokeClient = function(self: any, player: any, ...: any): ...any
 				self_of(self, "RemoteFunction", "InvokeClient")
-				only(is_server, "server", "InvokeClient", "called from", 2)
+				only(is_server, "server", "InvokeClient", "called from")
 				check_player(player, "InvokeClient")
 				if not (is_client and player == parts.local_player()) then
 					unanswered(self, "InvokeClient")
@@ -169,11 +177,11 @@ return function(parts: any)
 		},
 		callback = {
 			OnServerInvoke = function(object: any, work: any)
-				only(is_server, "server", "OnServerInvoke", "set on", 3)
+				only(is_server, "server", "OnServerInvoke", "set on")
 				set_callback("OnServerInvoke")(object, work)
 			end,
 			OnClientInvoke = function(object: any, work: any)
-				only(is_client, "client", "OnClientInvoke", "set on", 3)
+				only(is_client, "client", "OnClientInvoke", "set on")
 				set_callback("OnClientInvoke")(object, work)
 			end,
 		},

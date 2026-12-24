@@ -43,10 +43,10 @@ connection_meta.__index = function(self: any, key: any)
 	elseif key == "disconnect" then
 		return connection_methods.Disconnect
 	end
-	error(`{tostring(key)} is not a valid member of RBXScriptConnection`, 2)
+	error(`{tostring(key)} is not a valid member of RBXScriptConnection`, 0)
 end
 connection_meta.__newindex = function(_, key: any)
-	error(`{tostring(key)} cannot be assigned to`, 2)
+	error(`{tostring(key)} cannot be assigned to`, 0)
 end
 connection_meta.__tostring = function()
 	return "Connection"
@@ -57,7 +57,9 @@ local methods = {}
 local function connect(self: any, method: string, work: any, once: boolean): any
 	local state = of(self, "RBXScriptSignal", method)
 	if type(work) ~= "function" then
-		error("Attempt to connect failed: Passed value is not a function", 3)
+		-- Roblox only prints this, and gives a connection.
+		state.clock.say("Attempt to connect failed: Passed value is not a function")
+		return setmetatable({ [STATE] = { signal = state, connected = false } }, connection_meta)
 	end
 	if state.guard then
 		state.guard()
@@ -104,10 +106,10 @@ signal_meta.__index = function(_: any, key: any)
 	elseif key == "ConnectParallel" then
 		missing.raise("RBXScriptSignal:ConnectParallel", "there are no Actors", 2)
 	end
-	error(`{tostring(key)} is not a valid member of RBXScriptSignal`, 2)
+	error(`{tostring(key)} is not a valid member of RBXScriptSignal`, 0)
 end
 signal_meta.__newindex = function(_, key: any)
-	error(`{tostring(key)} cannot be assigned to`, 2)
+	error(`{tostring(key)} cannot be assigned to`, 0)
 end
 signal_meta.__tostring = function(self: any)
 	return `Signal {rawget(self, STATE).name}`
