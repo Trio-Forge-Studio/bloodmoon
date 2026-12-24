@@ -229,6 +229,20 @@ pub fn Checker.lone_any(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     c.lone_new(a, ty)
 }
 
+/// The signature `x` with the type parameters of `y` for its own, if it has as many with the
+/// same bounds.
+pub fn Checker.in_params_of(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<u32> {
+    let mine = c.t.sigs[x].type_params.clone()
+    let others = c.t.sigs[y].type_params.clone()
+    if mine.len() != others.len() { return .None }
+    if mine.len() == 0 { return .Some(x) }
+    for i in 0..mine.len() {
+        let bound = c.subst(a, c.limit_of(a, mine[i]) ?? UNKNOWN, mine, others)
+        if !c.identical(a, bound, c.limit_of(a, others[i]) ?? UNKNOWN) { return .None }
+    }
+    .Some(c.applied(a, x, mine, others))
+}
+
 /// Whether two signatures are the same, or alike when `partial`.
 pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: bool, no_this: bool, no_ret: bool) -> u8 {
     if x == y { return YES }
@@ -237,17 +251,7 @@ pub fn Checker.same_sig(mut c: Checker, a: syntax.Ast, x: u32, y: u32, partial: 
     let m = c.param_count(y)
     let alike = n == m && c.min_args(a, x) == c.min_args(a, y) && c.has_rest(x) == c.has_rest(y)
     if !alike && !(partial && c.min_args(a, x) <= c.min_args(a, y)) { return NO }
-    let mine = c.t.sigs[x].type_params.clone()
-    let others = c.t.sigs[y].type_params.clone()
-    if mine.len() != others.len() { return NO }
-    let left = x
-    if mine.len() > 0 {
-        left = c.applied(a, x, mine, others)
-        for i in 0..mine.len() {
-            let bound = c.subst(a, c.limit_of(a, mine[i]) ?? UNKNOWN, mine, others)
-            if !c.identical(a, bound, c.limit_of(a, others[i]) ?? UNKNOWN) { return NO }
-        }
-    }
+    let .Some(left) = c.in_params_of(a, x, y) else { return NO }
     let out = YES
     if !no_this && c.t.sigs[left].this_ty is .Some(s) && c.t.sigs[y].this_ty is .Some(t) {
         out = c.relate(a, rel, s, t, BOTH_SIDES, 0)

@@ -384,7 +384,7 @@ pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) 
         let calls = [s for s in c.calls_of(a, part) if c.has_rest(s) || c.param_count(s) >= takes]
         // Overloads ask nothing where parameters may stay without a type.
         if calls.len() == 0 || (calls.len() > 1 && c.loose_any) { continue }
-        let sig = if calls.len() == 1 { calls[0] } else { c.either_sig(a, calls) }
+        let .Some(sig) = c.either_sig(a, calls) else { continue }
         if found.len() > 0 && c.same_sig(a, found[0], sig, false, true, true) == NO { return .None }
         found.push(sig)
     }
@@ -399,8 +399,15 @@ pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) 
 }
 
 /// One signature for a function that must do for all of `sigs`: each parameter takes what
-/// any of them passes.
-priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> u32 {
+/// any of them passes. There is none when their type parameters differ.
+priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, given: Vec<u32>) -> Option<u32> {
+    if given.len() == 1 { return .Some(given[0]) }
+    let formal = c.t.sigs[given[0]].type_params.clone()
+    let sigs: Vec<u32> = [given[0]]
+    for sig in given[1..] {
+        let .Some(same) = c.in_params_of(a, sig, given[0]) else { return .None }
+        sigs.push(same)
+    }
     let longest = sigs[0]
     for sig in sigs {
         if c.t.sigs[sig].params.len() > c.t.sigs[longest].params.len() { longest = sig }
@@ -416,7 +423,8 @@ priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> u32
     }
     out.ret = c.t.intersection(rets)
     out.guard = .None
-    c.t.sig(move out)
+    out.type_params = move formal
+    .Some(c.t.sig(move out))
 }
 
 /// The type of a function expression. Its bare parameters take their types from the
