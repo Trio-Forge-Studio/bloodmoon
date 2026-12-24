@@ -1,0 +1,309 @@
+# Making Bloodmoon faster: a notebook
+
+What was measured, what was tried, what it gave and what did not work, so that nothing is tried twice. This branch is
+never merged. A figure here is what one commit gave on one day: the official figures are in `benchmark/results/` on `main`.
+
+## The figures to beat
+
+From the official series of 2026-12-24 (`medium-plain.md`, `medium-flamework.md` and `large-plain.md` in
+`benchmark/results/`): `benchmark/run.mjs` on a shared Linux server (5 cores of an AMD EPYC), medians of 5 runs of each line,
+the compilers in turn on the same game, every output compared with that of roblox-ts. Seconds of wall time; in brackets, for
+a full build, the processor time and the peak memory. Bloodmoon runs on one core, rbxts-rs 0.1.7 on several. The files have
+the ranges, the versions, the load of the server and what differs in the outputs. Times move with that load.
+
+Medium game without Flamework (594 files):
+
+| | roblox-ts | Bloodmoon | rbxts-rs |
+|---|---|---|---|
+| full build | 24.6 (44.8, 488 MiB) | 1.61 (1.69, 114 MiB) | 2.47 (5.84, 111 MiB) |
+| nothing changed | 5.91 | 0.04 | 0.37 |
+| one leaf edited | 6.30 | 0.57 | 0.57 |
+| one file many import, body edited | 19.6 | 0.52 | 1.43 |
+| the same, an exported type edited | 21.4 | 1.47 | 1.30 |
+| watch, leaf | 1.41 | 0.42 | 0.43 |
+| watch, hub, body | 12.6 | 0.44 | 1.49 |
+| watch, hub, type | 12.3 | 1.37 | 1.36 |
+
+Large game without Flamework (2,403 files):
+
+| | Bloodmoon | rbxts-rs |
+|---|---|---|
+| full build | 5.40 (5.60, 230 MiB) | 3.40 (10.1, 236 MiB) |
+| nothing changed | 0.10 | 1.39 |
+| one leaf edited | 1.74 | 1.27 |
+| one file many import, body edited | 1.32 | 3.07 |
+| the same, an exported type edited | 5.40 | 3.27 |
+| watch, leaf | 1.23 | 0.56 |
+| watch, hub, body | 1.25 | 2.60 |
+| watch, hub, type | 4.87 | 3.34 |
+
+Medium game with Flamework. Bloodmoon builds the game for Flamework 1, flamework-rs 0.1.5 the same game for Flamework 2, so
+the two columns are not the same work:
+
+| | roblox-ts, Flamework 1 | Bloodmoon, Flamework 1 | flamework-rs, Flamework 2 |
+|---|---|---|---|
+| full build | 37.0 (68.8, 806 MiB) | 2.94 (2.97, 124 MiB) | 1.28 (3.14, 117 MiB) |
+| nothing changed | 10.3 | 0.04 | 0.54 |
+| one leaf edited | 10.3 | 2.74 | 0.42 |
+| watch, leaf | 1.95 | 3.08 | 0.34 |
+
+What a person with a real game feels comes first: an edit in watch mode, then an edit in a new process, then a full
+build, then memory.
+
+## How a change is judged
+
+- **The output does not change by a byte, nor what is refused.** That includes the moment types are made: union members,
+  Flamework's guards and `.d.ts` files are in the order types are created. Before and after,
+  `node oracle/order.mjs --compare` gives the same counts. An optimization that makes a type earlier, later or not at all
+  is wrong unless TypeScript does the same.
+- Profile first, on the medium and the large game. Prefer less work (an algorithm, a cache with a sure key, laziness
+  TypeScript also has) to clever code.
+- Processor time or instructions, in an interleaved series of the old and the new program, at least 7 runs each. A gain
+  under 2 % that is not beyond the noise does not go in. No code that is harder to read for less than 3 %.
+- Nothing with a wrong answer in a rare case: no hash taken for equality, no cache without a proof of what makes it stale.
+- When the new way is in, the old one goes.
+
+# Notebook
+
+## Edits and watch mode
+
+- 2026-12-24, leaf edited, new process, one core, Windows, with #207: declarations 30 %, reading sources 11 %, reading outputs back
+  12 %, imports and parsing 17 %, noting times 8 %, project files and listing outputs 10 %, checking and lowering
+  the edited file 1 %.
+- glibc settings (`GLIBC_TUNABLES`): fewer page faults, no reliable gain. Not taken.
+- What a leaf has to read, medium plain: 17 of 594 files need their tree (#207). The rest are read only to see that
+  they did not change. Next here: leave unread what the last build's stamps vouch for.
+- That is #226: file reads of an edited leaf 2707 to 610, CPU 13 to 15 % less on Windows (25 rounds in turn).
+- Looking at a file on Windows costs nearly as much as reading a small one. Asking by name (`GetFileInformationByName`) instead of
+  opening it: 79 against 95 ms for 1188 files, not worth a foreign call. Folder listings have the times for much less, but
+  can be out of date for a file with several hard links, as package managers make them. Not taken.
+- `project/trace.blood`: a build within a build gets no stamps (`Traced` hides times), so watch mode reads all 5.3 MB of
+  declarations at each rebuild to see they are the same. Not done yet.
+- Profiles taken on wall time: a single stall at opening a file once showed as a 17 % line. Drop outlier runs first.
+- A saved leaf in watch mode, one core, Windows. Medium: 2640 file reads and 24,300 other file operations (open, look, list, close)
+  before `watch-unread`; 448 and 24,270 with it. Large: 11,130 and 93,650 before; 1,528 and 81,390 with it (one pass; the
+  counts repeat). A look at one file costs about 0.08 ms on Windows (1188 files, 95 ms).
+- Where the other operations come from (medium, counted): 1992 questions of the build, 971 different; every output folder is
+  listed four times, some missing paths are looked up 12 times (`ask-once` asks each once until the build writes). And the
+  watcher looks at every source twice: after each build, and again while it waits for quiet after a change, which the person
+  waits for (`watch-told`, written, not compiled yet: only what the system told of, and everything every 10 s as before).
+- Left then for files nobody touched: one look at each source and output per build. That look is what makes it right to leave them alone.
+
+## Roblox's declarations
+
+- 2026-12-24, Linux, d8ebf9c, release with symbols, SIGPROF sampler (`perf` is not allowed on that machine). A
+  project of one file over the medium game's packages: 0.17 to 0.23 s CPU, of which reading the library 64 % (parsing 49 %, finding
+  and reading the files 14 %, of that `is_module` scanning `enums.d.ts` and `None.d.ts` in full 7 %), binding 22 % (of that 5.7 %
+  spelling guesses for the two names `@rbxts/types` forgets, in an error nobody shows), dropping the trees at exit 2 %. Leaf
+  edited, medium: reading the library 23 %, binding 14 % (some 8 of it the library's).
+- Trial of a tree kept on disk (`@derive(bind.Pack)` on the tree's types, no hand-written code): 204k nodes, 18 files, 10.6 MB
+  with the texts; parse 95 ms, read 6.5 ms and unpack 35 ms, on a loaded machine. `Bound` cannot be kept: the library's
+  parameters get their symbols while the program's files are visited, after the program's own, so the numbers interleave.
+- An idea, not measured to the end: `None.d.ts` and `enums.d.ts` are most of 5.3 MB and parse in
+  about 60 ms on Windows; `enums.d.ts` alone is 2.25 MB, nearly all namespace bodies few programs look into.
+  Parsing those bodies when they are first asked for looks like the best gain for the least risk; binding has to
+  know their names without the body, and an error inside must still be reported when TypeScript would.
+- Keeping the parsed form on disk: a node holds `Vec` and `str`, so it cannot be mapped into memory, only rebuilt. The time to
+  clone `Ast` and `Bound` is then the least any kept form can cost: measure that first (not done).
+- Such a form is stale when any of these change: the text, the compiler, the options that reach the parser.
+- First piece, branch `speed-declarations` (f096de6 on 12ab9b8): no spelling guess in the library, `is_module`'s tokens go to the
+  parser, comments searched for their end. Interleaved CPU medians: one-file project 197 → 168 ms (−14.7 %, 15 runs each),
+  medium leaf 537 → 468 ms (−12.8 %, 11 runs each). Order counts the same before and after. Parse of the library in the trial
+  ~100 → ~86 ms.
+- A tree kept on disk, decided 2026-12-24: not yet, only when it can be read back in under 10 ms. With `bind.Pack`: 10.6 MB a project, read 4 to 12 ms plus unpack 30 to 62 ms (~43 ms) against ~86 ms to parse; pack 13 ms plus
+  write 17 ms after a miss. Gain ~45 to 50 ms a process: one-file project −35 %, medium leaf −10 %, full −3 %, watch nothing (`Held`
+  keeps it). `Bound` cannot be kept (symbol order). Keys, every way it can be stale: (1) the compiler, `own_stamp`; (2) each
+  declaration's text, `Traced` stamps; (3) where they were found: the typeRoots listing, each `package.json` (types, typings,
+  main, `"typings": null`), each path `file_or_dir` tries, lstat and real paths behind links, `/// <reference>` targets, the
+  `node_modules` folders `find_types` walks up: all the questions `Traced` notes, kept and asked again as `Held.library` does
+  in watch mode; (4) the options dir, typeRoots, types and the `roblox` place (Origin.Roblox or Global), in a key compared whole,
+  plus a form string; (5) the loader's state (files, modules, unread, seen, real_dirs) kept with it; (6) a torn file: xxh64 of
+  the whole and `Malformed` fall back to parsing; written by rename.
+- A project with Flamework binds the whole program twice (the source for the transform, then
+  the transformed text), 65-100 ms on medium and 170-250 ms on large each time, most of it the packages. The library's
+  trees keep their node ids in the second tree, but `bind` hoists every file, merges global declarations and module
+  augmentations of the program into the library's symbols, and numbers the two interleaved. A library binding that a
+  second checker could start from would save about 3-4 % of such a build.
+- After the first piece (#229), one-file project: parsing and scanning the library 56 %, binding 18 %
+  (spread: `visit_module` 3 %, map probes 1.7 %, nothing else over 1 %), reading the files 7 % (kernel copy, UTF-8 check, lstat,
+  hash), dropping trees 2 %. Medium leaf: library 24 %, binding 11 %, checking the edited file 3 %. The first checking of the
+  library's types for a program is small.
+- No kept tree under 10 ms in today's layout: Blood has no safe way to copy a `Vec<Node>` as bytes, and a hand-written decoder of
+  every variant brings back what `bind.Pack` avoided.
+- `golden/public.mjs`: evilbocchi/fletchette gives DIFFERENT LUAU on main 12ab9b8 too (not from #229); `public.txt` has it refused.
+- fletchette: a `public.mjs` from before #221 does not install `rbxts-transformer-flamework` (the project names it, does not depend
+  on it); stock then warns and compiles without it. With #221's script it is the same. Left: Bloodmoon applies Flamework where
+  stock skips a transformer that is not installed.
+
+## The checker
+
+- Before #169, medium, one core: checking 55 %, lowering 15 %, parsing 11 %, binding 7 %.
+- `std.seek` (probing maps) is 9.9 % self time in a full build, spread over many callers: no single one to fix. Fewer lookups per
+  question, or an index by node instead of a map, is what would help.
+- Types cannot be carried from one build to the next: their order is the order of union members.
+- `Direction1D` of input-actions (`B & CheckBindings<B, T>`) takes about 20 s: something there grows faster than the program.
+- 2026-12-24, medium plain, one core, d8ebf9c: `server/content/brains.ts` (183 lines) takes 128 ms of
+  the 849 ms of checking, 15 %, and 697k of 4.3M allocations. It is one `new Map<EnemyKindId, BrainFactory>([...])` of 75
+  `[ID, (record) => new XBrain(record)]` pairs; the 75 classes are checked before it. Next most per node: the 77 biome brains
+  (`extends SwarmBrain`, an `override`), 21 us a node, against 2.8 for the content tables.
+- 2026-12-24, Linux, one core, origin/main d8ebf9c. Large is 3.34x medium in CPU, as its lines of TypeScript
+  (3.35x). Counts beside tsc's, large minus medium (tsc checks the library too): types +53k for us, +50k for tsc; relation
+  cache +128k, tsc's caches +159k (strict subtype +123k); our substitutions that miss their cache +29k, tsc's
+  instantiations +63k. No cache is missing: the cost is per question.
+- What grows faster than the program: `narrow_union` (subtype reduction of array literals) over the brains-N.ts and codex
+  pages-N.ts tables, 1.04 s of 5.9 s on large, 0.14 s on medium: n² pairs, as tsc does (its strict-subtype cache). Per pair,
+  `relate_props` typed every member of both classes before comparing any, walking the bases twice per member; tsc reads
+  presence by name, then modifiers, then the target's type, then the source's, and stops at the first that fails (the
+  protected `decide` of another brain). `first_unit` typed every Array method of each tuple, where tsc stops at `length`.
+  Branch `speed/lazy-props` does both as tsc does: large 5.86 -> 5.15 s, median of 7 interleaved, same output, order.mjs
+  union counts unchanged.
+- In the checker, allocating, copying and freeing is 14.7 % of a large build and map probes 12.1 %. `bases_of` alone is
+  4.4 % (three lookups, each cloning its list). Blood's Map is a swiss table with an index: several misses per probe.
+- No hardware counters on that machine (`perf_event_paranoid` 3): only long interleaved series; noise about 5 %.
+
+## From the parser to the printer, and memory
+
+- 2026-12-24, Linux, d8ebf9c, release with symbols, `--cores 1`, SIGPROF sampler by frame pointers (10 runs medium, 3 large).
+  Share of a full build's CPU, medium (1.47 s) and large (8.3 s): checking 51 % and 53 %, lowering 13.4 % and 11.9 %, parsing
+  9.1 % and 5.2 % (the library's included), finding and reading the program's files and their imports 6 % and 6 %, reading
+  the library 7.1 % and 2.2 %, writing 3 % and 4.1 %, `Router.place` 2.0 % and 2.8 %, `past_of` 1.5 % and 1.4 %, dropping
+  the checker and the tree 1.4 % and 1.3 %. Lowering is flat: a third of it is checker questions (`sigs_of`, `union_of`,
+  `bases_of`), a quarter runtime (map probes 10 %, frees, clones), a quarter its own code, a tenth `luau/`. Nothing in it
+  over 3 % of lowering. libc and the kernel are 15 % of all samples, most of it file I/O.
+- Grows faster than the program (large has 4.1x the imports of medium): `Router.place` 10.8 us an import on medium, 21 on
+  large; writing 7.7x for 3.5x the bytes.
+- Peak memory, medium 109 MiB, large 227 MiB (RSS, `--cores 1`), probed in the build: 6 MiB at start, 41-43 after the
+  library (its 191,758 nodes are 17.5 MiB, its texts 8.3 MiB), 75 and 105 after the program's own files (311,856 and
+  573,259 nodes in all), 104 and 219 after checking, 108 and 227 after lowering. So trees are 28 and 52 MiB, texts 9 and
+  11, the checker 30 and 114 MiB, lowering 4 and 8. Outputs are kept twice until written (`made.files` and `lowered`):
+  1.2 and 4.6 MiB each.
+- What the checker holds at the peak, large: `Sig` 184 bytes x 81,621 = 14.3 MiB (in a vector of 23 MiB), `Kind` 80 x
+  93,919 = 7.1, `Shape` 136 x 36,787 = 4.7 (vector of 10), `Prop` 40 x 61,247 = 2.3, `SigParam` 32 x 130,642 = 3.9,
+  `Symbol` 56. Maps by allocating site (live bytes): `Bound.declare_import` 5.5 MiB in 8,128 maps, `Bound.link` 4.6 in
+  6,718, `Types.sig_finds` sets 4.1 + 1.1 in 18,600, `Checker.list_members` 2.8 in 2,643, `Bound.put` 2.2. An empty `Map`
+  is 128 bytes and its first entry takes about 300 more.
+- Sizes: `Node` 96 bytes (16 of positions, then `Data` 80: an 8-byte tag and the largest variant, `Func` and `Class` at 72).
+  Struct fields are laid out by size, the fields of an enum's variant in the order written: `Func` written with its `Vec`
+  first takes 64. `Class` needs 71 bytes whatever the order, so `Data` stays 80 unless one of its fields changes type. The
+  `Vec<u32>` inside nodes are only about 1 MiB at all sizes (80,982 non-empty on large): not worth a change of layout.
+- The node vector doubles from the library's 18.7 MiB to 37.3 (medium) and 74.7 (large); the part never written is not
+  resident, so that costs no memory.
+- Memory, tried or estimated: interning by hash instead of by key saves little. Not tried: arrays by node only for the
+  program's nodes (declarations are never lowered), smaller `Sig`, `Kind`, `FlowNode`, `Data`, and
+  dropping the fields of `Bound` that nobody reads after the checker.
+- On Linux, the 500 `madvise` calls are the Blood runtime (16 KiB blocks) and the 640 `mprotect` calls glibc's arenas. Neither showed in time.
+- A release build with profile data (PGO) took 18 and 20 % less CPU on the small and the medium game, thin LTO with -O3 12 and
+  9 %. One trial, 2 runs each, on an older compiler: a hint. Judge your own change without either.
+- A tree made of flat arrays: too large a step for
+  small pull requests. `a.nodes[id].data` is read 2,142 times in 198 files; 910 patterns bind a variant that holds a
+  `str`, and most others bind its `Vec<u32>`. Every file of `check/`, `lower/`, `dts/`, `flamework/` would change at once.
+  What the layout allows today: a `str` of 23 bytes or fewer is inline, and an empty `Vec` holds no block. In the
+  library 19,571 of 191,758 nodes have a non-empty `Vec`, and long names are near none. So about 90 % of its nodes hold no
+  pointer: an unpack that copies the node array whole and rebuilds only the other 10 % is what the present tree allows,
+  if `bind.Pack` or Blood can be made to do that.
+- What the size of a node costs, measured the other way: `Node` with 16 bytes of padding (112), medium, `--cores 1`, 9
+  interleaved pairs on fce7a26: CPU 1.744 s against 1.778 s (+1.9 %, within the noise: 5 of 9 pairs), peak 108.8 against
+  112.5 MiB (+3.7 MiB). So `Data` at 64 bytes would give about 2 % CPU and 3.5 % memory on medium, 8.7 MiB on large. It
+  needs `Func`, `Class` and `Jsx` to lose a field each (`Class` holds 71 bytes in any order), which changes their readers
+  in `check/`, `lower/`, `dts/`: not now.
+
+## Flamework
+
+- The second check needs a fresh checker that asks in the same `turns` as the first, and the first round must check every
+  file: skipping one changes the order types are made in. How much of the cost over plain that is was not measured.
+- 2026-12-24, Linux, d8ebf9c, `--cores 1`, clock timers per stage (no sampler), ms, medium with Flamework
+  (583 files): library and parse 113-169, imports 124-131; first check in `turns` 822-1393, of it binding 80, Flamework's
+  own work (view, transform, forget) 75-110, `complete` 20; parse again of the 99 changed files 65; second full check
+  1056-1233; lowering 285-309. Plain medium: check 913-1040, lowering 271, 111 MiB against 121 MiB with Flamework at one
+  core (197 MiB was measured with several groups). Large (2388 files, 369 changed): first check 2.9-3.1 s, second
+  3.5-4.1 s, lowering 1.1-1.3 s, imports 0.6-0.7 s. So the extra second is the second check, not Flamework.
+- Flamework changes 99 of 583 files (369 of 2388), and only 3 more import one of them, in however many steps: services,
+  controllers and components are reached by nobody. A file whose text and everything it reaches is as before has the
+  Luau it has with the first checker, which is what `Held.remake` rests on too. Taking: the first checker lowers those
+  before the second reading, and the second check is `check_some` of the rest. Medium: 194 ms for 481 files, then 475 ms
+  for the other 102, instead of about 1.4 s. Large: 1.0 s + 0.9 s instead of about 4.8 s. Same bytes on both games.
+  Not when the last build's Luau is all there (`remake` keeps it more cheaply), nor with `declaration`, nor when anything
+  is to be said: then the whole second check runs as before.
+- The second `rewrite` for silenced errors cannot be cut by running the stubborn one first: when any diagnostic is left,
+  the verdict and the wording must come from the plain one. Only forking the checker at the first problem would save the
+  turns before it. Not worth it yet.
+- A partial transform that is sure to give the bytes of a full build: none is known. What Flamework writes depends on the
+  order of the whole program in three ways: union members and literal values by when their
+  types were made (`Order.first` ranks a literal by its first mention anywhere), identifiers by when they are asked
+  (every mode: `flamework.build` lists them in that order, and short, tiny and obfuscated hash the count), and the dice.
+  An example, in a project with Flamework: an unimported leaf `aaa.ts` goes from `export const leaf = 1` to
+  `export const leaf: string = "apple"`, and `zzz.ts`, which it does not reach, goes from `t.literal("zebra", "apple")` to
+  `t.literal("apple", "zebra")`, in stock 1.3.2 as in Bloodmoon. The benchmark game has such lists in `client/network.ts`.
+  To know the new order one needs the first moment the new full check makes each member, and what a turn makes depends on
+  what the turns before left cached, also of files it only reads into. Recording each turn's types and comparing can at
+  best show "the same", still costs every turn up to the first that reads the edited file, and fails on any edit that
+  adds a literal (the benchmark's own `const benchmarkEdit = N`). Being sure would need a trace of every cache of `check/`
+  in every build. So the first check stays whole: an edited file costs that check (about a plain check) plus Flamework's
+  own 0.1 s, and what comes after it is partial already (#200).
+- Globs on Linux (`games.mjs` globs, 12 of 14): stock 1.3.2 run on Linux gives the same order as Bloodmoon, 14 of 14.
+  The expected files were made on Windows; `glob` follows the order the system lists a folder in. No bug.
+- After #223, medium full, ms: Flamework's own work 65-110, parse again 55, second `check.start` 72-100 (binding about
+  65, flow graphs 13), `check_some` of the 102 changed files about 330. Large: own work about 250, parse again 200-260,
+  second `check.start` 190-220 (binding 170-250, graphs 45-80), `check_some` of 369 files about 650. Plain large 5.6 s,
+  with Flamework 7.1 s.
+- Leaf edit, medium, same binary before and after (the cache is keyed by the compiler's stamp: another binary makes a
+  full build): first check 0.77-1.15 s of 2.1-2.4 s. Skipping the first check of files without macros, decorators or
+  Flamework's calls is not sure: the `aaa.ts` above is such a file, and it changes another file's `t.literal`.
+- Release build with profile data (Linux; figures to come). `blood build --pgo generate=DIR`, run, `llvm-profdata merge`,
+  `blood build --pgo use=FILE` work on Linux with Blood 0.0.19 and 0.0.22, each variant with its own entry in the store.
+  **For Blood:** a `BLOOD_CC` whose file is not called `clang...` (a wrapper `cc.sh` that runs Clang) loses `--pgo` and
+  `--lto` without a word: no `-fprofile` or `-flto` reaches Clang and the exit is 0, also in 0.0.22. The same wrapper
+  called `clang`, with `ld.lld` and `llvm-profdata` beside it, keeps both. So never trust a build with `--pgo generate`
+  before its program has left a `.profraw`.
+- `llvm-profdata merge` takes an empty `.profraw` and exits 0; look at "Total functions" of `llvm-profdata show`.
+- Memory settings, Linux, Blood 0.0.19 program, single runs on a busy machine, so only the counts are sure: the runtime
+  gives back 16 KiB slab chunks with `madvise(MADV_DONTNEED)`, 672 calls on medium and 1,867 on large, both with
+  Flamework. A few ms are to be expected of 3 to 11 s from it, not measured: no reason to ask for a change in Blood. One glibc arena
+  (`glibc.malloc.arena_max=1`) with `--cores 4` on large plain: 8.8 -> 12.7 s CPU, 318 -> 299 MiB, so leave the arenas alone.
+  `LDFLAGS` and `BLOOD_LD` had no effect on a Linux link with 0.0.19, so no other malloc can be linked that way.
+
+## Several cores
+
+- 2026-12-24, Linux, medium plain, e030d7c, against one core (1.58 s, 111 MiB): two cores 1.24 s, 1.26x CPU, 1.20x memory; three cores
+  1.14 s, 1.28x CPU, 1.38x memory. Limits for a default: 1.25x CPU, 1.33x memory. Three separate one-core builds
+  side by side do not slow each other: it is the program. Suspected, not shown: types that several groups work out again.
+- One group costs 16 to 17 MB before it checks anything. `Bound` cannot be lent read-only to several threads in Blood
+  today, so each has its own.
+- `GLIBC_TUNABLES` for the arenas and top pad: nothing reliable, also with several groups. Huge pages help a little; that is
+  the machine's setting, not ours.
+- 2026-12-24, Linux, medium plain, d8ebf9c, timeline with marks (`std.sys.Clock`, per-thread `heap_allocs`). Before the groups,
+  all on one core but parsing: packages 120 to 170 ms (own files parsed beside them), `read_program` 65 ms, 40 ms more,
+  `check.start` 85 to 150 ms. Split by nodes, the three groups need 1.20M, 2.36M and 1.56M allocations to check
+  (1.20M, 1.72M, 1.40M for the same files on one core): the middle one, the client's UI, is the critical path, and its
+  lowering (0.45M) comes after it. The first finishes checking at about 40 % of the slowest and waits for it before
+  `complete` and lowering.
+- What groups work out again, 3 groups against one core (2 / 6 groups in brackets): declarations of the packages whose
+  types are made (`ops.met`) 1,338 → 2,646 (2,065 / 3,343), their symbols with a type 907 → 1,880, their member lists
+  1,082 → 2,365. The project's own declarations: x1.11 (x1.06 / x1.15). Types made 40.6k → 59.2k. Allocations of
+  checking +19 %. Lowering is not done again: file by file it costs what it costs on one core (+0.8 %). So it is the
+  packages: cutting groups by imports can save little, a common first part can.
+- Kernel time, medians of 7, no other build of ours beside it: one core user 1.56 s, sys 0.21 s; three groups user 1.95 s, sys 0.81 s
+  (0.5 to 2.6). Two calls cost 30 to 60 times more once several threads run (TLB shootdowns in the VM): glibc's heaps for
+  the other threads grow by `mprotect` (1,250 calls; with `glibc.malloc.top_pad=67108864` 12 calls and sys 0.50 s), and
+  Blood's runtime gives back 16 KB slab chunks with `madvise(MADV_DONTNEED)` (`std.rt.slab_chunk_drop`,
+  `slab_abandon_all`, `slab_retire`: 780 calls, 506 on one core). For Blood: keep or batch freed slab chunks.
+  `BLOOD_RT_NOCACHE=1` drops the madvise but costs more user time. Windows has neither, which may be why #169 saw +7 % CPU there.
+- `server/content/brains.ts` alone is 15 % of checking: no split by nodes evens that out.
+- How early one core meets the packages, medium (large): after 3,000 nodes of the program 43 % (28 %) of the declarations
+  whose types it will make, after 6,000 60 % (38 %), after 12,000 61 % (39 %); 12 % (3 %) of checking done by then.
+  Large repeats less: its checking is x1.05 in 3 groups.
+- Weights from the files alone do not even the groups out on medium: with JSX at 3 or 4 nodes, or literals at half,
+  the costliest of 3 groups stays 1.16 to 1.19 times the mean (1.18 by nodes); split by the true cost it would be 1.00.
+  Ranges given out at run time would, but give up "never from how busy the machine is": not decided.
+- Printing is 39 of 359 ms of lowering on medium, 67 of 815 on large: not worth a core of its own.
+- **Tried and dropped: a common first part.** The first group checks the program's first files alone (a twentieth of it, or
+  6,000 nodes), and the other groups begin from a clone of its checker. It does what it should: 10 % fewer allocations of
+  checking on medium, large repeats 1.02x instead of 1.05x. But nothing shows in the time, and memory gets worse, as every
+  clone carries the common part. Against 3 groups without it (Blood 0.0.19, medians, interleaved): user time on medium
+  -11 %, -1.5 % and, in the longest series (15 runs), +9 %, with wall 1.231 → 1.431 s; large 3.786 → 3.989 s and
+  3.665 → 4.123 s; peak on medium 152 → 159 MiB, on large 1.37x → 1.42x one core. Not worth trying again unless a checker
+  can share what it has made instead of copying it.
+  The series that gave -1.5 % on medium and 3.665 → 4.123 s on large may have run beside other builds: do not rely on it.
+  The others say the same.
+- Noise: the very same work on the first group's thread took 0.22 to 1.26 s of CPU from run to run, and its minimum is
+  what one core takes. With several threads a median cannot judge 5 %: compare minimums too, and do 15 runs or more.
