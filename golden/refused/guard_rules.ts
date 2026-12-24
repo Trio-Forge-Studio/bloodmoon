@@ -54,15 +54,15 @@ function as(a: unknown): asserts a {} (as)(u);
 function as(a: unknown): asserts a {} (as as typeof as)(u);
 function as(a: unknown): asserts a {} function f(as2: typeof as) { as2(u); }
 function as(a: unknown): asserts a {} function f(as2 = as) { as2(u); }
-const g: (a: unknown) => a is string = (a: unknown): a is number => true; // wording: why the guards do not agree
+const g: (a: unknown) => a is string = (a: unknown): a is number => true;
 const g: (a: unknown) => a is string | number = (a: unknown): a is number => true;
 const g: (a: unknown) => a is number = (a: unknown) => true;
 const g: (a: unknown) => a is number = a => typeIs(a, "number");
-const g: (a: unknown) => a is number = a => typeIs(a, "string"); // wording: why the guards do not agree
+const g: (a: unknown) => a is number = a => typeIs(a, "string");
 const g: (a: unknown) => boolean = (a: unknown): a is number => true;
-const g: (a: unknown, c: unknown) => a is number = (a: unknown, c: unknown): c is number => true; // wording: why the guards do not agree
+const g: (a: unknown, c: unknown) => a is number = (a: unknown, c: unknown): c is number => true;
 const g: (a: unknown, c: unknown) => a is number = (x: unknown, c: unknown): x is number => true;
 const g: (a: unknown) => asserts a is number = (a: unknown): a is number => true;
-interface A { m(): this is { a: 1 } } interface B { m(): this is { b: 1 } } declare const a: A; const x: B = a; // wording: why the guards do not agree, and how a type is shown
+interface A { m(): this is { a: 1 } } interface B { m(): this is { b: 1 } } declare const a: A; const x: B = a;
 nums.filter((x): x is string => true);
 nums.filter((x): x is 1 => x === 1).push(2);

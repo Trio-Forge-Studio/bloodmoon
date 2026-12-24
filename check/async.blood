@@ -167,7 +167,7 @@ priv fn Checker.or_promise(mut c: Checker, a: syntax.Ast, expr: u32, wanted: Opt
     .Some(c.t.union([plain, c.promise_of(plain)]))
 }
 
-priv fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data is .Func { mods, .. } { mods } else { syntax.Mods {} } }
+pub fn mods_of(a: syntax.Ast, func: u32) -> syntax.Mods { if a.nodes[func].data is .Func { mods, .. } { mods } else { syntax.Mods {} } }
 
 /// What `return` must give in `func`, when its callers are to get `ty`.
 pub fn Checker.inner_return(mut c: Checker, a: syntax.Ast, func: u32, ty: Option<u32>) -> Option<u32> {
@@ -184,7 +184,7 @@ pub fn Checker.returnable(mut c: Checker, a: syntax.Ast, func: u32, ty: u32) -> 
     let kept: Vec<u32> = []
     for p in c.t.parts(ty) {
         let open = p == ANY || p == UNKNOWN || p == VOID || c.t.kinds[p] is .Param { .. } | .Access { .. } | .Cond { .. }
-        if open || (if steps { c.takes_generator(a, p) } else { c.unpromised(a, p) != p }) { kept.push(p) }
+        if open || (if steps { c.takes_generator(a, p, mods_of(a, func).is_async) } else { c.unpromised(a, p) != p }) { kept.push(p) }
     }
     if kept.len() == 0 { .None } else { .Some(c.t.union(kept)) }
 }
@@ -248,7 +248,10 @@ pub fn returned_expr(a: syntax.Ast, func: u32, expr: u32) -> u32 {
 
 /// Reports a return type an async function or a generator cannot have.
 pub fn Checker.check_return_type(mut c: Checker, a: syntax.Ast, func: u32, node: u32, ty: u32) {
-    if is_generator(a, func) { c.check_generator_type(a, node, ty) }
+    if is_generator(a, func) {
+        c.check_generator_type(a, node, ty, mods_of(a, func).is_async)
+        return
+    }
     if !mods_of(a, func).is_async { return }
     if c.t.kinds[ty] is .Ref { sym, .. } && sym == c.promise_sym {
         let settled = c.unpromised(a, ty)
