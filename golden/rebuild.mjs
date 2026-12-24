@@ -103,7 +103,7 @@ class Watcher {
 const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
-function edit(dir, first, cases, n) {
+function edit(dir, first, cases, n, isWrong) {
 	const all = files(dir);
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);
 	const out = isMade;
@@ -145,14 +145,6 @@ function edit(dir, first, cases, n) {
 		},
 		() => change(pick(own)),
 		() => change(pick(own)),
-		// What other files see of one: a type, a name, or what a function gives.
-		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
-		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
-		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
-		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
-		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
-		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
-		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 		() => {
 			const f = pick(own);
 			return [`touch ${f}`, side => fs.utimesSync(path.join(side, f), n, n)];
@@ -197,15 +189,25 @@ function edit(dir, first, cases, n) {
 			return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
 		},
 	];
+	// What other files see of one: a type, a name, or what a function gives.
+	const seen = [
+		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
+		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
+		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
+		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
+		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
+		() => swap("another optional", /\w+(?=: )/g, t => `${t}?`),
+		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
+	];
 	// Back to the project as it was, before all of it is too broken to compile.
-	if (n % 7 === 0 || code.length === 0) {
+	if (n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
 		return ["everything back", side => {
 			for (const f of own) if (!first.has(f)) gone(f)(side);
 			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build") put(f, t)(side);
 			for (const f of ["node_modules/added", "src/node_modules"]) gone(f)(side);
 		}];
 	}
-	return pick(kinds)();
+	return pick(below(2) === 0 ? seen : kinds)();
 }
 
 let wrong = 0;
@@ -241,8 +243,9 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	const past = [];
 	let stood = 0;
 	let good = 0;
+	let isWrong = false;
 	for (let n = 1; n <= steps; n++) {
-		const [what, apply] = edit(again, first, cases, n);
+		const [what, apply] = edit(again, first, cases, n, isWrong);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
@@ -274,7 +277,8 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 			differs = compare();
 		}
 		if (watches ? builds === watcher.builds : before === stamps()) stood++;
-		if (said[1].startsWith("0\n")) good++;
+		isWrong = !said[1].startsWith("0\n");
+		if (!isWrong) good++;
 		if (said[0] === said[1] && differs.length === 0) continue;
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
