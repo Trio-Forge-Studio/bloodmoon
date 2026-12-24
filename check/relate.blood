@@ -70,6 +70,7 @@ pub struct Relating {
     pub mark_names: Vec<str> = []
     /// Set when a comparison went through a type whose variance cannot be trusted.
     pub unreliable: bool = false
+    pub in_variances: bool = false
     /// By object literal type: itself without its freshness, and widened.
     pub regulars: Map<u32, u32> = Map.new()
     pub widened: Map<u32, u32> = Map.new()
@@ -93,6 +94,11 @@ pub fn Checker.related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u
     out != NO
 }
 
+/// `related`, asked while signatures are compared: what is being compared around it holds.
+pub fn Checker.still_related(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u32) -> bool {
+    from == to || c.relate(a, rel, from, to, BOTH_SIDES, 0) != NO
+}
+
 /// Whether `from` takes its part in fitting an intersection that holds `to`.
 pub fn Checker.fits_part(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
     let rel = c.r.told
@@ -114,25 +120,26 @@ pub fn Checker.sig_fits(mut c: Checker, a: syntax.Ast, have: u32, want: u32, cal
 
 /// Compares two types for an operator, as part of the comparison that asked it.
 pub fn Checker.fits(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
-    c.fits_by(a, from, to, BOTH_SIDES)
+    c.fits_by(a, from, to, BOTH_SIDES, 0)
 }
 
 /// The same where `to` is still what was asked for, and `from` was worked out.
-pub fn Checker.fits_from(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, FROM_SIDE) }
+pub fn Checker.fits_from(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, FROM_SIDE, 0) }
 
-pub fn Checker.fits_to(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, TO_SIDE) }
+pub fn Checker.fits_to(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, TO_SIDE, 0) }
 
-priv fn Checker.fits_by(mut c: Checker, a: syntax.Ast, from: u32, to: u32, sides: u8) -> bool {
+/// The same, where `state` says whether `to` is a part of an intersection.
+pub fn Checker.fits_by(mut c: Checker, a: syntax.Ast, from: u32, to: u32, sides: u8, state: u8) -> bool {
     let rel = c.r.now.rel
-    let out = c.relate(a, rel, from, to, sides, 0)
+    let out = c.relate(a, rel, from, to, sides, state)
     if out != NO { c.r.now.partial = std.num.min(c.r.now.partial, out) }
     out != NO
 }
 
 /// What an operator makes of the pair, if either type is one.
-pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<u8> {
+pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32, state: u8) -> Option<u8> {
     let before = std.mem.replace(mut c.r.now.partial, YES)
-    let found = c.op_fits(a, x, y)
+    let found = c.op_fits(a, x, y, state)
     let sure = std.mem.replace(mut c.r.now.partial, before)
     if c.t.kinds[x] is .Cond { .. } | .Mapped { .. } || c.t.kinds[y] is .Cond { .. } | .Mapped { .. } { c.r.unreliable = true }
     let .Some(fits) = found else { return .None }
@@ -164,8 +171,20 @@ pub fn Checker.normal(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
             c.reduced(a, plain)
         }
         .Inter(_) => c.reduced(a, id)
+        .Tuple { .. } if c.has_open_spread(id) => c.normal_tuple(a, id)
         _ => id
     }
+}
+
+/// A tuple with its accesses worked out: `[...{ [K in T]: [a: X] }[T]]` is `[a: X]`.
+priv fn Checker.normal_tuple(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    let kind = c.t.kinds[id].clone()
+    let .Tuple { items, form } = kind else { return id }
+    let out: Vec<u32> = []
+    for i in items { out.push(if c.t.kinds[i] is .Access { .. } { c.normal(a, i) } else { i }) }
+    if out == items { return id }
+    let same = c.t.forms[form].clone()
+    c.tuple_type(a, out, same)
 }
 
 /// Anything with members, parts or a type parameter in it.
@@ -531,7 +550,7 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
         return NO
     }
     if c.relate_aliases(a, rel, x, y) { return YES }
-    if c.relate_operator(a, x, y) is .Some(out) { return out }
+    if c.relate_operator(a, x, y, state) is .Some(out) { return out }
     if c.t.is_waiting(x) || c.t.is_waiting(y) { return NO }
     let primitive = c.t.is_primitive(x)
     let shown = if x == NON_PRIMITIVE { DEFINED } else if source is .Tuple { .. } { x } else { c.apparent(a, x) }
@@ -747,6 +766,10 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
     let name = c.b.syms[sym].name.clone()
     let out: Vec<u8> = []
     let outer = c.r.unreliable
+    // What is being worked out around this is asked anew: `Value = f(this).x` in the class itself.
+    let asked = c.f.asks_from
+    if !c.r.in_variances { c.f.asks_from = c.f.asks.len() }
+    let inside = std.mem.replace(mut c.r.in_variances, true)
     for i in 0..formal.len() {
         if c.written_variance(a, formal[i]) is .Some(how) {
             out.push(how)
@@ -771,6 +794,8 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
         if c.r.unreliable { how |= UNRELIABLE }
         out.push(how)
     }
+    c.r.in_variances = inside
+    c.f.asks_from = asked
     c.r.unreliable = outer
     c.r.variances.insert(sym, out.clone())
     out

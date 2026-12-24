@@ -257,7 +257,7 @@ priv fn Bound.half_exported(mut b: Bound, a: syntax.Ast, s: u32, sym: u32, text:
 }
 
 /// A symbol for what `export default` gives without naming it.
-priv fn Bound.unnamed(mut b: Bound, node: u32, kind: SymKind) -> u32 {
+pub fn Bound.unnamed(mut b: Bound, node: u32, kind: SymKind) -> u32 {
     let sym = b.syms.len().to_u32()
     b.syms.push(Symbol { name: "default", kind, decls: [node], exported: true, home: NO_SYM, assigned: false, lib: false })
     b.of[node] = sym
@@ -275,9 +275,20 @@ priv fn Bound.export_value(mut b: Bound, a: syntax.Ast, s: u32, expr: u32, name:
             if e.ty == NO_SYM { e.ty = b.scopes[i].types.lookup(text) ?? NO_SYM }
             if e.space == NO_SYM { e.space = b.scopes[i].spaces.lookup(text) ?? NO_SYM }
         }
+        if name == "default" && b.is_hidden_by_type(e) { e.value = NO_SYM }
     }
     if e.value == NO_SYM && e.ty == NO_SYM && e.space == NO_SYM { e.value = b.unnamed(s, .Const) }
     b.add_export(a, mut out, move e)
+}
+
+/// Whether `export default x` finds a type of the file before an exported `x`: TypeScript looks at
+/// what the file keeps to itself first.
+priv fn Bound.is_hidden_by_type(b: Bound, e: Export) -> bool {
+    if e.value == NO_SYM || !b.syms[e.value].exported || b.syms[e.value].kind is .Import { return false }
+    for own in [e.ty, e.space] {
+        if own != NO_SYM && own != e.value && !b.syms[own].exported && !b.syms[own].lib && !(b.syms[own].kind is .Import) { return true }
+    }
+    false
 }
 
 priv fn Bound.add_export(mut b: Bound, a: syntax.Ast, mut out: Exports, move e: Export) {
@@ -703,7 +714,9 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
         .ExportDefault(expr) | .ExportEquals(expr) => {
             b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
-            if a.nodes[expr].data is .Ident(text) && b.find(text, .Value) is .None && b.find(text, .Type) is .Some(sym) {
+            let hidden = a.nodes[id].data is .ExportDefault(_) && a.nodes[expr].data is .Ident(text) &&
+                b.is_hidden_by_type(Export { name: "default", node: id, value: b.find(text, .Value) ?? NO_SYM, ty: b.find(text, .Type) ?? NO_SYM })
+            if a.nodes[expr].data is .Ident(text) && (hidden || b.find(text, .Value) is .None) && b.find(text, .Type) is .Some(sym) {
                 let _ = b.follow(a, expr, sym, .Type)
                 return true
             }
