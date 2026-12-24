@@ -83,6 +83,22 @@ priv fn Checker.has_as_base(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mu
     false
 }
 
+/// The interface of the circle `sym` is in that is declared first, or `sym`. TypeScript checks
+/// that one first, so it is the one that loses its base, whatever was asked for before.
+pub fn Checker.first_of_circle(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
+    if !(c.b.syms[sym].kind is .Interface) { return sym }
+    let round: Set<u32> = Set.new()
+    if !c.leads_to(a, sym, sym, mut round) { return sym }
+    let first = sym
+    let near: Set<u32> = Set.new()
+    let _ = c.leads_to(a, sym, NO_SYM, mut near)
+    for other in near.items_view() {
+        let back: Set<u32> = Set.new()
+        if c.b.syms[other].kind is .Interface && c.b.syms[other].decls[0] < c.b.syms[first].decls[0] && c.leads_to(a, other, sym, mut back) { first = other }
+    }
+    first
+}
+
 /// What the interfaces declared as `sym` extend, without what leads back to `sym`.
 pub fn Checker.straight_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -149,8 +165,6 @@ priv fn Checker.check_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
 priv fn Checker.goes_round(mut c: Checker, a: syntax.Ast, sym: u32, node: u32) -> bool {
     let seen: Set<u32> = Set.new()
     if !c.leads_to(a, sym, sym, mut seen) { return false }
-    // The first of a circle to be checked is the one that loses its base.
-    if c.b.syms[sym].kind is .Interface { let _ = c.bases_of(a, sym, c.formal(a, sym)) }
     if !(c.b.syms[sym].kind is .Class && c.extends_itself(a, sym)) {
         c.report(node, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.")
     }
