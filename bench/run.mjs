@@ -16,7 +16,7 @@ const [mode, only] = process.argv.slice(2);
 // of its own, from a copy of the sources.
 const build = path.join(out, "build");
 fs.mkdirSync(build, { recursive: true });
-for (const dir of ["syntax", "library", "check", "lower", "luau", "bench"]) {
+for (const dir of ["syntax", "library", "rbxts", "check", "lower", "luau", "bench"]) {
 	fs.mkdirSync(path.join(build, dir), { recursive: true });
 	const names = fs.readdirSync(path.join(root, dir)).filter(f => f.endsWith(".blood"));
 	for (const f of fs.readdirSync(path.join(build, dir))) if (!names.includes(f)) fs.unlinkSync(path.join(build, dir, f));
