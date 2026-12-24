@@ -53,6 +53,23 @@ test "import attributes ask for a type the library lacks" {
     assert made is .Err(why) && why.contains("TS2318: Cannot find global type 'ImportAttributes'.")
 }
 
+fn same_names(value: u64) -> str { "export interface Deep { a: $value }\nexport enum E { A = $value }\nclass Own { a = '$value'; private z = 1; }\nexport { Own as Out };\nexport default class Def { private y = 1; }" }
+
+test "types with one name are told apart by their files" {
+    let use = "import One, { type Deep, E, type Out } from './a';\nimport Two, * as B from './b';\ndeclare const x: any;\nexport const v: Deep = x as B.Deep;\nexport const w: { o: One } = x as { o: Two };\nexport const n: string = E.A;\nexport const o: Out = x as B.Out;"
+    let a = match read(syntax.Ast.new(), [Source { path: "a.ts", text: same_names(1) }, Source { path: "b.ts", text: same_names(2) }, Source { path: "c.ts", text: use }]) {
+        .Ok(tree) => move tree
+        .Err(_) => syntax.Ast.new()
+    }
+    a.files[2].links.insert("./a", 0)
+    a.files[2].links.insert("./b", 1)
+    let why = std.text.join([d.text.clone() for d in check.check(a).diags], "\n")
+    assert why.contains("Type 'import(\"b\").Deep' is not assignable to type 'import(\"a\").Deep'.")
+    assert why.contains("Type '{ o: import(\"b\").default; }' is not assignable to type '{ o: import(\"a\").default; }'.")
+    assert why.contains("Type 'import(\"a\").E' is not assignable to type 'string'.")
+    assert why.contains("Type 'import(\"b\").Out' is not assignable to type 'import(\"a\").Out'.")
+}
+
 test "`@ts-nocheck` leaves syntax errors alone" {
     assert compile(syntax.Ast.new(), "t.ts", "// @ts-nocheck\nlet b: string = 1;\nlet a = ;") is .Err(why) && why.contains("t.ts:3:9: error TS1109: Expression expected.") && !why.contains("TS2322")
 }
