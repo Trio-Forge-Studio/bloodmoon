@@ -5,9 +5,37 @@ pub fn Parser.decorators(mut p: Parser) -> Vec<u32> fails { Syntax } {
     let out: Vec<u32> = []
     let outer = p.decorator
     p.decorator = .Some(p.depth)
-    while p.eat(.At) { out.push(p.postfix()?) }
+    while p.eat(.At) { out.push(if p.lost_await() { p.after_await()? } else { p.postfix()? }) }
     p.decorator = outer
     out
+}
+
+/// Whether the decorator here opens with an `await`, which is none.
+priv fn Parser.lost_await(p: Parser) -> bool {
+    if !p.words.params { return p.keeps_await() }
+    p.at_word("await") && (p.words.outer_awaits || (p.words.outer_top && !p.words.ambient && p.in_module()))
+}
+
+/// Whether the word here is an `await` that cannot be a name.
+pub fn Parser.keeps_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || (!p.words.nested && !p.words.ambient && p.in_module())) }
+
+/// Steps over what comes before the class behind `extends await`. At the top of a file TypeScript
+/// reads the statement again and ends no list then.
+priv fn Parser.skip_await(mut p: Parser) {
+    if p.words.awaits || !p.keeps_await() { return }
+    while !(p.at(.Eof) || p.at(.LBrace) || p.at(.Comma)) {
+        p.error(1109, "Expression expected.")
+        p.pos += 1
+        if p.starts_operand(0) && !p.at(.Lt) { return }
+    }
+}
+
+/// What goes on behind that `await`.
+priv fn Parser.after_await(mut p: Parser) -> u32 fails { Syntax } {
+    p.error(1109, "Expression expected.")
+    p.pos += 1
+    let none = p.missing()
+    p.postfix_of(none)?
 }
 
 /// A statement that opens with `@`.
@@ -62,6 +90,7 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
         let named = p.behind()
         let count: u64 = 0
         let clause = p.open_list(.Bases)
+        if is_base { p.skip_await() }
         while p.more() {
             let at = p.pos
             if is_base {
@@ -186,9 +215,9 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         let key = p.prop_key()?
         let func = p.function_rest(from, .Method, .None, Mods {})?
         let known = p.later.len()
-        p.check_marks(marks, .Accessor, (p.ast.nodes[key].start, p.ast.nodes[key].end), open)
+        if !(decorators.len() > 0 && p.ast.is_private_name(key)) { p.check_marks(marks, .Accessor, (p.ast.nodes[key].start, p.ast.nodes[key].end), open) }
         if p.later.len() == known { p.check_accessor(key, func, is_get, mods.is_abstract) }
-        return p.finish(from, .Accessor { key, func, is_get, mods })
+        return p.finish(from, .Accessor { key, func, is_get, decorators: move decorators, mods })
     }
     let key: u32 = 0
     if p.tok() is .Word | .Str | .Num | .LBracket | .Hash {
@@ -200,14 +229,16 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         key = p.missing()
     }
     let place = (p.ast.nodes[key].start, p.ast.nodes[key].end)
+    // Decorators before `#x` are an error, and TypeScript looks at the first one only.
+    let unmarked = decorators.len() > 0 && p.ast.is_private_name(key)
     let opt = p.eat(.Question)
     if opt && mods.accessor && !(p.at(.LParen) || p.at(.Lt)) { p.late(p.toks[p.pos - 1].start, p.toks[p.pos - 1].end, 1276, "An 'accessor' property cannot be declared optional.") }
     if made.is_gen || p.at(.LParen) || p.at(.Lt) {
         let func = p.function_rest(from, .Method, .None, made)?
-        p.check_marks(marks, .Method, place, open)
+        if !unmarked { p.check_marks(marks, .Method, place, open) }
         return p.finish(from, .CMethod { key, opt, func, decorators: move decorators, mods })
     }
-    p.check_marks(marks, .Field, place, open)
+    if !unmarked { p.check_marks(marks, .Field, place, open) }
     let mark = p.toks[p.pos]
     let definite = !opt && !p.newline() && p.eat(.Bang)
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
@@ -280,6 +311,7 @@ pub fn Parser.new_callee(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
     loop {
         if p.eat(.Dot) {
+            p.no_member(left)
             let name = p.member_name()
             left = p.extend(left, .Member { object: left, name: move name, opt: false })
         } else if p.eat(.LBracket) {
@@ -289,6 +321,12 @@ pub fn Parser.new_callee(mut p: Parser) -> u32 fails { Syntax } {
         } else if p.at(.Bang) && !p.newline() {
             p.pos += 1
             left = p.extend(left, .NonNull(left))
+        } else if p.tok() is .TplWhole | .TplHead {
+            if p.ast.nodes[left].data is .Applied { expr, type_args } { left = p.tagged(expr, type_args.clone())? } else { left = p.tagged(left, [])? }
+        } else if p.at(.Lt) {
+            let given = p.value_type_args()
+            let .Some(type_args) = given else { return left }
+            left = p.extend(left, .Applied { expr: left, type_args })
         } else {
             return left
         }

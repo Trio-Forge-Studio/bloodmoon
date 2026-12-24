@@ -1,0 +1,57 @@
+# Installs Blood, Node and a C compiler for a job of checks.yml, and the packages of package.lock.
+name: Blood
+description: Blood with everything it needs to build and test Bloodmoon
+
+inputs:
+  version:
+    description: The version of Blood that package.lock is made with
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+    # The installers check what they install against its SHA-256. Clang is a part of both images.
+    # A merge waits for these jobs, so a server that does not answer once is asked again.
+    - name: Install Blood
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        BLOOD: ${{ inputs.version }}
+      run: |
+        install() {
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh" &&
+            sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
+        }
+        for wait in 5 15 45 0; do
+          install && break
+          [ "$wait" != 0 ] || exit 1
+          sleep "$wait"
+        done
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        /usr/bin/clang-18 --version
+        echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
+    - name: Install Blood
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        BLOOD: ${{ inputs.version }}
+      run: |
+        foreach ($wait in 5, 15, 45, 0) {
+          try {
+            Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP/install.ps1"
+            & "$env:RUNNER_TEMP/install.ps1" -Version $env:BLOOD -NoPathUpdate
+            break
+          } catch {
+            if ($wait -eq 0) { throw }
+            Start-Sleep $wait
+          }
+        }
+        "$env:LOCALAPPDATA/Programs/Blood/bin" >> $env:GITHUB_PATH
+        & 'C:\Program Files\LLVM\bin\clang.exe' --version
+        'BLOOD_CC=C:\Program Files\LLVM\bin\clang.exe' >> $env:GITHUB_ENV
+    - name: Fetch the packages
+      shell: bash
+      run: blood pkg fetch

@@ -1,10 +1,21 @@
-# What every pull request and every commit on main has to pass: `blood check`, `blood lint` and
-# `blood test`. It runs the code of a pull request, also of a stranger's, so it only reads the
-# repository, and has no secret to give away. Keep it on `pull_request`, never `pull_request_target`.
+# What every pull request has to pass, and every commit on main: `blood check` and `blood lint`,
+# `blood test` on Linux and on Windows, a run of the fixtures' Luau, and the same output as
+# roblox-ts for its own tests and for the benchmark game. It runs the code of a pull request, also
+# of a stranger's, so it only reads the repository, and has no secret to give away. Keep it on
+# `pull_request`, never `pull_request_target`.
+#
+# A draft only gets the first job, since GitHub runs 20 jobs at once for all of us. The others come
+# when it is marked ready, or by hand for any branch: `gh workflow run checks.yml --ref BRANCH`.
+#
+# The programs they build are artifacts of the run for a day: `gh run download RUN -n
+# bloodmoon-linux`, or `-n bloodmoon-windows`. Never run that of a stranger's pull request.
 name: Checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # A pull request in the merge queue, on top of main and of those before it.
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -12,46 +23,144 @@ on:
 permissions:
   contents: read
 
+# A newer push of a branch stops what still runs for the one before. Every commit on main is
+# checked to its end, and so is each entry of the merge queue, which has a ref of its own.
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.ref }}${{ github.ref == 'refs/heads/main' && github.sha || '' }}
   cancel-in-progress: true
 
 env:
   # The version of Blood that package.lock is made with.
   BLOOD: "0.0.22"
+  # The programs run on other machines too, so they use no instruction that some do not have.
+  BLOOD_CPU: x86-64
+  # What golden/run.mjs runs Luau with, and the SHA-256 of its lune-VERSION-linux-x86_64.zip.
+  LUNE_VERSION: "0.11.0"
+  LUNE_SHA256: 5a0ea32c3e13e5e3b1dc415c2056bcfe44258b3a811dcd473c50e3b437d10f72
 
+# The rule on main asks for these jobs by their names: change a name there first. A job that is left
+# out counts as passed, so it goes by another name for a draft.
 jobs:
   blood:
-    # The rule on main asks for a job of this name: change it there first.
     name: blood check, lint, test
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/blood
         with:
-          node-version: 24
-      # The installer checks what it installs against its SHA-256. Clang 18 is a part of the image.
-      # A merge waits for this job, so a server that does not answer once is asked again.
-      - name: Install Blood
-        run: |
-          install() {
-            curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh" &&
-              sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
-          }
-          for wait in 5 15 45 0; do
-            install && break
-            [ "$wait" != 0 ] || exit 1
-            sleep "$wait"
-          done
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-          /usr/bin/clang-18 --version
-          echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
-      - run: blood pkg fetch
+          version: ${{ env.BLOOD }}
       - run: blood check
       - run: blood lint
       # The tests compile with the declarations of the stock roblox-ts that this installs.
+      - run: node oracle/setup.mjs
+      - run: blood test
+      # These two come last, so that whatever happens to them, `blood test` has had its say.
+      - name: Install Lune
+        run: |
+          for wait in 5 15 45 0; do
+            curl -fsSL "https://github.com/lune-org/lune/releases/download/v$LUNE_VERSION/lune-$LUNE_VERSION-linux-x86_64.zip" -o "$RUNNER_TEMP/lune.zip" && break
+            [ "$wait" != 0 ] || exit 1
+            sleep "$wait"
+          done
+          echo "$LUNE_SHA256  $RUNNER_TEMP/lune.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/lune.zip" -d "$RUNNER_TEMP/lune"
+          chmod +x "$RUNNER_TEMP/lune/lune"
+          echo "LUNE=$RUNNER_TEMP/lune/lune" >> "$GITHUB_ENV"
+      # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript. No build.
+      - run: node golden/run.mjs
+
+  same:
+    name: ${{ github.event.pull_request.draft && 'later' || 'same as roblox-ts' }}
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The commit of main that a pull request is merged with is the parent of what is checked.
+          fetch-depth: 2
+      - uses: ./.github/actions/blood
+        with:
+          version: ${{ env.BLOOD }}
+      - id: build
+        run: blood build -o bloodmoon
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloodmoon-linux
+          path: bloodmoon
+          retention-days: 1
+          if-no-files-found: error
+      # Red when a file that golden/conformance.txt has as the same no longer is.
+      - run: node golden/conformance.mjs --no-build
+      # On Linux it always compiles roblox-ts's side again: `inputs.txt` lists files in the order of
+      # Windows. So this also shows that what the repository has of roblox-ts is right.
+      - name: Is golden/conformance what roblox-ts makes?
+        run: |
+          git add --intent-to-add golden/conformance
+          git diff --exit-code --stat -- golden/conformance ':!golden/conformance/inputs.txt'
+      # Also when a step above is red: it says more of what is wrong. So does the next.
+      - run: node benchmark/check.mjs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      # Types made in another order put the members of a union in another order. Every commit on main
+      # keeps how many are right in each fixture, and a pull request is held against the main that it
+      # is merged with or, while that is still being checked, the one before. Only main writes this
+      # cache, and GitHub gives main nothing that a pull request has written, whatever that does.
+      - name: Which main to compare with
+        id: main
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: echo "commit=$(git rev-parse ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'HEAD^1' || 'HEAD' }})" >> "$GITHUB_OUTPUT"
+      - name: Find the order of its types
+        id: order
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref != 'refs/heads/main' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: order.json
+          key: order-${{ steps.main.outputs.commit }}
+          restore-keys: order-
+      - name: node oracle/order.mjs --compare
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          BLOODMOON: ${{ github.workspace }}/bloodmoon
+          MAIN: ${{ steps.order.outputs.cache-matched-key }}
+        run: |
+          against=()
+          if [ -f order.json ]; then
+            echo "Against main, $MAIN"
+            against=(--against order.json)
+          fi
+          node oracle/order.mjs --compare --save order.json "${against[@]}"
+      - name: Keep it
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: order.json
+          key: order-${{ steps.main.outputs.commit }}
+
+  windows:
+    name: ${{ github.event.pull_request.draft && 'later' || 'Windows' }}
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/blood
+        with:
+          version: ${{ env.BLOOD }}
+      - run: blood build -o bloodmoon.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloodmoon-windows
+          path: bloodmoon.exe
+          retention-days: 1
+          if-no-files-found: error
       - run: node oracle/setup.mjs
       - run: blood test

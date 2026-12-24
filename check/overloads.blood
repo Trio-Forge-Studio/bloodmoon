@@ -12,16 +12,17 @@ pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32)
     let declared: u64 = 0
     let exported: u64 = 0
     for d in decls {
-        let .Func { body, mods, .. } = a.nodes[d].data else { continue }
+        let .Func { mods, .. } = a.nodes[d].data else { continue }
         if mods.declared { declared += 1 }
         if mods.exported { exported += 1 }
         let first = whole is .None
-        if body is .Some(_) && !first {
+        let has_code = !lacks_code(a, d)
+        if has_code && !first {
             twice = true
         } else if last is .Some(before) && next_of(a, before) != Option<u32>.Some(d) {
             c.expect_implementation(a, before)
         }
-        if body is .Some(_) && first { whole = .Some(d) }
+        if has_code && first { whole = .Some(d) }
         last = if mods.declared { .None } else { .Some(d) }
     }
     if twice {
@@ -51,11 +52,11 @@ pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32)
     }
 }
 
-/// The statement after `id`.
+/// The statement after `id`, when nothing the parser left out stands between.
 priv fn next_of(a: syntax.Ast, id: u32) -> Option<u32> {
     let found = false
     for child in a.children(a.parent(id)) {
-        if found { return .Some(child) }
+        if found { return if a.adjoins(id, child) { .Some(child) } else { .None } }
         found = child == id
     }
     .None
@@ -70,7 +71,7 @@ priv fn Checker.expect_implementation(mut c: Checker, a: syntax.Ast, id: u32) {
     if next_of(a, id) is .Some(next) && a.nodes[next].data is .Func { name: .Some(name), body, .. } {
         // The next one is asked instead.
         if a.text(name) == mine { return }
-        if body is .Some(_) {
+        if body is .Some(b) && !a.is_absent(b) {
             c.report(name, 2389, "Function implementation name must be '$mine'.")
             return
         }

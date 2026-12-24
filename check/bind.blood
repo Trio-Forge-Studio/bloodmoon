@@ -96,6 +96,10 @@ pub struct Bound {
     pub mixed: Vec<Mixed> = []
     /// By alias of what is not there: the first name on its right, when nothing has it.
     pub adrift: Map<u32, u32> = Map.new()
+    /// Those of them whose first name is a namespace, but no value.
+    pub barred: Set<u32> = Set.new()
+    /// By alias that cannot be followed: the one it waits for.
+    pub alias_waits: Map<u32, u32> = Map.new()
     /// By symbol: the first of its namespaces that leaves a table at run time.
     pub tables: Map<u32, u32> = Map.new()
     /// The namespaces roblox-ts refuses to merge.
@@ -112,6 +116,8 @@ pub struct Bound {
     /// By function: the assignments that declare its properties, and the function of each.
     pub expandos: Map<u32, Vec<u32>> = Map.new()
     pub expando_of: Map<u32, u32> = Map.new()
+    /// By namespace: the statement that TypeScript takes for its declaration in place of its own.
+    pub moved_spaces: Map<u32, u32> = Map.new()
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
@@ -501,17 +507,16 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .Func { kind, name: own, type_params, params, ret, body, .. } => {
             for p in params {
-                if a.nodes[p].data is .Param { name, decorators, is_prop, .. } {
+                if a.nodes[p].data is .Param { decorators, is_prop, .. } {
                     b.visit_all(a, decorators)
                     if decorators.len() > 0 && !takes_decorators(a, id, p) {
-                        if a.nodes[name].data is .This { b.report(decorators[0], 1433, "Neither decorators nor modifiers may be applied to 'this' parameters.") } else {
-                            let at = a.at_sign(decorators[0])
-                            b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
-                        }
+                        let at = a.at_sign(decorators[0])
+                        b.diags.push(Diag { node: decorators[0], code: 1206, text: "Decorators are not valid here.", span: .Some((at, at + 1)) })
                     }
                     if is_prop && !(kind is .Ctor && body is .Some(whole) && !a.is_absent(whole)) { b.report(p, 2369, "A parameter property is only allowed in a constructor implementation.") }
                 }
             }
+            b.check_this_twice(a, params)
             b.push()
             if kind is .Expr && own is .Some(named) {
                 // A parameter may have the name of its function.
@@ -615,6 +620,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Assign { left, right, .. } => {
             b.visit(a, left)
             b.note_expando(a, id)
+            b.note_moved_spaces(a, id)
             b.visit(a, right)
             b.strict_name(a, a.skip_down(left))
             b.write(a, left)

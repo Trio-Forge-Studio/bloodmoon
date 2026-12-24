@@ -1068,7 +1068,8 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
             if ty is .Some(_) && is_real { c.expect_given(a, p, name, e, given, held) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
-        if rest { c.check_rest(a, p, held) }
+        // One without a type is a list of `any`, `?` or not.
+        if rest && (ty is .Some(_) || init is .Some(_)) { c.check_rest(a, p, held) }
         c.node_ty[p] = held
         if a.nodes[name].data is .Ident(_) { continue }
         c.bind_types(a, name, if c.f.raw_defaults.lookup(p) is .Some(both) && both.0 == held { both.1 } else { held })
@@ -1119,7 +1120,7 @@ pub fn Checker.is_unread(c: Checker, a: syntax.Ast, d: Diag) -> bool {
 }
 
 /// Whether the function `func` is only a signature.
-priv fn lacks_code(a: syntax.Ast, func: u32) -> bool {
+pub fn lacks_code(a: syntax.Ast, func: u32) -> bool {
     match a.nodes[func].data {
         .Func { body: .Some(b), .. } => a.is_absent(b)
         _ => true
@@ -1164,6 +1165,12 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     }
     let declared = c.funcs[top - 1].declared
     if c.f.sigs.lookup(c.funcs[top - 1].func) is .Some(sig) { let _ = c.ret_of(a, sig) }
+    // A getter that does not say what it gives gives what its setter takes.
+    let running = c.funcs[top - 1].func
+    if declared is .None && c.is_getter(a, running) && a.nodes[running].data is .Func { ret: .None, .. } {
+        let member = if a.nodes[a.parent(running)].data is .Accessor { .. } { a.parent(running) } else { a.parent(a.parent(running)) }
+        if setter_type(a, member) is .Some(ty) { declared = .Some(c.type_node(a, ty)) }
+    }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
         if is_setter(a, func) {
