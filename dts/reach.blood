@@ -21,6 +21,8 @@ priv struct Way {
     file: u32
     name: str
     spec: str
+    /// It is all that the file exports, by `export =`.
+    is_whole: bool = false
 }
 
 /// Text that names `sym` through the file that exports it. None when Bloodmoon is not sure of
@@ -32,9 +34,30 @@ pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning)
     let home = a.file_of(decl).to_u32()
     if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if s.home != check.NO_SYM {
+        // What is in the namespace a file is, is in what importing that file gives.
+        if w.way_to(a, s.home, .Space) is .Some(up) && up.is_whole { return .Some("${w.imported(a, up)}.${s.name}") }
         let .Some(outer) = w.reach(a, s.home, .Space) else { return .None }
         return .Some("$outer.${s.name}")
     }
+    let .Some(way) = w.way_to(a, sym, what) else { return .None }
+    if way.name == "" { return .None }
+    .Some("${w.imported(a, way)}.${way.name}")
+}
+
+/// `import("./file")` for the file of a way.
+priv fn Writer.imported(w: Writer, a: syntax.Ast, way: Way) -> str {
+    let path = a.files[way.file].path
+    let shown = if w.naming.by_place && w.inside == 0 && !in_package(path) { place_of(a.files[w.file].path, path, true) } else { way.spec.clone() }
+    "import(${quoted(shown, true)})"
+}
+
+/// The file TypeScript would name `sym` through. `sym` is in no namespace.
+priv fn Writer.way_to(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<Way> {
+    let s = w.c.b.syms[sym].clone()
+    if s.kind is .TypeParam || s.decls.len() == 0 || s.home != check.NO_SYM { return .None }
+    let decl = s.decls[0]
+    let home = a.file_of(decl).to_u32()
+    if home.to_u64() == w.file || !(a.files[home].origin is .Module | .Package) { return .None }
     if a.nodes[decl].data is .File(_) || home_of(a, decl) != a.files[home].root { return .None }
     let .Some(own) = w.way(a, home, sym, what) else { return .None }
     let ways: Vec<Way> = [own]
@@ -59,10 +82,8 @@ pub fn Writer.reach(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning)
             ties = true
         }
     }
-    if ties || ways[best].name == "" { return .None }
-    let to = ways[best].file
-    let shown = if w.naming.by_place && w.inside == 0 && !in_package(a.files[to].path) { place_of(a.files[w.file].path, a.files[to].path, true) } else { ways[best].spec.clone() }
-    .Some("import(${quoted(shown, true)}).${ways[best].name}")
+    if ties { return .None }
+    .Some(ways[best].clone())
 }
 
 /// What `file` exports `sym` as, if it does. The name is "" when there is more than one, or when
@@ -73,7 +94,7 @@ priv fn Writer.way(w: Writer, a: syntax.Ast, file: u32, sym: u32, what: check.Me
         let seen: Vec<(u32, str)> = []
         let t = w.c.b.exported(file, check.EQUALS, mut seen)
         if t.value != sym && t.ty != sym && t.space != sym { return .None }
-        return .Some(Way { file, name: "", spec: w.spec_of(a, file) })
+        return .Some(Way { file, name: "", spec: w.spec_of(a, file), is_whole: true })
     }
     for name in w.c.b.names_of(file) {
         let seen: Vec<(u32, str)> = []
