@@ -224,8 +224,14 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
                 e.value = b.scopes[top].values.lookup(text) ?? NO_SYM
                 e.ty = b.scopes[top].types.lookup(text) ?? NO_SYM
                 e.space = b.scopes[top].spaces.lookup(text) ?? NO_SYM
+                // What has the name in another space is not exported with it.
+                let of_types = a.nodes[s].data is .Interface { .. } | .Alias { .. }
+                let of_values = a.nodes[s].data is .Var { .. } | .Func { .. }
+                if !implicit && of_types && e.value != NO_SYM && !b.syms[e.value].exported && e.value != e.ty { e.value = NO_SYM }
+                if !implicit && of_values && e.ty != NO_SYM && !b.syms[e.ty].exported && e.ty != e.value { e.ty = NO_SYM }
+                let half = !implicit && b.half_exported(a, s, e.ty, text)
                 for sym in [e.value, e.ty] {
-                    if sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
+                    if !half && sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
                         b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
                     }
                 }
@@ -233,6 +239,19 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
             }
         }
     }
+}
+
+/// Whether only some declarations of the interface or class `sym` are exported. Reports each of
+/// them, at `s`, the first that is.
+priv fn Bound.half_exported(mut b: Bound, a: syntax.Ast, s: u32, sym: u32, text: str) -> bool {
+    if sym == NO_SYM || !(b.syms[sym].kind is .Interface | .Class) { return false }
+    let decls = b.syms[sym].decls.clone()
+    if decls.all({ d => declares(a, d).1.exported }) { return false }
+    if (decls.find_index({ d => declares(a, d).1.exported }) ?? 0) != (decls.find_index({ d => d == s }) ?? 0) { return true }
+    for d in decls {
+        for n in declares(a, d).0 { b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.") }
+    }
+    true
 }
 
 /// A symbol for what `export default` gives without naming it.
@@ -429,8 +448,11 @@ pub fn Bound.exported(b: Bound, file: u32, name: str, mut seen: Vec<(u32, str)>)
         let parts = [(e.value, Meaning.Value), (e.ty, Meaning.Type), (e.space, Meaning.Space)]
         for p in parts {
             if p.0 == NO_SYM { continue }
-            let own = b.part(p.0, p.1, mut seen)
-            if own.type_only != TypeOnly.No { t.type_only = own.type_only }
+            // A value and a type of one name take the same way, which is no circle.
+            let way = seen.clone()
+            let own = b.part(p.0, p.1, mut way)
+            // A value beside an imported type of the same name is still a value.
+            if own.type_only != TypeOnly.No && (p.1 is .Value || e.value == NO_SYM) { t.type_only = own.type_only }
             if own.lost { t.lost = true }
             match p.1 {
                 .Value => { t.value = own.value }

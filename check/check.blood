@@ -265,26 +265,14 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     }
     let params = c.params_of(a, sym)
     let formal = c.type_param_types(a, params)
-    let least: u64 = 0
-    for i in 0..params.len() {
-        if c.fallback_of(a, params[i]) is .Some(ty) {
-            if i == given.len() {
-                // A default may name the parameters before it.
-                let raw = c.default_type(a, params[i], ty)
-                given.push(c.subst(a, raw, formal[0..i].to_vec(), given))
-            }
-        } else {
-            least = i + 1
-        }
-    }
-    if given.len() < least || given.len() > params.len() {
-        let shown = name.clone()
-        // TypeScript names an alias alone.
-        if !(a.nodes[decl].data is .Alias { .. }) { shown = "$name<${std.text.join([c.b.syms[c.name_sym(a, p)].name.clone() for p in params], ", ")}>" }
+    if c.with_defaults(a, formal, given) is .Some(all) {
+        given = move all
+    } else {
+        let shown = "$name<${std.text.join([c.b.syms[c.name_sym(a, p)].name.clone() for p in params], ", ")}>"
         if params.len() == 0 {
             c.report(id, 2315, "Type '$name' is not generic.")
         } else {
-            c.wrong_args(id, shown, least, params.len())
+            c.wrong_args(id, if a.nodes[decl].data is .Alias { .. } { name } else { shown }, c.fewest_type_args(a, formal), params.len())
         }
         return ANY
     }
@@ -816,7 +804,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
         if site is .Some(s) { c.node_prop.insert(s, p.decl) }
         return c.read_type(p)
     }
-    if c.string_index(a, base) is .Some(ty) { return ty }
+    if c.index_by_name(a, base, name) is .Some(ty) { return ty }
     if c.no_global(a, node, base, name) { return ANY }
     if a.nodes[node].data is .Member { .. } && c.static_owner(a, base, name) is .Some(owner) {
         c.report_name(a, node, 2576, "Property '$name' does not exist on type '${c.shown(a, c.named_owner(a, node, base))}'. Did you mean to access the static member '$owner.$name' instead?")
@@ -847,7 +835,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if syntax.number_value(value) is .Some(n) && syntax.number_text(n) == value && c.prop(a, base, value) is .None && c.element_type(a, base) is .Some(_) {
             return c.index_type(a, id, base, index, c.t.num_lit(value, false))
         }
-        if c.prop(a, base, value) is .None && c.string_index(a, base) is .None { return c.no_index(a, id, base, index, by) }
+        if c.prop(a, base, value) is .None && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
         return c.member_type(a, id, base, value, .Some(id))
     }
     if kind is .NumLit { text, .. } {
@@ -881,7 +869,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         return ANY
     }
     if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return ty }
-    if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.string_index(a, base) is .Some(ty) { return ty }
+    if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.index_for(a, base, by) is .Some(i) { return i.ty }
     if c.is_never(by) { return by }
     if c.t.is_union(by) && by != BOOL { return c.index_each(a, id, base, index, by) }
     c.no_index(a, id, base, index, by)
@@ -1126,14 +1114,10 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
             }
             c.signature_writable(a, target)
         }
-        .Index { object, index, .. } => {
+        .Index { object, .. } => {
             let from = c.node_ty[object]
             if c.t.kinds[from] is .Space { .. } {
                 c.report_name(a, target, 2540, "Cannot assign to '${c.accessed_name(a, target) ?? a.text(target)}' because it is a read-only property.")
-                return false
-            }
-            if c.t.kinds[from] is .Tuple { form, .. } && c.t.forms[form].readonly && c.key_from(c.node_ty[index]) is .Some(key) && c.prop(a, from, key.0) is .Some(_) {
-                c.report(index, 2540, "Cannot assign to '${key.0}' because it is a read-only property.")
                 return false
             }
             c.signature_writable(a, target)
