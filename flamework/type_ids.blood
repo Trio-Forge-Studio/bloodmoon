@@ -3,6 +3,7 @@ namespace flamework
 /// The identifier of a type, as a string literal.
 pub fn Pass.type_id(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } {
     if w.whole_enum(ty) is .Some(sym) { return literal(w.p.declaration_id(a, w.main_decl(sym))) }
+    if w.written_at(a, ty) is .Some(node) { return literal(w.p.declaration_id(a, node)) }
     let kind = w.c.plain_kind(a, ty)
     let decl: u32 = match kind {
         .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Str | .Num | .NonPrimitive | .BoolLit { .. } => { return literal("$$p:${w.c.t.show(ty)}") }
@@ -20,8 +21,15 @@ pub fn Pass.type_id(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused 
             let found: Option<u32> = .None
             if w.c.t.shapes[shape].calls.len() > 0 {
                 found = .Some(w.c.t.sigs[w.c.t.shapes[shape].calls[0]].node)
+            } else if w.c.t.shapes[shape].news.len() > 0 {
+                found = .Some(w.c.t.sigs[w.c.t.shapes[shape].news[0]].node)
             } else if w.c.t.shapes[shape].props.len() > 0 {
-                found = .Some(a.parent(w.c.t.shapes[shape].props[0].decl))
+                let from = a.parent(w.c.t.shapes[shape].props[0].decl)
+                // With a spread, or what a pattern leaves over, the members are those of other types.
+                if w.c.t.shapes[shape].spread || !(a.nodes[from].data is .Object(_)) {
+                    fail Refused { text: "Bloodmoon does not support the identifier of the type ${w.c.t.show(ty)} yet" }
+                }
+                found = .Some(from)
             }
             found ?? fail Refused { text: "Could not find UID for symbol \"__type\"" }
         }
@@ -32,6 +40,20 @@ pub fn Pass.type_id(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused 
         .Union(_) | .Inter(_) | .Tuple { .. } | .Evolving(_) | .Symbol | .UniqueSym { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Tpl { .. } | .Casing { .. } => fail Refused { text: "Could not find UID for type \"${w.c.t.show(ty)}\"" }
     }
     literal(w.p.declaration_id(a, decl))
+}
+
+/// The node of a type that is mapped, or an object type written in place: TypeScript's symbol for it
+/// is that of the node, whatever its members come from.
+priv fn Pass.written_at(w: Pass, a: syntax.Ast, ty: u32) -> Option<u32> {
+    match w.c.t.kinds[ty] {
+        .Mapped { node, .. } => .Some(node)
+        .Ref { sym, name: "", .. } => {
+            let node = w.c.b.syms[sym].decls[0]
+            // One that puts off the signatures of a method is that method's.
+            if a.nodes[node].data is .TObject(_) { .Some(node) } else { .None }
+        }
+        _ => .None
+    }
 }
 
 /// The identifier of what a type node names: an alias keeps its own.
