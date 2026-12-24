@@ -222,6 +222,10 @@ roblox-ts's warnings show as well, and stop nothing: a call of the runtime libra
 asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
+Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
+What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
+say less than TypeScript does: roblox-ts takes none of them.
+A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.
 An unknown name or property says what TypeScript says of it: the name close to it that exists, the

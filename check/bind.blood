@@ -457,6 +457,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
     if b.visit_module(a, id) { return }
     match a.nodes[id].data {
         .Ident(name) => {
+            // One that is missing has been told of.
+            if name == "" { return }
             if name.starts_with("#") { return b.check_private(a, id) }
             let found = b.find(name, .Value)
             if sets_fields(a, id) && b.check_moved(a, id, name, found ?? NO_SYM) { return }
@@ -488,11 +490,12 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         }
         .MField { key, ty, .. } => {
             b.untyped_field(a, id)
-            b.visit_key(a, key)
+            b.check_mapping(a, id, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit_opt(a, ty)
         }
         .MMethod { key, func, .. } => {
-            b.visit_key(a, key)
+            if !is_mapping(a, key) { b.visit_key(a, key) }
             b.visit(a, func)
         }
         .Func { kind, name: own, type_params, params, ret, body, .. } => {
@@ -580,12 +583,15 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             // What it goes over sees the names of the loop, though it may not use them yet.
             b.push()
             b.hoist(a, [init, body])
+            if keyed_object(a, id) is .Some(object) { b.visit(a, object) }
             b.visit(a, expr)
             b.visit(a, init)
             if !(a.nodes[init].data is .Var { .. }) { b.write(a, init) }
             b.visit(a, body)
             b.pop()
         }
+        // The loop itself looks at the object, which sees its names.
+        .Refused { why, kids } if why == rbxts.NO_FOR_IN_STATEMENT => b.visit(a, kids[1])
         .Catch { .. } => b.catch_clause(a, id)
         .Interface { name, type_params, bases, members, .. } => {
             b.push()

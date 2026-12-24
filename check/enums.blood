@@ -81,7 +81,11 @@ pub fn Bound.visit_enum(mut b: Bound, a: syntax.Ast, id: u32) {
     }
     for m in members {
         let .EnumMember { key, init } = a.nodes[m].data else { continue }
+        // TypeScript does not look into `[key]`, which no member can have. Lowering still asks for
+        // its names, where a comment lets it pass.
+        let known = b.diags.len()
         b.visit_key(a, key)
+        if a.nodes[key].data is .Computed(_) { b.diags.truncate(known) }
         b.visit_opt(a, init)
     }
     b.pop()
@@ -458,7 +462,12 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
         } else {
             c.report(key, 1164, "Computed property names are not allowed in enums.")
         }
-        if a.nodes[key].data is .Computed(by) { let _ = c.expr(a, by, .None) }
+        if a.nodes[key].data is .Computed(by) {
+            // Its type is for lowering alone.
+            let known = c.diags.len()
+            let _ = c.expr(a, by, .None)
+            c.diags.truncate(known)
+        }
         let .Some(value) = init else { continue }
         let given = c.expr(a, value, .None)
         if is_const_enum(a, id) || is_ambient(a, m) || !(c.enum_value(a, m) is .Unknown) { continue }

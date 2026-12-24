@@ -676,7 +676,12 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
     if a.nodes[id].data is .Import { .. } | .ExportList { .. } | .ExportAll { .. } && !a.is_top(a.parent(id)) { return true }
     match a.nodes[id].data {
         .Import { spec, name, space, items, bare, .. } => {
-            if bare || has_wrong_clause(a, id) { return true }
+            if bare {
+                // Nothing tells whether its module is there.
+                if in_namespace(a, id) { let _ = b.has_module(a, spec) }
+                return true
+            }
+            if has_wrong_clause(a, id) { return true }
             if !b.has_module(a, spec) { return true }
             if name is .Some(n) { b.check_remote(a, n, "default", spec) }
             if space is .Some(n) { b.check_remote(a, n, EVERYTHING, spec) }
@@ -712,6 +717,15 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             }
         }
         .ExportDefault(expr) | .ExportEquals(expr) => {
+            // Nothing in it is looked at then.
+            if in_namespace(a, id) {
+                if a.nodes[id].data is .ExportEquals(_) {
+                    b.report(id, 1063, "An export assignment cannot be used in a namespace.")
+                } else {
+                    b.report(id, 1319, "A default export can only be used in an ECMAScript-style module.")
+                }
+                return true
+            }
             b.check_isolated_default(a, expr)
             // The name of a type alone exports the type.
             let hidden = a.nodes[id].data is .ExportDefault(_) && a.nodes[expr].data is .Ident(text) &&
@@ -784,6 +798,19 @@ pub fn Bound.has_module(mut b: Bound, a: syntax.Ast, spec: u32) -> bool {
     let name = a.spec_text(spec)
     if file == NO_SYM {
         if !(a.nodes[spec].data is .Str(_)) { return false }
+        let statement = a.parent(spec)
+        if !(a.nodes[a.parent(statement)].data is .File(_)) && a.nodes[statement].data is .Import { .. } | .ImportRequire { .. } | .ExportList { .. } | .ExportAll { .. } {
+            // One that stands in a block is wrong as it is.
+            if !(a.nodes[a.parent(a.parent(statement))].data is .Namespace { .. }) { return false }
+            if in_namespace(a, statement) {
+                if a.nodes[statement].data is .Import { .. } | .ImportRequire { .. } {
+                    b.report(spec, 1147, "Import declarations in a namespace cannot reference a module.")
+                } else {
+                    b.report(spec, 1194, "Export declarations are not permitted in a namespace.")
+                }
+                return false
+            }
+        }
         if name.ends_with(".json") && !a.files[a.file_of(spec)].json_modules {
             b.report(spec, 2732, "Cannot find module '$name'. Consider using '--resolveJsonModule' to import module with '.json' extension.")
         } else {
@@ -846,4 +873,10 @@ priv fn Bound.check_stars(mut b: Bound, a: syntax.Ast, id: u32, file: u32) {
             break
         }
     }
+}
+
+/// Whether the statement `id` is right in a namespace, and in no `declare module "x"`.
+pub fn in_namespace(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(a.parent(id))
+    a.nodes[a.parent(id)].data is .Block(_) && a.nodes[up].data is .Namespace { name, .. } && a.nodes[name].data is .Ident(_)
 }
