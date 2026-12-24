@@ -1,0 +1,196 @@
+namespace place.xml
+
+/// XML as Rojo lays it out: every element on a line of its own, two spaces further in than the one
+/// around it, and text right after the tag it belongs to.
+pub struct Out {
+    priv bytes: std.bytes.Bytes
+    priv depth: u64 = 0
+}
+
+pub fn Out.new() -> Out { Out { bytes: std.bytes.Bytes.new() } }
+
+pub fn Out.into_bytes(move o: Out) -> Vec<u8> { o.bytes.into_vec() }
+
+priv fn Out.line(mut o: Out) {
+    if o.bytes.is_empty() { return }
+    o.bytes.push_byte('\n')
+    for _ in 0..o.depth { o.bytes.push_str("  ") }
+}
+
+/// Opens an element.
+pub fn Out.open(mut o: Out, tag: str) {
+    o.line()
+    o.bytes.push_byte('<')
+    o.bytes.push_str(tag)
+    o.bytes.push_byte('>')
+    o.depth += 1
+}
+
+/// Opens an element with an attribute.
+pub fn Out.open_with(mut o: Out, tag: str, name: str, value: str) {
+    o.line()
+    o.bytes.push_byte('<')
+    o.bytes.push_str(tag)
+    o.attribute(name, value)
+    o.bytes.push_byte('>')
+    o.depth += 1
+}
+
+pub fn Out.open_item(mut o: Out, class: str, referent: u32) {
+    o.line()
+    o.bytes.push_str("<Item")
+    o.attribute("class", class)
+    o.bytes.push_str(" referent=\"")
+    o.bytes.push_u64(referent.to_u64())
+    o.bytes.push_str("\">")
+    o.depth += 1
+}
+
+priv fn Out.attribute(mut o: Out, name: str, value: str) {
+    o.bytes.push_byte(' ')
+    o.bytes.push_str(name)
+    o.bytes.push_str("=\"")
+    let from: u64 = 0
+    let bytes: [u8] = value
+    for i in 0..bytes.len {
+        let said = match bytes[i] {
+            '<' => "&lt;"
+            '>' => "&gt;"
+            '"' => "&quot;"
+            '\'' => "&apos;"
+            '&' => "&amp;"
+            '\n' => "&#xA;"
+            '\r' => "&#xD;"
+            _ => continue
+        }
+        o.bytes.push_bytes(bytes[from..i])
+        o.bytes.push_str(said)
+        from = i + 1
+    }
+    o.bytes.push_bytes(bytes[from..])
+    o.bytes.push_byte('"')
+}
+
+/// Closes an element that has others in it, or nothing at all.
+pub fn Out.close(mut o: Out, tag: str) {
+    o.depth -= 1
+    o.line()
+    o.end(tag)
+}
+
+/// Closes an element that has text in it, be it empty.
+pub fn Out.close_text(mut o: Out, tag: str) {
+    o.depth -= 1
+    o.end(tag)
+}
+
+priv fn Out.end(mut o: Out, tag: str) {
+    o.bytes.push_str("</")
+    o.bytes.push_str(tag)
+    o.bytes.push_byte('>')
+}
+
+/// Text in the element that was opened last. White space at one of its ends would be lost, so then it is `CDATA`.
+pub fn Out.text(mut o: Out, text: str) {
+    if has_outer_space(text) { o.cdata(text) } else { o.escaped(text) }
+}
+
+/// Text that has nothing to escape and no white space at its ends.
+pub fn Out.plain(mut o: Out, text: str) { o.bytes.push_str(text) }
+
+pub fn Out.whole(mut o: Out, n: i64) { o.bytes.push_i64(n) }
+
+priv fn Out.escaped(mut o: Out, text: str) {
+    let bytes: [u8] = text
+    let from: u64 = 0
+    loop {
+        let i = std.bytes.find_byte3(bytes, from, bytes.len, '<', '>', '&')
+        o.bytes.push_bytes(bytes[from..i])
+        if i == bytes.len { return }
+        o.bytes.push_str(match bytes[i] { '<' => "&lt;", '>' => "&gt;", _ => "&amp;" })
+        from = i + 1
+    }
+}
+
+pub fn Out.cdata(mut o: Out, text: str) {
+    let bytes: [u8] = text
+    o.bytes.push_str("<![CDATA[")
+    let from: u64 = 0
+    loop {
+        let i = std.bytes.find(bytes, from, bytes.len, "]]>")
+        o.bytes.push_bytes(bytes[from..i])
+        if i == bytes.len { break }
+        o.bytes.push_str("]]]]><![CDATA[>")
+        from = i + 3
+    }
+    o.bytes.push_str("]]>")
+}
+
+pub fn Out.base64(mut o: Out, bytes: [u8]) {
+    let text = ""
+    std.enc.push_base64(mut text, bytes, bytes.len, .Standard)
+    o.bytes.push_str(text)
+}
+
+/// A number in full, never with an exponent. Those that are endless are `inf`, `-inf` and `NaN`.
+pub fn Out.float(mut o: Out, x: f32) {
+    let text = ""
+    std.text.push_f32_shortest(mut text, x)
+    push_expanded(mut o.bytes, text)
+}
+
+pub fn Out.double(mut o: Out, x: f64) {
+    let text = ""
+    std.text.push_f64_shortest(mut text, x)
+    push_expanded(mut o.bytes, text)
+}
+
+/// Writes `1.5e-7` as `0.00000015`, and `2.0` as `2`.
+priv fn push_expanded(mut out: std.bytes.Bytes, number: str) {
+    let n: [u8] = number
+    let e = std.bytes.find_byte(n, 0, n.len, 'e')
+    if e == n.len {
+        out.push_bytes(if number.ends_with(".0") { n[..n.len - 2] } else { n })
+        return
+    }
+    let is_negative = n[0] == '-'
+    if is_negative { out.push_byte('-') }
+    let digits = std.bytes.Bytes.with_capacity(e)
+    for i in 0..e {
+        if n[i] >= '0' && n[i] <= '9' { digits.push_byte(n[i]) }
+    }
+    // `d.d0` says no more than `d.d`.
+    while digits.len() > 1 && digits.byte(digits.len() - 1) == '0' { digits.truncate(digits.len() - 1) }
+    let is_small = n[e + 1] == '-'
+    let power: u64 = 0
+    for i in e + 1..n.len {
+        if n[i] >= '0' && n[i] <= '9' { power = power * 10 + (n[i] - '0').to_u64() }
+    }
+    if is_small {
+        out.push_str("0.")
+        for _ in 1..power { out.push_byte('0') }
+        out.push_bytes(digits.view_of())
+        return
+    }
+    for i in 0..std.num.max(power + 1, digits.len()) {
+        if i == power + 1 { out.push_byte('.') }
+        out.push_byte(if i < digits.len() { digits.byte(i) } else { '0' })
+    }
+}
+
+priv fn has_outer_space(text: str) -> bool {
+    let n = text.len()
+    if n == 0 { return false }
+    std.text.is_whitespace(std.text.decode_char(text, 0).c) || std.text.is_whitespace(std.text.decode_char(text, text.floor_char_boundary(n - 1)).c)
+}
+
+test "numbers are written in full" {
+    let show = ""
+    let all: [f64; 11] = [1.0e30, 1.5e-7, -2.0, 0.1, 1.2345e20, 1.0e16, -1.0e-5, 123456.0, 0.0, 0.00012, 1.25e-10]
+    for x in all {
+        let out = Out.new()
+        out.double(x)
+        show = "$show ${std.bytes.to_str(out.into_bytes()) ?? "?"}"
+    }
+    assert show == " 1000000000000000000000000000000 0.00000015 -2 0.1 123450000000000000000 10000000000000000 -0.00001 123456 0 0.00012 0.000000000125"
+}
