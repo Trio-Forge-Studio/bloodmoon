@@ -1,0 +1,306 @@
+namespace lint
+
+// Which names nothing uses, as typescript-eslint has it. TypeScript's own answer, for `noUnusedLocals`, is
+// another: `a = a + 1` and `a++` use nothing here, nor does a type that only names a variable.
+
+/// Whether the use `u` of `name` only asks for a type: `typeof a`, or a type called like a variable.
+priv fn asks_type(name: Name, u: Use) -> bool { u.how is .InType || (u.how is .Type | .Space && name.defs.any({ d => d.kind == DefKind.Variable })) }
+
+/// Whether `name` is exported where it is declared. Of a type and a value called alike, only the value counts.
+priv fn is_exported(a: syntax.Ast, name: Name) -> bool {
+    let is_both = name.is_type() && name.is_value()
+    name.defs.any { d =>
+        let whole = if d.kind == DefKind.Variable { a.parent(d.node) } else { d.node }
+        match a.nodes[whole].data {
+            .Interface { mods, .. } | .Alias { mods, .. } => mods.exported && !is_both
+            .Var { mods, .. } | .Class { mods, .. } | .Enum { mods, .. } | .Namespace { mods, .. } | .ImportAlias { mods, .. } | .ImportRequire { mods, .. } => mods.exported
+            .Func { mods, .. } => d.kind == DefKind.Func && mods.exported
+            _ => false
+        }
+    }
+}
+
+/// Whether something uses the name `at`, but for what declares it.
+priv fn is_used(n: Names, a: syntax.Ast, at: u64) -> bool {
+    let name = n.names[at].clone()
+    if name.kept || is_exported(a, name) { return true }
+    // Uses inside of these are of the name by itself.
+    let own: Vec<u32> = []
+    let types: Vec<u32> = []
+    let is_type_import = true
+    for d in name.defs {
+        if d.kind != DefKind.Import || !is_type_import_of(a, d.node) { is_type_import = false }
+        match a.nodes[d.node].data {
+            .Func { .. } => {
+                if d.kind == DefKind.Func { own.push(d.node) }
+            }
+            .Decl { init: .Some(init), .. } => {
+                if a.nodes[bare(a, init)].data is .Func { .. } { own.push(bare(a, init)) }
+            }
+            .Namespace { .. } | .Enum { .. } => own.push(d.node)
+            .Interface { .. } | .Alias { .. } => types.push(d.node)
+            _ => {}
+        }
+    }
+    // What the assignment before gave the name, while its uses are read.
+    let given: Option<u32> = .None
+    for i in name.uses {
+        let u = n.uses[i]
+        let for_itself = u.how.reads() && updates_itself(a, u.id, given)
+        given = value_given(n, a, u, name.scope, given)
+        if !u.how.reads() || for_itself || (!is_type_import && asks_type(name, u)) { continue }
+        if n.is_within(u.from, own) || types.any({ t => is_in(a, u.id, t) }) { continue }
+        return true
+    }
+    false
+}
+
+/// Whether the scope `scope` is made by one of `nodes`, or stands inside of one that is.
+pub fn Names.is_within(n: Names, scope: u64, nodes: Vec<u32>) -> bool {
+    if nodes.len() == 0 { return false }
+    let at = scope
+    loop {
+        if nodes.contains(n.scopes[at].node) { return true }
+        if n.scopes[at].up == at { return false }
+        at = n.scopes[at].up
+    }
+}
+
+/// `import type { A }`, `import { type A }` or `import type A = require("a")`, where `id` declares the name.
+priv fn is_type_import_of(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Specifier { type_only: true, .. } | .ImportRequire { type_only: true, .. } => true
+        .Specifier { .. } | .Ident(_) => a.nodes[a.parent(id)].data is .Import { type_only: true, .. }
+        _ => false
+    }
+}
+
+/// Whether the name `id` stands inside of the node `outer`, by their places.
+priv fn is_in(a: syntax.Ast, id: u32, outer: u32) -> bool { a.nodes[id].start >= a.nodes[outer].start && a.nodes[id].start < a.nodes[outer].end }
+
+/// Whether nothing asks what the expression `id` gives.
+priv fn is_dropped(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = around(a, at)
+        match a.nodes[up].data {
+            .Eval(_) => { return true }
+            .Binary { op: .Comma, left, .. } => {
+                if bare(a, left) == at { return true }
+            }
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// Whether the use `id` is only there to change the name it reads: `a++`, `a += 1`, or in the value
+/// `given` that the name gets.
+priv fn updates_itself(a: syntax.Ast, id: u32, given: Option<u32>) -> bool {
+    let up = around(a, id)
+    let changes = match a.nodes[up].data {
+        .Assign { op, left, .. } => bare(a, left) == id && !(op is .And | .Or | .Nullish) && is_dropped(a, up)
+        .Step { .. } => is_dropped(a, up)
+        _ => false
+    }
+    if changes { return true }
+    if given is .Some(value) { is_in(a, id, value) && !is_in_kept_function(a, id, value) } else { false }
+}
+
+/// Whether the name `id` is in a function that something outside of `value` may call later.
+priv fn is_in_kept_function(a: syntax.Ast, id: u32, value: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Func { body: .Some(_), .. }) {
+        if a.parent(at) == at { return false }
+        at = a.parent(at)
+    }
+    if !is_in(a, at, value) { return false }
+    loop {
+        let up = around(a, at)
+        if up == at || !(is_in(a, up, value) && a.nodes[up].end <= a.nodes[value].end) { return false }
+        match a.nodes[up].data {
+            .Binary { op: .Comma, left, .. } => {
+                if bare(a, left) == at { return false }
+            }
+            .Call { callee, .. } | .New { callee, .. } => { return bare(a, callee) != at }
+            .Assign { .. } => {
+                if !is_written_to(a, up) { return true }
+            }
+            .Tagged { .. } | .Yield { .. } => { return true }
+            _ => {
+                if a.is_statement(up) { return true }
+            }
+        }
+        at = up
+    }
+}
+
+/// The value that an assignment gives the name `u` stands for, when nothing can ask for the name before the
+/// next one is read. `before` is the last such value.
+priv fn value_given(n: Names, a: syntax.Ast, u: Use, scope: u64, before: Option<u32>) -> Option<u32> {
+    if before is .Some(value) && is_in(a, u.id, value) { return before }
+    let up = around(a, u.id)
+    let .Assign { left, right, .. } = a.nodes[up].data else { return .None }
+    if bare(a, left) != u.id || !is_dropped(a, up) || n.scopes[u.from].home != n.scopes[scope].home || is_in_loop(a, u.id) { return .None }
+    .Some(bare(a, right))
+}
+
+priv fn is_in_loop(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } => { return true }
+            .Func { .. } | .File(_) => { return false }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+// ---- What the options say ----
+
+pub struct Unasked {
+    pub args: str
+    pub skips_caught: bool
+    pub skips_siblings: bool
+    pub vars_pattern: Option<Pattern> = .None
+    pub args_pattern: Option<Pattern> = .None
+    pub caught_pattern: Option<Pattern> = .None
+    pub array_pattern: Option<Pattern> = .None
+}
+
+/// The options that say which unused names are left alone.
+priv fn unasked_of(l: Look) -> Unasked {
+    Unasked {
+        args: l.choice("args", "")
+        skips_caught: l.choice("caughtErrors", "") == "none"
+        skips_siblings: l.flag("ignoreRestSiblings", false)
+        vars_pattern: pattern_in(l, "varsIgnorePattern")
+        args_pattern: pattern_in(l, "argsIgnorePattern")
+        caught_pattern: pattern_in(l, "caughtErrorsIgnorePattern")
+        array_pattern: pattern_in(l, "destructuredArrayIgnorePattern")
+    }
+}
+
+priv fn pattern_in(l: Look, option: str) -> Option<Pattern> {
+    let text = l.choice(option, "")
+    if text == "" { return .None }
+    // It is one, or the settings were refused.
+    let found = pattern_of(text) catch { Unclear { .. } => { return .None } }
+    .Some(found)
+}
+
+priv fn is_let_go(pattern: Option<Pattern>, text: str) -> bool { if pattern is .Some(p) { p.fits(text) } else { false } }
+
+/// Whether `id`, which names something in a pattern, is an item of an array by itself.
+priv fn is_array_item(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .PatItem { init: .None, rest: false, .. } => a.nodes[a.parent(up)].data is .ArrPat(_)
+        .Array(_) => is_written_to(a, up)
+        _ => false
+    }
+}
+
+/// Whether `id` is a property of a pattern that ends with `...rest`.
+priv fn has_rest_beside(a: syntax.Ast, id: u32) -> bool {
+    let item = around(a, id)
+    let up = around(a, item)
+    let items: Vec<u32> = match a.nodes[up].data {
+        .ObjPat(items) => items.clone()
+        .Object(items) => if is_written_to(a, up) { items.clone() } else { [] }
+        _ => []
+    }
+    if items.len() == 0 { return false }
+    match a.nodes[item].data {
+        .PatItem { init: .None, rest: false, .. } | .Prop { .. } | .Short(_) => a.nodes[items[items.len() - 1]].data is .PatItem { rest: true, .. } | .Spread(_)
+        _ => false
+    }
+}
+
+/// Whether something uses a parameter behind the parameter `at` of the same function. A default value counts.
+priv fn is_before_used(n: Names, at: u64) -> bool {
+    let func = n.names[at].defs[0].node
+    for i in at + 1..n.names.len() {
+        let other = n.names[i].clone()
+        if !other.defs.any({ d => d.kind == DefKind.Param && d.node == func }) { continue }
+        if other.kept || other.uses.any({ u => !asks_type(other, n.uses[u]) }) { return true }
+    }
+    false
+}
+
+/// Whether the options leave the unused name `at` alone.
+pub fn Unasked.lets_go(o: Unasked, n: Names, a: syntax.Ast, at: u64) -> bool {
+    let name = n.names[at].clone()
+    let d = name.defs[0]
+    let in_array = is_array_item(a, d.name) || name.uses.any({ u => is_array_item(a, n.uses[u].id) })
+    if in_array && is_let_go(o.array_pattern, name.text) { return true }
+    if d.kind == DefKind.Caught {
+        if o.skips_caught || is_let_go(o.caught_pattern, name.text) { return true }
+    } else if d.kind == DefKind.Param {
+        if o.args == "none" || is_let_go(o.args_pattern, name.text) { return true }
+        // Only a parameter that is a name and nothing more has to stand there for those behind it.
+        let is_plain = a.nodes[a.parent(d.name)].data is .Param { init: .None, rest: false, is_prop: false, .. }
+        if o.args != "all" && is_plain && is_before_used(n, at) { return true }
+    } else if is_let_go(o.vars_pattern, name.text) {
+        return true
+    }
+    o.skips_siblings && (has_rest_beside(a, d.name) || name.uses.any({ u => has_rest_beside(a, n.uses[u].id) }))
+}
+
+/// What the message says of the option that would let the name go.
+priv fn Unasked.hint(o: Unasked, a: syntax.Ast, d: NameDef) -> str {
+    if o.array_pattern is .Some(p) && is_array_item(a, d.name) { return hint_of("elements of array destructuring", p) }
+    let (what, pattern) = match d.kind {
+        .Caught => ("caught errors", o.caught_pattern.clone())
+        .Param => ("args", o.args_pattern.clone())
+        _ => ("vars", o.vars_pattern.clone())
+    }
+    if pattern is .Some(p) { hint_of(what, p) } else { "" }
+}
+
+priv fn hint_of(what: str, p: Pattern) -> str { ". Allowed unused $what must match ${p.shown}" }
+
+/// A name that nothing uses, and where ESLint says so.
+pub struct Unused {
+    /// The last place that writes to it, or the one that declares it.
+    pub id: u32
+    pub text: str
+}
+
+/// The names of the file that the rule reports.
+priv fn unused_in(n: Names, a: syntax.Ast, o: Unasked) -> Vec<Unused> {
+    let out: Vec<Unused> = []
+    for i in 0..n.names.len() {
+        // A function may be called by its name from inside.
+        if n.scopes[n.names[i].scope].kind == ScopeKind.FuncName || is_used(n, a, i) || o.lets_go(n, a, i) { continue }
+        let name = n.names[i].clone()
+        let typed = name.uses.any { u => asks_type(name, n.uses[u]) }
+        if typed && name.defs.any({ d => d.kind == DefKind.Import }) { continue }
+        let id = name.defs[0].name
+        let written = false
+        for at in name.uses {
+            let u = n.uses[at]
+            if !u.how.writes() { continue }
+            written = true
+            if n.scopes[u.from].home == n.scopes[name.scope].home { id = u.id }
+        }
+        let action = if written { "assigned a value" } else { "defined" }
+        out.push(Unused { id, text: "'${name.text}' is $action but ${if typed { "only used as a type" } else { "never used" }}${o.hint(a, name.defs[0])}." })
+    }
+    out
+}
+
+/// `@typescript-eslint/no-unused-vars`, and with `but_imports` the rule of eslint-plugin-unused-imports that
+/// leaves imports to the other one.
+priv fn no_unused_vars(mut l: Look, a: syntax.Ast, id: u32, but_imports: bool) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let found = unused_in(l.names, a, unasked_of(l))
+    for u in found {
+        if !but_imports || !is_imported(a, u.id) { l.report(a, u.id, u.text, .None) }
+    }
+}
+
+/// Whether the name `id` stands in an `import ... from`.
+priv fn is_imported(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(id)].data is .Specifier { .. } | .Import { .. } }

@@ -1,0 +1,22 @@
+namespace lint
+
+/// `@typescript-eslint/no-this-alias`: `const me = this`.
+priv fn no_this_alias(mut l: Look, a: syntax.Ast, id: u32) {
+    let (to, end) = match a.nodes[id].data {
+        .Decl { name, ty, init: .Some(init), .. } => {
+            if !(a.nodes[bare(a, init)].data is .This) { return }
+            (name, typed_end(a, name, ty))
+        }
+        .Assign { left, right, .. } => {
+            // In `[a = this] = list` it is a default value.
+            if !(a.nodes[bare(a, right)].data is .This) || is_written_to(a, id) { return }
+            (bare(a, left), a.nodes[bare(a, left)].end)
+        }
+        _ => { return }
+    }
+    if a.nodes[to].data is .Ident(_) {
+        l.report_at(a.nodes[to].start, end, "Unexpected aliasing of 'this' to local variable.", .None)
+    } else if !l.flag("allowDestructuring", true) {
+        l.report_at(a.nodes[to].start, end, "Unexpected aliasing of members of 'this' to local variables.", .None)
+    }
+}

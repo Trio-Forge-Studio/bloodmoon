@@ -1,0 +1,130 @@
+namespace lint
+
+/// `unused-imports/no-unused-imports`: what `@typescript-eslint/no-unused-vars` says of imports, with a fix.
+priv fn no_unused_imports(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    let found = unused_in(l.names, a, unasked_of(l))
+    found.retain { u => is_imported(a, u.id) }
+    if found.len() == 0 { return }
+    let comments = [c.text.clone() for c in comments_of(a, l.file) if c.block]
+    for u in found {
+        let text = a.text(u.id)
+        if !comments.any({ c => documents(c, text) }) { l.report(a, u.id, u.text, without_import(a, u.id)) }
+    }
+}
+
+/// Whether the comment `text` names `name` behind one of these tags, or a tag for types.
+priv fn documents(text: str, name: str) -> bool {
+    let s: [u8] = text
+    for i in 0..s.len() {
+        let c = s[i]
+        if c != '@' && c != '{' { continue }
+        let end = i + 1
+        while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
+        let word = text[i + 1..end]
+        let from = end
+        while from < text.len() && is_space(text.byte(from)) { from += 1 }
+        if from == end { continue }
+        if c == '@' && word is "link" | "linkcode" | "linkplain" | "see" && names_at(text, from, name) { return true }
+        if !(word is "type" | "typedef" | "param" | "return" | "returns" | "template" | "augments" | "extends" | "implements") { continue }
+        while from < text.len() && text.byte(from) != '}' {
+            if (from == 0 || !syntax.is_word_part(text.byte(from - 1))) && names_at(text, from, name) { return true }
+            from += 1
+        }
+    }
+    false
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// Whether the word at `at` is `name`.
+priv fn names_at(text: str, at: u64, name: str) -> bool {
+    for i in 0..name.len() {
+        if syntax.byte_at(text, at + i) != name.byte(i) { return false }
+    }
+    !syntax.is_word_part(syntax.byte_at(text, at + name.len()))
+}
+
+/// The fix that takes the name `id` out of its import, or all of the import when it has no other.
+priv fn without_import(a: syntax.Ast, id: u32) -> Option<Edit> {
+    let part = if a.nodes[a.parent(id)].data is .Specifier { .. } { a.parent(id) } else { id }
+    let whole = a.parent(part)
+    let .Import { name, space, items, type_only, .. } = a.nodes[whole].data else { return .None }
+    let parts: Vec<u32> = []
+    if name is .Some(own) { parts.push(own) }
+    if space is .Some(own) { parts.push(own) }
+    parts.append_copy(items)
+    if parts.len() == 1 { return without_all(a, whole) }
+    let text = a.files[a.file_of(id)].text
+    let at = parts.find_index({ p => p == part }) ?? 0
+    if at + 1 < parts.len() {
+        // It goes with the comma behind it and the blanks before.
+        let .Some(comma) = a.comma_after(part) else { return .None }
+        return .Some(Edit { start: before_part(a, whole, part, type_only), end: comma.1, text: text[a.nodes[part].end..comma.0].clone() })
+    }
+    let .Some(comma) = a.comma_after(parts[at - 1]) else { return .None }
+    let end = a.nodes[part].end
+    if items.len() == 1 {
+        if a.comma_after(part) is .Some(last) { end = last.1 }
+        // The brace.
+        end = a.next_from(whole, end) + 1
+    }
+    // `import a, { b }from "c"`
+    let is_joined = syntax.is_word_part(text.byte(comma.0.to_u64() - 1)) && syntax.is_word_part(text.byte(end.to_u64()))
+    .Some(Edit { start: comma.0, end, text: if is_joined { " " } else { "" } })
+}
+
+/// Where the word, brace or comma before `part` of the import `whole` ends.
+priv fn before_part(a: syntax.Ast, whole: u32, part: u32, type_only: bool) -> u32 {
+    // Behind `import`.
+    let at = a.nodes[whole].start + 6
+    if type_only { at = a.next_from(whole, at) + 4 }
+    let .Import { name, items, .. } = a.nodes[whole].data else { return at }
+    if name == .Some(part) { return at }
+    if name is .Some(own) && a.comma_after(own) is .Some(comma) { at = comma.1 }
+    at = a.next_from(whole, at) + 1
+    for i in items {
+        if i == part { break }
+        if a.comma_after(i) is .Some(comma) { at = comma.1 }
+    }
+    at
+}
+
+/// The fix that takes out the import `id`, with the blanks behind it. Lines that were empty stay so.
+priv fn without_all(a: syntax.Ast, id: u32) -> Option<Edit> {
+    let text = a.files[a.file_of(id)].text
+    let start = a.nodes[id].start
+    let end = start.to_u64()
+    let lines: u64 = 0
+    while end < text.len() && (end < a.nodes[id].end.to_u64() || is_space(text.byte(end))) {
+        if text.byte(end) == '\n' { lines += 1 }
+        end += 1
+    }
+    if end == text.len() { return .Some(Edit { start, end: a.nodes[id].end, text: "" }) }
+    // Without it, the statement before could go on in what follows.
+    if can_go_on(text, a.next_mark(id).to_u64()) && follows_open(a, id) { return .None }
+    let kept = ""
+    for _ in 1..std.num.max(lines, 1) { kept.push("\n") }
+    .Some(Edit { start, end: end.to_u32(), text: kept })
+}
+
+/// Whether what stands at `at` can belong to an expression on the line before.
+priv fn can_go_on(text: str, at: u64) -> bool {
+    let c = syntax.byte_at(text, at)
+    if c is '+' | '-' { return syntax.byte_at(text, at + 1) != c }
+    c is '(' | '[' | '`' | '/' | '<'
+}
+
+/// Whether the statement before the import `id` has nothing that ends it.
+priv fn follows_open(a: syntax.Ast, id: u32) -> bool {
+    let .File(stmts) = a.nodes[a.parent(id)].data else { return false }
+    let i = stmts.find_index({ s => s == id }) ?? 0
+    i > 0 && !(a.nodes[stmts[i - 1]].data is .Import { .. }) && !is_ended(a, stmts[i - 1])
+}
+
+test "comments that name an import use it" {
+    assert documents("* {@link Thing} ", "Thing") && documents("* @see Thing", "Thing") && documents("* @param {Array<Thing>} a", "Thing")
+    assert documents(" @returns the\n Thing", "Thing") && !documents("* {@link Things}", "Thing") && !documents("* Thing", "Thing")
+    assert !documents("* @param {a} Thing", "Thing") && !documents("* @link the Thing", "Thing")
+}

@@ -91,9 +91,7 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
         if more.as_str() is .Some(word) {
             if !rule.about().words.contains(word) { fail Unclear { text: "has no option \"$word\"" } }
         } else if more.is_object() {
-            for (name, _) in settings.entries(more) {
-                if !rule.about().options.contains(name) { fail Unclear { text: "has no option \"$name\"" } }
-            }
+            for (name, value) in settings.entries(more) { check_option(rule.about(), name, value)? }
         } else {
             fail Unclear { text: "takes words and an object as options" }
         }
@@ -103,6 +101,22 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
     let now = Active { rule, level, options: move options }
     if at is .Some(i) { out[i] = move now } else { out.push(move now) }
     out
+}
+
+/// Refuses an option that the rule does not have, or a value that it does not take.
+priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Unclear } {
+    if !rule.options.contains(name) { fail Unclear { text: "has no option \"$name\"" } }
+    for (option, words) in rule.texts {
+        if option != name { continue }
+        if value.as_str() is .Some(word) && words.contains(word) { return }
+        fail Unclear { text: "takes ${std.text.join(["\"$w\"" for w in words], " or ")} as \"$name\"" }
+    }
+    if rule.patterns.contains(name) {
+        let .Some(text) = value.as_str() else { fail Unclear { text: "takes a pattern as \"$name\"" } }
+        let _ = pattern_of(text) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
+        return
+    }
+    if value.as_bool() is .None { fail Unclear { text: "takes true or false as \"$name\"" } }
 }
 
 priv fn level_of(v: std.json.Value) -> Option<Level> {
@@ -142,7 +156,7 @@ pub fn Look.flag(l: Look, name: str, usual: bool) -> bool {
     usual
 }
 
-/// The word that the option `name` of the rule that looks now has. `usual` when nobody says.
+/// The text that the option `name` of the rule that looks now has. `usual` when nobody says.
 pub fn Look.choice(l: Look, name: str, usual: str) -> str {
     for one in l.rules[l.at].options {
         if one.get_view(name) is .Some(v) && v.as_str() is .Some(word) { return word.clone() }
@@ -187,6 +201,12 @@ test "settings that mean nothing are refused" {
     assert shown("{ \"lint\": { \"rule\": {} } }") == "/p/bloodmoon.json: error: \"lint\" has no setting \"rule\""
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": \"on\" } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" needs \"off\", \"warn\" or \"error\""
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": [1, { \"a\": 1 }] } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" has no option \"a\""
+    assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"destructuring\": \"some\" }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes \"any\" or \"all\" as \"destructuring\""
+    assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"ignoreReadBeforeAssign\": 1 }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes true or false as \"ignoreReadBeforeAssign\""
+    let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"a{2}\"")).contains("cannot read \"argsIgnorePattern\": a pattern may hold characters")
+    assert shown(unused.replace("OPTION", "\"reportUsedIgnorePattern\": true")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" has no option \"reportUsedIgnorePattern\""
 }
 
 test "rules that are not here are told of, but for those the compiler stands in for" {

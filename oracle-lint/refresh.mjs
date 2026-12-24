@@ -1,6 +1,6 @@
 // node oracle-lint/refresh.mjs [NAME...]
-// Rewrites what the real ESLint, with its own rules, those of typescript-eslint and those of
-// eslint-plugin-roblox-ts, says of each fixture of golden/lint, which `lint/golden_tests.blood` holds
+// Rewrites what the real ESLint, with its own rules, those of typescript-eslint, of
+// eslint-plugin-roblox-ts and of eslint-plugin-unused-imports, says of each fixture of golden/lint, which `lint/golden_tests.blood` holds
 // `bloodmoon lint` to. NAMEs leave the other fixtures alone. It also writes `lint/presets.blood`: the
 // rules that are on when nobody says otherwise.
 //
@@ -30,6 +30,7 @@ const parser = (await import("@typescript-eslint/parser")).default;
 const js = (await import("@eslint/js")).default;
 const typescript = (await import("@typescript-eslint/eslint-plugin")).default;
 const plugin = (await import("eslint-plugin-roblox-ts")).default;
+const unusedImports = (await import("eslint-plugin-unused-imports")).default;
 
 // What the project generator sets up. A rule keeps the place where it was first named, as in ESLint.
 const presets = new Map();
@@ -94,7 +95,7 @@ const linter = (rules, fix) => new ESLint({
 			parserOptions: { ecmaVersion: 2018, jsx: true, projectService: { allowDefaultProject: ["*.ts"], defaultProject: "./tsconfig.json" }, tsconfigRootDir: here },
 		},
 		linterOptions: { reportUnusedDisableDirectives: "off" },
-		plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin },
+		plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin, "unused-imports": unusedImports },
 		rules,
 	}],
 });

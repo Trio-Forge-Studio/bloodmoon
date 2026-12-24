@@ -1,0 +1,211 @@
+namespace lint
+
+// The regular expressions that options hold, for names: `^_`, `^(_|unused)$`. What is not read here is refused.
+
+/// One step of a pattern. `Split` and `Jump` count from where they stand.
+priv enum Step {
+    /// A character in one of these ranges, or with `not` in none of them.
+    Char { ranges: Vec<(u32, u32)>, not: bool }
+    Start
+    End
+    Split { a: i64, b: i64 }
+    Jump { by: i64 }
+}
+
+pub struct Pattern {
+    /// As ESLint shows it.
+    pub shown: str
+    priv steps: Vec<Step>
+}
+
+priv struct PatternReader {
+    text: Vec<u32>
+    at: u64 = 0
+}
+
+priv fn codes_of(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in text.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+/// Reads the pattern `text`, which has the flag `u`, as in ESLint.
+pub fn pattern_of(text: str) -> Pattern fails { Unclear } {
+    let r = PatternReader { text: codes_of(text) }
+    let steps = r.either()?
+    if r.at < r.text.len() { fail r.unknown() }
+    Pattern { shown: "/${text.replace("\\/", "/").replace("/", "\\/")}/u", steps: move steps }
+}
+
+priv fn PatternReader.unknown(r: PatternReader) -> Unclear {
+    Unclear { text: "a pattern may hold characters, `.`, `[...]`, `(...)`, `|`, `^`, `$$`, `*`, `+`, `?`, `\\w`, `\\d` and `\\s`, and something else is at character ${r.at + 1}" }
+}
+
+/// The character here, or 0 at the end.
+priv fn PatternReader.here(r: PatternReader) -> u32 { if r.at < r.text.len() { r.text[r.at] } else { 0 } }
+
+priv fn PatternReader.eat(mut r: PatternReader, c: u32) -> bool {
+    if r.here() != c { return false }
+    r.at += 1
+    true
+}
+
+/// `a|b`
+priv fn PatternReader.either(mut r: PatternReader) -> Vec<Step> fails { Unclear } {
+    let left = r.sequence()?
+    if !r.eat('|') { return left }
+    let right = r.either()?
+    let out: Vec<Step> = [.Split { a: 1, b: left.len().to_i64() + 2 }]
+    out.append_move(move left)
+    out.push(.Jump { by: right.len().to_i64() + 1 })
+    out.append_move(move right)
+    out
+}
+
+priv fn PatternReader.sequence(mut r: PatternReader) -> Vec<Step> fails { Unclear } {
+    let out: Vec<Step> = []
+    while r.at < r.text.len() && r.here() != '|' && r.here() != ')' {
+        if r.eat('^') {
+            out.push(.Start)
+            continue
+        }
+        if r.eat('$') {
+            out.push(.End)
+            continue
+        }
+        let one = r.one()?
+        let size = one.len().to_i64()
+        if r.eat('*') {
+            out.push(.Split { a: 1, b: size + 2 })
+            out.append_move(move one)
+            out.push(.Jump { by: 0 - size - 1 })
+        } else if r.eat('+') {
+            out.append_move(move one)
+            out.push(.Split { a: 0 - size, b: 1 })
+        } else if r.eat('?') {
+            out.push(.Split { a: 1, b: size + 1 })
+            out.append_move(move one)
+            continue
+        } else {
+            out.append_move(move one)
+            continue
+        }
+        // `*?` takes as little as it can, which does not change whether it fits.
+        let _ = r.eat('?')
+    }
+    out
+}
+
+/// A character, a class or a group.
+priv fn PatternReader.one(mut r: PatternReader) -> Vec<Step> fails { Unclear } {
+    if r.eat('(') {
+        if r.eat('?') && !r.eat(':') { fail r.unknown() }
+        let inner = r.either()?
+        if !r.eat(')') { fail r.unknown() }
+        return inner
+    }
+    if r.eat('.') { return [.Char { ranges: [('\n', '\n'), ('\r', '\r'), (0x2028, 0x2029)], not: true }] }
+    if r.eat('[') {
+        let not = r.eat('^')
+        let ranges: Vec<(u32, u32)> = []
+        while !r.eat(']') {
+            let some = r.member(true)?
+            if some.len() == 1 && some[0].0 == some[0].1 && r.here() == '-' && r.at + 1 < r.text.len() && r.text[r.at + 1] != ']' {
+                r.at += 1
+                let last = r.member(true)?
+                if last.len() != 1 || last[0].0 != last[0].1 || last[0].0 < some[0].0 { fail r.unknown() }
+                ranges.push((some[0].0, last[0].0))
+            } else {
+                ranges.append_copy(some)
+            }
+        }
+        return [.Char { ranges: move ranges, not }]
+    }
+    let c = r.here()
+    if c == '*' || c == '+' || c == '?' || c == '{' || c == '}' || c == ']' { fail r.unknown() }
+    let not = r.at + 1 < r.text.len() && c == '\\' && (r.text[r.at + 1] == 'W' || r.text[r.at + 1] == 'D' || r.text[r.at + 1] == 'S')
+    if not { r.text[r.at + 1] += 32 }
+    [.Char { ranges: r.member(false)?, not }]
+}
+
+/// The characters that one character of a pattern stands for.
+priv fn PatternReader.member(mut r: PatternReader, in_class: bool) -> Vec<(u32, u32)> fails { Unclear } {
+    if r.at >= r.text.len() { fail r.unknown() }
+    let c = r.text[r.at]
+    r.at += 1
+    if c != '\\' { return [(c, c)] }
+    let e = r.here()
+    r.at += 1
+    if e == 'w' { return [('a', 'z'), ('A', 'Z'), ('0', '9'), ('_', '_')] }
+    if e == 'd' { return [('0', '9')] }
+    if e == 's' { return [(9, 13), (32, 32), (0xA0, 0xA0)] }
+    let is_mark = e == '^' || e == '$' || e == '\\' || e == '.' || e == '*' || e == '+' || e == '?' || e == '(' || e == ')' || e == '[' || e == ']' || e == '{' || e == '}' || e == '|' || e == '/'
+    if is_mark || (in_class && e == '-') { return [(e, e)] }
+    r.at -= 1
+    fail r.unknown()
+}
+
+/// Whether the pattern fits somewhere in `text`.
+pub fn Pattern.fits(p: Pattern, text: str) -> bool {
+    let chars = codes_of(text)
+    let now: Vec<u64> = []
+    for i in 0..=chars.len() {
+        // It may begin at each character.
+        p.reach(0, i, chars.len(), mut now)
+        if now.contains(p.steps.len()) { return true }
+        if i == chars.len() { break }
+        let next: Vec<u64> = []
+        for at in now {
+            let .Char { ranges, not } = p.steps[at] else { continue }
+            if ranges.any({ r => r.0 <= chars[i] && chars[i] <= r.1 }) != not { p.reach(at + 1, i + 1, chars.len(), mut next) }
+        }
+        now = move next
+    }
+    false
+}
+
+/// Adds the step `from`, and all that can be reached from it without a character.
+priv fn Pattern.reach(p: Pattern, from: u64, i: u64, end: u64, mut out: Vec<u64>) {
+    if out.contains(from) { return }
+    out.push(from)
+    if from == p.steps.len() { return }
+    match p.steps[from] {
+        .Char { .. } => {}
+        .Start => { if i == 0 { p.reach(from + 1, i, end, mut out) } }
+        .End => { if i == end { p.reach(from + 1, i, end, mut out) } }
+        .Split { a, b } => {
+            p.reach((from.to_i64() + a).to_u64(), i, end, mut out)
+            p.reach((from.to_i64() + b).to_u64(), i, end, mut out)
+        }
+        .Jump(by) => p.reach((from.to_i64() + by).to_u64(), i, end, mut out)
+    }
+}
+
+priv fn fitting(pattern: str, words: Vec<str>) -> str {
+    let p = pattern_of(pattern) catch { Unclear { .. } => { return "refused" } }
+    std.text.join([w.clone() for w in words if p.fits(w)], " ")
+}
+
+test "patterns fit names" {
+    assert fitting("^_", ["_", "_a", "a_", "a"]) == "_ _a"
+    assert fitting("^_$", ["_", "_a", "__"]) == "_"
+    assert fitting("_", ["_", "a_b", "ab"]) == "_ a_b"
+    assert fitting("^(_|React$)|[iI]gnored", ["_x", "React", "Reacts", "isIgnored", "ignore"]) == "_x React isIgnored"
+    assert fitting("^_+[a-c\\d]*?$", ["_", "__ab1", "_d", "a"]) == "_ __ab1"
+    assert fitting("^(?:ab)+c?$", ["ab", "ababc", "aba", "c"]) == "ab ababc"
+    assert fitting("^[^_]\\w.$", ["abc", "_bc", "ab", "a-c"]) == "abc"
+    assert fitting("^\\$\\W", ["$-", "$$a"]) == "$-"
+    assert fitting("", ["a", "b"]) == "a b"
+    assert fitting("(a*)*b|^$", ["", "aab", "a"]) == " aab"
+}
+
+test "patterns that are not read here are refused" {
+    for text in ["^(?!_)", "a{2}", "(a", "a)", "[a", "\\bA", "\\p{L}", "*a", "[b-a]", "\\"] { assert fitting(text, ["a"]) == "refused" }
+}
+
+test "a pattern is shown as ESLint shows it" {
+    assert pattern_of("^_")?.shown == "/^_/u" && pattern_of("a/b\\/")?.shown == "/a\\/b\\//u"
+}

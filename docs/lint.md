@@ -122,9 +122,10 @@ Other differences:
 
 ## General rules
 
-Those of [ESLint](https://github.com/eslint/eslint) 10.17.0 and
-[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 that are here, held to the
-real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 and
+[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 that are here,
+held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
 
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
@@ -136,11 +137,32 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 | `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
 | `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
+| `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `no-ex-assign` | error | | | |
+| `no-unassigned-vars` | error | | | |
+| `no-undef-init` | off | | yes | |
+| `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
+| `unused-imports/no-unused-imports` | off | | yes | see below |
+| `unused-imports/no-unused-vars` | off | | | see below |
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here.
+
+`@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
+refuses the usual name for it, `self`.
+
+`unused-imports/no-unused-imports` says of imports what `@typescript-eslint/no-unused-vars` does, and takes them out.
+`unused-imports/no-unused-vars` says the rest. Who has these two switches the first off. All three take `vars`,
+`varsIgnorePattern`, `args`, `argsIgnorePattern`, `caughtErrors`, `caughtErrorsIgnorePattern`,
+`destructuredArrayIgnorePattern` and `ignoreRestSiblings`, or the word `all` or `local`. They have four more there, which
+are refused here: `enableAutofixRemoval`, `ignoreClassWithStaticInitBlock`, `ignoreUsingDeclarations` and
+`reportUsedIgnorePattern`. A pattern may hold characters, `.`, `[...]`, `(...)`, `|`, `^`, `$`, `*`, `+`, `?`, `\w`, `\d`
+and `\s`. Any other is refused. Nothing is said here of names that only a comment `/* global name */` declares.
+In `[a as T] = x` the real one takes `T` for something that is written to, and calls it unused when nothing else names
+it. Here that is a use.
 
 ## Where our fix is not the plugin's
 
@@ -189,6 +211,10 @@ same, also in its spaces.
   `any`.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
+  what it reports, and there it comes to as many as it counts parts of the declaration.
+- `unused-imports/no-unused-imports`: `import a, { b }from "c"` becomes `import a from "c"`, not `import afrom "c"`. None
+  between a statement that ends without a semicolon and a line that would then belong to it, such as `(a as F)()`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
@@ -199,10 +225,10 @@ same, also in its spaces.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`. `lint/rules.blood` lists the groups
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
-   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and
-   `around` step over them.
+   reports with, `lint/types.blood` what it can ask of types, and `Look.learn_names` who declares, reads and writes each
+   name of the file. ESLint's tree has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.

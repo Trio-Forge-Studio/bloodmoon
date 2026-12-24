@@ -1,0 +1,19 @@
+namespace lint
+
+/// `no-undef-init`: `let a = undefined`.
+priv fn no_undef_init(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Decl { name, ty, init: .Some(init), .. } = a.nodes[id].data else { return }
+    if !(a.nodes[bare(a, init)].data is .Ident("undefined")) { return }
+    let .Var { kind, .. } = a.nodes[a.parent(id)].data else { return }
+    if kind == syntax.VarKind.Const { return }
+    l.learn_names(a)
+    // An `undefined` of the program's own can be anything.
+    if l.names.seen_from(l.names.scope_at(a, id), "undefined") is .Some(_) { return }
+    let end = typed_end(a, name, ty)
+    let text = a.files[l.file].text
+    let value = text[end..a.nodes[id].end]
+    // Beside the value there is only `=` and parentheses, so that a slash begins a comment.
+    let is_fixed = kind == syntax.VarKind.Let && a.nodes[name].data is .Ident(_) && !value.contains("/")
+    let fix: Option<Edit> = if is_fixed { .Some(Edit { start: end, end: a.nodes[id].end, text: "" }) } else { .None }
+    l.report(a, id, "It's not necessary to initialize '${text[a.nodes[name].start..end]}' to undefined.", fix)
+}
