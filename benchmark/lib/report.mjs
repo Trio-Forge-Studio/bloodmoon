@@ -4,7 +4,8 @@ const mib = x => (x === undefined ? "—" : `${(x / 1048576).toFixed(0)}`);
 const percent = x => `${(x * 100).toFixed(1)}%`;
 const range = (m, f = s) => `${f(m.median)} (${f(m.min)}–${f(m.max)})`;
 
-const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub edited", hubType: "Hub type edited" };
+const WATCH_EDITS = { leaf: "leaf", hub: "hub, body", hubType: "hub, type" };
+const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub, body", hubType: "Hub, type" };
 
 function verdict(entry, scenario) {
 	const r = entry.scenarios[scenario];
@@ -29,7 +30,7 @@ function summary(results) {
 	const order = ["full", "noop", "leaf", "hub", "hubType"].filter(k => results.settings.scenarios?.includes(k) ?? true);
 	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
 	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.", "");
-	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Watch hub type | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 9)}`);
+	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub, body | Watch hub, type | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 9)}`);
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			for (const [id, entry] of Object.entries(vr)) {
@@ -75,7 +76,7 @@ export function writeReport(results) {
 	lines.push("");
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		lines.push(`## Size: ${size}`, "");
-		lines.push(`Source files: ${Object.entries(sr.files).map(([v, n]) => `${v} ${n}`).join(", ")}. Leaf edited: \`${sr.edits.leaf}\`. Hub edited: \`${sr.edits.hub}\`, imported directly by ${sr.edits.hubImporters} files and in all by ${sr.edits.hubDependents}.`, "");
+		lines.push(`Source files: ${Object.entries(sr.files).map(([v, n]) => `${v} ${n}`).join(", ")}. Leaf edited: \`${sr.edits.leaf}\`. Hub edited (its body, and in "Hub, type" its types too): \`${sr.edits.hub}\`, imported directly by ${sr.edits.hubImporters} files and in all by ${sr.edits.hubDependents}.`, "");
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			lines.push(`### ${variant}`, "");
 			lines.push("| Compiler | Scenario | Wall s | CPU s | Peak MiB | Output against its reference |", "|---|---|---|---|---|---|");
@@ -95,7 +96,7 @@ export function writeReport(results) {
 				lines.push("Watch mode, from saving the file to its Luau being written:", "", "| Compiler | Edit | Seconds | Output |", "|---|---|---|---|");
 				for (const w of vr.watch) {
 					if (w.edit === "idle") lines.push(`| ${results.versions[w.compiler].label} | none, for ${w.window.toFixed(0)} s | — | ${s(w.cpu)} s of CPU: ${percent(w.share)} of one core |`);
-					else lines.push(`| ${results.versions[w.compiler].label} | ${w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
+					else lines.push(`| ${results.versions[w.compiler].label} | ${WATCH_EDITS[w.edit] ?? w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
 				}
 				lines.push("");
 			}
