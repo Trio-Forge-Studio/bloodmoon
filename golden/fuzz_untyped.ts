@@ -12,3 +12,13 @@ let either;
 print((either ||= 1));
 let both;
 print((both &&= 1));
+// Written by a pattern, where it is the only one in a list.
+let single;
+[single] = [1];
+[single] = ["a"];
+print(single);
+let part;
+let other = 0;
+({ part, other } = { part: 1, other: 2 });
+[[part], other] = [["b"], 3];
+print(part, other);
