@@ -192,15 +192,15 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
             ty = if want is .Some(w) { c.argument(a, .Node(expr), w, k, mode) } else { c.expr(a, expr, .None) }
         }
     }
-    if ty == ANY { return (ANY, false) }
-    if ty == NEVER { return (NEVER, true) }
+    if ty == ANY || ty == NEVER { return (ty, true) }
     let solid = if c.t.kinds[ty] is .Cond { .. } { c.list_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
     if c.is_array(solid) || (ty != NEVER && c.t.parts(solid).all({ p => c.is_array(p) })) {
-        if want is .None || !c.t.parts(ty).any({ p => c.is_copied(p) }) { return (ty, true) }
+        if want is .None { return (ty, true) }
         // It is copied: what gets it may change it.
+        let parts = c.t.parts(ty).clone()
         let open: Vec<u32> = []
-        for p in c.t.parts(ty).clone() { open.push(c.copied_list(a, p)) }
-        return (c.t.union(open), true)
+        for p in parts { open.push(c.copied_list(a, p)) }
+        return (if open == parts { ty } else { c.t.union(open) }, true)
     }
     if c.iterated(a, ty) is .Some(elem) {
         c.check_sent(a, node, ty, 2764)
@@ -210,19 +210,25 @@ priv fn Checker.spread_list(mut c: Checker, a: syntax.Ast, x: Arg, want: Option<
     (ANY, false)
 }
 
-/// The list `ty`, as one that can be changed.
+/// What a rest parameter makes of the list `ty`: one that can be changed. A list that is not
+/// known yet stays, when what it is at the least can be changed, and is `[...T]` otherwise.
 priv fn Checker.copied_list(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
-    if !c.is_copied(ty) { return ty }
+    if ty == ANY { return ty }
     let kind = c.t.kinds[ty].clone()
-    let .Tuple { items, form } = kind else { return c.array_of(c.element_type(a, ty) ?? ANY) }
-    let open = c.t.forms[form].clone()
-    open.readonly = false
-    c.tuple_type(a, items, open)
+    if kind is .Tuple { items, form } {
+        let open = c.t.forms[form].clone()
+        if !open.readonly { return ty }
+        open.readonly = false
+        return c.tuple_type(a, items, open)
+    }
+    let limit = c.base_bound(a, ty) ?? ty
+    let can_change = match c.t.kinds[limit] {
+        .Tuple { form, .. } => !c.t.forms[form].readonly
+        .Ref { sym, .. } => sym == c.array_sym
+        _ => false
+    }
+    if can_change { ty } else { c.tuple_type(a, [ty], Form { flags: [.Variadic] }) }
 }
-
-/// Whether what a rest parameter makes of the list `ty` is another type: a plain array of what
-/// extends one.
-priv fn Checker.is_copied(c: Checker, ty: u32) -> bool { c.is_fixed_list(ty) || (c.t.kinds[ty] is .Ref { sym, .. } && sym != c.array_sym) }
 
 /// Whether `ty` is an array or a tuple that cannot be changed.
 pub fn Checker.is_fixed_list(c: Checker, ty: u32) -> bool {
