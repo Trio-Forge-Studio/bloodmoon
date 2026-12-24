@@ -161,8 +161,8 @@ local function forward(n)
 	local it = 1
 	repeat
 		local _fallthrough = false
+		local it
 		if n == 0 then
-			local it
 			local read = function()
 				return it
 			end
@@ -178,8 +178,8 @@ local function forward(n)
 end
 local function forwardAlone(n)
 	repeat
+		local it
 		if n == 0 then
-			local it
 			local read = function()
 				return it
 			end
