@@ -43,6 +43,20 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `oracle-flamework/` | The same with Flamework 1.3.2, for writing `golden/flamework/`; see `docs/flamework.md` |
 | `oracle-react/` | Stock roblox-ts with the real `@rbxts/react`; `node oracle-react/compare.mjs` holds Bloodmoon to it over `golden/react/` |
 
+### Several cores
+
+`project/groups.blood` splits the files of a larger program into groups, and each group is
+checked and lowered on a core of its own, with its own checker over the shared tree. That holds
+only because the Luau of a file does not depend on what was checked before it. The wording of an
+error can: unions list their parts in the order a checker made them. So when anything is wrong,
+the first group's checker goes on alone through every file, in the order one core has. Projects
+with `declaration` are not split, for the same reason.
+
+The groups follow from the files alone, never from how busy the machine is. `--cores N` makes N
+groups whatever the size, and `node golden/cores.mjs EXE PROJECT...` holds that a project comes
+out the same with 1 to 4, also with random mistakes in it. Run it when you make the lowering or
+the checker remember something new from one file to the next.
+
 ### The order of evaluation
 
 roblox-ts keeps a value in a variable only when what runs before its use could change it. To
