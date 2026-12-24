@@ -201,8 +201,21 @@ repeat
 		break
 	end
 	if v == 3 then
+		_fallthrough = true
 	end
-	print(3)
+	local _case
+	if not _fallthrough then
+		if v == 4 then
+			_case = 1
+		end
+	end
+	if not _case then
+		print(3)
+		_fallthrough = true
+	end
+	if _fallthrough or _case == 1 then
+		print(4)
+	end
 until true
 repeat
 	print(0)

@@ -8,23 +8,65 @@ local function after(kind)
 		if kind == "x" then
 			return 1
 		end
-		return 2
+		local _case
+		if kind == "y" then
+			_case = 1
+		end
+		if not _case then
+			return 2
+		end
+		if _case == 1 then
+			return 3
+		end
 	until true
 end
 local function between(n)
 	local seen = ""
 	local _exp = n
 	repeat
+		local _fallthrough = false
 		if _exp == 1 then
 			seen ..= "1"
+			_fallthrough = true
 		end
-		seen ..= "d"
+		local _case
+		if not _fallthrough then
+			local _caseValue = num()
+			if _exp == _caseValue then
+				_case = 1
+			end
+			if not _case and _exp == 3 then
+				_case = 2
+			end
+		end
+		if not _case then
+			seen ..= "d"
+			_fallthrough = true
+		end
+		if _fallthrough or _case == 1 then
+			seen ..= "n"
+			break
+		end
+		if _case == 2 then
+			seen ..= "3"
+		end
 	until true
 	return seen
 end
 local function first(n)
 	repeat
-		print("d")
+		local _fallthrough = false
+		local _case
+		if n == 1 then
+			_case = 1
+		end
+		if not _case then
+			print("d")
+			_fallthrough = true
+		end
+		if _fallthrough or _case == 1 then
+			print("one")
+		end
 	until true
 end
 -- 3145: a closure that reads what a later clause declares.
