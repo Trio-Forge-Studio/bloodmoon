@@ -1,0 +1,57 @@
+namespace place.files
+
+/// The number that `text` is for serde_json, which Rojo uses: it takes the digits that 64 bits hold and moves the
+/// point by one multiplication, so that a long number can be off by a little. `.None` when it is beyond a double.
+fn json_number(text: str) -> Option<f64> {
+    let bytes: [u8] = text
+    let i: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let digits: u64 = 0
+    let power: i64 = 0
+    let is_full = false
+    let is_after_point = false
+    while i < bytes.len {
+        let b = bytes[i]
+        if b == '.' {
+            is_after_point = true
+        } else if b >= '0' && b <= '9' {
+            let digit = (b - '0').to_u64()
+            if digits > (std.u64.MAX - digit) / 10 { is_full = true }
+            if !is_full {
+                digits = digits * 10 + digit
+                if is_after_point { power -= 1 }
+            } else if !is_after_point {
+                power += 1
+            }
+        } else {
+            break
+        }
+        i += 1
+    }
+    if i < bytes.len {
+        let is_small = text[i + 1..].starts_with("-")
+        let more = exponent_in(text[i + 1..])
+        power += if is_small { -more } else { more }
+    }
+    let x = digits.to_f64()
+    if x != 0.0 {
+        if power > 308 { return .None }
+        while power < -308 && x != 0.0 {
+            x /= 1.0e308
+            power += 308
+        }
+        if power >= 0 { x *= ten_to(power) } else if x != 0.0 { x /= ten_to(-power) }
+        if !x.is_finite() { return .None }
+    }
+    .Some(if text.starts_with("-") { -x } else { x })
+}
+
+/// The digits of an exponent, and no more than any number needs.
+priv fn exponent_in(text: str) -> i64 {
+    let n: i64 = 0
+    for b in std.bytes.of_str(text) {
+        if b >= '0' && b <= '9' { n = std.num.min(n * 10 + (b - '0').to_i64(), 1 << 40) }
+    }
+    n
+}
+
+priv fn ten_to(power: i64) -> f64 { std.num.parse_f64("1e$power") ?? 0.0 }
