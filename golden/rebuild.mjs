@@ -31,6 +31,8 @@ if (given === undefined) throw new Error("name the compiler to run");
 const exe = path.resolve(given);
 
 let isOther = false;
+/** The environment variables that the project asks for. */
+let variables = {};
 let state = 0;
 /** The next random number below `n`. */
 const below = n => {
@@ -61,7 +63,7 @@ function files(dir) {
 const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
-	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8" });
+	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
 	return `${done.status}\n${plain(dir, `${done.stdout}${done.stderr}`)}`;
 };
 const pause = ms => new Promise(done => setTimeout(done, ms));
@@ -75,7 +77,7 @@ class Watcher {
 		this.path = log;
 		// One file for both streams keeps their order.
 		this.log = fs.openSync(log, "w+");
-		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log] });
+		this.process = spawn(exe, [...words, "-w", ...(polls ? ["--usePolling"] : [])], { cwd: dir, stdio: ["ignore", this.log, this.log], env: { ...process.env, ...variables } });
 	}
 	#read() {
 		const [, ...parts] = fs.readFileSync(this.path, "utf8").split(/^\[[\d:]+ [AP]M\] /m);
@@ -104,11 +106,16 @@ class Watcher {
 	}
 }
 
+/** What a line `NAME=VALUE` for each says. */
+const inLines = text => Object.fromEntries([...text.matchAll(/^(\w+)=(.*)$/gm)].map(m => [m[1], m[2]]));
+/** Where a file of a golden project goes: git would leave some of them out by their own names. */
+const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
+
 /** Whether a build wrote it. */
 const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
-function edit(dir, first, cases, n, isWrong) {
+function edit(dir, first, cases, n, isWrong, given) {
 	const all = files(dir);
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);
 	const out = isMade;
@@ -144,7 +151,17 @@ function edit(dir, first, cases, n, isWrong) {
 		const to = by(m[0]);
 		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
 	};
+	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
+	/** Another variable of the environment, which one that watches never sees. */
+	const variable = () => {
+		const names = Object.keys(variables);
+		if (names.length === 0 || watches) return ["nothing", () => {}];
+		const at = pick(names);
+		const to = pick(["", "true", `${n}`, `now ${n}`]);
+		return [`the variable ${at} is "${to}"`, () => (variables[at] = to)];
+	};
 	const kinds = [
+		variable,
 		() => ["nothing", () => {}],
 		() => ["nothing", () => {}],
 		() => {
@@ -208,11 +225,11 @@ function edit(dir, first, cases, n, isWrong) {
 		},
 		() => {
 			const one = pick(cases);
-			return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+			return the(one);
 		},
 		() => {
 			const one = pick(cases);
-			return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+			return the(one);
 		},
 	];
 	// What other files see of one: a type, a name, or what a function gives.
@@ -226,10 +243,11 @@ function edit(dir, first, cases, n, isWrong) {
 		() => swap("another value", /(?<== )(\d+|"[^"]*"|true|false)(?=;|,)/g, () => pick(["1", '"one"', "true", "undefined", "[1]", "{ a: 1 }"])),
 	];
 	const one = goesByCase && n % 2 === 1 ? cases[(n - 1) / 2] : undefined;
-	if (one !== undefined) return [`the case ${one.title}`, side => one.files.forEach(([f, t]) => put(f, t)(side))];
+	if (one !== undefined) return the(one);
 	// Back to the project as it was, before all of it is too broken to compile.
 	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
 		return ["everything back", side => {
+			variables = { ...given };
 			for (const f of own) if (!first.has(f)) gone(f)(side);
 			// What is as it was keeps its time, as only a file of some age can be left unread.
 			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build" && all.get(f) !== t) put(f, t)(side);
@@ -251,7 +269,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		fs.cpSync(project, side, { recursive: true });
 		if (isOther) return;
 		if (fs.existsSync(path.join(side, "packages"))) fs.renameSync(path.join(side, "packages"), path.join(side, "node_modules"));
-		if (fs.existsSync(path.join(side, "dot-git"))) fs.renameSync(path.join(side, "dot-git"), path.join(side, ".git"));
+		for (const f of ["git", "env"]) if (fs.existsSync(path.join(side, `dot-${f}`))) fs.renameSync(path.join(side, `dot-${f}`), path.join(side, `.${f}`));
 		for (const p of ["types", "compiler-types"]) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(side, "node_modules/@rbxts", p), { recursive: true });
 		// Bloodmoon does the transformer's work itself, but asks for its version.
 		if (fs.existsSync(flamework)) fs.cpSync(path.join(flamework, "package.json"), path.join(side, "node_modules/rbxts-transformer-flamework/package.json"));
@@ -259,6 +277,9 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	lay(again);
 	const given = path.join(here, name, "args.txt");
 	const usual = fs.existsSync(given) ? fs.readFileSync(given, "utf8").split(/\s+/).filter(a => a !== "") : [];
+	const env = path.join(here, name, "env.txt");
+	const told = fs.existsSync(env) ? inLines(fs.readFileSync(env, "utf8")) : {};
+	variables = { ...told };
 	run(again, usual);
 	fs.rmSync(fresh, { recursive: true, force: true });
 	fs.cpSync(again, fresh, { recursive: true });
@@ -266,7 +287,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	const list = path.join(here, name, "cases.txt");
 	const cases = !fs.existsSync(list) ? [] : fs.readFileSync(list, "utf8").split(/^=== /m).slice(1).map(one => {
 		const [title, ...rest] = one.split(/^--- /m);
-		return { title: title.trim(), files: rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
+		return { title: title.trim(), files: rest.map(f => [placed(f.slice(0, f.indexOf("\n"))), f.slice(f.indexOf("\n") + 1)]).filter(([f]) => f !== "args.txt") };
 	});
 	if (cases.length === 0) cases.push({ title: "none", files: [] });
 	const watcher = watches ? new Watcher(again, usual, path.join(temp, "log")) : undefined;
@@ -276,7 +297,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let good = 0;
 	let isWrong = false;
 	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
-		const [what, apply] = edit(again, first, cases, n, isWrong);
+		const [what, apply] = edit(again, first, cases, n, isWrong, told);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
@@ -293,7 +314,8 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		}
 		fs.rmSync(path.join(fresh, "node_modules/.cache"), { recursive: true, force: true });
 		const kept = path.join(again, "node_modules/.cache/bloodmoon");
-		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => fs.statSync(path.join(kept, f)).mtimeMs).join() : "");
+		// A build that ends without notes for the next leaves this file as it began.
+		const stamps = () => (fs.existsSync(kept) ? fs.readdirSync(kept).map(f => (fs.readFileSync(path.join(kept, f), "utf8") === "building\n" ? "" : fs.statSync(path.join(kept, f)).mtimeMs)).join() : "");
 		const before = stamps();
 		const builds = watcher?.builds;
 		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
@@ -307,7 +329,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 			said[0] = await watcher.rest();
 			differs = compare();
 		}
-		if (watches ? builds === watcher.builds : before === stamps()) stood++;
+		if (watches ? builds === watcher.builds : before === stamps() && !/(^|,)(,|$)/.test(before)) stood++;
 		isWrong = !said[1].startsWith("0\n");
 		if (!isWrong) good++;
 		if (said[0] === said[1] && differs.length === 0) continue;
