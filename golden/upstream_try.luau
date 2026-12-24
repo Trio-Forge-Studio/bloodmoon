@@ -3,24 +3,30 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 -- 3194, 3202: functions given back from inside `try`.
 local function arrow()
 	local x = 7
-	TS.try(function()
-		return function()
+	local _exitType, _returns = TS.try(function()
+		return TS.TRY_RETURN, table.pack(function()
 			return x
-		end
+		end)
 	end, function()
-		return function()
+		return TS.TRY_RETURN, table.pack(function()
 			return -1
-		end
+		end)
 	end)
+	if _exitType then
+		return unpack(_returns, 1, _returns.n)
+	end
 end
 local function named()
-	TS.try(function()
-		return function()
+	local _exitType, _returns = TS.try(function()
+		return TS.TRY_RETURN, table.pack(function()
 			return num()
-		end
+		end)
 	end, nil, function()
 		print("done")
 	end)
+	if _exitType then
+		return unpack(_returns, 1, _returns.n)
+	end
 end
 local function several(a)
 	for _, x in { 1, 2 } do
@@ -90,18 +96,18 @@ local function object()
 end
 local function deep()
 	local _exitType, _returns = TS.try(function()
-		return function()
+		return TS.TRY_RETURN, table.pack(function()
 			local _exitType_1, _returns_1 = TS.try(function()
-				return function()
+				return TS.TRY_RETURN, table.pack(function()
 					return 1
-				end
+				end)
 			end, function()
 				return TS.TRY_RETURN, table.pack(nil)
 			end)
 			if _exitType_1 then
 				return unpack(_returns_1, 1, _returns_1.n)
 			end
-		end
+		end)
 	end, function()
 		return TS.TRY_RETURN, table.pack(nil)
 	end)
@@ -110,28 +116,34 @@ local function deep()
 	end
 end
 local later = TS.async(function()
-	TS.try(function()
-		return function()
+	local _exitType, _returns = TS.try(function()
+		return TS.TRY_RETURN, table.pack(function()
 			return 1
-		end
-	end, function()
-		return TS.async(function()
-			return 2
 		end)
+	end, function()
+		return TS.TRY_RETURN, table.pack(TS.async(function()
+			return 2
+		end))
 	end)
+	if _exitType then
+		return unpack(_returns, 1, _returns.n)
+	end
 end)
 local function each()
 	return TS.generator(function()
-		TS.try(function()
+		local _exitType, _returns = TS.try(function()
 			coroutine.yield(1)
-			return function()
+			return TS.TRY_RETURN, table.pack(function()
 				return 1
-			end
+			end)
 		end, function()
-			return function(x)
+			return TS.TRY_RETURN, table.pack(function(x)
 				return x
-			end
+			end)
 		end)
+		if _exitType then
+			return unpack(_returns, 1, _returns.n)
+		end
 	end)
 end
 local function either(a)

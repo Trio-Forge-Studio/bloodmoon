@@ -99,24 +99,27 @@ local function tested(flag)
 end
 -- roblox-ts leaves the function a `try` returns to that function.
 local function leaves(flag, list)
-	TS.try(function()
-		return function()
+	local _exitType, _returns = TS.try(function()
+		return TS.TRY_RETURN, table.pack(function()
 			return flag
-		end
+		end)
 	end, function()
-		return function()
+		return TS.TRY_RETURN, table.pack(function()
 			return list
-		end
+		end)
 	end, function()
 		print(1)
 	end)
+	if _exitType then
+		return unpack(_returns, 1, _returns.n)
+	end
 end
 local function leavesTwice(flag)
 	local _exitType, _returns = TS.try(function()
 		if flag then
-			return function()
+			return TS.TRY_RETURN, table.pack(function()
 				return flag
-			end
+			end)
 		end
 		return TS.TRY_RETURN, table.pack(function()
 			return flag
@@ -147,9 +150,9 @@ local function leavesLoop(flag, list)
 	for _, item in list do
 		local _exitType, _returns = TS.try(function()
 			if flag then
-				return function()
+				return TS.TRY_RETURN, table.pack(function()
 					return item
-				end
+				end)
 			end
 			return TS.TRY_BREAK
 		end, function()
