@@ -223,6 +223,25 @@ tests["modules, time and globals can be mocked"] = function()
 	assert(string.find(done.tests[3].failures[1].message, "1 fake timer", 1, true), done.tests[3].failures[1].message)
 end
 
+tests["a spec sees the date of today, and time that starts anew"] = function()
+	local began = os.time()
+	local done = run({
+		["out/a.spec.luau"] = [[return function() it("a", function()
+			print(os.time())
+			print(DateTime.now().UnixTimestamp)
+			print(math.floor(tick()))
+			print(os.clock() < 1)
+		end) end]],
+	}, { "out/a.spec.luau" })[1].a
+	help.same(message(done), "none")
+	local output = done.tests[1].output
+	for i = 1, 3 do
+		local seconds = tonumber(output[i].text) :: number
+		assert(seconds >= began and seconds <= os.time() + 1, `{i}: {seconds} is not now, {began}`)
+	end
+	help.same(output[4].text, "true")
+end
+
 -- `--watch` runs a spec again when one of these files has changed.
 tests["a spec names the files it has loaded, and no others"] = function()
 	local files = {

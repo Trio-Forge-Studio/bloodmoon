@@ -8,6 +8,7 @@
 --
 -- Functions of Lune that wait, as those of `fs` do, are only called before the first spec: called from a thread
 -- of the program under test, one of them can leave that thread asleep for ever.
+local datetime = require("@lune/datetime")
 local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
@@ -188,11 +189,19 @@ end
 
 -- All that a spec may load, read before any runs. One after the other takes ten times as long.
 local texts: { [string]: string } = {}
+-- What roblox-ts puts beside a program, and whether a folder has an `init.spec`. Looked for here, as to ask a world for
+-- them makes instances of all it has.
+local runtime_source: string? = nil
+local has_around = false
 do
 	local wanted = {}
 	local function collect(node: any)
 		if node.source and not is_part_of_jest(node.source) then
 			table.insert(wanted, node.source)
+			if string.find(node.source, "/RuntimeLib%.luau?$") then
+				runtime_source = runtime_source or node.source
+			end
+			has_around = has_around or node.name == "init.spec"
 		end
 		for _, child in node.children do
 			collect(child)
@@ -260,7 +269,9 @@ local function run_spec(path: string)
 		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
 		is_server = true,
 		is_client = true,
-		now = os.clock,
+		now = function(): number
+			return datetime.now().unixTimestampMillis / 1000
+		end,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
 		end,
@@ -348,24 +359,8 @@ local function run_spec(path: string)
 		end
 	end
 
-	local function find(at: any, is_it: (string) -> boolean): any
-		local source = world.source_of(at)
-		if source and is_it(source) then
-			return at
-		end
-		for _, child in at:GetChildren() do
-			local found = find(child, is_it)
-			if found then
-				return found
-			end
-		end
-		return nil
-	end
-	-- What roblox-ts puts beside a program.
 	local function runtime_library(): any
-		local module = find(root, function(source)
-			return string.find(source, "/RuntimeLib%.luau?$") ~= nil
-		end)
+		local module = runtime_source and world.find_source(runtime_source)
 		return if module then env.require(module) else nil
 	end
 	-- The library whose promises the program uses, for `mockResolvedValue`.
@@ -378,7 +373,7 @@ local function run_spec(path: string)
 	local function load_around(module: any)
 		local folder = if module.Name == "init.spec" then module.Parent.Parent else module.Parent
 		local found = {}
-		while folder and folder ~= root do
+		while has_around and folder and folder ~= root do
 			local init = folder:FindFirstChild("init.spec")
 			local source = init and world.source_of(init)
 			if source and not string.find(texts[source] or "", "jest-globals", 1, true) then
@@ -420,9 +415,7 @@ local function run_spec(path: string)
 	local function add(message: string)
 		table.insert(failures, core.failure_of(message))
 	end
-	local module = find(root, function(source)
-		return source == path
-	end)
+	local module = world.find_source(path)
 	host.spec = module
 	if not module then
 		add("the Rojo project has no place for this file")
