@@ -550,7 +550,7 @@ priv fn Checker.match_objects(mut c: Checker, a: syntax.Ast, source: u32, target
             let mine = c.map_keys(a, source)
             c.match_in(a, mine, keys, mut m)
         }
-        if root.renamed is .None && c.match_mapped(a, source, target, keys, mut m) { return }
+        if root.renamed is .None && !c.is_keyed_by_checked(a, node, keys) && c.match_mapped(a, source, target, keys, mut m) { return }
     }
     if c.is_unrelated(a, source, target) { return }
     if want is .Tuple { items, form } && c.is_list(source) {
@@ -586,6 +586,30 @@ priv fn Checker.match_objects(mut c: Checker, a: syntax.Ast, source: u32, target
 priv fn Checker.without_mark(mut c: Checker, p: Prop) -> u32 {
     if !p.opt || !c.t.is_union(p.ty) { return p.ty }
     c.t.union([x for x in c.t.parts(p.ty) if x != UNDEFINED])
+}
+
+/// Whether the mapped type at `node` lists a type parameter that a conditional type around it
+/// checks: `K extends string ? { [P in K]: V } : never`. TypeScript takes that `K` for a
+/// `K & string` until it is known, and infers nothing by such keys.
+priv fn Checker.is_keyed_by_checked(mut c: Checker, a: syntax.Ast, node: u32, keys: u32) -> bool {
+    if !(c.t.kinds[keys] is .Param { .. }) { return false }
+    let written = c.map_root(a, node).keys
+    if !(c.t.kinds[written] is .Param { .. }) { return false }
+    let at = node
+    while !(a.nodes[at].data is .File(_) | .Alias { .. } | .Interface { .. } | .Func { .. } | .Var { .. }) {
+        let up = a.parent(at)
+        if a.nodes[up].data is .TCond { check, bound, yes, .. } && yes == at {
+            let tested = check
+            let limit = bound
+            while a.nodes[tested].data is .TTuple(x) && a.nodes[limit].data is .TTuple(y) && x.len() == 1 && y.len() == 1 {
+                tested = x[0]
+                limit = y[0]
+            }
+            if c.written(a, tested) == written && !(c.written(a, limit) is ANY | UNKNOWN) { return true }
+        }
+        at = up
+    }
+    false
 }
 
 /// Matches with a mapped type by its keys; answers whether that settles it.

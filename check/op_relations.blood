@@ -90,7 +90,12 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         .Param { .. } | .Access { .. } => {
             if source is .Access { .. } && target is .Access { .. } { return false }
             let limit = c.limit_of(a, from) ?? UNKNOWN
-            limit != from && c.fits_from(a, limit, to)
+            if limit != from && c.fits_from(a, limit, to) { return true }
+            // What any of the keys holds will do too.
+            if !(source is .Access { .. }) || c.known_at(a, from) is .None { return false }
+            let .Access { object, index } = source else { return false }
+            let .Some(by) = c.limit_of(a, index) else { return false }
+            c.access(a, object, by) is .Some(held) && c.fits_from(a, held, to)
         }
         .Keyof(of) => {
             if c.fits_from(a, ANY_KEY, to) { return true }
@@ -101,7 +106,7 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
             false
         }
         .Tpl { .. } | .Casing { .. } => {
-            if to == STR || to == DEFINED { return true }
+            if to == STR || c.t.is_hollow(to) { return true }
             if target is .Tpl { .. } && source is .Tpl { .. } { return false }
             let limit = c.base_bound(a, from) ?? STR
             if limit != from { return c.fits_from(a, limit, to) }
