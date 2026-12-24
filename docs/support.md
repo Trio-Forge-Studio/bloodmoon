@@ -66,6 +66,8 @@ A literal that is taken apart at once may hold only what its pattern names, an e
 as much of its value as another, and a default sees only the parameters before its own.
 A parameter that is a pattern without a type has the type its defaults say.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
+Parameters that come from one of several lists narrow one another the same way: `(kind, value) => …`.
+What a pattern takes from a variable has the type its property is known to have there: `if (o.name) { const { name } = o; … }`.
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
 

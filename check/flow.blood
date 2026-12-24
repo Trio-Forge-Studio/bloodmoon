@@ -148,16 +148,11 @@ priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> 
         // A field stands for `this` and its name.
         .CField { key, .. } => if c.key_name(a, key) is .Some(name) { .Some("this.$name") } else { .None }
         .Paren(e) | .NonNull(e) => c.path_key(a, e)
-        .Member { .. } | .Index { .. } => {
+        _ if reads_from(a, id) => {
             let .Some(base) = c.path_key(a, chain_object(a, id)) else { return .None }
             if c.accessed_name(a, id) is .Some(name) { return .Some("$base.$name") }
             if c.fixed_index(a, id) is .Some(sym) { return .Some("$base.@$sym") }
             .None
-        }
-        .PatItem { .. } => {
-            let .Some(from) = taken_from(a, id) else { return .None }
-            let .Some(base) = c.path_key(a, from) else { return .None }
-            if c.accessed_name(a, id) is .Some(name) { .Some("$base.$name") } else { .None }
         }
         .ObjPat(_) | .ArrPat(_) | .Func { .. } => .Some("#$id")
         _ => .None
@@ -190,6 +185,9 @@ pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<s
             }
             c.key_name(a, key ?? name)
         }
+        .Prop { key, .. } => c.key_name(a, key)
+        .Short(name) | .ShortInit { name, .. } => c.key_name(a, name)
+        .Param { .. } => param_place(a, id)
         _ => .None
     }
 }
@@ -326,15 +324,9 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
             let mine = c.key_name(a, key)
             mine is .Some(_) && mine == c.accessed_name(a, target)
         }
-        .PatItem { .. } => {
-            if !(a.nodes[target].data is .Member { .. } | .Index { .. }) { return false }
-            let .Some(from) = taken_from(a, source) else { return false }
-            let mine = c.accessed_name(a, source)
-            mine is .Some(_) && mine == c.accessed_name(a, target) && c.matches(a, from, chain_object(a, target))
-        }
         .Paren(e) | .NonNull(e) => c.matches(a, e, target)
         .Satisfies { expr, .. } => c.matches(a, expr, target)
-        .Member { .. } | .Index { .. } => {
+        _ if reads_from(a, source) => {
             if !(a.nodes[target].data is .Member { .. } | .Index { .. }) { return false }
             let mine = c.accessed_name(a, source)
             if mine is .Some(name) {
@@ -351,8 +343,8 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
 /// Whether `source` is a path from `target`: assigning `a` changes `a.b`.
 pub fn Checker.is_under(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
     let at = source
-    while (a.nodes[at].data is .Member { .. } | .Index { .. } | .PatItem { .. }) {
-        at = if a.nodes[at].data is .PatItem { .. } { taken_from(a, at) ?? { return false } } else { chain_object(a, at) }
+    while reads_from(a, at) {
+        at = chain_object(a, at)
         if c.matches(a, at, target) { return true }
     }
     false
@@ -363,7 +355,7 @@ pub fn Checker.chain_holds(mut c: Checker, a: syntax.Ast, chain: u32, target: u3
     let at = chain
     while is_chain(a, at) {
         at = chain_object(a, at)
-        if c.matches(a, at, target) { return true }
+        if c.matches(a, target, at) { return true }
     }
     false
 }
@@ -436,7 +428,7 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
                 .Some(found)
             }
             .Start => {
-                let bare = !(a.nodes[q.reference].data is .Member { .. } | .Index { .. } | .CField { .. } | .PatItem { .. })
+                let bare = !(a.nodes[q.reference].data is .CField { .. }) && !reads_from(a, q.reference)
                 let own_this = a.nodes[q.reference].data is .This && node != NO_NODE && !(a.nodes[node].data is .Func { kind: .Arrow, .. })
                 if node != NO_NODE && node != q.container && bare && !own_this {
                     prev = c.fl.g.at[node]

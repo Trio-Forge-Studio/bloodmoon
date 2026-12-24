@@ -4,24 +4,33 @@ namespace check
 // `const { b } = o.a` reads `o.a.b`, so what is known of that holds for `b`:
 // `getFlowTypeOfDestructuring`.
 
-/// What the item `id` of a declared pattern is taken from: the value the declaration is given,
-/// or the item whose pattern it is in.
+/// What the item `id` of a pattern is taken from: the value its declaration is given or that is
+/// assigned, or the item whose pattern it is in.
 pub fn taken_from(a: syntax.Ast, id: u32) -> Option<u32> {
-    let holder = a.parent(a.parent(id))
-    match a.nodes[holder].data {
-        .PatItem { .. } => .Some(holder)
-        .Decl { init, .. } => init
+    let held = a.parent(id)
+    let holder = a.parent(held)
+    match a.nodes[id].data {
+        .PatItem { .. } => match a.nodes[holder].data {
+            .PatItem { .. } => .Some(holder)
+            .Decl { init, .. } => init
+            _ => .None
+        }
+        .Prop { .. } | .Short(_) | .ShortInit { .. } => match a.nodes[holder].data {
+            .Prop { .. } => .Some(holder)
+            .Assign { op: .Set, left, right } => if left == held { .Some(right) } else { .None }
+            _ => .None
+        }
         _ => .None
     }
 }
 
+/// Whether the reference `id` reads something of another one.
+pub fn reads_from(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Member { .. } | .Index { .. } || taken_from(a, id) is .Some(_) }
+
 /// The type of the item `id`, where its pattern alone gives `held`.
 pub fn Checker.known_part(mut c: Checker, a: syntax.Ast, id: u32, held: u32) -> u32 {
     let at = id
-    while (a.nodes[at].data is .PatItem { .. }) {
-        let .Some(from) = taken_from(a, at) else { return held }
-        at = from
-    }
-    if held == ANY || !(a.nodes[at].data is .Ident(_) | .This | .Member { .. } | .Index { .. }) || !is_reference(a, at) { return held }
+    while taken_from(a, at) is .Some(from) { at = from }
+    if at == id || held == ANY || !(a.nodes[at].data is .Ident(_) | .This | .Member { .. } | .Index { .. }) || !is_reference(a, at) { return held }
     c.flow_type(a, id, held, held, NO_NODE, c.fl.g.at[at])
 }

@@ -161,7 +161,7 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
         c.add_line(a, mut say, why.0, why.1.clone())
         return c.tell_pair(a, mut say, from, NEVER, code)
     }
-    let judged = c.t.is_primitive(from) || c.t.is_object(from) || c.t.kinds[from] is .Inter(_)
+    let judged = from == BOOL || c.t.is_primitive(from) || c.t.is_object(from) || c.t.kinds[from] is .Inter(_)
     if !part && judged && c.r.told != Rel.Compare && !c.is_fresh(from) && (c.t.is_object(to) || c.t.kinds[to] is .Inter(_)) && c.nothing_shared(a, from, to) {
         let given = c.shown(a, from)
         let wanted = c.shown(a, to)
@@ -272,7 +272,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     }
     if source is .Keyof(_) && !(target is .Union(_) | .Inter(_)) { return c.tell(a, mut say, ANY_KEY, to, 2322) }
     if source is .Param { bound: .Some(b), .. } {
-        if !(target is .Param { .. }) { c.tell(a, mut say, b, to, 2322) }
+        if !(target is .Param { .. }) && b != UNKNOWN { c.tell(a, mut say, b, to, 2322) }
         return
     }
     if target is .Access { object, index } {
@@ -420,14 +420,15 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
-    if c.t.kinds[to] is .ClassOf { .. } && !(c.t.kinds[from] is .ClassOf { .. }) && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
+    let is_class = c.t.kinds[from] is .ClassOf { .. }
+    if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
         if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.t.prop_name(p)) }
     }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
     let built = c.news_of(a, from).len() > 0
-    if (called || built) && c.all_props(a, from).len() == 0 && !(called && c.calls_of(a, to).len() > 0) && !(built && c.news_of(a, to).len() > 0) { return true }
+    if (called || built) && !is_class && c.all_props(a, from).len() == 0 && !(called && c.calls_of(a, to).len() > 0) && !(built && c.news_of(a, to).len() > 0) { return true }
     // An array lacks more than is worth saying.
     if missing.len() > 1 && (c.t.kinds[to] is .Tuple { .. } || (c.t.kinds[from] is .Tuple { .. } && !c.is_list(to))) { return true }
     let have = c.shown(a, from)
@@ -578,6 +579,11 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             if !c.key_applies(a, by, want.key) || c.fits_told(a, given, want.ty) { continue }
             c.tell(a, mut say, given, want.ty, 2322)
             return c.add_line(a, mut say, 2530, "Property '${c.t.prop_name(p)}' is incompatible with index signature.")
+        }
+        if c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(given) && !c.fits_told(a, given, want.ty) {
+            c.tell(a, mut say, given, want.ty, 2322)
+            if want.key != NUM { return c.add_line(a, mut say, 2330, "'${c.shown(a, NUM)}' and '$key' index signatures are incompatible.") }
+            return c.add_line(a, mut say, 2634, "'$key' index signatures are incompatible.")
         }
     }
 }

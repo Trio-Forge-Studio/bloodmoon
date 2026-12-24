@@ -81,6 +81,10 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
             continue
         }
         let kind = c.t.kinds[part].clone()
+        if kind is .Inter(_) && !c.is_spreadable(a, part) {
+            c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
+            return [Brought { shape: Shape {} }]
+        }
         match kind {
             .Undefined | .Null | .Void | .BoolLit { value: false, .. } | .StrLit { value: "", .. } | .NumLit { text: "0", .. } | .BigLit { text: "0", .. } => { maybe = true }
             .NonPrimitive => {
@@ -88,7 +92,7 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
                 some = true
             }
             .Param { .. } | .Access { .. } | .Cond { .. } => {
-                if c.base_bound(a, part) is .Some(b) && !c.can_spread(b) {
+                if c.base_bound(a, part) is .Some(b) && !c.is_spreadable(a, b) {
                     c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
                     return [Brought { shape: Shape {} }]
                 }
@@ -138,14 +142,6 @@ pub fn Checker.lay_over(mut c: Checker, a: syntax.Ast, mut shape: Shape, props: 
             shape.props[i] = Prop { ty: if same { p.ty } else { c.narrow_union(a, [p.ty, solid]) }, ..p.clone() }
         }
     }
-}
-
-/// Whether something of type `ty`, a type parameter's constraint, may be spread.
-priv fn Checker.can_spread(c: Checker, ty: u32) -> bool {
-    for part in c.t.parts(ty) {
-        if c.t.kinds[part] is .Str | .Num | .BigInt | .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .BoolLit { value: true, .. } { return false }
-    }
-    true
 }
 
 /// The properties a spread copies, and those it does not: the methods and accessors of a
