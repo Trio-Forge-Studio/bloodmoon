@@ -1,0 +1,58 @@
+namespace place
+
+/// The attributes of rbx-dom's own test: one of most kinds.
+const ALL: str = "DQAAAAcAAABCb29sZWFuAwEKAAAAQnJpY2tDb2xvcg7sAwAABgAAAENvbG9yMw+joiI/AAAAAAAAgD8NAAAAQ29sb3JTZXF1ZW5jZRkDAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/BgAAAE51bWJlcgYAAAAAgBzIQAsAAABOdW1iZXJSYW5nZRsAAKBAAAAgQQ4AAABOdW1iZXJTZXF1ZW5jZRcDAAAAAAAAAAAAAAAAAIA/AAAAAAAAAD8AAAAAAAAAAAAAgD8AAIA/BAAAAFJlY3QcAACAPwAAAEAAAEBAAACAQAYAAABTdHJpbmcCDQAAAEhlbGxvLCB3b3JsZCEEAAAAVURpbQkAAAA/ZAAAAAUAAABVRGltMgoAAAA/CgAAADMzMz8eAAAABwAAAFZlY3RvcjIQAAAgQQAASEIHAAAAVmVjdG9yMxEAAIA/AAAAQAAAQEA="
+
+test "attributes come back as the bytes they were" {
+    let bytes = std.enc.base64_decode_vec(std.bytes.of_str(ALL), .Standard)?
+    let all = read_attributes(bytes)?
+    assert all.len() == 13
+    assert all[4].name == "Number" && all[4].value is .Float64(x) && x == 12345.0
+    let back: Vec<u8> = []
+    put_attributes(mut back, all)?
+    assert back.view_of() == bytes.view_of()
+    for n in 1..bytes.len() {
+        assert (try read_attributes(bytes.view_of()[..n])) is .Err(_)
+    }
+}
+
+test "fonts, enums and rotations as attributes, and the order of names" {
+    let .Some(half) = rotation(5) else { return }
+    let turned = CFrame { at: Vector3 { x: 1.0, y: 2.0, z: 3.0 }, ..half }
+    let askew = CFrame { x: Vector3 { x: 0.5, y: 0.0, z: 0.0 }, ..turned }
+    let all: Vec<Property> = [
+        Property { name: "z", value: .CFrame(turned) }
+        Property { name: "b", value: .Font(Font { family: "f", weight: 700, is_italic: true, cached_face: .Some("c") }) }
+        Property { name: "c", value: .EnumItem(EnumItem { kind: "Material", value: 1280 }) }
+        Property { name: "a", value: .CFrame(askew) }
+        Property { name: "d", value: .Int32(-5) }
+    ]
+    let bytes: Vec<u8> = []
+    put_attributes(mut bytes, all)?
+    let back = read_attributes(bytes)?
+    let sorted: Vec<u64> = [3, 1, 2, 4, 0]
+    for i in 0..5 {
+        assert back[i].name == all[sorted[i]].name
+        assert same(back[i].value, all[sorted[i]].value)
+    }
+    let refused: Vec<u8> = []
+    assert (try put_attributes(mut refused, [Property { name: "r", value: .Ref(1) }])) is .Err(why) && why.text == "the attribute r: an attribute cannot be a Ref"
+}
+
+test "of two attributes with one name the later counts" {
+    let all = read_attributes(b"\x02\0\0\0\x01\0\0\0a\x03\0\x01\0\0\0a\x03\x01")?
+    assert all.len() == 1 && all[0].value is .Bool(true)
+}
+
+test "tags and the colors of terrain" {
+    let names = read_tags(b"\0one\0\0two\0")?
+    assert names == ["one", "two"]
+    let out: Vec<u8> = []
+    put_tags(mut out, names)
+    assert out.view_of() == b"one\0two"
+    out.clear()
+    put_material_colors(mut out, MATERIAL_COLORS)
+    assert out.len() == 69
+    assert read_material_colors(out)?[20] == Rgb { r: 148, g: 148, b: 140 }
+    assert (try read_material_colors(out.view_of()[1..])) is .Err(_)
+}

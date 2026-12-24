@@ -1,0 +1,98 @@
+namespace place
+
+// Roblox renames properties, and replaces some by others. A file has them under the names of its day.
+
+/// A property as a `Node` has it and as a file has it. Both formats need this to read and to write.
+pub struct Known {
+    /// Its proper name, that of a `Property`.
+    pub name: str
+    pub kind: Kind
+    /// Its name in a file, or "" when no file has it.
+    pub written: str
+    pub written_kind: Kind
+    /// What became of it, when it is of the past.
+    pub moved: Option<Move>
+}
+
+/// A property that others took the place of.
+pub struct Move {
+    /// The operation that `migrated` does.
+    pub by: str
+    pub to: Vec<str>
+}
+
+/// The property that `class` calls `name`, be that another name of it or the one it has in files.
+pub fn Database.known(mut d: Database, class: str, name: str) -> Option<Known> {
+    let .Some(found) = d.described(class, name) else { return .None }
+    let own = match found.stored {
+        .AliasOf(proper) => d.described(class, proper) ?? return .None
+        _ => found.clone()
+    }
+    let written = match own.stored {
+        .As(other) => d.described(class, other) ?? return .None
+        _ => own.clone()
+    }
+    .Some(Known {
+        written: if own.stored is .Never { "" } else { written.name.clone() }
+        written_kind: written.kind.clone()
+        moved: match own.stored {
+            .Moved { by, to } => .Some(Move { by: by.clone(), to: to.clone() })
+            _ => .None
+        }
+        name: own.name.clone()
+        kind: own.kind.clone()
+    })
+}
+
+/// The name of the kind of `Value` that it is.
+pub fn Kind.name(k: Kind) -> view str {
+    match k {
+        .Value(name) => name[..]
+        .Enum(_) => "Enum"
+    }
+}
+
+/// What the properties that took its place are when the old one was `v`. `.None` when `v` is nothing that
+/// the old one could be: then a file keeps what it says of the new ones.
+pub fn migrated(by: str, v: Value) -> Option<Value> {
+    match by {
+        "IgnoreGuiInsetToScreenInsets" => if v is .Bool(b) { .Some(.Enum(if b { 1 } else { 2 })) } else { .None }
+        "FontToFontFace" => if v is .Enum(n) && n < FONTS.len() { .Some(.Font(font_face(FONTS[n.to_u64()]))) } else { .None }
+        "BrickColorToColor" => {
+            let .BrickColor(n) = v else { return .None }
+            .Some(.Color3uint8(brick_color(n) ?? return .None))
+        }
+        "ContentIdToContent" => {
+            let .ContentId(uri) = v else { return .None }
+            .Some(.Content(if uri == "" { .None } else { .Uri(uri.clone()) }))
+        }
+        "CornerRadiusToCornerRadii" => if v is .UDim(d) { .Some(.UDim(d)) } else { .None }
+        "Int64ToContent" => {
+            let .Int64(id) = v else { return .None }
+            .Some(.Content(if id == 0 { .None } else { .Uri("rbxassetid://$id") }))
+        }
+        _ => .None
+    }
+}
+
+/// What each item of the old enum `Font` is now: a family, its weight, and `/` when it is italic.
+priv const FONTS: [str; 46] = [
+    "LegacyArial 400", "Arial 400", "Arial 700", "SourceSansPro 400", "SourceSansPro 700", "SourceSansPro 300",
+    "SourceSansPro 400/", "AccanthisADFStd 400", "Guru 400", "ComicNeueAngular 400", "Inconsolata 400", "HighwayGothic 400",
+    "Zekton 400", "PressStart2P 400", "Balthazar 400", "RomanAntique 400", "SourceSansPro 600", "GothamSSm 400",
+    "GothamSSm 500", "GothamSSm 700", "GothamSSm 900", "AmaticSC 400", "Bangers 400", "Creepster 400", "DenkOne 400",
+    "Fondamento 400", "FredokaOne 400", "GrenzeGotisch 400", "IndieFlower 400", "JosefinSans 400", "Jura 400", "Kalam 400",
+    "LuckiestGuy 400", "Merriweather 400", "Michroma 400", "Nunito 400", "Oswald 400", "PatrickHand 400",
+    "PermanentMarker 400", "Roboto 400", "RobotoCondensed 400", "RobotoMono 400", "Sarpanch 400", "SpecialElite 400",
+    "TitilliumWeb 400", "Ubuntu 400"
+]
+
+priv fn font_face(said: str) -> Font {
+    let at = said.find(" ") ?? 0
+    Font {
+        family: "rbxasset://fonts/families/${said[..at]}.json"
+        weight: (std.num.parse_u64(said[at + 1..at + 4]) ?? 400).to_u16()
+        is_italic: said.ends_with("/")
+        cached_face: .None
+    }
+}

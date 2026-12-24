@@ -34,7 +34,7 @@ for (const name of fs.readdirSync(`${here}/place`).sort()) {
 	put("made.xml", isMade ? fs.readFileSync(made) : undefined);
 	put("sourcemap.json", isMade ? run("sourcemap").stdout : undefined);
 	put("all.json", isMade ? run("sourcemap", "--include-non-scripts").stdout : undefined);
-	put("refused.txt", isMade ? undefined : built.stderr.replaceAll(dir, "").replaceAll("\r", ""));
+	put("refused.txt", isMade ? undefined : built.stderr.replaceAll(dir, "").replaceAll("\r", "").replace(/'main' \(\d+\)/, "'main'"));
 	console.log(`${name}: ${isMade ? "made" : "refused"}`);
 }
 fs.rmSync(work, { recursive: true });

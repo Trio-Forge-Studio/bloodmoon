@@ -1,0 +1,97 @@
+namespace place.files
+
+// What a project file says besides its tree.
+
+/// The fields that `serve` goes by, and where the project is.
+pub struct Settings {
+    /// The project file, an absolute path.
+    pub path: str
+    /// The folder that it is in, which its paths begin at.
+    pub home: str
+    /// `.None` when the file has none. The root of the tree has the one that counts.
+    pub name: Option<str> = .None
+    pub serve_port: Option<u16> = .None
+    pub serve_address: Option<str> = .None
+    pub allowed_hosts: Vec<str> = []
+    /// `servePlaceIds`: the only places it may be served to. An empty list is not the same as none.
+    pub place_ids: Option<Vec<u64>> = .None
+    pub blocked_place_ids: Option<Vec<u64>> = .None
+    pub place_id: Option<u64> = .None
+    pub game_id: Option<u64> = .None
+}
+
+/// A project file, read.
+priv struct Config {
+    settings: Settings
+    rules: Rules
+    tree: std.json.Value
+}
+
+/// The project file at `path`, whose folder is `home`.
+priv fn read_config(path: str, home: str) -> Config needs { std.sys.Fs } fails { place.Problem } {
+    let text = read_text(path)?
+    try {
+        config_of(parse_json(text)?, path, home)?
+    } catch {
+        place.Wrong { text } => fail place.Problem { path: path.clone(), text }
+    }
+}
+
+priv fn config_of(v: std.json.Value, path: str, home: str) -> Config fails { place.Wrong } {
+    let .Object { keys, values } = v else { fail place.Wrong { text: "a project file should be an object" } }
+    let s = Settings { path: path.clone(), home: home.clone() }
+    let rules = Rules { home: home.clone() }
+    let tree: Option<std.json.Value> = .None
+    for i in 0..keys.len() {
+        let key: view str = keys[i]
+        let x = values[i]
+        if x.is_null() && may_be_null(key) { continue }
+        match key {
+            "tree" => tree = .Some(x.clone())
+            "name" => s.name = .Some(text_of(x, key)?)
+            "$$schema" => { let _ = text_of(x, key)? }
+            "servePort" => {
+                let n = number_of(x, key)?
+                if n > 65535 { fail place.Wrong { text: "servePort is no port: $n" } }
+                s.serve_port = .Some(n.to_u16())
+            }
+            "serveAddress" => {
+                let given = text_of(x, key)?
+                if (try std.sys.IpAddr.parse(given)).is_err() { fail place.Wrong { text: "serveAddress is no address: $given" } }
+                s.serve_address = .Some(move given)
+            }
+            "serveAllowedHosts" => s.allowed_hosts = [text_of(host, key)? for host in list_of(x, key)?]
+            "servePlaceIds" => s.place_ids = .Some([number_of(id, key)? for id in list_of(x, key)?])
+            "blockedPlaceIds" => s.blocked_place_ids = .Some([number_of(id, key)? for id in list_of(x, key)?])
+            "placeId" => s.place_id = .Some(number_of(x, key)?)
+            "gameId" => s.game_id = .Some(number_of(x, key)?)
+            "emitLegacyScripts" => rules.is_legacy = bool_of(x, key)?
+            "globIgnorePaths" => {
+                for one in list_of(x, key)? { rules.ignored.push(Ignored.of(home, text_of(one, key)?)?) }
+            }
+            "syncRules" => {
+                for one in list_of(x, key)? { rules.sync.push(SyncRule.of(one)?) }
+            }
+            // Only for Rojo's `syncback`.
+            "syncbackRules" => {
+                if !x.is_object() { fail place.Wrong { text: "syncbackRules should be an object" } }
+            }
+            _ => fail place.Wrong { text: "a project file has no field $key" }
+        }
+    }
+    let .Some(found) = tree else { fail place.Wrong { text: "it has no tree" } }
+    Config { settings: move s, rules: move rules, tree: move found }
+}
+
+priv fn may_be_null(key: str) -> bool { key != "tree" && key != "globIgnorePaths" && key != "syncRules" && key != "serveAllowedHosts" }
+
+priv fn text_of(v: std.json.Value, what: str) -> str fails { place.Wrong } { v.as_str() ?? fail place.Wrong { text: "$what should be a text" } }
+
+priv fn bool_of(v: std.json.Value, what: str) -> bool fails { place.Wrong } { v.as_bool() ?? fail place.Wrong { text: "$what should be true or false" } }
+
+priv fn number_of(v: std.json.Value, what: str) -> u64 fails { place.Wrong } { v.as_u64() ?? fail place.Wrong { text: "$what should be a whole number" } }
+
+priv fn list_of(v: std.json.Value, what: str) -> Vec<std.json.Value> fails { place.Wrong } {
+    let .List(items) = v else { fail place.Wrong { text: "$what should be a list" } }
+    [items[i].clone() for i in 0..items.len()]
+}
