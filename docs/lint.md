@@ -106,6 +106,7 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 |---|---|---|---|---|
 | `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-empty-function` | off | | | `allow` |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
 | `@typescript-eslint/no-extra-non-null-assertion` | error | | yes | |
@@ -113,18 +114,46 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 | `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
+| `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `for-direction` | error | | | |
+| `no-async-promise-executor` | error | | | |
+| `no-case-declarations` | error | | | |
 | `no-compare-neg-zero` | error | | | |
 | `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
 | `no-constant-condition` | error | | | `checkLoops` |
 | `no-dupe-else-if` | error | | | |
 | `no-duplicate-case` | error | | | |
+| `no-else-return` | off | | yes | `allowElseIf` |
+| `no-empty` | error | | | `allowEmptyCatch` |
+| `no-empty-pattern` | error | | | `allowObjectPatternsAsParameters` |
+| `no-empty-static-block` | error | | | |
 | `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
+| `no-fallthrough` | error | | | `allowEmptyCase` |
 | `no-self-assign` | error | | | `props` |
+| `no-sequences` | error | | | `allowInParentheses` |
+| `no-sparse-arrays` | warn | | | |
+| `no-unsafe-finally` | error | | | |
+| `no-useless-catch` | error | | | |
+| `no-void` | error | | | `allowAsStatement` |
+| `require-yield` | error | | | |
 
-The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here.
+The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
+`commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
+`no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
+reached; here the rule does not look at that.
+
+## Where the real rule is wrong for Roblox
+
+These rules do here what the real ones do, which are made for JavaScript in a browser. Switch them off where
+they are in the way.
+
+- `no-dupe-else-if` says that a second `else if (math.random() < 0.3)` can never execute. It can: each call
+  gives another number.
+- `no-self-assign` says that `part.CFrame = part.CFrame` does nothing. Setting a property of an instance may do
+  something, even to what it already is. With `{ "props": false }` the rule leaves properties alone.
 
 ## Where our fix is not the plugin's
 
@@ -160,6 +189,8 @@ same, also in its spaces.
   `;(a = b) ? f() : g()`. None for `if (!!f)` where `f` is a function or a promise that is always there and what
   follows does not use it: the compiler refuses `if (f)`. None for `!!{ a }.a ? f() : g()` where a statement or
   the body of an arrow function begins, which would be a block.
+- `curly`: none for braces around only a type, an interface or an enum. TypeScript wants the first two in a
+  block, and an enum would be declared for the code around.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
@@ -170,7 +201,8 @@ same, also in its spaces.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/conditions.blood`.
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/conditions.blood`,
+   `lint/statements.blood`.
    `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
    presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
    `lint/same_code.blood` whether two expressions are the same. ESLint's tree has no parentheses: `bare`

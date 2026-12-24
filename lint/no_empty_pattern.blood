@@ -1,0 +1,32 @@
+namespace lint
+
+/// `no-empty-pattern`: a pattern that takes nothing out of what it is given.
+priv fn no_empty_pattern(mut l: Look, a: syntax.Ast, id: u32) {
+    let shown = match a.nodes[id].data {
+        .ObjPat(items) if items.len() == 0 => "object"
+        .ArrPat(items) if items.len() == 0 => "array"
+        .Object(items) if items.len() == 0 && is_pattern(a, id) => "object"
+        .Array(items) if items.len() == 0 && is_pattern(a, id) => "array"
+        _ => { return }
+    }
+    if shown == "object" && l.flag("allowObjectPatternsAsParameters", false) && is_whole_param(a, id) { return }
+    l.report_at(a.nodes[id].start, typed_end(a, id), "Unexpected empty $shown pattern.", .None)
+}
+
+/// Where the pattern `id` ends for ESLint, to which the type behind it belongs.
+priv fn typed_end(a: syntax.Ast, id: u32) -> u32 {
+    let written: Option<u32> = match a.nodes[a.parent(id)].data {
+        .Param { name, ty, .. } | .Decl { name, ty, .. } => if name == id { ty } else { .None }
+        _ => .None
+    }
+    if written is .Some(ty) { a.nodes[ty].end } else { a.nodes[id].end }
+}
+
+/// Whether the pattern `id` is a whole parameter of a function, with nothing or `{}` to fall back on.
+priv fn is_whole_param(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    let .Param { name, init, rest, is_prop, .. } = a.nodes[up].data else { return false }
+    if name != id || rest || is_prop || !(a.nodes[a.parent(up)].data is .Func { body: .Some(_), .. }) { return false }
+    let .Some(value) = init else { return true }
+    a.nodes[bare(a, value)].data is .Object(props) && props.len() == 0
+}
