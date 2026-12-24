@@ -28,6 +28,12 @@ const mistakes = [
 		from: "is .Some(was) && was.links == has.links {",
 		to: "is .Some(was) {",
 	},
+	{
+		title: "a file as long as before is taken for what it was",
+		file: "project/trace.blood",
+		from: "${s.len} ${s.modified.ns} ${s.changed.ns} ",
+		to: "${s.len} 0 ${s.changed.ns - s.changed.ns} ",
+	},
 ];
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-mistakes-"));

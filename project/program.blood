@@ -131,14 +131,16 @@ priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
     }
 }
 
+/// Adds the file at `path` without its tree. Its text may be missing when it has no references.
+priv fn Reader.leave(mut r: Reader, path: str, text: str, origin: syntax.Origin, names: Vec<str>) -> u64 fails { Refused } {
+    r.ast = syntax.leave_file(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin, names.clone()) catch { syntax.Syntax { text: why, .. } => fail stop(why) }
+    r.index.insert(path.clone(), (r.ast.files.len() - 1).to_u32())
+    r.ast.files.len() - 1
+}
+
 /// Adds the file at `path`, without its tree when that is not needed.
 priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin) -> u64 fails { Refused } {
-    let left = r.leaving.is_for(path, text)
-    if left is .Some(names) {
-        r.ast = syntax.leave_file(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin, names.clone()) catch { syntax.Syntax { text: why, .. } => fail stop(why) }
-        r.index.insert(path.clone(), (r.ast.files.len() - 1).to_u32())
-        return r.ast.files.len() - 1
-    }
+    if r.leaving.is_for(path, text) is .Some(names) { return r.leave(path, text, origin, names)? }
     let early = r.ahead.read.remove(path)
     if early is .None { early = r.ahead.kept.remove(path) }
     if move early is .Some(tree) {
@@ -164,6 +166,12 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 /// Reads one file, after what it imports.
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
+    if r.leaving.names_of(path) is .Some(names) {
+        let at = r.leave(path, "", .Module, names)?
+        r.follow(path, [(n.clone(), 0, 0) for n in names])?
+        r.order.push(at)
+        return
+    }
     let text = if r.changed.lookup(path) is .Some(new) { new } else if r.finder.made.lookup(path) is .Some(new) { new } else if !path.ends_with(".json") && r.ahead.read.get_view(path) is .Some(tree) { tree.files[0].text.clone() } else if r.leaving.text_of(path) is .Some(known) { known } else { read_file(path)? }
     if path.ends_with(".json") {
         let _ = std.json.Value.parse(text) catch { std.json.Bad { .. } => fail Refused { text: "$path: error: not a JSON file" } }

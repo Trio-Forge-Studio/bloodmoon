@@ -1,0 +1,56 @@
+namespace project
+
+// Files that need not be read, as they show of themselves what they did when an earlier build
+// read them. What that build noted of each is known still, and goes on into the notes of this one,
+// so that a change while it runs is seen by the next.
+
+/// What is known of files without reading them.
+pub struct Unread {
+    /// By path.
+    priv by: Map<str, Vouched> = Map.new()
+    /// The paths of those that the build relied on.
+    priv used: Set<str> = Set.new()
+    /// Whether the build has begun to write, so that nothing here can be relied on any more.
+    priv is_over: bool = false
+}
+
+/// What the answer to `Ask.Text` was for a file, and what the file showed then and shows now.
+priv struct Vouched {
+    answer: str
+    stamp: str
+}
+
+pub fn Unread.add(mut u: Unread, q: Asked) {
+    if q.ask != Ask.Text || q.stamp == "" || !q.answer.starts_with("=") { return }
+    u.by.insert(q.path.clone(), Vouched { answer: q.answer.clone(), stamp: q.stamp.clone() })
+}
+
+/// Whether the file at `path` is known to hold the text that `text` is the digest of.
+pub fn Unread.holds(u: Unread, path: str, text: str) -> bool {
+    if u.is_over { return false }
+    if u.by.get_view(path) is .Some(v) { v.answer[1..] == text } else { false }
+}
+
+/// How many bytes the file at `path` has, when it is known.
+pub fn Unread.size_of(u: Unread, path: str) -> u64 {
+    if u.by.get_view(path) is .Some(v) { std.num.parse_u64(v.stamp.split(" ")[0]) ?? 0 } else { 0 }
+}
+
+/// Notes that the build relies on what is known of the file at `path`, if it is.
+pub fn Unread.use(mut u: Unread, path: str) {
+    if !u.is_over && u.by.contains(path) { let _ = u.used.insert(path.clone()) }
+}
+
+/// Says that the build has written something.
+pub fn Unread.end(mut u: Unread) { u.is_over = true }
+
+/// Puts what the build relied on among what it asked. Where it read such a file after all and
+/// found something else, that tears the trace.
+pub fn Unread.tell(u: Unread, mut t: Trace) {
+    for path in u.used.items_view() {
+        if u.by.get_view(path) is .Some(v) {
+            t.note(Ask.Text, path, v.answer, [])
+            if seen_in(v.stamp) is .Some(seen) { t.note_seen(path, v.answer, seen) }
+        }
+    }
+}

@@ -126,7 +126,13 @@ function edit(dir, first, cases, n, isWrong) {
 		if (digits.length === 0) return [`add to ${f}`, put(f, `${text}\n`)];
 		// As long as before, and maybe within the same tick of the clock.
 		const at = pick(digits).index;
-		return [`a digit of ${f}`, put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`)];
+		const write = put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`);
+		if (below(3) > 0) return [`a digit of ${f}`, write];
+		return [`a digit of ${f}, whose time stays`, side => {
+			const was = fs.statSync(path.join(side, f));
+			write(side);
+			fs.utimesSync(path.join(side, f), was.atime, was.mtime);
+		}];
 	};
 	const declared = texts.filter(f => /^node_modules\/.*\.d\.ts$/.test(f) && !f.includes("transformer"));
 	/** Puts something else for one match of `what` in some file, now and then in one of a package. */
@@ -188,7 +194,7 @@ function edit(dir, first, cases, n, isWrong) {
 		() => {
 			if (made.length === 0) return ["nothing", () => {}];
 			const f = pick(made);
-			return pick([[`spoil ${f}`, put(f, `${all.get(f)}-- spoiled\n`)], [`remove ${f}`, gone(f)], [`remove ${path.dirname(f)}`, gone(path.dirname(f))]]);
+			return pick([change(f), [`spoil ${f}`, put(f, `${all.get(f)}-- spoiled\n`)], [`remove ${f}`, gone(f)], [`remove ${path.dirname(f)}`, gone(path.dirname(f))]]);
 		},
 		() => {
 			const f = `out/${pick(["old", "deep/old"])}${pick([".luau", ".txt", ".project.json"])}`;
@@ -219,7 +225,8 @@ function edit(dir, first, cases, n, isWrong) {
 	if (goesByCase || n % 7 === 0 || code.length === 0 || (isWrong && below(3) > 0)) {
 		return ["everything back", side => {
 			for (const f of own) if (!first.has(f)) gone(f)(side);
-			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build") put(f, t)(side);
+			// What is as it was keeps its time, as only a file of some age can be left unread.
+			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build" && all.get(f) !== t) put(f, t)(side);
 			for (const f of ["node_modules/added", "src/node_modules"]) gone(f)(side);
 			for (const f of texts) if (f.startsWith("node_modules/") && !first.has(f)) gone(f)(side);
 		}];

@@ -117,11 +117,20 @@ priv fn seen_of(path: str) -> Option<Seen> needs { std.sys.Fs } {
     .Some(Seen { stamp: "${s.len} ${s.modified.ns} ${s.changed.ns} ${s.dev} ${s.inode} ${s.inode_hi}", changed: s.changed.ns, dev: s.dev })
 }
 
-/// Whether the answer is still the same.
-pub fn Asked.stands(q: Asked) -> bool needs { std.sys.Fs } {
-    if q.stamp != "" && stamp_of(q.path, std.i64.MAX) == .Some(q.stamp.clone()) { return true }
-    answer_now(q.ask, q.path).0 == q.answer
+/// What `stamp` was made of.
+priv fn seen_in(stamp: str) -> Option<Seen> {
+    let parts = stamp.split(" ")
+    if parts.len() != 6 { return .None }
+    let changed = std.num.parse_i64(parts[2]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let dev = std.num.parse_u64(parts[3]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some(Seen { stamp: stamp.clone(), changed, dev })
 }
+
+/// Whether the file shows of itself what it did, and so holds what it held.
+pub fn Asked.is_vouched_for(q: Asked) -> bool needs { std.sys.Fs } { q.stamp != "" && stamp_of(q.path, std.i64.MAX) == .Some(q.stamp.clone()) }
+
+/// Whether the answer is still the same.
+pub fn Asked.stands(q: Asked) -> bool needs { std.sys.Fs } { q.is_vouched_for() || answer_now(q.ask, q.path).0 == q.answer }
 
 /// Whether `path` was written or removed, or a folder around it, or anything in it.
 priv fn Trace.touches(t: Trace, around: Set<str>, path: str) -> bool {
