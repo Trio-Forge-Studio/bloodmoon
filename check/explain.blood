@@ -13,7 +13,7 @@ priv enum Step {
 }
 
 /// The messages so far, from the innermost, and those still to be merged into one.
-priv struct Say {
+struct Say {
     lines: Vec<(u32, str)> = []
     steps: Vec<Step> = []
     /// The pair whose own message was left out because of what is inside it.
@@ -70,7 +70,7 @@ priv fn Checker.told(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to:
 }
 
 /// Adds a message around those there are.
-priv fn Checker.add_line(mut c: Checker, a: syntax.Ast, mut say: Say, code: u32, move text: str) {
+fn Checker.add_line(mut c: Checker, a: syntax.Ast, mut say: Say, code: u32, move text: str) {
     c.merge_steps(a, mut say)
     say.lines.push((code, text))
 }
@@ -216,14 +216,15 @@ priv fn Checker.is_param_like(c: Checker, from: u32, to: u32) -> bool {
 /// `Type 'x' is not assignable to type 'y'`, or what `code` says instead.
 priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32, code: u32) {
     let source = c.general(a, from, to)
-    let given = c.shown_near(a, source)
-    let wanted = c.shown_near(a, to)
+    let shown = c.shown_pair(a, from, to)
+    let given = if c.is_generalized(a, from, to) { c.shown_placed(a, source) } else { shown.0.clone() }
+    let wanted = shown.1.clone()
     if c.is_param_like(from, to) && !c.is_mark(to) {
         let bound = c.base_bound(a, to)
         let fits = if bound is .Some(b) { c.assignable(a, source, b) || c.assignable(a, from, b) } else { false }
         if fits && bound is .Some(b) {
-            let shown = if c.assignable(a, source, b) { given.clone() } else { c.shown_near(a, from) }
-            c.add_line(a, mut say, 5075, "'$shown' is assignable to the constraint of type '$wanted', but '$wanted' could be instantiated with a different subtype of constraint '${c.shown_near(a, b)}'.")
+            let own = if c.assignable(a, source, b) { given.clone() } else { shown.0.clone() }
+            c.add_line(a, mut say, 5075, "'$own' is assignable to the constraint of type '$wanted', but '$wanted' could be instantiated with a different subtype of constraint '${c.shown_near(a, b)}'.")
         } else {
             say.lines = []
             c.add_line(a, mut say, 5082, "'$wanted' could be instantiated with an arbitrary type which could be unrelated to '$given'.")
@@ -244,7 +245,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
     if code == 1360 { return c.add_line(a, mut say, 1360, "Type '$given' does not satisfy the expected type '$wanted'.") }
     // What only looks the same is named by where it is declared.
     if c.t.kinds[from] is .UniqueSym { name, .. } && c.t.kinds[to] is .UniqueSym { name: other, .. } { return c.add_line(a, mut say, 2322, "Type 'typeof $name' is not assignable to type 'typeof $other'.") }
-    if c.shown_near(a, from) == wanted { return c.add_line(a, mut say, 2719, "Type '$given' is not assignable to type '$wanted'. Two different types with this name exist, but they are unrelated.") }
+    if shown.0 == wanted { return c.add_line(a, mut say, 2719, "Type '$given' is not assignable to type '$wanted'. Two different types with this name exist, but they are unrelated.") }
     if inexact { return c.add_line(a, mut say, 2375, "Type '$given' is not assignable to type '$wanted'$EXACT types of the target's properties.") }
     if c.t.kinds[from] is .StrLit { value, .. } && c.t.is_union(to) {
         let names: Vec<str> = []
@@ -263,6 +264,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
     if source is .Any | .Unknown | .Never || to == UNKNOWN { return }
+    c.tell_enums(a, mut say, from, to)
     if source is .Union(items) {
         // `boolean` and enums count as one type.
         if from == BOOL || c.is_enum_type(from) { return }
@@ -458,7 +460,8 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     let have = c.shown_near(a, from)
     let want = c.shown_near(a, to)
     if missing.len() == 1 {
-        c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '$have' but required in type '$want'.")
+        let shown = c.shown_pair(a, from, to)
+        c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
     } else {
