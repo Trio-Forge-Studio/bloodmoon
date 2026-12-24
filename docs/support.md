@@ -119,6 +119,9 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
   or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
   list them in another order. It accepts the same values.
+- On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
+  not. roblox-ts warns when it is not, and compiles without it.
+  [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
 
 ## What does not yet
 
@@ -164,7 +167,7 @@ only roblox-ts refuses shows once there are none. `@ts-ignore`, `@ts-expect-erro
 `@ts-nocheck` hide errors as in TypeScript, and are then refused themselves.
 
 roblox-ts's warnings show as well, and stop nothing: a call of the runtime library from
-`ReplicatedFirst`, a transformer that is not installed, and with `--logTruthyChanges` each test that
+`ReplicatedFirst`, a transformer that is neither installed nor built in, and with `--logTruthyChanges` each test that
 asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
