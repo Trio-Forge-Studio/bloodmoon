@@ -1,5 +1,13 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 -- What an interface or a class built on a type of the library does, where that decides the Luau.
+local function more(x)
+	local give = function()
+		return unpack(x)
+	end
+	local a = give()
+	print(a, { give() }, (select(2, give())), give())
+	return unpack(x)
+end
 local function lists(x, i)
 	x[1] = x[i + 1] + x[i]
 	for _, v in x do
@@ -58,6 +66,7 @@ local function readonly(x, y)
 	return _size + _size_1
 end
 return {
+	more = more,
 	lists = lists,
 	tables = tables,
 	several = several,
