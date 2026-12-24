@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A function whose return type names a variable of its own body, as templates of stores do.
 local function createStore()
 	local store = combine({
 		page = "home",

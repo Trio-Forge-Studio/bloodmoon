@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- An exported class beside a namespace of the same name that is only declared.
 local X
 do
 	X = setmetatable({}, {

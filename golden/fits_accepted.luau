@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Types that TypeScript's own tests take, each in a namespace of its own.
 local Boxes = {}
 do
 	local _container = Boxes
