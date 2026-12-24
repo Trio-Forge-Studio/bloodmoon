@@ -1,0 +1,286 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What `isolatedModules` asks: that each file can be compiled without a look at the others.
+// And which imports a `const enum` keeps, which that option and `preserveConstEnums` change.
+
+/// Whether a file has to make sense on its own.
+priv fn is_isolated(a: syntax.Ast, id: u32) -> bool { a.files[a.file_of(id)].rules.isolated }
+
+/// Whether TypeScript itself leaves something of the `const enum`s of a file.
+pub fn keeps_const_enums(a: syntax.Ast, id: u32) -> bool {
+    let rules = a.files[a.file_of(id)].rules
+    rules.isolated || rules.const_enums
+}
+
+// ---- Imports ----
+
+/// Whether a value is a `const enum`, or a namespace that holds nothing else.
+pub fn Bound.is_const_only(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    if sym == NO_SYM { return false }
+    if b.syms[sym].kind is .ConstEnum { return true }
+    if !(b.syms[sym].kind is .Namespace) { return false }
+    !b.syms[sym].decls.any { d => has_values(a, d) }
+}
+
+/// Whether `id` is all or the start of a name that an export assignment or an export list gives.
+priv fn is_exported_name(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .ExportDefault(_) | .ExportEquals(_) => true
+        .Specifier { .. } => at == id
+        _ => false
+    }
+}
+
+/// Whether the import that `id` names has to stay for it. `sym` is what the name means. One that
+/// only leads to a `const enum` does not: its members are written out.
+pub fn Bound.keeps_import(b: Bound, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    // What an alias stands for is used where the alias is; see [[Bound.use_roots]].
+    if is_root(a, id) { return false }
+    if is_isolated(a, id) || (keeps_const_enums(a, id) && is_exported_name(a, id)) { return true }
+    let up = a.parent(id)
+    if a.nodes[up].data is .Member { object, name, .. } && object == id {
+        if b.member_of(sym, name, .Value) is .Some(part) && !b.is_renamed(a, sym, name) {
+            if b.is_const_only(a, part) { return false }
+            if b.syms[part].kind is .EnumMember && a.nodes[a.parent(up)].data is .EnumMember { .. } { return false }
+        }
+    }
+    !b.is_const_only(a, sym)
+}
+
+/// Whether `id` starts the right side of `import A = N.B`.
+priv fn is_root(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    a.nodes[a.parent(at)].data is .ImportAlias { target, .. } && target == at
+}
+
+/// Notes that `id` reads `sym` as a value, if that is an alias.
+pub fn Bound.use_alias(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) {
+    if !(b.syms[sym].kind is .ImportAlias) || in_type_query(a, id) || is_ambient(a, id) { return }
+    let value = b.value_of(sym)
+    if value != NO_SYM && b.keeps_import(a, id, value) { let _ = b.used.insert(sym) }
+}
+
+/// Counts the imports that aliases start from as used, where something uses the alias.
+pub fn Bound.use_roots(mut b: Bound, a: syntax.Ast) {
+    let left: Vec<u32> = []
+    for sym in b.aliases.keys_view().clone() {
+        if !(b.syms[sym].kind is .ImportAlias) { continue }
+        let value = b.value_of(sym)
+        if b.used.contains(sym) || (b.syms[sym].exported && value != NO_SYM && !b.is_const_only(a, value)) { left.push(sym) }
+    }
+    while left.len() > 0 {
+        let sym = left.pop() ?? 0
+        let _ = b.used.insert(sym)
+        let .ImportAlias { target, .. } = a.nodes[b.syms[sym].decls[0]].data else { continue }
+        if b.value_of(sym) == NO_SYM { continue }
+        let first = target
+        while a.nodes[first].data is .Member { object, .. } { first = object }
+        let root = b.uses.lookup(first) ?? b.of[first]
+        if root == NO_SYM || b.used.contains(root) { continue }
+        let value = b.value_of(root)
+        if b.syms[root].kind is .Import {
+            let t = b.targets.lookup(root) ?? Meant { lost: true }
+            value = if t.type_only is .No { t.value } else { NO_SYM }
+        }
+        if value == NO_SYM || (!is_isolated(a, first) && b.is_const_only(a, value)) { continue }
+        if b.syms[root].kind is .Import { let _ = b.used.insert(root) }
+        if b.syms[root].kind is .ImportAlias { left.push(root) }
+    }
+}
+
+/// Whether the module `sym` exports `name` by a list, which gives it a name of its own.
+priv fn Bound.is_renamed(b: Bound, a: syntax.Ast, sym: u32, name: str) -> bool {
+    if !(b.syms[sym].kind is .Module) { return false }
+    let file = a.file_of(b.syms[sym].decls[0])
+    let .Some(at) = b.exports[file].at(name) else { return false }
+    a.nodes[b.exports[file].list[at].node].data is .Specifier { .. } | .ExportAll { .. }
+}
+
+/// The type-only statement that `sym`, a name of this file, goes through is in another file.
+priv fn Bound.is_type_elsewhere(b: Bound, sym: u32, t: Meant) -> bool {
+    if t.type_only is .No { return false }
+    !(b.imports.lookup(sym) is .Some(from) && from.type_only)
+}
+
+const ASKED: str = "when 'isolatedModules' is enabled"
+
+/// Checks one name of an export list: `spec` is the file it is taken from.
+pub fn Bound.check_isolated_export(mut b: Bound, a: syntax.Ast, item: u32, spec: Option<u32>) {
+    let .Specifier { name, from, type_only } = a.nodes[item].data else { return }
+    if type_only || !is_isolated(a, item) || is_ambient(a, item) { return }
+    let text = a.outer_name(from ?? name)
+    let is_type = false
+    let elsewhere = false
+    if spec is .Some(at) {
+        let seen: Vec<(u32, str)> = []
+        let t = b.remote(Remote { file: linked(a, at), name: text.clone(), type_only: false }, mut seen)
+        if t.lost { return }
+        is_type = t.value == NO_SYM
+        elsewhere = !(t.type_only is .No)
+    } else {
+        let top = b.scopes.len() - 1
+        let value = b.scopes[top].values.lookup(text)
+        if value is .Some(sym) && b.targets.lookup(sym) is .Some(t) {
+            if t.lost { return }
+            is_type = t.value == NO_SYM
+            // One that is type only here is what the option asks for.
+            if !(t.type_only is .No) && !b.is_type_elsewhere(sym, t) { return }
+            elsewhere = !(t.type_only is .No)
+        } else if value is .Some(sym) {
+            is_type = b.through(sym, .Value) is .None && !b.is_adrift(sym)
+        } else {
+            is_type = b.scopes[top].types.lookup(text) is .Some(_) || b.scopes[top].spaces.lookup(text) is .Some(_)
+        }
+    }
+    if is_type {
+        b.report(item, 1205, "Re-exporting a type when 'isolatedModules' is enabled requires using 'export type'.")
+    } else if elsewhere {
+        b.report(item, 1448, "'$text' resolves to a type-only declaration and must be re-exported using a type-only re-export $ASKED.")
+    }
+}
+
+/// Checks the imported name `id` in `export default id` or `export = id`.
+pub fn Bound.check_isolated_default(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .Ident(text) = a.nodes[id].data else { return }
+    if !is_isolated(a, id) || is_ambient(a, id) { return }
+    let sym = b.find(text, .Value) ?? b.find(text, .Type) ?? NO_SYM
+    if sym == NO_SYM || !(b.syms[sym].kind is .Import) { return }
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    if t.lost { return }
+    let equals = a.nodes[a.parent(id)].data is .ExportEquals(_)
+    let advice = if equals { "Consider using 'import type' where '$text' is imported." } else { "Consider using 'export type { $text as default }'." }
+    let marked = "must be marked type-only in this file before re-exporting $ASKED"
+    if t.value == NO_SYM && t.ty != NO_SYM {
+        b.report(id, if equals { 1291 } else { 1292 }, "'$text' resolves to a type and $marked. $advice")
+    } else if t.value != NO_SYM && b.is_type_elsewhere(sym, t) {
+        b.report(id, if equals { 1289 } else { 1290 }, "'$text' resolves to a type-only declaration and $marked. $advice")
+    }
+}
+
+/// Checks `export import name = N.T`.
+pub fn Bound.check_isolated_alias(mut b: Bound, a: syntax.Ast, id: u32) {
+    let .ImportAlias { name, mods, .. } = a.nodes[id].data else { return }
+    if !mods.exported || !is_isolated(a, id) || is_ambient(a, id) { return }
+    let sym = b.of[name]
+    if sym == NO_SYM { return }
+    let .Some(to) = b.aliases.get_view(sym) else { return }
+    if to.done && to.value is .None { b.report(id, 1269, "Cannot use 'export import' on a type or type-only namespace $ASKED.") }
+}
+
+/// Checks the imports whose name something else of the file has as well, and that clash with
+/// none of it.
+pub fn Bound.check_isolated_clashes(mut b: Bound, a: syntax.Ast) {
+    for clash in b.clashes.clone() {
+        if !(clash.what is .Value) || !is_isolated(a, clash.name) { continue }
+        let from = b.imports.lookup(clash.sym) ?? Remote { file: NO_SYM, name: "", type_only: true }
+        let t = b.targets.lookup(clash.sym) ?? Meant { lost: true }
+        if from.type_only || t.lost { continue }
+        let meets = b.clashes.any { c => c.sym == clash.sym && t.means(c.what) }
+        if meets { continue }
+        b.report(b.import_node(a, clash.sym), 2865, "Import '${b.syms[clash.sym].name}' conflicts with local value, so must be declared with a type-only import $ASKED.")
+    }
+}
+
+/// The part of an import that gives `sym`.
+priv fn Bound.import_node(b: Bound, a: syntax.Ast, sym: u32) -> u32 {
+    let decl = b.syms[sym].decls[0]
+    if a.nodes[decl].data is .Specifier { .. } { decl } else { import_name(a, decl, b.syms[sym].name) }
+}
+
+/// Checks a use of the global value `sym` in a file that imports a type of its name.
+pub fn Bound.check_isolated_global(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) {
+    if !is_isolated(a, id) || is_ambient(a, id) { return }
+    let name = b.syms[sym].name.clone()
+    if b.scopes.len() < 2 || b.scopes[0].values.lookup(name) != .Some(sym) { return }
+    for held in [b.scopes[1].types.lookup(name), b.scopes[1].spaces.lookup(name)] {
+        let .Some(own) = held else { continue }
+        if own == sym || !(b.syms[own].kind is .Import) { continue }
+        let .Some(from) = b.imports.lookup(own) else { continue }
+        if from.type_only { return }
+        return b.report_once(b.import_node(a, own), 2866, "Import '$name' conflicts with global value used in this file, so must be declared with a type-only import $ASKED.")
+    }
+}
+
+// ---- Enums ----
+
+/// Checks a use of the `const enum` that `decl` declares.
+pub fn Checker.check_isolated_use(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) {
+    if !is_isolated(a, id) || !is_ambient(a, decl) || is_ambient(a, id) || in_type_query(a, id) { return }
+    let at = id
+    loop {
+        c.report(at, 2748, "Cannot access ambient const enums $ASKED.")
+        at = a.parent(at)
+        if !(a.nodes[at].data is .Paren(_)) { return }
+    }
+}
+
+/// Where the value of a constant comes from.
+@derive(Copy)
+pub struct Source {
+    /// Anyone sees that it is a string.
+    pub is_text: bool = false
+    /// A `const` of another file has a part in it.
+    pub is_foreign: bool = false
+}
+
+priv fn Source.and(x: Source, y: Source) -> Source { Source { is_text: x.is_text || y.is_text, is_foreign: x.is_foreign || y.is_foreign } }
+
+/// Where the value of `id` comes from, which stands in the declaration `site`.
+priv fn Checker.source(mut c: Checker, a: syntax.Ast, id: u32, site: u32) -> Source {
+    match a.nodes[id].data {
+        .Paren(expr) => c.source(a, expr, site)
+        .Str(_) | .TplText(_) => Source { is_text: true }
+        .Unary { expr, .. } => Source { is_foreign: c.source(a, expr, site).is_foreign }
+        .Binary { op, left, right } => {
+            let both = c.source(a, left, site)
+            both = both.and(c.source(a, right, site))
+            Source { is_text: both.is_text && op == syntax.Op.Add, is_foreign: both.is_foreign }
+        }
+        .Tpl { exprs, .. } => {
+            let whole = Source { is_text: true }
+            for e in exprs { whole = whole.and(c.source(a, e, site)) }
+            whole
+        }
+        .Ident(_) | .Member { .. } => c.source_of(a, c.b.entity(a, id), site)
+        .Index { object, index, .. } => {
+            let .Some(name) = member_name(a, index) else { return Source {} }
+            c.source_of(a, c.b.member_of(c.b.entity(a, object), name, .Value) ?? NO_SYM, site)
+        }
+        _ => Source {}
+    }
+}
+
+/// Where the value of an enum member or a `const` comes from.
+priv fn Checker.source_of(mut c: Checker, a: syntax.Ast, sym: u32, site: u32) -> Source {
+    if sym == NO_SYM { return Source {} }
+    let decl = c.b.syms[sym].decls[0]
+    if c.b.syms[sym].kind is .EnumMember { return if declared_before(a, decl, site) { c.member_source(a, decl) } else { Source {} } }
+    let .Decl { ty: .None, init: .Some(init), .. } = a.nodes[decl].data else { return Source {} }
+    if !(c.b.syms[sym].kind is .Const) || !declared_before(a, decl, site) { return Source {} }
+    if a.file_of(decl) != a.file_of(site) { return Source { is_foreign: true } }
+    c.source(a, init, decl)
+}
+
+priv fn Checker.member_source(mut c: Checker, a: syntax.Ast, member: u32) -> Source {
+    let .EnumMember { init: .Some(init), .. } = a.nodes[member].data else { return Source {} }
+    c.source(a, init, member)
+}
+
+/// Checks the value given to an enum member.
+pub fn Checker.check_isolated_member(mut c: Checker, a: syntax.Ast, member: u32, init: u32, value: Const) {
+    if !is_isolated(a, member) || !(value is .Text(_)) || c.source(a, init, member).is_text { return }
+    let .EnumMember { key, .. } = a.nodes[member].data else { return }
+    let .Enum { name, .. } = a.nodes[enum_of(a, member)].data else { return }
+    c.report(init, 18055, "'${a.text(name)}.${member_name(a, key) ?? ""}' has a string type, but must have syntactically recognizable string syntax $ASKED.")
+}
+
+/// Checks an enum member that counts on from the one before it.
+pub fn Checker.check_isolated_next(mut c: Checker, a: syntax.Ast, member: u32, before: u32) {
+    if !is_isolated(a, member) || !c.member_source(a, before).is_foreign { return }
+    let .EnumMember { key, .. } = a.nodes[member].data else { return }
+    c.report(key, 18056, "Enum member following a non-literal numeric member must have an initializer $ASKED.")
+}

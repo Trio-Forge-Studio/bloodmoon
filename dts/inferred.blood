@@ -106,12 +106,12 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Ref { sym, args, .. } => w.reference(a, sym, args)
         .Object(_) => {}
         .Keyof(of) => {
-            if !(w.c.t.kinds[of] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            if !w.is_open_name(of) { w.refuse("its type is worked out from others") }
             w.put("keyof ")
             w.of_type(a, of)
         }
         .Access { object, index } => {
-            if !(w.c.t.kinds[object] is .Param { .. } && w.c.t.kinds[index] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            if !w.is_open_name(ty) { w.refuse("its type is worked out from others") }
             w.of_type(a, object)
             w.put("[")
             w.of_type(a, index)
@@ -152,6 +152,17 @@ pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
     }
 }
 
+/// Whether a type is a type parameter, or what one gives by `keyof` and `[]` alone,
+/// so that TypeScript writes it as it stands.
+priv fn Writer.is_open_name(w: Writer, ty: u32) -> bool {
+    match w.c.t.kinds[ty] {
+        .Param { .. } => true
+        .Keyof(of) => w.is_open_name(of)
+        .Access { object, index } => w.is_open_name(object) && !(w.c.t.kinds[object] is .Keyof(_)) && (w.is_open_name(index) || w.c.t.kinds[index] is .StrLit { .. } | .NumLit { .. } | .Num)
+        _ => false
+    }
+}
+
 priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u32) {
     let how = w.c.t.forms[form].clone()
     if how.readonly { w.put("readonly ") }
@@ -160,7 +171,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
         if i > 0 { w.put(", ") }
         let elem = w.c.t.elem(form, i)
         let label = how.names.get_cloned(i) ?? ""
-        let ty = if elem is .Opt { w.c.t.union([items[i], check.UNDEFINED]) } else { items[i] }
+        let ty = if elem is .Opt && !w.c.t.is_exact() { w.c.t.union([items[i], check.UNDEFINED]) } else { items[i] }
         if elem is .Rest | .Variadic { w.put("...") }
         if label != "" { w.put(if elem is .Opt { "$label?: " } else { "$label: " }) }
         let wrap = (elem is .Rest || (elem is .Opt && label == "")) && w.needs_parens(a, ty)
@@ -215,7 +226,7 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     }
     let some = parts.len() + others.len() > 0
     if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
-    if items.contains(check.UNDEFINED) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
+    if (items.any { i => check.is_undefined(i) }) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
 }
 
 /// Whether a union has every member of the enum `owner`.
@@ -428,7 +439,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     } else if from is .Some(value) {
         w.of_value(a, value, p.ty)
     } else {
-        w.of_type(a, if p.opt { w.c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+        w.of_type(a, if p.opt && !w.c.t.is_exact() { w.c.t.union([p.ty, check.UNDEFINED]) } else if p.opt { w.c.t.without_missing(p.ty) } else { p.ty })
     }
     w.put(";")
 }
@@ -570,7 +581,7 @@ pub struct Aliases {
 pub fn Writer.takes_alias(w: Writer, ty: u32) -> bool {
     if ty == check.BOOL || w.is_enum(ty) { return false }
     match w.c.t.kinds[ty] {
-        .Union(_) | .Tuple { .. } => true
+        .Union(_) | .Tuple { .. } | .Access { .. } => true
         .Ref { sym, .. } => w.is_list(sym)
         _ => false
     }
@@ -610,6 +621,7 @@ priv fn Writer.may_be(w: Writer, ty: u32, named: u32) -> bool {
         }
         .Tuple { items, .. } => w.c.t.kinds[named] is .Tuple { items: others, .. } && others.len() == items.len()
         .Ref { sym, .. } => w.c.t.kinds[named] is .Ref { sym: other, .. } && other == sym
+        .Access { index, .. } => w.c.t.kinds[named] is .Access { index: other, .. } && (index == other || w.c.t.kinds[other] is .Param { .. } || (w.c.t.kinds[index] is .Keyof(_) && w.c.t.kinds[other] is .Keyof(_)))
         _ => false
     }
 }

@@ -160,13 +160,13 @@ pub fn Checker.mapped_value(mut c: Checker, a: syntax.Ast, root: MapRoot, args: 
 
 /// `ty` without `undefined`.
 priv fn Checker.defined_part(mut c: Checker, ty: u32) -> u32 {
-    if !c.t.is_union(ty) { return if ty == UNDEFINED { NEVER } else { ty } }
-    c.t.union([p for p in c.t.parts(ty) if p != UNDEFINED])
+    if !c.t.is_union(ty) { return if is_undefined(ty) { NEVER } else { ty } }
+    c.t.union([p for p in c.t.parts(ty) if !is_undefined(p)])
 }
 
 priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, ty: u32, was_readonly: bool) -> u32 {
     let elem = c.mapped_value(a, root, args, NUM, true)
-    if root.opt is .Add { elem = c.t.union([elem, UNDEFINED]) }
+    if root.opt is .Add { elem = c.t.union([elem, c.t.missing]) }
     if c.t.kinds[elem] is .Later(_) { return elem }
     let _ = ty
     if turned(was_readonly, root.readonly) { c.t.reference(c.b.lib_type("ReadonlyArray"), "ReadonlyArray", [elem]) } else { c.array_of(elem) }
@@ -356,7 +356,7 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
     let by: u32 = if name == ANY { STR } else { name }
     if !c.t.is_signature_key(by) { return }
     let ty = c.mapped_value(a, root, args, key, false)
-    if root.opt is .Add { ty = c.t.union([ty, UNDEFINED]) }
+    if root.opt is .Add { ty = c.t.union([ty, c.t.missing]) }
     let readonly = root.readonly is .Add
     if root.readonly is .Keep && has_from && c.index_for(a, from, by) is .Some(i) { readonly = i.readonly }
     for i in 0..out.indexes.len() {
@@ -389,7 +389,8 @@ priv fn Checker.map_prop(mut c: Checker, a: syntax.Ast, ty: u32, at: u64, i: u64
     let kind = c.t.kinds[ty].clone()
     if kind is .Mapped { node, args } {
         let root = c.map_root(a, node)
-        out.ty = c.mapped_value(a, root, args, slot.made_for, slot.strip)
+        out.ty = c.mapped_value(a, root, args, slot.made_for, slot.strip && !c.t.is_exact())
+        if slot.opt || slot.strip { out.ty = c.t.without_missing(out.ty) }
     }
     c.ops.mapping -= 1
     c.ops.slots[at].props[i].busy = false
@@ -441,7 +442,7 @@ pub fn Checker.known_at(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         let .Some(limit) = c.base_bound(a, index) else { return .Some(held) }
         for p in c.prop_names(a, object) {
             let key = c.key_type(p)
-            if p.opt && c.assignable(a, key, limit) { return .Some(c.t.union([held, UNDEFINED])) }
+            if p.opt && c.assignable(a, key, limit) { return .Some(c.t.union([held, c.t.missing])) }
         }
     }
     .Some(held)
@@ -454,6 +455,6 @@ pub fn Checker.mapped_at(mut c: Checker, a: syntax.Ast, ty: u32, index: u32) -> 
     let root = c.map_root(a, node)
     if root.renamed is .Some(_) && !c.only_leaves_out(a, ty) { return .None }
     let held = c.mapped_value(a, root, args, index, false)
-    if root.opt is .Add { held = c.t.union([held, UNDEFINED]) }
+    if root.opt is .Add { held = c.t.union([held, c.t.missing]) }
     .Some(held)
 }

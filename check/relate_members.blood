@@ -21,7 +21,7 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
     }
     if c.literal_node(y) != 0 {
         for p in c.all_props(a, x) {
-            if !skip.contains(p.name) && c.prop(a, y, p.name) is .None && p.ty != UNDEFINED { return NO }
+            if !skip.contains(p.name) && c.prop(a, y, p.name) is .None && !is_undefined(p.ty) { return NO }
         }
     }
     let out = YES
@@ -40,7 +40,7 @@ pub fn Checker.relate_prop(mut c: Checker, a: syntax.Ast, rel: Rel, have: Prop, 
     if !c.access_fits(a, have.decl, want.decl) { return NO }
     if have.decl != want.decl && is_private_member(a, want.decl) { return YES }
     let open = want.ty == ANY || (want.ty == UNKNOWN && rel != Rel.StrictSub)
-    let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.read_type(have), c.read_type(want), BOTH_SIDES, state) }
+    let out = if open || (have.ty == want.ty && have.opt == want.opt) { YES } else { c.relate(a, rel, c.own_type(have), c.own_type(want), BOTH_SIDES, state) }
     if out != NO && !lax && have.opt && !want.opt { return NO }
     out
 }
@@ -280,7 +280,7 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
                 let key = c.key_type(p)
                 if !c.key_applies(a, key, want.key) { continue }
                 // An optional property may be left out, which an index by name allows for.
-                let held = if want.key == NUM { c.read_type(p) } else { p.ty }
+                let held = if want.key == NUM || c.t.is_exact() { c.own_type(p) } else { p.ty }
                 one = std.num.min(one, c.relate(a, rel, held, want.ty, BOTH_SIDES, state))
                 if one == NO { break }
             }
@@ -394,9 +394,9 @@ pub fn Checker.relate_tuple(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
         if slot is .Req && !(mark is .Req) { return NO }
         if mark is .Rest | .Variadic || slot is .Rest | .Variadic { may_skip = false }
         if may_skip && skip.contains("$i") { continue }
-        let have = if mark is .Opt { c.t.union([given[i], UNDEFINED]) } else { given[i] }
+        let have = if mark is .Opt && !(slot is .Opt && c.t.is_exact()) { c.t.union([given[i], c.t.missing]) } else { given[i] }
         let want = wanted[j]
-        if slot is .Opt { want = c.t.union([want, UNDEFINED]) }
+        if slot is .Opt && !c.t.is_exact() { want = c.t.union([want, UNDEFINED]) }
         if mark is .Variadic && slot is .Rest { want = c.array_of(want) }
         out = std.num.min(out, c.relate(a, rel, have, want, BOTH_SIDES, state))
         if out == NO { return NO }

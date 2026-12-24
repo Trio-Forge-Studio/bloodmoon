@@ -264,7 +264,7 @@ priv fn Types.union_pieces(t: Types, id: u32, all: Vec<u32>, whole: bool) -> Vec
     // TypeScript made `void` after the other primitive types.
     let owed = items.contains(VOID)
     for i in items {
-        if i == VOID || i == UNDEFINED || i == NULL || (whole_bool && i == FALSE) || (!whole && t.is_clash(i)) { continue }
+        if i == VOID || is_undefined(i) || i == NULL || (whole_bool && i == FALSE) || (!whole && t.is_clash(i)) { continue }
         if owed && !(t.kinds[i] is .Str | .Num | .BigInt | .BoolLit { .. }) {
             out.push(Piece { ty: VOID })
             owed = false
@@ -277,15 +277,27 @@ priv fn Types.union_pieces(t: Types, id: u32, all: Vec<u32>, whole: bool) -> Vec
     }
     if owed { out.push(Piece { ty: VOID }) }
     if items.contains(NULL) { out.push(Piece { ty: NULL }) }
-    if items.contains(UNDEFINED) { out.push(Piece { ty: UNDEFINED }) }
+    if (items.any { i => is_undefined(i) }) { out.push(Piece { ty: UNDEFINED }) }
     out
 }
 
 /// A type that may also be `undefined`.
 priv fn Types.show_optional(t: Types, ty: u32, mut room: Room) -> str {
-    if ty == ANY || ty == UNKNOWN || t.parts(ty).contains(UNDEFINED) { return t.show_at(ty, mut room) }
+    if ty == ANY || ty == UNKNOWN || t.has_undefined(ty) { return t.show_at(ty, mut room) }
     let pieces: Vec<Piece> = if t.kinds[ty] is .Union(all) && (room.whole || t.alias_of(ty) is .None) { t.union_pieces(ty, all, room.whole) } else { [Piece { ty }] }
     pieces.push(Piece { ty: UNDEFINED })
+    std.text.join(t.listed(pieces, .Union, mut room), " | ")
+}
+
+/// The type of what may be left out, as it is shown.
+priv fn Types.show_maybe(t: Types, ty: u32, mut room: Room) -> str {
+    if !t.is_exact() { return t.show_optional(ty, mut room) }
+    if ty == MISSING { return "never" }
+    let .Union(all) = t.kinds[ty] else { return t.show_at(ty, mut room) }
+    if !all.contains(MISSING) { return t.show_at(ty, mut room) }
+    // `undefined` is the last of them.
+    let pieces = t.union_pieces(ty, all, room.whole)
+    pieces.truncate(pieces.len() - 1)
     std.text.join(t.listed(pieces, .Union, mut room), " | ")
 }
 
@@ -296,7 +308,7 @@ priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -
         if t.elem(form, i) is .Opt && !room.full && !room.whole {
             // Its size is only known once it is written.
             let apart = Room { used: room.used, whole: room.whole, depth: room.depth }
-            let text = t.show_optional(items[i], mut apart)
+            let text = t.show_maybe(items[i], mut apart)
             pieces.push(Piece { ty: items[i], text: move text, used: apart.used - room.used })
         } else {
             pieces.push(Piece { ty: items[i] })
@@ -373,7 +385,7 @@ priv fn Types.prop_text(t: Types, p: Prop, mut out: Vec<str>, mut room: Room) {
         for c in calls { out.push("$name${t.sig_text(c, ": ", mut room)}") }
         return
     }
-    let ty = if p.opt { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+    let ty = if p.opt { t.show_maybe(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
     room.used += front.len()
     out.push("$front$name: $ty")
 }
