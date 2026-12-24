@@ -1,0 +1,45 @@
+namespace check
+
+// What was found out of a type once and stays so.
+
+/// How much was reported and how often something asked for itself, so far. What is worked out
+/// between two equal answers does not depend on what is being worked out around it.
+pub fn Checker.stir(c: Checker) -> u64 { c.diags.len() + c.later.len() + c.f.circles.len() + c.ops.looped }
+
+/// Whether something worked out since `stir` gave `before` may be kept.
+pub fn Checker.is_calm(c: Checker, before: u64) -> bool {
+    c.ops.open == 0 && c.ops.nested == 0 && c.t.filling == 0 && c.stir() == before
+}
+
+/// The properties of `ty`. Those of a class or an interface are kept: the classes of Roblox
+/// have a hundred, from a dozen declarations.
+pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+    if !c.has_members(a, ty) { return c.gather(a, ty, ty, true) }
+    if c.ops.props.lookup(ty) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.gather(a, ty, ty, true)
+    if c.is_calm(before) { c.ops.props.insert(ty, out.clone()) }
+    out
+}
+
+/// The names of the properties of `ty`, whose types are left out: asking for the names of a
+/// type must not need the types of its members.
+pub fn Checker.prop_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+    if !c.has_members(a, ty) { return c.gather(a, ty, ty, false) }
+    if c.ops.names.lookup(ty) is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.gather(a, ty, ty, false)
+    if c.is_calm(before) { c.ops.names.insert(ty, out.clone()) }
+    out
+}
+
+/// Whether `ty` refers to a class or an interface that is read only once. One declared inside a
+/// function may be read again with other types around it.
+priv fn Checker.has_members(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Ref { sym, .. } = c.t.kinds[ty] else { return false }
+    if c.ops.once.lookup(sym) is .Some(known) { return known }
+    let decl = c.b.syms[sym].decls[0]
+    let once = a.nodes[decl].data is .Class { .. } | .Interface { .. } && !is_inside_code(a, decl)
+    c.ops.once.insert(sym, once)
+    once
+}

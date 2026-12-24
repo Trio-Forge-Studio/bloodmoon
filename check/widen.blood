@@ -138,6 +138,9 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
     } else {
         false
     }
+    // By member: its value for the property `named`, when that is one value.
+    let values: Map<u32, u32> = Map.new()
+    let named = ""
     let at = parts.len()
     while at > 0 {
         at -= 1
@@ -148,20 +151,20 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
             if c.related(a, .StrictSub, source, others) { parts = [p for p in parts if p != source] }
             continue
         }
-        let tag: Option<Prop> = .None
-        if !c.t.is_primitive(source) {
-            for p in c.all_props(a, source) {
-                if !p.opt && c.t.is_unit(p.ty) {
-                    tag = .Some(p.clone())
-                    break
+        let own: u32 = NEVER
+        if !c.t.is_primitive(source) && c.first_unit(a, source) is .Some(tag) {
+            own = c.t.regular(tag.ty)
+            if tag.name != named {
+                named = tag.name.clone()
+                values = Map.new()
+                for p in parts {
+                    if !c.t.is_primitive(p) && c.prop(a, p, named) is .Some(q) && !q.opt && c.t.is_unit(q.ty) { values.insert(p, c.t.regular(q.ty)) }
                 }
             }
         }
         let covered = for target in parts {
             if target == source { continue }
-            if tag is .Some(p) && !c.t.is_primitive(target) && c.prop(a, target, p.name) is .Some(q) {
-                if !q.opt && c.t.is_unit(q.ty) && c.t.regular(q.ty) != c.t.regular(p.ty) { continue }
-            }
+            if own != NEVER && values.lookup(target) is .Some(value) && value != own { continue }
             if c.related(a, .StrictSub, source, target) { break true }
         } else {
             false
@@ -169,6 +172,20 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
         if covered { parts = [p for p in parts if p != source] }
     }
     c.t.with_names(c.t.union(parts), ids)
+}
+
+/// The first property of `ty` that is always there with one value: what may tell it from others.
+priv fn Checker.first_unit(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Prop> {
+    if c.t.kinds[ty] is .Object(shape) {
+        for p in c.t.shapes[shape].props {
+            if !p.opt && c.t.is_unit(p.ty) { return .Some(p.clone()) }
+        }
+        return .None
+    }
+    for p in c.all_props(a, ty) {
+        if !p.opt && c.t.is_unit(p.ty) { return .Some(p.clone()) }
+    }
+    .None
 }
 
 // ---- Literals in place ----

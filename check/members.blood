@@ -178,9 +178,21 @@ pub fn Checker.member_slot(mut c: Checker, a: syntax.Ast, sym: u32, i: u64) -> u
 pub fn Checker.formal(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     let decl = c.b.syms[sym].decls[0]
     if a.is_type(decl) { return c.outer_params(a, decl) }
+    if c.ops.formal.lookup(sym) is .Some(known) { return known }
     let out = c.outer(a, sym)
     out.append_move(c.type_param_types(a, c.params_of(a, sym)))
+    // What is declared inside a function may be read again.
+    if !is_inside_code(a, decl) { c.ops.formal.insert(sym, out.clone()) }
     out
+}
+
+pub fn is_inside_code(a: syntax.Ast, decl: u32) -> bool {
+    let at = a.parent(decl)
+    while a.parent(at) != at {
+        if a.nodes[at].data is .Func { .. } | .Class { .. } { return true }
+        at = a.parent(at)
+    }
+    false
 }
 
 /// Puts a reference's arguments, and `self_ty` for `this`, into a type from its members.
@@ -220,6 +232,9 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     }
     let raw = c.bases.lookup(sym) ?? []
     if raw.len() == 0 { return [] }
+    let closed = true
+    for t in raw { closed = closed && c.t.is_closed(t) }
+    if closed { return raw }
     c.subst_all(a, raw, c.formal(a, sym), args)
 }
 
@@ -434,12 +449,6 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
         }
     }
 }
-
-pub fn Checker.all_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> { c.gather(a, ty, ty, true) }
-
-/// The names of the properties of `ty`, whose types are left out: asking for the names of a
-/// type must not need the types of its members.
-pub fn Checker.prop_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> { c.gather(a, ty, ty, false) }
 
 pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, typed: bool) -> Vec<Prop> {
     let kind = c.t.kinds[ty].clone()

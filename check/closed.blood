@@ -1,0 +1,78 @@
+namespace check
+
+// Which types have nothing to put type arguments in. Most have not, and are asked about all the time.
+
+/// Whether type parameters occur in a type. `Unsure` while a function in it lacks its types.
+@derive(Copy, Eq)
+priv enum Closed { Unsure, Yes, No }
+
+/// Whether `id` is known to hold no type parameter, so that nothing can be put in it.
+pub fn Types.is_closed(mut t: Types, id: u32) -> bool {
+    if id <= ANY_KEY { return true }
+    let at = id.to_u64()
+    if at < t.closed.len() && t.closed[at] != Closed.Unsure { return t.closed[at] == Closed.Yes }
+    if t.filling > 0 { return false }
+    let seen: Set<u32> = Set.new()
+    let found = t.closes(id, mut seen)
+    if found == Closed.Unsure { return false }
+    if t.closed.len() <= at { t.closed.append_move(Vec.filled(t.kinds.len() - t.closed.len(), Closed.Unsure)) }
+    t.closed[at] = found
+    found == Closed.Yes
+}
+
+priv fn Types.closes(t: Types, id: u32, mut seen: Set<u32>) -> Closed {
+    if id <= ANY_KEY { return Closed.Yes }
+    if id.to_u64() < t.closed.len() && t.closed[id] != Closed.Unsure { return t.closed[id] }
+    if t.delayed.get_view(id) is .Some(held) { return t.all_close(held.1, mut seen) }
+    match t.kinds[id] {
+        .Param { .. } | .Keyof(_) | .Access { .. } | .Later(_) => Closed.No
+        .Casing { of, .. } => t.closes(of, mut seen)
+        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } | .ClassOf { args: items, .. } | .Cond { args: items, .. } | .Mapped { args: items, .. } | .Tpl { types: items, .. } => t.all_close(items, mut seen)
+        .Object(shape) => {
+            let s: view Shape = t.shapes[shape]
+            for list in [s.news.view_of(), s.calls.view_of()] {
+                for sig in list {
+                    let one = t.sig_closes(sig, mut seen)
+                    if one != Closed.Yes { return one }
+                }
+            }
+            for p in s.props {
+                let one = t.closes(p.ty, mut seen)
+                if one != Closed.Yes { return one }
+            }
+            for i in shape_indexes(s) {
+                let one = t.closes(i.ty, mut seen)
+                if one != Closed.Yes { return one }
+            }
+            Closed.Yes
+        }
+        _ => Closed.Yes
+    }
+}
+
+/// What a function returns that its text does not say may change, so that is never kept.
+priv fn Types.sig_closes(t: Types, id: u32, mut seen: Set<u32>) -> Closed {
+    if !seen.insert(id) { return Closed.Yes }
+    let s: view Sig = t.sigs[id]
+    if s.pending || s.inferred { return Closed.Unsure }
+    if s.type_params.len() > 0 { return Closed.No }
+    for p in s.params {
+        let one = t.closes(p.ty, mut seen)
+        if one != Closed.Yes { return one }
+    }
+    for more in [s.this_ty, if s.guard is .Some(g) { Option.Some(g.ty) } else { .None }, .Some(s.ret)] {
+        if more is .Some(ty) {
+            let one = t.closes(ty, mut seen)
+            if one != Closed.Yes { return one }
+        }
+    }
+    Closed.Yes
+}
+
+priv fn Types.all_close(t: Types, ids: Vec<u32>, mut seen: Set<u32>) -> Closed {
+    for i in ids {
+        let one = t.closes(i, mut seen)
+        if one != Closed.Yes { return one }
+    }
+    Closed.Yes
+}
