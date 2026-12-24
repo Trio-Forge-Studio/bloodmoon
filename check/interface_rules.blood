@@ -22,7 +22,8 @@ pub fn Checker.interface_rules(mut c: Checker, a: syntax.Ast, id: u32, name: u32
     let sym = c.b.of[name]
     if sym == NO_SYM { return }
     let first = c.b.syms[sym].decls[0] == id
-    if first && c.extends_right(a, sym, name) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
+    let round = c.goes_round(a, sym, name)
+    if first && !round && c.extends_right(a, sym, name) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
     c.check_bases(a, sym)
     c.twice_written(a, members)
     c.same_everywhere(a, sym, members)
@@ -43,7 +44,7 @@ pub fn Checker.object_type_rules(mut c: Checker, a: syntax.Ast, id: u32, members
 pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, members: Vec<u32>) {
     if sym == NO_SYM { return }
     let own = [m for m in members if a.nodes[m].data is .MIndex { .. } && !is_static(a, m)]
-    c.check_indexes(a, id, sym, c.instance_of(a, sym))
+    if !c.goes_round(a, sym, id) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
     c.check_static_indexes(a, id, sym)
     c.named_fit(a, members, c.indexes_of(a, c.instance_of(a, sym)), false)
     c.named_fit(a, members, c.class_indexes(a, sym, true), true)
@@ -54,10 +55,15 @@ pub fn Checker.class_index_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u3
 
 /// Whether the interface `sym` is among what `at` extends.
 priv fn Checker.leads_to(mut c: Checker, a: syntax.Ast, at: u32, sym: u32, mut seen: Set<u32>) -> bool {
+    // A class of the same name has a base of its own.
+    if c.b.syms[at].kind is .Class && c.named_base(a, at) is .Some(up) {
+        if up == sym { return true }
+        if seen.insert(up) && c.leads_to(a, up, sym, mut seen) { return true }
+    }
     for base in c.listed_bases(a, at) {
         let .Ref { sym: up, .. } = c.t.kinds[base] else { continue }
         if up == sym { return true }
-        if !(c.b.syms[up].kind is .Interface) || !seen.insert(up) { continue }
+        if !(c.b.syms[up].kind is .Interface | .Class) || !seen.insert(up) { continue }
         if c.leads_to(a, up, sym, mut seen) { return true }
     }
     false
@@ -124,13 +130,19 @@ priv fn Checker.check_bases(mut c: Checker, a: syntax.Ast, sym: u32) {
     }
 }
 
+/// Reports at `node` that `sym` extends itself, if it does. One made only of classes has an error
+/// of its own.
+priv fn Checker.goes_round(mut c: Checker, a: syntax.Ast, sym: u32, node: u32) -> bool {
+    let seen: Set<u32> = Set.new()
+    if !c.leads_to(a, sym, sym, mut seen) { return false }
+    if !(c.b.syms[sym].kind is .Class && c.extends_itself(a, sym)) {
+        c.report(node, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.")
+    }
+    true
+}
+
 /// Reports an interface that does not fit what it extends. Answers whether its bases agree.
 priv fn Checker.extends_right(mut c: Checker, a: syntax.Ast, sym: u32, name: u32) -> bool {
-    let seen: Set<u32> = Set.new()
-    if c.leads_to(a, sym, sym, mut seen) {
-        c.report(name, 2310, "Type '${c.shown(a, c.instance_of(a, sym))}' recursively references itself as a base type.")
-        return false
-    }
     let own = c.instance_of(a, sym)
     let this = c.self_type(a, sym)
     let .Ref { args, .. } = c.t.kinds[own].clone() else { return false }

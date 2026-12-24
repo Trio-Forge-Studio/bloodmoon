@@ -256,6 +256,9 @@ pub struct Types {
     pub plain: bool = false
     /// Say what aliases stand for.
     pub unnamed: bool = false
+    /// Intersections that are `never`, and whether to show them all the same.
+    pub clashed: Set<u32> = Set.new()
+    pub whole: bool = false
     /// Name unique symbols by what declares them.
     pub tags: bool = false
     /// The names index signatures give their keys. The first is that of a mapped type.
@@ -716,7 +719,7 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             // TypeScript made `void` after the other primitive types.
             let owed = items.contains(VOID)
             for i in items {
-                if i == VOID { continue }
+                if i == VOID || t.is_clash(i) { continue }
                 if owed && !(t.kinds[i] is .Undefined | .Null | .Str | .Num | .BoolLit { .. }) {
                     out.push("void")
                     owed = false
@@ -738,9 +741,10 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             if owed { out.push("void") }
             if items.contains(NULL) { out.push("null") }
             if items.contains(UNDEFINED) { out.push("undefined") }
+            if out.len() == 0 { return "never" }
             std.text.join(out, " | ")
         }
-        .Inter(items) => if t.branded(id) is .Some(list) { "LuaTuple<${t.show_at(list, next)}>" } else { t.show_list(items, next, " & ") }
+        .Inter(items) => if t.is_clash(id) { "never" } else if t.branded(id) is .Some(list) { "LuaTuple<${t.show_at(list, next)}>" } else { t.show_list(items, next, " & ") }
         .Tuple { items, form } => {
             let out: Vec<str> = []
             for i in 0..items.len() {
@@ -760,8 +764,9 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             if (name == "Array" || name == "ReadonlyArray") && args.len() > 0 {
                 let elem = t.show_at(args[0], next)
                 let joined = match t.kinds[args[0]] {
+                    .Cond { .. } => elem.contains(" ? ")
                     .Union(_) => elem.contains(" | ") || elem.starts_with("keyof ")
-                    .Inter(_) => t.branded(args[0]) is .None && t.named(args[0]) is .None
+                    .Inter(_) => t.branded(args[0]) is .None && !t.is_clash(args[0]) && t.named(args[0]) is .None
                     .Object(_) => !elem.starts_with("{")
                     .Ref { name: "", .. } => elem.contains("=>") && !elem.starts_with("{") && t.named(args[0]) is .None
                     .Ref { name: "ReadonlyArray", .. } => true
