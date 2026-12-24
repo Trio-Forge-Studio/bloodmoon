@@ -226,6 +226,31 @@ test "what roblox-ts turns into Luau that does not load is refused" {
     }
 }
 
+/// Files of `golden/declarations` with a union nobody wrote whose members TypeScript has in another
+/// order, which docs/support.md lists as a difference. `oracle/declarations.mjs` has the same list.
+const REORDERED: [str; 1] = ["order.ts"]
+
+/// `text` with the members of the union at the end of each line in one order, and the rest as it is.
+priv fn by_members(text: str) -> str {
+    let out = ""
+    for line in text.split("\n") {
+        let parts = line.split(" | ")
+        let last = parts.len() - 1
+        if last > 0 && line.ends_with(";") {
+            let start = parts[0].split(": ")
+            let head = parts[0][0..parts[0].len() - start[start.len() - 1].len()].clone()
+            let members: Vec<str> = [start[start.len() - 1].clone()]
+            for i in 1..last { members.push(parts[i].clone()) }
+            members.push(parts[last][0..parts[last].len() - 1].clone())
+            members.sort()
+            out.push("$head${std.text.join(members, " | ")};\n")
+        } else {
+            out.push("$line\n")
+        }
+    }
+    out
+}
+
 /// Each `golden/declarations/NAME.d.ts` is what TypeScript writes for `NAME.ts`.
 /// `node oracle/declarations.mjs --write` writes them.
 test "declarations match TypeScript byte for byte" {
@@ -241,7 +266,10 @@ test "declarations match TypeScript byte for byte" {
             seen += 1
             match declarations_of(shared.clone(), entry.name, source) {
                 .Ok(text) => {
-                    if text == wanted { continue }
+                    let is_listed = syntax.one_of(REORDERED, entry.name)
+                    let fits = if is_listed { text != wanted && by_members(text) == by_members(wanted) } else { text == wanted }
+                    if fits { continue }
+                    if is_listed && text == wanted { std.sys.Stdio.eprintln("${entry.name} is the same now: take it off `REORDERED`, here and in oracle/declarations.mjs") }
                     std.sys.Stdio.eprintln("golden/declarations/$stem.d.ts differs:\n$text")
                 }
                 .Err(why) => std.sys.Stdio.eprintln("golden/declarations/${entry.name} is refused:\n$why")

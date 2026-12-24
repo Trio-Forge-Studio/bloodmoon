@@ -1,0 +1,101 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `emitDecoratorMetadata`. roblox-ts writes none of it, but TypeScript still counts the types
+// beside decorators as uses of what they name, which keeps the imports they come from.
+
+/// Counts the types that the decorators of the class or member `id` would tell of as used.
+pub fn Bound.use_metadata(mut b: Bound, a: syntax.Ast, id: u32) {
+    if !a.files[a.file_of(id)].rules.metadata { return }
+    match a.nodes[id].data {
+        .Class { members, decorators, .. } => {
+            for m in members {
+                let .Ctor { func, .. } = a.nodes[m].data else { continue }
+                let .Func { params, body: .Some(_), .. } = a.nodes[func].data else { continue }
+                if a.list(decorators).len() > 0 || any_decorated(a, params) { b.use_params(a, params) }
+            }
+        }
+        .CField { ty: .Some(ty), decorators, .. } => {
+            if decorators.len() > 0 { b.use_named(a, ty) }
+        }
+        .CMethod { func, decorators, .. } => {
+            let .Func { params, ret, .. } = a.nodes[func].data else { return }
+            if decorators.len() == 0 && !any_decorated(a, params) { return }
+            b.use_params(a, params)
+            if ret is .Some(r) { b.use_named(a, r) }
+        }
+        _ => {}
+    }
+}
+
+priv fn any_decorated(a: syntax.Ast, params: Vec<u32>) -> bool {
+    for p in params {
+        if a.nodes[p].data is .Param { decorators, .. } && decorators.len() > 0 { return true }
+    }
+    false
+}
+
+priv fn Bound.use_params(mut b: Bound, a: syntax.Ast, params: Vec<u32>) {
+    for p in params {
+        let .Param { ty: .Some(ty), rest, .. } = a.nodes[p].data else { continue }
+        if !rest {
+            b.use_named(a, ty)
+            continue
+        }
+        // Of `...rest` it is the element.
+        match a.nodes[ty].data {
+            .TArray(elem) => b.use_named(a, elem)
+            .TName { args, .. } | .TQualified { args, .. } => {
+                if args.len() == 1 { b.use_named(a, args[0]) }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Counts what the type `ty` names as used, when it is an import of a value.
+priv fn Bound.use_named(mut b: Bound, a: syntax.Ast, ty: u32) {
+    let .Some(at) = entity_of(a, ty) else { return }
+    let first = at
+    if a.nodes[at].data is .TQualified { space, .. } {
+        first = space
+        while a.nodes[first].data is .Member { object, .. } { first = object }
+    }
+    let .Some(sym) = b.uses.lookup(first) else { return }
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    if t.value != NO_SYM && t.type_only is .No { let _ = b.used.insert(sym) }
+}
+
+/// The one name the type `ty` comes down to. A union has one when all of its parts are that name.
+priv fn entity_of(a: syntax.Ast, ty: u32) -> Option<u32> {
+    match a.nodes[ty].data {
+        .TParen(inner) => entity_of(a, inner)
+        .TName { name, .. } => if is_keyword(name) { .None } else { .Some(ty) }
+        .TQualified { .. } => .Some(ty)
+        .TUnion(items) | .TInter(items) => entity_of_all(a, items)
+        .TCond { yes, no, .. } => entity_of_all(a, [yes, no])
+        _ => .None
+    }
+}
+
+priv fn entity_of_all(a: syntax.Ast, items: Vec<u32>) -> Option<u32> {
+    let found: Option<u32> = .None
+    for i in items {
+        let at = i
+        while a.nodes[at].data is .TParen(inner) { at = inner }
+        if a.nodes[at].data is .TName { name: "never", .. } { continue }
+        let .Some(own) = entity_of(a, at) else { return .None }
+        if found is .Some(old) {
+            let same = a.nodes[old].data is .TName { name, .. } && a.nodes[own].data is .TName { name: other, .. } && name == other
+            if !same { return .None }
+        } else {
+            found = .Some(own)
+        }
+    }
+    found
+}
+
+/// The words that TypeScript does not read as names.
+priv fn is_keyword(name: str) -> bool {
+    name is "any" | "unknown" | "never" | "undefined" | "void" | "string" | "number" | "boolean" | "object" | "symbol" | "bigint" | "intrinsic"
+}
