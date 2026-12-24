@@ -10,10 +10,10 @@ Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds a
 
 Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.
 
-| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| large | flamework-v2 | roblox-ts 3.0.0-dev-68648b0 | 77.7 | 120 | 16.4 | 27.6 | 16.9 | 28.7 | 78.4 | 122 | 1291 | 9.32 | 74.9 | — | reference |
-| large | flamework-v2 | flamework-rs 0.1.5 (rbxtsc-fw) | 3.23 | 8.81 | 1.10 | 2.20 | 1.22 | 2.08 | 3.10 | 8.04 | 246 | 0.59 | 3.63 | — | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub, body wall | CPU | Peak MiB | Watch leaf | Watch hub, body | Watch hub, type | Watch idle CPU | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| large | flamework-v2 | roblox-ts 3.0.0-dev-68648b0 | 77.7 | 120 | 16.4 | 27.6 | 16.9 | 28.7 | 78.4 | 122 | 1291 | 9.32 | 74.9 | — | — | reference |
+| large | flamework-v2 | flamework-rs 0.1.5 (rbxtsc-fw) | 3.23 | 8.81 | 1.10 | 2.20 | 1.22 | 2.08 | 3.10 | 8.04 | 246 | 0.59 | 3.63 | — | — | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
 
 ## Versions
 
@@ -27,7 +27,7 @@ Medians, in seconds; peak memory of the full build in MiB; watch mode from savin
 
 ## Size: large
 
-Source files: flamework-v2 2388. Leaf edited: `server/services/quest-service.ts`. Hub edited: `shared/types/ids.ts`, imported directly by 608 files and in all by 2328.
+Source files: flamework-v2 2388. Leaf edited: `server/services/quest-service.ts`. Hub edited (its body, and in "Hub, type" its types too): `shared/types/ids.ts`, imported directly by 608 files and in all by 2328.
 
 ### flamework-v2
 
@@ -36,20 +36,20 @@ Source files: flamework-v2 2388. Leaf edited: `server/services/quest-service.ts`
 | roblox-ts 3.0.0-dev-68648b0 | Full build | 77.7 (75.6–81.6) | 120 (116–130) | 1291 (1237–1354) | reference |
 | roblox-ts 3.0.0-dev-68648b0 | No change | 16.4 (14.1–19.6) | 27.6 (23.7–33.9) | 660 (652–668) | reference |
 | roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 16.9 (15.5–17.7) | 28.7 (27.2–30.8) | 678 (669–694) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 78.4 (74.1–80.0) | 122 (111–125) | 1266 (1229–1324) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Hub, body | 78.4 (74.1–80.0) | 122 (111–125) | 1266 (1229–1324) | reference |
 | flamework-rs 0.1.5 (rbxtsc-fw) | Full build | 3.23 (2.79–3.84) | 8.81 (7.46–12.1) | 246 (244–247) | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
 | flamework-rs 0.1.5 (rbxtsc-fw) | No change | 1.10 (0.94–3.14) | 2.20 (1.90–7.99) | 138 (137–138) | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
 | flamework-rs 0.1.5 (rbxtsc-fw) | Leaf edited | 1.22 (0.94–1.42) | 2.08 (1.78–3.03) | 139 (137–142) | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
-| flamework-rs 0.1.5 (rbxtsc-fw) | Hub edited | 3.10 (2.79–7.28) | 8.04 (6.82–18.1) | 258 (254–260) | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
+| flamework-rs 0.1.5 (rbxtsc-fw) | Hub, body | 3.10 (2.79–7.28) | 8.04 (6.82–18.1) | 258 (254–260) | 2255 identical, 136 different (3 ts7-order, 133 jsx-order), 0 missing |
 
 Watch mode, from saving the file to its Luau being written:
 
 | Compiler | Edit | Seconds | Output |
 |---|---|---|---|
 | roblox-ts 3.0.0-dev-68648b0 | leaf | 9.32 (5.10–9.89) |  |
-| roblox-ts 3.0.0-dev-68648b0 | hub | 74.9 (73.2–93.6) |  |
+| roblox-ts 3.0.0-dev-68648b0 | hub, body | 74.9 (73.2–93.6) |  |
 | flamework-rs 0.1.5 (rbxtsc-fw) | leaf | 0.59 (0.46–0.88) |  |
-| flamework-rs 0.1.5 (rbxtsc-fw) | hub | 3.63 (3.21–5.41) |  |
+| flamework-rs 0.1.5 (rbxtsc-fw) | hub, body | 3.63 (3.21–5.41) |  |
 
 roblox-ts 3.0.0-dev-68648b0 in Lune: server started, client started.
 

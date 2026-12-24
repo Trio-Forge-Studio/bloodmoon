@@ -83,9 +83,14 @@ export function pickEdits(graphs) {
 /**
  * Appends to `file` a constant of its own, which changes its Luau but none of its types: what a
  * change inside a function body costs. `n` 0 puts the file back.
+ *
+ * With `typed`, every exported type alias written on one line also gets an optional member of its
+ * own, `& { readonly _benchmarkEdit?: N }`: the types that the files importing it see change, and
+ * their Luau does not. What a change to a type many files use costs.
  */
-export function applyEdit(dir, file, n, original) {
+export function applyEdit(dir, file, n, original, typed = false) {
 	const at = path.join(dir, "src", file);
-	const text = n === 0 ? original : `${original.replace(/\n*$/, "\n")}\n// benchmark edit\nconst benchmarkEdit = ${n};\n`;
+	let text = n === 0 ? original : `${original.replace(/\n*$/, "\n")}\n// benchmark edit\nconst benchmarkEdit = ${n};\n`;
+	if (n !== 0 && typed) text = text.replace(/^(export type \w+ = [^\n;]+);$/gm, `$1 & { readonly _benchmarkEdit?: ${n} };`);
 	fs.writeFileSync(at, text);
 }

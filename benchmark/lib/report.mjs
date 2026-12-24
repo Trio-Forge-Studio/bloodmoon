@@ -4,7 +4,8 @@ const mib = x => (x === undefined ? "—" : `${(x / 1048576).toFixed(0)}`);
 const percent = x => `${(x * 100).toFixed(1)}%`;
 const range = (m, f = s) => `${f(m.median)} (${f(m.min)}–${f(m.max)})`;
 
-const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub edited" };
+const WATCH_EDITS = { leaf: "leaf", hub: "hub, body", hubType: "hub, type" };
+const SCENARIOS = { full: "Full build", noop: "No change", leaf: "Leaf edited", hub: "Hub, body", hubType: "Hub, type" };
 
 function verdict(entry, scenario) {
 	const r = entry.scenarios[scenario];
@@ -26,17 +27,17 @@ function verdict(entry, scenario) {
 // that waits (on the disk, on other processes) shows it as wall time above its CPU time.
 function summary(results) {
 	const lines = [];
-	const order = ["full", "noop", "leaf", "hub"].filter(k => results.settings.scenarios?.includes(k) ?? true);
+	const order = ["full", "noop", "leaf", "hub", "hubType"].filter(k => results.settings.scenarios?.includes(k) ?? true);
 	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
 	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.", "");
-	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 8)}`);
+	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub, body | Watch hub, type | Watch idle CPU | Output |`, `|${"---|".repeat(head.length + 9)}`);
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			for (const [id, entry] of Object.entries(vr)) {
 				if (id === "watch") continue;
 				const cells = order.flatMap(k => {
 					const r = entry.scenarios[k];
-					if (!r) return ["—", "—"];
+					if (!r || entry.untimed) return ["—", "—"];
 					return r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
 				});
 				const full = entry.scenarios.full;
@@ -46,7 +47,7 @@ function summary(results) {
 				};
 				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
 				const verdicts = [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
-				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right && !entry.untimed ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
 	}
@@ -63,7 +64,7 @@ export function writeReport(results) {
 		"",
 		`Load average at the start: ${m.load.one.toFixed(2)} / ${m.load.five.toFixed(2)} / ${m.load.fifteen.toFixed(2)}${m.loadAfter ? `; at the end: ${m.loadAfter.one.toFixed(2)} / ${m.loadAfter.five.toFixed(2)} / ${m.loadAfter.fifteen.toFixed(2)}` : ""}. Each timed build also records the one-minute load when it started (in the JSON).`,
 		"",
-		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.`,
+		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.${results.settings.slot ? " The warm-ups, each scenario (its rounds, interleaved) and each watcher took a turn of the machine alone, through `bm-slot.sh measure`, which waits for the other threads' builds and keeps new ones out; what they run outside it can still be there." : ""}`,
 		"",
 	);
 	lines.push(...summary(results));
@@ -75,7 +76,7 @@ export function writeReport(results) {
 	lines.push("");
 	for (const [size, sr] of Object.entries(results.sizes)) {
 		lines.push(`## Size: ${size}`, "");
-		lines.push(`Source files: ${Object.entries(sr.files).map(([v, n]) => `${v} ${n}`).join(", ")}. Leaf edited: \`${sr.edits.leaf}\`. Hub edited: \`${sr.edits.hub}\`, imported directly by ${sr.edits.hubImporters} files and in all by ${sr.edits.hubDependents}.`, "");
+		lines.push(`Source files: ${Object.entries(sr.files).map(([v, n]) => `${v} ${n}`).join(", ")}. Leaf edited: \`${sr.edits.leaf}\`. Hub edited (its body, and in "Hub, type" its types too): \`${sr.edits.hub}\`, imported directly by ${sr.edits.hubImporters} files and in all by ${sr.edits.hubDependents}.`, "");
 		for (const [variant, vr] of Object.entries(sr.variants)) {
 			lines.push(`### ${variant}`, "");
 			lines.push("| Compiler | Scenario | Wall s | CPU s | Peak MiB | Output against its reference |", "|---|---|---|---|---|---|");
@@ -84,9 +85,9 @@ export function writeReport(results) {
 				for (const scenario of Object.keys(entry.scenarios)) {
 					const r = entry.scenarios[scenario];
 					// A time counts only when the build finished and its output is right.
-					const counted = r.complete && r.right;
+					const counted = r.complete && r.right && !entry.untimed;
 					lines.push(
-						`| ${results.versions[id].label} | ${SCENARIOS[scenario] ?? scenario} | ${counted ? range(r.wall) : "not a time"} | ${counted ? range(r.cpu) : "—"} | ${counted ? range(r.rss, mib) : "—"} | ${verdict(entry, scenario)} |`,
+						`| ${results.versions[id].label} | ${SCENARIOS[scenario] ?? scenario} | ${counted ? range(r.wall) : entry.untimed ? "not timed" : "not a time"} | ${counted ? range(r.cpu) : "—"} | ${counted ? range(r.rss, mib) : "—"} | ${verdict(entry, scenario)} |`,
 					);
 				}
 			}
@@ -95,7 +96,7 @@ export function writeReport(results) {
 				lines.push("Watch mode, from saving the file to its Luau being written:", "", "| Compiler | Edit | Seconds | Output |", "|---|---|---|---|");
 				for (const w of vr.watch) {
 					if (w.edit === "idle") lines.push(`| ${results.versions[w.compiler].label} | none, for ${w.window.toFixed(0)} s | — | ${s(w.cpu)} s of CPU: ${percent(w.share)} of one core |`);
-					else lines.push(`| ${results.versions[w.compiler].label} | ${w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
+					else lines.push(`| ${results.versions[w.compiler].label} | ${WATCH_EDITS[w.edit] ?? w.edit} | ${w.wall ? range(w.wall) : "—"} | ${w.note ?? ""} |`);
 				}
 				lines.push("");
 			}
