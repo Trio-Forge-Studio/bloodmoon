@@ -1,0 +1,36 @@
+namespace lint
+
+/// `@typescript-eslint/no-duplicate-enum-values`: two members of one enum with the same literal.
+priv fn no_duplicate_enum_values(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Enum { members, .. } = a.nodes[id].data else { return }
+    let seen: Vec<str> = []
+    for m in members {
+        let .EnumMember { init: .Some(init), .. } = a.nodes[m].data else { continue }
+        let value = bare(a, init)
+        let shown = ""
+        let key = ""
+        if a.nodes[value].data is .Str(raw) | .TplText(raw) {
+            shown = syntax.cooked(raw)
+            key = "'$shown"
+        } else {
+            let .Some(number) = signed(a, value) else { continue }
+            shown = syntax.number_text(number)
+            // For ESLint 0 and -0 are two values, that look the same.
+            key = if number == 0.0 && 1.0 / number < 0.0 { "-0" } else { shown.clone() }
+        }
+        if seen.contains(key) { l.report(a, m, "Duplicate enum member value $shown.", .None) } else { seen.push(key.clone()) }
+    }
+}
+
+/// The number that a literal with any signs before it spells.
+priv fn signed(a: syntax.Ast, id: u32) -> Option<f64> {
+    match a.nodes[id].data {
+        .Num(text) => if a.is_bigint(id) { .None } else { syntax.number_value(text) }
+        .Unary { op: .Plus, expr } => signed(a, bare(a, expr))
+        .Unary { op: .Minus, expr } => {
+            let .Some(number) = signed(a, bare(a, expr)) else { return .None }
+            .Some(-number)
+        }
+        _ => .None
+    }
+}

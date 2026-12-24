@@ -299,6 +299,24 @@ test "tuples become arrays where the function is at hand" {
         assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", "type LuaTuple<T> = { first: T };\nfunction $$tuple(value: number): LuaTuple<[number]> { return { first: [value] }; }\nexport function all() {", [
             left("function a(): LuaTuple<[number]> { return $$tuple(1); }"),
             left("let b: LuaTuple<[number]>;")
+test "names of JavaScript that Roblox does not have are neither written nor trusted" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let rule = "@typescript-eslint/no-explicit-any [{ \"fixToUnknown\": true }]"
+        assert repairs(library, rule, "export function all() {", [
+            left("let a: keyof any;"),
+            pair("let b: any;", "let b: unknown;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\nexport function all() {", [
+            pair("let a: keyof any;", "let a: PropertyKey;"),
+            pair("let b: keyof (any);", "let b: PropertyKey;")
+        ])
+        assert repairs(library, rule, "declare global { type PropertyKey = string | number | symbol }\ntype PropertyKey = 1;\nexport function all() {", [left("let a: keyof any;")])
+        assert repairs(library, "@typescript-eslint/no-inferrable-types", "declare function String(value: unknown): \"a\" | \"b\";\ndeclare const NaN: any;\nexport function all() {", [
+            left("let a: string = String(1);"),
+            left("let b: number = -NaN;"),
+            pair("let c: symbol = Symbol(\"c\");", "let c = Symbol(\"c\");"),
+            pair("let d: undefined = undefined;", "let d = undefined;")
         ])
     }
 }
