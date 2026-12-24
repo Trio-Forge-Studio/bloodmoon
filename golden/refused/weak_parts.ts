@@ -14,7 +14,7 @@ function a<P extends { a: string }>(p: P): Weak { return p; }
 // ---
 function a<P extends { a: string }>(p: P): Weak & { a: string } { return p; }
 // ---
-function a<P extends { a: string }>(p: P): Weak & { a: number } { return p; }
+function a<P extends { a: string }>(p: P): Weak & { a: number } { return p; } // wording: TypeScript says the lines under the message twice
 // ---
 function a<P extends { a: string }>(p: P & { b: number }): Weak & P { return p; }
 // ---
@@ -22,7 +22,7 @@ function a<P extends { a: string }>(p: P): Weak & Partial<P> { return p; }
 // ---
 function a<P extends { a: string }>(p: P): Weak & Readonly<P> { return p; }
 // ---
-function a<P extends { key: number }>(p: P): Weak & P { return p; }
+function a<P extends { key: number }>(p: P): Weak & P { return p; } // wording: TypeScript says the lines under the message twice
 // ---
 function a<P extends { a: string }>(p: P, take: (x: Weak & P) => void) { take(p); }
 // ---
