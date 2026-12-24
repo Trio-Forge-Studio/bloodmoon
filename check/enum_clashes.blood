@@ -1,0 +1,49 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Why an enum does not fit another of its name. Two versions of a package give the same enum
+// twice, and TypeScript takes one for the other as long as their members agree.
+
+/// The name of a member alone, from the one it shows with: `a` for `E.a`.
+priv fn bare_member(owner: str, shown: str) -> str {
+    if shown.starts_with("$owner.") { return shown[owner.len() + 1..].clone() }
+    let front = "(typeof $owner)[\""
+    if shown.starts_with(front) { shown[front.len()..shown.len() - 2].clone() } else { shown.clone() }
+}
+
+priv fn worth(value: EnumValue) -> str {
+    match value {
+        .Text(text) => quoted(text)
+        .Number(text) => text.clone()
+        .Computed(_) => ""
+    }
+}
+
+/// Says which member of the enum of `from` that of `to` does not have, or has otherwise.
+pub fn Checker.tell_enums(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) {
+    let .EnumLit { owner, value, .. } = c.t.kinds[c.t.parts(from)[0]].clone() else { return }
+    let .EnumLit { owner: other, value: held, .. } = c.t.kinds[c.t.parts(to)[0]].clone() else { return }
+    if owner == other || c.b.syms[owner].name != c.b.syms[other].name { return }
+    if !(c.b.syms[owner].kind is .Enum) || !(c.b.syms[other].kind is .Enum) { return }
+    if c.t.is_union(from) || c.t.is_union(to) {
+        if !c.t.is_union(from) || !c.t.is_union(to) || !c.is_enum_type(from) || !c.is_enum_type(to) { return }
+    } else if worth(value) != worth(held) {
+        return
+    }
+    let name = c.b.syms[other].name.clone()
+    let theirs = c.t.enum_parts.lookup(other) ?? []
+    for m in c.t.enum_parts.lookup(owner) ?? [] {
+        let member = bare_member(name, m.0)
+        let .Some(at) = theirs.find_index({ t => t.0 == m.0 }) else {
+            let whole = c.enum_type(a, other)
+            return c.add_line(a, mut say, 2324, "Property '$member' is missing in type '${c.shown_placed(a, whole)}'.")
+        }
+        let mine = worth(m.1)
+        let wanted = worth(theirs[at].1)
+        if mine == wanted { continue }
+        if mine != "" && wanted != "" { return c.add_line(a, mut say, 4125, "Each declaration of '$name.$member' differs in its value, where '$wanted' was expected but '$mine' was given.") }
+        // Of a number that nobody knows, TypeScript hopes for the best.
+        let known = if mine != "" { mine.clone() } else { wanted.clone() }
+        if known.starts_with("\"") { return c.add_line(a, mut say, 4126, "One value of '$name.$member' is the string '$known', and the other is assumed to be an unknown numeric value.") }
+    }
+}
