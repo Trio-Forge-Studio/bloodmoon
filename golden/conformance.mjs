@@ -130,6 +130,18 @@ const refresh = () => {
 		right.push(...left.slice(0, first < 0 ? left.length : first));
 		left = first < 0 ? [] : left.slice(first).filter(f => !refusals.has(f));
 	}
+	// TypeScript stops suggesting names after ten that are not there, in whatever file. Bloodmoon
+	// is asked about each file on its own, and so are those.
+	const host = ts.createCompilerHost(program.getCompilerOptions());
+	for (const [f, said] of refusals) {
+		if (!/ TS(2304|2552|2874|2879): /.test(said)) continue;
+		const alone = ts.createProgram({
+			rootNames: [f.fileName],
+			options: program.getCompilerOptions(),
+			host: { ...host, getSourceFile: name => program.getSourceFile(name) },
+		});
+		refusals.set(f, compileFiles(alone, data, translator, [f]).diagnostics.map(shown).join(""));
+	}
 	const { diagnostics } = compileFiles(program.getProgram(), data, translator, right);
 	if (diagnostics.length > 0) throw new Error(diagnostics.map(shown).join(""));
 	const made = f => fs.readFileSync(translator.getOutputPath(file(f).fileName), "utf8");

@@ -12,9 +12,9 @@ declare const named: Named;
 { const x: Listed = { 1: 2, [3]: 4 }; }
 { const x: Listed = { 1: "a" }; }
 { const x: Listed = { a: "a" }; }
-{ const x: Listed = { [at]: "a" }; } // wording: how a type is shown
+{ const x: Listed = { [at]: "a" }; } // wording: the lines under the message
 { const x: Named = { [key]: 1 }; }
-{ const x: Named = { [key]: "a" }; } // wording: how a type is shown
+{ const x: Named = { [key]: "a" }; } // wording: the lines under the message
 { const x: Named = { 1: "a" }; }
 { const x: number = { [at]: 1 }[at]; }
 { const x: string = { [at]: 1 }[at]; }

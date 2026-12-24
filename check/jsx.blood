@@ -64,7 +64,7 @@ priv fn Checker.jsx_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args
     let .Some(names) = c.b.jsx.lookup(id) else { return .None }
     if names.space == NO_SYM { return .None }
     let .Some(sym) = c.b.member_of(names.space, name, .Type) else { return .None }
-    .Some(c.symbol_named(a, id, c.b.through(sym, .Type) ?? NO_SYM, "JSX.$name", args.clone()))
+    .Some(c.symbol_named(a, id, c.b.through(sym, .Type) ?? NO_SYM, name, args.clone()))
 }
 
 /// The one property of an interface like `JSX.ElementChildrenAttribute`: none without the
@@ -183,34 +183,51 @@ priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
         return
     }
     let before = c.diags.len()
-    for i in 0..sigs.len() {
-        let ret = c.try_jsx(a, id, tag, ty, sigs[i], is_class, given, attrs, children)
-        if sigs.len() == 1 || c.told_under(a, id, before) == 0 {
-            if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, ret, if is_class { Maker.Class } else { Maker.Function }) }
+    let failed: Vec<Tried> = []
+    for sig in sigs {
+        let (made, tried) = c.try_jsx(a, id, tag, ty, sig, is_class, given, attrs, children)
+        if tried.wrong.len() == 0 || sigs.len() == 1 {
+            if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, made, if is_class { Maker.Class } else { Maker.Function }) }
             return
         }
         c.take_back(a, id, before)
+        failed.push(move tried)
     }
-    c.report(tag, 2769, "No overload matches this call.")
+    c.no_overload(a, id, failed, sigs.len())
+}
+
+/// Asks whether another of the names `ty` has was meant.
+priv fn Checker.jsx_meant(mut c: Checker, a: syntax.Ast, name: str, ty: u32) -> str {
+    let names = [p.name.clone() for p in c.prop_names(a, ty)]
+    let html = if name == "for" { "htmlFor" } else if name == "class" { "className" } else { "" }
+    if names.contains(html) { return " Did you mean '$html'?" }
+    if nearest(name, names) is .Some(word) { " Did you mean '$word'?" } else { "" }
 }
 
 /// Checks an element whose tag is a variable holding one of the names in
 /// `JSX.IntrinsicElements`.
 priv fn Checker.jsx_literal(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, name: str, ty: u32, attrs: Vec<u32>, children: Vec<u32>) {
     let target: Option<u32> = .None
-    if c.jsx_type(a, id, "IntrinsicElements", []) is .Some(all) {
-        let own: Option<u32> = .None
-        if c.prop(a, all, name) is .Some(p) { own = .Some(p.ty) } else { own = c.string_index(a, all) }
-        if own is .Some(p) {
+    if c.jsx_type(a, id, "IntrinsicElements", []) is .Some(_) {
+        if c.jsx_named(a, id, name) is .Some(p) {
             target = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p))
         } else {
-            c.report_over(id, .Some(c.jsx_opening(a, id)), 2339, "Property '$name' does not exist on type 'JSX.IntrinsicElements'.")
             c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
         }
     }
     let made = c.jsx_attributes(a, id, attrs, children, target)
     if target is .Some(t) { c.jsx_fits(a, id, tag, attrs, made, t) }
     let _ = c.jsx_allowed(a, id, tag, ty)
+}
+
+/// What the element `name` takes, or an error when `JSX.IntrinsicElements` lacks it. Without
+/// that interface it is anything.
+priv fn Checker.jsx_named(mut c: Checker, a: syntax.Ast, id: u32, name: str) -> Option<u32> {
+    let .Some(all) = c.jsx_type(a, id, "IntrinsicElements", []) else { return .Some(ANY) }
+    if c.prop(a, all, name) is .Some(p) { return .Some(p.ty) }
+    if c.string_index(a, all) is .Some(ty) { return .Some(ty) }
+    c.report_over(id, .Some(c.jsx_opening(a, id)), 2339, "Property '$name' does not exist on type 'JSX.IntrinsicElements'.")
+    .None
 }
 
 /// Checks an element whose component is one of several: each has to take the attributes.
@@ -220,6 +237,12 @@ priv fn Checker.jsx_union(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: 
     let news: u64 = 0
     let parts = c.t.parts(ty)
     for part in parts {
+        // One of the names in `JSX.IntrinsicElements`.
+        if c.t.kinds[part].clone() is .StrLit { value, .. } && c.jsx_named(a, id, value) is .Some(own) {
+            slots.push(own)
+            rets.push(c.jsx_type(a, id, "Element", []) ?? ANY)
+            continue
+        }
         let sigs = c.news_of(a, part)
         if sigs.len() > 0 { news += 1 } else { sigs = c.calls_of(a, part) }
         if sigs.len() == 0 {
@@ -326,8 +349,10 @@ priv fn Checker.jsx_class_props(mut c: Checker, a: syntax.Ast, id: u32, sig: u32
 
 /// Calls one signature of a component of type `ty`, reporting what does not fit. Answers with
 /// what the component makes.
-priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, sig: u32, is_class: bool, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) -> u32 {
+priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, sig: u32, is_class: bool, given: Vec<u32>, attrs: Vec<u32>, children: Vec<u32>) -> (u32, Tried) {
     let formal = c.t.sigs[sig].type_params.clone()
+    let from = c.diags.len()
+    let chosen = sig
     let own = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { c.param_at(a, sig, 0) ?? UNKNOWN }
     let slot = if is_class && own == UNKNOWN { own } else { c.jsx_context(a, id, ty, own) }
     let ret = c.ret_of(a, sig)
@@ -335,21 +360,28 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
     if given.len() > 0 {
         if !c.takes_types(a, given.len(), sig) {
             if a.nodes[id].data is .Jsx { type_args, .. } { c.jsx_type_args(a, a.list(type_args), formal.len()) }
-            return ANY
+            return (ANY, Tried { chosen, wrong: c.diags.slice(from, c.diags.len()) })
         }
         let places: Vec<u32> = [tag for _ in given]
-        let .Some(actual) = c.types_given(a, sig, given, places) else { return ANY }
+        let .Some(actual) = c.types_given(a, sig, given, places) else {
+            return (ANY, Tried { chosen, wrong: c.diags.slice(from, c.diags.len()) })
+        }
         slot = c.subst(a, slot, formal, actual)
         ret = c.subst(a, ret, formal, actual)
     } else if formal.len() > 0 {
         let actual = c.infer_jsx(a, id, sig, slot, attrs, children)
         slot = c.subst(a, slot, formal, actual)
         ret = c.subst(a, ret, formal, actual)
+        chosen = c.subst_sig(a, sig, formal, actual)
     }
     if !is_class && tag != id { c.jsx_arity(a, id, tag, sig) }
+    let wrong = c.diags.slice(from, c.diags.len())
+    // What is wrong inside an attribute's value says nothing about the signature.
     let made = c.jsx_attributes(a, id, attrs, children, .Some(slot))
+    let known = c.diags.len()
     c.jsx_fits(a, id, tag, attrs, made, slot)
-    ret
+    if wrong.len() == 0 { wrong = c.diags.slice(known, c.diags.len()) }
+    (ret, Tried { chosen, wrong: move wrong })
 }
 
 /// Reports a component that needs more arguments than the factory will ever pass it.
@@ -489,7 +521,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
             let tuple = false
             if want is .Some(w) {
                 for part in c.t.parts(w) {
-                    if c.t.kinds[part] is .Tuple { .. } { tuple = true }
+                    if c.tuple_in_part(part) is .Some(_) { tuple = true }
                 }
             }
             let list = types.clone()
@@ -558,8 +590,7 @@ priv fn Checker.jsx_children(mut c: Checker, a: syntax.Ast, id: u32, children: V
         if want is .Some(w) && real.len() > 1 {
             let types: Vec<u32> = []
             for part in c.t.parts(w) {
-                let kind = c.t.kinds[part].clone()
-                if kind is .Tuple { items, .. } {
+                if c.tuple_in_part(part) is .Some(items) {
                     if i < items.len() { types.push(items[i]) }
                 } else {
                     types.push(if c.is_array(part) { c.element_type(a, part) ?? part } else { part })
@@ -597,7 +628,7 @@ priv fn Checker.jsx_fits(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, attrs
         if c.is_fresh(part) && c.excess_prop(a, .Assign, part, target) is .Some(p) {
             let meant = c.discriminated_or_all(a, part, target)
             let have = c.shown(a, made.ty)
-            c.at_tag(a, if p.name == made.children { tag } else { p.decl }, 2322, "Type '$have' is not assignable to type '${c.shown(a, target)}'.\n  Property '${p.name}' does not exist on type '${c.shown(a, meant)}'.")
+            c.at_tag(a, if p.name == made.children { tag } else { p.decl }, 2322, "Type '$have' is not assignable to type '${c.shown(a, target)}'.\n  Property '${p.name}' does not exist on type '${c.shown(a, meant)}'.${c.jsx_meant(a, p.name, meant)}")
             return
         }
     }
@@ -614,7 +645,6 @@ priv fn Checker.jsx_fits(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, attrs
 priv fn Checker.jsx_blamed(mut c: Checker, a: syntax.Ast, id: u32, made: u32, target: u32) -> u32 {
     let items = c.t.members_of(target)
     if items.len() < 2 { return target }
-    if a.nodes[id].data is .JsxFragment(_) { return target }
     let .Some(all) = c.jsx_type(a, id, "IntrinsicAttributes", []) else { return target }
     if !items.contains(all) || c.jsx_type(a, id, "IntrinsicClassAttributes", [ANY]) is .None { return target }
     for i in items {
@@ -630,7 +660,7 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
     let lists: Vec<u32> = []
     let single: Vec<u32> = []
     for part in c.t.parts(want) {
-        if c.is_array(part) || c.t.kinds[part] is .Tuple { .. } { lists.push(part) } else { single.push(part) }
+        if c.is_listed(a, part) { lists.push(part) } else { single.push(part) }
     }
     let whole = if c.prop(a, made.ty, made.children) is .Some(p) { p.ty } else { return false }
     if made.parts.len() == 1 {
@@ -649,7 +679,7 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
         let slots: Vec<u32> = []
         let open = true
         for part in lists {
-            if c.t.kinds[part] is .Tuple { items, .. } {
+            if c.tuple_in_part(part) is .Some(items) {
                 if i < items.len() { slots.push(items[i]) } else { open = false }
             } else {
                 slots.push(c.element_type(a, part) ?? UNKNOWN)
@@ -658,6 +688,22 @@ priv fn Checker.jsx_children_fit(mut c: Checker, a: syntax.Ast, tag: u32, made: 
         if open && c.jsx_child_fits(a, tag, made, made.parts[i], c.t.union(slots)) { found = true }
     }
     found
+}
+
+/// Whether `ty` takes several children: a list, or one met with other types.
+priv fn Checker.is_listed(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.members_of(ty) {
+        if c.is_array(part) || c.t.kinds[part] is .Tuple { .. } { return true }
+    }
+    false
+}
+
+/// The items of the tuple in `ty`.
+priv fn Checker.tuple_in_part(c: Checker, ty: u32) -> Option<Vec<u32>> {
+    for part in c.t.members_of(ty) {
+        if c.t.kinds[part] is .Tuple { items, .. } { return .Some(items.clone()) }
+    }
+    .None
 }
 
 /// Reports a child that is not a `want`, and answers whether it did.
@@ -698,10 +744,10 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
                 known.group_value = made
             }
         } else if i == 0 {
-            b.diags.push(Diag { node: id, code: 2874, text: "This JSX tag requires '$root' to be in scope, but it could not be found.", span: .Some(place) })
+            b.no_factory(a, id, place, root, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.")
         } else {
-            if root != own { b.diags.push(Diag { node: id, code: 2874, text: "This JSX tag requires '$root' to be in scope, but it could not be found.", span: .Some(place) }) }
-            b.diags.push(Diag { node: id, code: 2879, span: .Some(place), text: "Using JSX fragments requires fragment factory '$root' to be in scope, but it could not be found." })
+            if root != own { b.no_factory(a, id, place, root, 2874, "This JSX tag requires '$root' to be in scope, but it could not be found.") }
+            b.no_factory(a, id, place, root, 2879, "Using JSX fragments requires fragment factory '$root' to be in scope, but it could not be found.")
         }
     }
     // The factory's own `JSX` namespace goes before the global one.

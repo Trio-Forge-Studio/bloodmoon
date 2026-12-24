@@ -176,7 +176,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = outer(1, wrap("a")); }
 { renamed({ a: v => { const s: string = v; } }); }
 { function f({ a, b = 1 } = { a: 2 }) { return a + b; } f({ a: 1, b: 3 }); f({ a: 1, b: "x" }); }
-{ function f([a, b = "x"] = [1]) { return b; } const x: undefined = f; } // wording: how a type is shown
+{ function f([a, b = "x"] = [1]) { return b; } const x: undefined = f; }
 { function f([m, n] = [1]) { return m; } }
 { function f({ p: { q = 1 } = {}, r = "a" } = {}) { return q; } f({ p: { q: 2 } }); f({ r: 1 }); }
 { const { cb = (x: number) => {} } = { cb: x => { const s: string = x; } }; }

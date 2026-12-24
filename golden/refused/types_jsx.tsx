@@ -96,8 +96,8 @@ print(<Either kind="b" text="t" />);
 print(<Either kind="c" />);
 print(<Over size={1} />);
 print(<Over text="a" />);
-print(<Over />); // wording: the message
-print(<Over size={1} text="a" />); // wording: the message
+print(<Over />);
+print(<Over size={1} text="a" />);
 print(<Frame click={x => print(x.nope)} />);
 print(<Frame click={(x: string) => print(x)} />);
 print(<Frame click={() => {}} />);

@@ -15,16 +15,39 @@ const PRIMITIVES: [(str, str); 6] = [
 
 /// Reports that nothing called `name` can be used as `what` at `id`.
 pub fn Bound.no_name(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Meaning) {
-    let file = a.file_of(id).to_u32()
-    let asked = b.guesses.lookup(file) ?? 0
-    b.guesses.insert(file, asked + 1)
-    if lib_of(name) is .None && asked < MOST_GUESSES && b.nearest(name, what) is .Some(near) {
+    if b.guess(a, id, name, what) is .Some(near) {
         if what == Meaning.Space { return b.report(id, 2833, "Cannot find namespace '$name'. Did you mean '$near'?") }
-        return b.report(id, 2552, "Cannot find name '$name'. Did you mean '$near'?")
+        b.diags.push(Diag { node: id, code: 2552, text: "Cannot find name '$name'. Did you mean '$near'?", span: bare_name(a, id, name) })
+        return
     }
     if what == Meaning.Space { return b.report(id, 2503, "Cannot find namespace '$name'.") }
     let said = not_found(a, id, name)
-    b.report(id, said.0, said.1.clone())
+    b.diags.push(Diag { node: id, code: said.0, text: said.1.clone(), span: bare_name(a, id, name) })
+}
+
+/// Where a type's name stands without its arguments.
+priv fn bare_name(a: syntax.Ast, id: u32, name: str) -> Option<(u32, u32)> {
+    if !(a.nodes[id].data is .TName { .. }) { return .None }
+    .Some((a.nodes[id].start, a.nodes[id].start + name.len().to_u32()))
+}
+
+/// The name that `name` was meant to be, while the file still has guesses.
+priv fn Bound.guess(mut b: Bound, a: syntax.Ast, id: u32, name: str, what: Meaning) -> Option<str> {
+    let file = a.file_of(id).to_u32()
+    let asked = b.guesses.lookup(file) ?? 0
+    b.guesses.insert(file, asked + 1)
+    if lib_of(name) is .Some(_) || asked >= MOST_GUESSES { return .None }
+    b.nearest(name, what)
+}
+
+/// Reports with `code` and `text` that the value `name`, which the tag at `place` needs, is not
+/// there, unless another name was meant.
+pub fn Bound.no_factory(mut b: Bound, a: syntax.Ast, id: u32, place: (u32, u32), name: str, code: u32, text: str) {
+    if b.guess(a, id, name, .Value) is .Some(near) {
+        b.diags.push(Diag { node: id, code: 2552, text: "Cannot find name '$name'. Did you mean '$near'?", span: .Some(place) })
+    } else {
+        b.diags.push(Diag { node: id, code, text: text.clone(), span: .Some(place) })
+    }
 }
 
 /// The code and the words for a name that is nowhere.

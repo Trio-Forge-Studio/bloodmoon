@@ -118,12 +118,33 @@ priv fn Checker.note(mut c: Checker, a: syntax.Ast, mut m: Matching, at: u64, ty
 
 /// Whether `ty` stands for an expression that was passed over, or holds one that was.
 pub fn Checker.is_stub(c: Checker, ty: u32) -> bool {
-    // A delayed reference may lead back to itself, and was not written in place.
+    let seen: Vec<u32> = []
+    c.stub_within(ty, mut seen)
+}
+
+/// The same, without looking twice at what is in `seen`: a list may hold itself.
+priv fn Checker.stub_within(c: Checker, ty: u32, mut seen: Vec<u32>) -> bool {
+    // A delayed reference was not written in place.
     if c.t.delayed.contains(ty) { return false }
     if ty == ANY_FUNC || ty == SILENT { return true }
     match c.t.kinds[ty] {
-        .Object(at) => c.t.shapes[at].stub || (c.t.shapes[at].literal != 0 && c.t.shapes[at].props.any({ p => c.is_stub(p.ty) }))
-        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } => items.any { i => c.is_stub(i) }
+        .Object(at) => {
+            if c.t.shapes[at].stub { return true }
+            if c.t.shapes[at].literal == 0 || seen.contains(ty) { return false }
+            seen.push(ty)
+            for p in c.t.shapes[at].props {
+                if c.stub_within(p.ty, mut seen) { return true }
+            }
+            false
+        }
+        .Union(items) | .Inter(items) | .Tuple { items, .. } | .Ref { args: items, .. } => {
+            if items.len() == 0 || seen.contains(ty) { return false }
+            seen.push(ty)
+            for i in items {
+                if c.stub_within(i, mut seen) { return true }
+            }
+            false
+        }
         _ => false
     }
 }
