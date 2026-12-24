@@ -2,9 +2,10 @@ namespace project
 
 pub const FLAMEWORK: str = "rbxts-transformer-flamework"
 const DEBUG: str = "rbxts-transform-debug"
+const ENV: str = "rbxts-transform-env"
 
 /// What Bloodmoon has built in.
-priv fn is_ours(name: str) -> bool { name == FLAMEWORK || name == DEBUG }
+priv fn is_ours(name: str) -> bool { name == FLAMEWORK || name == DEBUG || name == ENV }
 
 /// The plugins that name a transformer.
 pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
@@ -61,6 +62,16 @@ pub fn Config.entry(c: Config, name: str) -> Option<std.json.Value> {
     .None
 }
 
+/// Whether the project has both transformers, and `one` first.
+priv fn Config.is_before(c: Config, one: str, other: str) -> bool {
+    let seen = false
+    for t in c.transformers {
+        if name_of(t) == one { seen = true }
+        if name_of(t) == other { return seen }
+    }
+    false
+}
+
 /// What is wrong with the project's transformers: only Bloodmoon's own can run, and each once.
 pub fn other_transformers(c: Config) -> Vec<str> {
     let out: Vec<str> = []
@@ -69,7 +80,7 @@ pub fn other_transformers(c: Config) -> Vec<str> {
         let name = name_of(t)
         if !is_ours(name) { out.push("Bloodmoon does not support the transformer \"$name\"") }
         if is_ours(name) && seen.contains(name) { out.push("Bloodmoon does not run the transformer \"$name\" twice") }
-        if name == DEBUG {
+        if name == DEBUG || name == ENV {
             for key in ["import", "type", "after", "afterDeclarations"] {
                 if t.get_view(key) is .Some(_) { out.push("Bloodmoon does not support \"$key\" for the transformer \"$name\"") }
             }
@@ -91,11 +102,12 @@ pub struct Transformed {
 /// folder the compiler was started in, and `routes` the project's Rojo project.
 ///
 /// Each only looks at what the source has, never at what another made, so what they change can
-/// be put together at the end.
-priv fn transform(site: Site, routes: rojo.Resolver, here: str, p: Program, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock } fails { Refused } {
+/// be put together at the end. `secrets` gets what no message may show.
+priv fn transform(site: Site, routes: rojo.Resolver, here: str, p: Program, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder, mut secrets: Vec<str>) -> Transformed needs { std.sys.Fs, std.sys.Random, std.sys.Env, std.sys.Clock } fails { Refused } {
     let c = site.config.clone()
-    let done = debug.Edited { edits: [], calls: [], diags: [] }
-    if c.entry(DEBUG) is .Some(entry) { done = run_debug(c, here, p, entry, mut wrong, mut finder)? }
+    let done = flamework.Edited {}
+    if c.entry(ENV) is .Some(entry) { done = run_env(c, here, p, entry, mut wrong, mut finder, mut secrets)? }
+    if c.entry(DEBUG) is .Some(entry) { done = run_debug(c, here, p, entry, move done, mut wrong, mut finder)? }
     if c.entry(FLAMEWORK) is .Some(entry) { return run_flamework(site, routes, p, entry, move done, mut wrong, translator, mut finder)? }
     let out = Transformed { changed: Map.new(), artifacts: [], stale: [] }
     for i in p.order {
@@ -130,20 +142,46 @@ pub fn Before.blame(mut b: Before, options: Options, mut wrong: Problems) fails 
     wrong.settle()?
 }
 
-/// What rbxts-transform-debug changes in each file.
-priv fn run_debug(c: Config, here: str, p: Program, entry: std.json.Value, mut wrong: Problems, mut finder: Finder) -> debug.Edited needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Refused } {
-    let none = debug.Edited { edits: [], calls: [], diags: [] }
-    let .Some(found) = finder.find(c.root_dirs()[0], DEBUG) else { return none }
+/// The file of the program that declares the package `name`, if any imports it.
+priv fn module_of(c: Config, p: Program, name: str, mut finder: Finder) -> Option<u32> needs { std.sys.Fs } {
+    let .Some(found) = finder.find(c.root_dirs()[0], name) else { return .None }
+    let .Some(at) = p.ast.files.find_index({ f => f.path == found.real }) else { return .None }
+    .Some(at.to_u32())
+}
+
+/// What rbxts-transform-env changes in each file.
+priv fn run_env(c: Config, here: str, p: Program, entry: std.json.Value, mut wrong: Problems, mut finder: Finder, mut secrets: Vec<str>) -> flamework.Edited needs { std.sys.Fs, std.sys.Env } fails { Refused } {
+    let .Some(module) = module_of(c, p, ENV, mut finder) else { return flamework.Edited {} }
+    let fallback = "production"
+    if entry.get_view("defaultEnvironment") is .Some(v) { fallback = v.as_str() ?? fail stop("error: Bloodmoon supports only a string as the \"defaultEnvironment\" of the transformer \"$ENV\"") }
+    // Before `.env` counts.
+    let is_production = (std.sys.Env.var("NODE_ENV") ?? fallback) == "production"
+    let known = env.read(here, fallback)
+    if entry.get_view("expectedVariables") is .Some(wanted) {
+        for line in env.missing(wanted, known, is_production) { wrong.say("error: $line") }
+        wrong.settle()?
+    }
+    let cuts_short = if entry.get_view("shortCircuitNodeEnv") is .Some(v) { debug.is_truthy(v) } else { true }
+    let debug_module: Option<u32> = if c.is_before(DEBUG, ENV) { module_of(c, p, DEBUG, mut finder) } else { .None }
+    let done = env.rewrite(p.ast, env.Setting { cuts_short, here: here.clone(), module, is_after_flamework: c.is_before(FLAMEWORK, ENV), debug_module }, move known, p.order)
+    secrets.append_cloned(done.secrets)
+    wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.made.diags]))
+    wrong.settle()?
+    move done.made
+}
+
+/// What rbxts-transform-debug changes in each file, together with what was changed `before`.
+priv fn run_debug(c: Config, here: str, p: Program, entry: std.json.Value, move before: flamework.Edited, mut wrong: Problems, mut finder: Finder) -> flamework.Edited needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { Refused } {
     // Without a file that imports it, there is nothing to do.
-    let .Some(module) = p.ast.files.find_index({ f => f.path == found.real }) else { return none }
-    let done = debug.rewrite(p.ast, debug.Setting { enabled: debug.is_enabled(entry), here: here.clone(), module: module.to_u32(), is_after: name_of(c.transformers[0]) == FLAMEWORK }, p.order)
+    let .Some(module) = module_of(c, p, DEBUG, mut finder) else { return before }
+    let done = debug.rewrite(p.ast, debug.Setting { enabled: debug.is_enabled(entry), here: here.clone(), module, is_after: c.is_before(FLAMEWORK, DEBUG), beside: move before, is_after_env: c.is_before(ENV, DEBUG) }, p.order)
     wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
     wrong.settle()?
     done
 }
 
 /// Checks `p` and runs Flamework over it, with what another transformer changes.
-priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.json.Value, move before: debug.Edited, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.json.Value, move before: flamework.Edited, mut wrong: Problems, translator: rojo.Translator, mut finder: Finder) -> Transformed needs { std.sys.Fs, std.sys.Random } fails { Refused } {
     let c = site.config.clone()
     // Flamework starts over unless roblox-ts goes on from its last build.
     let known = build_infos(c, site.out)
@@ -157,8 +195,8 @@ priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.
             home.add(mut given, f.path, made)?
         }
         given.layout = .Some(flamework.Layout { dir: c.dir.clone(), root: home.root.clone(), translator: translator.clone(), resolver: move resolver })
-        given.apart = move before.calls
-        given.beside = move before.edits
+        given.beside = move before
+        given.is_after = c.is_before(ENV, FLAMEWORK)
         given.guard_library = guard_library(mut finder, c.root_dirs()[0])
         given
     } catch {

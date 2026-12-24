@@ -1,13 +1,14 @@
 # Transformers in Bloodmoon
 
-Two transformers are built in: Flamework's, which [`flamework.md`](flamework.md) is about, and
-`rbxts-transform-debug`. Each turns on when `tsconfig.json` lists it in `plugins`, installed or
-not. Any other is an error.
+Three transformers are built in: Flamework's, which [`flamework.md`](flamework.md) is about,
+`rbxts-transform-debug` and `rbxts-transform-env`. Each turns on when `tsconfig.json` lists it in
+`plugins`, installed or not. Any other is an error.
 
 ## Several together
 
-roblox-ts hands the tree of one transformer to the next. What each of these two changes depends only
-on the source, so Bloodmoon runs both on it and puts their edits together (`project/transform.blood`).
+roblox-ts hands the tree of one transformer to the next. What each of these changes depends only
+on the source, so Bloodmoon runs all on it and puts their edits together, in the order of the list
+(`project/transform.blood`).
 The macros of one inside the other's come out as well, also in the arguments of a decorator, which
 Flamework moves. Where both would write the same code, there is an error.
 
@@ -15,6 +16,15 @@ List `rbxts-transform-debug` before `rbxts-transformer-flamework`. The other way
 crashes on `$print`, `$warn`, `$error`, `$assert`, `$dbg` and `$nameof` with something in them that
 Flamework makes anew: one of its macros, or a function with statements. Bloodmoon then shows an
 error at the macro. All else comes out the same in both orders.
+
+List `rbxts-transform-env` last, or at least after `rbxts-transform-debug`. The other way round, the
+original crashes on a macro of `rbxts-transform-debug` with one of `rbxts-transform-env` in it, and
+here there is an error. Code in a branch that `rbxts-transform-env` takes away is never seen by
+what comes after it.
+
+What still is an error here, though roblox-ts takes it: a macro of `rbxts-transform-env` that is
+named first (see below) in a decorator, when Flamework comes before it; one in a handler that `$dbg`
+forgets; and one of `rbxts-transform-debug` in its arguments.
 
 Without Flamework, the source is not checked before a transformer runs, as in roblox-ts: only what
 comes out must be right. When a file of that has errors, and the source of it has errors too,
@@ -63,15 +73,55 @@ which roblox-ts then refuses, as it does `$package.keywords`, any list, and `$pa
 A build notes the files it reads, so a new commit or another `package.json` counts as a change. One
 that read a variable or the time is never taken for the next one.
 
-### The reference
+## rbxts-transform-env
 
-npm installs TypeScript 5.2 with `rbxts-transform-debug`, or 5.5 with the main branch. TypeScript 5.9
-numbers its nodes differently, so with roblox-ts 3.0.0-dev-d850993 the original crashes on every
-file. It works when both share one TypeScript, for instance with `"overrides": { "typescript": "5.9.3" }`
+`env/` is translated from version 3.0.0 (MIT), which is also its main branch.
+
+| Macro | Becomes |
+|---|---|
+| `$NODE_ENV` | `"production" as string` |
+| `$NODE_ENV === "x"`, or with any other operator | `true` or `false`, unless `shortCircuitNodeEnv` is `false` |
+| `$env.string(name, default)` | the value as a string, or `default` when that is a string or template |
+| `$env.number(name, default)` | the first number in the value if it has a digit, or `default` when that is a number |
+| `$env.boolean(name, default)` | `true` unless the value is `false`; without a value, `default` or `false` |
+
+Where there is neither a value nor a default, `$env.string` and `$env.number` become `undefined`. As all of a condition, and next to
+any operator, `=` included, they are named first: `let NAME_1: string | undefined = …` goes before the whole
+statement of the file, whatever function they are in.
+
+In a file of a program that imports the package, any `if` on `true` or `false` gives way to its
+branch, whether a macro made the condition or not. The comments before the `if` are lost with it.
+
+- `defaultEnvironment` is what `$NODE_ENV` is when no variable says so, `"production"` if not given.
+- `expectedVariables` stops the build with the names of those that are not there. In
+  `errorOnProduction`, production is what the session or `defaultEnvironment` says; `.env` does not
+  count.
+- `verbose` and `// @rbxts-transform-env debug:print_file` change nothing here.
+
+The name has to be a string literal. Where the original throws, which stops roblox-ts without a
+place, there is an error at the macro.
+
+### Where the values come from
+
+From the environment of the process, then from `.env` in the folder the compiler was started in, not
+the project's. It is read as dotenv 8 does: no `export`, and a `#` after a value is a part of it. A variable of the
+process counts before the same one in the file.
+
+**The values can be secret.** They go into the Luau, as in roblox-ts, and with `--writeTransformedFiles` into
+that. Nowhere else: a build that asked for a variable is not kept for the next one, so no trace of
+the values or of `.env` stays under `node_modules`, and errors show stars where roblox-ts shows the
+value (`project/secrets.blood`). A change here has to keep it so.
+
+## The reference
+
+npm installs TypeScript 5.2 with `rbxts-transform-debug`, 5.5 with its main branch and with
+`rbxts-transform-env`. TypeScript 5.9
+numbers its nodes differently, so with roblox-ts 3.0.0-dev-d850993 the originals crash on every
+file. They work when all share one TypeScript, for instance with `"overrides": { "typescript": "5.9.3" }`
 in `package.json`. That is what Bloodmoon is compared with: `node oracle-transformers/setup.mjs` once, then
 `node golden/projects.mjs debug` writes what `golden/projects/debug` expects, with a fixed time and
-environment.
+environment. `env`, `debug_flamework` and `env_flamework` are the others.
 
-In games on roblox-ts 3.0, where the transformer runs with an older TypeScript, the macros come to the
+In games on roblox-ts 3.0, where `rbxts-transform-debug` runs with an older TypeScript, the macros come to the
 same. Two were compared, one with npm's version. Only the quotes of the places differ, `"` for `'`,
 and that comes from roblox-ts itself.

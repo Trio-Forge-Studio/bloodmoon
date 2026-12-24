@@ -129,7 +129,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
-  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's and `rbxts-transform-debug`,
+  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
+  and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.

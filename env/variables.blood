@@ -1,0 +1,167 @@
+// Translated from rbxts-transform-env (MIT, (c) 2020 Jonathan) and dotenv (BSD-2-Clause, (c) 2015
+// Scott Motte), and changed.
+namespace env
+
+// The environment the macros ask. Its values may be secrets: they go into the code, and never into
+// a message or a file that outlives the build. See `docs/transformers.md`.
+
+/// The variables a build has.
+pub struct Variables {
+    known: Map<str, str>
+    /// What `$$NODE_ENV` stands for.
+    pub stage: str
+    /// Whether that is written nowhere but in the project's options.
+    pub is_default: bool
+}
+
+/// Those of the process, then those that only `.env` in the folder `here` has.
+///
+/// A layer that notes what a build reads has torn its notes once a variable is asked for, so
+/// `.env` is read after that: no trace of it may stay.
+pub fn read(here: str, fallback: str) -> Variables needs { std.sys.Fs, std.sys.Env } {
+    let known: Map<str, str> = Map.new()
+    let stage = std.sys.Env.var("NODE_ENV")
+    for e in std.sys.Env.vars_bytes() {
+        let name = e.key.to_str() catch { std.Malformed { .. } => continue }
+        let value = e.value.to_str() catch { std.Malformed { .. } => continue }
+        known.insert(move name, move value)
+    }
+    let text = std.sys.Fs.read_text(rojo.join(here, ".env")) ?? ""
+    for v in parse(text) {
+        // Windows takes names for the same that differ in their case.
+        if std.sys.Env.var_bytes(v.0) is .Some(_) { continue }
+        if v.0 == "NODE_ENV" { stage = .Some(v.1.clone()) }
+        known.insert(v.0.clone(), v.1.clone())
+    }
+    let is_default = stage is .None
+    let own = stage ?? fallback.clone()
+    if !known.contains("NODE_ENV") { known.insert("NODE_ENV", own.clone()) }
+    Variables { known: move known, stage: move own, is_default }
+}
+
+pub fn Variables.get(v: Variables, name: str) -> Option<str> { v.known.lookup(name) }
+
+/// The first number in a variable that has a digit anywhere, or `NaN`.
+pub fn Variables.number(v: Variables, name: str) -> Option<f64> {
+    let .Some(value) = v.known.lookup(name) else { return .None }
+    for i in 0..value.len() {
+        if is_digit(value.byte(i)) { return .Some(parse_float(value)) }
+    }
+    .None
+}
+
+/// Whether a variable is anything but `false`, if it is not empty.
+pub fn Variables.flag(v: Variables, name: str) -> Option<bool> {
+    let .Some(value) = v.known.lookup(name) else { return .None }
+    if value == "" { return .None }
+    .Some(std.text.lower(trimmed(value)) != "false")
+}
+
+/// What `expectedVariables` asks for and is not there: names, or what the project says of them.
+pub fn missing(wanted: std.json.Value, v: Variables, is_production: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Object { keys, values } = wanted else { return out }
+    for i in 0..keys.len() {
+        if v.known.contains(keys[i]) { continue }
+        let how = values[i].as_str() ?? ""
+        let why = "rbxts-transform-env expects the environment variable \"${keys[i]}\""
+        if values[i] is .List(_) {
+            if values[i].at_view(0) is .Some(first) { how = first.as_str() ?? "" }
+            if values[i].at_view(1) is .Some(second) && second.as_str() is .Some(own) { why = "$why: $own" }
+        }
+        if how == "error" || is_production && how == "errorOnProduction" { out.push(why.clone()) }
+    }
+    out
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// JavaScript's `parseFloat`.
+priv fn parse_float(text: str) -> f64 {
+    let s = trimmed(text)
+    let start: u64 = if s.starts_with("-") || s.starts_with("+") { 1 } else { 0 }
+    let sign: f64 = if s.starts_with("-") { -1.0 } else { 1.0 }
+    if s[start..].starts_with("Infinity") { return sign * std.f64.INFINITY }
+    let end = digits_from(s, start)
+    let whole = s[start..end].clone()
+    let part = ""
+    if end < s.len() && s.byte(end) == '.' {
+        let to = digits_from(s, end + 1)
+        part = s[end + 1..to].clone()
+        if whole != "" || part != "" { end = to }
+    }
+    if whole == "" && part == "" { return std.f64.NAN }
+    let power = ""
+    if end < s.len() && (s.byte(end) == 'e' || s.byte(end) == 'E') {
+        let from = if end + 1 < s.len() && (s.byte(end + 1) == '-' || s.byte(end + 1) == '+') { end + 2 } else { end + 1 }
+        let to = digits_from(s, from)
+        if to > from { power = s[end..to].clone() }
+    }
+    sign * (syntax.number_value("${if whole == "" { "0" } else { whole }}.${if part == "" { "0" } else { part }}$power") ?? std.f64.NAN)
+}
+
+priv fn digits_from(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && is_digit(s.byte(at)) { at += 1 }
+    at
+}
+
+/// What JavaScript takes for white space.
+priv fn is_space(c: u32) -> bool {
+    c == ' ' || c >= 9 && c <= 13 || c == 0xA0 || c == 0x1680 || c >= 0x2000 && c <= 0x200A || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// JavaScript's `trim`.
+priv fn trimmed(text: str) -> str {
+    let start = text.len()
+    let end: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        let size = char_size(c)
+        if !is_space(c) {
+            if start == text.len() { start = at }
+            end = at + size
+        }
+        at += size
+    }
+    if end == 0 { "" } else { text[start..end].clone() }
+}
+
+priv fn char_size(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
+
+/// The names and values in the text of a `.env` file, as dotenv 8 reads them. Of a name that is
+/// there again, the last value counts.
+pub fn parse(text: str) -> Vec<(str, str)> {
+    let last: Map<str, str> = Map.new()
+    for line in text.replace("\r", "\n").split("\n") {
+        let s = trimmed(line)
+        let end: u64 = 0
+        while end < s.len() && is_name(s.byte(end)) { end += 1 }
+        if end == 0 { continue }
+        let rest = trimmed(s[end..])
+        if !rest.starts_with("=") { continue }
+        // What follows the value counts for its quotes.
+        let cut = line.find("=") ?? { continue }
+        last.insert(s[0..end].clone(), value_of(line[cut + 1..]))
+    }
+    let out: Vec<(str, str)> = []
+    for name in last.keys_view() { out.push((name.clone(), last.lookup(name) ?? "")) }
+    out
+}
+
+priv fn is_name(c: u8) -> bool { is_digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '.' || c == '-' }
+
+/// The value written after the `=`.
+priv fn value_of(text: str) -> str {
+    let bare = trimmed(text)
+    if bare == "" { return bare }
+    // White space before it is left out, and after it is a part of it.
+    let start = text.find(bare) ?? 0
+    let own = text[start..].clone()
+    let first = own.byte(0)
+    if first != '"' && first != '\'' || own.byte(own.len() - 1) != first { return bare }
+    // A quote alone is both.
+    if own.len() == 1 { return own }
+    let inside = own[1..own.len() - 1].clone()
+    if first == '"' { inside.replace("\\n", "\n") } else { inside }
+}
