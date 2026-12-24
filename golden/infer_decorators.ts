@@ -7,10 +7,14 @@ function traced<A extends unknown[] = unknown[], R = void>(show: (name: string, 
 	};
 }
 function named<K extends string>(tell: (key: K) => void) {
-	return (_target: object, key: K) => tell(key);
+	return (_target: object, key: K) => {
+		tell(key);
+	};
 }
 function made<T extends object>(tell: (ctor: new () => T) => void) {
-	return (ctor: new () => T) => tell(ctor);
+	return (ctor: new () => T) => {
+		tell(ctor);
+	};
 }
 
 @made((ctor) => print(new ctor().width))

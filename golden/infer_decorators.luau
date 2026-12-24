@@ -8,12 +8,12 @@ local function traced(show)
 end
 local function named(tell)
 	return function(_target, key)
-		return tell(key)
+		tell(key)
 	end
 end
 local function made(tell)
 	return function(ctor)
-		return tell(ctor)
+		tell(ctor)
 	end
 end
 local Tool
