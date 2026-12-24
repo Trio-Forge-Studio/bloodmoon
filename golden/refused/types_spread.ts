@@ -10,10 +10,10 @@ declare const f: false | P;
 class C { x = 1; m() {} }
 declare const c: C;
 // ---
-{ const o = { ...u }; } // differs: the message or its place
-{ const o = { ...s }; } // differs: the message or its place
-{ const o = { ...n }; } // differs: the message or its place
-{ const o = { ...undefined }; } // differs: the message or its place
+{ const o = { ...u }; }
+{ const o = { ...s }; }
+{ const o = { ...n }; }
+{ const o = { ...undefined }; }
 { const o = { ...f }; const x: number = o.a; }
 { const o = { ...mp }; const x: number = o.a; }
 { const o = { ...mp }; const x: number | undefined = o.a; }
@@ -29,5 +29,5 @@ declare const c: C;
 { const o = { ...p, ...{ c: 1 } }; const x: { a: number; c: number } = o; }
 { function g<T extends object>(t: T) { const o = { ...t }; const x: T = o; } }
 { function g<T extends object>(t: T) { const o = { ...t, z: 1 }; const x: T = o; const y: number = o.z; } }
-{ function g<T extends string>(t: T) { const o = { ...t }; } } // differs: the message or its place
+{ function g<T extends string>(t: T) { const o = { ...t }; } }
 { const o = { ...c }; o.x; o.m; }

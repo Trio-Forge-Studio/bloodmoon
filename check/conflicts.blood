@@ -1,0 +1,94 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// Intersections that nothing can be, because their members disagree on a property that tells
+// them apart: `{ kind: "a" } & { kind: "b" }` is `never`.
+
+/// Why an intersection is `never`.
+pub struct Conflict {
+    pub name: str
+    /// A property that is private in one member, and declared elsewhere in another.
+    pub hidden: bool
+}
+
+/// `ty` without the intersections that are `never`.
+pub fn Checker.reduced(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if ty <= ANY_KEY { return ty }
+    match c.t.kinds[ty] {
+        .Inter(_) => if c.clash_of(a, ty) is .Some(_) { NEVER } else { ty }
+        .Union(items) => {
+            if !items.any({ i => c.t.kinds[i] is .Inter(_) }) { return ty }
+            let all = items.clone()
+            let kept: Vec<u32> = []
+            for i in all {
+                if !(c.t.kinds[i] is .Inter(_)) || c.clash_of(a, i) is .None { kept.push(i) }
+            }
+            if kept.len() == all.len() { ty } else { c.t.union(kept) }
+        }
+        _ => ty
+    }
+}
+
+/// What makes the intersection `ty` `never`, if anything does.
+pub fn Checker.clash_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Conflict> {
+    if c.ops.clashes.lookup(ty) is .Some(known) { return known }
+    // Its members may be made of this very type.
+    if c.ops.clashing.contains(ty) { return .None }
+    let _ = c.ops.clashing.insert(ty)
+    let out = c.find_clash(a, ty)
+    let _ = c.ops.clashing.remove(ty)
+    if c.ops.clashing.len() == 0 || out is .Some(_) { c.ops.clashes.insert(ty, out.clone()) }
+    if out is .Some(_) { let _ = c.t.clashed.insert(ty) }
+    out
+}
+
+priv fn Checker.find_clash(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Conflict> {
+    let .Inter(items) = c.t.kinds[ty].clone() else { return .None }
+    // By name: the members that have it, and whether each of them may leave it out.
+    let homes: Map<str, Vec<u32>> = Map.new()
+    let asked: Set<str> = Set.new()
+    for i in items {
+        if c.t.is_primitive(i) || c.t.kinds[i] is .NonPrimitive { continue }
+        let from = c.apparent(a, i)
+        for p in c.prop_names(a, from) {
+            if !p.opt { let _ = asked.insert(p.name.clone()) }
+            let there = homes.lookup(p.name) ?? []
+            there.push(from)
+            homes.insert(p.name.clone(), there)
+        }
+    }
+    for name in homes.keys_view() {
+        let there = homes.lookup(name) ?? []
+        if there.len() < 2 { continue }
+        let held: Vec<Prop> = []
+        for i in there {
+            if c.prop(a, i, name) is .Some(p) { held.push(p.clone()) }
+        }
+        if held.len() < 2 { continue }
+        let first = held[0].decl
+        if held.any({ p => p.decl != first }) && held.any({ p => access_of(a, p.decl) is .Private }) { return .Some(Conflict { name: name.clone(), hidden: true }) }
+        if !asked.contains(name) { continue }
+        let types: Vec<u32> = [p.ty for p in held]
+        let start = types[0]
+        if types.all({ t => t == start }) || types.contains(NEVER) || !types.any({ t => c.holds_units(t) }) { continue }
+        if c.t.intersection(types) == NEVER { return .Some(Conflict { name: name.clone(), hidden: false }) }
+    }
+    .None
+}
+
+/// Whether `ty` holds only single values.
+priv fn Checker.holds_units(c: Checker, ty: u32) -> bool { c.t.parts(ty).all({ p => c.t.is_unit(p) || c.t.kinds[p] is .Tpl { .. } }) }
+
+/// The line that says why the intersection `ty` is `never`.
+pub fn Checker.why_never(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<(u32, str)> {
+    if !(c.t.kinds[ty] is .Inter(_)) { return .None }
+    let .Some(why) = c.clash_of(a, ty) else { return .None }
+    c.t.whole = true
+    let text = c.shown(a, ty)
+    c.t.whole = false
+    if why.hidden {
+        .Some((18032, "The intersection '$text' was reduced to 'never' because property '${why.name}' exists in multiple constituents and is private in some."))
+    } else {
+        .Some((18031, "The intersection '$text' was reduced to 'never' because property '${why.name}' has conflicting types in some constituents."))
+    }
+}
