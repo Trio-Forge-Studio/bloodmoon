@@ -8,14 +8,14 @@ Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds a
 
 ## Summary
 
-Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.
 
-| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Output |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| large | plain | roblox-ts 3.0.0-dev-d850993 | 49.7 | 76.7 | 9.48 | 15.7 | 10.6 | 17.7 | 53.4 | 83.1 | 732 | 8.86 | 52.2 | reference |
-| large | plain | roblox-ts 3.0.0-dev-68648b0 | 46.5 | 72.0 | 11.0 | 18.7 | 10.9 | 17.9 | 52.2 | 83.7 | 734 | 7.54 | 48.9 | reference |
-| large | plain | Bloodmoon | 7.49 | 7.51 | 7.81 | 7.84 | 7.97 | 8.01 | 7.90 | 7.93 | 275 | — | — | 2403 identical, 0 different, 0 missing |
-| large | plain | rbxts-rs 0.1.7 | 3.11 | 9.37 | 1.13 | 2.63 | 1.26 | 2.82 | 3.21 | 8.15 | 237 | 0.64 | 2.38 | 2270 identical, 133 different (133 jsx-order), 0 missing |
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| large | plain | roblox-ts 3.0.0-dev-d850993 | 49.7 | 76.7 | 9.48 | 15.7 | 10.6 | 17.7 | 53.4 | 83.1 | 732 | 8.86 | 52.2 | — | reference |
+| large | plain | roblox-ts 3.0.0-dev-68648b0 | 46.5 | 72.0 | 11.0 | 18.7 | 10.9 | 17.9 | 52.2 | 83.7 | 734 | 7.54 | 48.9 | — | reference |
+| large | plain | Bloodmoon | 7.49 | 7.51 | 7.81 | 7.84 | 7.97 | 8.01 | 7.90 | 7.93 | 275 | — | — | — | 2403 identical, 0 different, 0 missing |
+| large | plain | rbxts-rs 0.1.7 | 3.11 | 9.37 | 1.13 | 2.63 | 1.26 | 2.82 | 3.21 | 8.15 | 237 | 0.64 | 2.38 | — | 2270 identical, 133 different (133 jsx-order), 0 missing |
 
 ## Versions
 

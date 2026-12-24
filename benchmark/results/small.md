@@ -8,14 +8,14 @@ Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds a
 
 ## Summary
 
-Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.
 
-| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Output |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| small | plain | roblox-ts 3.0.0-dev-d850993 | 13.2 | 24.0 | 4.05 | 7.34 | 4.60 | 8.00 | 10.7 | 18.9 | 417 | — | — | reference |
-| small | plain | Bloodmoon | 1.18 | 1.17 | 1.07 | 1.09 | 1.04 | 1.05 | 1.04 | 1.06 | 98 | — | — | 197 identical, 0 different, 0 missing |
-| small | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 18.7 | 35.3 | 5.99 | 10.3 | 7.28 | 12.6 | 16.7 | 30.7 | 667 | — | — | reference |
-| small | flamework-v1 | Bloodmoon | 1.77 | 1.79 | 1.76 | 1.80 | 1.79 | 1.80 | 1.75 | 1.77 | 160 | — | — | 186 identical, 0 different, 0 missing |
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| small | plain | roblox-ts 3.0.0-dev-d850993 | 13.2 | 24.0 | 4.05 | 7.34 | 4.60 | 8.00 | 10.7 | 18.9 | 417 | — | — | — | reference |
+| small | plain | Bloodmoon | 1.18 | 1.17 | 1.07 | 1.09 | 1.04 | 1.05 | 1.04 | 1.06 | 98 | — | — | — | 197 identical, 0 different, 0 missing |
+| small | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 18.7 | 35.3 | 5.99 | 10.3 | 7.28 | 12.6 | 16.7 | 30.7 | 667 | — | — | — | reference |
+| small | flamework-v1 | Bloodmoon | 1.77 | 1.79 | 1.76 | 1.80 | 1.79 | 1.80 | 1.75 | 1.77 | 160 | — | — | — | 186 identical, 0 different, 0 missing |
 
 ## Versions
 

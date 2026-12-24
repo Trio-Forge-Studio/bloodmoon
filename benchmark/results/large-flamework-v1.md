@@ -8,13 +8,13 @@ Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds a
 
 ## Summary
 
-Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.
 
-| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Output |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| large | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 84.9 | 136 | 17.7 | 30.7 | 17.7 | 30.6 | 79.6 | 123 | 1329 | 8.00 | 73.5 | reference |
-| large | flamework-v1 | roblox-ts 3.0.0-dev-68648b0 | 86.3 | 137 | 15.3 | 26.1 | 16.3 | 27.3 | 79.8 | 125 | 1268 | 7.99 | 72.9 | reference |
-| large | flamework-v1 | Bloodmoon | 13.2 | 13.2 | 13.0 | 13.0 | 12.9 | 12.9 | 12.8 | 12.8 | 316 | — | — | 2390 identical, 0 different, 0 missing |
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| large | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 84.9 | 136 | 17.7 | 30.7 | 17.7 | 30.6 | 79.6 | 123 | 1329 | 8.00 | 73.5 | — | reference |
+| large | flamework-v1 | roblox-ts 3.0.0-dev-68648b0 | 86.3 | 137 | 15.3 | 26.1 | 16.3 | 27.3 | 79.8 | 125 | 1268 | 7.99 | 72.9 | — | reference |
+| large | flamework-v1 | Bloodmoon | 13.2 | 13.2 | 13.0 | 13.0 | 12.9 | 12.9 | 12.8 | 12.8 | 316 | — | — | — | 2390 identical, 0 different, 0 missing |
 
 ## Versions
 
