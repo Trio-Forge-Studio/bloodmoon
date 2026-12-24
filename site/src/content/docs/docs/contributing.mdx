@@ -1,77 +1,110 @@
 ---
 title: Contributing
-description: "How to set up the repository, the rules the compiler follows, and how a change gets in."
+description: "How to report a difference, how the compiler is built and tested, and how a change gets in."
 ---
 
 import { Fact } from "../../../components/docs";
 
-Bloodmoon is built in the open, mostly one feature of roblox-ts at a time. Reports of output that
-differs from roblox-ts's are the most useful help there is.
+The most useful help is a report of output that differs from roblox-ts's.
 
 ## Report a difference
 
-When Bloodmoon writes other Luau than roblox-ts, refuses a program roblox-ts compiles, or accepts
-one roblox-ts refuses, open an issue with:
+Open an [issue](https://github.com/Trio-Forge-Studio/bloodmoon/issues) with:
 
 - the smallest TypeScript that shows it;
 - what roblox-ts writes or says, and what Bloodmoon writes or says;
-- the `tsconfig.json`, if the project's options matter.
+- the `tsconfig.json`, if its options matter.
 
-## The version it is held to
+## The version it matches
 
-The site says roblox-ts@next. Exactly, Bloodmoon is held to roblox-ts <Fact of="version" />,
-with TypeScript 5.9.3: the repository installs that one, and every expected file is what it
-writes. When the pin moves, the expected files are written again.
+roblox-ts <Fact of="version" />, with TypeScript 5.9.3. Every expected file is what that version
+writes. When the pin moves, they are written again.
 
 ## Set up
 
-You need [Blood](https://github.com/anomalyco/blood), Node.js and Git. The scripts that drive stock
-roblox-ts are JavaScript; everything else is Blood.
+You need [Blood](https://github.com/anomalyco/blood), Node.js and Git.
 
 ```sh
-node oracle/setup.mjs      # install stock roblox-ts and its source, once
-blood pkg fetch            # the Blood packages it needs, once
+node oracle/setup.mjs      # install roblox-ts and its source, once
+blood pkg fetch            # the Blood packages, once
 blood build --dev -o bloodmoon.exe
 blood test                 # unit tests and the comparisons with roblox-ts
 blood check && blood lint  # before every pull request
 ```
 
-Other scripts compare Bloodmoon with roblox-ts in more ways:
-
 | Command | What it does |
 |---|---|
-| `node golden/refresh.mjs [NAME…]` | Writes the expected files again with stock roblox-ts |
+| `node golden/refresh.mjs [NAME…]` | Writes the expected files again with roblox-ts |
 | `node golden/conformance.mjs` | Compiles roblox-ts's own tests, and fails when a file got worse |
-| `node golden/run.mjs` | Runs the fixtures: their Luau must print what their JavaScript prints |
-| `node golden/public.mjs [NAME]` | Compiles a public project with both compilers; without a name, all of them, in about 15 minutes |
-| `node benchmark/check.mjs` | Compiles the benchmark game with `./bloodmoon.exe`: its Luau must be the same as roblox-ts's |
-| `node oracle/types.mjs --compare FILE.ts` | Shows where the checker's types differ from TypeScript's |
+| `node golden/run.mjs` | Runs the Luau in Lune: it must print what the JavaScript prints |
+| `node golden/public.mjs [NAME]` | Builds public projects with both compilers |
+| `node benchmark/check.mjs` | Builds the benchmark game: its Luau must be roblox-ts's |
+| `node oracle/types.mjs --compare FILE.ts` | Where the checker's types differ from TypeScript's |
 | `node oracle/tree.mjs --compare FILE.ts` | The same for the parser's tree |
-| `node oracle/diagnose.mjs FILE.ts…` | Prints what roblox-ts says of files of your own |
+| `node oracle/diagnose.mjs FILE.ts…` | What roblox-ts says of files of your own |
+
+## How it works
+
+One program, written in [Blood](https://github.com/anomalyco/blood), in four stages:
+
+```txt
+TypeScript ─▶ syntax ─▶ check ─▶ lower ─▶ luau ─▶ Luau
+              parse      types    roblox-ts's   names,
+                                  rules         print
+```
+
+| Folder | What it does |
+|---|---|
+| `syntax/` | Parses, as TypeScript's parser does |
+| `check/` | Binds names, works out types and reports TypeScript's errors |
+| `lower/` | roblox-ts's transformer: the checked tree becomes a Luau tree |
+| `luau/` | Names the temporary variables and prints the Luau |
+| `library/` | Finds the declarations of `@rbxts/compiler-types` and `@rbxts/types` |
+| `project/` | Reads `tsconfig.json`, resolves imports, writes the output |
+| `dts/` | Writes `.d.ts` files |
+| `rojo/` | Reads Rojo projects |
+| `flamework/`, `debug/`, `env/` | The transformers built in |
+| `rbxts/` | The messages roblox-ts refuses programs with |
+| `report/` | Prints problems for a terminal, a log, or as JSON |
+
+`lower/` follows roblox-ts's `src/TSTransformer` one rule at a time. The checker must give
+TypeScript's types, since the Luau depends on them: `if (x)` needs the long test only when `x`
+can be `0`, `NaN` or `""`.
+
+A build keeps what it asked of the files in `node_modules/.cache/bloodmoon`. The next one stops at
+the first other answer, and builds again only the files a change can reach.
+
+## How it is tested
+
+Nobody writes an expected file by hand: roblox-ts writes them.
+
+| Folder | What it holds |
+|---|---|
+| `golden/` | <Fact of="fixtures" /> programs, each beside the Luau roblox-ts wrote for it |
+| `golden/refused/` | Programs roblox-ts or TypeScript refuses, with the code, place and text |
+| `golden/projects/` | Whole projects, with the folders roblox-ts writes for them |
+| `golden/conformance/` | roblox-ts's own tests, see [Differences and limits](/docs/limits/) |
+
+Each program's Luau also runs in [Lune](https://lune-org.github.io/docs), and must print what its
+JavaScript prints. A fuzzer compares the two compilers on random programs.
+
+The speed figures come from `benchmark/`, which builds one game with both compilers.
 
 ## The rules
 
-- **roblox-ts decides.** Read its code in `oracle/roblox-ts/src/TSTransformer`, and TypeScript's
-  behavior through the oracle. Correct means what stock roblox-ts does: the same Luau, byte for byte,
-  and the same programs refused.
-- **Never write Luau that may be wrong.** What is not supported yet is an error with its place in
-  the source.
-- **Never edit an expected file by hand.** Regenerate it with `golden/refresh.mjs`, then read the
-  diff: a change you did not mean is a bug.
-- **A feature in files of its own**, such as `check/classes.blood` and `lower/classes.blood`, with
-  one line in the shared code that calls it.
-- **Fixtures named after your area**, rather than growing someone else's.
+- **roblox-ts decides.** Correct means the same Luau, byte for byte, and the same programs refused.
+- **Never write Luau that may be wrong.** What is not supported yet is an error at its place.
+- **Never edit an expected file by hand.** Regenerate it, then read the diff.
+- **A feature in files of its own**, such as `check/classes.blood`, with one line in the shared code.
 
-`AGENTS.md`, at the root of the repository, has the rest: how refusals are reported, the format of
-the fixture files, and notes on Blood.
+`AGENTS.md` has the rest.
 
 ## Pull requests
 
-Work in small steps, and open a pull request as soon as one useful piece passes. Before it is
-merged, rebase it on `main` and run `blood test`, `blood check` and `blood lint` on the result. Say
-in its description what is now supported, what is still refused, and what you ran.
+Small steps. Before merging, rebase on `main` and run `blood test`, `blood check` and
+`blood lint`. Say what is now supported, what is still refused, and what you ran.
 
 ## This website
 
-The site is in `site/`. Its examples come from `golden/` while it is built, so a change to a
-fixture shows on the site without anyone touching the pages. `site/README.md` says how to run it.
+In `site/`. Its examples are read from `golden/` while it is built. `site/README.md` says how to
+run it.

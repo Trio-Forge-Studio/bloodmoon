@@ -2,7 +2,8 @@
 
 The landing page and the documentation, built with [Astro](https://astro.build) and
 [Starlight](https://starlight.astro.build) on the [DocKit](https://github.com/themefisher/dockit-astro)
-theme by Themefisher. `LICENSE` keeps DocKit's MIT notice. The site is fully static: no server
+theme by Themefisher. `LICENSE` keeps DocKit's MIT notice, and
+`THIRD_PARTY_NOTICES.md` those of Starlight and the fonts. The site is fully static: no server
 code, no analytics, no tracking, and the fonts are served from the site itself.
 
 ```sh
@@ -69,7 +70,7 @@ comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is alwa
 
 The pages speak of roblox-ts@next, never of the exact version, and never of the test folders.
 `src/lib/no-plumbing.mjs` fails the build when the HTML of a page holds `golden/` or `oracle/`
-(allowed in `how-it-works` and `contributing`) or `3.0.0-dev` (allowed in `contributing`).
+or `3.0.0-dev` (both allowed only in `contributing`).
 
 ## Speed
 
