@@ -2,7 +2,7 @@ namespace rojo
 
 // Paths are text with `/` between the parts, on Windows too, and never end in one.
 
-/// Whether `p` starts at a root: `/a` or `C:/a`.
+/// Whether `p` starts at a root: `/a`, `C:/a` or `//server/share`.
 pub fn is_absolute(p: str) -> bool { p.starts_with("/") || p.starts_with("\\") || (p.len() > 1 && p.byte(1) == ':') }
 
 /// Whether `clean` leaves `p` as it is, for sure.
@@ -25,10 +25,37 @@ priv fn inside(dir: str, path: str) -> Option<str> {
     if path.len() > dir.len() + 1 && path.byte(dir.len()) == '/' && path.starts_with(dir) && is_clean(dir) && is_clean(path) { .Some(path[dir.len() + 1..].clone()) } else { .None }
 }
 
-/// `p` with `/` for `\`, and without `.`, `a/..` and doubled slashes.
-pub fn clean(p: str) -> str {
+/// A network path, `//server/share`, is a root on Windows only. This is it at the start of `text`,
+/// which has `/` between its parts, and where the rest begins.
+priv fn share_of(text: str) -> Option<(str, u64)> {
+    if !text.starts_with("//") || text.len() < 3 || text.byte(2) == '/' { return .None }
+    let names: Vec<str> = []
+    let i: u64 = 2
+    while i < text.len() && names.len() < 2 {
+        let from = i
+        while i < text.len() && text.byte(i) != '/' { i += 1 }
+        names.push(text[from..i].clone())
+        while i < text.len() && text.byte(i) == '/' { i += 1 }
+    }
+    if names.len() == 2 { .Some(("//${names[0]}/${names[1]}", i)) } else { .None }
+}
+
+priv fn on_windows() -> bool { std.os.target_os() == 2 }
+
+/// Whether `p`, which is clean, is a path of Windows: from a drive or a network share.
+pub fn is_of_windows(p: str) -> bool { (p.len() > 1 && p.byte(1) == ':') || p.starts_with("//") }
+
+/// `p` with `/` for `\`, and without `.`, `a/..` and doubled slashes, but for those that begin a
+/// network path on Windows.
+pub fn clean(p: str) -> str { clean_on(p, on_windows()) }
+
+priv fn clean_on(p: str, is_windows: bool) -> str {
     if is_clean(p) { return p.clone() }
     let text = p.replace("\\", "/")
+    if is_windows && share_of(text) is .Some(share) {
+        let rest = clean_on("/${text[share.1..]}", false)
+        return if rest == "/" { share.0.clone() } else { "${share.0}$rest" }
+    }
     let root = if text.starts_with("/") { "/" } else { "" }
     let kept: Vec<str> = []
     for part in text.split("/") {
@@ -45,7 +72,11 @@ pub fn clean(p: str) -> str {
 }
 
 /// `p` seen from the directory `base`.
-pub fn join(base: str, p: str) -> str { if is_absolute(p) { clean(p) } else { clean("$base/$p") } }
+pub fn join(base: str, p: str) -> str {
+    if is_absolute(p) { return clean(p) }
+    // `//a/b` would be a network path.
+    clean(if base == "/" { "/$p" } else { "$base/$p" })
+}
 
 /// The last part of a path.
 pub fn base_name(p: str) -> str {
@@ -56,6 +87,7 @@ pub fn base_name(p: str) -> str {
 
 /// The directory holding `p`.
 pub fn parent(p: str) -> str {
+    if on_windows() && share_of(p) is .Some(share) && share.0.len() == p.len() { return p.clone() }
     let name = base_name(p)
     if name.len() == p.len() { return "." }
     let up = p[0..p.len() - name.len() - 1].clone()
@@ -78,6 +110,7 @@ pub fn relative(from: str, to: str) -> str {
     if inside(from, to) is .Some(rest) { return rest }
     let x = parts_of(from)
     let y = parts_of(to)
+    if on_windows() && (from.starts_with("//") || to.starts_with("//")) && share_name(from) != share_name(to) { return to.clone() }
     if is_absolute(from) != is_absolute(to) || (is_absolute(from) && x.len() > 0 && y.len() > 0 && x[0].ends_with(":") && x[0] != y[0]) { return to.clone() }
     let same: u64 = 0
     while same < x.len() && same < y.len() && x[same] == y[same] { same += 1 }
@@ -86,6 +119,14 @@ pub fn relative(from: str, to: str) -> str {
     for i in same..y.len() { out.push(y[i].clone()) }
     std.text.join(out, "/")
 }
+
+/// `std.path.normalize`, which makes one slash of the two that begin a network path.
+pub fn normalize(p: str) -> str { if p.starts_with("//") { clean(p) } else { std.path.normalize(p) } }
+
+/// The folder that holds `dir`, by `std.path.parent`. A root is its own, and so is a network share.
+pub fn above(dir: str) -> str { if dir.starts_with("//") { parent(dir) } else { std.path.parent(dir) ?? dir.clone() } }
+
+priv fn share_name(p: str) -> str { if share_of(p) is .Some(share) { share.0.clone() } else { "" } }
 
 /// The names a path goes through.
 pub fn parts_of(p: str) -> Vec<str> { p.split("/").filter { part => part != "" && part != "." } }
@@ -99,7 +140,7 @@ pub fn is_under(file: str, dir: str) -> bool {
 }
 
 /// `path` as a key: Windows does not tell capitals apart.
-pub fn key(path: str) -> str { if path.len() > 1 && path.byte(1) == ':' { std.text.ascii_lower_str(path) } else { path.clone() } }
+pub fn key(path: str) -> str { if is_of_windows(path) { std.text.ascii_lower_str(path) } else { path.clone() } }
 
 /// Whether a file is a Rojo project.
 pub fn is_config(path: str) -> bool {
@@ -118,4 +159,23 @@ test "paths are cleaned and related" {
     assert ext("a/b.d.ts") == ".ts" && ext("/x/.git") == "" && ext("a.b/c") == ""
     assert relative("/a/b", "/a/c/d") == "../c/d" && relative("/a", "/a") == ""
     assert is_under("/a/b", "/a") && !is_under("/ab", "/a") && !is_under("/", "/a") && is_under("/a/..b", "/a") && !is_under("D:/a", "C:/")
+}
+
+test "a network path of Windows keeps its server and share" {
+    assert clean_on("\\\\server\\share\\a\\..\\b\\", true) == "//server/share/b" && clean_on("//server/share/a", true) == "//server/share/a"
+    assert clean_on("//server/share/", true) == "//server/share" && clean_on("//server/share/../..", true) == "//server/share"
+    // As Node has it: one name is not a share, and neither are three slashes.
+    assert clean_on("//server", true) == "/server" && clean_on("///a/b", true) == "/a/b"
+    assert join("/", "a/b") == "/a/b"
+    // Elsewhere two slashes are as one.
+    assert clean_on("//server/share/a", false) == "/server/share/a"
+    assert key("//Server/Share") == "//server/share"
+    if on_windows() {
+        assert join("//server/share/a", "../b") == "//server/share/b" && join("C:/a", "//server/share/b") == "//server/share/b"
+        assert normalize("//server/share/a/../b") == "//server/share/b" && above("//server/share/a") == "//server/share" && above("//server/share") == "//server/share"
+        assert parent("//server/share/a") == "//server/share" && parent("//server/share") == "//server/share"
+        assert relative("//server/share/a", "//server/share/b/c") == "../b/c" && relative("//server/share", "//server/share/b") == "b"
+        assert relative("//server/share/a", "C:/b") == "C:/b" && relative("C:/b", "//server/share/a") == "//server/share/a" && relative("//server/one/a", "//server/two/a") == "//server/two/a"
+        assert is_under("//server/share/a/b", "//server/share/a") && !is_under("//server/two/a", "//server/share") && !is_under("C:/a", "//server/share")
+    }
 }
