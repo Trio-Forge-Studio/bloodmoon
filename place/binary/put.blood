@@ -1,0 +1,260 @@
+namespace place.binary
+
+/// What the numbers in a file are for what the values name.
+priv struct Numbers {
+    /// By the `id` of a node, -1 for one that is not in the file.
+    nodes: Vec<i32>
+    /// By the number of a blob.
+    shared: Map<u32, u32>
+}
+
+/// Writes the values of the `n` instances of a class.
+priv fn put_column(mut out: Vec<u8>, c: Cells, n: u64, numbers: Numbers) fails { place.Wrong } {
+    match c.kind {
+        0x03 | 0x04 | 0x0b | 0x12 | 0x1c => put_lanes(mut out, c, n, 1, numbers)?
+        0x06 | 0x0d => put_lanes(mut out, c, n, 2, numbers)?
+        0x0c | 0x0e => put_lanes(mut out, c, n, 3, numbers)?
+        0x07 | 0x18 => put_lanes(mut out, c, n, 4, numbers)?
+        0x10 => put_frames(mut out, c, n)?
+        0x13 => {
+            let all: Vec<i32> = Vec.with_capacity(n)
+            for i in 0..n {
+                let .Ref(id) = cell(c, i) else { fail misfit(c, i) }
+                all.push(numbers.of_node(id))
+            }
+            push_referents(mut out, all)
+        }
+        0x1a => put_colors(mut out, c, n)?
+        0x1b | 0x21 => {
+            let all: Vec<u64> = Vec.with_capacity(n)
+            for i in 0..n {
+                all.push(match cell(c, i) {
+                    .Int64(x) if c.kind == 0x1b => of_long(x)
+                    .Int32(x) if c.kind == 0x1b => of_long(x.to_i64())
+                    .SecurityCapabilities(x) if c.kind == 0x21 => of_long(x.to_i64())
+                    _ => fail misfit(c, i)
+                })
+            }
+            push_wide(mut out, all)
+        }
+        0x1e => {
+            out.push(0x10)
+            put_frames(mut out, c, n)?
+            out.push(0x02)
+            for i in 0..n { out.push(if cell(c, i) is .OptionalCFrame(.None) { 0 } else { 1 }) }
+        }
+        0x1f => {
+            let halves: Vec<u32> = Vec.filled(2 * n, 0)
+            let random: Vec<u64> = Vec.with_capacity(n)
+            for i in 0..n {
+                let .UniqueId(id) = cell(c, i) else { fail misfit(c, i) }
+                halves[i] = id.index
+                halves[n + i] = id.time
+                random.push(id.random.to_u64().rotate_left(1))
+            }
+            push_lanes(mut out, halves, n)
+            push_wide(mut out, random)
+        }
+        0x22 => put_contents(mut out, c, n, numbers)?
+        _ => {
+            for i in 0..n { put_value(mut out, c, i)? }
+        }
+    }
+}
+
+priv fn misfit(c: Cells, i: u64) -> place.Wrong { place.Wrong { text: "a ${place.kind_of(cell(c, i))} where a ${kind_name(c.kind)} belongs" } }
+
+priv fn Numbers.of_node(numbers: Numbers, id: u64) -> i32 { if id < numbers.nodes.len() { numbers.nodes[id] } else { -1 } }
+
+/// Writes a value of a kind whose values stand one after the other.
+priv fn put_value(mut out: Vec<u8>, c: Cells, i: u64) fails { place.Wrong } {
+    match cell(c, i) {
+        .Bool(b) if c.kind == 0x02 => out.push(if b { 1 } else { 0 })
+        .Float64(x) if c.kind == 0x05 => out.push_u64_le(std.f64.to_bits(x))
+        .Float32(x) if c.kind == 0x05 => out.push_u64_le(std.f64.to_bits(x.to_f64()))
+        .Ray(r) if c.kind == 0x08 => {
+            place.put_vector3(mut out, r.min)
+            place.put_vector3(mut out, r.max)
+        }
+        .Faces(bits) if c.kind == 0x09 => out.push(bits)
+        .Axes(bits) if c.kind == 0x0a => out.push(bits)
+        .Vector3int16(p) if c.kind == 0x14 => {
+            out.push_u16_le(p.x.to_u16())
+            out.push_u16_le(p.y.to_u16())
+            out.push_u16_le(p.z.to_u16())
+        }
+        .NumberSequence(points) if c.kind == 0x15 => {
+            out.push_u32_le(points.len().to_u32())
+            for p in points { place.put_vector3(mut out, place.Vector3 { x: p.time, y: p.value, z: p.envelope }) }
+        }
+        .ColorSequence(points) if c.kind == 0x16 => {
+            out.push_u32_le(points.len().to_u32())
+            for p in points {
+                place.put_f32(mut out, p.time)
+                place.put_vector3(mut out, p.color)
+                // An envelope, which nothing uses.
+                out.push_u32_le(0)
+            }
+        }
+        .NumberRange(r) if c.kind == 0x17 => place.put_vector2(mut out, r)
+        .PhysicalProperties(.None) if c.kind == 0x19 => out.push(0)
+        .PhysicalProperties(.Some(p)) if c.kind == 0x19 => {
+            // The last number is newer than the others, and only written when it says something.
+            out.push(if p.acoustic_absorption == 1.0 { 1 } else { 3 })
+            place.put_vector3(mut out, place.Vector3 { x: p.density, y: p.friction, z: p.elasticity })
+            place.put_vector2(mut out, place.Vector2 { x: p.friction_weight, y: p.elasticity_weight })
+            if p.acoustic_absorption != 1.0 { place.put_f32(mut out, p.acoustic_absorption) }
+        }
+        .Font(f) if c.kind == 0x20 => {
+            place.put_blob(mut out, f.family)
+            out.push_u16_le(f.weight)
+            out.push(if f.is_italic { 1 } else { 0 })
+            place.put_blob(mut out, f.cached_face ?? "")
+        }
+        .AssetContentMap(map) if c.kind == 0x23 => put_asset_map(mut out, map)
+        _ if c.kind == 0x01 => put_text(mut out, c, i)?
+        _ => fail misfit(c, i)
+    }
+}
+
+/// Writes the length and the bytes of a value that is written as a text.
+priv fn put_text(mut out: Vec<u8>, c: Cells, i: u64) fails { place.Wrong } {
+    let at = out.len()
+    out.push_u32_le(0)
+    match cell(c, i) {
+        .String(text) | .ContentId(text) => out.push_bytes(text)
+        .BinaryString(bytes) => out.push_bytes(bytes)
+        .Tags(names) => place.put_tags(mut out, names)
+        .Attributes(all) => {
+            place.put_attributes(mut out, all)?
+            // Roblox wants to be told that there are none, here only.
+            if all.len() == 0 && c.column.written == "PropertiesSerialize" { out.push_u32_le(0) }
+        }
+        .MaterialColors(colors) => place.put_material_colors(mut out, colors)
+        _ => fail misfit(c, i)
+    }
+    out.put_u32_le(at, (out.len() - at - 4).to_u32())
+}
+
+/// Writes `count` numbers of 32 bits for each instance.
+priv fn put_lanes(mut out: Vec<u8>, c: Cells, n: u64, count: u64, numbers: Numbers) fails { place.Wrong } {
+    let x: Vec<u32> = Vec.filled(n * count, 0)
+    for i in 0..n {
+        match cell(c, i) {
+            .Int32(v) if c.kind == 0x03 => x[i] = of_int(v)
+            .Float32(v) if c.kind == 0x04 => x[i] = of_float(v)
+            .UDim(d) if c.kind == 0x06 => {
+                x[i] = of_float(d.scale)
+                x[n + i] = of_int(d.offset)
+            }
+            .UDim2(d) if c.kind == 0x07 => {
+                x[i] = of_float(d.x.scale)
+                x[n + i] = of_float(d.y.scale)
+                x[2 * n + i] = of_int(d.x.offset)
+                x[3 * n + i] = of_int(d.y.offset)
+            }
+            .BrickColor(v) if c.kind == 0x0b => x[i] = v.to_u32()
+            .Int32(v) if c.kind == 0x0b => x[i] = v.to_u32()
+            .Color3(p) if c.kind == 0x0c => put_vector(mut x, n, i, p)
+            .Vector2(p) if c.kind == 0x0d => {
+                x[i] = of_float(p.x)
+                x[n + i] = of_float(p.y)
+            }
+            .Vector3(p) if c.kind == 0x0e => put_vector(mut x, n, i, p)
+            .Enum(v) if c.kind == 0x12 => x[i] = v
+            .EnumItem(e) if c.kind == 0x12 => x[i] = e.value
+            .Rect(r) if c.kind == 0x18 => {
+                x[i] = of_float(r.min.x)
+                x[n + i] = of_float(r.min.y)
+                x[2 * n + i] = of_float(r.max.x)
+                x[3 * n + i] = of_float(r.max.y)
+            }
+            .SharedString(blob) | .NetAssetRef(blob) if c.kind == 0x1c => x[i] = numbers.shared.lookup(blob) ?? 0
+            _ => fail misfit(c, i)
+        }
+    }
+    push_lanes(mut out, x, n)
+}
+
+priv fn put_vector(mut x: Vec<u32>, n: u64, i: u64, p: place.Vector3) {
+    x[i] = of_float(p.x)
+    x[n + i] = of_float(p.y)
+    x[2 * n + i] = of_float(p.z)
+}
+
+/// Writes the rotations of all, then where they are.
+priv fn put_frames(mut out: Vec<u8>, c: Cells, n: u64) fails { place.Wrong } {
+    let at: Vec<u32> = Vec.filled(3 * n, 0)
+    for i in 0..n {
+        let frame = match cell(c, i) {
+            .CFrame(f) if c.kind == 0x10 => f
+            .OptionalCFrame(.Some(f)) if c.kind == 0x1e => f
+            .OptionalCFrame(.None) if c.kind == 0x1e => {
+                out.push(2)
+                continue
+            }
+            _ => fail misfit(c, i)
+        }
+        place.put_rotation(mut out, frame)
+        put_vector(mut at, n, i, frame.at)
+    }
+    push_lanes(mut out, at, n)
+}
+
+priv fn put_colors(mut out: Vec<u8>, c: Cells, n: u64) fails { place.Wrong } {
+    let from = out.len()
+    out.resize_u8(from + 3 * n, 0)
+    for i in 0..n {
+        let rgb = match cell(c, i) {
+            .Color3uint8(v) => v
+            .Color3(v) => place.Rgb { r: part(v.x), g: part(v.y), b: part(v.z) }
+            _ => fail misfit(c, i)
+        }
+        out[from + i] = rgb.r
+        out[from + n + i] = rgb.g
+        out[from + 2 * n + i] = rgb.b
+    }
+}
+
+/// A part of a color from 0 to 1, as one from 0 to 255.
+priv fn part(x: f32) -> u8 { std.f32.round(if x > 1.0 { 255.0 } else { x * 255.0 }).to_u8() }
+
+priv fn put_contents(mut out: Vec<u8>, c: Cells, n: u64, numbers: Numbers) fails { place.Wrong } {
+    let kinds: Vec<u32> = Vec.with_capacity(n)
+    let uris: Vec<u8> = []
+    let uri_count: u32 = 0
+    let objects: Vec<i32> = []
+    for i in 0..n {
+        let .Content(content) = cell(c, i) else { fail misfit(c, i) }
+        match content {
+            .None => kinds.push(of_int(0))
+            .Uri(uri) => {
+                kinds.push(of_int(1))
+                place.put_blob(mut uris, uri)
+                uri_count += 1
+            }
+            .Object(id) => {
+                kinds.push(of_int(2))
+                objects.push(numbers.of_node(id))
+            }
+        }
+    }
+    push_lanes(mut out, kinds, n)
+    out.push_u32_le(uri_count)
+    out.push_bytes(uris)
+    out.push_u32_le(objects.len().to_u32())
+    push_referents(mut out, objects)
+    out.push_u32_le(0)
+}
+
+priv fn put_asset_map(mut out: Vec<u8>, map: place.AssetContentMap) {
+    let has_entries = map.entries.len() > 0 || map.bundle == 0
+    out.push((if map.bundle != 0 { 1u8 } else { 0u8 }) | (if has_entries { 2u8 } else { 0u8 }))
+    if map.bundle != 0 { place.put_blob(mut out, "${map.bundle}") }
+    if !has_entries { return }
+    out.push_u64_le(map.entries.len())
+    for e in map.entries {
+        place.put_blob(mut out, e.key)
+        place.put_blob(mut out, e.bytes)
+    }
+}
