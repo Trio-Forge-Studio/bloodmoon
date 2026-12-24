@@ -78,21 +78,25 @@ priv fn Checker.expect_implementation(mut c: Checker, a: syntax.Ast, id: u32) {
     c.report(name_of(a, id), 2391, "Function implementation is missing or not immediately following the declaration.")
 }
 
-/// Whether the implementation `have` can be called as the overload `want` says. Either
-/// side of each type may be the wider one.
+/// Whether the implementation `have` can be called as the overload `want` says. In a class,
+/// either side of the type of a parameter may be the wider one.
 pub fn Checker.implements(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -> bool {
     let mine = c.forgetful(a, have)
     let other = c.forgetful(a, want)
     let given = c.ret_of(a, mine)
     let wanted = c.ret_of(a, other)
     if wanted != VOID && !c.assignable(a, wanted, given) && !c.assignable(a, given, wanted) { return false }
+    let loose = a.nodes[a.parent(c.t.sigs[want].node)].data is .CMethod { .. } | .Ctor { .. }
+    if c.t.sigs[mine].this_ty is .Some(x) && c.t.sigs[other].this_ty is .Some(y) {
+        if x != VOID && !(loose && c.assignable(a, x, y)) && !c.assignable(a, y, x) { return false }
+    }
     let n = c.t.sigs[other].params.len()
     let open = n > 0 && c.t.sigs[other].params[n - 1].rest
     if !open && c.min_args(a, mine) > n { return false }
     for i in 0..std.num.max(n, c.t.sigs[mine].params.len()) {
         let .Some(x) = c.param_at(a, mine, i) else { break }
         let .Some(y) = c.param_at(a, other, i) else { break }
-        if !c.assignable(a, x, y) && !c.assignable(a, y, x) { return false }
+        if !(loose && c.assignable(a, x, y)) && !c.assignable(a, y, x) { return false }
     }
     true
 }

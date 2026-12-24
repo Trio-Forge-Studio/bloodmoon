@@ -124,7 +124,7 @@ type Pairs<T> = { [K in keyof T]: [K, T[K]] }[keyof T]; function b<T extends {a:
 // ---
 function c<T extends [1, "x"]>(p: T) { const [k, v] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---
-function d<T extends [1, "x"] | [2]>(p: T) { const [k, v = 5] = p; const kk: undefined = k; const vv: undefined = v; } // wording: shown without its alias
+function d<T extends [1, "x"] | [2]>(p: T) { const [k, v = 5] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---
 function e<T extends 1[]>(p: T) { const [k, v] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---

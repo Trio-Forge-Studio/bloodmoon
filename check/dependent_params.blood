@@ -1,0 +1,46 @@
+namespace check
+
+// `(kind, value) => ...` where its context takes one of several lists: what is known of one
+// parameter tells which list it is, and so what the others are.
+
+/// Remembers the lists the parameters of `func` come from, as its context `model` asks.
+pub fn Checker.note_lists(mut c: Checker, a: syntax.Ast, func: u32, model: Option<u32>) {
+    let _ = c.f.lists.remove(func)
+    let .Some(m) = model else { return }
+    let .Func { params, type_params, .. } = a.nodes[func].data else { return }
+    if params.len() < 2 || type_params.len() > 0 || c.t.sigs[m].params.len() != 1 || !c.t.sigs[m].params[0].rest { return }
+    let given = c.t.sigs[m].params[0].ty
+    if c.i.at is .Some(k) { given = c.peek_in(a, k, given) }
+    let lists = c.constraint(a, given)
+    if c.t.is_union(lists) && c.t.parts(lists).all({ p => c.t.kinds[p] is .Tuple { .. } }) { c.f.lists.insert(func, lists) }
+}
+
+/// The type of the parameter `decl` where `id` reads it, once others have been tested.
+pub fn Checker.listed_part(mut c: Checker, a: syntax.Ast, decl: u32, id: u32) -> Option<u32> {
+    let func = a.parent(decl)
+    let .Some(lists) = c.f.lists.lookup(func) else { return .None }
+    let .Param { ty: .None, init: .None, rest: false, .. } = a.nodes[decl].data else { return .None }
+    let .Func { params, .. } = a.nodes[func].data else { return .None }
+    for p in params {
+        let .Param { name, .. } = a.nodes[p].data else { continue }
+        if c.assigns_any(a, a.children(name)) || (c.b.of[name] != NO_SYM && c.is_assigned(c.b.of[name])) { return .None }
+    }
+    let left = c.flow_type(a, func, lists, lists, NO_NODE, c.fl.g.at[id])
+    if c.is_never(left) { return .Some(NEVER) }
+    let .Some(place) = param_place(a, decl) else { return .None }
+    let types: Vec<u32> = []
+    for list in c.t.parts(left) { types.push(c.access(a, list, c.t.num_lit(place, false)) ?? UNDEFINED) }
+    .Some(c.t.union(types))
+}
+
+/// Which place the parameter `decl` has among those a call gives, as text.
+pub fn param_place(a: syntax.Ast, decl: u32) -> Option<str> {
+    let .Func { params, .. } = a.nodes[a.parent(decl)].data else { return .None }
+    let at: u64 = 0
+    for p in params {
+        if p == decl { return .Some("$at") }
+        if a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This { continue }
+        at += 1
+    }
+    .None
+}
