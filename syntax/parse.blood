@@ -228,10 +228,10 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
         while p.more() {
             let at = p.pos
             if p.eat(.Ellipsis) {
-                let name = p.ident()
+                let name = p.new_name(0, "")
                 items.push(p.finish(at, .PatItem { key: .None, name, init: .None, rest: true }))
             } else {
-                let plain = p.is_name(0)
+                let plain = p.can_name(0)
                 let key = p.prop_key()?
                 let name = key
                 let given: Option<u32> = .None
@@ -239,6 +239,8 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
                     p.expect(.Colon, ":")
                     name = p.binding()?
                     given = .Some(key)
+                } else {
+                    p.check_kept(key)
                 }
                 let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
                 items.push(p.finish(at, .PatItem { key: given, name, init, rest: false }))
@@ -267,7 +269,7 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
         p.expect(.RBracket, "]")
         return p.finish(from, .ArrPat(move items))
     }
-    p.name(code, text)
+    p.new_name(code, text)
 }
 
 // ---- Statements ----
@@ -361,7 +363,21 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     let mods = mods_of(marks)
     if mods.is_default {
         p.check_marks(marks, .Other, (0, 0), false)
+        if p.at(.At) {
+            p.late_decorators(mut decorators)?
+            if !p.at_class() && !p.starts_declaration() {
+                p.error_behind(1146, "Declaration expected.")
+                return p.finish(from, .Empty)
+            }
+        }
         return p.export_default(from, move decorators)?
+    }
+    if p.at(.At) && marks.len() > 0 {
+        p.late_decorators(mut decorators)?
+        if p.eat_word("default") { return p.export_default(from, move decorators)? }
+        if p.at_word("abstract") && p.peek_word(1, "class") { mods.is_abstract = true }
+        // What they do not fit has been said.
+        if !p.at_class() { decorators.clear() }
     }
     if p.at_word("export") {
         if p.export_form()? is .Some(form) { return form }
@@ -369,7 +385,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
         if p.eat_word("default") { return p.export_default(from, move decorators)? }
         if p.export_statement(from)? is .Some(done) { return done }
     }
-    let on: Marked = if p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) {
+    let on: Marked = if p.at_class() {
         .Class
     } else if p.at_word("function") || p.at_word("async") {
         .Func
@@ -390,7 +406,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
 
 pub fn Parser.starts_declaration(p: Parser) -> bool {
     let word = p.text_at(p.pos)
-    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.is_name(1) }
+    if word == "let" { return p.peek(1) is .LBrace | .LBracket || p.can_name(1) }
     if one_of(["const", "var", "function", "class", "enum"], word) || p.at_import() || p.at_global() { return true }
     one_of(["interface", "type", "namespace", "module", "async", "abstract"], word) && p.declares()
 }
@@ -410,7 +426,7 @@ pub fn Parser.declaration(mut p: Parser, from: u64, mods: Mods) -> u32 fails { S
         p.pos += 1
         let full = mods
         p.star(mut full)?
-        let name = p.ident()
+        let name = p.new_name(0, "")
         return p.function_rest(from, .Decl, .Some(name), full)?
     }
     if word == "async" {
@@ -1086,7 +1102,7 @@ pub fn Parser.object(mut p: Parser) -> u32 fails { Syntax } {
                 continue
             }
             let mods = p.method_mods()?
-            let plain = p.is_name(0)
+            let plain = p.is_name(0) && !(p.words.awaits && p.at_word("await"))
             let key = p.prop_key()?
             if p.at(.Question) {
                 p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1162, "An object member cannot be declared optional.")
@@ -1165,6 +1181,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         .LBrace => { return p.object()? }
         .Slash | .SlashEq => { return p.regex() }
+        .At => { return p.decorated_expression()? }
         .Word => {}
         _ => { return p.name(1109, "Expression expected.") }
     }
@@ -1191,7 +1208,10 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         let mods = Mods { is_async: word == "async" }
         p.pos += if mods.is_async { 2 } else { 1 }
         p.star(mut mods)?
-        let name: Option<u32> = if p.at(.Word) { .Some(p.ident()) } else { .None }
+        let outer = p.words
+        if mods.is_async { p.words.awaits = true }
+        let name: Option<u32> = if p.at(.Word) { .Some(p.new_name(0, "")) } else { .None }
+        p.words = outer
         return p.function_rest(from, .Expr, name, mods)?
     }
     if word == "new" {

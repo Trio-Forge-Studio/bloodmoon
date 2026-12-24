@@ -31,17 +31,26 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     if base is .Some(b) {
         c.check_mixin(a, class_label(a, id), sym)
         c.closed_base(a, id, from ?? id, b)
-        c.compare(a, id, sym, b.instance, 2415)
-        c.compare_statics(a, id, sym, b)
+        if c.compare(a, id, sym, b.instance, 2415) { c.compare_statics(a, id, sym, b) }
         c.kinds_match(a, id, sym, b)
         if !mods.is_abstract { c.missing_members(a, id, sym, b) }
     }
     for i in a.list(implements) {
+        if !(a.nodes[i].data is .TName { .. } | .TQualified { .. }) {
+            c.report(i, 2500, "A class can only implement an identifier/qualified-name with optional type arguments.")
+            continue
+        }
+        let word = a.text(i)
+        if word is "any" | "number" | "boolean" | "never" | "unknown" {
+            c.report(i, 2864, "A class cannot implement a primitive type like '$word'. It can only implement other named object types.")
+            continue
+        }
+        if c.keyword_base(i, word) { continue }
         let ty = c.type_node(a, i)
         if ty == ANY { continue }
         let is_class = c.t.kinds[ty] is .Ref { sym: other, .. } && c.b.syms[other].kind is .Class
         if c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Inter(_) {
-            c.compare(a, id, sym, ty, if is_class { 2720 } else { 2420 })
+            let _ = c.compare(a, id, sym, ty, if is_class { 2720 } else { 2420 })
         } else {
             c.report(i, 2422, "A class can only implement an object type or intersection of object types with statically known members.")
         }
@@ -51,7 +60,8 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     for m in members {
         if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(body), .. } {
             has_ctor = true
-            if from is .Some(_) && !calls_super(a, body) { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
+            let of_null = from is .Some(f) && a.nodes[f].data is .Extends { expr, .. } && c.node_ty[expr] == NULL
+            if from is .Some(_) && !of_null && !calls_super(a, body) { c.report(m, 2377, "Constructors for derived classes must contain a 'super' call.") }
             if from is .Some(_) { c.super_first(a, members, m) }
         }
     }
@@ -120,9 +130,9 @@ priv fn Checker.member_marks(mut c: Checker, a: syntax.Ast, id: u32, m: u32) {
     let .Some(key) = key_of(a, m) else { return }
     let text = a.text(key)
     let _ = name
-    if mods.is_static && c.key_name(a, key) is .Some(real) && real == "prototype" {
-        if plain { c.report(key, 2300, "Duplicate identifier 'prototype'.") }
-        c.report(key, 2699, "Static property 'prototype' conflicts with built-in property 'Function.prototype' of constructor function '${c.b.syms[sym].name}'.")
+    if mods.is_static && c.key_name(a, key) is .Some(real) && (real == "prototype" || (keeps_fields(a, m) && real is "name" | "length" | "caller" | "arguments")) {
+        if plain && real == "prototype" { c.report(key, 2300, "Duplicate identifier 'prototype'.") }
+        c.report(key, 2699, "Static property '$real' conflicts with built-in property 'Function.$real' of constructor function '${c.b.syms[sym].name}'.")
     }
     if !plain && a.nodes[key].data is .Str(_) && (text == "\"constructor\"" || text == "'constructor'") { c.report(key, 18006, "Classes may not have a field named 'constructor'.") }
     if a.nodes[m].data is .Accessor { .. } && !mods.is_static && text == "constructor" { c.report(key, 1341, "Class constructor may not be an accessor.") }
@@ -196,7 +206,7 @@ priv fn body_of(a: syntax.Ast, m: u32) -> Option<u32> {
 }
 
 /// A member's name, after `static` when it is one. Every constructor has the same.
-priv fn Checker.full_name(mut c: Checker, a: syntax.Ast, m: u32) -> str {
+pub fn Checker.full_name(mut c: Checker, a: syntax.Ast, m: u32) -> str {
     if a.nodes[m].data is .Ctor { .. } { return "constructor()" }
     let .Some(key) = key_of(a, m) else { return "" }
     let .Some(name) = c.key_name(a, key) else { return "" }
@@ -212,47 +222,17 @@ priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, dec
         for j in 0..i {
             if first == i && names[j] == names[i] { first = j }
         }
-        if first != i {
-            if !goes_with(a, members[first], members[i]) {
-                // Two fields are one property; only the second is too much.
-                let both = a.nodes[members[first]].data is .CField { .. } && a.nodes[members[i]].data is .CField { .. }
-                for at in [first, i] {
-                    if both && at == first { continue }
-                    c.report(key_of(a, members[at]) ?? members[at], 2300, "Duplicate identifier '${names[i]}'.")
-                }
-            }
-            continue
-        }
-        if a.nodes[members[i]].data is .Param { .. } | .CField { .. } { continue }
+        if first != i { continue }
+        if !(a.nodes[members[i]].data is .CMethod { .. } | .Ctor { .. }) { continue }
         let group: Vec<u32> = []
         for j in i..members.len() {
-            if names[j] == names[i] { group.push(members[j]) }
+            if names[j] == names[i] && a.nodes[members[j]].data is .CMethod { .. } | .Ctor { .. } { group.push(members[j]) }
         }
         c.overloaded(a, group, declared)
     }
-    for m in members {
-        let .Ctor { func, .. } = a.nodes[m].data else { continue }
-        let .Func { params, body: .Some(_), .. } = a.nodes[func].data else { continue }
-        for p in params {
-            let .Param { name, is_prop: true, .. } = a.nodes[p].data else { continue }
-            let text = a.text(name)
-            for i in 0..members.len() {
-                if names[i] == text { c.report(name, 2300, "Duplicate identifier '$text'.") }
-            }
-        }
-    }
+    c.repeated(a, members)
     if !declared {
         for i in 0..members.len() { c.has_body(a, members, i, names) }
-    }
-}
-
-/// Whether two members may share a name: overloads, or a getter and its setter.
-priv fn goes_with(a: syntax.Ast, x: u32, y: u32) -> bool {
-    match a.nodes[x].data {
-        .CMethod { .. } => a.nodes[y].data is .CMethod { .. }
-        .Ctor { .. } => true
-        .Accessor { is_get, .. } => a.nodes[y].data is .Accessor { is_get: other, .. } && other != is_get
-        _ => false
     }
 }
 
@@ -265,7 +245,6 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
         if body_of(a, m) is .Some(_) { whole.push(m) }
     }
     let is_ctor = a.nodes[group[0]].data is .Ctor { .. }
-    if a.nodes[group[0]].data is .Accessor { .. } { return }
     if whole.len() > 1 {
         for m in whole {
             if is_ctor { c.report(m, 2392, "Multiple constructor implementations are not allowed.") } else { c.report(key_of(a, m) ?? m, 2393, "Duplicate function implementation.") }
@@ -325,12 +304,12 @@ priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u6
 // ---- What it derives from ----
 
 /// Compares the instances of a class with `base`, which they must fit. `code` is the error
-/// when no member of the class itself is to blame.
-priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: u32, code: u32) {
+/// when no member of the class itself is to blame. Answers whether they fit.
+priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: u32, code: u32) -> bool {
     let own = c.self_type(a, sym)
     let whole = false
     let blamed = false
-    let mine_name = c.b.syms[sym].name.clone()
+    let mine_name = c.class_name(a, sym)
     let missing: Vec<str> = []
     let why = ""
     let wants = c.gather(a, base, own, true)
@@ -345,19 +324,16 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
         if mine.decl == p.decl { continue }
         if !c.access_fits(a, mine.decl, p.decl) {
             whole = true
-            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, mine_name, c.shown(a, base)) }
+            c.blame_member(a, id, sym, base, mine, p, mut blamed)
+            if why == "" { why = access_reason(a, p.name, mine.decl, p.decl, mine_name, c.shown(a, base), c.class_name(a, c.home_of(a, p.decl))) }
             continue
         }
         let given = c.read_type(mine)
         let wanted = c.read_type(p)
         if c.assignable(a, given, wanted) && !(mine.opt && !p.opt) { continue }
-        if key_of(a, mine.decl) is .Some(key) && a.parent(mine.decl) == id && !c.assignable(a, given, wanted) {
-            blamed = true
-            c.report(key, 2416, "Property '${p.name}' in type '${c.b.syms[sym].name}' is not assignable to the same property in base type '${c.shown(a, base)}'.${c.beneath(a, given, wanted, true)}")
-        } else {
-            whole = true
-            if why == "" { why = c.at_property(a, p.name, given, wanted) }
-        }
+        whole = true
+        c.blame_member(a, id, sym, base, mine, p, mut blamed)
+        if why == "" { why = c.at_property(a, p.name, given, wanted) }
     }
     if c.calls_of(a, base).len() > c.calls_of(a, own).len() { whole = true }
     let wanted = c.indexes_of(a, base)
@@ -375,8 +351,8 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
             if why == "" { why = "\n  Index signature for type '$key' is missing in type '$mine_name'." }
         }
     }
-    if !whole || blamed { return }
-    let name = c.b.syms[sym].name.clone()
+    if !whole || blamed { return !whole }
+    let name = mine_name.clone()
     let shown = c.shown(a, base)
     if missing.len() == 1 {
         why = "\n  Property '${missing[0]}' is missing in type '$name' but required in type '$shown'."
@@ -390,16 +366,28 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
         2720 => "Class '$name' incorrectly implements class '$shown'. Did you mean to extend '$shown' and inherit its members as a subclass?$why"
         _ => "Class '$name' incorrectly implements interface '$shown'.$why"
     })
+    false
+}
+
+/// Reports the member `mine` of a class when its type does not fit `p` of `base`.
+priv fn Checker.blame_member(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: u32, mine: Prop, p: Prop, mut blamed: bool) {
+    let .Some(key) = key_of(a, mine.decl) else { return }
+    if a.parent(mine.decl) != id { return }
+    let given = c.read_type(mine)
+    let wanted = c.read_type(p)
+    if c.assignable(a, given, wanted) { return }
+    blamed = true
+    c.report(key, 2416, "Property '${p.name}' in type '${c.class_name(a, sym)}' is not assignable to the same property in base type '${c.shown(a, base)}'.${c.beneath(a, given, wanted, true)}")
 }
 
 /// Why the declaration `have` of the property `name` cannot stand for `want`, given who may use them.
-priv fn access_reason(a: syntax.Ast, name: str, have: u32, want: u32, mine: str, theirs: str) -> str {
+priv fn access_reason(a: syntax.Ast, name: str, have: u32, want: u32, mine: str, theirs: str, home: str) -> str {
     let given = access_of(a, have)
     let wanted = access_of(a, want)
     if given is .Private && wanted is .Private { return "\n  Types have separate declarations of a private property '$name'." }
     if given is .Private { return "\n  Property '$name' is private in type '$mine' but not in type '$theirs'." }
     if wanted is .Private { return "\n  Property '$name' is private in type '$theirs' but not in type '$mine'." }
-    if wanted is .Protected { return "\n  Property '$name' is protected but type '$mine' is not a class derived from '$theirs'." }
+    if wanted is .Protected { return "\n  Property '$name' is protected but type '$mine' is not a class derived from '$home'." }
     "\n  Property '$name' is protected in type '$mine' but public in type '$theirs'."
 }
 
@@ -413,7 +401,7 @@ priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
         let theirs = c.shown(a, base.ctor)
         let why = ""
         if !c.access_fits(a, mine.decl, p.decl) {
-            why = access_reason(a, p.name, mine.decl, p.decl, own, theirs)
+            why = access_reason(a, p.name, mine.decl, p.decl, own, theirs, c.class_name(a, c.home_of(a, p.decl)))
         } else if !c.assignable(a, given, wanted) {
             why = c.at_property(a, p.name, given, wanted)
         } else {
@@ -462,7 +450,7 @@ priv fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ba
                 if was_method || is_abstract(a, old.decl) { continue }
                 if was_accessor {
                     c.report(key, 2610, "'$name' is defined as an accessor in class '$theirs', but is overridden here in '$mine' as an instance property.")
-                } else if !a.files[a.file_of(m)].rules.keeps_fields && init is .None && !mods.declared && !mods.is_abstract && !is_ambient(a, m) && c.overwrites(a, members, m) {
+                } else if !keeps_fields(a, m) && init is .None && !mods.declared && !mods.is_abstract && !is_ambient(a, m) && c.overwrites(a, members, m) {
                     c.report(key, 2612, "Property '$name' will overwrite the base property in '$theirs'. If this is intentional, add an initializer. Otherwise, add a 'declare' modifier or remove the redundant declaration.")
                 }
             }
@@ -500,10 +488,12 @@ priv fn Checker.missing_members(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
         }
         return
     }
-    let list = std.text.join([("'$x'") for x in missing], ", ")
+    let more = if missing.len() > 5 { missing.len() - 4 } else { 0 }
+    let list = std.text.join([("'$x'") for x in missing.slice(0, missing.len() - more)], ", ")
+    let rest = if more > 0 { " and $more more" } else { "" }
     if unnamed {
-        c.report(label, 2656, "Non-abstract class expression is missing implementations for the following members of '$theirs': $list.")
+        c.report(label, if more > 0 { 2650 } else { 2656 }, "Non-abstract class expression is missing implementations for the following members of '$theirs': $list$rest.")
     } else {
-        c.report(label, 2654, "Non-abstract class '$name' is missing implementations for the following members of '$theirs': $list.")
+        c.report(label, if more > 0 { 2655 } else { 2654 }, "Non-abstract class '$name' is missing implementations for the following members of '$theirs': $list$rest.")
     }
 }

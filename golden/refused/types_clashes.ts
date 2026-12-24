@@ -26,7 +26,7 @@ const { c5, c5 } = { c5: 1 };
 const c6 = 1; { const c6 = 2; }
 { function c7() {} let c7 = 1; }
 class C8 {} { class C8 {} }
-declare class C9 {} function C9() {} // missed: ?
+declare class C9 {} function C9() {}
 declare function D1(): void; class D1 {}
 interface D2 { a: number } const D2 = 1;
 class D3 {} interface D3 { a: number }

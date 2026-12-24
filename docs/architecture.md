@@ -38,6 +38,7 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `flamework/` | Flamework's transformer: rewrites a checked module before it is compiled. `docs/flamework.md` says what works |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
+| `pkg/watch/` | Blood's own package that tells of changes in a folder, copied. `package.blood` there says why, and until when |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
@@ -114,6 +115,19 @@ build writes. They are kept in `node_modules/.cache/bloodmoon` with what was sai
 with the same words asks them again, and stops at the first other answer. A file that has not
 changed for longer than its clock can tell is not read again.
 
+When something did change, only the files it can reach are made anew. `project.past_of` in
+`project/reach.blood` tells for each file its text, what its imports mean, and its shape: what it
+shows to its importers (`project/shape.blood`), without the bodies of functions that say what they
+return and without what nothing exported names. A file is made anew when its text or its imports
+differ, or when a file it imports, in however many steps, shows something else. Options, routes and
+global declarations reach every file. The others keep their Luau, if it is still what the last build
+made. `check.check_some` checks only some files, and learns of the rest what these need. When
+anything is wrong, a full build says what. When a change reaches more code than one core of a full
+build has to do, the full build is made, as it is as fast. Projects with `declaration` or with Flamework are built in
+full as yet.
+
+What a new pass takes from outside the files it is given has to join `past_of`.
+
 So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a
 variable of the environment, has to join the words in `place_of`. A build has to leave nothing to
 do for the next one, and to say the same.
@@ -123,8 +137,8 @@ random edits to the projects of `golden/projects`. Run it when you change `proje
 
 ### Watching
 
-`project.keep_building` in `project/watch.blood` is `-w`. Each round is a whole build, but for the
-declarations of packages: `project.Held` keeps them for as long as each file they were read from,
+`project.keep_building` in `project/watch.blood` is `-w`. Each round is a build like any other, but
+that `project.Held` keeps the declarations of packages for as long as each file they were read from,
 and each place looked in, gives the same answer. What to look at between rounds is what `Traced`
 noted, without packages and output, which roblox-ts does not watch either.
 

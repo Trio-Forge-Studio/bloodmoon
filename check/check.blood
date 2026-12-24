@@ -28,6 +28,10 @@ pub struct Checker {
     pub node_ty: Vec<u32>
     /// By node: the declaration of the property a member access reads.
     pub node_prop: Map<u32, u32>
+    /// `noUncheckedIndexedAccess`
+    pub unchecked: bool = false
+    /// The private members something reads.
+    pub touched: Set<u32> = Set.new()
     /// By property of an object literal: the type its context wants there.
     pub node_want: Map<u32, u32>
     /// By enum member: its value. `valued` holds the enums whose members are all there.
@@ -102,6 +106,9 @@ pub fn start(a: syntax.Ast) -> Checker {
         chained: Map.new(), auto_array: ANY,
         array_sym: NO_SYM, string_sym: NO_SYM, number_sym: NO_SYM, promise_sym: NO_SYM, constants: Map.new(), valued: Set.new(), enum_said: Map.new()
     }
+    for f in a.files {
+        if f.origin == syntax.Origin.Module && f.rules.unchecked { c.unchecked = true }
+    }
     c.sym_ty.insert(c.b.undefined, UNDEFINED)
     c.sym_ty.insert(c.b.global_this, c.t.space(c.b.global_this, "globalThis"))
     c.sym_ty.insert(c.b.arguments, c.t.reference(c.b.lib_type("IArguments"), "IArguments", []))
@@ -124,6 +131,12 @@ pub fn Checker.check_file(mut c: Checker, a: syntax.Ast, i: u64) {
 /// Checks what waits for all of `files` to be checked, and gathers what is wrong.
 pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     c.check_types(a, files)
+    for i in files {
+        if a.files[i].origin == syntax.Origin.Module {
+            c.check_unused(a, i)
+            c.check_dead(a, i)
+        }
+    }
     // Lowering asks what the types of expressions are at the least.
     for i in 0..c.node_ty.len() {
         let ty = c.node_ty[i]
@@ -296,7 +309,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     if plain { let _ = c.list_members(a, sym) }
     let all = c.outer(a, sym)
     all.append_move(move given)
-    let made = c.t.reference(sym, name, move all)
+    // What is imported under a name of its own is still shown by the one it was declared with.
+    let own = c.b.syms[sym].name.clone()
+    if own == "" || own == "default" || name.contains(".") { own = name.clone() }
+    let made = c.t.reference(sym, own, move all)
     if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) { let _ = c.t.hollow.insert(made) }
     made
 }
@@ -475,15 +491,6 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
     .Some(given)
 }
 
-/// The type of a binding whose default is `init`.
-pub fn Checker.with_default(mut c: Checker, a: syntax.Ast, ty: u32, init: Option<u32>) -> u32 {
-    let .Some(e) = init else { return ty }
-    let solid = c.non_null(ty)
-    let given = c.expr(a, e, .Some(solid))
-    let wide = c.t.widen(given)
-    if c.assignable(a, given, solid) { solid } else { c.t.union([solid, wide]) }
-}
-
 /// What reading a property gives: `undefined` too, when it is optional.
 pub fn Checker.read_type(mut c: Checker, p: Prop) -> u32 {
     if p.opt { c.t.union([p.ty, UNDEFINED]) } else { p.ty }
@@ -624,7 +631,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .Namespace { .. } => c.check_namespace(a, id)
         .ImportAlias { .. } => c.check_alias(a, id)
         .Global(body) => c.check_global(a, id, body)
-        .ExportAs(_) => c.report(id, 0, "Bloodmoon does not support this declaration yet")
+        .ExportAs(_) => {}
         _ => {}
     }
 }
@@ -790,14 +797,18 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             NUM
         }
         .Binary { op, left, right } => c.binary(a, id, op, left, right, wanted)
-        .Assign { op, left, right } => c.assign(a, id, op, left, right)
+        .Assign { op, left, right } => {
+            let ty = c.assign(a, id, op, left, right)
+            c.enum_use(a, id, ty)
+            ty
+        }
         .Cond { cond, yes, no } => {
             let _ = c.expr(a, cond, .None)
             c.check_truth(a, cond)
             c.check_tested(a, cond, .Some(yes))
             let first = c.expr_in(a, yes, wanted)
             let second = c.expr_in(a, no, wanted)
-            c.narrow_union(a, [first, second])
+            c.joined(a, [first, second])
         }
         .Spread(expr) => c.expr_in(a, expr, .None)
         .Hole => UNDEFINED
@@ -828,12 +839,15 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     // `T & string` of a `T extends number`.
     if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
     if c.function_prop(a, base, name) is .Some(p) {
-        if site is .Some(s) { c.node_prop.insert(s, p.decl) }
+        if site is .Some(s) {
+            c.node_prop.insert(s, p.decl)
+            if a.nodes[s].data is .Index { .. } && access_of(a, p.decl) is .Private { c.touch(a, s, p.decl) }
+        }
         return c.read_type(p)
     }
     if c.index_by_name(a, base, name) is .Some(ty) {
         c.check_signature_name(a, node, name)
-        return ty
+        return c.maybe_at(a, node, ty)
     }
     if c.no_global(a, node, base, name) { return ANY }
     if a.nodes[node].data is .Member { .. } && c.static_owner(a, base, name) is .Some(owner) {
@@ -855,7 +869,10 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if by == SILENT { return by }
     if c.is_generic_index(a, by) {
         if c.only_by_string(a, base, by) is .Some(held) { return held }
-        if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) { return ty }
+        if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) {
+            c.check_open_read(a, id, base, ty)
+            return ty
+        }
         c.report(id, 2536, "Type '${c.shown(a, by)}' cannot be used to index type '${c.shown(a, base)}'.")
         return ANY
     }
@@ -873,7 +890,10 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if whole is .Tuple { items, form } {
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
             if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
-            if c.tuple_fixed(items, form) < items.len() { return c.tuple_past(a, base) }
+            if c.tuple_fixed(items, form) < items.len() {
+                let past = c.tuple_past(a, base)
+                return c.maybe_at(a, id, past)
+            }
             if text.starts_with("-") {
                 c.report(index, 2514, "A tuple type cannot be indexed with a negative value.")
             } else {
@@ -889,13 +909,13 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             // An intersection has the tuple's items, and past them only its number index.
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
             if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
-            if c.element_type(a, base) is .Some(ty) { return ty }
+            if c.element_type(a, base) is .Some(ty) { return c.maybe_at(a, id, ty) }
         }
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
         if c.all_hold(base, text) { return c.item_type(a, base, text) }
     }
     if kind is .UniqueSym { .. } && c.key_from(by) is .Some(k) && c.prop(a, base, k.0) is .Some(p) { return c.read_type(p) }
-    if c.t.is_symbol(by) && c.index_for(a, base, by) is .Some(i) { return i.ty }
+    if c.t.is_symbol(by) && c.index_for(a, base, by) is .Some(i) { return c.maybe_at(a, id, i.ty) }
     if c.t.is_symbol(by) && c.string_index(a, base) is .Some(ty) {
         c.report(index, 2538, "Type '${c.shown(a, by)}' cannot be used as an index type.")
         return ty
@@ -904,8 +924,8 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         c.report(index, 7015, "Element implicitly has an 'any' type because index expression is not of type 'number'.")
         return ANY
     }
-    if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return ty }
-    if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.index_for(a, base, by) is .Some(i) { return i.ty }
+    if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return if c.is_of_enum(base, by) { ty } else { c.maybe_at(a, id, ty) } }
+    if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.index_for(a, base, by) is .Some(i) { return c.maybe_at(a, id, i.ty) }
     if c.is_never(by) { return by }
     if c.t.is_union(by) && by != BOOL { return c.index_each(a, id, base, index, by) }
     c.no_index(a, id, base, index, by)
@@ -1035,7 +1055,7 @@ pub fn Checker.logical_type(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
     } else {
         c.narrowed_to(a, first, NOT_NULLISH)
     }
-    c.narrow_union(a, [kept, second])
+    c.joined(a, [kept, second])
 }
 
 /// The type of `left op right`, for every operator that reads both sides.

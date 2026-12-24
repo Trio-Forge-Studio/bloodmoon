@@ -100,8 +100,9 @@ export const COMPILERS = [
 			// BLOODMOON_SRC: another checkout to build, such as a branch not merged yet.
 			const source = process.env.BLOODMOON_SRC ? path.resolve(process.env.BLOODMOON_SRC) : REPO;
 			const stamp = {
-				// The last commit of the compiler itself: this branch only adds benchmark/.
-				commit: run("git", ["log", "-1", "--format=%H", "--", ".", ":!benchmark"], { cwd: source }),
+				// The last commit of the compiler itself: the benchmark's own commits touch only
+				// benchmark/ and the line of AGENTS.md that names its check.
+				commit: run("git", ["log", "-1", "--format=%H", "--", ".", ":!benchmark", ":!AGENTS.md"], { cwd: source }),
 				branch: run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: source }),
 				dirty: run("git", ["status", "--porcelain", "--", ".", ":!benchmark"], { cwd: source }) !== "",
 				blood: run(blood, ["--version"]),
@@ -116,7 +117,7 @@ export const COMPILERS = [
 			return JSON.parse(fs.readFileSync(BLOODMOON_STAMP, "utf8"));
 		},
 		build: dir => ({ file: BLOODMOON_EXE, args: ["-p", dir] }),
-		watch: undefined,
+		watch: dir => ({ file: BLOODMOON_EXE, args: ["-w", "-p", dir] }),
 	},
 	cargoTool({
 		id: "rbxts-rs",
@@ -139,5 +140,18 @@ export const COMPILERS = [
 		divergences: ["jsx-order", "ts7-order"],
 	}),
 ];
+
+// Bloodmoon on one core (`--cores 1`; it takes up to three by default), for the full build only.
+{
+	const bloodmoon = COMPILERS.find(c => c.id === "bloodmoon");
+	COMPILERS.splice(COMPILERS.indexOf(bloodmoon) + 1, 0, {
+		...bloodmoon,
+		id: "bloodmoon-cores-1",
+		label: "Bloodmoon --cores 1",
+		scenarios: ["full"],
+		build: dir => ({ file: BLOODMOON_EXE, args: ["--cores", "1", "-p", dir] }),
+		watch: undefined,
+	});
+}
 
 export const byId = id => COMPILERS.find(c => c.id === id);

@@ -102,7 +102,8 @@ function problems(text) {
 }
 
 function clean(dir, stack, variant) {
-	for (const p of ["out", "include"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
+	// node_modules/.cache: what Bloodmoon keeps between builds, to stop at once when nothing changed.
+	for (const p of ["out", "include", "node_modules/.cache"]) fs.rmSync(path.join(dir, p), { recursive: true, force: true });
 	writeFlameworkBuild(dir, stack, variant);
 }
 
@@ -188,21 +189,23 @@ for (const size of sizes) {
 
 		const timed = Object.fromEntries(compilers.map(c => [c.id, {}]));
 		for (const scenario of scenarios) {
+			// A compiler may be timed in some scenarios only (Bloodmoon --cores 1: the full build).
+			const here = compilers.filter(c => !c.scenarios || c.scenarios.includes(scenario));
 			for (let r = 0; r < runs; r++) {
 				if (scenario === "leaf") state.leaf = (r % 2) + 1;
 				if (scenario === "hub") state.hub = (r % 2) + 1;
-				for (const c of compilers) {
+				for (const c of here) {
 					setState(c, state.leaf, state.hub);
 					const result = await buildOnce(c, scenario);
 					(timed[c.id][scenario] ??= []).push(result);
 				}
-				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${compilers.map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
+				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
 			}
 			// Back to the original source, built, before the next scenario.
 			if (scenario === "leaf" || scenario === "hub") {
 				state.leaf = 0;
 				state.hub = 0;
-				for (const c of compilers) {
+				for (const c of here) {
 					setState(c, 0, 0);
 					await buildOnce(c, "settle");
 				}

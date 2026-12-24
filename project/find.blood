@@ -87,7 +87,11 @@ priv fn Finder.look(mut f: Finder, dir: str, name: str) -> Option<Found> needs {
     if f.own_file(dir, name) is .Some(path) { return .Some(Found { real: path.clone(), shown: path.clone() }) }
     if is_relative(name) || rojo.is_absolute(name) { return .None }
     // Only packages are followed to where they really are.
-    if f.package(dir, name) is .Some(path) { .Some(Found { real: f.disk.real_path(path), shown: path.clone() }) } else { .None }
+    let .Some(path) = f.package(dir, name) else { return .None }
+    let real = f.disk.real_path(path)
+    // One whose name was only written in another case keeps it, to be reported.
+    if std.text.ascii_lower_str(real) == std.text.ascii_lower_str(path) { real = path.clone() }
+    .Some(Found { real: move real, shown: path.clone() })
 }
 
 /// The JSON file a name means, beside the file that asks or in a package.
@@ -178,8 +182,10 @@ priv fn Finder.relative_module(mut f: Finder, whole: str, folder_only: bool) -> 
 priv fn Finder.file_module(mut f: Finder, whole: str) -> Option<str> needs { std.sys.Fs } {
     // `./a.js` means the TypeScript it would come from.
     for ext in [".js", ".jsx", ".ts", ".tsx"] {
-        if !whole.ends_with(ext) || whole.ends_with(".d.ts") { continue }
-        let bare = whole[0..whole.len() - ext.len()].clone()
+        if !whole.ends_with(ext) { continue }
+        // `./a.d.ts` is what it says, or the TypeScript those declarations are of.
+        let long = if whole.ends_with(".d.ts") { 5 } else { ext.len() }
+        let bare = whole[0..whole.len() - long].clone()
         let order: [str; 3] = if ext == ".jsx" || ext == ".tsx" { [".tsx", ".ts", ".d.ts"] } else { [".ts", ".tsx", ".d.ts"] }
         for e in order {
             if f.disk.is_file("$bare$e") { return .Some("$bare$e") }

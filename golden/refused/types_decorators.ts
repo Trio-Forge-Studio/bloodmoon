@@ -23,8 +23,8 @@ declare class Known {
 @forClass class A1 {}
 @forField class A2 {}
 @forParam class A3 {}
-@forKnown class A4 {} // wording: the message
-@forKnown class A5 { static x = 1; } // wording: the message
+@forKnown class A4 {}
+@forKnown class A5 { static x = 1; }
 @wide class A6 {}
 @none class A7 {}
 @make class A8 {}
@@ -32,7 +32,7 @@ declare class Known {
 @toNumber class A10 {}
 @toClass class A11 {}
 @toSelf class A12 {}
-@flag class A13 {} // wording: the message
+@flag class A13 {}
 @missing class A14 {}
 @over class A15 {}
 @anything class A16 {}
@@ -62,7 +62,7 @@ abstract class C13 { @forField abstract x: number; }
 class D1 { x(@forParam a: number) {} }
 class D2 { x(@forField a: number) {} }
 class D3 { x(@forClass a: number) {} }
-class D4 { x(@forMethod a: number) {} } // wording: the message
+class D4 { x(@forMethod a: number) {} }
 class D5 { constructor(@forParam a: number) {} }
 class D6 { constructor(@forField a: number) {} }
 class D7 { constructor(@forMethod a: number) {} }
@@ -70,7 +70,7 @@ class D8 { x(@toNumber a: number) {} }
 class D9 { x(@wide a: number) {} }
 class D10 { constructor(@anything private a: number) {} }
 class D12 { constructor(@forParam a: number); constructor(a?: number) {} }
-const E1 = @forClass class {}; // differs: the message or its place
+const E1 = @forClass class {};
 const E2 = class { @forField x = 1; };
 const E3 = class { x(@forParam a: number) {} };
 function E4(@forParam a: number) {}

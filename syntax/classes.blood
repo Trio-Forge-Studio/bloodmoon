@@ -17,6 +17,24 @@ pub fn Parser.decorated_class(mut p: Parser) -> u32 fails { Syntax } {
     p.modified(from, move decorators)?
 }
 
+/// Whether a class starts here.
+pub fn Parser.at_class(p: Parser) -> bool { p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) }
+
+/// Adds the decorators after `export` or `export default` to those before it.
+pub fn Parser.late_decorators(mut p: Parser, mut decorators: Vec<u32>) fails { Syntax } {
+    let at = p.toks[p.pos].start
+    let more = p.decorators()?
+    let end = p.ast.nodes[more[0]].end
+    let is_default = p.at_word("default")
+    let is_class = p.at_class() || (is_default && (p.peek_word(1, "class") || p.peek_word(1, "abstract")))
+    if !is_class || is_default {
+        p.late(at, if is_class { end } else { at + 1 }, 1206, "Decorators are not valid here.")
+    } else if decorators.len() > 0 {
+        p.late(at, end, 8038, "Decorators may not appear after 'export' or 'export default' if they also appear before 'export'.")
+    }
+    decorators.append_move(more)
+}
+
 /// Everything from `abstract` or `class` on. `from` is where the declaration began.
 pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, given: Mods, is_expr: bool) -> u32 fails { Syntax } {
     let mods = given
@@ -26,7 +44,7 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
     p.words.in_class = true
     if mods.declared { p.words.ambient = true }
     let name: Option<u32> = .None
-    if p.is_name(0) && !(p.at_word("implements") && p.peek(1) == Tok.Word) { name = .Some(p.ident()) }
+    if p.can_name(0) && !(p.at_word("implements") && p.peek(1) == Tok.Word) { name = .Some(p.new_name(0, "")) }
     if name is .None && !is_expr && !mods.is_default {
         p.late(p.toks[from].start, p.toks[from].end, 1211, "A class declaration without the 'default' modifier must have a name.")
     }
@@ -94,6 +112,18 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
     })
 }
 
+/// `@a class {}` as an expression, where TypeScript takes no decorators.
+pub fn Parser.decorated_expression(mut p: Parser) -> u32 fails { Syntax } {
+    let from = p.pos
+    let decorators = p.decorators()?
+    if !p.at_word("class") { 
+        p.error_behind(1109, "Expression expected.")
+        return p.missing()
+    }
+    p.no_decorators(from)
+    p.class_like(from, move decorators, Mods {}, true)?
+}
+
 /// Reports decorators where none may stand, at the first `@`.
 priv fn Parser.no_decorators(mut p: Parser, from: u64) {
     let at = p.toks[from].start
@@ -149,7 +179,7 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         if p.ast.nodes[func].data is .Func { ret: .Some(ret), .. } { p.late(p.ast.nodes[ret].start, p.ast.nodes[ret].end, 1093, "Type annotation cannot appear on a constructor declaration.") }
         return p.finish(from, .Ctor { func, mods })
     }
-    if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) && !p.toks[p.pos + 1].newline {
+    if (p.at_word("get") || p.at_word("set")) && (p.peek(1) is .Word | .Str | .Num | .LBracket | .Hash) {
         let is_get = p.at_word("get")
         p.pos += 1
         let key = p.prop_key()?

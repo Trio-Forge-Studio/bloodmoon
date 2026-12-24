@@ -138,12 +138,21 @@ pub fn Ast.is_bigint(a: Ast, id: u32) -> bool { a.nodes[id].data is .Num(text) &
 
 // ---- Names ----
 
-/// Whether token `n` ahead can name something.
-pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !is_reserved(p.text_at(p.pos + n)) }
+/// Whether token `n` ahead can name something that is declared there.
+pub fn Parser.can_name(p: Parser, n: u64) -> bool { p.peek(n) == Tok.Word && !is_reserved(p.text_at(p.pos + n)) }
+
+/// Whether token `n` ahead is a name. `await` is none where it is the operator.
+pub fn Parser.is_name(p: Parser, n: u64) -> bool { p.can_name(n) && !(p.words.awaits && p.peek_word(n, "await")) }
 
 /// A name, or an empty one after an error: `text`, or that a name is expected.
 pub fn Parser.name(mut p: Parser, code: u32, text: str) -> u32 {
-    if p.is_name(0) && !(p.words.awaits && p.at_word("await")) {
+    if p.words.awaits && p.at_word("await") { p.no_name(if code >= 18000 { 0 } else { code }, text) } else { p.new_name(code, text) }
+}
+
+/// The same for a name that is declared here, which can be `await` anywhere, though that is an
+/// error of its own.
+pub fn Parser.new_name(mut p: Parser, code: u32, text: str) -> u32 {
+    if p.can_name(0) {
         let id = p.any_word()
         p.check_kept(id)
         return id
@@ -164,7 +173,7 @@ pub fn Parser.check_kept(mut p: Parser, id: u32) {
 priv fn Parser.at_kept(p: Parser, id: u32) -> Option<(u32, str)> {
     let .Ident(name) = p.ast.nodes[id].data else { return .None }
     if !p.keeps(name) { return .None }
-    if name == "await" && p.words.in_static { return .Some((1359, "Identifier expected. 'await' is a reserved word that cannot be used here.")) }
+    if name == "await" && (p.words.in_static || p.words.nested || p.words.awaits) { return .Some((1359, "Identifier expected. 'await' is a reserved word that cannot be used here.")) }
     if name == "await" { return .Some((1262, "Identifier expected. 'await' is a reserved word at the top-level of a module.")) }
     if p.words.in_class { return .Some((1213, "Identifier expected. '$name' is a reserved word in strict mode. Class definitions are automatically in strict mode.")) }
     .Some((1214, "Identifier expected. '$name' is a reserved word in strict mode. Modules are automatically in strict mode."))
@@ -215,7 +224,15 @@ priv fn Parser.no_name(mut p: Parser, code: u32, text: str) -> u32 {
         "Identifier expected."
     }
     let number: u32 = if code != 0 { code } else if reserved { 1359 } else { 1003 }
-    if p.at(.Eof) { p.error_behind(number, why) } else { p.error(number, why) }
+    if p.at(.Eof) {
+        p.error_behind(number, why)
+    } else if number == 1109 && p.at(.Lt) && p.adjacent(1, .Lt) {
+        // Where an expression belongs, TypeScript sees one `<<`.
+        let sign = p.toks[p.pos]
+        p.error_at(sign.start, sign.end + 1, number, why)
+    } else {
+        p.error(number, why)
+    }
     p.missing()
 }
 
@@ -290,7 +307,7 @@ priv fn Parser.plain_key(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str 
 priv fn Parser.starts_operand(p: Parser, n: u64) -> bool {
     match p.peek(n) {
         .Num | .Str | .TplWhole | .TplHead | .LParen | .LBracket | .LBrace | .Slash | .SlashEq => true
-        .Word => p.is_name(n) || p.word_in(n, ["this", "super", "null", "true", "false", "function", "class", "new"]) ||
+        .Word => p.can_name(n) || p.word_in(n, ["this", "super", "null", "true", "false", "function", "class", "new"]) ||
             (p.peek_word(n, "import") && p.peek(n + 1) is .LParen | .Lt | .Dot)
         _ => false
     }
@@ -364,7 +381,7 @@ pub fn Parser.starts_type(p: Parser, n: u64, param: bool) -> bool {
 }
 
 priv fn Parser.starts_param(p: Parser, n: u64) -> bool {
-    p.peek(n) is .Ellipsis | .LBrace | .LBracket | .Hash | .At || p.is_name(n) || p.word_in(n, ["const", "export", "default", "in"]) || p.starts_type(n, true)
+    p.peek(n) is .Ellipsis | .LBrace | .LBracket | .Hash | .At || p.can_name(n) || p.word_in(n, ["const", "export", "default", "in"]) || p.starts_type(n, true)
 }
 
 /// Those that say enough for a class member to be here.
@@ -430,8 +447,8 @@ priv fn Parser.item_here(p: Parser, list: List, lost: bool) -> bool {
             if p.opens_clause() { return false }
             if lost { p.is_name(0) } else { p.starts_operand(0) }
         }
-        .Vars => p.tok() is .LBrace | .LBracket | .Hash || p.is_name(0)
-        .ArrPat => p.tok() is .Comma | .Ellipsis | .LBrace | .LBracket | .Hash || p.is_name(0)
+        .Vars => p.tok() is .LBrace | .LBracket | .Hash || p.can_name(0)
+        .ArrPat => p.tok() is .Comma | .Ellipsis | .LBrace | .LBracket | .Hash || p.can_name(0)
         .TypeParams => p.is_name(0) || p.at_word("in") || p.at_word("const")
         .Items => p.tok() is .Comma | .Dot | .Ellipsis || p.starts_expression(0)
         .Args => p.at(.Ellipsis) || p.starts_expression(0)

@@ -73,3 +73,10 @@ export function leavesLoop(flag: boolean, list: number[]) {
 	}
 	return run(() => 1);
 }
+
+// Two of the same count as two: of what one may be, the wider kind is left.
+export function twice(value: defined | LuaTuple<[number, string]>, flag: boolean) {
+	return [flag ? value : value, [value, value][0]];
+}
+export const either = (value: defined | LuaTuple<[number, string]>, flag: boolean) => (flag ? value : value);
+export const taken = (value: defined | LuaTuple<[number, string]>) => [value, value][1];

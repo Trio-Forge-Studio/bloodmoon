@@ -138,13 +138,21 @@ priv fn Checker.pooled(c: Checker, types: Vec<u32>, name: str) -> Vec<u32> {
     out
 }
 
+/// Whether `ty` is what a class makes.
+priv fn Checker.is_class_type(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Ref { sym, .. } && sym != NO_SYM && c.b.syms[sym].kind is .Class }
+
 /// The union of `ids` without the members that another one covers: what an array literal,
 /// `?:`, `||`, `??` and a function's `return`s come to.
 pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
+    if ids.len() > 1 && ids.all({ i => i == ids[0] }) { ids[0] } else { c.joined(a, ids) }
+}
+
+/// The same where a type given twice counts as two, as in `[x, x]` and `c ? x : x`.
+pub fn Checker.joined(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
     let whole = c.t.union(ids)
     let parts = c.t.parts(whole)
     // One type alone is not looked into.
-    if parts.len() < 2 || ids.all({ i => i == ids[0] }) { return whole }
+    if parts.len() < 2 || ids.len() < 2 { return whole }
     if parts.contains(VOID) && parts.contains(UNDEFINED) { parts = [p for p in parts if p != UNDEFINED] }
     let empty = for p in parts {
         if c.t.is_object(p) && c.is_empty_object(a, p) { break true }
@@ -178,6 +186,8 @@ pub fn Checker.narrow_union(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32
         let covered = for target in parts {
             if target == source { continue }
             if own != NEVER && values.lookup(target) is .Some(value) && value != own { continue }
+            // A class covers another only when that extends it.
+            if c.is_class_type(source) && c.is_class_type(target) && !c.extends_type(a, source, target) { continue }
             if c.related(a, .StrictSub, source, target) { break true }
         } else {
             false

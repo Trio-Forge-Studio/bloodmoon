@@ -452,11 +452,17 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
     }
 }
 
+/// Whether code outside the class may name the member declared by `decl`.
+pub fn is_open(a: syntax.Ast, decl: u32) -> bool {
+    if key_of(a, decl) is .Some(key) && a.is_private_name(key) { return false }
+    access_of(a, decl) is .Public
+}
+
 pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, typed: bool) -> Vec<Prop> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => if typed { c.members_of(a, sym, args, self_ty) } else { c.member_heads(a, sym, args) }
-        .ClassOf { sym, args, .. } => c.statics_of(a, sym, args)
+        .ClassOf { sym, args, .. } => if typed { c.statics_of(a, sym, args) } else { c.static_heads(a, sym) }
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
             let out: Vec<Prop> = []
@@ -609,7 +615,7 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
     match kind {
         .Object(shape) => if news { c.t.shapes[shape].news.clone() } else { c.t.shapes[shape].calls.clone() }
         .ClassOf { sym, args, .. } => {
-            if !news { return [] }
+            if !news { return if c.b.called.lookup(sym) is .Some(func) { c.calls_of(a, c.symbol_type(a, func)) } else { [] } }
             let outer = c.outer(a, sym)
             [c.subst_sig(a, s, outer, args) for s in c.class_news(a, sym)]
         }
@@ -625,7 +631,6 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
             if held is .Some(known) { return known }
             let lists: Vec<Vec<u32>> = []
             for i in items {
-                if c.is_nullish(i) { continue }
                 lists.push(c.sigs_of(a, i, news, i))
                 if lists[lists.len() - 1].len() == 0 { return [] }
             }

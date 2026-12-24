@@ -165,6 +165,16 @@ local function leavesLoop(flag, list)
 		return 1
 	end)
 end
+-- Two of the same count as two: of what one may be, the wider kind is left.
+local function twice(value, flag)
+	return { if flag then value else value, ({ value, value })[1] }
+end
+local either = function(value, flag)
+	return if flag then value else value
+end
+local taken = function(value)
+	return ({ value, value })[2]
+end
 return {
 	made = made,
 	castInside = castInside,
@@ -172,8 +182,11 @@ return {
 	leaves = leaves,
 	leavesTwice = leavesTwice,
 	leavesLoop = leavesLoop,
+	twice = twice,
 	alsoMade = alsoMade,
 	cast = cast,
 	kept = kept,
 	parted = parted,
+	either = either,
+	taken = taken,
 }

@@ -1,10 +1,26 @@
-# Benchmark results, 2026-12-23
+# Benchmark results, 2026-12-24
 
 Machine: VPS (shared), Debian GNU/Linux 13 (trixie), AMD EPYC Processor (with IBPB), 8 logical CPUs, 23 GiB. 5 shared cores: other tenants and agents run on the same machine, so times move with their load.
 
-Load average at the start: 3.17 / 2.23 / 2.75; at the end: 1.56 / 2.58 / 2.90. Each timed build also records the one-minute load when it started (in the JSON).
+Load average at the start: 2.49 / 4.00 / 3.63; at the end: 1.30 / 2.09 / 2.60. Each timed build also records the one-minute load when it started (in the JSON).
 
 Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.
+
+## Summary
+
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written, and the CPU it takes while nothing changes, in percent of one core.
+
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Watch idle CPU | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| small | plain | roblox-ts 3.0.0-dev-d850993 | 13.8 | 25.1 | 4.93 | 9.32 | 5.20 | 9.76 | 13.4 | 25.0 | 418 | 1.06 | 6.54 | 14.5% | reference |
+| small | plain | roblox-ts 3.0.0-dev-68648b0 | 15.6 | 29.5 | 4.57 | 8.42 | 5.40 | 9.35 | 12.7 | 24.5 | 412 | 0.95 | 6.26 | 9.8% | reference |
+| small | plain | Bloodmoon | 0.99 | 1.57 | 0.03 | 0.05 | 0.74 | 1.02 | 0.72 | 1.04 | 90 | 0.71 | 0.71 | 1.0% | 197 identical, 0 different, 0 missing |
+| small | plain | Bloodmoon --cores 1 | 0.78 | 0.80 | — | — | — | — | — | — | 80 | — | — | — | 197 identical, 0 different, 0 missing |
+| small | plain | rbxts-rs 0.1.7 | 0.65 | 1.46 | 0.25 | 0.57 | 0.28 | 0.61 | 0.59 | 1.33 | 82 | 0.21 | 0.67 | 0.5% | 189 identical, 8 different (8 jsx-order), 0 missing |
+| small | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 21.9 | 41.3 | 7.13 | 12.6 | 7.66 | 13.7 | 21.5 | 42.1 | 675 | 1.21 | 9.90 | 11.4% | reference |
+| small | flamework-v1 | roblox-ts 3.0.0-dev-68648b0 | 23.2 | 46.1 | 7.23 | 12.3 | 8.48 | 14.7 | 19.8 | 38.3 | 680 | 1.03 | 10.7 | 15.4% | reference |
+| small | flamework-v1 | Bloodmoon | 1.33 | 1.66 | 0.03 | 0.06 | 1.45 | 1.94 | 1.33 | 1.71 | 166 | 1.32 | 1.31 | 1.2% | 186 identical, 0 different, 0 missing |
+| small | flamework-v1 | Bloodmoon --cores 1 | 1.46 | 1.49 | — | — | — | — | — | — | 170 | — | — | — | 186 identical, 0 different, 0 missing |
 
 ## Versions
 
@@ -12,66 +28,61 @@ Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds a
 |---|---|
 | roblox-ts 3.0.0-dev-d850993 | roblox-ts 3.0.0-dev-d850993, typescript 5.9.3, node v26.14.0, rbxts-transformer-flamework 1.3.2 |
 | roblox-ts 3.0.0-dev-68648b0 | roblox-ts 3.0.0-dev-68648b0, typescript 5.9.3, node v26.14.0, rbxts-transformer-flamework 1.3.2, @flamework-experimental/transformer 2.0.0-beta.1 |
-| Bloodmoon | commit 12760501d8ec804c6070d49ac6f1f09ade45977a, dirty false, blood blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1), profile blood build --release, built 2026-12-23T22:45:25.003Z |
+| Bloodmoon | commit ad5cd5a4bcd321708cc3d79bdaa5fa6f0cc56221, branch benchmark-sizes, dirty false, blood blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1), profile blood build --release, built 2026-12-24T07:11:14.336Z |
+| Bloodmoon --cores 1 | commit ad5cd5a4bcd321708cc3d79bdaa5fa6f0cc56221, branch benchmark-sizes, dirty false, blood blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1), profile blood build --release, built 2026-12-24T07:11:14.336Z |
 | rbxts-rs 0.1.7 | rbxts-rs-version 0.1.7, rbxts-rs-commit 06435370abc5eeb1f414aba9e801a981509f1f2e, rbxts-rs-dirty false, tsrs-commit 804f6f6f8011a39796500281a5d368b97497a880, roblox-ts-version 3.0.0, profile release (cargo install, fat LTO) |
 | flamework-rs 0.1.5 (rbxtsc-fw) | rbxts-rs-version 0.1.7, rbxts-rs-commit 06435370abc5eeb1f414aba9e801a981509f1f2e, rbxts-rs-dirty false, tsrs-commit 804f6f6f8011a39796500281a5d368b97497a880, roblox-ts-version 3.0.0, plugin flamework 2.0.0-beta.1, flamework-rs-version 0.1.5, profile release (cargo install, fat LTO) |
 
 ## Size: small
 
-Source files: plain 195, flamework-v1 184, flamework-v2 184. Leaf edited: `client/controllers/combat-controller.ts`. Hub edited: `shared/types/ids.ts`, imported directly by 53 files and in all by 126.
+Source files: plain 195, flamework-v1 184. Leaf edited: `client/controllers/combat-controller.ts`. Hub edited: `shared/types/ids.ts`, imported directly by 53 files and in all by 126.
 
 ### plain
 
 | Compiler | Scenario | Wall s | CPU s | Peak MiB | Output against its reference |
 |---|---|---|---|---|---|
-| roblox-ts 3.0.0-dev-d850993 | Full build | 15.3 (13.2–19.4) | 28.4 (23.6–39.4) | 415 (408–448) | reference |
-| roblox-ts 3.0.0-dev-d850993 | No change | 6.70 (4.84–7.01) | 11.5 (8.85–13.2) | 314 (306–319) | reference |
-| roblox-ts 3.0.0-dev-d850993 | Leaf edited | 6.24 (4.94–6.85) | 10.5 (8.57–12.3) | 319 (311–336) | reference |
-| roblox-ts 3.0.0-dev-d850993 | Hub edited | 12.5 (11.6–13.7) | 23.0 (20.9–25.9) | 402 (392–404) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Full build | 17.3 (14.2–21.0) | 32.7 (27.6–37.7) | 420 (417–444) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | No change | 5.71 (4.46–6.69) | 11.3 (8.59–12.7) | 312 (302–318) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 6.33 (5.08–7.89) | 11.6 (9.53–14.5) | 324 (314–334) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 12.6 (10.7–13.1) | 23.7 (20.1–25.9) | 408 (394–421) | reference |
-| Bloodmoon | Full build | not a time | — | — | **incomplete**: exit 1, problems in 29 files, 0 Luau files written |
-| Bloodmoon | No change | not a time | — | — | **incomplete**: exit 1, problems in 29 files, 0 Luau files written |
-| Bloodmoon | Leaf edited | not a time | — | — | **incomplete**: exit 1, problems in 29 files, 0 Luau files written |
-| Bloodmoon | Hub edited | not a time | — | — | **incomplete**: exit 1, problems in 29 files, 0 Luau files written |
-| rbxts-rs 0.1.7 | Full build | 0.99 (0.70–2.03) | 2.53 (1.69–4.86) | 82 (82–82) | 189 identical, 8 different (8 jsx-order), 0 missing |
-| rbxts-rs 0.1.7 | No change | 0.30 (0.25–0.63) | 0.54 (0.50–0.79) | 50 (50–50) | 189 identical, 8 different (8 jsx-order), 0 missing |
-| rbxts-rs 0.1.7 | Leaf edited | 0.38 (0.24–1.99) | 0.87 (0.42–4.02) | 53 (53–54) | 189 identical, 8 different (8 jsx-order), 0 missing |
-| rbxts-rs 0.1.7 | Hub edited | 0.70 (0.52–1.20) | 1.70 (1.10–2.13) | 79 (78–79) | 189 identical, 8 different (8 jsx-order), 0 missing |
+| roblox-ts 3.0.0-dev-d850993 | Full build | 13.8 (12.9–14.9) | 25.1 (24.0–28.1) | 418 (411–425) | reference |
+| roblox-ts 3.0.0-dev-d850993 | No change | 4.93 (4.10–5.92) | 9.32 (7.21–11.0) | 309 (307–316) | reference |
+| roblox-ts 3.0.0-dev-d850993 | Leaf edited | 5.20 (4.58–5.48) | 9.76 (8.19–10.0) | 315 (312–321) | reference |
+| roblox-ts 3.0.0-dev-d850993 | Hub edited | 13.4 (13.0–17.1) | 25.0 (23.9–33.7) | 416 (414–419) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Full build | 15.6 (13.1–20.2) | 29.5 (23.2–38.5) | 412 (407–438) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | No change | 4.57 (4.21–5.44) | 8.42 (7.36–10.6) | 315 (308–329) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 5.40 (4.60–6.32) | 9.35 (8.30–10.9) | 314 (307–326) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 12.7 (12.2–13.3) | 24.5 (23.3–25.5) | 404 (395–408) | reference |
+| Bloodmoon | Full build | 0.99 (0.72–1.62) | 1.57 (0.99–2.36) | 90 (88–91) | 197 identical, 0 different, 0 missing |
+| Bloodmoon | No change | 0.03 (0.02–0.04) | 0.05 (0.04–0.08) | 8 (8–9) | 197 identical, 0 different, 0 missing |
+| Bloodmoon | Leaf edited | 0.74 (0.66–0.77) | 1.02 (0.93–1.22) | 93 (92–95) | 197 identical, 0 different, 0 missing |
+| Bloodmoon | Hub edited | 0.72 (0.66–0.86) | 1.04 (0.90–1.26) | 92 (91–92) | 197 identical, 0 different, 0 missing |
+| Bloodmoon --cores 1 | Full build | 0.78 (0.75–1.02) | 0.80 (0.77–1.05) | 80 (79–81) | 197 identical, 0 different, 0 missing |
+| rbxts-rs 0.1.7 | Full build | 0.65 (0.61–1.46) | 1.46 (1.32–3.38) | 82 (82–83) | 189 identical, 8 different (8 jsx-order), 0 missing |
+| rbxts-rs 0.1.7 | No change | 0.25 (0.24–0.45) | 0.57 (0.49–1.03) | 50 (48–50) | 189 identical, 8 different (8 jsx-order), 0 missing |
+| rbxts-rs 0.1.7 | Leaf edited | 0.28 (0.23–0.92) | 0.61 (0.41–1.43) | 53 (53–54) | 189 identical, 8 different (8 jsx-order), 0 missing |
+| rbxts-rs 0.1.7 | Hub edited | 0.59 (0.58–2.64) | 1.33 (1.05–6.27) | 78 (77–79) | 189 identical, 8 different (8 jsx-order), 0 missing |
 
 Watch mode, from saving the file to its Luau being written:
 
 | Compiler | Edit | Seconds | Output |
 |---|---|---|---|
-| roblox-ts 3.0.0-dev-d850993 | leaf | 0.96 (0.81–1.06) |  |
-| roblox-ts 3.0.0-dev-d850993 | hub | 7.28 (5.85–7.66) |  |
-| roblox-ts 3.0.0-dev-68648b0 | leaf | 0.94 (0.86–0.96) |  |
-| roblox-ts 3.0.0-dev-68648b0 | hub | 6.09 (5.21–6.46) |  |
-| rbxts-rs 0.1.7 | leaf | 0.30 (0.21–0.32) |  |
-| rbxts-rs 0.1.7 | hub | 0.75 (0.42–1.08) |  |
+| roblox-ts 3.0.0-dev-d850993 | none, for 30 s | — | 4.37 s of CPU: 14.5% of one core |
+| roblox-ts 3.0.0-dev-d850993 | leaf | 1.06 (0.85–2.15) |  |
+| roblox-ts 3.0.0-dev-d850993 | hub | 6.54 (5.57–8.45) |  |
+| roblox-ts 3.0.0-dev-68648b0 | none, for 30 s | — | 2.93 s of CPU: 9.8% of one core |
+| roblox-ts 3.0.0-dev-68648b0 | leaf | 0.95 (0.75–1.21) |  |
+| roblox-ts 3.0.0-dev-68648b0 | hub | 6.26 (5.54–7.80) |  |
+| Bloodmoon | none, for 30 s | — | 0.29 s of CPU: 1.0% of one core |
+| Bloodmoon | leaf | 0.71 (0.60–1.46) |  |
+| Bloodmoon | hub | 0.71 (0.59–1.20) |  |
+| rbxts-rs 0.1.7 | none, for 30 s | — | 0.15 s of CPU: 0.5% of one core |
+| rbxts-rs 0.1.7 | leaf | 0.21 (0.17–0.30) |  |
+| rbxts-rs 0.1.7 | hub | 0.67 (0.47–0.76) |  |
 
 roblox-ts 3.0.0-dev-d850993 in Lune: server started, client started.
 
 roblox-ts 3.0.0-dev-68648b0 in Lune: server started, client started.
 
-Bloodmoon did not complete. Files with problems: 29. First problems:
+Bloodmoon in Lune: server started, client started.
 
-```
-work/small/plain/bloodmoon/src/shared/lifecycle.ts:50:18: error TS2769: No overload matches this call. Overload 1 of 2, '(this: readonly defined[], callback: (value: object, index: number, array: readonly object[]) => value is OnTick & object): (OnTick & object)[]', gave the following error. The 'this' context of type 'readonly object[]' is not assignable to method's 'this' of type 'readonly defined[]'. Overload 2 of 2, '(this: readonly defined[], callback: (value: object, index: number, array: readonly object[]) => boolean | undefined): object[]', gave the following error. The 'this' context of type 'readonly object[]' is not assignable to method's 'this' of type 'readonly defined[]'.
-work/small/plain/bloodmoon/src/shared/lifecycle.ts:51:80: error TS7006: Parameter 'p' implicitly has an 'any' type.
-work/small/plain/bloodmoon/src/shared/lifecycle.ts:53:21: error TS2769: No overload matches this call. Overload 1 of 2, '(this: readonly defined[], callback: (value: object, index: number, array: readonly object[]) => value is OnRender & object): (OnRender & object)[]', gave the following error. The 'this' context of type 'readonly object[]' is not assignable to method's 'this' of type 'readonly defined[]'. Overload 2 of 2, '(this: readonly defined[], callback: (value: object, index: number, array: readonly object[]) => boolean | undefined): object[]', gave the following error. The 'this' context of type 'readonly object[]' is not assignable to method's 'this' of type 'readonly defined[]'.
-work/small/plain/bloodmoon/src/shared/lifecycle.ts:54:89: error TS7006: Parameter 'p' implicitly has an 'any' type.
-work/small/plain/bloodmoon/src/shared/util/state-machine.ts:14:32: error TS2558: Expected 2 type arguments, but got 1.
-work/small/plain/bloodmoon/src/client/ui/screens/inventory-screen.tsx:114:44: error TS2322: Type '(value: "weapon" | "armor" | "consumable" | "material" | "all" | ((prevState: "weapon" | "armor" | "consumable" | "material" | "all") => "weapon" | "armor" | "consumable" | "material" | "all")) => void' is not assignable to type '(id: string) => void'. Types of parameters 'value' and 'id' are incompatible. Type 'string' is not assignable to type '"weapon" | "armor" | "consumable" | "material" | "all" | ((prevState: "weapon" | "armor" | "consumable" | "material" | "all") => "weapon" | "armor" | "consumable" | "material" | "all")'.
-work/small/plain/bloodmoon/src/shared/domain/inventory/equipment.ts:22:14: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/plain/bloodmoon/src/shared/domain/inventory/equipment.ts:24:33: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/plain/bloodmoon/src/shared/domain/inventory/equipment.ts:25:58: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/plain/bloodmoon/src/shared/domain/inventory/equipment.ts:26:47: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-```
-
-Bloodmoon in Lune: server failed (no script ran), client failed (no script ran).
+Bloodmoon --cores 1 in Lune: server started, client started.
 
 rbxts-rs 0.1.7: files that differ from roblox-ts 3.0.0-dev-68648b0 only in ways it documents (lib/divergences.mjs): `out/client/ui/components/item-tooltip.luau`, `out/client/ui/components/tabs.luau`, `out/client/ui/screens/codex-screen.luau`, `out/client/ui/screens/inventory-screen.luau`, `out/client/ui/screens/quest-log.luau`, `out/client/ui/screens/results-screen.luau`, `out/client/ui/screens/settings-screen.luau`, `out/client/ui/screens/shop-screen.luau`
 
@@ -81,74 +92,39 @@ rbxts-rs 0.1.7 in Lune: server started, client started.
 
 | Compiler | Scenario | Wall s | CPU s | Peak MiB | Output against its reference |
 |---|---|---|---|---|---|
-| roblox-ts 3.0.0-dev-d850993 | Full build | 22.3 (21.8–27.0) | 41.9 (41.1–50.8) | 676 (674–692) | reference |
-| roblox-ts 3.0.0-dev-d850993 | No change | 8.37 (7.78–10.1) | 15.9 (13.9–19.8) | 434 (417–436) | reference |
-| roblox-ts 3.0.0-dev-d850993 | Leaf edited | 9.19 (8.12–11.2) | 17.3 (14.8–20.4) | 437 (432–447) | reference |
-| roblox-ts 3.0.0-dev-d850993 | Hub edited | 21.3 (20.2–23.0) | 41.3 (39.2–45.3) | 663 (642–688) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Full build | 25.2 (20.7–29.1) | 47.7 (40.3–60.6) | 685 (677–719) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | No change | 8.22 (7.97–10.4) | 15.2 (13.8–18.2) | 428 (424–436) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 9.42 (8.60–10.7) | 17.8 (15.5–20.7) | 455 (442–464) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 21.2 (20.2–23.5) | 42.3 (39.6–46.8) | 664 (659–691) | reference |
-| Bloodmoon | Full build | not a time | — | — | **incomplete**: exit 1, problems in 28 files, 0 Luau files written |
-| Bloodmoon | No change | not a time | — | — | **incomplete**: exit 1, problems in 28 files, 0 Luau files written |
-| Bloodmoon | Leaf edited | not a time | — | — | **incomplete**: exit 1, problems in 28 files, 0 Luau files written |
-| Bloodmoon | Hub edited | not a time | — | — | **incomplete**: exit 1, problems in 28 files, 0 Luau files written |
+| roblox-ts 3.0.0-dev-d850993 | Full build | 21.9 (20.1–27.0) | 41.3 (36.9–52.0) | 675 (664–690) | reference |
+| roblox-ts 3.0.0-dev-d850993 | No change | 7.13 (6.93–7.50) | 12.6 (11.9–13.3) | 425 (417–435) | reference |
+| roblox-ts 3.0.0-dev-d850993 | Leaf edited | 7.66 (7.26–9.37) | 13.7 (12.3–18.9) | 435 (431–447) | reference |
+| roblox-ts 3.0.0-dev-d850993 | Hub edited | 21.5 (19.6–22.8) | 42.1 (36.3–43.5) | 673 (649–694) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Full build | 23.2 (22.0–26.0) | 46.1 (41.2–52.2) | 680 (668–691) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | No change | 7.23 (6.53–8.79) | 12.3 (11.4–16.1) | 424 (419–435) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 8.48 (7.85–9.85) | 14.7 (13.7–17.2) | 439 (431–442) | reference |
+| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 19.8 (19.0–20.6) | 38.3 (36.2–39.7) | 657 (644–665) | reference |
+| Bloodmoon | Full build | 1.33 (1.27–1.90) | 1.66 (1.60–2.47) | 166 (163–169) | 186 identical, 0 different, 0 missing |
+| Bloodmoon | No change | 0.03 (0.02–0.03) | 0.06 (0.04–0.12) | 8 (7–8) | 186 identical, 0 different, 0 missing |
+| Bloodmoon | Leaf edited | 1.45 (1.26–1.73) | 1.94 (1.58–2.24) | 166 (163–167) | 186 identical, 0 different, 0 missing |
+| Bloodmoon | Hub edited | 1.33 (1.21–1.66) | 1.71 (1.50–2.30) | 170 (162–172) | 186 identical, 0 different, 0 missing |
+| Bloodmoon --cores 1 | Full build | 1.46 (1.33–1.64) | 1.49 (1.34–1.67) | 170 (161–173) | 186 identical, 0 different, 0 missing |
 
 Watch mode, from saving the file to its Luau being written:
 
 | Compiler | Edit | Seconds | Output |
 |---|---|---|---|
-| roblox-ts 3.0.0-dev-d850993 | leaf | 1.13 (0.98–1.43) |  |
-| roblox-ts 3.0.0-dev-d850993 | hub | 10.5 (9.62–13.6) |  |
-| roblox-ts 3.0.0-dev-68648b0 | leaf | 0.94 (0.92–1.73) |  |
-| roblox-ts 3.0.0-dev-68648b0 | hub | 9.27 (9.07–11.0) |  |
+| roblox-ts 3.0.0-dev-d850993 | none, for 30 s | — | 3.44 s of CPU: 11.4% of one core |
+| roblox-ts 3.0.0-dev-d850993 | leaf | 1.21 (1.01–1.39) |  |
+| roblox-ts 3.0.0-dev-d850993 | hub | 9.90 (9.77–11.4) |  |
+| roblox-ts 3.0.0-dev-68648b0 | none, for 30 s | — | 4.64 s of CPU: 15.4% of one core |
+| roblox-ts 3.0.0-dev-68648b0 | leaf | 1.03 (0.92–1.39) |  |
+| roblox-ts 3.0.0-dev-68648b0 | hub | 10.7 (9.58–11.5) |  |
+| Bloodmoon | none, for 30 s | — | 0.36 s of CPU: 1.2% of one core |
+| Bloodmoon | leaf | 1.32 (1.19–1.35) |  |
+| Bloodmoon | hub | 1.31 (1.12–1.99) |  |
 
 roblox-ts 3.0.0-dev-d850993 in Lune: server started, client started.
 
 roblox-ts 3.0.0-dev-68648b0 in Lune: server started, client started.
 
-Bloodmoon did not complete. Files with problems: 28. First problems:
+Bloodmoon in Lune: server started, client started.
 
-```
-work/small/flamework-v1/bloodmoon/src/shared/config/abilities.ts:59:77: error TS2345: Argument of type '(string & { readonly _abilityId: never; } | AbilityDefinition)[][]' is not assignable to parameter of type 'readonly readonly [unknown, unknown][]'. Types of property 'move' are incompatible. Type '{ (this: readonly defined[], f: number, e: number, t: number, a2: (string & { readonly _abilityId: never; } | AbilityDefinition)[][]): (string & { readonly _abilityId: never; } | AbilityDefinition)[][]; (this: defined[], f: number, e: number, t: number, a2?: (string & { readonly _abilityId: never; } | AbilityDefinition)[][]): (string & { readonly _abilityId: never; } | AbilityDefinition)[][]; }' is not assignable to type '{ (this: readonly defined[], f: number, e: number, t: number, a2: readonly [unknown, unknown][]): readonly [unknown, unknown][]; (this: defined[], f: number, e: number, t: number, a2?: readonly [unknown, unknown][]): readonly [unknown, unknown][]; }'. Types of parameters 'a2' and 'a2' are incompatible. Type 'readonly [unknown, unknown][]' is not assignable to type '(string & { readonly _abilityId: never; } | AbilityDefinition)[][]'. The type 'readonly [unknown, unknown]' is 'readonly' and cannot be assigned to the mutable type '(string & { readonly _abilityId: never; } | AbilityDefinition)[]'.
-work/small/flamework-v1/bloodmoon/src/shared/config/quests.ts:96:2: error TS2345: Argument of type '(string & { readonly _questId: never; } | QuestDefinition)[][]' is not assignable to parameter of type 'readonly readonly [unknown, unknown][]'. Types of property 'move' are incompatible. Type '{ (this: readonly defined[], f: number, e: number, t: number, a2: (string & { readonly _questId: never; } | QuestDefinition)[][]): (string & { readonly _questId: never; } | QuestDefinition)[][]; (this: defined[], f: number, e: number, t: number, a2?: (string & { readonly _questId: never; } | QuestDefinition)[][]): (string & { readonly _questId: never; } | QuestDefinition)[][]; }' is not assignable to type '{ (this: readonly defined[], f: number, e: number, t: number, a2: readonly [unknown, unknown][]): readonly [unknown, unknown][]; (this: defined[], f: number, e: number, t: number, a2?: readonly [unknown, unknown][]): readonly [unknown, unknown][]; }'. Types of parameters 'a2' and 'a2' are incompatible. Type 'readonly [unknown, unknown][]' is not assignable to type '(string & { readonly _questId: never; } | QuestDefinition)[][]'. The type 'readonly [unknown, unknown]' is 'readonly' and cannot be assigned to the mutable type '(string & { readonly _questId: never; } | QuestDefinition)[]'.
-work/small/flamework-v1/bloodmoon/src/shared/util/promise.ts:21:2: error TS2322: Type 'Promise<T | T>' is not assignable to type 'Promise<T>'. Type 'T | T' is not assignable to type 'T'. 'T' could be instantiated with an arbitrary type which could be unrelated to 'T | T'.
-work/small/flamework-v1/bloodmoon/src/shared/util/state-machine.ts:14:32: error TS2558: Expected 2 type arguments, but got 1.
-work/small/flamework-v1/bloodmoon/src/client/ui/screens/inventory-screen.tsx:114:44: error TS2322: Type '(value: "weapon" | "armor" | "consumable" | "material" | "all" | ((prevState: "weapon" | "armor" | "consumable" | "material" | "all") => "weapon" | "armor" | "consumable" | "material" | "all")) => void' is not assignable to type '(id: string) => void'. Types of parameters 'value' and 'id' are incompatible. Type 'string' is not assignable to type '"weapon" | "armor" | "consumable" | "material" | "all" | ((prevState: "weapon" | "armor" | "consumable" | "material" | "all") => "weapon" | "armor" | "consumable" | "material" | "all")'.
-work/small/flamework-v1/bloodmoon/src/shared/domain/inventory/equipment.ts:22:14: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/flamework-v1/bloodmoon/src/shared/domain/inventory/equipment.ts:24:33: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/flamework-v1/bloodmoon/src/shared/domain/inventory/equipment.ts:25:58: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/flamework-v1/bloodmoon/src/shared/domain/inventory/equipment.ts:26:47: error TS2322: Type 'Err<string>' is not assignable to type 'Ok<{ readonly equipment: { readonly weapon?: number & { readonly _slotKey: never; } | undefined; readonly head?: number & { readonly _slotKey: never; } | undefined; readonly body?: number & { readonly _slotKey: never; } | undefined; readonly trinket?: number & { readonly _slotKey: never; } | undefined; }; }> | Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'Err<string>' is not assignable to type 'Err<"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped">'. Type 'string' is not assignable to type '"level-too-low" | "no-such-stack" | "not-equippable" | "already-equipped"'.
-work/small/flamework-v1/bloodmoon/src/shared/config/rarity.ts:3:14: error TS2322: Type 'Map<Rarity, { name: string; label: string; color: Color3; weight: number; sellMultiplier: number; }>' is not assignable to type 'ReadonlyMap<Rarity, RarityStyle>'. Types of property 'forEach' are incompatible. Type '(this: ReadonlyMap<Rarity, { name: string; label: string; color: Color3; weight: number; sellMultiplier: number; }>, callbackfn: (value: { name: string; label: string; color: Color3; weight: number; sellMultiplier: number; }, key: Rarity, self: Map<Rarity, { name: string; label: string; color: Color3; weight: number; sellMultiplier: number; }>) => void) => void' is not assignable to type '(this: ReadonlyMap<Rarity, RarityStyle>, callbackfn: (value: RarityStyle, key: Rarity, self: ReadonlyMap<Rarity, RarityStyle>) => void) => void'. Types of parameters 'callbackfn' and 'callbackfn' are incompatible. Types of parameters 'value' and 'value' are incompatible. Type '{ name: string; label: string; color: Color3; weight: number; sellMultiplier: number; }' is not assignable to type 'RarityStyle'. Types of property 'name' are incompatible. Type 'string' is not assignable to type '"common" | "uncommon" | "rare" | "epic" | "legendary"'.
-```
-
-Bloodmoon in Lune: server failed (no script ran), client failed (no script ran).
-
-### flamework-v2
-
-| Compiler | Scenario | Wall s | CPU s | Peak MiB | Output against its reference |
-|---|---|---|---|---|---|
-| roblox-ts 3.0.0-dev-68648b0 | Full build | 26.1 (20.3–27.5) | 51.5 (39.9–54.7) | 691 (683–731) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | No change | 7.28 (6.74–10.2) | 12.4 (11.6–18.0) | 426 (425–437) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Leaf edited | 8.31 (8.02–9.09) | 15.2 (14.5–17.0) | 454 (444–474) | reference |
-| roblox-ts 3.0.0-dev-68648b0 | Hub edited | 22.0 (20.9–23.1) | 43.8 (40.7–44.7) | 658 (629–688) | reference |
-| flamework-rs 0.1.5 (rbxtsc-fw) | Full build | 1.21 (0.60–1.86) | 2.83 (1.30–4.45) | 87 (87–87) | 176 identical, 11 different (3 ts7-order, 8 jsx-order), 0 missing |
-| flamework-rs 0.1.5 (rbxtsc-fw) | No change | 0.24 (0.18–0.51) | 0.57 (0.38–0.67) | 52 (52–53) | 176 identical, 11 different (3 ts7-order, 8 jsx-order), 0 missing |
-| flamework-rs 0.1.5 (rbxtsc-fw) | Leaf edited | 0.24 (0.22–0.30) | 0.48 (0.43–0.62) | 56 (56–56) | 176 identical, 11 different (3 ts7-order, 8 jsx-order), 0 missing |
-| flamework-rs 0.1.5 (rbxtsc-fw) | Hub edited | 0.78 (0.69–1.11) | 1.55 (1.43–2.82) | 84 (84–84) | 176 identical, 11 different (3 ts7-order, 8 jsx-order), 0 missing |
-
-Watch mode, from saving the file to its Luau being written:
-
-| Compiler | Edit | Seconds | Output |
-|---|---|---|---|
-| roblox-ts 3.0.0-dev-68648b0 | leaf | 1.23 (0.86–3.62) |  |
-| roblox-ts 3.0.0-dev-68648b0 | hub | 9.75 (9.22–12.1) |  |
-| flamework-rs 0.1.5 (rbxtsc-fw) | leaf | 0.41 (0.22–0.58) |  |
-| flamework-rs 0.1.5 (rbxtsc-fw) | hub | 0.56 (0.52–0.76) |  |
-
-roblox-ts 3.0.0-dev-68648b0 in Lune: server started, client started.
-
-flamework-rs 0.1.5 (rbxtsc-fw): files that differ from roblox-ts 3.0.0-dev-68648b0 only in ways it documents (lib/divergences.mjs): `out/client/network.luau`, `out/client/ui/components/item-tooltip.luau`, `out/client/ui/components/tabs.luau`, `out/client/ui/screens/codex-screen.luau`, `out/client/ui/screens/inventory-screen.luau`, `out/client/ui/screens/quest-log.luau`, `out/client/ui/screens/results-screen.luau`, `out/client/ui/screens/settings-screen.luau`, `out/client/ui/screens/shop-screen.luau`, `out/server/components/hazard.luau`, `out/server/network.luau`
-
-flamework-rs 0.1.5 (rbxtsc-fw) in Lune: server started, client started.
+Bloodmoon --cores 1 in Lune: server started, client started.
 

@@ -29,7 +29,9 @@ pub fn Writer.class(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         w.at = m
         let start = a.nodes[m].start
         w.lead(a.nodes[m].full, start)
+        let outer = w.enter(a, m)
         w.class_member(a, s, m)
+        w.around = outer
         w.trail(a.nodes[m].end)
         w.end_line()
     }
@@ -106,12 +108,14 @@ priv fn Writer.class_member(mut w: Writer, a: syntax.Ast, class: u32, m: u32) {
     match a.nodes[m].data {
         .CField { key, opt, ty, init, .. } => {
             w.key(a, key)
+            w.after(a.nodes[key].end)
             if opt { w.put("?") }
             if !hidden { w.field_type(a, class, m, ty, init, mods.readonly) }
             w.put(";")
         }
         .CMethod { key, opt, func, .. } => {
             w.key(a, key)
+            w.after(a.nodes[key].end)
             if !hidden {
                 if opt { w.put("?") }
                 w.signature(a, func)
@@ -127,6 +131,7 @@ priv fn Writer.class_member(mut w: Writer, a: syntax.Ast, class: u32, m: u32) {
             if hidden {
                 w.put(if is_get { "get " } else { "set " })
                 w.key(a, key)
+                w.after(a.nodes[key].end)
                 w.put(if is_get { "();" } else { "(value);" })
             } else {
                 w.class_accessor(a, class, key, func, is_get)
@@ -159,9 +164,14 @@ priv fn Writer.class_accessor(mut w: Writer, a: syntax.Ast, class: u32, key: u32
     }
     w.put(if is_get { "get " } else { "set " })
     w.key(a, key)
+    w.after(a.nodes[key].end)
     w.put("(")
     if !is_get {
-        if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[params.len() - 1]].data is .Param { name, .. } { w.binding(a, name) }
+        if a.nodes[func].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[params.len() - 1]].data is .Param { name, .. } {
+            w.between(a.nodes[params[params.len() - 1]].full)
+            w.before(a.nodes[params[params.len() - 1]].full)
+            w.binding(a, name)
+        }
         w.put(": ")
     } else {
         w.put("): ")

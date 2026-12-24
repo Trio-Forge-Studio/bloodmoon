@@ -18,14 +18,19 @@ pub fn is_watch(args: Vec<str>) -> bool { try { command(args, ".")?.is_watch } c
 
 /// Builds the project that `args` name, now and after each change. Returns, with an exit status,
 /// only when the project cannot be read to begin with.
-pub fn keep_building(args: Vec<str>, here: str, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
+/// `own` tells this Bloodmoon from any other.
+pub fn keep_building(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc } {
     try { try_project(args, here)? } catch {
         why => {
             std.sys.Stdio.eprintln(why.show(style))
             return 1
         }
     }
-    let r = Rounds { args: args.clone(), here: here.clone(), style, held: Held { is_kept: true } }
+    let r = Rounds { args: args.clone(), here: here.clone(), style, held: Held { is_kept: true, is_partial: true } }
+    if pasts_path(args, here) is .Some(path) && own is .Some(me) {
+        r.held.load(path, me)
+        r.keeps = .Some((path.clone(), me.clone()))
+    }
     let polls = try { command(args, here)?.polls } catch { Refused { .. } => true }
     if !polls {
         let is_over = try {
@@ -54,6 +59,8 @@ priv struct Rounds {
     here: str
     style: report.Style
     held: Held
+    /// Where to keep what the last one knew of its files, and for which Bloodmoon.
+    keeps: Option<(str, str)> = .None
     is_first: bool = true
 }
 
@@ -63,6 +70,7 @@ priv fn Rounds.next(mut r: Rounds) -> Option<Vec<Asked>> needs { std.sys.Fs, std
     r.is_first = false
     let done = watched_build(r.args, r.here, r.style, mut r.held)
     let wrong = done.1
+    if wrong == 0 && r.keeps is .Some(to) { let _ = r.held.save(to.0, to.1) }
     if !say("Found $wrong error${if wrong == 1 { "" } else { "s" }}. Watching for file changes.", r.style) { return .None }
     .Some(done.0.clone())
 }

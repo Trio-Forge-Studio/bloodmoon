@@ -1,0 +1,145 @@
+namespace project
+
+// What a file shows to those that import it: its exports and the declarations they name, and
+// what those name in turn. The body of a function that says what it returns shows nothing.
+
+priv struct Piece {
+    /// The names it declares.
+    names: Vec<str>
+    /// Its text, without what does not show.
+    text: str
+    /// Whether it shows even when nothing names it.
+    is_shown: bool
+}
+
+/// Tells what file `i` shows from anything else it might. Two shapes may differ although the
+/// files show the same, but never the other way round.
+pub fn shape(a: syntax.Ast, i: u64) -> str {
+    let text = a.files[i].text.clone()
+    // An escape can hide a name.
+    if text.contains("\\u") { return known_digest(text) }
+    let pieces: Vec<Piece> = []
+    for s in a.children(a.files[i].root) { pieces.push(piece(a, text, s)) }
+    // By name: the pieces that declare it.
+    let by: Map<str, Vec<u64>> = Map.new()
+    let next: Vec<u64> = []
+    for n in 0..pieces.len() {
+        for name in pieces[n].names {
+            let all = by.lookup(name) ?? []
+            all.push(n)
+            by.insert(name.clone(), move all)
+        }
+        if pieces[n].is_shown { next.push(n) }
+    }
+    let shown: Vec<bool> = [false for _ in pieces]
+    while next.len() > 0 {
+        let n = next.pop() ?? 0
+        if shown[n] { continue }
+        shown[n] = true
+        for w in words(pieces[n].text) {
+            if by.lookup(w) is .Some(more) { next.append_copy(more) }
+        }
+    }
+    let h = std.hash.Xxh64.new(0)
+    for n in 0..pieces.len() {
+        if !shown[n] { continue }
+        h.update(std.bytes.of_str("${pieces[n].text.len()}\n"))
+        h.update(std.bytes.of_str(pieces[n].text))
+    }
+    "${h.finish()}"
+}
+
+priv fn piece(a: syntax.Ast, text: str, s: u32) -> Piece {
+    let names: Vec<str> = []
+    let is_shown = match a.nodes[s].data {
+        .Var { decls, mods, .. } => {
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, .. } { add_names(a, name, mut names) }
+            }
+            mods.exported
+        }
+        .Func { name: .Some(name), mods, .. } | .Class { name: .Some(name), mods, .. } => {
+            names.push(a.text(name))
+            mods.exported || mods.is_default
+        }
+        .Interface { name, mods, .. } | .Alias { name, mods, .. } | .Enum { name, mods, .. } | .Namespace { name, mods, .. } | .ImportAlias { name, mods, .. } | .ImportRequire { name, mods, .. } => {
+            names.push(a.text(name))
+            mods.exported || mods.is_default
+        }
+        .Import { name, space, items, bare, .. } => {
+            for n in [name, space] {
+                if n is .Some(id) { names.push(a.text(id)) }
+            }
+            for item in items {
+                if a.nodes[item].data is .Specifier { name: id, .. } { names.push(a.text(id)) }
+            }
+            false
+        }
+        .Empty => false
+        _ => true
+    }
+    // What runs can change the type of a variable that something else shows.
+    Piece { names: move names, text: visible(a, text, s), is_shown: is_shown || changes(a, s) }
+}
+
+/// Every name in a pattern, those of properties too.
+priv fn add_names(a: syntax.Ast, id: u32, mut out: Vec<str>) {
+    if a.nodes[id].data is .Ident(name) { out.push(name.clone()) }
+    for k in a.children(id) { add_names(a, k, mut out) }
+}
+
+/// The text of `s` with the comments before it, without the bodies that do not show.
+priv fn visible(a: syntax.Ast, text: str, s: u32) -> str {
+    let cuts: Vec<(u32, u32)> = []
+    add_cuts(a, s, mut cuts)
+    cuts.sort_by { x, y => x.0.cmp(y.0) }
+    let out = ""
+    let at = a.nodes[s].full.to_u64()
+    for c in cuts {
+        out.push(text[at..c.0.to_u64()])
+        out.push("\n{}")
+        at = c.1.to_u64()
+    }
+    out.push(text[at..a.nodes[s].end.to_u64()])
+    out
+}
+
+priv fn add_cuts(a: syntax.Ast, id: u32, mut out: Vec<(u32, u32)>) {
+    let hidden: Option<u32> = .None
+    // A constructor can give the fields their types.
+    if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor { hidden = .Some(body) }
+    for k in a.children(id) {
+        if hidden == .Some(k) { out.push((a.nodes[k].start, a.nodes[k].end)) } else { add_cuts(a, k, mut out) }
+    }
+}
+
+/// Whether `id` can change what is known of a variable when the module runs: it assigns, or puts
+/// something in an array.
+priv fn changes(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Assign { .. } | .Step { .. } | .StaticBlock(_) => { return true }
+        .Call { callee, .. } => {
+            if a.nodes[a.skip_down(callee)].data is .Member { name, .. } && (name == "push" || name == "unshift") { return true }
+        }
+        .Func { .. } => {
+            // One that is called at once runs with the module.
+            if !(a.nodes[a.parent(id)].data is .Paren(_) | .Call { .. }) { return false }
+        }
+        _ => {}
+    }
+    a.children(id).any { k => changes(a, k) }
+}
+
+/// Everything in `text` that could be a name.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..text.len() + 1 {
+        if i < text.len() && in_name(text.byte(i)) { continue }
+        if i > from { out.push(text[from..i].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+priv fn in_name(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$' || b >= 128 }

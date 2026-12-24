@@ -161,9 +161,11 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
                 out.push(c.tuple_reads(a, items, form)[n])
             } else if c.list_of(part) != part && items.len() > 0 {
                 // Past its items, an intersection has only the tuple's number index.
-                out.push(c.element_type(a, c.list_of(part)) ?? UNDEFINED)
+                let past = c.element_type(a, c.list_of(part)) ?? UNDEFINED
+                out.push(c.maybe(past))
             } else if c.tuple_fixed(items, form) < items.len() {
-                out.push(c.tuple_past(a, c.list_of(part)))
+                let past = c.tuple_past(a, c.list_of(part))
+                out.push(c.maybe(past))
             } else if has_default || reached {
                 out.push(UNDEFINED)
             } else {
@@ -171,7 +173,7 @@ pub fn Checker.nth_part(mut c: Checker, a: syntax.Ast, node: u32, given: u32, n:
                 return UNDEFINED
             }
         } else if c.iterated(a, part) is .Some(item) {
-            out.push(item)
+            out.push(c.maybe(item))
         } else {
             return ANY
         }
@@ -454,11 +456,30 @@ pub fn Checker.in_own_pattern(c: Checker, a: syntax.Ast, id: u32, sym: u32) -> b
 /// a type written for the whole pattern, the default has to fit it.
 pub fn Checker.item_with_default(mut c: Checker, a: syntax.Ast, item: u32, name: u32, ty: u32, init: Option<u32>) -> u32 {
     let .Some(e) = init else { return ty }
-    if !is_typed_pattern(a, item) { return c.with_default(a, ty, init) }
+    if !is_typed_pattern(a, item) { return c.with_default(a, item, ty, e) }
     let given = c.expr(a, e, .Some(c.non_null(ty)))
     let held = if c.t.parts(given).contains(UNDEFINED) { ty } else { c.t.union([p for p in c.t.parts(ty) if p != UNDEFINED]) }
     c.expect_assignable(a, name, e, given, held, 2322)
     held
+}
+
+/// What the item `item` holds when `ty` may be missing, and the default `init` stands in for it.
+/// A `const` keeps the type of a literal.
+priv fn Checker.with_default(mut c: Checker, a: syntax.Ast, item: u32, ty: u32, init: u32) -> u32 {
+    let open: Vec<u32> = []
+    for p in c.t.parts(ty) {
+        let bound = if c.t.is_waiting(p) { c.base_bound(a, p) ?? UNKNOWN } else { p }
+        open.push(if c.t.parts(bound).any({ b => b == UNDEFINED }) { bound } else { p })
+    }
+    let whole = c.t.union(open)
+    let solid = c.with_fact(a, whole, NOT_UNDEFINED)
+    let given = c.expr(a, init, .Some(solid))
+    let held = c.narrow_union(a, [solid, given])
+    // Of two that say the same, the one that was there first stays.
+    if held == given && c.related(a, .StrictSub, given, solid) { held = solid }
+    let at = a.parent(item)
+    while !(a.nodes[at].data is .Var { .. } | .Param { .. } | .File(_)) { at = a.parent(at) }
+    if a.nodes[at].data is .Var { kind: .Const, .. } { held } else { c.t.widen(held) }
 }
 
 /// Whether the pattern around `item` is all of a declaration that says its type.

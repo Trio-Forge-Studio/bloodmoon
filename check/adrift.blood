@@ -1,0 +1,45 @@
+namespace check
+
+// `import A = N.B` where `N` or `B` is not there. The alias stands for anything, and what is
+// missing is reported once, beside it.
+
+/// Whether `sym` is an alias that leads nowhere.
+pub fn Bound.is_adrift(b: Bound, sym: u32) -> bool { b.settled && b.aliases.get_view(sym) is .Some(to) && !to.done && !to.listed }
+
+/// Reports what is missing of the names on the right of an alias, whose first is a namespace.
+/// Answers the namespace that `id` is.
+pub fn Bound.report_part(mut b: Bound, a: syntax.Ast, id: u32) -> u32 {
+    match a.nodes[id].data {
+        .Ident(name) => {
+            let .Some(sym) = b.find(name, .Space) else { return NO_SYM }
+            if b.is_adrift(sym) { return NO_SYM }
+            if b.targets.lookup(sym) is .Some(t) { t.space } else { sym }
+        }
+        .Member { object, name, .. } => {
+            let owner = b.report_part(a, object)
+            if owner == NO_SYM { return NO_SYM }
+            if b.member_of(owner, name, .Space) is .Some(held) { return b.through(held, .Space) ?? NO_SYM }
+            let is_last = a.nodes[a.parent(id)].data is .ImportAlias { .. }
+            if is_last && (b.member_of(owner, name, .Value) is .Some(_) || b.member_of(owner, name, .Type) is .Some(_)) { return NO_SYM }
+            b.no_export(a, id, object, owner, name, if is_last { .Value } else { .Space })
+            NO_SYM
+        }
+        _ => NO_SYM
+    }
+}
+
+/// A namespace with those around it: `A.B`.
+pub fn Bound.space_name(b: Bound, sym: u32) -> str {
+    let s = b.syms[sym].clone()
+    if s.kind is .Module { return s.name.replace("import(", "").replace(")", "") }
+    if s.home != NO_SYM { "${b.space_name(s.home)}.${s.name}" } else { move s.name }
+}
+
+/// Reports the first names of the aliases that are read as values. TypeScript looks for them
+/// again there, as it would for any name.
+pub fn Bound.report_adrift(mut b: Bound, a: syntax.Ast) {
+    for sym in b.adrift.keys_view().clone() {
+        let first = b.adrift.lookup(sym) ?? 0
+        if b.used.contains(sym) { b.report(first, 2304, "Cannot find name '${a.text(first)}'.") }
+    }
+}

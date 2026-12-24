@@ -17,7 +17,7 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` 
 decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
-act as an index signature. Not yet: a function merged with a class.
+act as an index signature. A declared class can be a function as well.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
@@ -36,10 +36,19 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
 
+Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
+`noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
+`noUncheckedIndexedAccess` and `emitDecoratorMetadata` are followed, and so are
+`strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
+`allowUnusedLabels` and `useDefineForClassFields` when they are off, the last also where `target` is
+before ES2022. Not yet: what an index signature gives for a type parameter (`t[k]`) with
+`noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+`isolatedModules` and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
-interfaces every file sees.
+interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -111,13 +120,13 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 - In declarations: an inferred type that is an intersection or a spread
   object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, computed names and comments inside types. Write the
+  that extends an expression, class expressions and classes nothing exports, computed names, names declared in a function, and comments between the words of a type. Write the
   type out.
-- In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
-  `declarationMap`, `import *` and `import()` of an `export =` that can be called with `esModuleInterop`,
-  Flamework in projects that refer to each other, transformers but Flamework's,
+- In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
+  output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
+  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
-- `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
+- `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that

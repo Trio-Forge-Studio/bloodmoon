@@ -1,5 +1,19 @@
 namespace check
 
+/// How far what a class extends is worked out.
+@derive(Copy, Eq)
+pub enum BaseState {
+    /// The expression is being typed.
+    Ctor
+    /// The expression has its type.
+    Known
+    /// The type arguments are being read.
+    Args
+    /// The class was asked for in the middle of it.
+    Circular
+    Done
+}
+
 /// What a class extends.
 @derive(Copy)
 pub struct Base {
@@ -7,6 +21,7 @@ pub struct Base {
     pub ctor: u32
     /// The type of what it constructs. `NEVER` when there is none, or it is wrong.
     pub instance: u32
+    pub state: BaseState = .Done
 }
 
 /// The type of an instance of the class or interface `sym`, inside of it.
@@ -145,32 +160,65 @@ pub fn Checker.extends_itself(c: Checker, a: syntax.Ast, sym: u32) -> bool {
     false
 }
 
-/// What the class `sym` extends, if anything.
-pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Base> {
-    if c.class_bases.lookup(sym) is .Some(found) { return if found.instance == NEVER { .None } else { .Some(found) } }
+/// The type of what comes after `extends` in the class `sym`, without its type arguments. The
+/// static members and the constructors of the class come from it.
+pub fn Checker.base_ctor(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
+    if c.class_bases.lookup(sym) is .Some(found) {
+        // Something in it asked for a member of the class, and so for what it extends.
+        if found.state is .Ctor { c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Circular }) }
+        return if found.ctor == ANY { .None } else { .Some(found.ctor) }
+    }
     let decl = c.b.syms[sym].decls[0]
     let .Class { base: .Some(from), .. } = a.nodes[decl].data else { return .None }
-    let .Extends { expr, type_args } = a.nodes[from].data else { return .None }
-    c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER })
-    if c.extends_itself(a, sym) {
-        c.report(decl, 2506, "'${c.b.syms[sym].name}' is referenced directly or indirectly in its own base expression.")
-        let _ = c.expr(a, expr, .None)
-        return .None
-    }
+    let .Extends { expr, .. } = a.nodes[from].data else { return .None }
+    c.class_bases.insert(sym, Base { ctor: ANY, instance: NEVER, state: .Ctor })
+    let around = c.extends_itself(a, sym)
     let before = c.begin_once()
     let ctor = c.expr(a, expr, .None)
+    if around || c.state_of_base(sym) is .Circular {
+        ctor = ANY
+        c.report(decl, 2506, "'${c.b.syms[sym].name}' is referenced directly or indirectly in its own base expression.")
+    }
+    c.end_once(a, from, before)
+    c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: if ctor == ANY { .Done } else { .Known } })
+    if ctor == ANY { .None } else { .Some(ctor) }
+}
+
+/// Marks a class that needs its own members to know what it extends.
+priv fn Checker.asks_base(mut c: Checker, a: syntax.Ast, sym: u32) {
+    if c.state_of_base(sym) is .Ctor { let _ = c.base_ctor(a, sym) }
+}
+
+priv fn Checker.state_of_base(c: Checker, sym: u32) -> BaseState { if c.class_bases.lookup(sym) is .Some(found) { found.state } else { .Done } }
+
+/// What the class `sym` extends, if anything.
+pub fn Checker.class_base(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<Base> {
+    let .Some(ctor) = c.base_ctor(a, sym) else { return .None }
+    let .Some(found) = c.class_bases.lookup(sym) else { return .None }
+    if found.state is .Args { c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Circular }) }
+    if !(found.state is .Known) { return if found.instance == NEVER { .None } else { .Some(found) } }
+    let decl = c.b.syms[sym].decls[0]
+    let .Class { base: .Some(from), .. } = a.nodes[decl].data else { return .None }
+    let .Extends { type_args, .. } = a.nodes[from].data else { return .None }
+    c.class_bases.insert(sym, Base { ctor, instance: NEVER, state: .Args })
+    let before = c.begin_once()
     let given: Vec<u32> = []
     for x in type_args { given.push(c.type_node(a, x)) }
     let instance = c.extended(a, from, ctor, given)
+    let same = c.t.kinds[instance] is .Ref { sym: other, .. } && other == sym
+    if same || c.state_of_base(sym) is .Circular {
+        c.report(decl, 2310, "Type '${c.class_name(a, sym)}' recursively references itself as a base type.")
+        instance = NEVER
+    }
     c.end_once(a, from, before)
-    let found = Base { ctor, instance }
-    c.class_bases.insert(sym, found)
-    if instance == NEVER { .None } else { .Some(found) }
+    let whole = Base { ctor, instance }
+    c.class_bases.insert(sym, whole)
+    if instance == NEVER { .None } else { .Some(whole) }
 }
 
 /// The instance type that extending `ctor` with the type arguments `given` gives.
 priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, given: Vec<u32>) -> u32 {
-    if ctor == ANY { return NEVER }
+    if ctor == ANY || ctor == NULL { return NEVER }
     if c.t.kinds[ctor].clone() is .ClassOf { sym, args, .. } {
         let .Some(all) = c.class_args(a, node, sym, given) else { return NEVER }
         let name = c.b.syms[sym].name.clone()
@@ -179,22 +227,33 @@ priv fn Checker.extended(mut c: Checker, a: syntax.Ast, node: u32, ctor: u32, gi
         return c.t.reference(sym, name, move whole)
     }
     let sigs = c.news_of(a, ctor)
-    // TypeScript takes one of several classes, and then gives the class nothing of any.
-    if sigs.len() > 0 && c.t.kinds[ctor] is .Union(_) { return NEVER }
-    if sigs.len() == 0 {
+    if sigs.len() == 0 || (c.t.is_union(ctor) && c.non_null(ctor) != ctor) {
         c.report(node, 2507, "Type '${c.shown(a, ctor)}' is not a constructor function type.")
         return NEVER
     }
+    // TypeScript takes one of several classes, and then gives the class nothing of any.
+    if c.t.is_union(ctor) { return NEVER }
+    let made: Option<u32> = .None
+    let .Extends { expr, .. } = a.nodes[node].data else { return NEVER }
     for s in sigs {
         let formal = c.t.sigs[s].type_params.clone()
         let .Some(all) = c.with_defaults(a, formal, given) else { continue }
-        let ret = c.ret_of(a, s)
-        let made = c.subst(a, ret, formal, all)
-        if c.can_be_base(a, made) { return made }
-        let place = if a.nodes[node].data is .Extends { expr, .. } { expr } else { node }
-        c.report(place, 2509, "Base constructor return type '${c.shown(a, made)}' is not an object type or intersection of object types with statically known members.")
-        return NEVER
+        let raw = c.ret_of(a, s)
+        let ret = c.subst(a, raw, formal, all)
+        if made is .Some(first) {
+            if ret != first && !(c.t.kinds[ctor] is .Param { .. }) {
+                c.report(expr, 2510, "Base constructors must all have the same return type.")
+                break
+            }
+            continue
+        }
+        if !c.can_be_base(a, ret) {
+            c.report(expr, 2509, "Base constructor return type '${c.shown(a, ret)}' is not an object type or intersection of object types with statically known members.")
+            return NEVER
+        }
+        made = .Some(ret)
     }
+    if made is .Some(ty) { return ty }
     c.report(node, 2508, "No base constructor has the specified number of type arguments.")
     NEVER
 }
@@ -363,7 +422,7 @@ pub fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: 
         .CField { ty: .Some(ty), .. } => c.type_node(a, ty)
         .CField { init: .Some(e), mods, .. } => {
             let given = c.expr(a, e, .None)
-            if mods.readonly { given } else { c.t.widen(given) }
+            c.widened(a, if mods.readonly { given } else { c.t.widen(given) })
         }
         .CField { key, mods, .. } => {
             if mods.declared && !mods.is_static && c.class_base(a, c.b.of[a.parent(decl)]) is .Some(base) && c.prop(a, base.instance, name) is .Some(p) { return p.ty }
@@ -376,7 +435,7 @@ pub fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: 
         .Param { ty: .Some(ty), .. } => c.type_node(a, ty)
         .Param { init: .Some(e), .. } => {
             let given = c.expr(a, e, .None)
-            c.t.widen(given)
+            c.widened(a, c.t.widen(given))
         }
         .CMethod { .. } => c.method_type(a, decl, name)
         .Accessor { func, is_get, .. } => c.accessor_type(a, decl, func, is_get)
@@ -402,6 +461,8 @@ priv fn Checker.method_type(mut c: Checker, a: syntax.Ast, decl: u32, name: str)
         let sig = c.signature(a, func)
         if a.nodes[func].data is .Func { body: .Some(_), .. } { real.push(sig) } else { heads.push(sig) }
     }
+    // Of several bodies only the first counts.
+    real.truncate(1)
     let _ = whole
     c.t.callable(if heads.len() > 0 { move heads } else { move real })
 }
@@ -416,11 +477,13 @@ priv fn Checker.accessor_type(mut c: Checker, a: syntax.Ast, decl: u32, func: u3
         if m == decl || is_static(a, m) != is_static(a, decl) || a.text(other) != a.text(key) { continue }
         if gets { getter = .Some(f) } else { setter = .Some(f) }
     }
-    if getter is .Some(g) {
+    let given: Option<u32> = if setter is .Some(s) && value_param(a, s) is .Some(p) && a.nodes[p].data is .Param { ty: .Some(ty), .. } { .Some(ty) } else { .None }
+    // What the setter takes counts before what the body of the getter gives.
+    if getter is .Some(g) && (given is .None || is_annotated(a, g)) {
         let sig = c.signature(a, g)
         return c.ret_of(a, sig)
     }
-    if setter is .Some(s) && a.nodes[s].data is .Func { params, .. } && params.len() > 0 && a.nodes[params[0]].data is .Param { ty: .Some(ty), .. } { return c.type_node(a, ty) }
+    if given is .Some(ty) { return c.type_node(a, ty) }
     ANY
 }
 
@@ -470,6 +533,7 @@ pub fn Checker.member_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>
 /// Every property of the class or interface `sym`, read from `receiver`.
 pub fn Checker.members_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, receiver: u32) -> Vec<Prop> {
     let own = c.own_shape(a, sym)
+    c.asks_base(a, sym)
     let out: Vec<Prop> = []
     for i in 0..c.t.shapes[own].props.len() { out.push(c.received(a, sym, own, i, args, receiver)) }
     for base in c.bases_of(a, sym, args) {
@@ -492,12 +556,13 @@ priv fn add_hidden(mut out: Vec<Prop>, more: Vec<Prop>) {
 
 /// The static member `name` of a class, or one it inherits.
 pub fn Checker.static_prop(mut c: Checker, a: syntax.Ast, sym: u32, name: str) -> Option<Prop> {
+    c.asks_base(a, sym)
     let own = c.static_shape(a, sym)
     if find_prop(c.t.shapes[own], name) is .Some(i) { return .Some(c.settled(a, own, i)) }
     // What a namespace merged with the class holds.
     if c.space_prop(a, sym, name) is .Some(p) { return .Some(p) }
-    let .Some(base) = c.class_base(a, sym) else { return .None }
-    c.prop(a, base.ctor, name)
+    let .Some(ctor) = c.base_ctor(a, sym) else { return .None }
+    c.prop(a, ctor, name)
 }
 
 pub fn Checker.static_props(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Prop> {
@@ -505,7 +570,18 @@ pub fn Checker.static_props(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Prop
     let out: Vec<Prop> = []
     for i in 0..c.t.shapes[own].props.len() { out.push(c.settled(a, own, i)) }
     out.append_move(c.space_props(a, sym))
-    if c.class_base(a, sym) is .Some(base) { add_hidden(mut out, c.all_props(a, base.ctor)) }
+    if c.base_ctor(a, sym) is .Some(ctor) { add_hidden(mut out, c.all_props(a, ctor)) }
+    out
+}
+
+/// The static members of a class, without their types.
+pub fn Checker.static_heads(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Prop> {
+    c.asks_base(a, sym)
+    let own = c.static_shape(a, sym)
+    let out = [p.clone() for p in c.t.shapes[own].props]
+    for p in mut out { p.lazy = false }
+    out.append_move(c.space_props(a, sym))
+    if c.base_ctor(a, sym) is .Some(ctor) { add_hidden(mut out, c.prop_names(a, ctor)) }
     out
 }
 
@@ -538,6 +614,7 @@ pub fn Checker.class_news(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.class_made.lookup(sym) is .Some(sigs) { return sigs }
     let decl = c.b.syms[sym].decls[0]
     let .Class { members, mods, base, .. } = a.nodes[decl].data else { return [] }
+    c.asks_base(a, sym)
     let formal = c.type_param_types(a, c.params_of(a, sym))
     let instance = c.instance_of(a, sym)
     let heads: Vec<u32> = []

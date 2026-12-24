@@ -84,7 +84,14 @@ pub struct Bound {
     pub used: Set<u32> = Set.new()
     /// Nodes that export by a list or an expression.
     pub listed: Set<u32> = Set.new()
+    /// Each statement that adds to a module, and the file it adds to.
+    pub augmented: Vec<(u32, u32)> = []
     pub clashes: Vec<Clash> = []
+    /// Whether every alias that can be followed has been.
+    pub settled: bool = false
+    pub mixed: Vec<Mixed> = []
+    /// By alias of what is not there: the first name on its right, when nothing has it.
+    pub adrift: Map<u32, u32> = Map.new()
     /// By symbol: the first of its namespaces that leaves a table at run time.
     pub tables: Map<u32, u32> = Map.new()
     /// The namespaces roblox-ts refuses to merge.
@@ -96,6 +103,8 @@ pub struct Bound {
     priv scopes: Vec<Scope>
     /// What the class being read extends.
     pub extending: Option<u32> = .None
+    /// The function a declared class is as well.
+    pub called: Map<u32, u32> = Map.new()
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
@@ -173,14 +182,18 @@ pub fn bind(a: syntax.Ast) -> Bound {
         b.leave(a, i)
     }
     b.fill_global_this()
+    b.augment(a)
     b.declare_umd(a)
     b.link(a)
+    b.open_augmented()
     b.resolve_aliases(a)
+    b.settled = true
     for i in 0..a.files.len() {
         b.enter(a, i)
         b.visit_all(a, a.children(a.files[i].root))
         b.leave(a, i)
     }
+    b.report_adrift(a)
     b
 }
 
@@ -314,6 +327,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
         if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
+        if b.is_adrift(hit) { return .Some(hit) }
     }
     .None
 }
@@ -434,6 +448,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             if name == "intrinsic" && b.visit_own_alias(a, id) { return }
             if is_keyword_type(name) || is_const_word(a, id) { return }
             if b.find(name, .Type) is .Some(sym) {
+                if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
                 b.of[id] = b.follow(a, id, sym, .Type)
             } else if !is_intrinsic(name) {
                 b.unknown(a, id, name, true)

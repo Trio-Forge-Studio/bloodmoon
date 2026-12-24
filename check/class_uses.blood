@@ -13,7 +13,25 @@ priv fn Checker.classes_around(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
     out
 }
 
-priv fn Checker.class_name(c: Checker, sym: u32) -> str { if sym == NO_SYM { "" } else { c.b.syms[sym].name.clone() } }
+pub fn Checker.class_name(mut c: Checker, a: syntax.Ast, sym: u32) -> str {
+    if sym == NO_SYM { return "" }
+    let ty = c.instance_of(a, sym)
+    c.shown(a, ty)
+}
+
+/// Whether the code at `id` may read the member that `decl` declares from a `ty`, without a report.
+pub fn Checker.is_in_reach(mut c: Checker, a: syntax.Ast, id: u32, ty: u32, decl: u32) -> bool {
+    let access = access_of(a, decl)
+    if access is .Public { return true }
+    let home = c.home_of(a, decl)
+    let around = c.classes_around(a, id)
+    if access is .Private { return around.contains(home) }
+    let owner = if c.t.kinds[c.apparent(a, ty)] is .Ref { sym, .. } { sym } else { NO_SYM }
+    for sym in around {
+        if c.is_within(a, sym, home) { return owner == NO_SYM || is_static(a, decl) || c.is_within(a, owner, sym) }
+    }
+    false
+}
 
 /// Reports a private or protected member of `base` used at `id`, where it cannot be seen.
 pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) {
@@ -30,9 +48,10 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         let around = c.classes_around(a, id)
         if access is .Private {
             if !around.contains(home) {
-                c.report_name(a, id, 2341, "Property '$name' is private and only accessible within class '${c.class_name(home)}'.")
+                c.report_name(a, id, 2341, "Property '$name' is private and only accessible within class '${c.class_name(a, home)}'.")
                 return
             }
+            c.touch(a, id, p.decl)
             continue
         }
         let from: Option<u32> = .None
@@ -40,14 +59,14 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
             if from is .None && c.is_within(a, sym, home) { from = .Some(sym) }
         }
         let .Some(seen) = from else {
-            c.report_name(a, id, 2445, "Property '$name' is protected and only accessible within class '${c.class_name(home)}' and its subclasses.")
+            c.report_name(a, id, 2445, "Property '$name' is protected and only accessible within class '${c.class_name(a, home)}' and its subclasses.")
             return
         }
         if is_static(a, p.decl) { continue }
         let kind = c.t.kinds[c.apparent(a, part)].clone()
         let owner = if kind is .Ref { sym, .. } { sym } else { NO_SYM }
         if owner != NO_SYM && !c.is_within(a, owner, seen) {
-            c.report_name(a, id, 2446, "Property '$name' is protected and only accessible through an instance of class '${c.class_name(seen)}'. This is an instance of class '${c.class_name(owner)}'.")
+            c.report_name(a, id, 2446, "Property '$name' is protected and only accessible through an instance of class '${c.class_name(a, seen)}'. This is an instance of class '${c.shown(a, part)}'.")
             return
         }
     }
@@ -64,7 +83,7 @@ priv fn Checker.abstract_early(mut c: Checker, a: syntax.Ast, id: u32, name: str
         at = a.parent(at)
     }
     if a.parent(at) != a.parent(decl) { return }
-    c.report_name(a, id, 2715, "Abstract property '$name' in class '${c.class_name(c.home_of(a, decl))}' cannot be accessed in the constructor.")
+    c.report_name(a, id, 2715, "Abstract property '$name' in class '${c.b.syms[c.home_of(a, decl)].name}' cannot be accessed in the constructor.")
 }
 
 pub fn is_abstract(a: syntax.Ast, decl: u32) -> bool {
@@ -81,7 +100,7 @@ pub fn Checker.check_constructor(mut c: Checker, a: syntax.Ast, id: u32, sig: u3
     let home = c.home_of(a, c.t.sigs[sig].node)
     let around = c.classes_around(a, id)
     if around.contains(home) { return true }
-    let name = c.class_name(home)
+    let name = c.class_name(a, home)
     if access is .Private {
         c.report(id, 2673, "Constructor of class '$name' is private and only accessible within the class declaration.")
         return false
@@ -96,9 +115,11 @@ pub fn Checker.check_constructor(mut c: Checker, a: syntax.Ast, id: u32, sig: u3
 /// How far the constructor that `func` is can be seen.
 pub fn ctor_access(a: syntax.Ast, func: u32) -> syntax.Access { if a.nodes[a.parent(func)].data is .Ctor { mods, .. } { mods.access } else { .Public } }
 
-/// Whether a constructor can stand for another: it must be seen as far, and be as concrete.
+/// Whether a constructor can stand for another: it must be seen as far, and be as concrete. How
+/// far says nothing when one of the classes writes none.
 pub fn Checker.ctor_fits(c: Checker, a: syntax.Ast, have: u32, want: u32) -> bool {
     if c.t.sigs[have].is_abstract && !c.t.sigs[want].is_abstract { return false }
+    if a.nodes[c.t.sigs[have].node].data is .Class { .. } || a.nodes[c.t.sigs[want].node].data is .Class { .. } { return true }
     let mine = ctor_access(a, c.t.sigs[have].node)
     let theirs = ctor_access(a, c.t.sigs[want].node)
     mine is .Public || theirs is .Private || (mine is .Protected && theirs is .Protected)
@@ -182,7 +203,7 @@ pub fn Checker.check_ready(mut c: Checker, a: syntax.Ast, id: u32, name: str) {
         }
         _ => {}
     }
-    if declared_before(a, decl, id) || c.is_set_in_block(a, decl, id) { return }
+    if declared_before(a, decl, id) || c.is_set_in_block(a, decl, id) || (keeps_fields(a, decl) && c.is_in_ancestor(a, decl, name)) { return }
     c.report_name(a, id, 2729, "Property '$name' is used before its initialization.")
 }
 

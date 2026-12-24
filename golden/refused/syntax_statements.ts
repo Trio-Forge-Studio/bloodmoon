@@ -89,7 +89,7 @@ const x = 1e;
 const x = "\u{110000}";
 const x = "\xZ";
 const x = #;
-const x = @; // differs: the message or its place
+const x = @;
 const x = \;
 /* abc
 const x = 1 /* abc

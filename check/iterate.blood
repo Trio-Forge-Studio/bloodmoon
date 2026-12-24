@@ -32,7 +32,19 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             if sigs.len() == 1 { c.iterated(a, c.ret_of(a, sigs[0])) } else { .None }
         }
         .Tuple { .. } => c.element_type(a, ty)
-        .Param { .. } | .Access { .. } | .Cond { .. } => if c.base_bound(a, ty) is .Some(b) && b != ty { c.iterated(a, b) } else { .None }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let .Some(b) = c.base_bound(a, ty) else { return .None }
+            if b == ty { return .None }
+            let .Union(items) = c.t.kinds[b].clone() else { return c.iterated(a, b) }
+            // A bound of several types has one `[Symbol.iterator]`, that returns what theirs
+            // do without the iterators that another covers.
+            let out: Vec<u32> = []
+            for i in items {
+                let .Some(elem) = c.iterated(a, i) else { return .None }
+                out.push(elem)
+            }
+            .Some(c.narrow_union(a, out))
+        }
         .Ref { sym, name, args } => {
             if c.b.syms[sym].lib && (name == "Iterable" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
             for base in c.bases_of(a, sym, args) {

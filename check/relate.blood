@@ -210,11 +210,11 @@ pub fn Checker.simply_one_way(c: Checker, rel: Rel, x: u32, y: u32) -> bool {
     if y == BOOL { return c.t.is_boolish(x) }
     if y == DEFINED && c.t.is_primitive(x) { return !c.is_nullish(x) && x != VOID }
     if y == DEFINED && x == NON_PRIMITIVE { return true }
-    if y == NON_PRIMITIVE { return c.t.is_object(x) && !(rel == Rel.StrictSub && x == DEFINED) }
+    if y == NON_PRIMITIVE { return c.t.is_object(x) && !(rel == Rel.StrictSub && c.t.is_hollow(x) && !c.is_fresh(x)) }
     if rel == Rel.Assign || rel == Rel.Compare {
         // Any number may be a member of an enum of numbers.
         if c.t.kinds[y] is .EnumLit { .. } && c.t.kinds[x] is .Num | .NumLit { .. } && c.member_fits(x, y) { return true }
-        if c.t.kinds[y] is .Union(items) && items.contains(UNDEFINED) && items.contains(NULL) && items.contains(DEFINED) { return true }
+        if c.t.kinds[y] is .Union(items) && items.contains(UNDEFINED) && items.contains(NULL) && items.any({ i => c.t.is_hollow(i) }) { return true }
     }
     c.t.kinds[x] is .EnumLit { .. } && c.member_fits(x, y)
 }
@@ -491,7 +491,7 @@ pub fn Checker.inter_bound(mut c: Checker, a: syntax.Ast, x: u32, for_union: boo
                 limits.push(l)
                 if for_union { limits.push(part) }
             }
-        } else if c.t.is_primitive(part) || part == NON_PRIMITIVE || part == DEFINED {
+        } else if c.t.is_primitive(part) || part == NON_PRIMITIVE || c.t.is_hollow(part) {
             apart.push(part)
         }
     }
@@ -527,6 +527,7 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     if c.t.is_waiting(x) || c.t.is_waiting(y) { return NO }
     let primitive = c.t.is_primitive(x)
     let shown = if x == NON_PRIMITIVE { DEFINED } else if source is .Tuple { .. } { x } else { c.apparent(a, x) }
+    if source is .Inter(items) && c.stands_for_nothing(a, items) { return NO }
     let mine = c.t.kinds[shown].clone()
     if mine is .Union(items) && c.is_array(y) {
         // A mapped type over a parameter that is one of several tuples.
@@ -569,6 +570,22 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
     }
     if (c.t.is_object(shown) || mine is .Inter(_)) && target is .Union(_) { return c.relate_discriminated(a, rel, shown, y) }
     NO
+}
+
+/// Whether an intersection of `items` has no members even once its type parameters are what
+/// they are bound by: `T & null`.
+priv fn Checker.stands_for_nothing(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> bool {
+    let bounds: Vec<u32> = []
+    let open = false
+    for i in items {
+        if c.is_open_part(i) {
+            open = true
+            bounds.push(c.base_bound(a, i) ?? UNKNOWN)
+        } else {
+            bounds.push(i)
+        }
+    }
+    open && c.t.kinds[c.t.intersection(bounds)] is .Unknown | .Never | .Undefined | .Null | .Void
 }
 
 /// Whether `x` is a type of the library written to extend `y`, which needs no comparing.

@@ -77,3 +77,9 @@ let q, r; [q, r] = xs;
 let q, r: number; [r, ...q] = xs;
 let q: any; [...q] = xs;
 let q; [q] = any;
+declare const v: void | typeof A; new v();
+declare const v: undefined | typeof A; new v();
+declare const v: undefined | typeof A; class B extends v {}
+declare const v: void | typeof A; class B extends v {}
+declare const v: undefined | (() => number); v(); v?.();
+declare const v: undefined | (new () => A); const q: A = v;

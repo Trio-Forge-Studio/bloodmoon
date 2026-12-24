@@ -5,6 +5,8 @@ struct Brought {
     /// The type itself when it waits for a type parameter, and stays apart; or 0.
     waits: u32 = 0
     shape: Shape
+    /// The members of a class it leaves out: its methods, and what is not public.
+    left: Vec<Prop> = []
 }
 
 /// Adds what `...expr`, of type `ty`, brings to an object: `forms` holds one shape for each
@@ -36,7 +38,10 @@ pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, na
             let both = f.clone()
             both.num_index = if empty { s.shape.num_index } else { c.both_ways(f.num_index, s.shape.num_index) }
             both.str_index = if empty { s.shape.str_index } else { c.both_ways(f.str_index, s.shape.str_index) }
-            c.lay_over(mut both, s.shape.props)
+            // What only the class sees takes away what was there under its name.
+            let hidden = [p.name.clone() for p in s.left if !(access_of(a, p.decl) is .Public)]
+            if hidden.len() > 0 { both.props = [p.clone() for p in both.props if !hidden.contains(p.name)] }
+            c.lay_over(a, mut both, s.shape.props)
             next.push(move both)
             before.push(move types)
         }
@@ -90,9 +95,10 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
                 out.push(Brought { waits: part, shape: Shape { props: c.all_props(a, part) } })
             }
             .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. } => {
-                let shape = Shape { props: c.spread_props(a, part), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
+                let own = c.spread_props(a, part)
+                let shape = Shape { props: own.0.clone(), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
                 let waits = (kind is .Mapped { .. } | .Inter(_)) && c.is_generic_object(a, part)
-                out.push(Brought { waits: if waits { part } else { 0 }, shape: move shape })
+                out.push(Brought { waits: if waits { part } else { 0 }, shape: move shape, left: own.1.clone() })
             }
             _ => {
                 c.report(spread_node(a, expr), 2698, "Spread types may only be created from object types.")
@@ -116,7 +122,7 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
 
 /// Puts `props` over those of `shape`: an optional one may leave what was there. As in
 /// TypeScript, what comes last is listed first.
-pub fn Checker.lay_over(mut c: Checker, mut shape: Shape, props: Vec<Prop>) {
+pub fn Checker.lay_over(mut c: Checker, a: syntax.Ast, mut shape: Shape, props: Vec<Prop>) {
     let old = std.mem.replace(mut shape.props, props.clone())
     if old.len() == 0 { return }
     let at: Map<str, u64> = Map.new()
@@ -127,8 +133,9 @@ pub fn Checker.lay_over(mut c: Checker, mut shape: Shape, props: Vec<Prop>) {
             continue
         }
         if props[i].opt {
-            let solid = c.non_null(props[i].ty)
-            shape.props[i] = Prop { ty: c.t.union([p.ty, solid]), ..p.clone() }
+            let solid = c.with_fact(a, props[i].ty, NOT_UNDEFINED)
+            let same = solid == c.with_fact(a, p.ty, NOT_UNDEFINED)
+            shape.props[i] = Prop { ty: if same { p.ty } else { c.narrow_union(a, [p.ty, solid]) }, ..p.clone() }
         }
     }
 }
@@ -141,22 +148,25 @@ priv fn Checker.can_spread(c: Checker, ty: u32) -> bool {
     true
 }
 
-/// The properties a spread copies: not the methods of a class. TypeScript also sees the
-/// `prototype` of a class that is spread itself.
-priv fn Checker.spread_props(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
+/// The properties a spread copies, and those it does not: the methods and accessors of a
+/// class, and what only the class sees. A mapped type has properties of its own.
+priv fn Checker.spread_props(mut c: Checker, a: syntax.Ast, ty: u32) -> (Vec<Prop>, Vec<Prop>) {
     let out: Vec<Prop> = []
+    let left: Vec<Prop> = []
+    let own = c.t.kinds[ty] is .Mapped { .. }
+    // TypeScript also sees the `prototype` of a class that is spread itself.
     if c.t.kinds[ty] is .ClassOf { sym, .. } && c.prototype_of(a, sym, "prototype") is .Some(p) { out.push(p) }
     for p in c.all_props(a, ty) {
-        if !(a.nodes[p.decl].data is .CMethod { .. } | .Accessor { .. }) && access_of(a, p.decl) is .Public { out.push(p.clone()) }
+        if own || spreads(a, p.decl) { out.push(p.clone()) } else { left.push(p.clone()) }
     }
-    out
+    (move out, move left)
 }
 
 /// The names a spread of `ty` can bring, whichever way a union turns out.
 pub fn Checker.spread_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<str> {
     let out: Vec<str> = []
     for part in c.t.parts(ty) {
-        for p in c.spread_props(a, part) { out.push(p.name.clone()) }
+        for p in c.spread_props(a, part).0 { out.push(p.name.clone()) }
     }
     out
 }

@@ -128,10 +128,20 @@ pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
     if name == "" { return }
     let .Some(sym) = b.find(name, .Type) else { return b.no_name(a, id, name, .Space) }
     let up = a.parent(id)
-    if a.nodes[up].data is .TQualified { space, name: wanted, .. } && space == id {
+    let after: Option<str> = match a.nodes[up].data {
+        .TQualified { space, name: wanted, .. } if space == id => .Some(wanted.clone())
+        .Member { object, name: wanted, .. } if object == id => .Some(wanted.clone())
+        _ => .None
+    }
+    if after is .Some(wanted) {
         for d in b.syms[sym].decls {
-            let .Interface { members, .. } | .Class { members, .. } = a.nodes[d].data else { continue }
+            let members: Vec<u32> = match a.nodes[d].data {
+                .Interface { members: list, .. } | .Class { members: list, .. } => list.clone()
+                .Alias { ty, .. } => if a.nodes[ty].data is .TObject(list) { list.clone() } else { [] }
+                _ => []
+            }
             for m in members {
+                if is_static(a, m) { continue }
                 let key = match a.nodes[m].data {
                     .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
                     _ => { continue }
@@ -149,7 +159,7 @@ pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
 pub fn Bound.no_export(mut b: Bound, a: syntax.Ast, id: u32, left: u32, owner: u32, name: str, what: Meaning) {
     if name == "" { return }
     let span: Option<(u32, u32)> = .Some(a.after_dot(left, name))
-    let space = a.text(left)
+    let space = b.space_name(owner)
     if b.nearest_export(owner, name) is .Some(near) {
         b.diags.push(Diag { node: id, code: 2724, text: "'$space' has no exported member named '$name'. Did you mean '$near'?", span })
     } else if what == Meaning.Space && b.member_of(owner, name, .Type) is .Some(_) {

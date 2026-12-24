@@ -86,6 +86,10 @@ pub struct Query {
     pub initial: u32
     /// The function around which `reference` is still known, or `NO_NODE`.
     pub container: u32
+    /// What is expected where `reference` stands.
+    pub wanted: Option<u32>
+    /// `declared` with its type parameters, which is what a value given to it is held to.
+    pub written: u32
     priv shared_from: u64
 }
 
@@ -111,10 +115,15 @@ priv fn Checker.answer(c: Checker, ty: u32, partial: bool) -> Answer {
 /// The type of `reference` at `at`, from the type it is declared with and the one it has at
 /// the start of `container`.
 pub fn Checker.flow_type(mut c: Checker, a: syntax.Ast, reference: u32, declared: u32, initial: u32, container: u32, at: u32) -> u32 {
+    c.flow_wanted(a, reference, declared, initial, container, at, .None, declared)
+}
+
+/// The same where a `wanted` is expected of `reference`, and `declared` is how `written` reads there.
+pub fn Checker.flow_wanted(mut c: Checker, a: syntax.Ast, reference: u32, declared: u32, initial: u32, container: u32, at: u32, wanted: Option<u32>, written: u32) -> u32 {
     if at == NO_FLOW { return declared }
     if declared != NEVER && c.reduced(a, declared) == NEVER { c.ops.clash_at.insert(reference, declared) }
     let q = Query {
-        reference, declared: c.reduced(a, declared), initial: c.reduced(a, initial), container, shared_from: c.fl.shared.len()
+        reference, declared: c.reduced(a, declared), initial: c.reduced(a, initial), container, wanted, written, shared_from: c.fl.shared.len()
     }
     let depth = c.fl.depth
     let inlined = c.fl.inlined
@@ -461,7 +470,8 @@ priv fn Checker.at_assignment(mut c: Checker, q: Query, a: syntax.Ast, at: u32, 
         }
         let ty = if is_like_update(a, node) { c.base_literal(q.declared) } else { q.declared }
         if !c.t.is_union(ty) { return .Some(Answer { ty, partial: sure }) }
-        let given = c.given_type(a, node, .Some(q.declared))
+        let raw = c.given_type(a, node, .Some(q.written))
+        let given = c.bounds_as(a, q.reference, raw, q.wanted)
         return .Some(Answer { ty: c.assigned_part(a, ty, given), partial: sure })
     }
     if c.is_under(a, q.reference, node) {
@@ -961,7 +971,8 @@ pub fn Checker.looped(mut c: Checker, a: syntax.Ast, expr: u32) -> u32 {
 /// The type of the property `name`, or what an index signature gives for it.
 pub fn Checker.held_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u32 {
     if c.prop(a, ty, name) is .Some(p) { return c.read_type(p) }
-    c.index_by_name(a, ty, name) ?? ANY
+    let held = c.index_by_name(a, ty, name) ?? ANY
+    c.maybe(held)
 }
 
 pub fn Checker.item_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u32 {
@@ -976,10 +987,11 @@ pub fn Checker.item_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u
         let i = std.num.parse_u64(name) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
         if i < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[i] }
         // Past its items, an intersection has only the tuple's number index.
-        if c.list_of(ty) != ty { return c.element_type(a, c.list_of(ty)) ?? UNDEFINED }
-        return c.tuple_past(a, ty)
+        let past = if c.list_of(ty) != ty { c.element_type(a, c.list_of(ty)) ?? UNDEFINED } else { c.tuple_past(a, ty) }
+        return c.maybe(past)
     }
-    c.element_type(a, ty) ?? ANY
+    let item = c.element_type(a, ty) ?? ANY
+    c.maybe(item)
 }
 
 /// Whether every member of `ty` is a tuple with an item at `name`.

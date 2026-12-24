@@ -164,5 +164,5 @@ lists();
 lists("a");
 lists(1);
 lists(1, true);
-lists("a", true); // differs: TypeScript points at all of the list
-lists("a", "b"); // differs: TypeScript points at all of the list
+lists("a", true);
+lists("a", "b");
