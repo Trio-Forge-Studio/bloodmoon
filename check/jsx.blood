@@ -181,24 +181,24 @@ priv fn Checker.jsx_component(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
         c.jsx_literal(a, id, tag, value, ty, attrs, children)
         return
     }
-    if c.t.is_union(ty) {
-        c.jsx_union(a, id, tag, ty, given.len() > 0, attrs, children)
-        return
-    }
-    let sigs = c.news_of(a, ty)
-    let is_class = sigs.len() > 0
-    if !is_class { sigs = c.calls_of(a, ty) }
+    let sigs = c.jsx_sigs(a, id, ty)
     if sigs.len() == 0 {
-        c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
+        if c.is_untyped_function(a, ty) {
+            let _ = c.jsx_allowed(a, id, tag, ty)
+        } else {
+            c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
+        }
         let _ = c.jsx_attributes(a, id, attrs, children, .None)
         return
     }
+    let by = if c.news_of(a, ty).len() > 0 { Maker.Class } else if c.calls_of(a, ty).len() > 0 { Maker.Function } else { Maker.Either }
+    let is_class = by == Maker.Class
     let before = c.diags.len()
     let failed: Vec<Tried> = []
     for sig in c.in_order(a, sigs) {
         let (made, tried) = c.try_jsx(a, id, tag, ty, sig, is_class, given, attrs, children)
         if tried.wrong.len() == 0 || sigs.len() == 1 {
-            if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, made, if is_class { Maker.Class } else { Maker.Function }) }
+            if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, made, by) }
             return
         }
         c.take_back(a, id, before)
@@ -233,49 +233,12 @@ priv fn Checker.jsx_literal(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, na
 
 /// What the element `name` takes, or an error when `JSX.IntrinsicElements` lacks it. Without
 /// that interface it is anything.
-priv fn Checker.jsx_named(mut c: Checker, a: syntax.Ast, id: u32, name: str) -> Option<u32> {
+pub fn Checker.jsx_named(mut c: Checker, a: syntax.Ast, id: u32, name: str) -> Option<u32> {
     let .Some(all) = c.jsx_type(a, id, "IntrinsicElements", []) else { return .Some(ANY) }
     if c.prop(a, all, name) is .Some(p) { return .Some(p.ty) }
     if c.string_index(a, all) is .Some(ty) { return .Some(ty) }
     c.report_over(id, .Some(c.jsx_opening(a, id)), 2339, "Property '$name' does not exist on type 'JSX.IntrinsicElements'.")
     .None
-}
-
-/// Checks an element whose component is one of several: each has to take the attributes.
-priv fn Checker.jsx_union(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u32, generic: bool, attrs: Vec<u32>, children: Vec<u32>) {
-    let slots: Vec<u32> = []
-    let rets: Vec<u32> = []
-    let news: u64 = 0
-    let parts = c.t.parts(ty)
-    for part in parts {
-        // One of the names in `JSX.IntrinsicElements`.
-        if c.t.kinds[part].clone() is .StrLit { value, .. } && c.jsx_named(a, id, value) is .Some(own) {
-            slots.push(own)
-            rets.push(c.jsx_type(a, id, "Element", []) ?? ANY)
-            continue
-        }
-        let sigs = c.news_of(a, part)
-        if sigs.len() > 0 { news += 1 } else { sigs = c.calls_of(a, part) }
-        if sigs.len() == 0 {
-            c.report(tag, 2604, "JSX element type '${a.text(tag)}' does not have any construct or call signatures.")
-            let _ = c.jsx_attributes(a, id, attrs, children, .None)
-            return
-        }
-        if generic || sigs.len() > 1 || c.t.sigs[sigs[0]].type_params.len() > 0 {
-            c.report(tag, 0, "Bloodmoon does not support an element of several generic or overloaded components yet")
-            return
-        }
-        slots.push(c.param_at(a, sigs[0], 0) ?? UNKNOWN)
-        rets.push(c.ret_of(a, sigs[0]))
-    }
-    if news == parts.len() {
-        c.report(tag, 0, "Bloodmoon does not support an element of several classes yet")
-        return
-    }
-    let target = c.jsx_context(a, id, ty, c.t.intersection(slots))
-    let made = c.jsx_attributes(a, id, attrs, children, .Some(target))
-    c.jsx_fits(a, id, tag, attrs, made, target)
-    if !c.jsx_allowed(a, id, tag, ty) { c.jsx_makes(a, id, tag, c.t.union(rets), if news == 0 { Maker.Function } else { Maker.Either }) }
 }
 
 /// Checks an element named in `JSX.IntrinsicElements`.
@@ -301,7 +264,7 @@ priv fn Checker.jsx_intrinsic(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, 
 }
 
 /// The type of what makes the elements `JSX.IntrinsicElements` names.
-priv fn Checker.jsx_maker(mut c: Checker, a: syntax.Ast, id: u32, props: u32) -> u32 {
+pub fn Checker.jsx_maker(mut c: Checker, a: syntax.Ast, id: u32, props: u32) -> u32 {
     let ret = c.jsx_type(a, id, "Element", []) ?? ANY
     if c.ops.makers.lookup((props, ret)) is .Some(known) { return known }
     let made = c.t.callable([c.t.sig(Sig { type_params: [], params: [SigParam { name: "props", ty: props, opt: false, rest: false }], ret, pending: false, guard: .None, node: id, is_method: false })])
@@ -350,9 +313,8 @@ priv fn Checker.jsx_context(mut c: Checker, a: syntax.Ast, id: u32, maker: u32, 
 /// `JSX.ElementAttributesProperty` names the property of its instances that says so.
 priv fn Checker.jsx_class_props(mut c: Checker, a: syntax.Ast, id: u32, sig: u32, attrs: Vec<u32>) -> u32 {
     let .Some(holder) = c.jsx_name(a, id, "ElementAttributesProperty") else { return c.param_at(a, sig, 0) ?? UNKNOWN }
-    let made = c.ret_of(a, sig)
-    if holder == "" || made == ANY { return made }
-    if c.prop(a, made, holder) is .Some(p) { return c.read_type(p) }
+    if holder == "" { return c.ret_of(a, sig) }
+    if c.jsx_held(a, sig, holder) is .Some(ty) { return ty }
     if attrs.len() > 0 {
         c.report_over(id, .Some(c.jsx_opening(a, id)), 2607, "JSX element class does not support attributes because it does not have a '$holder' property.")
     }
@@ -386,7 +348,7 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
         ret = c.subst(a, ret, formal, actual)
         chosen = c.subst_sig(a, sig, formal, actual)
     }
-    if !is_class && tag != id { c.jsx_arity(a, id, tag, sig) }
+    if !is_class && tag != id && c.calls_of(a, ty).len() > 0 { c.jsx_arity(a, id, tag, sig) }
     let wrong = c.diags.slice(from, c.diags.len())
     // What is wrong inside an attribute's value says nothing about the signature.
     let made = c.jsx_attributes(a, id, attrs, children, .Some(slot))

@@ -53,7 +53,7 @@ declare namespace React {
 { const C = undefined! as new () => string; print(<C />); }
 { const C = undefined! as (() => string) | (() => React.Element); print(<C />); }
 { const C = undefined! as (() => string) | (new () => { props: {} }); print(<C />); }
-{ const C = undefined! as (new () => { props: {} }) | (new () => { props: {}; render: 1 }); print(<C />); } // differs: an element of several classes is not supported yet
+{ const C = undefined! as (new () => { props: {} }) | (new () => { props: {}; render: 1 }); print(<C />); }
 { const C = undefined! as (props: { a: string }) => React.Element; print(<C />); }
 { function C() { return 1; } print(<C />); }
 { function C() { return { kind: 1 }; } print(<C />); }
