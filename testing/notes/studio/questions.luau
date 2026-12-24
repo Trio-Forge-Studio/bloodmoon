@@ -1,4 +1,5 @@
--- Paste into Studio's command bar (or a Script) and send back what it prints. It changes nothing in the place.
+-- Prints how Roblox behaves where no documentation says so. It changes nothing: what it makes has no parent.
+-- `try.ps1` runs it. By hand: paste it into the command bar of Studio, and copy what the output shows.
 local function show(name, make)
 	print(name, "=>", select(2, pcall(make)))
 end
@@ -134,3 +135,7 @@ task.spawn(function()
 	tween.Completed:Connect(function(state) print("tween ends", state.Name, string.format("%.2f", os.clock() - from)) end)
 	tween:Play()
 end)
+
+-- What is still running prints before the script ends.
+task.wait(4)
+print("END OF THE QUESTIONS")

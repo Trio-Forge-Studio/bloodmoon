@@ -145,5 +145,5 @@ it (about 505 KB for all); `classes.luau` reads a class when it is asked for. Th
 
 ## To check in Studio
 
-`testing/notes/studio.luau` prints what is not written anywhere: the numbers of `Random`, texts of `tostring` and errors, the order
+`testing/notes/studio/questions.luau` prints what is not written anywhere: the numbers of `Random`, texts of `tostring` and errors, the order
 of connections, easing curves, rounding, attributes, what bindables do to tables, names of new instances.

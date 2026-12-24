@@ -1,5 +1,5 @@
 -- How far a tween is, by its style. The usual formulas; whether Roblox's Exponential, Elastic and Back are exactly these is
--- not written anywhere (`testing/notes/studio.luau` asks it).
+-- not written anywhere (`testing/notes/studio/questions.luau` asks it).
 
 local missing = require("./missing")
 
