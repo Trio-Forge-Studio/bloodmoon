@@ -403,6 +403,11 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	}
 	await watcher?.end();
 	console.log(`${name}: ${past.length} steps, ${good} of them right, ${stood} without a build`);
+	// Then only errors were compared, and no Luau.
+	if (good === 0) {
+		wrong++;
+		console.log(`${name}: no step was right, so this says nothing`);
+	}
 }
 fs.rmSync(temp, { recursive: true, force: true });
 process.exitCode = wrong === 0 ? 0 : 1;
