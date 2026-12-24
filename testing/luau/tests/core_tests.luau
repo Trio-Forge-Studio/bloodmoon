@@ -458,6 +458,10 @@ tests["mistakes in a describe"] = function()
 				env.it("a", nothing)
 				env.it("a", nothing)
 			end,
+			['Cannot call "expect.extend" from within a "describe" node'] = function(_, env)
+				env.describe("a", function() env.expect.extend({ b = nothing }) end)
+				env.it("c", nothing)
+			end,
 			["a test needs a function"] = function(jest) jest.it("a") end,
 			['there is no "sometimes" here'] = function(jest) jest.it.sometimes("a", nothing) end,
 		} :: { [string]: any }
