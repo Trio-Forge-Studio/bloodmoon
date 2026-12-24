@@ -4,21 +4,21 @@ declare function cond(): boolean;
 interface Node { value: number; left?: Node }
 // ---
 { function* f() { yield 1; } const x: Generator<number, void, unknown> = f(); }
-{ function* f() { yield 1; } const x: Generator<1, void, unknown> = f(); } // wording: the lines that say why
+{ function* f() { yield 1; } const x: Generator<1, void, unknown> = f(); }
 { function* f() { yield 1; yield 2; } const x: Generator<1 | 2, void, unknown> = f(); }
-{ function* f() { yield 1; yield "a"; } const x: Generator<number, void, unknown> = f(); } // wording: the lines that say why
+{ function* f() { yield 1; yield "a"; } const x: Generator<number, void, unknown> = f(); }
 { function* f() { } const x: Generator<never, void, unknown> = f(); }
 { function* f() { return 1; } const x: Generator<never, number, unknown> = f(); }
-{ function* f() { return 1; } const x: Generator<never, void, unknown> = f(); } // wording: the lines that say why
-{ function* f() { if (cond()) return 1; } const x: Generator<never, number, unknown> = f(); } // wording: the lines that say why
+{ function* f() { return 1; } const x: Generator<never, void, unknown> = f(); }
+{ function* f() { if (cond()) return 1; } const x: Generator<never, number, unknown> = f(); }
 { function* f() { if (cond()) return 1; } const x: Generator<never, number | undefined, unknown> = f(); }
-{ function* f() { while (true) yield 1; } const x: Generator<number, never, unknown> = f(); } // wording: the lines that say why
+{ function* f() { while (true) yield 1; } const x: Generator<number, never, unknown> = f(); }
 { const f = function* () { while (true) yield 1; }; const x: Generator<number, never, unknown> = f(); }
 { function* f() { yield true; } const x: Generator<boolean> = f(); }
-{ function* f() { yield true; } const x: Generator<true> = f(); } // wording: the lines that say why
+{ function* f() { yield true; } const x: Generator<true> = f(); }
 { function* f() { yield; } const x: Generator<undefined> = f(); }
 { function* f() { yield { a: 1 }; } const x: Generator<{ a: number }> = f(); }
-{ function* f() { yield { a: 1 }; } const x: Generator<{ a: string }> = f(); } // wording: the lines that say why
+{ function* f() { yield { a: 1 }; } const x: Generator<{ a: string }> = f(); }
 { function* f() { const x: string = yield 1; return x; } f().next("a"); }
 { function* f() { const x: string = yield 1; return x; } f().next(1); }
 { function* f() { const x: string = yield 1; return x; } f().next(); }
@@ -65,10 +65,10 @@ interface Node { value: number; left?: Node }
 { function* f(): Generator<(n: number) => number> { yield n => n + 1; } }
 { function* f(): Generator<number, (n: number) => number> { return n => n + 1; } }
 { function* f(): Generator<number> | undefined { yield 1; } }
-{ function* f(): Generator<number> | Generator<string> { yield 1; } } // wording: the message
+{ function* f(): Generator<number> | Generator<string> { yield 1; } }
 { function* f(): number[] { yield 1; } }
 { const f: () => Generator<"a"> = function* () { yield "a"; }; }
-{ const f: () => Generator<"a"> = function* () { yield "b"; }; } // wording: the lines that say why
+{ const f: () => Generator<"a"> = function* () { yield "b"; }; }
 { const f: () => Generator<number, "a"> = function* () { return "a"; }; }
 { const f: () => Generator<number, void, string> = function* () { const x = yield 1; x.size(); }; }
 { const f: () => Generator<number, void, string> = function* () { const x = yield 1; x.push(); }; }
@@ -82,14 +82,14 @@ interface Node { value: number; left?: Node }
 { function* f() { yield* sent(); } }
 { function* f() { const x = yield* free(); return x.size(); } }
 { function* f() { yield* sent(); } const x: Generator<number, void, number> = f(); }
-{ function* f() { yield* sent(); } const x: Generator<number, void, string> = f(); } // wording: the lines that say why
+{ function* f() { yield* sent(); } const x: Generator<number, void, string> = f(); }
 { function* f(): Generator<number> { yield* sent(); } }
 { function* f(): Generator<number, void, number> { yield* sent(); } }
 { function* f(): Generator<number, void, undefined> { yield* sent(); } }
 { function* f(): Generator<number, void, undefined> { yield* free(); } }
 { function* f(): Generator<string> { yield* free(); } }
 { function* f(): Iterable<number> { yield* free(); } }
-{ function* f() { yield* [1, 2]; } const x: Generator<number> = f(); } // wording: the lines that say why
+{ function* f() { yield* [1, 2]; } const x: Generator<number> = f(); }
 { function* f(): Generator<"a" | "b"> { yield* ["a", "b"]; } }
 { function* f(): Generator<"a" | "b"> { yield* ["a", "c"]; } }
 { for (const x of sent()) print(x); }
@@ -116,11 +116,11 @@ interface Node { value: number; left?: Node }
 { function* f() { yield 1; } const x: IterableIterator<number> = f(); }
 { function* f() { yield 1; } const x: Iterator<number> = f(); }
 { const g: Generator<number, string, string> = free(); }
-{ const g: Generator<number, string, unknown> = sent(); } // wording: the lines that say why
+{ const g: Generator<number, string, unknown> = sent(); }
 { const o: { m(): Generator<"a"> } = { *m() { yield "a"; } }; }
-{ const o: { m(): Generator<"a"> } = { *m() { yield "b"; } }; } // wording: the lines under the message
+{ const o: { m(): Generator<"a"> } = { *m() { yield "b"; } }; }
 { class C { *m() { yield 1; } } const x: Generator<number> = new C().m(); }
-{ class C { *m() { yield 1; } } const x: Generator<string> = new C().m(); } // wording: the lines that say why
+{ class C { *m() { yield 1; } } const x: Generator<string> = new C().m(); }
 { class C { *m(): Generator<string> { yield 1; } } }
 { function take<T>(g: Generator<T, unknown, unknown>): T { return undefined!; } const x: number = take(free()); }
 { function take<T>(f: () => Generator<T, void, unknown>): T { return undefined!; } const x: number = take(function* () { yield 1; }); }
