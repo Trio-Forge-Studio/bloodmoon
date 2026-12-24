@@ -1,4 +1,5 @@
--- Paste into Studio's command bar (or a Script) and send back what it prints. It changes nothing in the place.
+-- Paste into Studio's command bar and send back what it prints. It changes nothing in the place. The end of it asks about a
+-- player and a character: for that part, also run the whole of it once as a Script in ServerScriptService while playing.
 local function show(name, make)
 	print(name, "=>", select(2, pcall(make)))
 end
@@ -134,3 +135,56 @@ task.spawn(function()
 	tween.Completed:Connect(function(state) print("tween ends", state.Name, string.format("%.2f", os.clock() - from)) end)
 	tween:Play()
 end)
+
+-- When do the events of a character fire: during the assignment, or later? Only while playing, on the server.
+local RunService = game:GetService("RunService")
+if RunService:IsRunning() and RunService:IsServer() then
+	local Players = game:GetService("Players")
+	local player = Players:GetPlayers()[1] or Players.PlayerAdded:Wait()
+	local first = player.Character or player.CharacterAdded:Wait()
+	task.wait(1)
+	Players.CharacterAutoLoads = false
+	local function where(name)
+		return function(model) print("character event", name, model, "Character is", player.Character, "parent", model.Parent) end
+	end
+	player.CharacterAdded:Connect(where("added"))
+	player.CharacterRemoving:Connect(where("removing"))
+	print("signal behavior matters here: a line between 'set' and 'was set' came at once")
+	local function set(what, model)
+		print("set", what)
+		player.Character = model
+		print("was set", what)
+		task.wait(0.2)
+		print("later", what)
+	end
+	local other = Instance.new("Model")
+	other.Name = "Other"
+	set("a model without parent", other)
+	set("the same again", other)
+	set("nil", nil)
+	local third = Instance.new("Model")
+	third.Name = "Third"
+	third.Parent = workspace
+	set("a model in Workspace", third)
+	set("another in its place", first)
+	print("destroy")
+	first:Destroy()
+	print("was destroyed")
+	task.wait(0.2)
+
+	local human = Instance.new("Humanoid")
+	human.HealthChanged:Connect(function(now) print("health is", now) end)
+	human.Died:Connect(function() print("died") end)
+	for _, parent in { "none", "ReplicatedStorage", "Workspace" } do
+		local model = Instance.new("Model")
+		human.Health = 100
+		human.Parent = model
+		model.Parent = if parent == "none" then nil else game:GetService(parent)
+		task.wait(0.1)
+		print("health set to 0, parent", parent)
+		human.Health = 0
+		print("health was set")
+		task.wait(0.5)
+		human.Parent = nil
+	end
+end
