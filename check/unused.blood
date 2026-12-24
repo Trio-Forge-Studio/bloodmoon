@@ -1,0 +1,542 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `noUnusedLocals` and `noUnusedParameters`: what a file declares and never reads. TypeScript
+// goes by names and by where they can be seen from, and so does this: each node with names of
+// its own gets a table, and each use climbs to the first table that has its name.
+
+/// A name in a table, with all that is declared by it there.
+priv struct Local {
+    name: str
+    decls: Vec<u32> = []
+    /// Whether something reads it, besides its own declaration.
+    used: bool = false
+    /// Exported, or a name that is never reported.
+    silent: bool = false
+}
+
+priv struct Locals {
+    /// By node with names of its own: where each name is in `all`.
+    tables: Map<u32, Map<str, u64>> = Map.new()
+    all: Vec<Local> = []
+}
+
+/// What a use wants a name to be.
+@derive(Copy, Eq)
+priv enum Wanted { Value, Type, Space, Any }
+
+priv const NEVER_READ: str = "is declared but its value is never read."
+
+/// Reports what nothing reads in file `at`.
+pub fn Checker.check_unused(mut c: Checker, a: syntax.Ast, at: u64) {
+    let rules = a.files[at].rules
+    if !rules.locals && !rules.params { return }
+    let n = Locals {}
+    let from = a.files[at].first
+    let end = a.files[at].root + 1
+    for id in from..end { n.declare(a, id) }
+    for id in from..end { c.note_use(a, mut n, id) }
+    let locals: Vec<Diag> = []
+    let params: Vec<Diag> = []
+    for id in from..end {
+        if a.nodes[id].data is .Class { .. } { c.unused_members(a, id, mut locals) }
+        n.unused_locals(a, id, mut locals, mut params)
+        n.unused_type_params(a, id, mut params)
+    }
+    if rules.locals {
+        for d in locals { c.report_unused(a, d) }
+    }
+    if rules.params {
+        for d in params { c.report_unused(a, d) }
+    }
+}
+
+priv fn Checker.report_unused(mut c: Checker, a: syntax.Ast, d: Diag) {
+    if !is_ambient(a, d.node) { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+}
+
+// ---- Tables ----
+
+/// The node whose table has what is declared at `id` in a block.
+priv fn table_home(a: syntax.Ast, id: u32) -> u32 {
+    let at = a.parent(id)
+    loop {
+        match a.nodes[at].data {
+            .File(_) | .For { .. } | .ForOf { .. } | .Switch { .. } | .Catch { .. } | .StaticBlock(_) | .Func { .. } | .Global(_) | .Namespace { .. } => { return at }
+            .Block(_) => {
+                if !(a.nodes[a.parent(at)].data is .Func { .. } | .StaticBlock(_) | .Namespace { .. } | .Global(_)) { return at }
+            }
+            _ => {}
+        }
+        if a.parent(at) == at { return at }
+        at = a.parent(at)
+    }
+}
+
+/// Adds `name`, an identifier node that `decl` declares, to the table of `home`.
+priv fn Locals.add(mut n: Locals, a: syntax.Ast, home: u32, name: u32, decl: u32, silent: bool) {
+    let .Ident(text) = a.nodes[name].data else { return }
+    if text == "" || text == "this" { return }
+    if !n.tables.contains(home) { n.tables.insert(home, Map.new()) }
+    let table = n.tables.remove(home) ?? Map.new()
+    if table.lookup(text) is .Some(i) {
+        n.all[i].decls.push(decl)
+        if silent { n.all[i].silent = true }
+    } else {
+        table.insert(text.clone(), n.all.len())
+        n.all.push(Local { name: text.clone(), decls: [decl], silent })
+    }
+    n.tables.insert(home, move table)
+}
+
+/// Adds every name of the pattern or identifier `name`.
+priv fn Locals.add_pattern(mut n: Locals, a: syntax.Ast, home: u32, name: u32, decl: u32, silent: bool) {
+    match a.nodes[name].data {
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { n.add_pattern(a, home, inner, i, silent) }
+            }
+        }
+        _ => n.add(a, home, name, decl, silent)
+    }
+}
+
+priv fn Locals.declare(mut n: Locals, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Decl { name, .. } => {
+            let up = a.parent(id)
+            let exported = a.nodes[up].data is .Var { mods, .. } && mods.exported
+            n.add_pattern(a, if a.nodes[up].data is .Catch { .. } { up } else { table_home(a, up) }, name, id, exported)
+        }
+        .Param { name, .. } => n.add_pattern(a, a.parent(id), name, id, false)
+        .Func { kind: .Decl, name: .Some(name), mods, .. } => n.add(a, table_home(a, id), name, id, mods.exported)
+        // It sees its own name, which is never reported.
+        .Func { kind: .Expr, name: .Some(name), params, .. } => {
+            let hidden = [p for p in params if a.nodes[p].data is .Param { name: own, .. } && a.text(own) == a.text(name)].len() > 0
+            if !hidden { n.add(a, id, name, id, true) }
+        }
+        .Class { name: .Some(name), is_expr, mods, .. } => n.add(a, if is_expr { id } else { table_home(a, id) }, name, id, is_expr || mods.exported)
+        .Interface { name, mods, .. } | .Alias { name, mods, .. } | .Enum { name, mods, .. } | .Namespace { name, mods, .. }
+        | .ImportAlias { name, mods, .. } | .ImportRequire { name, mods, .. } => n.add(a, table_home(a, id), name, id, mods.exported)
+        .Import { name, space, items, .. } => {
+            for one in [name, space] {
+                if one is .Some(own) { n.add(a, table_home(a, id), own, own, false) }
+            }
+            for i in items {
+                if a.nodes[i].data is .Specifier { name: own, .. } { n.add(a, table_home(a, id), own, i, false) }
+            }
+        }
+        .TypeParam { name, .. } => {
+            let up = a.parent(id)
+            if a.nodes[up].data is .TInfer(_) { up = condition_of(a, up) }
+            n.add(a, up, name, id, false)
+        }
+        _ => {}
+    }
+}
+
+/// The conditional type that sees what `infer` at `id` names.
+priv fn condition_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.parent(at) != at {
+        let up = a.parent(at)
+        if a.nodes[up].data is .TCond { bound, .. } {
+            if bound == at { return up }
+        }
+        at = up
+    }
+    id
+}
+
+// ---- Uses ----
+
+/// How an expression is used: 0 when it is only read, 1 when it is only written, 2 for both.
+pub fn access_kind(a: syntax.Ast, id: u32) -> u32 {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Paren(_) | .Array(_) => access_kind(a, up)
+        .Step { .. } => 2
+        .Assign { op, left, .. } => if left != id { 0 } else if op == syntax.Op.Set { 1 } else { 2 }
+        .Prop { value, .. } => if value == id { access_kind(a, a.parent(up)) } else { 0 }
+        .Short(_) => access_kind(a, a.parent(up))
+        .ShortInit { name, .. } => if name == id { access_kind(a, a.parent(up)) } else { 0 }
+        .ForOf { init, .. } => if init == id { 1 } else { 0 }
+        _ => 0
+    }
+}
+
+/// What the identifier `id` is asked to be, unless it only names something.
+priv fn wanted_of(a: syntax.Ast, id: u32) -> Option<Wanted> {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Decl { name, .. } | .Param { name, .. } | .TypeParam { name, .. } => if name == id { .None } else { .Some(.Value) }
+        .PatItem { name, key, .. } => if name == id || key == .Some(id) { .None } else { .Some(.Value) }
+        .Func { name, .. } => if name == .Some(id) { .None } else { .Some(.Value) }
+        .Class { name, .. } => if name == .Some(id) { .None } else { .Some(.Value) }
+        .Interface { .. } | .Alias { .. } | .Enum { .. } | .Namespace { .. } | .Import { .. } | .ImportRequire { .. } | .ExportAll { .. } | .ExportAs(_)
+        | .TImport { .. } => .None
+        .ImportAlias { name, .. } => if name == id { .None } else { .Some(.Space) }
+        .Specifier { name, from, .. } => {
+            let .ExportList { spec: .None, .. } = a.nodes[a.parent(up)].data else { return .None }
+            if id == (from ?? name) { .Some(.Any) } else { .None }
+        }
+        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .MIndex { key, .. }
+        | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .EnumMember { key, .. } => if key == id { .None } else { .Some(.Value) }
+        .TQualified { .. } => .Some(.Space)
+        .Extends { .. } => {
+            let .Class { base, .. } = a.nodes[a.parent(up)].data else { return .Some(.Type) }
+            .Some(if base == .Some(up) { .Value } else { .Type })
+        }
+        .Member { .. } => {
+            let at = up
+            while a.nodes[a.parent(at)].data is .Member { .. } { at = a.parent(at) }
+            .Some(if a.nodes[a.parent(at)].data is .TQualified { .. } | .ImportAlias { .. } { .Space } else { .Value })
+        }
+        _ => .Some(.Value)
+    }
+}
+
+priv fn Checker.note_use(c: Checker, a: syntax.Ast, mut n: Locals, id: u32) {
+    match a.nodes[id].data {
+        .Ident(name) => {
+            let .Some(wanted) = wanted_of(a, id) else { return }
+            if wanted == Wanted.Value && access_kind(a, id) == 1 { return }
+            c.climb(a, mut n, id, name, wanted)
+        }
+        .TName { name, .. } => c.climb(a, mut n, id, name, .Type)
+        .Jsx { .. } | .JsxFragment(_) => {
+            let f = a.files[a.file_of(id)].clone()
+            for path in [f.jsx_factory, if !(a.nodes[id].data is .JsxFragment(_)) { "" } else if f.jsx_fragment != "" { f.jsx_fragment } else { f.jsx_space }] {
+                let root = path.split(".")[0].clone()
+                if root != "" { c.climb(a, mut n, id, root, .Value) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Marks what `name` means at `id` as read.
+priv fn Checker.climb(c: Checker, a: syntax.Ast, mut n: Locals, id: u32, name: str, wanted: Wanted) {
+    let at = id
+    let last = id
+    // The outermost declaration passed on the way: one that names itself is no use of it.
+    let inside = NO_SYM
+    loop {
+        let open = if a.nodes[at].data is .TCond { yes, .. } { yes == last } else { true }
+        if open && n.tables.get_view(at) is .Some(table) && table.lookup(name) is .Some(i) {
+            let local = n.all[i].clone()
+            if c.any_means(a, local, wanted) {
+                if !local.decls.contains(inside) { n.all[i].used = true }
+                return
+            }
+        }
+        match a.nodes[at].data {
+            // What another part of a namespace or an enum holds is not in these tables.
+            .Namespace { name: own, .. } | .Enum { name: own, .. } => {
+                let sym = c.b.of[own]
+                if c.b.member_of(sym, name, .Value) is .Some(_) || c.b.member_of(sym, name, .Type) is .Some(_) { return }
+                inside = at
+            }
+            .Func { kind: .Decl, .. } | .Interface { .. } | .Alias { .. } | .Class { is_expr: false, .. } => { inside = at }
+            _ => {}
+        }
+        last = at
+        if a.parent(at) == at { return }
+        at = a.parent(at)
+    }
+}
+
+priv fn Checker.any_means(c: Checker, a: syntax.Ast, local: Local, wanted: Wanted) -> bool {
+    if wanted == Wanted.Any { return true }
+    for d in local.decls {
+        let fits = match a.nodes[d].data {
+            .Interface { .. } | .Alias { .. } | .TypeParam { .. } => wanted == Wanted.Type
+            .Class { .. } => wanted != Wanted.Space
+            .Enum { .. } => true
+            .Namespace { .. } => wanted != Wanted.Type
+            .Ident(_) => c.import_means(c.b.of[d], wanted)
+            .Specifier { name, .. } | .ImportAlias { name, .. } | .ImportRequire { name, .. } => c.import_means(c.b.of[name], wanted)
+            _ => wanted == Wanted.Value
+        }
+        if fits { return true }
+    }
+    false
+}
+
+/// Whether the name `sym` stands for elsewhere is what is wanted. What is not there could be.
+priv fn Checker.import_means(c: Checker, sym: u32, wanted: Wanted) -> bool {
+    if sym == NO_SYM { return true }
+    let what: Meaning = match wanted {
+        .Type => .Type
+        .Space => .Space
+        _ => .Value
+    }
+    if c.b.aliases.get_view(sym) is .Some(_) { return c.b.is_adrift(sym) || c.b.through(sym, what) is .Some(_) }
+    !c.b.passes(sym, what)
+}
+
+// ---- What is left ----
+
+priv fn is_low(name: str) -> bool { name.starts_with("_") }
+
+/// Whether TypeScript lets a name go unread because it starts with `_`.
+priv fn may_idle(a: syntax.Ast, decl: u32, name: str) -> bool {
+    if !is_low(name) { return false }
+    match a.nodes[decl].data {
+        .PatItem { key, .. } => !(a.nodes[a.parent(decl)].data is .ObjPat(_)) || key is .Some(_)
+        .Decl { .. } => a.nodes[a.parent(a.parent(decl))].data is .ForOf { .. }
+        .Ident(_) | .Specifier { .. } => true
+        _ => false
+    }
+}
+
+/// The parameter that a pattern or its item belongs to.
+priv fn param_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    while (a.nodes[at].data is .PatItem { .. } | .ObjPat(_) | .ArrPat(_)) { at = a.parent(at) }
+    if a.nodes[at].data is .Param { .. } { .Some(at) } else { .None }
+}
+
+priv fn items_of(a: syntax.Ast, pattern: u32) -> Vec<u32> {
+    match a.nodes[pattern].data {
+        .ObjPat(items) | .ArrPat(items) => items.clone()
+        _ => []
+    }
+}
+
+/// The first name of a pattern, or the name itself.
+priv fn first_name(a: syntax.Ast, name: u32) -> str {
+    let items = items_of(a, name)
+    if items.len() > 0 && a.nodes[items[0]].data is .PatItem { name: inner, .. } { first_name(a, inner) } else { a.text(name) }
+}
+
+priv fn declared_name(a: syntax.Ast, decl: u32) -> u32 {
+    match a.nodes[decl].data {
+        .Decl { name, .. } | .PatItem { name, .. } | .Param { name, .. } | .Specifier { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Enum { name, .. }
+        | .Namespace { name, .. } | .ImportAlias { name, .. } | .ImportRequire { name, .. } | .Func { name: .Some(name), .. } | .Class { name: .Some(name), .. } => name
+        _ => decl
+    }
+}
+
+/// Adds `one` to the group `key`.
+priv fn put_in(mut groups: Vec<(u32, Vec<u32>)>, key: u32, one: u32) {
+    for g in mut groups {
+        if g.0 == key {
+            g.1.push(one)
+            return
+        }
+    }
+    groups.push((key, [one]))
+}
+
+priv fn never_read(node: u32, name: str) -> Diag { Diag { node, code: 6133, text: "'$name' $NEVER_READ" } }
+
+priv fn unused_local(a: syntax.Ast, decl: u32) -> Diag {
+    let name = declared_name(a, decl)
+    let is_type = match a.nodes[decl].data {
+        .Class { .. } | .Interface { .. } | .Alias { .. } | .Enum { .. } => true
+        .Ident(_) => a.nodes[a.parent(decl)].data is .Import { type_only: true, .. }
+        .Specifier { .. } => a.nodes[a.parent(decl)].data is .Import { type_only: true, .. }
+        _ => false
+    }
+    if is_type { Diag { node: name, code: 6196, text: "'${a.text(name)}' is declared but never used." } } else { never_read(name, a.text(name)) }
+}
+
+/// Lists the names of the table of `id` that nothing reads, by how much of what declares them
+/// they are.
+priv fn Locals.unused_locals(n: Locals, a: syntax.Ast, id: u32, mut locals: Vec<Diag>, mut params: Vec<Diag>) {
+    let .Some(table) = n.tables.get_view(id) else { return }
+    if !(a.nodes[id].data is .File(_) | .Namespace { .. } | .Block(_) | .Switch { .. } | .For { .. } | .ForOf { .. } | .Func { body: .Some(_), .. }) { return }
+    let imports: Vec<(u32, Vec<u32>)> = []
+    let patterns: Vec<(u32, Vec<u32>)> = []
+    let variables: Vec<(u32, Vec<u32>)> = []
+    for name in table.keys_view() {
+        let local = n.all[table.lookup(name) ?? 0].clone()
+        if local.used || local.silent { continue }
+        for d in local.decls {
+            if a.nodes[d].data is .TypeParam { .. } || may_idle(a, d, name) { continue }
+            let up = a.parent(d)
+            if a.nodes[up].data is .Import { .. } {
+                put_in(mut imports, up, d)
+            } else if a.nodes[up].data is .ObjPat(items) {
+                let last = items[items.len() - 1]
+                // Beside a `...rest`, a name says what the rest is without.
+                if d == last || !(a.nodes[last].data is .PatItem { rest: true, .. }) { put_in(mut patterns, up, d) }
+            } else if a.nodes[d].data is .Decl { .. } {
+                put_in(mut variables, up, d)
+            } else if param_of(a, d) is .Some(p) {
+                if is_low(name) || a.nodes[p].data is .Param { is_prop: true, .. } { continue }
+                if a.nodes[up].data is .ArrPat(_) { put_in(mut patterns, up, d) } else { params.push(never_read(declared_name(a, d), name)) }
+            } else {
+                locals.push(unused_local(a, d))
+            }
+        }
+    }
+    for g in imports {
+        let .Import { name, space, items, .. } = a.nodes[g.0].data else { continue }
+        let count = items.len() + (if name is .Some(_) { 1 } else { 0 }) + (if space is .Some(_) { 1 } else { 0 })
+        if count != g.1.len() {
+            for d in g.1 { locals.push(unused_local(a, d)) }
+        } else if count == 1 {
+            locals.push(never_read(g.0, a.text(declared_name(a, g.1[0]))))
+        } else {
+            locals.push(Diag { node: g.0, code: 6192, text: "All imports in import declaration are unused." })
+        }
+    }
+    for g in patterns {
+        let up = a.parent(g.0)
+        let found: Vec<Diag> = []
+        if items_of(a, g.0).len() != g.1.len() {
+            for d in g.1 { found.push(never_read(d, first_name(a, declared_name(a, d)))) }
+        } else if g.1.len() == 1 && a.nodes[up].data is .Decl { .. } && a.nodes[a.parent(up)].data is .Var { .. } {
+            put_in(mut variables, a.parent(up), up)
+        } else if g.1.len() == 1 {
+            found.push(never_read(g.0, first_name(a, declared_name(a, g.1[0]))))
+        } else {
+            found.push(Diag { node: g.0, code: 6198, text: "All destructured elements are unused." })
+        }
+        for d in found {
+            if param_of(a, g.0) is .Some(_) { params.push(d.clone()) } else { locals.push(d.clone()) }
+        }
+    }
+    for g in variables {
+        let .Var { decls, .. } = a.nodes[g.0].data else { continue }
+        if decls.len() != g.1.len() {
+            for d in g.1 { locals.push(never_read(d, first_name(a, declared_name(a, d)))) }
+        } else if decls.len() == 1 {
+            locals.push(never_read(declared_name(a, decls[0]), first_name(a, declared_name(a, decls[0]))))
+        } else {
+            locals.push(Diag { node: g.0, code: 6199, text: "All variables are unused." })
+        }
+    }
+}
+
+/// Lists the type parameters of `id` that nothing reads.
+priv fn Locals.unused_type_params(n: Locals, a: syntax.Ast, id: u32, mut params: Vec<Diag>) {
+    if a.nodes[id].data is .TInfer(param) {
+        let name = a.text(name_of_param(a, param))
+        if !n.is_read(condition_of(a, id), name) && !is_low(name) { params.push(never_read(id, name)) }
+        return
+    }
+    let list: Vec<u32> = match a.nodes[id].data {
+        .Func { type_params, .. } | .Class { type_params, .. } | .Interface { type_params, .. } | .Alias { type_params, .. } => a.list(type_params).to_vec()
+        _ => []
+    }
+    if list.len() == 0 { return }
+    let parts = n.parts_of(a, id)
+    // The last of several declarations speaks for them all.
+    if parts[parts.len() - 1] != id { return }
+    let left: Vec<u32> = []
+    for p in list {
+        let name = a.text(name_of_param(a, p))
+        let read = is_low(name)
+        for part in parts {
+            if !(a.nodes[part].data is .Func { .. }) || part == id { read = read || n.is_read(part, name) }
+        }
+        if !read { left.push(p) }
+    }
+    if left.len() < list.len() {
+        for p in left { params.push(never_read(p, a.text(name_of_param(a, p)))) }
+        return
+    }
+    let text = a.files[a.file_of(id)].text
+    let end = text.find_from(">", a.nodes[list[list.len() - 1]].end.to_u64()) ?? 0
+    let d = never_read(list[0], a.text(name_of_param(a, list[0])))
+    if list.len() > 1 { d = Diag { node: list[0], code: 6205, text: "All type parameters are unused." } }
+    d.span = .Some((a.nodes[list[0]].full - 1, end.to_u32() + 1))
+    params.push(move d)
+}
+
+priv fn name_of_param(a: syntax.Ast, id: u32) -> u32 { if a.nodes[id].data is .TypeParam { name, .. } { name } else { id } }
+
+priv fn Locals.is_read(n: Locals, home: u32, name: str) -> bool {
+    let .Some(table) = n.tables.get_view(home) else { return true }
+    let .Some(i) = table.lookup(name) else { return true }
+    n.all[i].used
+}
+
+/// All that declares what `id` declares, as far as a name can tell.
+priv fn Locals.parts_of(n: Locals, a: syntax.Ast, id: u32) -> Vec<u32> {
+    let name = declared_name(a, id)
+    if name != id {
+        if n.tables.get_view(table_home(a, id)) is .Some(table) && table.lookup(a.text(name)) is .Some(i) && n.all[i].decls.contains(id) { return n.all[i].decls.clone() }
+        return [id]
+    }
+    // The overloads of a method.
+    let member = a.parent(id)
+    let .Some(key) = method_key(a, member) else { return [id] }
+    let out: Vec<u32> = []
+    for m in a.children(a.parent(member)) {
+        if method_key(a, m) is .Some(other) && a.text(other) == a.text(key) && is_static(a, m) == is_static(a, member) {
+            match a.nodes[m].data {
+                .CMethod { func, .. } | .MMethod { func, .. } => out.push(func)
+                _ => {}
+            }
+        }
+    }
+    if out.contains(id) { out } else { [id] }
+}
+
+priv fn method_key(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .CMethod { key, .. } | .MMethod { key, .. } => .Some(key)
+        _ => .None
+    }
+}
+
+// ---- Private members ----
+
+/// Notes that `id` uses the private member `decl`, unless it only writes it or is that method.
+pub fn Checker.touch(mut c: Checker, a: syntax.Ast, id: u32, decl: u32) {
+    if access_kind(a, id) == 1 && !can_set(a, decl) { return }
+    if a.nodes[id].data is .Member { object, .. } && a.nodes[decl].data is .CMethod { .. } {
+        let home = c.home_of(a, decl)
+        if a.nodes[object].data is .This || (a.nodes[object].data is .Ident(_) && c.b.of[object] == home) {
+            let at = a.parent(id)
+            while !(a.nodes[at].data is .Func { .. } | .File(_)) { at = a.parent(at) }
+            if same_member(a, a.parent(at), decl) { return }
+        }
+    }
+    let _ = c.touched.insert(decl)
+}
+
+/// Whether two nodes declare the same member of a class.
+priv fn same_member(a: syntax.Ast, x: u32, y: u32) -> bool {
+    if x == y { return true }
+    if a.parent(x) != a.parent(y) || is_static(a, x) != is_static(a, y) { return false }
+    let .Some(k) = key_of(a, x) else { return false }
+    let .Some(l) = key_of(a, y) else { return false }
+    a.text(k) == a.text(l)
+}
+
+priv fn can_set(a: syntax.Ast, decl: u32) -> bool {
+    if !(a.nodes[decl].data is .Accessor { .. }) { return false }
+    for m in a.children(a.parent(decl)) {
+        if a.nodes[m].data is .Accessor { is_get: false, .. } && same_member(a, m, decl) { return true }
+    }
+    false
+}
+
+priv fn Checker.unused_members(c: Checker, a: syntax.Ast, id: u32, mut out: Vec<Diag>) {
+    let .Class { members, .. } = a.nodes[id].data else { return }
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+            for p in params {
+                let .Param { name, mods, .. } = a.nodes[p].data else { continue }
+                if mods.access is .Private && !c.touched.contains(p) { out.push(Diag { node: name, code: 6138, text: "Property '${a.text(name)}' $NEVER_READ" }) }
+            }
+        }
+        if !(access_of(a, m) is .Private) { continue }
+        let declared = a.nodes[m].data is .CField { mods, .. } && mods.declared
+        let read = declared
+        let gets = false
+        for other in members {
+            if !same_member(a, m, other) { continue }
+            if c.touched.contains(other) { read = true }
+            if a.nodes[other].data is .Accessor { is_get: true, .. } { gets = true }
+        }
+        if read || (gets && a.nodes[m].data is .Accessor { is_get: false, .. }) { continue }
+        let .Some(key) = key_of(a, m) else { continue }
+        out.push(never_read(key, a.text(key)))
+    }
+}

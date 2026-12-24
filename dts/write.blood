@@ -39,6 +39,15 @@ pub struct Writer {
     pub strips: bool = false
     /// Where things were left out.
     pub stripped: Vec<(u32, u32)> = []
+    /// Where the node around what is being written starts and ends. The comments there are its own.
+    pub around: (u32, u32) = NOWHERE
+    /// It writes types from elsewhere in a type nobody wrote, where TypeScript keeps mapped types
+    /// and tuples on one line.
+    pub is_made: bool = false
+    /// It writes a signature from what the checker has, not from its text.
+    pub is_plain: bool = false
+    /// Of a file it writes again, where it knows what becomes of the comments.
+    pub known: Vec<(u32, u32)> = []
 }
 
 /// The declarations of a file, or why there are none, and the checker to go on with.
@@ -142,7 +151,9 @@ priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: 
         }
         w.at = s
         w.lead(if s == stmts[0] { std.num.max(first, a.nodes[s].full) } else { a.nodes[s].full }, a.nodes[s].start)
+        let outer = w.enter(a, s)
         w.statement(a, s, exports)
+        w.around = outer
         w.trail(a.nodes[s].end)
         w.end_line()
     }
@@ -248,7 +259,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Func { name, mods, .. } => {
             w.modifiers(mods, exports, false)
             w.put("function ")
-            if name is .Some(n) { w.echo(a, n) }
+            if name is .Some(n) { w.name(a, n) }
             w.signature(a, s)
             w.put(";")
         }
@@ -265,7 +276,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Alias { name, type_params, ty, mods } => {
             w.modifiers(mods, exports, true)
             w.put("type ")
-            w.echo(a, name)
+            w.name(a, name)
             w.type_params(a, a.list(type_params))
             w.put(" = ")
             w.written(a, ty)
@@ -444,9 +455,10 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
     if !any {
         w.put("{ }")
     } else {
-        w.open_block()
+        w.open_statements(a, body)
         w.statements(a, stmts, 0, is_global || shape.lists || hides, ambient && !lists)
         if hides && !shape.lists { w.put("export {};") }
+        w.before(w.past(a.nodes[stmts[stmts.len() - 1]].end))
         w.close_block()
     }
     w.bodies.truncate(w.bodies.len() - 1)
@@ -459,17 +471,15 @@ priv fn Writer.enum_members(mut w: Writer, a: syntax.Ast, all: Vec<u32>) {
     w.open_block()
     for i in 0..members.len() {
         let .EnumMember { key, .. } = a.nodes[members[i]].data else { continue }
-        let end = a.nodes[members[i]].end
         w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
         w.echo(a, key)
-        if w.is_followed(end) { w.refuse("a comment follows a member of an enum") }
+        if a.nodes[key].end != a.nodes[members[i]].end { w.after(a.nodes[key].end) }
         match w.c.enum_value(a, members[i]) {
             .Text(text) => w.put(" = ${quoted(text, true)}")
             .Number(n) => w.put(" = ${check.js_number(n)}")
             .Unknown => {}
         }
-        if i + 1 < members.len() { w.put(",") }
-        w.end_line()
+        w.close_member(a, members, i)
     }
     w.close_block()
 }
@@ -487,16 +497,24 @@ priv fn Writer.variables(mut w: Writer, a: syntax.Ast, kind: syntax.VarKind, dec
     for d in decls {
         let .Decl { name, ty, init, .. } = a.nodes[d].data else { continue }
         w.at = d
-        if d != decls[0] && w.has_doc(a.nodes[d].full, a.nodes[d].start) { w.refuse("it has a comment between variables") }
         if !(a.nodes[name].data is .Ident(_)) {
+            if d != decls[0] && w.has_doc(a.nodes[d].full, a.nodes[d].start) { w.refuse("it has a comment between variables") }
             w.pattern(a, name, mods.exported, mut first)
             continue
         }
         if !mods.exported && !w.is_needed(a, name) && !(w.bodies.len() > 0 && check.is_ambient(a, d)) { continue }
-        if !first { w.put(", ") }
+        if !first {
+            w.put(", ")
+            w.between(a.nodes[d].full)
+            w.before(a.nodes[d].full)
+        }
         first = false
-        w.echo(a, name)
+        let outer = w.around
+        w.around = (a.nodes[d].full, a.nodes[d].end)
+        w.name(a, name)
         w.variable(a, name, ty, init, kind == syntax.VarKind.Const)
+        w.around = outer
+        w.after(a.nodes[d].end)
     }
 }
 

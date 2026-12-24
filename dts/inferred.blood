@@ -9,6 +9,14 @@ namespace dts
 /// Writes the type of an expression from its text alone, when that says it. `exact` keeps a
 /// literal as it is.
 pub fn Writer.of_expr(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bool {
+    let outer = w.is_made
+    w.is_made = true
+    let done = w.said_by(a, id, exact)
+    w.is_made = outer
+    done
+}
+
+priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bool {
     match a.nodes[id].data {
         .Paren(expr) => { return w.of_expr(a, expr, false) }
         .Ident(name) => {
@@ -53,6 +61,13 @@ priv fn is_literal(a: syntax.Ast, id: u32) -> bool {
 
 /// Writes a type the checker worked out.
 pub fn Writer.of_type(mut w: Writer, a: syntax.Ast, ty: u32) {
+    let outer = w.is_made
+    w.is_made = true
+    w.made_type(a, ty)
+    w.is_made = outer
+}
+
+priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
     if w.from_alias(a, ty) { return }
     if w.shape_of(a, ty) is .Some(shape) {
         w.object(a, ty, shape)
@@ -130,6 +145,7 @@ pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
     match kind {
         .Object(at) => .Some(at)
         .Ref { name: "", .. } => .Some(w.c.draw(a, ty))
+        .Ref { sym, .. } if w.is_spelled(a, sym) => .Some(w.c.draw(a, ty))
         _ => .None
     }
 }
@@ -237,10 +253,20 @@ priv fn Writer.reference(mut w: Writer, a: syntax.Ast, sym: u32, args: Vec<u32>)
     w.put("<")
     for i in 0..args.len() {
         if i > 0 { w.put(", ") }
+        let from = w.out.len()
         w.of_type(a, args[i])
+        if i == 0 { w.wrap_generic(from) }
     }
     w.inside -= deeper
     w.put(">")
+}
+
+/// Puts parentheses around the first type argument, which was written at `from`, when it is a
+/// generic function. TypeScript would otherwise have to write `<<`.
+pub fn Writer.wrap_generic(mut w: Writer, from: u64) {
+    let made = w.out[from..].clone()
+    if !made.starts_with("<") && !made.starts_with("new <") && !made.starts_with("abstract new <") { return }
+    w.out = "${w.out[0..from]}($made)"
 }
 
 /// Whether `[]` after a type would belong to its last part.
@@ -341,12 +367,28 @@ priv fn Writer.is_plain(w: Writer, a: syntax.Ast, shape: check.Shape) -> bool {
     }
     match a.nodes[home].data {
         .Object(props) => props.len() == shape.props.len()
-        .TObject(members) => members.len() >= shape.props.len() && !(a.nodes[a.parent(home)].data is .Alias { .. })
+        .TObject(members) => {
+            let up = a.nodes[a.parent(home)].data
+            members.len() >= shape.props.len() && (!(up is .Alias { .. }) || (up is .Alias { name, .. } && w.is_hidden(a, w.c.b.of[name])))
+        }
+        .Class { name: .Some(name), base: .None, .. } => w.is_hidden(a, w.c.b.of[name])
         _ => false
     }
 }
 
 priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
+    let outer = w.around
+    let own = a.file_of(p.decl) == w.file
+    let is_field = a.nodes[p.decl].data is .MField { .. } | .CField { .. }
+    let end = if own && is_field { w.past(a.nodes[p.decl].end) } else { a.nodes[p.decl].end }
+    w.around = if own { (a.nodes[p.decl].full, end) } else { NOWHERE }
+    w.property_alone(a, p)
+    w.around = outer
+    if own && !(a.nodes[p.decl].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }) { w.after(end) }
+    w.end_line()
+}
+
+priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let readonly = p.readonly
     let written: Option<u32> = .None
     let is_method = false
@@ -359,6 +401,8 @@ priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         .Short(name) => { from = .Some(name) }
         .MethodDef { .. } | .MMethod { .. } => { is_method = true }
         .MField { ty, .. } => { written = ty }
+        .CField { ty, mods, .. } if mods.access == syntax.Access.Public => { written = ty }
+        .CMethod { mods, .. } if mods.access == syntax.Access.Public => { is_method = true }
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
     if a.file_of(p.decl) == w.file { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
@@ -385,13 +429,12 @@ priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         w.of_type(a, if p.opt { w.c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
     }
     w.put(";")
-    w.end_line()
 }
 
 /// The name of a property that a type nobody wrote has.
 priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } => key
+        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } => key
         _ => { return p.name.clone() }
     }
     match a.nodes[key].data {
@@ -452,7 +495,10 @@ priv fn Writer.is_own(w: Writer, sig: u32) -> bool {
 priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, sig: u32) {
     let func = w.c.t.sigs[sig].node
     if w.is_own(sig) {
+        let outer = w.is_plain
+        w.is_plain = true
         w.head(a, func)
+        w.is_plain = outer
         return
     }
     let made = w.c.t.sigs[sig].clone()
@@ -514,12 +560,18 @@ pub fn Writer.takes_alias(w: Writer, ty: u32) -> bool {
 
 priv fn Writer.list_aliases(mut w: Writer, a: syntax.Ast) -> Aliases {
     let out = Aliases {}
+    // TypeScript keeps a `keyof T` as it was written too, the library's as well.
+    for id in 0..a.nodes.len().to_u32() {
+        if !(a.nodes[id].data is .TKeyof(_)) || names_params(w.c, a, id) { continue }
+        let ty = w.c.type_node(a, id)
+        if w.c.t.is_union(ty) && ty != check.ANY_KEY { let _ = out.types.insert(ty) }
+    }
     for i in 0..a.files.len() {
         if a.files[i].origin is .Roblox | .Global { continue }
         for id in a.files[i].first..a.files[i].root {
             if !(a.nodes[id].data is .TName { .. } | .TQualified { .. } | .TImport { .. }) { continue }
             let sym = w.c.b.of[id]
-            if sym == check.NO_SYM || !(w.c.b.syms[sym].kind is .Alias) { continue }
+            if sym == check.NO_SYM || !(w.c.b.syms[sym].kind is .Alias) || w.is_hidden(a, sym) { continue }
             let ty = w.c.type_node(a, id)
             if !w.takes_alias(ty) { continue }
             let _ = if names_params(w.c, a, id) { out.open.insert(ty) } else { out.types.insert(ty) }
@@ -552,7 +604,7 @@ pub fn Writer.alias_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
     if calls.len() == 0 { return .None }
     let up = a.parent(w.c.t.sigs[calls[0]].node)
     while (a.nodes[up].data is .TFunc(_) | .TNew { .. } | .TParen(_)) { up = a.parent(up) }
-    if a.nodes[up].data is .Alias { .. } { .Some(up) } else { .None }
+    if a.nodes[up].data is .Alias { name, .. } && !w.is_hidden(a, w.c.b.of[name]) { .Some(up) } else { .None }
 }
 
 /// Writes the alias of a function type, which goes wherever the type does, and answers whether it

@@ -1,0 +1,42 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `noUncheckedIndexedAccess`: what an index signature or a list gives may not be there.
+
+/// What is done to an expression: 0 when it is read, 1 when something else is put there, 2 when
+/// it is read and then written.
+priv fn target_kind(a: syntax.Ast, id: u32) -> u32 {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Paren(_) | .Array(_) | .Spread(_) | .NonNull(_) => target_kind(a, up)
+        .Step { .. } => 2
+        .Assign { op, left, .. } => if left != id { 0 } else if op is .Set | .And | .Or | .Nullish { 1 } else { 2 }
+        .Prop { value, .. } => if value == id { target_kind(a, a.parent(up)) } else { 0 }
+        .Short(_) => target_kind(a, a.parent(up))
+        .ShortInit { name, .. } => if name == id { target_kind(a, a.parent(up)) } else { 0 }
+        .ForOf { init, .. } => if init == id { 1 } else { 0 }
+        _ => 0
+    }
+}
+
+/// `ty`, or `undefined` too where the project asks for that.
+pub fn Checker.maybe(mut c: Checker, ty: u32) -> u32 { if c.unchecked { c.t.union([ty, UNDEFINED]) } else { ty } }
+
+/// The same for what stands at `id`, unless it is only written.
+pub fn Checker.maybe_at(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> u32 { if c.unchecked && target_kind(a, id) != 1 { c.maybe(ty) } else { ty } }
+
+/// Whether `base[by]` asks an enum for the name of one of its own members, which is always there.
+pub fn Checker.is_of_enum(c: Checker, base: u32, by: u32) -> bool {
+    let .Space { sym, .. } = c.t.kinds[base] else { return false }
+    c.t.parts(by).all { p => c.t.kinds[p] is .EnumLit { owner, .. } && owner == sym }
+}
+
+/// `t[k]` of a type parameter is `T[K]`, and TypeScript remembers in that type that what is there
+/// may be `undefined`. Bloodmoon does not, so it refuses this where that could be asked for.
+pub fn Checker.check_open_read(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ty: u32) {
+    if !c.unchecked || !(c.t.kinds[ty] is .Access { .. }) || target_kind(a, id) == 1 { return }
+    let whole = c.base_bound(a, base) ?? base
+    if c.indexes_of(a, whole).len() > 0 || c.element_type(a, whole) is .Some(_) {
+        c.report(id, 0, "Bloodmoon does not support what an index signature gives for a type parameter with `noUncheckedIndexedAccess` yet")
+    }
+}

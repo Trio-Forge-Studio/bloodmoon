@@ -1,0 +1,87 @@
+namespace check
+
+/// Reports a module name with the extension of a TypeScript file, `./a.ts`, that found the file
+/// `file` by it. A type may be imported so.
+pub fn Bound.check_extension(mut b: Bound, a: syntax.Ast, spec: u32, file: u32) {
+    let name = a.spec_text(spec)
+    let ext = for e in [".d.ts", ".ts", ".tsx"] {
+        if name.ends_with(e) { break e }
+    } else {
+        return
+    }
+    // The name of a folder or of a package can end so too.
+    if !(stem(a.files[file].path) == stem(name)) || a.files[a.file_of(spec)].path.ends_with(".d.ts") { return }
+    let only_types = match a.nodes[a.parent(spec)].data {
+        .Import { type_only, .. } | .ImportRequire { type_only, .. } | .ExportList { type_only, .. } | .ExportAll { type_only, .. } => type_only
+        .TImport { .. } => true
+        _ => false
+    }
+    if only_types { return }
+    if ext == ".d.ts" {
+        b.report(spec, 2846, "A declaration file cannot be imported without 'import type'. Did you mean to import an implementation file '${name[0..name.len() - 5]}' instead?")
+    } else {
+        b.report(spec, 5097, "An import path can only end with a '$ext' extension when 'allowImportingTsExtensions' is enabled.")
+    }
+}
+
+/// The last part of a path without the extension of a TypeScript file.
+priv fn stem(path: str) -> str {
+    let name = rojo.base_name(path)
+    for e in [".d.ts", ".ts", ".tsx"] {
+        if name.ends_with(e) { return name[0..name.len() - e.len()].clone() }
+    }
+    name
+}
+
+/// Reports `name` at `id`, which the file `file` that `spec` asks for does not export.
+pub fn Bound.report_missing(mut b: Bound, a: syntax.Ast, id: u32, name: str, spec: u32, file: u32) {
+    let shown = "'\"${a.spec_text(spec)}\"'"
+    if a.nodes[a.parent(id)].data is .Import { .. } {
+        let whole = "'\"${without_ext(a.files[file].path)}\"'"
+        let own = a.text(id)
+        if b.exports[file].at(own) is .Some(_) {
+            b.report(id, 2613, "Module $whole has no default export. Did you mean to use 'import { $own } from ${whole[1..whole.len() - 1]}' instead?")
+        } else {
+            b.report(id, 1192, "Module $whole has no default export.")
+        }
+        return
+    }
+    let names = b.names_of(file)
+    // What `export default` works out is no name to propose.
+    if b.exports[file].at("default") is .Some(i) && b.is_listed(b.exports[file].list[i]) && b.exports[file].list[i].value != NO_SYM && b.syms[b.exports[file].list[i].value].name == "default" {
+        names = [n.clone() for n in names if n != "default"]
+    }
+    if nearest(name, names) is .Some(near) {
+        b.report(id, 2724, "$shown has no exported member named '$name'. Did you mean '$near'?")
+    } else if b.exports[file].at("default") is .Some(_) {
+        b.report(id, 2614, "Module $shown has no exported member '$name'. Did you mean to use 'import $name from ${shown[1..shown.len() - 1]}' instead?")
+    } else if b.files[file].values.contains(name) || b.files[file].types.contains(name) || b.files[file].spaces.contains(name) {
+        if b.other_name(file, name) is .Some(other) {
+            b.report(id, 2460, "Module $shown declares '$name' locally, but it is exported as '$other'.")
+        } else {
+            b.report(id, 2459, "Module $shown declares '$name' locally, but it is not exported.")
+        }
+    } else {
+        b.report(id, 2305, "Module $shown has no exported member '$name'.")
+    }
+}
+
+/// The name by which a file exports what it calls `name` itself.
+priv fn Bound.other_name(b: Bound, file: u32, name: str) -> Option<str> {
+    let own = [b.files[file].values.lookup(name) ?? NO_SYM, b.files[file].types.lookup(name) ?? NO_SYM, b.files[file].spaces.lookup(name) ?? NO_SYM]
+    for e in b.exports[file].list {
+        if e.from is .Some(_) { continue }
+        if (e.value != NO_SYM && e.value == own[0]) || (e.ty != NO_SYM && e.ty == own[1]) || (e.space != NO_SYM && e.space == own[2]) { return .Some(e.name.clone()) }
+    }
+    .None
+}
+
+/// Whether `sym` is a namespace or all that a file exports, here or where it is imported from.
+/// As a value, one that makes a value does not count.
+pub fn Bound.is_space(b: Bound, sym: u32, is_type: bool) -> bool {
+    if b.syms[sym].kind is .Import {
+        let .Some(t) = b.targets.lookup(sym) else { return false }
+        return t.space != NO_SYM && b.syms[t.space].kind is .Namespace | .Module
+    }
+    b.syms[sym].kind is .Namespace || (is_type && b.syms[sym].kind is .Module)
+}
