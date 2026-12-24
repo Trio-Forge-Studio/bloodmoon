@@ -179,7 +179,7 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
         // A literal says something that no member of the union takes.
         if !part && c.is_fresh(from) && c.excess_in(a, .Assign, from, to) is .Some((p, .Some(wanted))) {
             c.tell(a, mut say, c.read_type(p), wanted, 2322)
-            say.step(.Field(c.t.prop_name(p)))
+            say.step(.Field(c.said_name(a, p)))
             // The pair has its own message all the same.
             say.hide -= 1
         } else {
@@ -395,9 +395,9 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
         let given = c.own_type(mine)
         if !c.fits_told(a, given, wanted) {
             c.tell(a, mut say, given, wanted, 2322)
-            return say.step(.Field(c.t.prop_name(p)))
+            return say.step(.Field(c.said_name(a, p)))
         }
-        if mine.opt && !p.opt && c.r.told != Rel.Compare { return c.add_line(a, mut say, 2327, "Property '${c.t.prop_name(p)}' is optional in type '${c.shown_near(a, from)}' but required in type '${c.shown_near(a, to)}'.") }
+        if mine.opt && !p.opt && c.r.told != Rel.Compare { return c.add_line(a, mut say, 2327, "Property '${c.said_name(a, p)}' is optional in type '${c.shown_near(a, from)}' but required in type '${c.shown_near(a, to)}'.") }
     }
     if c.tell_calls(a, mut say, from, to, c.calls_of(a, from), c.calls_of(a, to), false) { return }
     if c.tell_calls(a, mut say, from, to, c.news_of(a, from), c.news_of(a, to), true) { return }
@@ -428,13 +428,22 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
     }
 }
 
+/// The name of a property in a message: with its quotes, when its declaration has any.
+priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
+    let key: Option<u32> = match a.nodes[p.decl].data {
+        .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
+        _ => .None
+    }
+    if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_))) { a.text(k) } else { c.t.prop_name(p) }
+}
+
 /// Says which properties are missing. Whether any is.
 priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) -> bool {
     let missing: Vec<str> = []
     let is_class = c.t.kinds[from] is .ClassOf { .. }
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
-        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.t.prop_name(p)) }
+        if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
     }
     if missing.len() == 0 { return false }
     let called = c.calls_of(a, from).len() > 0
@@ -473,13 +482,13 @@ priv fn Checker.tell_access(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if mine is .Private && theirs is .Private {
         c.add_line(a, mut say, 2442, "Types have separate declarations of a private property '${p.name}'.")
     } else if mine is .Private {
-        c.add_line(a, mut say, 2325, "Property '${p.name}' is private in type '$have' but not in type '$want'.")
+        c.add_line(a, mut say, 2325, "Property '${c.said_name(a, p)}' is private in type '$have' but not in type '$want'.")
     } else if theirs is .Private {
-        c.add_line(a, mut say, 2325, "Property '${p.name}' is private in type '$want' but not in type '$have'.")
+        c.add_line(a, mut say, 2325, "Property '${c.said_name(a, p)}' is private in type '$want' but not in type '$have'.")
     } else if theirs is .Protected {
-        c.add_line(a, mut say, 2443, "Property '${p.name}' is protected but type '$have' is not a class derived from '${c.class_name(a, c.home_of(a, p.decl))}'.")
+        c.add_line(a, mut say, 2443, "Property '${c.said_name(a, p)}' is protected but type '$have' is not a class derived from '${c.class_name(a, c.home_of(a, p.decl))}'.")
     } else {
-        c.add_line(a, mut say, 2444, "Property '${p.name}' is protected in type '$have' but public in type '$want'.")
+        c.add_line(a, mut say, 2444, "Property '${c.said_name(a, p)}' is protected in type '$have' but public in type '$want'.")
     }
 }
 
@@ -565,13 +574,38 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         return c.add_line(a, mut say, 2328, "Types of parameters '${c.param_name(mine, i)}' and '${c.param_name(want, i)}' are incompatible.")
     }
     if c.guard_of(a, want) is .Some(_) {
-        if c.guard_of(a, mine) is .None { c.add_line(a, mut say, 1224, "Signature '${c.shown_sig(a, have, false)}' must be a type predicate.") }
+        if c.guard_of(a, mine) is .None {
+            c.add_line(a, mut say, 1224, "Signature '${c.shown_sig(a, have, false)}' must be a type predicate.")
+        } else {
+            c.tell_guard(a, mut say, mine, want)
+        }
         return
     }
     let wanted = c.ret_of(a, want)
     let given = c.ret_of(a, mine)
     c.tell(a, mut say, given, wanted, 2322)
     say.step(.Returned { given: c.shown_near(a, given), wanted: c.shown_near(a, wanted), bare: c.t.sigs[want].params.len() == 0 && c.t.sigs[have].params.len() == 0, built })
+}
+
+/// Says why what `mine` vouches for is not what `want` does.
+priv fn Checker.tell_guard(mut c: Checker, a: syntax.Ast, mut say: Say, mine: u32, want: u32) {
+    let .Some(given) = c.guard_of(a, mine) else { return }
+    let .Some(asked) = c.guard_of(a, want) else { return }
+    if (given.param == THIS_PARAM) != (asked.param == THIS_PARAM) {
+        c.add_line(a, mut say, 2518, "A 'this'-based type guard is not compatible with a parameter-based type guard.")
+    } else if given.param != asked.param {
+        c.add_line(a, mut say, 1227, "Parameter '${c.param_name(mine, given.param)}' is not in the same position as parameter '${c.param_name(want, asked.param)}'.")
+    } else {
+        c.tell(a, mut say, given.ty, asked.ty, 2322)
+    }
+    let one = c.shown_guard(a, mine, given)
+    let other = c.shown_guard(a, want, asked)
+    c.add_line(a, mut say, 1226, "Type predicate '$one' is not assignable to '$other'.")
+}
+
+priv fn Checker.shown_guard(mut c: Checker, a: syntax.Ast, sig: u32, guard: Guard) -> str {
+    let name = if guard.param == THIS_PARAM { "this" } else { c.param_name(sig, guard.param) }
+    "${if c.t.sigs[sig].ret == VOID { "asserts " } else { "" }}$name is ${c.shown_near(a, guard.ty)}"
 }
 
 priv fn Checker.param_name(c: Checker, sig: u32, i: u64) -> str {
@@ -605,7 +639,7 @@ priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
             let by = c.key_type(p)
             if !c.key_applies(a, by, want.key) || c.fits_told(a, given, want.ty) { continue }
             c.tell(a, mut say, given, want.ty, 2322)
-            return c.add_line(a, mut say, 2530, "Property '${c.t.prop_name(p)}' is incompatible with index signature.")
+            return c.add_line(a, mut say, 2530, "Property '${c.said_name(a, p)}' is incompatible with index signature.")
         }
         if c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(given) && !c.fits_told(a, given, want.ty) {
             c.tell(a, mut say, given, want.ty, 2322)

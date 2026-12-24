@@ -279,7 +279,11 @@ pub fn Checker.is_constant_reference(c: Checker, a: syntax.Ast, id: u32) -> bool
 }
 
 pub fn Checker.is_readonly_access(c: Checker, a: syntax.Ast, id: u32) -> bool {
-    let .Some(decl) = c.node_prop.lookup(id) else { return false }
+    let .Some(decl) = c.node_prop.lookup(id) else {
+        // A place of a tuple is declared nowhere.
+        let .Index { object, index, .. } = a.nodes[id].data else { return false }
+        return a.nodes[index].data is .Num(_) && c.t.kinds[c.node_ty[object]] is .Tuple { form, .. } && c.t.forms[form].readonly
+    }
     match a.nodes[decl].data {
         .MField { readonly: true, .. } | .EnumMember { .. } => true
         .CField { mods, .. } | .Param { mods, .. } => mods.readonly
@@ -487,6 +491,11 @@ priv fn Checker.at_assignment(mut c: Checker, q: Query, a: syntax.Ast, at: u32, 
         // What a function is given counts from its declaration on.
         if declares_function(a, node) { return .Some(c.type_at(q, a, prev)) }
         return .Some(Answer { ty: q.declared, partial: sure })
+    }
+    // `for (const k in x.a)`: what has keys is there.
+    if keys_source(a, node) is .Some(expr) && (c.matches(a, q.reference, expr) || c.chain_holds(a, expr, q.reference)) {
+        let was = c.type_at(q, a, prev)
+        return .Some(Answer { ty: c.non_null(c.final_array(a, was.ty)), partial: sure })
     }
     .None
 }
