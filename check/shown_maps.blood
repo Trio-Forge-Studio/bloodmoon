@@ -1,0 +1,62 @@
+namespace check
+
+// How an error writes a mapped type whose keys wait for a type parameter.
+
+/// `{ readonly [name in keys as renamed]?: value }`.
+pub struct MapParts {
+    pub name: str
+    pub keys: u32
+    /// `keyof keys` instead of `keys`.
+    pub lists: bool
+    pub renamed: Option<u32>
+    pub value: u32
+    /// The marks as they were written, such as `+readonly ` and `-?`.
+    pub readonly: str
+    pub opt: str
+}
+
+/// What showing the mapped type `ty` needs. Answers the types in it.
+pub fn Checker.map_parts(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let .Mapped { node, args } = c.t.kinds[ty].clone() else { return [] }
+    let .TMapped { param, renamed, .. } = a.nodes[node].data else { return [] }
+    let root = c.map_root(a, node)
+    let value = c.mapped_value(a, root, args, root.key, false)
+    if root.opt is .Add { value = c.t.union([value, UNDEFINED]) }
+    let keys = c.map_keys(a, ty)
+    if root.lists && root.from is .Some(from) { keys = c.subst(a, from, root.outer, args) }
+    let name = c.map_name(a, ty)
+    let text = a.files[a.file_of(node)].text
+    let front = text[a.nodes[node].start.to_u64()..a.nodes[param].start.to_u64()]
+    let behind = text[a.nodes[renamed ?? param].end.to_u64()..a.nodes[node].end.to_u64()]
+    let parts = MapParts {
+        name: c.b.syms[c.name_sym(a, param)].name.clone()
+        keys
+        lists: root.lists
+        renamed: name
+        value
+        readonly: match root.readonly {
+            .Keep => ""
+            .Add => if front.contains("+readonly") { "+readonly " } else { "readonly " }
+            .Remove => "-readonly "
+        }
+        opt: match root.opt {
+            .Keep => ""
+            .Add => if behind[0..behind.find(":") ?? behind.len()].contains("+") { "+?" } else { "?" }
+            .Remove => "-?"
+        }
+    }
+    c.t.maps.insert(ty, move parts)
+    let out = [keys, value]
+    if name is .Some(n) { out.push(n) }
+    out
+}
+
+/// A mapped type as it is written.
+pub fn Types.map_text(t: Types, p: MapParts, mut room: Room) -> str {
+    let keys = if p.lists { "keyof ${t.show_keyed(p.keys, mut room)}" } else { t.show_at(p.keys, mut room) }
+    room.take_name(p.name)
+    let name = if p.renamed is .Some(n) { " as ${t.show_at(n, mut room)}" } else { "" }
+    let value = t.show_at(p.value, mut room)
+    room.used += 10
+    "{ ${p.readonly}[${p.name} in $keys$name]${p.opt}: $value; }"
+}

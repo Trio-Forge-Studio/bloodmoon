@@ -45,11 +45,11 @@ const x: number = uses.status;
 const x: number = uses.dir;
 const x: number = uses.pick;
 if (tag === other) print(1);
-function f<T>(x: Item<T>) { const y: number = x; } // wording: the lines that say why
+function f<T>(x: Item<T>) { const y: number = x; }
 function f<T>(x: Loose<T>) { const y: number = x; }
 function f<T>(x: Maybe<T>) { const y: number = x; }
 function f<T extends Part>(x: keyof T) { const y: number = x; }
-async function f<T>(x: T) { const y: number = await x; } // wording: the lines that say why
+async function f<T>(x: T) { const y: number = await x; }
 function f(d: Dir) { if (d === "up") print(1); }
 function f(d: Maybe<Dir>) { if (d) { const y: number = d; } }
 function f(d: Dir) { if (d !== "left") { const y: number = d; } }

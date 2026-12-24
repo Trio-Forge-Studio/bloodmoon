@@ -136,7 +136,7 @@ pub fn Checker.taken_apart(mut c: Checker, a: syntax.Ast, pattern: u32, ty: u32,
         }
     }
     let shown = if source is .Some(s) && c.t.widen(c.node_ty[s]) == ty { c.node_ty[s] } else { ty }
-    c.report(pattern, 2488, "Type '${c.shown(a, shown)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+    c.no_iterator(a, pattern, shown)
     if c.is_never(ty) { NEVER } else { ANY }
 }
 
@@ -301,8 +301,19 @@ priv fn Checker.lost_parts(mut c: Checker, a: syntax.Ast, props: Vec<u32>, given
     }
 }
 
-/// What the item under `key` of an object pattern gets from `ty`.
+/// What the item under `key` of an object pattern gets from `ty`. What is wrong with a property
+/// is said of its key.
 pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key: u32, source: Option<u32>, has_default: bool) -> u32 {
+    let before = c.diags.len()
+    let out = c.part_under(a, node, ty, key, source, has_default)
+    if a.nodes[key].data is .Computed(_) { return out }
+    for i in before..c.diags.len() {
+        if c.diags[i].node == node { c.diags[i].node = key }
+    }
+    out
+}
+
+priv fn Checker.part_under(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key: u32, source: Option<u32>, has_default: bool) -> u32 {
     if c.is_never(ty) { return NEVER }
     match a.nodes[key].data {
         .Computed(expr) => {

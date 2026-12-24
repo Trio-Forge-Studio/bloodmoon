@@ -141,7 +141,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     for i in 0..c.node_ty.len() {
         let ty = c.node_ty[i]
         if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } {
-            let _ = c.base_bound(a, ty)
+            if c.base_bound(a, ty) is .None && c.t.kinds[ty] is .Cond { .. } && c.like_array(a, ty) && c.list_bound(a, ty) is .Some(list) { c.ops.lists.insert(ty, list) }
             c.note_bare_maps(a, ty)
         }
     }
@@ -154,6 +154,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     for d in c.f.circles.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
+    c.say_once(a)
 }
 
 pub fn Checker.array_of(mut c: Checker, elem: u32) -> u32 { c.t.reference(c.array_sym, "Array", [elem]) }
@@ -503,7 +504,7 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
     let .Ref { name, sym, .. } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib && (name == "Array" || name == "ReadonlyArray" || name == "TemplateStringsArray" || name == "ReadVoxelsArray") { return true }
     for base in c.bases.lookup(sym) ?? [] {
-        if c.is_array(base) { return true }
+        if c.is_array(base) || (c.t.kinds[base] is .Inter(items) && items.any({ i => c.is_array(i) })) { return true }
     }
     false
 }
@@ -598,7 +599,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             } else if c.iterated(a, there) is .Some(e) {
                 elem = e
             } else {
-                c.report(expr, 2488, "Type '${c.shown(a, there)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+                c.no_iterator(a, expr, there)
             }
             c.check_sent(a, expr, there, 2763)
             if a.nodes[init].data is .Var { .. } {
@@ -648,7 +649,8 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
             if ty != UNDEFINED && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
-                c.report(e, 2678, "Type '${c.show_given(a, ty, subject)}' is not comparable to type '${c.shown(a, subject)}'.")
+                let why = c.explain_compared(a, ty, subject, 2678)
+                c.report(e, 2678, why.1.clone())
             }
         }
         c.statements(a, stmts)
@@ -735,7 +737,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let held = c.regular_object(c.base_literal(from))
             let wide = c.widened(a, held)
             if !c.related(a, .Compare, to, wide) && !c.related(a, .Compare, held, to) {
-                c.report(id, 2352, "Conversion of type '${c.shown(a, held)}' to type '${c.shown(a, to)}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.")
+                let why = c.explain_compared(a, held, to, 2352)
+                c.report(id, 2352, why.1.clone())
             }
             to
         }
@@ -970,19 +973,26 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
         .Void => UNDEFINED
         .Delete => {
             // Its declared type decides, whatever was written to it since.
+            let is_named = false
             if a.nodes[a.skip_down(expr)].data is .Member { object, name, .. } {
                 let owner = c.non_null(c.node_ty[object])
-                if c.prop(a, owner, name) is .Some(p) { ty = c.read_type(p) }
+                if c.prop(a, owner, name) is .Some(p) {
+                    ty = c.read_type(p)
+                    is_named = true
+                }
             } else if a.nodes[a.skip_down(expr)].data is .Index { object, index, .. } && a.nodes[a.skip_down(index)].data is .Str(raw) {
                 let owner = c.non_null(c.node_ty[object])
-                if c.prop(a, owner, raw) is .Some(p) { ty = c.read_type(p) }
+                if c.prop(a, owner, raw) is .Some(p) {
+                    ty = c.read_type(p)
+                    is_named = true
+                }
             }
             let gone = expr
             while a.nodes[gone].data is .Paren(inner) { gone = inner }
             if a.nodes[expr].data is .Ident(_) { c.report(expr, 1102, "'delete' cannot be called on an identifier in strict mode.") }
             if !(a.nodes[gone].data is .Member { .. } | .Index { .. }) {
                 c.report(gone, 2703, "The operand of a 'delete' operator must be a property reference.")
-            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None {
+            } else if c.deletable(a, gone) && c.has_symbol(a, gone) && !(c.t.kinds[ty] is .Any | .Unknown | .Never) && !c.is_nullish(ty) && (is_named || c.string_index(a, c.node_ty[a.children(gone)[0]]) is .None) {
                 c.report(gone, 2790, "The operand of a 'delete' operator must be optional.")
             }
             BOOL
@@ -1174,7 +1184,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     }
     if c.writes_chain(a, left, 2779) { return result }
     // What it changes is read for this, so what it holds now is what counts, widened.
-    let takes = c.base_literal(now)
+    let takes = if cast { now } else { c.base_literal(now) }
     if !cast && a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
         if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }

@@ -67,6 +67,7 @@ pub fn Checker.keyof_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Later(_) => ty
+        .Any if ty == WILD => WILD
         .Any | .Never => ANY_KEY
         .Unknown => NEVER
         .Param { .. } | .Access { .. } | .Cond { .. } => c.t.keyof(ty)
@@ -104,6 +105,7 @@ priv fn Checker.is_key_like(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 
 /// `object[index]`, or nothing when there is no such member.
 pub fn Checker.access(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> {
+    if object == WILD || index == WILD { return .Some(WILD) }
     c.fill_early(a, object)
     if c.t.kinds[object] is .Later(_) { return .Some(object) }
     if c.t.kinds[index] is .Later(_) { return .Some(index) }
@@ -339,6 +341,17 @@ pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     }
     if c.t.kinds[object] is .Mapped { .. } && c.is_generic_mapped(a, object) { return c.mapped_at(a, object, index) }
     .None
+}
+
+/// An indexed access worked out as far as it goes; other types as they are.
+pub fn Checker.simplest(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let now = ty
+    for _ in 0..5 {
+        let .Some(next) = c.simpler(a, now) else { break }
+        if next == now { break }
+        now = next
+    }
+    now
 }
 
 /// The bound of `ty` one step up, as TypeScript's `getConstraintOfType`.

@@ -91,7 +91,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
                 types.push(elem)
                 form.flags.push(.Rest)
             } else {
-                c.report(expr, 2488, "Type '${c.shown(a, list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+                c.no_iterator(a, expr, list)
                 types.push(ANY)
                 form.flags.push(.Rest)
             }
@@ -114,8 +114,15 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
     c.t.as_written(c.array_of(c.widest_of(a, types)))
 }
 
+/// The bound of `ty` for who asks whether it is a list. A conditional type that is its own
+/// bound is still one of its two branches: `Parameters<T>` is always a list.
+pub fn Checker.list_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if c.base_bound(a, ty) is .Some(limit) { return .Some(limit) }
+    if c.t.kinds[ty] is .Cond { .. } { .Some(c.either_way(a, ty)) } else { .None }
+}
+
 /// Whether `ty` is an array or a tuple, or a type parameter that must be one.
-priv fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+pub fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Union(items) => {
@@ -131,7 +138,7 @@ priv fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
             false
         }
         .Param { .. } | .Access { .. } | .Cond { .. } | .Mapped { .. } => {
-            let .Some(limit) = c.base_bound(a, ty) else { return false }
+            let .Some(limit) = c.list_bound(a, ty) else { return false }
             limit != ty && c.like_array(a, limit)
         }
         _ => c.is_array(ty)

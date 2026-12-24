@@ -121,11 +121,9 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
                 return true
             }
             if target is .Cond { node: other, .. } && c.conds_fit(a, from, node, to, other) { return true }
-            if c.spread_bound(a, from) is .Some(limit) && c.fits_from(a, limit, to) { return true }
+            if c.spread_bound(a, from) is .Some(limit) && limit != from && c.fits_from(a, limit, to) { return true }
             // It is one of the two. A cast asks only whether one of them would do.
-            let yes = c.taken(a, from)
-            let no = c.branches(a, from).1
-            let either = if yes == ANY { no } else if no == ANY { yes } else { c.t.union([yes, no]) }
+            let either = c.either_way(a, from)
             c.fits_from(a, either, to)
         }
         _ => false
@@ -219,13 +217,30 @@ pub fn Checker.maps_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bo
     let .Mapped { node: other, .. } = target else { return false }
     let mine = c.map_root(a, node)
     let theirs = c.map_root(a, other)
-    if opt_state(mine) > opt_state(theirs) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
+    if (c.r.now.rel != Rel.Compare && opt_state(mine) > opt_state(theirs)) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
     let have = c.map_keys(a, from)
     let want = c.map_keys(a, to)
     if !c.fits(a, want, have) { return false }
     let .Some(given) = c.mapped_at(a, from, theirs.key) else { return node == other && have == want }
     let .Some(slot) = c.mapped_at(a, to, theirs.key) else { return false }
     c.fits(a, given, slot)
+}
+
+/// What does not fit between two mapped types whose keys are not known: the keys, or else what
+/// they hold.
+pub fn Checker.unlike_in_maps(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<(u32, u32)> {
+    let source = c.t.kinds[from].clone()
+    let target = c.t.kinds[to].clone()
+    let .Mapped { node, .. } = source else { return .None }
+    let .Mapped { node: other, .. } = target else { return .None }
+    let theirs = c.map_root(a, other)
+    if !c.is_generic_mapped(a, from) || opt_state(c.map_root(a, node)) > opt_state(theirs) { return .None }
+    let have = c.map_keys(a, from)
+    let want = c.map_keys(a, to)
+    if !c.assignable(a, want, have) { return .Some((want, have)) }
+    let .Some(given) = c.mapped_at(a, from, theirs.key) else { return .None }
+    let .Some(slot) = c.mapped_at(a, to, theirs.key) else { return .None }
+    .Some((given, slot))
 }
 
 /// Whether two mapped types whose keys are not known are the same.

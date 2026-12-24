@@ -181,17 +181,17 @@ declare const methodAny: Method<string | number>;
 { const f = <T extends Point>(): T => ({ x: 1, y: 2 }); print(f); }
 { const f = <T extends Point>(x: T): Point => x; print(f); }
 { const f = <T extends Point>(x: T): { x: string } => x; print(f); }
-{ print(point as Named); } // wording: the lines that say why
+{ print(point as Named); }
 { print(point as { x: number }); }
 { print(point as { x: number; y: number; z: number }); }
-{ print(point as { x: string }); } // wording: the lines under the message
+{ print(point as { x: string }); }
 { print({ x: 1 } as Point); }
-{ print({ x: "a" } as Point); } // wording: the lines that say why
+{ print({ x: "a" } as Point); }
 { print(text as "a"); }
 { print("a" as "b"); }
 { print(1 as string); }
 { print(either as string); }
-{ print(numbers as string[]); } // wording: the lines that say why
+{ print(numbers as string[]); }
 { print(shape as { kind: "circle"; radius: number }); }
 { print(shape as { kind: "oval" }); } // wording: the lines under the message
 { print({ x: 1 } satisfies Point); }
