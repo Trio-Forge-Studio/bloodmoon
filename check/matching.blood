@@ -717,6 +717,24 @@ priv fn Checker.match_middle(mut c: Checker, a: syntax.Ast, items: Vec<u32>, for
         return
     }
     let second = c.t.elem(want, front + 1)
+    if first is .Variadic && second is .Variadic {
+        // The arguments of the call say where the first one ends.
+        let .Some(at) = m.found.find_index({ f => f.param == wanted[front] }) else { return }
+        let .Some(size) = m.found[at].arity else { return }
+        let n = items.len()
+        let first_end = std.num.clamp(if size > back { size - back } else { 0 }, front, std.num.max(front, n))
+        let second_from = std.num.min(front + size, std.num.max(front, stop))
+        c.match_in(a, c.tuple_slice(a, items, form, front, first_end), wanted[front], mut m)
+        let left = c.tuple_slice(a, items, form, second_from, std.num.max(second_from, stop))
+        if front + size > c.tuple_fixed(items, form) {
+            // Its rest gives the second one as much as it takes.
+            for i in 0..n {
+                if c.t.elem(form, i) is .Rest { left = c.array_of(items[i]) }
+            }
+        }
+        c.match_in(a, left, wanted[front + 1], mut m)
+        return
+    }
     let sized: Option<u64> = .None
     if first is .Variadic && second is .Rest { sized = c.tuple_size(a, wanted[front]) }
     if first is .Rest && second is .Variadic { sized = c.tuple_size(a, wanted[front + 1]) }

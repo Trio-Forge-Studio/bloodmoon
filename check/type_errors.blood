@@ -76,14 +76,19 @@ priv fn Checker.unbound(mut c: Checker, a: syntax.Ast, node: u32, given: u32, li
 /// Reports the first of `args` that does not fit the bound of its parameter.
 priv fn Checker.check_args(mut c: Checker, a: syntax.Ast, formal: Vec<u32>, args: Vec<u32>) {
     let actual: Vec<u32> = []
-    for i in args { actual.push(c.type_node(a, i)) }
+    let known: Vec<u32> = []
+    for i in args {
+        actual.push(c.type_node(a, i))
+        known.push(c.known_type(a, i))
+    }
     for i in 0..args.len() {
         if i >= formal.len() { return }
         let kind = c.t.kinds[formal[i]].clone()
         let .Param { bound: .Some(b), .. } = kind else { continue }
         let limit = c.subst(a, b, formal, actual)
-        let given = c.known_type(a, args[i])
-        if !c.assignable(a, given, limit) {
+        if !c.assignable(a, known[i], limit) {
+            // `keyof E` has the keys that a conditional type around it says `E` has.
+            if !(c.t.kinds[b] is .Param { .. }) && known != actual && c.assignable(a, known[i], c.subst(a, b, formal, known)) { continue }
             c.unbound(a, args[i], actual[i], limit)
             return
         }

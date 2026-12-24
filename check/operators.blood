@@ -121,9 +121,23 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if c.is_key_like(a, index) {
         if object == NEVER { return .Some(NEVER) }
         if c.index_for(a, object, index) is .Some(i) { return .Some(i.ty) }
+        // Nobody may write it, but the bound of a `keyof T` has symbols in it.
+        if c.t.is_symbol(index) && c.index_for(a, object, STR) is .Some(i) { return .Some(i.ty) }
         return .None
     }
     if index == ANY { .Some(ANY) } else { .None }
+}
+
+/// Whether `object[index]` asks for a symbol where there is only a signature by string, which
+/// is an error where it is written.
+pub fn Checker.bars_symbol(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> bool {
+    if c.is_generic(a, object) || c.is_generic_index(a, index) || object == ANY { return false }
+    for p in c.t.parts(index) {
+        if !c.t.is_symbol(p) { continue }
+        if c.key_from(p) is .Some(named) && c.prop(a, object, named.0) is .Some(_) { continue }
+        if c.index_for(a, object, p) is .None { return true }
+    }
+    false
 }
 
 /// What `object[by]` gives whatever `by` is, where `object` has an index signature by string
