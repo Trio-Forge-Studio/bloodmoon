@@ -221,6 +221,40 @@ local function elements()
 	local second = _binding[2]
 	print(first, second, copied(1, 2)[2] + 1)
 end
+local function resolved(content)
+	return if content == "" then nil else content
+end
+local function bounded()
+	local _exp = { "a", "bc" }
+	local _arg0 = function(content)
+		return resolved(content)
+	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue = table.create(#_exp)
+	for _k, _v in _exp do
+		_newValue[_k] = _arg0(_v, _k - 1, _exp)
+	end
+	-- ▲ ReadonlyArray.map ▲
+	local paths = _newValue
+	print(#paths[2], table.find(paths, "a") ~= nil)
+	local _exp_1 = { "", "bc" }
+	local _arg0_1 = function(content)
+		return resolved(content)
+	end
+	-- ▼ ReadonlyArray.mapFiltered ▼
+	local _newValue_1 = {}
+	local _length = 0
+	for _k, _v in _exp_1 do
+		local _result = _arg0_1(_v, _k - 1, _exp_1)
+		if _result ~= nil then
+			_length += 1
+			_newValue_1[_length] = _result
+		end
+	end
+	-- ▲ ReadonlyArray.mapFiltered ▲
+	local maybe = _newValue_1
+	print(#maybe[1])
+end
 return {
 	functions = functions,
 	classes = classes,
@@ -228,4 +262,5 @@ return {
 	wanted = wanted,
 	keyed = keyed,
 	elements = elements,
+	bounded = bounded,
 }

@@ -132,3 +132,13 @@ export function elements() {
 	const [first, second] = copied(1, "b");
 	print(first, second, copied(1, 2)[1] + 1);
 }
+
+function resolved<P extends string>(content: string): P | undefined {
+	return content === "" ? undefined : (content as P);
+}
+export function bounded() {
+	const paths = ["a", "bc"].map((content) => resolved(content)!);
+	print(paths[1].size(), paths.includes("a"));
+	const maybe = ["", "bc"].mapFiltered((content) => resolved(content));
+	print(maybe[0].size());
+}

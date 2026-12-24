@@ -11,3 +11,5 @@ function f<A, B, C>(g: (a: A) => B, h: (b: B) => C): (a: A) => C { return (a) =>
 function p<A extends [unknown, ...unknown[]]>(...a: A): A { return a; } const q: [string, number] = p(1, "a");
 // ---
 interface P<T> { map<V>(f: (t: T) => V): P<V>; or(): T; } class M<T> { map<U>() { return new M<U>(); } or(): T { return undefined!; } } const p: P<string> = new M<number>();
+// ---
+declare function r<P extends string>(c: string): P | undefined; declare const cs: string[]; const a: number = cs.map((c) => r(c)!); const b: number = cs.map((c) => r(c));
