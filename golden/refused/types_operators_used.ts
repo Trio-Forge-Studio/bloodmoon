@@ -137,3 +137,7 @@ type Ev = { join: [Player]; leave: [Player, string]; tick: [] };⏎class Emitter
 type Ev = { join: [Player]; leave: [Player, string]; tick: [] };⏎class Emitter<E extends { [K in keyof E]: unknown[] }> { private h = {} as { [K in keyof E]?: Array<(...a: E[K]) => void> };⏎  on<K extends keyof E>(k: K, f: (...a: E[K]) => void) { const l = (this.h[k] ??= []); l.push(f); return this; }⏎  emit<K extends keyof E>(k: K, ...a: E[K]) { this.h[k]?.forEach(f => f(...a)); } }⏎const em = new Emitter<Ev>(); em.emit("join");
 // ---
 type Ev = { join: [Player]; leave: [Player, string]; tick: [] };⏎class Emitter<E extends { [K in keyof E]: unknown[] }> { private h = {} as { [K in keyof E]?: Array<(...a: E[K]) => void> };⏎  on<K extends keyof E>(k: K, f: (...a: E[K]) => void) { const l = (this.h[k] ??= []); l.push(f); return this; }⏎  emit<K extends keyof E>(k: K, ...a: E[K]) { this.h[k]?.forEach(f => f(...a)); } }⏎const em = new Emitter<Ev>(); em.on("nope", () => {});
+// ---
+declare const b: Button; b.clicked();⏎type Widget<T extends { Events?: object }> = { parent: 1; } & T["Events"];⏎type Button = Widget<B>; type Evs<T extends object> = { Events: T }; type Hov = { hovered: 1 };⏎type B = { A: 1 } & Evs<Hov & { clicked: () => boolean }>;
+// ---
+declare const b: Button; b.closed();⏎type Widget<T extends { Events?: object }> = { parent: 1; } & T["Events"];⏎type Button = Widget<B>; type Evs<T extends object> = { Events: T }; type Hov = { hovered: 1 };⏎type B = { A: 1 } & Evs<Hov & { clicked: () => boolean }>;
