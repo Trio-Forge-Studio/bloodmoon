@@ -8,6 +8,8 @@
 //   --skip WORD  leave `destructured`, `class`, `slow` (async and generators), `space` (namespaces) or `try` out; can repeat
 //   --refused    write a wrong type now and then, and look at what roblox-ts refuses: each such
 //                statement goes back alone into the rest of its program
+//   --bindings   cross what binds a name with what copies its value, a pair for each seed; --all
+//                goes through every pair in order, from the one --seed says
 //   --comments   put comments and line breaks between tokens
 //   --fixtures   change the fixtures of `golden/` a little instead of generating
 //   --broken     damage the fixtures, and only look for crashes
@@ -17,8 +19,9 @@ import { parseArgs } from "node:util";
 import { compile, ts, typed } from "./oracle.mjs";
 import { program, sprinkle } from "./gen.mjs";
 import { damage, mutate } from "./mutate.mjs";
+import { binding, modules, pairs } from "./bindings.mjs";
 import { shrink } from "./shrink.mjs";
-import { run } from "./bloodmoon.mjs";
+import { build, run } from "./bloodmoon.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	seed: { type: "string", default: "1" },
@@ -29,13 +32,15 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 	depth: { type: "string", default: "4" },
 	skip: { type: "string", multiple: true, default: [] },
 	refused: { type: "boolean", default: false },
+	bindings: { type: "boolean", default: false },
+	all: { type: "boolean", default: false },
 	comments: { type: "boolean", default: false },
 	fixtures: { type: "boolean", default: false },
 	broken: { type: "boolean", default: false },
 	raw: { type: "boolean", default: false },
 } });
 const until = Date.now() + 1000 * +values.seconds;
-const GROUP = 40;
+const GROUP = values.bindings ? 300 : 40;
 
 const plain = text => text.split("\n")[0].replace(/'[^']*'/g, "'…'").replace(/`[^`]*`/g, "`…`");
 
@@ -48,11 +53,21 @@ function verdict(theirs, ours) {
 	return theirs.code === ours.code ? undefined : "output";
 }
 
+const PROJECT = { ext: ".tsx", modules };
+const stock = texts => compile(texts, values.bindings ? PROJECT : {});
+/** Bloodmoon's side. Those that import have to be built together, where roblox-ts takes them. */
+function own(texts, theirs) {
+	if (!values.bindings) return run(texts);
+	const built = build(texts.filter((_, i) => theirs[i].code !== undefined), PROJECT);
+	const alone = run(texts.filter((_, i) => theirs[i].code === undefined));
+	return theirs.map(t => (t.code !== undefined ? built.shift() : alone.shift()));
+}
+
 /** Whether each program shows `kind`. Asks Bloodmoon only when roblox-ts's side of it fits. */
 function shows(texts, kind) {
-	const theirs = compile(texts);
+	const theirs = stock(texts);
 	const fits = theirs.map(t => kind.startsWith("crash") || (t.code !== undefined) !== kind.startsWith("accepted"));
-	const ours = run(texts.filter((_, i) => fits[i]));
+	const ours = own(texts.filter((_, i) => fits[i]), theirs.filter((_, i) => fits[i]));
 	let next = 0;
 	return texts.map((_, i) => fits[i] && verdict(theirs[i], ours[next++]) === kind);
 }
@@ -95,8 +110,8 @@ let compared = 0;
 let taken = 0;
 function check(texts, names) {
 	// Broken programs have nothing to compare; roblox-ts's side only says whether it takes them.
-	const theirs = values.broken ? texts.map(() => ({ crash: "not asked" })) : compile(texts);
-	const ours = run(texts);
+	const theirs = values.broken ? texts.map(() => ({ crash: "not asked" })) : stock(texts);
+	const ours = own(texts, theirs);
 	for (let i = 0; i < texts.length; i++) {
 		compared++;
 		if (theirs[i].code !== undefined) taken++;
@@ -109,8 +124,8 @@ function check(texts, names) {
 		const small = values.raw ? texts[i] : shrink(ts, texts[i], tried => shows(tried, kind), until);
 		if (group.cases.has(small)) continue;
 		group.cases.add(small);
-		const [left] = compile([small]);
-		const [right] = run([small]);
+		const [left] = stock([small]);
+		const [right] = own([small], [left]);
 		// The shared declarations only matter when they are what is left.
 		console.log(`==== ${names[i]}: ${kind}\n${small.replace(/^(interface O |declare function \w+\(\.\.\.xs: unknown).*\n/gm, "")}`);
 		if (kind === "output") {
@@ -131,6 +146,12 @@ if (positionals.length > 0) {
 			check(seeds.map(seed => (values.broken ? damage(ts, seed) : mutate(ts, typed, seed))), seeds.map(seed => `seed ${seed}`));
 			continue;
 		}
+		if (values.bindings) {
+			// 7919 is prime, so that a short run already sees every part of the table.
+			const made = seeds.map(seed => binding(values.all ? seed : seed * 7919, seed));
+			check(made.map(m => m.text), made.map((m, i) => `seed ${seeds[i]}, ${m.about}`));
+			continue;
+		}
 		const made = seeds.map(seed => {
 			const p = program(seed, { size: +values.size, depth: +values.depth, skip: values.skip, wrong: values.refused ? 0.02 : 0 });
 			if (values.comments) p.statements = p.statements.map((s, i) => sprinkle(ts, s, seed * 31 + i, 0.08));
@@ -142,5 +163,5 @@ if (positionals.length > 0) {
 		else check(left.map(whole), seeds.map(seed => `seed ${seed}`));
 	}
 }
-console.log(`compared ${compared} programs, ${taken} of which roblox-ts takes`);
+console.log(`compared ${compared} programs, ${taken} of which roblox-ts takes${values.bindings ? `, of ${pairs} pairs` : ""}`);
 for (const [kind, { count }] of [...seen].sort((x, y) => y[1].count - x[1].count)) console.log(`${count}\t${kind}`);

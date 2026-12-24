@@ -507,6 +507,17 @@ priv fn in_default_of(a: syntax.Ast, id: u32, name: u32) -> bool {
     false
 }
 
+/// Whether `id` is anywhere in a parameter. roblox-ts declares nothing early there, not even
+/// what a function in a default declares for itself.
+priv fn in_param(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        if a.nodes[at].data is .Param { .. } { return true }
+        at = a.parent(at)
+    }
+    false
+}
+
 /// Declares a variable early when `id` reads it before its declaration.
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
@@ -518,7 +529,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         // A default can make a function that reads a name the loop declares after it.
         let name = l.c.b.syms[sym].decls[0]
         if a.nodes[name].data is .PatItem { name: inner, .. } { name = inner }
-        if a.within(id, statement) && (a.nodes[id].start < a.nodes[name].start || in_default_of(a, id, name)) { let _ = l.hoisted.insert(sym) }
+        if !in_param(a, name) && a.within(id, statement) && (a.nodes[id].start < a.nodes[name].start || in_default_of(a, id, name)) { let _ = l.hoisted.insert(sym) }
         return
     }
     if !(a.nodes[block].data is .File(_) | .Block(_) | .Case { .. }) { return }
@@ -539,6 +550,7 @@ pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
         while up != statement && !(a.nodes[up].data is .Func { .. }) { up = a.parent(up) }
         if up == statement && a.nodes[statement].data is .Var { .. } { return }
     }
+    if in_param(a, statement) { return }
     let _ = l.hoisted.insert(sym)
     l.hoist_at(at, sym)
 }

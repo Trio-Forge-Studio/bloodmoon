@@ -50,10 +50,12 @@ export function typed(programs) {
 
 /**
  * What roblox-ts makes of each program: `{ code }`, or `{ problems, crash }`.
- * A problem has the place it starts at and its text.
+ * A problem has the place it starts at and its text. `modules` are files the programs import.
  */
-export function compile(programs) {
-	texts = new Map(programs.map((text, i) => [slashes(path.join(src, `p${i}.ts`)), text]));
+export function compile(programs, { ext = ".ts", modules = {} } = {}) {
+	texts = new Map(programs.map((text, i) => [slashes(path.join(src, `p${i}${ext}`)), text]));
+	const files = [...texts.keys()];
+	for (const [name, text] of Object.entries(modules)) texts.set(slashes(path.join(src, name)), text);
 	const program = ts.createProgram([...texts.keys()], options, host);
 	const checker = program.getTypeChecker();
 	const services = createTransformServices(checker);
@@ -61,7 +63,7 @@ export function compile(programs) {
 	const translator = new PathTranslator(src, options.outDir, undefined, false, true);
 	const roots = options.typeRoots.map(RojoResolver.synthetic);
 	const mapping = createNodeModulesPathMapping(options.typeRoots);
-	return [...texts.keys()].map(file => {
+	return files.map(file => {
 		const source = program.getSourceFile(file);
 		let code;
 		let crash;

@@ -12,7 +12,7 @@ export function random(seed) {
 	};
 }
 
-const PRELUDE = `interface O { n: number; s?: string; b?: boolean; z?: number; o?: O; xs: number[]; ss?: string[]; f: (x: number) => number; g?: (x: number) => number; m(x: number): number; k?(x: number, y?: number): number | undefined; [key: number]: string }
+export const PRELUDE = `interface O { n: number; s?: string; b?: boolean; z?: number; o?: O; xs: number[]; ss?: string[]; f: (x: number) => number; g?: (x: number) => number; m(x: number): number; k?(x: number, y?: number): number | undefined; [key: number]: string }
 interface K { n: number; s?: string; m(x: number): number }
 declare enum E { A, B = 5, C }
 declare function pn(...xs: unknown[]): Promise<number>;
