@@ -149,6 +149,10 @@ since the output is
 defined to be its own: `CE.A.method()` on a `const enum` reads a table that is not there, and so
 does the bare name of a member in a computed initializer.
 
+Not planned: four cases of roblox-ts's own tests (`compiler-transformer-invalidSource/3.tsx` to `6.tsx`)
+hold code that compiles only under `@ts-nocheck`. roblox-ts and Bloodmoon both refuse that comment in a
+project, so Bloodmoon refuses the four with an error at their place, and `golden/conformance.txt` counts them apart.
+
 Anything unsupported is an error with its place in the source, never wrong Luau.
 
 ## Problems

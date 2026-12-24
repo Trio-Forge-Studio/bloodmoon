@@ -234,9 +234,9 @@ const wantedOf = f => {
 	return { refused, text: fs.readFileSync(refused ? `${base}.txt` : `${base}.luau`, "utf8") };
 };
 
-/// What stays different, and why. It is not counted as wrong.
+/// What stays different and is not planned, and why. It is counted apart, not as wrong.
 const ON_PURPOSE = [
-	[/compiler-transformer-invalidSource\/[3-6]\.tsx$/, "it only compiles under `@ts-nocheck`, which roblox-ts refuses in a real project"],
+	[/compiler-transformer-invalidSource\/[3-6]\.tsx$/, "not planned: it only compiles under `@ts-nocheck`, which roblox-ts and Bloodmoon refuse in a project"],
 ];
 const judge = f => {
 	const found = compare(f);

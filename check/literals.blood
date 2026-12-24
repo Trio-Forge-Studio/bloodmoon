@@ -155,7 +155,7 @@ pub fn Checker.add_site(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, want:
 }
 
 /// Whether the type of `expr` alone can tell the members of a union apart.
-priv fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
+pub fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
     match a.nodes[expr].data {
         .Str(_) | .Num(_) | .TplText(_) | .Tpl { .. } | .True | .False | .Null | .Ident(_) => true
         .Member { object, .. } => tells_apart(a, object)
@@ -170,7 +170,11 @@ pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wa
     let .Some(w) = wanted else { return .None }
     let whole = c.members_wanted(a, w, as_sig)
     if whole == ANY { return .None }
-    if !c.t.is_union(whole) { return .Some(whole) }
+    if !c.t.is_union(whole) {
+        // To TypeScript, `T | undefined` is a union some member of which has none of them.
+        if c.t.parts(w).len() > 1 { c.meet_keys(a, props) }
+        return .Some(whole)
+    }
     let names: Vec<str> = []
     let types: Vec<u32> = []
     let there: Vec<str> = []
@@ -300,7 +304,10 @@ priv fn Checker.optional_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<st
     for p in c.all_props(a, parts[0]) {
         let opt = p.opt
         let every = for i in 1..parts.len() {
-            let .Some(q) = c.prop(a, parts[i], p.name) else { break false }
+            let .Some(q) = c.prop(a, parts[i], p.name) else {
+                c.meet_text(p.name)
+                break false
+            }
             opt = opt || q.opt
         } else {
             true
