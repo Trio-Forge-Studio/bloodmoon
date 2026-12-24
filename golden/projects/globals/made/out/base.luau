@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
-local three = "three"
+local BASE = 1
 return {
-	three = three,
+	BASE = BASE,
 }

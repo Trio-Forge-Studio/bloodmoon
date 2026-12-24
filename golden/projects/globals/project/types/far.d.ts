@@ -1,0 +1,3 @@
+interface Far {
+	distance: number;
+}

@@ -1,0 +1,3 @@
+interface Street {
+	length: number;
+}
