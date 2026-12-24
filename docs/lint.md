@@ -37,9 +37,15 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 
 - `rules`: `off`, `warn` or `error` (or 0, 1, 2) for each rule, or a list of that and an object of
   options, as in ESLint. Rules have the names they have there. One that is not here changes nothing: the
-  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`).
+  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
+  that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
-- `recommended`: with `false`, only the rules that `rules` names run.
+- `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
+  configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
+  the plugin's `recommended`, one over the other (`lint/presets.blood`).
+
+Several problems at one place come in ESLint's order: about the node outside first, and about one node in
+the order in which these presets, then `rules`, then a comment first name the rules.
 
 ## Comments
 
@@ -56,7 +62,7 @@ wait(); // eslint-disable-line roblox-ts/prefer-task-library
 What they say of rules that are not here is no mistake. ESLint can also report comments that silence
 nothing; that is not here yet.
 
-## Rules
+## Rules of eslint-plugin-roblox-ts
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
 same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
@@ -90,6 +96,17 @@ Other differences:
 - `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
   one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
 
+## General rules
+
+Those of [ESLint](https://github.com/eslint/eslint) 10.17.0 and
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 that are here, held to the
+real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+
+| Rule | Usually | Types | Fix | Options |
+|---|---|---|---|---|
+| `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/prefer-as-const` | error | | yes | |
+
 ## Where our fix is not the plugin's
 
 The problem has the same rule, place and text here too. Only the fix is another, where the plugin's would
@@ -111,15 +128,19 @@ same, also in its spaces.
   file has another `task`.
 - `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
-- All of them: `return(a).length` becomes `return a.size()`, not `returna.size()`.
+- `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
+  `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`. Where the plugin's fix is wrong, put the case in a fixture that says
-   `// fixes differ: WHY` below its first line, what ours writes in `lint/repairs_tests.blood`, and a line in
-   the section above.
-2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in
-   `lint/rules.blood`. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask
-   of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
+   options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
+   Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
+   line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
+   and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
+   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.

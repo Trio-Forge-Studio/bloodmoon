@@ -1,0 +1,29 @@
+namespace lint
+
+/// `@typescript-eslint/prefer-as-const`: a literal whose type is written out as the same literal.
+priv fn prefer_as_const(mut l: Look, a: syntax.Ast, id: u32) {
+    let (value, ty) = match a.nodes[id].data {
+        .As { expr, ty } => (expr, ty)
+        .Decl { ty: .Some(ty), init: .Some(init), .. } => (init, ty)
+        .CField { ty: .Some(ty), init: .Some(init), mods, .. } => {
+            if mods.accessor { return }
+            (init, ty)
+        }
+        _ => { return }
+    }
+    let literal = bare(a, value)
+    let at = bare(a, ty)
+    let .TLit(written) = a.nodes[at].data else { return }
+    // For ESLint the type `null` is no literal, nor is one with a minus or a template.
+    if !(a.nodes[written].data is .Str(_) | .Num(_) | .True | .False) || !(a.nodes[literal].data is .Str(_) | .Num(_) | .True | .False) { return }
+    if a.text(literal) != a.text(written) { return }
+    if !(a.nodes[id].data is .As { .. }) {
+        l.report(a, at, "Expected a `const` assertion instead of a literal type annotation.", .None)
+        return
+    }
+    // `(const)` is no const assertion, so the parentheses go too.
+    let end = a.nodes[ty].end
+    let whole = a.files[l.file].text
+    let is_joined = end.to_u64() < whole.len() && syntax.is_word_part(whole.byte(end.to_u64()))
+    l.report(a, at, "Expected a `const` instead of a literal type assertion.", instead(a, ty, if is_joined { "const " } else { "const" }))
+}

@@ -1,0 +1,22 @@
+namespace lint
+
+/// `@typescript-eslint/no-non-null-asserted-optional-chain`: a `!` behind a whole chain with `?.`.
+priv fn no_non_null_asserted_optional_chain(mut l: Look, a: syntax.Ast, id: u32) {
+    let .NonNull(expr) = a.nodes[id].data else { return }
+    let text = "Optional chain expressions can return undefined by design - using a non-null assertion is unsafe and wrong."
+    // `(a?.b)!`
+    let inner = bare(a, expr)
+    if inner != expr && a.in_chain(inner) { l.report(a, inner, text, .None) }
+    // `a?.b!`, but not `a?.b!.c`.
+    if a.in_chain(id) && !is_followed(a, id) { l.report(a, id, text, .None) }
+}
+
+/// Whether the chain that `id` belongs to goes on behind it.
+priv fn is_followed(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Member { object, .. } | .Index { object, .. } => object == id
+        .Call { callee, .. } => callee == id
+        .NonNull(_) => true
+        _ => false
+    }
+}

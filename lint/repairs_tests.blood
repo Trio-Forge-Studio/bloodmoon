@@ -17,7 +17,7 @@ priv fn repairs(library: syntax.Ast, rule: str, head: str, pairs: Vec<(str, str)
             return false
         }
     }
-    let config = just(["roblox-ts/$rule"])
+    let config = just([rule.clone()])
     let now = "$before\n}\n"
     for _ in 0..ROUNDS {
         let a = read_with(library, "a.ts", now)
@@ -39,7 +39,7 @@ priv fn pair(before: str, after: str) -> (str, str) { (before.clone(), after.clo
 test "fixes of operators keep the parentheses that count" {
     provide { std.sys.Host } {
         let head = "declare const v3: Vector3;\ndeclare const n: number;\ndeclare const later: Promise<Vector3>;\ndeclare const inner: { v: Vector3 } | undefined;\ndeclare function use(...args: Array<unknown>): number;\nexport async function all() {"
-        assert repairs(bloodmoon.installed()?, "no-object-math", head, [
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-object-math", head, [
             pair("use(2 * (v3));", "use(v3.mul(2));"),
             pair("use((2) * v3);", "use(v3.mul(2));"),
             pair("use((2) * (v3));", "use((v3.mul(2)));"),
@@ -72,7 +72,7 @@ test "fixes of operators keep the parentheses that count" {
 test "fixes of .new() make what was called" {
     provide { std.sys.Host } {
         let head = "declare const nested: { inner?: { Class: Vector3Constructor }; list: Array<{ Class: Vector3Constructor }> };\ndeclare const maybe: Vector3Constructor | undefined;\ndeclare function get(): { Class: Vector3Constructor };\ndeclare function use(...args: Array<unknown>): number;\nclass Plain {}\nexport class Orphan extends Plain {\nagain() { return super.new(); }\n}\nexport function all(n: number) {"
-        assert repairs(bloodmoon.installed()?, "no-post-fix-new", head, [
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-post-fix-new", head, [
             pair("use((CFrame.new)());", "use(new CFrame());"),
             pair("use(get().Class.new(1));", "use(new (get().Class)(1));"),
             pair("use(nested.list[0].Class.new(1));", "use(new nested.list[0].Class(1));"),
@@ -91,7 +91,7 @@ test "fixes of .new() make what was called" {
 test "fixes of sizes keep parentheses and question marks, and write no call where none can stand" {
     provide { std.sys.Host } {
         let head = "declare const list: Array<number>;\ndeclare const maybe: Array<number> | undefined;\ndeclare const map: Map<string, number>;\ndeclare const later: Promise<Array<number>>;\ndeclare const inner: { list: Array<number> } | undefined;\ndeclare const text: string;\ndeclare function use(...args: Array<unknown>): number;\nexport async function all() {"
-        assert repairs(bloodmoon.installed()?, "size-method", head, [
+        assert repairs(bloodmoon.installed()?, "roblox-ts/size-method", head, [
             pair("use((list).length);", "use(list.size());"),
             pair("use((maybe ?? list).length);", "use((maybe ?? list).size());"),
             pair("use((maybe as Array<number>).length);", "use((maybe as Array<number>).size());"),
@@ -122,7 +122,7 @@ test "fixes of sizes keep parentheses and question marks, and write no call wher
 test "fixes of tuples keep statements apart" {
     provide { std.sys.Host } {
         let head = "declare function get(): LuaTuple<[number, string]>;\ndeclare const pair: LuaTuple<[number, string]>;\ndeclare const words: IterableFunction<LuaTuple<[number, string]>>;\ndeclare function use(...args: Array<unknown>): number;\nexport function all(n: number) {\nlet one: number;"
-        assert repairs(bloodmoon.installed()?, "misleading-lua-tuple-checks", head, [
+        assert repairs(bloodmoon.installed()?, "roblox-ts/misleading-lua-tuple-checks", head, [
             pair("one = get();", "[one] = get();"),
             pair("(one) = get();", "[one] = get();"),
             pair("use(1)\none = get()", "use(1)\n;[one] = get()"),
@@ -138,28 +138,39 @@ test "fixes of tuples keep statements apart" {
 test "names that are not the library's get no fix" {
     provide { std.sys.Host } {
         let library = bloodmoon.installed()?
-        assert repairs(library, "prefer-task-library", "function delay(callback: () => void) { callback(); }\nexport function all(wait: () => void) {", [
+        assert repairs(library, "roblox-ts/prefer-task-library", "function delay(callback: () => void) { callback(); }\nexport function all(wait: () => void) {", [
             left("wait();"),
             left("delay(() => {});"),
             pair("spawn(() => {});", "task.spawn(() => {});")
         ])
-        assert repairs(library, "prefer-task-library", "import * as task from \"./b\";\nexport function all() {", [left("wait();")])
-        assert repairs(library, "prefer-get-players", "declare const Players: Players;\nexport function one(Players: Instance) { return Players.GetChildren(); }\nexport function all() {", [
+        assert repairs(library, "roblox-ts/prefer-task-library", "import * as task from \"./b\";\nexport function all() {", [left("wait();")])
+        assert repairs(library, "roblox-ts/prefer-get-players", "declare const Players: Players;\nexport function one(Players: Instance) { return Players.GetChildren(); }\nexport function all() {", [
             pair("Players.GetChildren();", "Players.GetPlayers();")
         ])
-        assert repairs(library, "no-object-math", "interface Vector3 { x: number }\nexport function all(a: Vector3) {", [
+        assert repairs(library, "roblox-ts/no-object-math", "interface Vector3 { x: number }\nexport function all(a: Vector3) {", [
             left("print(a + a, a * 2 + a, -a);"),
             pair("print(new Vector2() + new Vector2());", "print(new Vector2().add(new Vector2()));")
         ])
-        assert repairs(library, "misleading-lua-tuple-checks", "type LuaTuple<T> = { first: T };\nexport function all(a: LuaTuple<number>) {", [
+        assert repairs(library, "roblox-ts/misleading-lua-tuple-checks", "type LuaTuple<T> = { first: T };\nexport function all(a: LuaTuple<number>) {", [
             left("if (a) {}"),
             left("const b = a;")
         ])
-        assert repairs(library, "no-post-fix-new", "export function all(a: { new: any }, b: { [name: string]: () => number }, c: { new: () => void } | undefined, d: any) {", [
+        assert repairs(library, "roblox-ts/no-post-fix-new", "export function all(a: { new: any }, b: { [name: string]: () => number }, c: { new: () => void } | undefined, d: any) {", [
             left("a.new();"),
             left("b.new();"),
             left("c.new();"),
             pair("d.new();", "new d();")
+        ])
+    }
+}
+
+test "a const assertion stands without parentheses, and apart from the words beside it" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/prefer-as-const", "declare function use(...args: Array<unknown>): number;\nexport function all() {", [
+            pair("use(\"a\" as (\"a\"));", "use(\"a\" as const);"),
+            pair("use(<((1))>1);", "use(<const>1);"),
+            pair("use(\"a\" as\"a\");", "use(\"a\" as const);"),
+            pair("use(\"a\" as \"a\"as string);", "use(\"a\" as const as string);")
         ])
     }
 }
