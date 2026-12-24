@@ -69,7 +69,9 @@ The pages speak of roblox-ts@next, never of the exact version, and never of the 
 ## Speed
 
 Right after the hero, the landing page shows a full build of the benchmark's medium game,
-without and with Flamework: time and peak memory, roblox-ts against Bloodmoon. `Speed.astro`
+without and with Flamework: time and peak memory, roblox-ts against Bloodmoon, and the time of
+a build again with nothing changed (the `noop` scenario), when every variant shown has it. Watch
+mode's figures are not shown. `Speed.astro`
 reads every `benchmark/results/*.json` while building, and takes each variant from the newest
 run that has it. A variant shows only when both builds finished and Bloodmoon wrote the same
 Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
