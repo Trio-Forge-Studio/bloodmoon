@@ -107,7 +107,7 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 `--writeOnlyChanged`, `--writeTransformedFiles` and `--allowCommentDirectives`. A file that
 would not change is never written again, with or without `--writeOnlyChanged`.
 
-Watch mode (`-w`), and builds that stop at once when nothing changed, are on their way.
+Watch mode (`-w`) is on its way.
 [`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
 
 When nothing changed since the last build, Bloodmoon says what that one said and stops. For this it
