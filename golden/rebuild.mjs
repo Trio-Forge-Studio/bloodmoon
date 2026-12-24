@@ -376,11 +376,11 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const changed = watches && files(again);
 		sides.forEach(apply);
 		if (watches) {
-			// Nobody watches packages and output: the next build sees to them.
+			// Nobody watches packages, output and `.git`: the next build sees to them.
 			const now = files(again);
 			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
 			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && !f.endsWith(".d.ts") && now.get(f) !== "a folder" && !f.includes("node_modules"));
-			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$/.test(f)) && code.length > 0) {
+			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$|^\.git\//.test(f)) && code.length > 0) {
 				past[past.length - 1] += ` and ${code[0]}`;
 				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);
 			}
