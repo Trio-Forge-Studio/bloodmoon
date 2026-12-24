@@ -20,7 +20,7 @@ retouch the painting.
 | `mark-mono.svg` | The flat mark's outline in `currentColor` |
 | `mark-black.svg`, `mark-white.svg` | The outline in one fixed color, for print and for photos |
 | `mark-16.svg`, `mark-16-mono.svg` | The mark drawn for 16 pixels, below 32 |
-| `lockup.svg`, `lockup-dark.svg` | The flat mark beside the name, for light and dark backgrounds, from 40 pixels high |
+| `lockup.svg`, `lockup-dark.svg` | The flat mark beside the name, for light and dark backgrounds, down to 28 pixels high in a page header |
 | `lockup-mono.svg` | The outline and the name in `currentColor` |
 | `favicon.svg`, `favicon.ico` | The favicon. The SVG is `mark-16.svg`; the ICO holds it at 16 pixels and `mark.svg` at 32 and 48 |
 | `icon.svg`, `icon-512.png`, `apple-touch-icon.png` | `source/night.png`: the painted moon on its night, for avatars and app icons. `icon.svg` holds it as a 512-pixel WebP |
@@ -41,21 +41,36 @@ Lanczos. Text in every file is converted to outlines, so no file needs a font.
 
 ## Colors
 
-The interface colors:
+The interface colors, as the site uses them (`site/src/styles/tokens.css`). The dark theme is
+the painting's night: its paper is `NIGHT`, and its reds are the painting's own tones.
 
 | Role | Light | Dark |
 |---|---|---|
-| Red: buttons, highlights | `#D9402F` | `#D9402F` |
-| Red for text and links | `#B0261F` | `#F07360` |
-| Ink: body text | `#1B1517` | `#F3ECE6` |
-| Paper: background | `#FAF6F2` | `#141012` |
-| Muted text | `#6B6062` | `#A89C9A` |
-| Lines and borders | `#E6DED8` | `#2E2629` |
+| Red for graphics: the flat mark, icons, highlights. Not for text | `#D8392D` | `#E85533` |
+| Red for text and links | `#93172E` | `#F58B4F` |
+| Button: the red area, and the text on it | `#93172E`, text `#FFFFFF` | `#E85533`, text `#150A1C` |
+| Ink: body text | `#1B1517` | `#F6EBE4` |
+| Paper: background | `#FAF6F2` | `#150A1C` |
+| Raised: code and panels | `#F3EDE7` | `#1F0E26` |
+| Muted text | `#6B6062` | `#B8A6B6` |
+| Lines and borders | `#E6DED8` | `#3A1E3E` |
 
-`#D9402F` has a contrast of 4.1:1 on the light paper and 4.3:1 on the dark one, enough for a
-graphic on both. Text in red uses the second row: 6.2:1 on the light paper and 6.6:1 on the
-dark. Muted text is 5.6:1 and 7.1:1. The flat mark's red, `#D8392D`, is the painting's own and
-is 4.3:1 and 4.1:1 on the two papers.
+Contrast, on paper and on raised:
+
+| Pair | Light | Dark |
+|---|---|---|
+| Red for graphics | 4.3:1 and 4.0:1 | 5.3:1 and 5.0:1 |
+| Red for text and links | 8.1:1 and 7.5:1 | 8.0:1 and 7.6:1 |
+| Ink | 16.8:1 and 15.5:1 | 16.4:1 and 15.6:1 |
+| Muted text | 5.6:1 and 5.2:1 | 8.4:1 and 8.0:1 |
+| Button text on the button | 8.7:1 | 5.3:1 |
+
+Every text is at least 4.5:1 on both surfaces. The graphics red is at least 3:1, enough for a
+graphic, but not for text. On the night, the flat mark's own red `#D8392D` is 4.2:1 on paper
+and 4.0:1 on raised, so the flat mark works in both themes unchanged.
+
+A page header may use the flat lockup (`lockup.svg`, `lockup-dark.svg`) down to 28 pixels
+high. Below that, use the mark alone.
 
 ### The painting's palette
 
