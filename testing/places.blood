@@ -28,7 +28,7 @@ priv fn mark_in(line: str) -> Option<(u64, str)> {
     if !at.starts_with(start) { return .None }
     let rest = at[start.len()..]
     let cut = rest.find(" ") ?? rest.len()
-    let number = std.num.parse_u64(rest[0..cut]) catch { _ => { return .None } }
+    let number = std.num.parse_u64(rest[0..cut]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
     .Some((number, if cut < rest.len() { rest[cut + 1..].clone() } else { "" }))
 }
 
@@ -53,12 +53,17 @@ pub fn origin_in(luau: str, number: u64) -> Option<Origin> {
     .None
 }
 
+/// What the file at `path` holds, when it is there and is text.
+pub fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
+    .Some(text)
+}
+
 /// Where line `number` of the script `name` comes from: its Luau file when no TypeScript made it.
 pub fn Scripts.origin(mut s: Scripts, name: str, number: u64) -> Option<Origin> needs { std.sys.Fs } {
     let .Some(file) = s.files.lookup(name) else { return .None }
     if !s.texts.contains(file) {
-        let text = try { std.sys.Fs.read_text(file)? } catch { _ => "" }
-        s.texts.insert(file.clone(), move text)
+        s.texts.insert(file.clone(), text_at(file) ?? "")
     }
     let .Some(text) = s.texts.get_view(file) else { return .None }
     if origin_in(text, number) is .Some(found) { .Some(found.clone()) } else { .Some(Origin { path: file.clone(), line: number }) }
@@ -71,7 +76,7 @@ priv fn frame(line: str) -> Option<(str, u64)> {
     let colon = end
     while colon > 0 && at.byte(colon - 1) != ':' { colon -= 1 }
     if colon == 0 { return .None }
-    let number = std.num.parse_u64(at[colon..end]) catch { _ => { return .None } }
+    let number = std.num.parse_u64(at[colon..end]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
     .Some((at[0..colon - 1].clone(), number))
 }
 
@@ -99,7 +104,7 @@ pub fn Scripts.led_back(mut s: Scripts, message: str) -> str needs { std.sys.Fs 
             from = end
             // The rest of a longer name is not this one.
             if at > 0 && !(out.byte(at - 1) is ' ' | '\n' | '(' | '"' | '\t') { continue }
-            let number = std.num.parse_u64(out[start..end]) catch { _ => continue }
+            let number = std.num.parse_u64(out[start..end]) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
             if s.origin(name, number) is .Some(o) {
                 let place = "${o.path}:${o.line}"
                 out = "${out[0..at]}$place${out[end..]}"
