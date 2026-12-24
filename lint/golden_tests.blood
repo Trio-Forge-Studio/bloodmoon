@@ -14,22 +14,32 @@ priv fn span(text: str, start: u32, end: u32) -> str {
 }
 
 /// The rules of the fixture `stem`, each an error.
-priv fn rules_in(stem: str, text: str) -> Config {
+priv fn rules_in(stem: str, text: str) -> Config needs { std.sys.Stdio } {
     let first = text.lines()[0].trim().clone()
-    let names: Vec<str> = ["roblox-ts/$stem"]
-    if first.starts_with("// rules: ") {
-        names.clear()
-        let listed = first.replace("// rules: ", "").replace(" ", "")
-        for n in listed.split(",") { names.push(n.clone()) }
-    }
-    just(names)
+    just(if first.starts_with("// rules: ") { split_list(first[10..]) } else { ["roblox-ts/$stem"] })
 }
 
-/// The rules `names`, each an error.
-priv fn just(names: Vec<str>) -> Config {
+/// The rules `listed`, each an error, with the options behind its name when it has some.
+priv fn just(listed: Vec<str>) -> Config needs { std.sys.Stdio } {
+    let active: Vec<Active> = []
+    for one in listed {
+        let at = one.find(" ") ?? one.len()
+        let options = one[at..].trim()
+        let given = std.json.Value.parse(if options == "" { "2" } else { "[2, ${options[1..]}" }) catch { std.json.Bad { .. } => std.json.Value.Null }
+        let .Some(rule) = rule_named(one[0..at]) else {
+            std.sys.Stdio.eprintln("there is no rule $one")
+            continue
+        }
+        active = set(active.clone(), rule, given) catch {
+            Unclear { text } => {
+                std.sys.Stdio.eprintln("$one $text")
+                active.clone()
+            }
+        }
+    }
     // What `oracle-lint/tsconfig.json` says.
     let scopes = Scopes { listed: [("@rbxts", "node_modules/@rbxts", true), ("@missing", "node_modules/@missing", false)], aliases: ["@shared"] }
-    Config { active: [Active { rule: r, level: .Error } for r in RULES if names.contains(r.about().name)], scopes }
+    Config { active: move active, scopes }
 }
 
 priv fn read_with(library: syntax.Ast, path: str, text: str) -> syntax.Ast {
@@ -65,7 +75,7 @@ priv fn without_fixes(text: str) -> str {
 }
 
 /// Each `golden/lint/NAME.txt` is what ESLint said of `golden/lint/NAME.ts` with the real
-/// eslint-plugin-roblox-ts, and `NAME.fixed.ts` what its `--fix` left. Of a fixture that says
+/// rules, and `NAME.fixed.ts` what its `--fix` left. Of a fixture that says
 /// `// fixes differ: WHY` only the problems are compared; `lint/repairs_tests.blood` has the fixes.
 test "the linter says what ESLint says, and repairs what it repairs" {
     provide { std.sys.Host } {
