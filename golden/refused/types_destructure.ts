@@ -14,8 +14,8 @@ declare const ros: readonly number[];
 { [a, str] = ["a", 1]; }
 { [a, str] = o.at; }
 { [str, a] = o.at; }
-{ [, , a] = o.at; } // differs: the message or its place
-{ [a] = []; } // differs: the message or its place
+{ [, , a] = o.at; }
+{ [a] = []; }
 { [a = 1] = []; }
 { [a] = s; }
 { [str] = s; }

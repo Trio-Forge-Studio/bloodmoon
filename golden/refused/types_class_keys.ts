@@ -16,7 +16,7 @@ export default class {} export default class {}
 export default class A {} export default 1;
 export default 1; export default class A {}
 export default 1; export default 2;
-export default function f() {} export default class Q {} // differs: 2323 and what comes with it
+export default function f() {} export default class Q {}
 export default function () {} export default 1;
 const a = 1; export default a; export default class Q {}
 export default interface I {} export default class Q {} export default class R {}

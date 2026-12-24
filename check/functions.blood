@@ -1000,7 +1000,9 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         if a.nodes[name].data is .Ident(_) { c.bind_types(a, name, held) } else if opt { c.report(p, 2463, "A binding pattern parameter cannot be optional in an implementation signature.") }
         if init is .Some(e) {
             let given = c.expr(a, e, .Some(held))
-            if ty is .Some(_) { c.expect_assignable(a, p, e, given, held, 2322) }
+            // A signature may not have one at all.
+            let is_real = a.nodes[c.t.sigs[sig].node].data is .Func { body: .Some(_), .. }
+            if ty is .Some(_) && is_real { c.expect_assignable(a, p, e, given, held, 2322) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
         if rest && !c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.report(p, 2370, "A rest parameter must be of an array type.") }
@@ -1014,6 +1016,34 @@ priv fn in_static_block(a: syntax.Ast, id: u32) -> bool {
     let up = id
     while !(a.nodes[up].data is .File(_) | .Func { .. } | .StaticBlock(_)) { up = a.parent(up) }
     a.nodes[up].data is .StaticBlock(_)
+}
+
+/// Whether the error `d` of the binder is in what TypeScript does not look at, such as what a
+/// `return` outside of a function gives. What is declared twice it reports before.
+pub fn Checker.is_unread(c: Checker, a: syntax.Ast, d: Diag) -> bool {
+    if d.code is 2300 | 2451 | 2440 | 2567 { return false }
+    let at = d.node
+    let from = at
+    let inside = false
+    loop {
+        match a.nodes[at].data {
+            .Return(_) => { inside = true }
+            // What a loop goes over is only read for its variable.
+            .ForOf { init, expr, .. } if expr == from && a.nodes[init].data is .Var { decls, .. } && decls.len() == 0 => { return true }
+            .Func { .. } => { inside = false }
+            .StaticBlock(_) | .File(_) => { return inside }
+            _ => {}
+        }
+        from = at
+        at = a.parent(at)
+    }
+    false
+}
+
+/// Whether `node` is the `a` of a literal `{ a = 1 }`, where TypeScript only reads the value.
+pub fn Checker.is_unasked(c: Checker, a: syntax.Ast, node: u32) -> bool {
+    let up = a.parent(node)
+    a.nodes[up].data is .ShortInit { name, .. } && name == node && c.diags.any({ d => d.node == up && d.code == 1312 })
 }
 
 /// `return`, with or without a value.
