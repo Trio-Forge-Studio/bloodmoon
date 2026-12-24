@@ -89,7 +89,7 @@ pub fn Parser.generic_arrow(p: Parser) -> bool {
 }
 
 /// The word `n` tokens ahead, or "" when it is not a word.
-priv fn Parser.word_ahead(p: Parser, n: u64) -> str { if p.peek(n) is .Word { p.text_at(p.pos + n) } else { "" } }
+priv fn Parser.word_ahead(p: Parser, n: u64) -> str { if p.peek(n) is .Word { p.text_at(p.pos + n).to_owned() } else { "" } }
 
 /// Scans the token after the last one read as part of a tag. What does not belong in one is
 /// read as TypeScript, for the parser to refuse.
@@ -305,7 +305,7 @@ priv fn Parser.tag_name(p: Parser, tag: u32) -> str {
 /// A word of a tag, or an error and no name.
 priv fn Parser.tag_word(mut p: Parser) -> str {
     let at = p.pos
-    let name = if p.at(.Word) { p.text_at(at) } else { "" }
+    let name = if p.at(.Word) { p.text_at(at).to_owned() } else { "" }
     if p.at(.Word) { p.pos += 1 } else { p.ast.nodes.truncate(p.word().to_u64()) }
     if p.pos > at { p.tag_token() }
     name
@@ -333,7 +333,12 @@ priv fn Parser.jsx_tag(mut p: Parser) -> u32 {
     while p.at(.Dot) {
         p.tag_step()
         // A `-` is part of the names of tags alone.
-        if p.at(.Word) { p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32() }
+        if p.at(.Word) {
+            let word = p.text_at(p.pos)
+            let first: u64 = 0
+            while first < word.len() && word.byte(first) != '-' { first += 1 }
+            p.toks[p.pos].end = p.toks[p.pos].start + first.to_u32()
+        }
         if !p.at(.Word) || p.newline() { p.rescan(p.behind()) }
         let hidden = p.at(.Hash)
         let field = p.member_name()
@@ -420,7 +425,7 @@ priv fn Parser.jsx_children(mut p: Parser, name: Option<str>, opening: (u32, u32
         match p.tok() {
             .JsxText | .JsxBlank => {
                 let blank = p.at(.JsxBlank)
-                let text = p.text_at(p.pos)
+                let text = p.text_at(p.pos).to_owned()
                 p.pos += 1
                 out.push(p.finish(from, .JsxText { text: move text, blank }))
             }
