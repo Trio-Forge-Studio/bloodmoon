@@ -48,7 +48,7 @@ before ES2022. Not yet: what an index signature gives for a type parameter (`t[k
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
-interfaces every file sees.
+interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -126,7 +126,7 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
-- `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
+- `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
