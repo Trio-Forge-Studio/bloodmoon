@@ -3,7 +3,7 @@ namespace check
 // What TypeScript asks of a class as a whole.
 
 /// What stands for a class in an error: its name.
-priv fn class_label(a: syntax.Ast, id: u32) -> u32 { if a.nodes[id].data is .Class { name: .Some(name), .. } { name } else { id } }
+pub fn class_label(a: syntax.Ast, id: u32) -> u32 { if a.nodes[id].data is .Class { name: .Some(name), .. } { name } else { id } }
 
 /// The name a member of a class is declared by.
 pub fn key_of(a: syntax.Ast, m: u32) -> Option<u32> {
@@ -298,11 +298,27 @@ priv fn stands_alone(a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) 
     body_of(a, members[i]) is .None
 }
 
+/// Reports an abstract method when another of its declarations comes later, behind something else.
+priv fn Checker.kept_together(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) {
+    if !(a.nodes[members[i]].data is .CMethod { .. }) || names[i] == "" { return }
+    let more = false
+    for j in i + 1..members.len() {
+        if names[j] != names[i] || !(a.nodes[members[j]].data is .CMethod { .. }) { continue }
+        if j == i + 1 && a.adjoins(members[i], members[j]) { return }
+        more = true
+    }
+    if !more { return }
+    let next = members[i + 1]
+    if a.nodes[next].data is .CMethod { key, .. } && body_of(a, next) is .Some(_) && a.adjoins(members[i], next) {
+        c.report(key, 2389, "Function implementation name must be '${a.text(key_of(a, members[i]) ?? members[i])}'.")
+    } else { c.report(key_of(a, members[i]) ?? members[i], 2516, "All declarations of an abstract method must be consecutive.") }
+}
+
 /// Reports a method or constructor without a body that none follows.
 priv fn Checker.has_body(mut c: Checker, a: syntax.Ast, members: Vec<u32>, i: u64, names: Vec<str>) {
     let m = members[i]
-    if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || is_abstract(a, m) { return }
-    if !stands_alone(a, members, i, names) { return }
+    if is_abstract(a, m) { return c.kept_together(a, members, i, names) }
+    if !(a.nodes[m].data is .CMethod { opt: false, .. } | .Ctor { .. }) || !stands_alone(a, members, i, names) { return }
     if a.nodes[m].data is .CMethod { mods, .. } && mods.declared { return }
     let is_ctor = a.nodes[m].data is .Ctor { .. }
     let label = key_of(a, m) ?? m
@@ -388,13 +404,17 @@ priv fn Checker.compare(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: 
     }
     if !whole || blamed { return !whole }
     let name = mine_name.clone()
+    let mine = c.instance_of(a, sym)
+    // One that adds nothing goes by what it extends.
+    let told = c.compared_base(a, mine)
+    let short = if told == mine { name } else { c.shown(a, told) }
     let shown = c.shown(a, base)
     if missing.len() == 1 {
-        why = "\n  Property '${missing[0]}' is missing in type '$name' but required in type '$shown'."
+        why = "\n  Property '${missing[0]}' is missing in type '$short' but required in type '$shown'."
     } else if missing.len() > 1 {
         let more = if missing.len() > 5 { ", and ${missing.len() - 4} more." } else { "" }
         if missing.len() > 5 { missing.truncate(4) }
-        why = "\n  Type '$name' is missing the following properties from type '$shown': ${std.text.join(missing, ", ")}$more"
+        why = "\n  Type '$short' is missing the following properties from type '$shown': ${std.text.join(missing, ", ")}$more"
     }
     c.report(class_label(a, id), code, match code {
         2415 => "Class '$name' incorrectly extends base class '$shown'.$why"
@@ -451,84 +471,4 @@ priv fn Checker.compare_statics(mut c: Checker, a: syntax.Ast, id: u32, sym: u32
 priv fn Checker.at_property(mut c: Checker, a: syntax.Ast, name: str, given: u32, wanted: u32) -> str {
     let under = c.beneath(a, given, wanted, true)
     "\n  Types of property '$name' are incompatible.${under.replace("\n", "\n  ")}"
-}
-
-/// Reports members that are not the kind of member they override.
-priv fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
-    let .Class { mods: whole, members, .. } = a.nodes[id].data else { return }
-    let mine = c.b.syms[sym].name.clone()
-    let theirs = c.shown(a, base.instance)
-    for m in members {
-        if is_static(a, m) || access_of(a, m) is .Private || is_private_member(a, m) { continue }
-        let .Some(key) = key_of(a, m) else { continue }
-        let .Some(name) = c.key_name(a, key) else { continue }
-        let .Some(old) = c.prop(a, base.instance, name) else { continue }
-        if access_of(a, old.decl) is .Private { continue }
-        let was_method = a.nodes[old.decl].data is .CMethod { .. } | .MMethod { .. }
-        let was_accessor = a.nodes[old.decl].data is .Accessor { .. } | .MAccessor { .. }
-        match a.nodes[m].data {
-            .CMethod { .. } => {
-                if was_accessor {
-                    c.report(key, 2426, "Class '$theirs' defines instance member accessor '$name', but extended class '$mine' defines it as instance member function.")
-                } else if !was_method {
-                    c.report(key, 2425, "Class '$theirs' defines instance member property '$name', but extended class '$mine' defines it as instance member function.")
-                }
-            }
-            .Accessor { .. } => {
-                if was_method {
-                    c.report(key, 2423, "Class '$theirs' defines instance member function '$name', but extended class '$mine' defines it as instance member accessor.")
-                } else if !was_accessor && !is_abstract(a, old.decl) {
-                    c.report(key, 2611, "'$name' is defined as a property in class '$theirs', but is overridden here in '$mine' as an accessor.")
-                }
-            }
-            .CField { init, mods, .. } => {
-                if was_method || is_abstract(a, old.decl) { continue }
-                if was_accessor {
-                    c.report(key, 2610, "'$name' is defined as an accessor in class '$theirs', but is overridden here in '$mine' as an instance property.")
-                } else if !keeps_fields(a, m) && init is .None && !mods.declared && !mods.is_abstract && !is_ambient(a, m) && c.overwrites(a, members, m) {
-                    c.report(key, 2612, "Property '$name' will overwrite the base property in '$theirs'. If this is intentional, add an initializer. Otherwise, add a 'declare' modifier or remove the redundant declaration.")
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Whether redeclaring the field `m` loses the value its base gave it.
-priv fn Checker.overwrites(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) -> bool {
-    if a.nodes[m].data is .CField { definite: true, .. } { return true }
-    for other in members {
-        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { return c.is_left_out(a, func, m) }
-    }
-    true
-}
-
-/// Reports the abstract members a concrete class leaves out.
-priv fn Checker.missing_members(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
-    let own = c.instance_of(a, sym)
-    let missing: Vec<str> = []
-    for p in c.all_props(a, own) {
-        if is_abstract(a, p.decl) && a.parent(p.decl) != id { missing.push(p.name.clone()) }
-    }
-    if missing.len() == 0 { return }
-    let theirs = c.shown(a, base.instance)
-    let label = class_label(a, id)
-    let unnamed = a.nodes[id].data is .Class { is_expr: true, .. }
-    let name = c.b.syms[sym].name.clone()
-    if missing.len() == 1 {
-        if unnamed {
-            c.report(label, 2653, "Non-abstract class expression does not implement inherited abstract member '${missing[0]}' from class '$theirs'.")
-        } else {
-            c.report(label, 2515, "Non-abstract class '$name' does not implement inherited abstract member ${missing[0]} from class '$theirs'.")
-        }
-        return
-    }
-    let more = if missing.len() > 5 { missing.len() - 4 } else { 0 }
-    let list = std.text.join([("'$x'") for x in missing.slice(0, missing.len() - more)], ", ")
-    let rest = if more > 0 { " and $more more" } else { "" }
-    if unnamed {
-        c.report(label, if more > 0 { 2650 } else { 2656 }, "Non-abstract class expression is missing implementations for the following members of '$theirs': $list$rest.")
-    } else {
-        c.report(label, if more > 0 { 2655 } else { 2654 }, "Non-abstract class '$name' is missing implementations for the following members of '$theirs': $list$rest.")
-    }
 }
