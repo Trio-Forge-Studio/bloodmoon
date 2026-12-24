@@ -1,0 +1,64 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What an element's attributes and children are asked to be, while they are read.
+
+/// The type the attributes of the element `id` are written for: of a union, the members that
+/// they fit. TypeScript's `discriminateContextualTypeByJSXAttributes`. `as_sig` when a function
+/// among them looks for its parameters.
+pub fn Checker.jsx_target(mut c: Checker, a: syntax.Ast, id: u32, attrs: Vec<u32>, children: Vec<u32>, wanted: u32, as_sig: bool) -> u32 {
+    let whole = c.non_null(c.members_wanted(a, wanted, as_sig))
+    if !c.t.is_union(whole) { return whole }
+    let names: Vec<str> = []
+    let types: Vec<u32> = []
+    let there: Vec<str> = []
+    for at in attrs {
+        let .JsxAttr { name, value } = a.nodes[at].data else { continue }
+        there.push(name.clone())
+        if !c.is_discriminant(a, whole, name) { continue }
+        let ty = TRUE
+        if value is .Some(v) {
+            let .Some(shown) = shown_by(a, v) else { continue }
+            if !tells_apart(a, shown) { continue }
+            ty = c.expr(a, shown, .None)
+        }
+        names.push(name.clone())
+        types.push(ty)
+    }
+    if real_children(a, children).len() > 0 && c.jsx_name(a, id, "ElementChildrenAttribute") is .Some(holder) { there.push(holder.clone()) }
+    // What it leaves out must be optional.
+    for name in c.optional_names(a, whole) {
+        if !there.contains(name) && c.is_discriminant(a, whole, name) {
+            names.push(name.clone())
+            types.push(UNDEFINED)
+        }
+    }
+    if names.len() == 0 { whole } else { c.keep_matching(a, .Assign, whole, names, types) }
+}
+
+/// What the attributes of the element `id` ask of the functions among them, when that is more
+/// than what they ask of the rest.
+pub fn Checker.jsx_target_of_funcs(mut c: Checker, a: syntax.Ast, id: u32, attrs: Vec<u32>, children: Vec<u32>, wanted: Option<u32>) -> Option<u32> {
+    let .Some(w) = c.want_of_funcs(a, id, wanted) else { return .None }
+    .Some(c.jsx_target(a, id, attrs, children, w, true))
+}
+
+/// The expression in the braces of an attribute or of a child, or the value itself.
+pub fn shown_by(a: syntax.Ast, value: u32) -> Option<u32> {
+    if a.nodes[value].data is .JsxExpr { expr, .. } { expr } else { .Some(value) }
+}
+
+/// What the child `at` of `count` is asked to be, where `want` is asked of all of them.
+pub fn Checker.jsx_child_want(mut c: Checker, a: syntax.Ast, want: Option<u32>, at: u64, count: u64) -> Option<u32> {
+    let .Some(w) = want else { return .None }
+    if count == 1 { return want }
+    let types: Vec<u32> = []
+    for part in c.t.parts(w) {
+        if c.tuple_in_part(part) is .Some(items) {
+            if at < items.len() { types.push(items[at]) }
+        } else {
+            types.push(if c.is_array(part) { c.element_type(a, part) ?? part } else { part })
+        }
+    }
+    .Some(c.t.union(types))
+}

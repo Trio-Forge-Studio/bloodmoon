@@ -1,0 +1,48 @@
+namespace syntax
+
+/// Where the tags of an element are that does not close itself.
+pub struct Tags {
+    /// The end of the opening one.
+    pub opened: u32
+    /// None when it is missing.
+    pub closing: Option<Closing> = .None
+}
+
+pub struct Closing {
+    pub start: u32
+    pub end: u32
+    /// Its name, and where that is.
+    pub name: str
+    pub named: u32
+}
+
+/// The tags of the element `id`, or none when it closes itself.
+pub fn Ast.tags_of(a: Ast, id: u32) -> Option<Tags> { a.files[a.file_of(id)].tags.lookup(a.nodes[id].start) }
+
+/// Moves the closing tag that `child` took to the element that opens at `start` and was opened
+/// by the same name.
+pub fn Parser.pass_closing(mut p: Parser, child: u32, start: u32) {
+    let at = p.ast.nodes[child].start
+    let .Some(tags) = p.tags.lookup(at) else { return }
+    let opened = if p.tags.lookup(start) is .Some(own) { own.opened } else { return }
+    p.tags.insert(start, Tags { opened, closing: tags.closing.clone() })
+    p.tags.insert(at, Tags { opened: tags.opened })
+}
+
+/// What TypeScript only says of an opening tag, and only the first of it.
+pub fn Parser.jsx_grammar(mut p: Parser, tag: u32, attrs: Vec<u32>) {
+    if p.ast.nodes[tag].data is .JsxName(name) && name.find(":") is .Some(at) && !is_intrinsic_tag(name[0..at]) {
+        p.late(p.ast.nodes[tag].start, p.ast.nodes[tag].end, 2639, "React components cannot include JSX namespace names")
+    }
+    let seen: Set<str> = Set.new()
+    for at in attrs {
+        let .JsxAttr { name, value } = p.ast.nodes[at].data else { continue }
+        if !seen.insert(name.clone()) {
+            let start = p.ast.nodes[at].start
+            return p.late(start, start + name.len().to_u32(), 17001, "JSX elements cannot have multiple attributes with the same name.")
+        }
+        if value is .Some(held) && p.ast.nodes[held].data is .JsxExpr { expr: .None, .. } {
+            return p.late(p.ast.nodes[held].start, p.ast.nodes[held].end, 17000, "JSX attributes must only be assigned a non-empty 'expression'.")
+        }
+    }
+}

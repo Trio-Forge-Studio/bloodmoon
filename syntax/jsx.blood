@@ -228,7 +228,7 @@ pub fn is_white(c: u32) -> bool {
 pub fn utf8_len(c: u32) -> u64 { if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 } }
 
 /// Whether TypeScript looks a tag up in `JSX.IntrinsicElements` rather than as a variable.
-pub fn is_intrinsic_tag(name: str) -> bool { (name.byte(0) >= 'a' && name.byte(0) <= 'z') || name.contains("-") }
+pub fn is_intrinsic_tag(name: str) -> bool { name != "" && ((name.byte(0) >= 'a' && name.byte(0) <= 'z') || name.contains("-")) }
 
 /// An element or a fragment where an expression goes. The current token is its `<`.
 pub fn Parser.jsx(mut p: Parser) -> u32 fails { Syntax } { p.jsx_from(p.toks[p.pos].start)? }
@@ -270,6 +270,7 @@ priv fn Parser.jsx_element(mut p: Parser, parent: Option<str>) -> (u32, Option<s
         p.tag_token()
     }
     let attrs = p.jsx_attrs()?
+    p.jsx_grammar(tag, attrs)
     if !p.at(.Gt) {
         if p.at(.Slash) { p.tag_step() } else { p.lacks("/") }
         if p.at(.Gt) { p.pos += 1 } else { p.lacks(">") }
@@ -277,12 +278,17 @@ priv fn Parser.jsx_element(mut p: Parser, parent: Option<str>) -> (u32, Option<s
         return (p.finish(from, .Jsx { tag, type_args: p.ast.add_list(type_args), attrs: move attrs, children: [] }), .None)
     }
     p.step_out()
+    let first = p.toks[from].start
+    p.tags.insert(first, Tags { opened: p.behind() })
     let name = p.tag_name(tag)
     let shown = p.src[p.ast.nodes[tag].start..p.ast.nodes[tag].end].clone()
     let place = (p.ast.nodes[tag].start, p.ast.nodes[tag].end)
     let inside = p.jsx_children(.Some(name.clone()), place)?
     let other: Option<str> = .None
-    if !inside.1 {
+    if inside.1 {
+        p.pass_closing(inside.0[inside.0.len() - 1], first)
+    } else {
+        let slash = p.toks[p.pos].start
         p.closing()
         let start = p.behind()
         let nodes = p.ast.nodes.len()
@@ -292,6 +298,9 @@ priv fn Parser.jsx_element(mut p: Parser, parent: Option<str>) -> (u32, Option<s
         p.ast.nodes.truncate(nodes)
         if p.at(.Gt) { p.pos += 1 } else { p.lacks(">") }
         p.leave_tag()
+        if found != "" && p.tags.lookup(first) is .Some(own) {
+            p.tags.insert(first, Tags { opened: own.opened, closing: .Some(Closing { start: slash, end: p.behind(), name: found.clone(), named: start }) })
+        }
         if found != name {
             if parent == Option<str>.Some(found.clone()) {
                 p.error_at(named, place.1, 17008, "JSX element '$shown' has no corresponding closing tag.")
@@ -326,10 +335,18 @@ priv fn Parser.tag_name(p: Parser, tag: u32) -> str {
     }
 }
 
+/// Reports a `\u` in the name that comes next, which a tag may not have.
+priv fn Parser.no_escape(mut p: Parser) {
+    if !p.escapes_names || !p.at(.Word) { return }
+    let (start, end) = (p.toks[p.pos].start, p.toks[p.pos].end)
+    if p.src[start..end].contains("\\") { p.error_at(start, end, 17021, "Unicode escape sequence cannot appear here.") }
+}
+
 /// A word of a tag, or an error and no name.
 priv fn Parser.tag_word(mut p: Parser) -> str {
     let at = p.pos
     let name = if p.at(.Word) { p.text_at(at) } else { "" }
+    p.no_escape()
     if p.at(.Word) { p.pos += 1 } else { p.ast.nodes.truncate(p.word().to_u64()) }
     if p.pos > at { p.tag_token() }
     name
@@ -343,9 +360,7 @@ priv fn Parser.jsx_tag(mut p: Parser) -> u32 {
     if p.at(.Colon) {
         p.tag_step()
         let whole = "$name:${p.tag_word()}"
-        let id = p.finish(from, .JsxName(move whole))
-        if !is_intrinsic_tag(name) { p.late(p.ast.nodes[id].start, p.ast.nodes[id].end, 2639, "React components cannot include JSX namespace names") }
-        return id
+        return p.finish(from, .JsxName(move whole))
     }
     let left = if name == "this" {
         p.finish(from, .This)
@@ -357,8 +372,12 @@ priv fn Parser.jsx_tag(mut p: Parser) -> u32 {
     while p.at(.Dot) {
         p.tag_step()
         // A `-` is part of the names of tags alone.
-        if p.at(.Word) { p.toks[p.pos].end = p.toks[p.pos].start + p.text_at(p.pos).split("-")[0].len().to_u32() }
+        if p.at(.Word) {
+            let written = p.src[p.toks[p.pos].start..p.toks[p.pos].end]
+            p.toks[p.pos].end = p.toks[p.pos].start + (written.find("-") ?? written.len()).to_u32()
+        }
         if !p.at(.Word) || p.newline() { p.rescan(p.behind()) }
+        p.no_escape()
         let hidden = p.at(.Hash)
         let field = p.member_name()
         if hidden {
@@ -419,11 +438,7 @@ priv fn Parser.jsx_attr(mut p: Parser) -> u32 fails { Syntax } {
                 p.tag_token()
             }
             .LBrace => {
-                let held = p.jsx_braces(false)?
-                if p.ast.nodes[held].data is .JsxExpr { expr: .None, .. } {
-                    p.late(p.ast.nodes[held].start, p.ast.nodes[held].end, 17000, "JSX attributes must only be assigned a non-empty 'expression'.")
-                }
-                value = .Some(held)
+                value = .Some(p.jsx_braces(false)?)
                 p.tag_token()
             }
             _ => p.error(1145, "'{' or JSX element expected.")
