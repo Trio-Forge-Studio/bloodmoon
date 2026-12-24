@@ -468,13 +468,7 @@ priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, 
         if k is .Some(at) { ty = c.peek_in(a, at, ty) }
         if c.related(a, rel, ty, slot) { continue }
         if report {
-            let at = arg_node(call.args[i])
-            loop {
-                at = match a.nodes[at].data {
-                    .Paren(inner) | .Satisfies { expr: inner, .. } => inner
-                    _ => { break }
-                }
-            }
+            let at = checked_node(a, arg_node(call.args[i]))
             c.expect_assignable(a, at, at, ty, slot, 2345)
         }
         return false
@@ -484,7 +478,7 @@ priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, 
     if c.related(a, rel, ty, slot) { return true }
     if report {
         let before = c.diags.len()
-        c.blame(a, if count < n { arg_node(call.args[count]) } else { call.node }, ty, slot, 2345)
+        c.blame(a, if count < n { checked_node(a, arg_node(call.args[count])) } else { call.node }, ty, slot, 2345)
         if count + 1 < n {
             // All that the rest parameter takes is wrong together.
             for i in before..c.diags.len() { c.diags[i].span = .Some((a.nodes[arg_node(call.args[count])].start, a.nodes[arg_node(call.args[n - 1])].end)) }
@@ -781,6 +775,8 @@ pub fn Checker.call(mut c: Checker, a: syntax.Ast, id: u32, callee: u32, type_ar
             c.report(id, 2348, "Value of type '${c.shown(a, base)}' is not callable. Did you mean to include 'new'?")
         } else if !c.is_untyped_function(a, base) {
             c.not_callable(a, id, callee, base, false)
+        } else if type_args.len() > 0 {
+            c.report(id, 2347, "Untyped function calls may not accept type arguments.")
         }
         c.untyped_args(a, args)
         return ANY
