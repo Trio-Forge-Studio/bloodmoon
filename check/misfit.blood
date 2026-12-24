@@ -82,7 +82,7 @@ priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>,
                 value = .Some(v)
             }
             .MethodDef { key, .. } => { name = key }
-            .Short(key) => { name = key }
+            .Short(key) | .ShortInit { name: key, .. } => { name = key }
             _ => { continue }
         }
         let .Some(named) = c.key_of(a, name) else { continue }
@@ -98,6 +98,8 @@ priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>,
 priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, given: u32, wanted: u32) -> bool {
     let found = false
     let spread = false
+    // Nothing but lists make a list, whose places TypeScript does not look at one by one.
+    if items.len() > 0 && items.all({ i => a.nodes[i].data is .Spread(of) && c.is_plain_list(c.node_ty[of]) }) { return false }
     let is_sized = !(c.t.kinds[wanted] is .Tuple { .. }) && c.has_length(a, wanted)
     for i in 0..items.len() {
         if a.nodes[items[i]].data is .Hole { continue }
@@ -122,7 +124,13 @@ priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, 
         }
         let mine = c.in_place(a, items[i], c.node_ty[items[i]], .Some(slot))
         let at = checked_node(a, items[i])
-        if spread && c.assignable(a, mine, slot) {
+        if !spread && c.t.kinds[given] is .Tuple { .. } && c.assignable(a, mine, slot) {
+            // It was read for a pattern, which leaves no literal as it is.
+            held = c.access(a, given, key) ?? ANY
+            if c.assignable(a, held, slot) { continue }
+            c.blame(a, at, held, slot, 2322)
+            found = true
+        } else if spread && c.assignable(a, mine, slot) {
             c.blame(a, at, held, slot, 2322)
             found = true
         } else if c.elaborate_part(a, at, .Some(at), mine, slot) {
@@ -132,10 +140,14 @@ priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, 
     found
 }
 
+priv fn Checker.is_plain_list(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Ref { .. } && c.is_list(ty) }
+
 /// Reports one property or element, or the parts of it that are off.
 pub fn Checker.elaborate_part(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32) -> bool { c.elaborate_as(a, at, value, mine, slot, 2322) }
 
 priv fn Checker.elaborate_as(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32, code: u32) -> bool {
+    // `boolean` holds the literals `true` and `false`, so that these stay what they are.
+    if mine == BOOL && value is .Some(v) && c.t.kinds[c.node_ty[v]] is .BoolLit { .. } { return c.elaborate_as(a, at, value, c.t.regular(c.node_ty[v]), slot, code) }
     if c.t.kinds[slot] is .Access { .. } || c.assignable(a, mine, slot) { return false }
     let deeper = if value is .Some(v) { c.elaborate(a, v, mine, slot, 2322) } else { false }
     if deeper { return true }

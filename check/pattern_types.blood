@@ -44,6 +44,51 @@ pub fn Checker.pattern_type(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
     }
 }
 
+/// The type `ty` of the pattern `name` as callers see it: the defaults in it are values that
+/// have left their place, `{ k = {} }` takes any `k`.
+pub fn Checker.widened_pattern(mut c: Checker, a: syntax.Ast, name: u32, ty: u32) -> u32 {
+    match a.nodes[name].data {
+        .ObjPat(items) => {
+            let .Object(at) = c.t.kinds[ty] else { return ty }
+            let shape = c.t.shapes[at].clone()
+            let changed = false
+            for i in 0..shape.props.len() {
+                let decl = shape.props[i].decl
+                if !items.contains(decl) { continue }
+                let .PatItem { name: inner, init, .. } = a.nodes[decl].data else { continue }
+                let held = shape.props[i].ty
+                let next = if init is .Some(_) { c.widened(a, held) } else { c.widened_pattern(a, inner, held) }
+                if next == held { continue }
+                shape.props[i].ty = next
+                changed = true
+            }
+            if changed { c.t.object(move shape) } else { ty }
+        }
+        .ArrPat(items) => {
+            let .Tuple { items: types, form } = c.t.kinds[ty].clone() else { return ty }
+            let out: Vec<u32> = []
+            for i in 0..types.len() {
+                let held = types[i]
+                if i < items.len() && a.nodes[items[i]].data is .PatItem { name: inner, init, rest: false, .. } {
+                    held = if init is .Some(_) { c.widened(a, held) } else { c.widened_pattern(a, inner, held) }
+                }
+                out.push(held)
+            }
+            if out == types { ty } else { c.t.tuple_in(move out, form) }
+        }
+        _ => ty
+    }
+}
+
+/// The type of the rest parameter `name` that has none written.
+pub fn Checker.rest_pattern_type(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
+    if a.nodes[name].data is .ArrPat(_) {
+        let ty = c.pattern_type(a, name)
+        if c.t.kinds[ty] is .Tuple { .. } { return c.widened_pattern(a, name, ty) }
+    }
+    c.array_of(ANY)
+}
+
 priv fn Checker.part_of_pattern(mut c: Checker, a: syntax.Ast, name: u32, init: Option<u32>) -> u32 {
     let .Some(e) = init else { return c.pattern_type(a, name) }
     // Those it reads are in a circle: their types come from the whole, and so from here.
