@@ -267,7 +267,10 @@ do
 	end
 end
 do
-	local _iCopy, _twice = 1
+	local _iCopy
+	local _binding_18 = { 1 }
+	_iCopy = _binding_18[1]
+	local _twice = _binding_18[2]
 	if _twice == nil then
 		_twice = _iCopy * 2
 	end

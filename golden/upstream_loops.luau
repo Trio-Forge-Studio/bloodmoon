@@ -87,10 +87,11 @@ local function heads()
 		end
 	end
 	do
+		local _iCopy
 		local f = function()
 			return _iCopy
 		end
-		local _iCopy = 0
+		_iCopy = 0
 		local _i = _iCopy
 		local _shouldIncrement = false
 		while true do
@@ -163,9 +164,12 @@ local function heads()
 		end
 	end
 	do
-		local _aCopy, b = 0, function()
+		local _aCopy
+		local _binding = { 0, function()
 			return _aCopy
-		end
+		end }
+		_aCopy = _binding[1]
+		local b = _binding[2]
 		local _a = _aCopy
 		local _shouldIncrement = false
 		while true do
@@ -183,10 +187,11 @@ local function heads()
 		end
 	end
 	do
+		local _xCopy
 		local _binding = {
 			x = 1,
 		}
-		local _xCopy = _binding.x
+		_xCopy = _binding.x
 		local y = _binding.y
 		if y == nil then
 			y = function()
@@ -234,12 +239,13 @@ local function heads()
 		end
 	end
 	do
+		local _iCopy
 		local step = function()
 			local _original = _iCopy
 			_iCopy += 1
 			return _original
 		end
-		local _iCopy = 0
+		_iCopy = 0
 		local _i = _iCopy
 		local _shouldIncrement = false
 		while true do
@@ -257,8 +263,9 @@ local function heads()
 		end
 	end
 	do
+		local _againCopy
 		local _iCopy = 0
-		local _againCopy = function()
+		_againCopy = function()
 			return if _iCopy > 1 then _iCopy else _againCopy()
 		end
 		local _i = _iCopy
