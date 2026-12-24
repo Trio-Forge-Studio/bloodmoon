@@ -19,3 +19,7 @@ export const taken = o.m as (v: number) => number;
 export const hidden = (o.m as unknown);
 export const macro = o.xs.push as unknown;
 export const held: { a: (v: number) => number } = { a: o["m"] as (v: number) => number };
+// A global macro seen as another type is an ordinary function too.
+print((typeIs as (a: unknown, b: string) => boolean)(1, "Instance"), (typeIs)(1, "string"));
+print((typeIs as unknown as (a: number) => number)(1), (typeOf as (a: unknown) => string)(1));
+print((identity as (v: number) => number)(1), (typeIs as typeof typeIs)(1, "number"));
