@@ -35,7 +35,7 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
             let printed = c.t.union([STR, NUM, BIGINT, BOOL, NULL, UNDEFINED])
             for i in items {
                 let given = c.known_type(a, i)
-                if !c.assignable(a, given, printed) { c.report(i, 2322, "Type '${c.shown(a, given)}' is not assignable to type 'string | number | bigint | boolean | null | undefined'.") }
+                if !c.assignable(a, given, printed) { c.misfit(a, i, .None, given, printed, 2322) }
             }
         }
         .Extends { expr, type_args } => {
@@ -45,7 +45,8 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
             c.check_args(a, formal[c.outer(a, sym).len()..].to_vec(), type_args)
         }
         .TTuple(items) => c.check_tuple(a, items)
-        .TInfer(_) => {
+        .TInfer(param) => {
+            c.inferred_alike(a, param)
             if !in_bound(a, id) { c.report(id, 1338, "'infer' declarations are only permitted in the 'extends' clause of a conditional type.") }
         }
         .Func { type_params, .. } => c.check_params(a, a.list(type_params).to_vec())
@@ -69,6 +70,24 @@ priv fn Checker.check_type(mut c: Checker, a: syntax.Ast, id: u32) {
         .Call { .. } => c.assertion_rules(a, id)
         .MIndex { key, .. } => c.index_key_rules(a, id, key)
         _ => {}
+    }
+}
+
+/// Reports the names of an `infer X` that stands in several places with bounds that differ.
+priv fn Checker.inferred_alike(mut c: Checker, a: syntax.Ast, param: u32) {
+    let sym = c.name_sym(a, param)
+    if sym == NO_SYM || c.b.syms[sym].decls.len() < 2 || c.b.syms[sym].decls[0] != param { return }
+    let decls = c.b.syms[sym].decls.clone()
+    let first: Option<u32> = .None
+    let alike = true
+    for d in decls {
+        let .TypeParam { bound: .Some(b), .. } = a.nodes[d].data else { continue }
+        let limit = c.type_node(a, b)
+        if first is .Some(other) { alike = alike && c.identical(a, limit, other) } else { first = .Some(limit) }
+    }
+    if alike { return }
+    for d in decls {
+        if a.nodes[d].data is .TypeParam { name, .. } { c.report(name, 2838, "All declarations of '${a.text(name)}' must have identical constraints.") }
     }
 }
 

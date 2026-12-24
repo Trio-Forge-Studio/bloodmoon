@@ -100,7 +100,7 @@ interface I { [k: bigint]: number }
 type M = { [K in bigint]: number };
 type K = keyof bigint; const k: K = "toString";
 type K = keyof bigint; const k: K = "foo";
-type T = bigint["toString"]; declare const t: T; t(); // wording: names `bigint`
+type T = bigint["toString"]; declare const t: T; t();
 type X = Exclude<string | bigint | 1n, bigint>; const x: X = a;
 type X = bigint & string; const x: X = undefined!; x.foo;
 type X = bigint & { _brand: 1 }; const x: X = a;

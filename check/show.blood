@@ -11,6 +11,8 @@ pub struct Room {
     depth: u64 = 0
     /// Writes all of it, and no aliases.
     whole: bool = false
+    /// Writes parameters as the source does.
+    near: bool = false
 }
 
 const ROOM: u64 = 160
@@ -37,6 +39,14 @@ priv enum Inside { List, Union, Inter }
 pub fn Types.show(t: Types, id: u32) -> str {
     if t.plain { return t.show_whole(id) }
     let room = Room {}
+    let text = t.show_at(id, mut room)
+    if text.len() < 2 * ROOM { return text }
+    "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
+}
+
+/// The same for what an expression made, whose parameters show as they are written.
+pub fn Types.show_near(t: Types, id: u32) -> str {
+    let room = Room { near: true }
     let text = t.show_at(id, mut room)
     if text.len() < 2 * ROOM { return text }
     "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
@@ -395,7 +405,20 @@ priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
         out.push("this: ${t.show_at(ty, mut room)}")
         room.used += 7
     }
+    // One with a default is only optional when all that follow may be left out.
+    let asked: u64 = 0
+    for i in 0..t.sigs[sig].params.len() {
+        let p: view SigParam = t.sigs[sig].params[i]
+        if !p.opt && !p.rest { asked = i }
+    }
+    let at: u64 = 0
     for p in t.sigs[sig].params {
+        at += 1
+        if p.filled && at <= asked && !room.whole {
+            out.push("${p.name}: ${t.show_optional(p.ty, mut room)}")
+            room.used += p.name.len() + 3
+            continue
+        }
         if p.rest && t.kinds[p.ty] is .Tuple { items, form } && t.ends_open(form, items.len()) {
             for i in 0..items.len() {
                 let how = t.elem(form, i)
@@ -410,7 +433,7 @@ priv fn Types.sig_text(t: Types, sig: u32, arrow: str, mut room: Room) -> str {
         }
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
-        let ty = if p.opt && !p.filled && !room.whole { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
+        let ty = if p.opt && !p.filled && !(p.near && room.near) && !room.whole { t.show_optional(p.ty, mut room) } else { t.show_at(p.ty, mut room) }
         out.push("$dots${p.name}$mark: $ty")
         room.used += p.name.len() + 3
     }
