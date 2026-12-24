@@ -1,10 +1,10 @@
 declare const pn: Promise<number>;
 declare const n: number;
 // ---
-{ async function a1<T>(x: Promise<T>): Promise<T> { return await x; } } // wording: how a type is shown
-{ async function a2<T>(x: Promise<T>): Promise<T> { const y = await x; return y; } } // wording: how a type is shown
-{ async function a3<T>(x: T) { const y: T = await x; } } // wording: how a type is shown
-{ async function a4<T>(x: Promise<T>) { const y: T = await x; } } // wording: how a type is shown
+{ async function a1<T>(x: Promise<T>): Promise<T> { return await x; } }
+{ async function a2<T>(x: Promise<T>): Promise<T> { const y = await x; return y; } }
+{ async function a3<T>(x: T) { const y: T = await x; } }
+{ async function a4<T>(x: Promise<T>) { const y: T = await x; } }
 { async function a5<T extends string>(x: Promise<T>) { const y: T = await x; } }
 { async function a6<T extends { a: number }>(x: Promise<T>) { return (await x).a; } }
 { async function b1(): number { return 1; } }
@@ -68,7 +68,7 @@ declare const n: number;
 { const a = Promise.delay(1).andThenReturn("x"); const b: Promise<string> = a; }
 { pn.cancel(); pn.expect() + 1; }
 { if (pn.getStatus() === "Started") print(1); }
-{ if (pn.getStatus() === "Startd") print(1); } // wording: the message
+{ if (pn.getStatus() === "Startd") print(1); }
 { const a = Promise.Status.Started; const b: "Started" = a; }
 { const f = Promise.promisify((x: number) => `${x}`); f("a"); }
 { if (Promise.is(n)) print(1); }

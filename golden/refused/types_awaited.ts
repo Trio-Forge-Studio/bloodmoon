@@ -26,26 +26,26 @@ declare const box: Box<string>;
 { Promise.all([pn, ps]).then(([a, b]) => { const x: number = a; const y: string = b; }); }
 { Promise.all([pn, ps]).then(([a, b]) => { const x: string = a; }); }
 { Promise.all(n); }
-{ async function f<T>(x: T) { const y: T = await x; } } // wording: how a type is shown
+{ async function f<T>(x: T) { const y: T = await x; } }
 { async function f<T>(x: T) { const y: Awaited<T> = await x; } }
 { async function f<T>(x: T) { return await x; } const r: Promise<number> = f(1); }
 { async function f<T>(x: T) { return x; } const r: Promise<number> = f(1); }
 { async function f<T>(x: T): Promise<T> { return x; } }
-{ async function f<T>(x: T): Promise<T> { return await x; } } // wording: how a type is shown
-{ async function f<T>(x: Promise<T>): Promise<T> { return await x; } } // wording: how a type is shown
-{ async function f<T>(x: Promise<T>): Promise<T> { const y = await x; return y; } } // wording: how a type is shown
-{ async function f<T>(x: Promise<T>) { const y: T = await x; } } // wording: how a type is shown
+{ async function f<T>(x: T): Promise<T> { return await x; } }
+{ async function f<T>(x: Promise<T>): Promise<T> { return await x; } }
+{ async function f<T>(x: Promise<T>): Promise<T> { const y = await x; return y; } }
+{ async function f<T>(x: Promise<T>) { const y: T = await x; } }
 { async function f<T>(x: Promise<T>) { return await x; } const r: Promise<number> = f(pn); }
 { async function f<T>(x: Promise<T>) { return await x; } const r: Promise<string> = f(pn); }
 { async function f<T extends string>(x: T) { const y: T = await x; } }
 { async function f<T extends { a: number }>(x: T) { const y: T = await x; } }
 { async function f<T extends Promise<number>>(x: T) { const y: number = await x; } }
-{ async function f<T extends Promise<number>>(x: T) { const y: string = await x; } } // wording: how a type is shown
+{ async function f<T extends Promise<number>>(x: T) { const y: string = await x; } }
 { async function f<T extends number | Promise<number>>(x: T) { const y: number = await x; } }
 { async function f<T extends unknown>(x: T) { const y: T = await x; } } // wording: how a type is shown
-{ async function f<T extends defined>(x: T) { const y: T = await x; } } // wording: how a type is shown
-{ async function f<T>(x: T | Promise<T>) { const y: T = await x; } } // wording: how a type is shown
-{ async function f<T>(x: T | Promise<T>): Promise<T> { return await x; } } // wording: how a type is shown
+{ async function f<T extends defined>(x: T) { const y: T = await x; } }
+{ async function f<T>(x: T | Promise<T>) { const y: T = await x; } }
+{ async function f<T>(x: T | Promise<T>): Promise<T> { return await x; } }
 { async function f<T>(x: T | Promise<T>): Promise<T> { return x; } }
 { async function f<T>(cb: () => Promise<T>, times: number): Promise<T> { for (let i = 0; i < times; i++) { const r = await cb(); if (r !== undefined) return r; } return cb(); } } // wording: how a type is shown
 { async function f<T extends unknown[]>(...xs: T) { return Promise.all(xs); } }
@@ -60,30 +60,30 @@ declare const box: Box<string>;
 { function f<T extends number[]>(...xs: T) { const n: number = xs[0]; } }
 { function f<T extends number[]>(...xs: T) { const n: string = xs[0]; } }
 { async function f<T>(b: Box<T>) { const x = await b.load(); const y = await b.value; const z: Awaited<T> = x; const w: Awaited<T> = y; } }
-{ async function f<T>(b: Box<T>) { const x: T = await b.load(); } } // wording: how a type is shown
+{ async function f<T>(b: Box<T>) { const x: T = await b.load(); } }
 { async function f<T>(b: Box<T>): Promise<T> { return b.load(); } }
 { async function f<T>(b: Box<T>): Promise<T> { return b.value; } }
-{ async function f<T>(b: Box<T>): Promise<T> { return await b.value; } } // wording: how a type is shown
-{ async function f<T>(b: Box<T>): Promise<T> { const v = await b.value; return v; } } // wording: how a type is shown
+{ async function f<T>(b: Box<T>): Promise<T> { return await b.value; } }
+{ async function f<T>(b: Box<T>): Promise<T> { const v = await b.value; return v; } }
 { async function f<T>(b: Box<T>) { return b.load(); } const s: Promise<string> = f(box); }
 { async function f<T>(b: Box<T>) { return b.value; } const s: Promise<string> = f(box); }
 { async function f<T>(b: Box<T>) { return b.value; } const s: Promise<number> = f(box); }
 { async function f<T>(b: Box<T>) { const v = await b.value; return v; } const s: Promise<string> = f(box); }
 { async function f<T>(b: Box<T>) { const v = await b.value; return [v]; } const s: Promise<string[]> = f(box); }
 { async function f<T>(b: Box<T>) { const v = await b.value; return [v]; } const s: Promise<number[]> = f(box); }
-{ async function f<T>(x: T[]) { for (const i of x) { const y: T = await i; } } } // wording: how a type is shown
+{ async function f<T>(x: T[]) { for (const i of x) { const y: T = await i; } } }
 { async function f<T>(x: T) { const y = await x; if (typeIs(y, "string")) { const s: string = y; } } }
 { async function f<T>(x: T | undefined) { const y = await x; if (y !== undefined) { const z: Awaited<T> = y; } } }
-{ async function f<T extends object>(x: T) { const y: T = await x; } } // wording: how a type is shown
-{ async function f<T extends {}>(x: T) { const y: T = await x; } } // wording: how a type is shown
-{ async function f<T extends U, U>(x: T) { const y: U = await x; } } // wording: how a type is shown
+{ async function f<T extends object>(x: T) { const y: T = await x; } }
+{ async function f<T extends {}>(x: T) { const y: T = await x; } }
+{ async function f<T extends U, U>(x: T) { const y: U = await x; } }
 { async function f<T extends U, U extends string>(x: T) { const y: U = await x; } }
 { async function f<T extends () => Promise<number>>(x: T) { const y: number = await x(); } }
 { async function f<F extends (...a: never[]) => unknown>(x: F) { const y: Awaited<ReturnType<F>> = 1 as never; } }
 { async function f<T extends { then: number }>(x: T) { const y: T = await x; } }
 { async function f<T>(x: T & Promise<number>) { const y: number = await x; } }
 { async function f<T>(x: Promise<T>[]) { const y = await Promise.all(x); const z: unknown[] = y; } }
-{ async function f<T>(x: Promise<T>) { const y = await Promise.all([x, pn]); const z: number = y[1]; const w: Awaited<T> = y[0]; } } // wording: how a type is shown
+{ async function f<T>(x: Promise<T>) { const y = await Promise.all([x, pn]); const z: number = y[1]; const w: Awaited<T> = y[0]; } }
 { async function f() { const y = await Promise.all([1, "a", true]); const z: [number, string, boolean] = y; } }
 { async function f() { const y = await Promise.all([pn, maybe]); const z: number | undefined = y[1]; } }
 { async function f() { const y = await Promise.all([pn, maybe]); const z: number = y[1]; } }
@@ -113,8 +113,8 @@ declare const box: Box<string>;
 { async function f<T extends { a: unknown }>(x: T) { const n: number = await x.a; } }
 { async function f<T, K extends keyof T>(x: T, k: K) { const n: T[K] = await x[k]; } } // wording: how a type is shown
 { async function f<T, K extends keyof T>(x: T, k: K) { const n: Awaited<T[K]> = await x[k]; } }
-{ interface E {} async function f<T extends E>(x: T) { const y: T = await x; } } // wording: how a type is shown
+{ interface E {} async function f<T extends E>(x: T) { const y: T = await x; } }
 { interface E { a?: number } async function f<T extends E>(x: T) { const y: T = await x; } }
 { interface E { [k: string]: number } async function f<T extends E>(x: T) { const y: T = await x; } }
-{ async function f<T extends string | object>(x: T) { const y: T = await x; } } // wording: how a type is shown
+{ async function f<T extends string | object>(x: T) { const y: T = await x; } }
 { async function f<T extends string | undefined>(x: T) { const y: T = await x; } }

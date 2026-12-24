@@ -268,9 +268,11 @@ pub fn add_index(mut shape: Shape, index: Index) {
     if index.key == STR {
         shape.str_index = .Some(index.ty)
         shape.readonly_str = index.readonly
+        shape.name_str = index.name
     } else if index.key == NUM {
         shape.num_index = .Some(index.ty)
         shape.readonly_num = index.readonly
+        shape.name_num = index.name
     } else {
         shape.more_index.push(index)
     }
@@ -279,8 +281,8 @@ pub fn add_index(mut shape: Shape, index: Index) {
 /// The index signatures of a shape, whatever they are keyed by.
 pub fn shape_indexes(shape: Shape) -> Vec<Index> {
     let out: Vec<Index> = []
-    if shape.str_index is .Some(ty) { out.push(Index { key: STR, ty, readonly: shape.readonly_str }) }
-    if shape.num_index is .Some(ty) { out.push(Index { key: NUM, ty, readonly: shape.readonly_num }) }
+    if shape.str_index is .Some(ty) { out.push(Index { key: STR, ty, readonly: shape.readonly_str, name: shape.name_str }) }
+    if shape.num_index is .Some(ty) { out.push(Index { key: NUM, ty, readonly: shape.readonly_num, name: shape.name_num }) }
     out.append_copy(shape.more_index)
     out
 }
@@ -307,7 +309,8 @@ priv fn Checker.own_indexes(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<Inde
         let .MIndex { key, value, readonly, .. } = a.nodes[n].data else { continue }
         let by = c.type_node(a, key)
         let ty = c.type_node(a, value)
-        for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly }) }
+        let name = c.key_word(a, n)
+        for k in c.t.parts(by) { out.push(Index { key: k, ty, readonly, name }) }
     }
     let computed = c.ops.members[c.list_members(a, sym)].computed.clone()
     if computed.len() > 0 { c.listed_named(a, sym, computed, mut out) }
@@ -612,7 +615,7 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
         .Ref { sym, args, .. } => {
             let out: Vec<Index> = []
             let own = if c.b.syms[sym].kind is .Class { c.class_indexes(a, sym, false) } else { c.own_indexes(a, sym) }
-            for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly }) }
+            for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly, name: i.name }) }
             for base in c.bases_of(a, sym, args) {
                 for i in c.indexes_of(a, base) {
                     if !out.any({ o => o.key == i.key }) { out.push(i) }
@@ -656,7 +659,7 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
                 let kept: Vec<Index> = []
                 for o in out {
                     for i in theirs {
-                        if i.key == o.key { kept.push(Index { key: o.key, ty: c.t.union([o.ty, i.ty]), readonly: o.readonly || i.readonly }) }
+                        if i.key == o.key { kept.push(Index { key: o.key, ty: c.t.union([o.ty, i.ty]), readonly: o.readonly || i.readonly, name: o.name }) }
                     }
                 }
                 out = move kept

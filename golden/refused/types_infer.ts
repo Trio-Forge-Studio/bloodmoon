@@ -101,7 +101,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { const x: undefined = unbox({ a: { boxed: 1 }, b: { boxed: "s" } }); }
 { each([1, 2], (x, i, extra) => {}); }
 { each(["a"], x => x.nope); }
-{ const x: undefined = curry((a: number, b?: string) => a); } // wording: how a type is shown
+{ const x: undefined = curry((a: number, b?: string) => a); }
 { const x: undefined = curry(id); }
 { const x: undefined = curry((...all: [number, string]) => all); }
 { const x: undefined = promised({ get: () => 1 }); }
@@ -166,7 +166,7 @@ declare function renamed<T extends { a: number; skip: string }>(o: { [K in keyof
 { function use<T>(x: T, f: (x: T) => void) { apply(x, f); apply(x, y => { const z: undefined = y; }); } }
 { const x: undefined = through((x): string => "a", v => { const s: number = v; }); }
 { known({ a: "x", b: y => { const s: string = y; } }); }
-{ indexed({ cb: s => { const n: number = s; }, other: n => { const s: string = n; } }); } // wording: how a type is shown
+{ indexed({ cb: s => { const n: number = s; }, other: n => { const s: string = n; } }); }
 { const x: undefined = pair(loose, tight); }
 { const x: undefined = pair(tight, loose); }
 { const x: undefined = feed(anything, (x: number) => {}); }

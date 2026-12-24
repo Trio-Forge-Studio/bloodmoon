@@ -30,7 +30,7 @@ interface B extends Array<number> { length: string }
 interface B<T> extends Array<T> { extra: T }
 interface B<T> extends N<T> { v: string }
 interface B extends N<string> { v: string }
-interface B extends Partial<S> { a: number } // wording: shown without its alias
+interface B extends Partial<S> { a: number }
 interface B extends F { [k: string]: boolean | string | number }
 interface B extends Map<string, number> { size(): string } // wording: a method that returns `this` is blamed first
 interface B { (): number; a: string } interface E extends B { (): string }
@@ -143,7 +143,7 @@ r.x += 1; r.x++;
 ({ a: r.x } = { a: 1 });
 for (r.x of [1, 2]) {}
 part.a = 1; part["a"] = 1;
-part.b = 1; // wording: the index signature is shown without its name and `readonly`
+part.b = 1;
 declare const u: R | I; u.x = 1;
 type B = B;
 type B = B | string;

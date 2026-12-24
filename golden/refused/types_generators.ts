@@ -83,20 +83,20 @@ interface Node { value: number; left?: Node }
 { function* f() { const x = yield* free(); return x.size(); } }
 { function* f() { yield* sent(); } const x: Generator<number, void, number> = f(); }
 { function* f() { yield* sent(); } const x: Generator<number, void, string> = f(); } // wording: the lines that say why
-{ function* f(): Generator<number> { yield* sent(); } } // wording: the message
+{ function* f(): Generator<number> { yield* sent(); } }
 { function* f(): Generator<number, void, number> { yield* sent(); } }
-{ function* f(): Generator<number, void, undefined> { yield* sent(); } } // wording: the message
+{ function* f(): Generator<number, void, undefined> { yield* sent(); } }
 { function* f(): Generator<number, void, undefined> { yield* free(); } }
 { function* f(): Generator<string> { yield* free(); } }
 { function* f(): Iterable<number> { yield* free(); } }
 { function* f() { yield* [1, 2]; } const x: Generator<number> = f(); } // wording: the lines that say why
-{ function* f(): Generator<"a" | "b"> { yield* ["a", "b"]; } } // wording: the message
-{ function* f(): Generator<"a" | "b"> { yield* ["a", "c"]; } } // wording: the message
-{ for (const x of sent()) print(x); } // wording: the message
+{ function* f(): Generator<"a" | "b"> { yield* ["a", "b"]; } }
+{ function* f(): Generator<"a" | "b"> { yield* ["a", "c"]; } }
+{ for (const x of sent()) print(x); }
 { for (const x of free()) print(x); }
 { print([...sent()].size()); } // differs: the message or its place
 { print([...free()].size()); }
-{ print(...sent()); } // wording: the message
+{ print(...sent()); }
 { print(...free()); }
 { const [a] = sent(); } // differs: the message or its place
 { const [b] = free(); }

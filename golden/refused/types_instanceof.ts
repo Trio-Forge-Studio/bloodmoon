@@ -33,10 +33,10 @@ text instanceof Base;
 undefined instanceof Base;
 odd instanceof Base;
 maybe instanceof Base;
-base instanceof base; // wording: the message
+base instanceof base;
 base instanceof makes;
 base instanceof make;
-base instanceof text; // wording: the message
+base instanceof text;
 anything instanceof Base && anything.x;
 anything instanceof Base && anything.y;
 base instanceof Derived && base.y;

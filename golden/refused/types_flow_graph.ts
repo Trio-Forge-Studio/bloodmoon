@@ -79,7 +79,7 @@ declare function check(value: unknown): asserts value;
 { switch (1 as number) { case 1: continue; } }
 { let x; while (flag) { const y = x; x = y + 1; } }
 { let x: string | number = "a"; for (;;) { if (flag) { x = 1; } else { takes(x); } } }
-{ const f = () => { fail("no"); use(shape.nope); }; use(f); } // wording: the message
+{ const f = () => { fail("no"); use(shape.nope); }; use(f); }
 { const f = () => { fail("no"); let x: number; use(x); }; use(f); }
 { const f = () => { check(false); let x: number; use(x); }; use(f); }
 { const f = () => { check(isText(text) && flag); return text.size(); }; use(f); }

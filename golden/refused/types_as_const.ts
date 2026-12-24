@@ -41,9 +41,9 @@ let v3 = { a: "x" as const }; v3.a = "y";
 const c1 = { ...o }; c1.a = 1; print(c1);
 const c2 = { ...o }; c2.a = 2;
 const { a: a1 } = o; const b1: 1 = a1; print(b1);
-const r1 = { d: "u" } satisfies { d: Dir }; // wording: the lines under the message
-const r2 = { d: "l", e: 1 } satisfies { d: Dir }; // wording: the message
-const r3 = { d: "l" } satisfies { d: Dir; e: number }; // wording: the message
+const r1 = { d: "u" } satisfies { d: Dir };
+const r2 = { d: "l", e: 1 } satisfies { d: Dir };
+const r3 = { d: "l" } satisfies { d: Dir; e: number };
 const r4 = { d: "l" } satisfies { d: Dir }; const d4: "l" = r4.d; print(d4);
 const r5 = { d: "l" } satisfies { d: string }; const d5: "l" = r5.d;
 const r6 = 1 satisfies string;
@@ -51,9 +51,9 @@ const r7 = [1, "a"] satisfies number[];
 const r8 = [1, 2] satisfies [number, number]; print(r8[2]);
 const r9 = ((x) => x.size()) satisfies (x: string) => number; print(r9("a"));
 const s1 = ((x) => x.size()) satisfies (x: string) => string;
-const s2 = "a" satisfies Dir; // wording: the message
+const s2 = "a" satisfies Dir;
 const s3 = { a: { b: 1 } } satisfies { a: { b: string } };
-const s4 = [{ d: "l" }, { d: "x" }] satisfies { d: Dir }[]; // wording: the lines under the message
+const s4 = [{ d: "l" }, { d: "x" }] satisfies { d: Dir }[];
 const s5 = {} satisfies { [k: string]: number }; print(s5.z);
 const s6 = { a: 1 } satisfies { [k: string]: number }; print(s6.a, s6.b);
 const s7 = (n satisfies number) satisfies string;

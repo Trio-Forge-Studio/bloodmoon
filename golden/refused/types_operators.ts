@@ -44,24 +44,24 @@ declare function lists(...v: [] | [string] | [number, boolean]): void;
 // ---
 { const x: Maybe<Part> = {}; print(x.size); }
 { const x: Maybe<Part> = { size: "a" }; print(x); }
-{ const x: Maybe<Part> = { other: 1 }; print(x); } // wording: a type written in place, or an alias, is shown in short
+{ const x: Maybe<Part> = { other: 1 }; print(x); }
 { const x: number = maybe.size; print(x); }
 { const x: number | undefined = maybe.size; print(x); }
-{ const x: Sure<Part> = { name: "a", size: 1, id: 1, move: () => {} }; print(x); } // wording: how a type is shown
+{ const x: Sure<Part> = { name: "a", size: 1, id: 1, move: () => {} }; print(x); }
 { const x: string = (part as Sure<Part>).tag; print(x); }
 fixed.size = 1;
 loose.id = 1;
 part.id = 1;
 { const x: Only<Part, "size"> = { size: 1 }; print(x.size); }
-{ const x: Only<Part, "size"> = { size: 1 }; print(x.name); } // wording: the message
+{ const x: Only<Part, "size"> = { size: 1 }; print(x.name); }
 { const x: Drop<Part, "move" | "id"> = { name: "a", size: 1 }; print(x.tag); }
-{ const x: Drop<Part, "move" | "id"> = { name: "a" }; print(x); } // wording: how a type is shown
+{ const x: Drop<Part, "move" | "id"> = { name: "a" }; print(x); }
 { const x: Dict<"a" | "b", number> = { a: 1, b: 2 }; print(x.a); }
-{ const x: Dict<"a" | "b", number> = { a: 1 }; print(x.a); } // wording: how a type is shown
+{ const x: Dict<"a" | "b", number> = { a: 1 }; print(x.a); }
 { const x: Dict<string, number> = { a: 1 }; print(x.anything); }
 { const x: Dict<string, number> = { a: "1" }; print(x); }
 { const x: keyof Part = "size"; print(x); }
-{ const x: keyof Part = "weight"; print(x); } // wording: how a type is shown
+{ const x: keyof Part = "weight"; print(x); }
 { const x: keyof Tail = 0; print(x); }
 { const x: Part["size"] = 1; print(x); }
 { const x: Part["size"] = "a"; print(x); }
@@ -69,7 +69,7 @@ part.id = 1;
 { const x: Part["size" | "name"] = true; print(x); }
 { const x: Part[keyof Part] = 1; print(x); }
 { let x: Part["weight"]; }
-{ let x: Pair[2]; } // wording: shown without its alias
+{ let x: Pair[2]; }
 { const x: Pair[1] = undefined; print(x); }
 { const x: Pair[number] = true; print(x); }
 { const x: Without<"a" | "b" | "c", "a"> = "b"; print(x); }
@@ -101,7 +101,7 @@ part.id = 1;
 { const x: Split<"a.b.c"> = ["a", "b", "c"]; print(x); }
 { const x: Split<"a.b.c"> = ["a", "b"]; print(x); }
 { const x: Getters<{ size: number }> = { get_size: () => 1 }; print(x); }
-{ const x: Getters<{ size: number }> = { size: () => 1 }; print(x); } // wording: the lines under the message
+{ const x: Getters<{ size: number }> = { size: () => 1 }; print(x); }
 { const x: Getters<{ size: number }> = { get_size: () => "a" }; print(x); }
 { const x: `on_${"a" | "b"}` = "on_a"; print(x); }
 { const x: `on_${"a" | "b"}` = "on_c"; print(x); }
@@ -132,7 +132,7 @@ part.id = 1;
 { const x: Pair = [1]; print(x); }
 { const x: Pair = [1, "a"]; print(x); }
 { const x: Pair = [1, 2]; print(x); }
-{ const x: Pair = [1, "a", 2]; print(x); } // wording: how a type is shown
+{ const x: Pair = [1, "a", 2]; print(x); }
 { const x: string = pair[1]; print(x); }
 { const x: number = pair[0]; print(x); }
 { const x: Tail = ["a", 1, 2, 3]; print(x); }
@@ -144,7 +144,7 @@ part.id = 1;
 { const x: [number, string] = [1, "a"] as readonly [number, string]; print(x); }
 { const x: number = get(part, "size"); print(x); }
 { const x: string = get(part, "size"); print(x); }
-{ const x = get(part, "weight"); print(x); } // wording: shown without its alias
+{ const x = get(part, "weight"); print(x); }
 { const x: Event["kind"] = "a"; print(x); }
 { const x: Event["kind"] = "c"; print(x); }
 { const x: Without<Event, { kind: "a" }> = { kind: "b", b: "b" }; print(x); }
@@ -153,13 +153,13 @@ part.id = 1;
 { const f = <T extends Part>(x: T): number => x.size; print(f(part)); }
 { const f = <T extends Part>(x: T): T => part; print(f(part)); }
 { const f = <T>(x: T): Maybe<T> => x; print(f(part)); }
-{ const f = <T>(x: Maybe<T>): T => x; print(f(part)); } // wording: a type written in place, or an alias, is shown in short
+{ const f = <T>(x: Maybe<T>): T => x; print(f(part)); }
 { const f = <T>(x: Fixed<T>, k: keyof T): T[keyof T] => x[k]; print(f(part, "size")); }
 { const f = <T extends string>(x: T): string => x; print(f("a")); }
 { const f = <T extends string>(x: string): T => x; print(f("a")); }
 { const f = <K extends "name" | "size">(k: K): Part[K] => part[k]; print(f("size")); }
 { const f = <K extends "name" | "size">(k: K): Part[K] => part.size; print(f("size")); } // wording: the lines that say why
-{ const f = <T>(x: T): Item<T> => x; print(f(part)); } // wording: shown without its alias
+{ const f = <T>(x: T): Item<T> => x; print(f(part)); }
 lists();
 lists("a");
 lists(1);

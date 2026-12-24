@@ -50,9 +50,9 @@ export {};
 { print(node as Node2<boolean>); } // wording: what in the types differs
 { print(node as { value: string; next: { value: boolean | number } }); }
 { print(a === (undefined! as { a: boolean | string; f(): 2 | 3 })); }
-{ print(a === (undefined! as { a: boolean })); } // wording: what in the types differs
+{ print(a === (undefined! as { a: boolean })); }
 { print(one === (undefined! as () => number | string)); }
-{ print(one === (undefined! as () => string)); } // wording: what in the types differs
+{ print(one === (undefined! as () => string)); }
 { switch (list) { case undefined! as Array<string | boolean>: } }
 { switch (list) { case undefined! as Array<boolean>: } } // wording: what in the types differs
 { function f<T extends number | string>(v: T) { return [v as 1, v as string | boolean]; } }

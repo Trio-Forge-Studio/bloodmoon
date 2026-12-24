@@ -52,7 +52,7 @@ const d9: P = { a: 1, b: flag ? { c: 1 } : { c: 1, d: 1 } };
 const e1: P = flag && some ? some : { a: 1, z: 1 };
 for (const e2 of new Array<P>()) take({ ...e2, z: 1 } as never);
 const e3: Array<Q | R> = [{ k: "q", q: 1, z: 1 }];
-const e4: { [k: number]: number } = { 1: 1, a: 1 }; // wording: the message
+const e4: { [k: number]: number } = { 1: 1, a: 1 };
 const e5: { v: P | number } = { v: { a: 1, z: 1 } };
 const e6: { v: P | { w: number } } = { v: { a: 1, z: 1 } };
 const e7: { v: P | { w: number } } = { v: { a: 1, w: 1 } }; print(e7);

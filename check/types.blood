@@ -97,6 +97,8 @@ pub struct Index {
     pub key: u32
     pub ty: u32
     pub readonly: bool
+    /// Its key's name, in `Types.words`.
+    pub name: u32 = 0
 }
 
 /// The members of an object type.
@@ -111,6 +113,8 @@ pub struct Shape {
     pub more_index: Vec<Index> = []
     pub readonly_num: bool = false
     pub readonly_str: bool = false
+    pub name_num: u32 = 0
+    pub name_str: u32 = 0
     /// The object literal whose own type this is, until a variable takes it or a function
     /// returns it, or 0. In a union, a property it does not have is `undefined`.
     pub literal: u32 = 0
@@ -130,8 +134,8 @@ pub struct SigParam {
     pub ty: u32
     pub opt: bool
     pub rest: bool
-    /// Written `x?: T`, which takes `undefined` as well: not so for `x = 1`.
-    pub asked: bool = false
+    /// It is optional for its default, which `undefined` stands for.
+    pub filled: bool = false
 }
 
 /// `param is ty`.
@@ -227,6 +231,24 @@ pub struct Types {
     /// By symbol: the type of an enum, once its members are known.
     pub enums: Map<u32, u32>
     pub interned: Map<str, u32>
+    /// What errors call a type, where that is not what it is made of.
+    pub names: Map<u32, TypeName> = Map.new()
+    /// Unions a program writes in place, which no alias may name.
+    pub bare: Set<u64> = Set.new()
+    /// Types a file gets from an alias or a `keyof`.
+    pub called: Set<u64> = Set.new()
+    /// The file whose errors name types now.
+    pub here: u64 = 0
+    /// By a union with `undefined` or `null`: what it is without them, when that has a name.
+    pub without: Map<u32, u32> = Map.new()
+    /// Show what types are made of, whatever they are called.
+    pub plain: bool = false
+    /// Say what aliases stand for.
+    pub unnamed: bool = false
+    /// Name unique symbols by what declares them.
+    pub tags: bool = false
+    /// The names index signatures give their keys. The first is that of a mapped type.
+    pub words: Vec<str> = ["x"]
     /// By the type of an array literal: the type itself.
     pub written: Map<u32, u32> = Map.new()
     /// By two types: their union.
@@ -654,6 +676,10 @@ priv fn Types.drawn_shape(t: Types, id: u32) -> Option<u32> {
 priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
     if depth > 6 { return "..." }
     let next = depth + 1
+    if t.named(id) is .Some(n) {
+        if n.args.len() == 0 { return n.text.clone() }
+        return if n.is_keyof { "keyof ${t.show_at(n.args[0], next)}" } else { "${n.text}<${t.show_list(n.args, next, ", ")}>" }
+    }
     match t.kinds[id] {
         .Any => "any"
         .Unknown => "unknown"
@@ -665,12 +691,15 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
         .Num => "number"
         .NonPrimitive => "object"
         .Symbol => "symbol"
-        .UniqueSym { .. } => "unique symbol"
+        .UniqueSym { name, .. } => if name == "" || !t.tags { "unique symbol" } else { "typeof $name" }
         .StrLit { value, .. } => "\"$value\""
         .NumLit { text, .. } => text.clone()
         .BoolLit { value, .. } => "$value"
         .Param { name, .. } => name.clone()
         .Union(items) => {
+            if !t.plain && t.without.lookup(id) is .Some(rest) && t.named(rest) is .Some(_) {
+                return "${t.show_at(rest, next)}${if items.contains(NULL) { " | null" } else { "" }}${if items.contains(UNDEFINED) { " | undefined" } else { "" }}"
+            }
             let out: Vec<str> = []
             let whole_bool = items.contains(TRUE) && items.contains(FALSE)
             // TypeScript made `void` after the other primitive types.
@@ -688,7 +717,7 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
                 if whole_bool && i == FALSE { continue }
                 if whole_bool && i == TRUE {
                     out.push("boolean")
-                } else if t.drawn_shape(i) is .Some(shape) && t.shapes[shape].calls.len() + t.shapes[shape].news.len() > 0 {
+                } else if t.named(i) is .None && t.drawn_shape(i) is .Some(shape) && t.shapes[shape].calls.len() + t.shapes[shape].news.len() > 0 {
                     let text = t.show_at(i, next)
                     out.push(if text.starts_with("{") { move text } else { "($text)" })
                 } else if i != UNDEFINED && i != NULL {
@@ -709,7 +738,8 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
                 let mark = if how is .Opt { "?" } else { "" }
                 let list = if how is .Rest { "[]" } else { "" }
                 let label = t.forms[form].names.get_cloned(i) ?? ""
-                let shown = t.show_at(items[i], next)
+                let shown = if how is .Opt && !t.plain { t.show_optional(items[i], next) } else { t.show_at(items[i], next) }
+                if label == "" && how is .Opt && shown.contains(" | ") { shown = "($shown)" }
                 if label == "" { out.push("$dots$shown$list$mark") } else { out.push("$dots$label$mark: $shown$list") }
             }
             let front = if t.forms[form].readonly { "readonly " } else { "" }
@@ -719,9 +749,10 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
             if (name == "Array" || name == "ReadonlyArray") && args.len() > 0 {
                 let elem = t.show_at(args[0], next)
                 let joined = match t.kinds[args[0]] {
-                    .Union(_) => elem.contains(" | ")
-                    .Inter(_) => t.branded(args[0]) is .None
+                    .Union(_) => elem.contains(" | ") || elem.starts_with("keyof ")
+                    .Inter(_) => t.branded(args[0]) is .None && t.named(args[0]) is .None
                     .Object(_) => !elem.starts_with("{")
+                    .Ref { name: "", .. } => elem.contains("=>") && !elem.starts_with("{") && t.named(args[0]) is .None
                     .Ref { name: "ReadonlyArray", .. } => true
                     _ => false
                 }
@@ -779,9 +810,13 @@ priv fn Types.show_shape(t: Types, at: u32, depth: u64) -> str {
     let out: Vec<str> = []
     for c in t.shapes[at].calls { out.push("${t.show_params(c, depth)}: ${t.show_ret(c, depth)};") }
     for c in t.shapes[at].news { out.push("new ${t.show_params(c, depth)}: ${t.show_ret(c, depth)};") }
-    if t.shapes[at].num_index is .Some(ty) { out.push("[x: number]: ${t.show_at(ty, depth)};") }
-    if t.shapes[at].str_index is .Some(ty) { out.push("[x: string]: ${t.show_at(ty, depth)};") }
-    for i in t.shapes[at].more_index { out.push("[x: ${t.show_at(i.key, depth)}]: ${t.show_at(i.ty, depth)};") }
+    let all = shape_indexes(t.shapes[at])
+    let indexes = [i for i in all if i.key == NUM]
+    indexes.append_move([i for i in all if i.key != NUM])
+    for i in indexes {
+        let front = if i.readonly && !t.plain { "readonly " } else { "" }
+        out.push("$front[${if t.plain { "x" } else { t.words[i.name].clone() }}: ${t.show_at(i.key, depth)}]: ${t.show_at(i.ty, depth)};")
+    }
     for p in t.shapes[at].props {
         let front = if p.readonly { "readonly " } else { "" }
         let name = "${t.prop_name(p)}${if p.opt { "?" } else { "" }}"
@@ -825,7 +860,7 @@ pub fn Types.members_of(t: Types, id: u32) -> Vec<u32> {
 priv fn Types.show_optional(t: Types, ty: u32, depth: u64) -> str {
     let text = t.show_at(ty, depth)
     if ty == ANY || ty == UNKNOWN || t.parts(ty).contains(UNDEFINED) { return text }
-    let is_function = t.drawn_shape(ty) is .Some(_) && !text.starts_with("{")
+    let is_function = t.named(ty) is .None && t.drawn_shape(ty) is .Some(_) && !text.starts_with("{")
     if is_function { "($text) | undefined" } else { "$text | undefined" }
 }
 
@@ -860,15 +895,14 @@ priv fn Types.show_params(t: Types, sig: u32, depth: u64) -> str {
                 let label = t.forms[form].names.get_cloned(i) ?? ""
                 if label == "" { label = "${p.name}_$i" }
                 let more = how is .Rest | .Variadic
-                out.push("${if more { "..." } else { "" }}$label${if how is .Opt { "?" } else { "" }}: ${t.show_at(items[i], depth)}${if how is .Rest { "[]" } else { "" }}")
+                let text = if how is .Opt && !t.plain { t.show_optional(items[i], depth) } else { t.show_at(items[i], depth) }
+                out.push("${if more { "..." } else { "" }}$label${if how is .Opt { "?" } else { "" }}: $text${if how is .Rest { "[]" } else { "" }}")
             }
             continue
         }
         let dots = if p.rest { "..." } else { "" }
         let mark = if p.opt { "?" } else { "" }
-        let more = p.asked && t.kinds[p.ty] is .Union(items) && items.contains(UNDEFINED)
-        let left = if p.asked && !more && !(t.kinds[p.ty] is .Any | .Unknown | .Undefined) { " | undefined" } else { "" }
-        out.push("$dots${p.name}$mark: ${t.show_at(p.ty, depth)}$left")
+        out.push("$dots${p.name}$mark: ${if p.opt && !p.filled && !t.plain { t.show_optional(p.ty, depth) } else { t.show_at(p.ty, depth) }}")
     }
     let own: Vec<str> = []
     for p in t.sigs[sig].type_params {

@@ -14,11 +14,11 @@ type Sized<T> = T extends { size: number } ? T["size"] : never;
 { function f<T>(x: If<T>) { const s: defined = x; } }
 { function f<T>(x: If<T>) { const s: string = x; } }
 { function f<T>(x: Text<T>) { const s: string = x; } }
-{ function f<T>(x: Text<T>) { const s: number = x; } } // wording: shown without its alias
+{ function f<T>(x: Text<T>) { const s: number = x; } }
 { function f<T>(x: Text<T>) { const s: T = x; } }
 { function f<T>(x: Text<T>) { return x.size(); } }
 { function f<T>(x: Boxed<T>) { const s: string = x.held; } }
-{ function f<T>(x: Boxed<T>) { const s: number = x.held; } } // wording: shown without its alias
+{ function f<T>(x: Boxed<T>) { const s: number = x.held; } }
 { function f<T, K extends keyof T>(x: Named<T, K>) { const s: string = x; } }
 { function f<T, K extends keyof T>(x: Named<T, K>) { const s: T[K] = x; } }
 { function f<T>(x: Twice<T>) { const s: "a" | "b" | 1 | 2 = x; } }
@@ -32,7 +32,7 @@ type Sized<T> = T extends { size: number } ? T["size"] : never;
 { function f<T>(x: Takes<T>) { x("a"); } } // wording: shown without its alias
 { function f<T>(x: Sized<T>) { const s: number = x; } }
 { function f<T>(x: Item<T>) { const s: string = x; } } // wording: shown without its alias
-{ function f<T>(s: string): If<T> { return s; } } // wording: shown without its alias
+{ function f<T>(s: string): If<T> { return s; } }
 { function f<T>(x: Text<T>): If<T> { return x; } }
 { function f<T extends string | number>(x: If<T>) { const s: string | number = x; } }
 { function f<T extends string | number>(x: Text<T>) { const s: string = x; const n: T = x; } }
