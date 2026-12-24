@@ -13,7 +13,8 @@ the new code its types:
 
 1. Parse and check the program. Type errors stop here, as the transformer stops on them.
 2. `flamework/` reads the tree and the types, and answers with edits to the source text.
-3. Parse, check and lower the edited text. Files without edits do not change.
+3. Parse, check and lower the edited text. Files without edits do not change. Those that reach
+   none with edits are lowered with the checker of step 1 (`project/first.blood`).
 
 `NAME.transformed.ts` in `golden/flamework` is step 2's answer from the real transformer, so
 that step can be compared alone, token by token, before the compiler can take the result.

@@ -370,10 +370,17 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let made = Made {}
     let turns = [p.ast.files[i].path.clone() for i in p.turns]
     let before = Before {}
+    // What the checker of the source made already, and what every file saw there.
+    let early: Map<str, str> = Map.new()
+    let seen: Vec<str> = []
     if again is .Some(start) {
         let done = transform(site, router.resolver, site.here, p, mut wrong, translator, mut finder, mut secrets)?
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
+        seen = seen_by_all(p.ast)
+        if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && !held.may_keep(c, o, p, translator) {
+            early = lower_untouched(p, move first, done.changed, router, site.options)
+        }
         // Flamework has checked it already.
         if c.entry(FLAMEWORK) is .None { before = Before { ast: p.ast.clone(), order: p.order.clone() } }
         // What was left alone does not have to be parsed again.
@@ -399,6 +406,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let now: Option<Past> = if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
     let kept: Option<Vec<Lowered>> = if now is .Some(known) { held.remake(c.path, known, p, router, site.options) } else { .None }
+    if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = if kept is .Some(files) { Option.Some(Grouped.Done(files.clone())) } else if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
