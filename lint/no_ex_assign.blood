@@ -1,0 +1,24 @@
+namespace lint
+
+/// `no-ex-assign`: `catch (e) { e = 1 }`.
+priv fn no_ex_assign(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .Catch { decl: .Some(_), .. }) { return }
+    l.learn_names(a)
+    for at in writes_to_caught(l.names, id) { l.report(a, at, "Do not assign to the exception parameter.", .None) }
+}
+
+/// Where something is written to a name that the `catch` at `id` declares, but for its default values.
+priv fn writes_to_caught(n: Names, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for name in n.names {
+        if name.defs[0].kind != DefKind.Caught || name.defs[0].node != id { continue }
+        // `[e = 1] = list` writes twice in one place.
+        let last: Option<u32> = .None
+        for i in name.uses {
+            let u = n.uses[i]
+            if u.how is .Write { first: false } | .Update && last != .Some(u.id) { out.push(u.id) }
+            last = .Some(u.id)
+        }
+    }
+    out
+}

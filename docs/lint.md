@@ -105,7 +105,14 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
+| `no-ex-assign` | error | | | |
+| `no-unassigned-vars` | error | | | |
+| `no-undef-init` | off | | yes | |
+
+`@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
+refuses the usual name for it, `self`.
 
 ## Where our fix is not the plugin's
 
@@ -140,7 +147,8 @@ same, also in its spaces.
    Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
    line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
-   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`. `lint/rules.blood` lists the groups
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
-   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   reports with, `lint/types.blood` what it can ask of types, and `Look.learn_names` who declares, reads and writes each
+   name of the file. ESLint's tree has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
