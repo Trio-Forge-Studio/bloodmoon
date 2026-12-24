@@ -82,11 +82,11 @@ in Roblox; the rest of Roblox is our stand-ins. Compared before the choice:
 The times are of one run each on a busy computer, without our stand-ins for Roblox. With them, the trial in Lune takes 0.2 to 0.5 s of
 work and 22 MB for a hundred small tests in ten files.
 
-What is not known yet: it was tried on Linux, not on Windows, where it may need a library of Microsoft's that most computers have.
-And building Bloodmoon itself may get slower for those who work on it. If it gets much slower, the machine becomes a small second
-program that comes along with Bloodmoon. You would not notice.
+Built into `bloodmoon` itself, it would have made each development build after an edit take 143 seconds instead of 16. So it is a small
+second program, `bloodmoon-luau`, that comes along with Bloodmoon and that the command starts; you do not notice. It was tried on Linux,
+and not yet on Windows.
 
-The command speaks to the machine through nine functions, so another one could take its place without a change for anybody.
+The command speaks to the machine through a few functions, so another one could take its place without a change for anybody.
 
 ## Which parts of Roblox are there
 
