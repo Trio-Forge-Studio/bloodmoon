@@ -37,7 +37,7 @@ project's license and copyright notice follows in full.
 | [brace-expansion](https://github.com/juliangruber/brace-expansion) | 5.1.6 | MIT | `format/braces.blood`, translated from it |
 | [jest-docblock](https://github.com/jestjs/jest) | 30.5.0 | MIT | `format/pragma.blood`, translated from it |
 | [vnopts](https://github.com/ikatyang-collab/vnopts) | 2.0.5 | MIT | The texts of errors about options, in `format/settings.blood` |
-| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `toml` and `yaml`, compiled into every Bloodmoon program |
+| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch`, `walk`, `lz4`, `msgpack`, `regex`, `toml` and `yaml`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Luau](https://github.com/luau-lang/luau) | 0.751 | MIT, twice | `machine/luau`, unchanged: the program that runs the specs of `bloodmoon test`. Its table of characters that look alike comes from Unicode, under the Unicode License below |

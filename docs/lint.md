@@ -159,10 +159,12 @@ refuses the usual name for it, `self`.
 `varsIgnorePattern`, `args`, `argsIgnorePattern`, `caughtErrors`, `caughtErrorsIgnorePattern`,
 `destructuredArrayIgnorePattern` and `ignoreRestSiblings`, or the word `all` or `local`. They have four more there, which
 are refused here: `enableAutofixRemoval`, `ignoreClassWithStaticInitBlock`, `ignoreUsingDeclarations` and
-`reportUsedIgnorePattern`. A pattern may hold characters, `.`, `[...]`, `(...)`, `|`, `^`, `$`, `*`, `+`, `?`, `\w`, `\d`
-and `\s`. Any other is refused. Nothing is said here of names that only a comment `/* global name */` declares.
+`reportUsedIgnorePattern`. Nothing is said here of names that only a comment `/* global name */` declares.
 In `[a as T] = x` the real one takes `T` for something that is written to, and calls it unused when nothing else names
 it. Here that is a use.
+
+An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
+refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
 
 ## Where our fix is not the plugin's
 
