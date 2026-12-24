@@ -68,3 +68,9 @@ function outer2<T>(t: T) { type A = { t: T; next: A | undefined }; interface G<X
 { function f<T>(t: T) { type In<U> = { t: T; u: U }; const y: never = {} as In<T>; return {} as In<string>; } const x: never = f(1); }
 { function f<T>(t: T) { type List = { t: T; next?: List }; return {} as List; } const x: never = f(1); const y: { next: string } = f(1); }
 { function f<T>(t: T) { type Many = T | Array<Many>; return {} as Many; } const x: never = f(1); }
+{ function f<T>(t: T) { type Two = T | undefined; return {} as Two; } const x: never = f({ a: 1 }); }
+{ function f<T>(t: T) { type Fn = (x: T) => T; return {} as Fn; } const x: never = f(1); }
+{ function f<T>(t: T) { type M = [T, T]; return {} as M; } const x: never = f(1); }
+{ function f<T>(t: T) { type G<U> = U | Array<G<T>>; return {} as G<string>; } const x: never = f(1); }
+{ function f<T>(t: T) { type P = { [K in keyof T]: 1 }; return {} as P; } const x: never = f({ a: 1 }); }
+{ class C<W> { go() { type L = W | { w: W }; return {} as L; } } const x: never = new C<{ q: 1 }>().go(); }
