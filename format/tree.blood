@@ -1,0 +1,451 @@
+namespace format
+
+// The tree the printer works on: that of Prettier's TypeScript parser (typescript-estree 8.72.2,
+// after the changes of Prettier's `parse/postprocess`), so that the printer and the placing of
+// comments can follow Prettier's code node by node. `convert.blood` makes it from the compiler's
+// own tree. `oracle-format/tree.mjs --compare` shows where the two differ.
+
+/// The `type` of a node. The literals are told apart, which Prettier does by their `value`.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// No node: what `Tree.kid` gives for a child that is not there has this kind.
+    None
+    /// An element an array leaves out.
+    Hole
+    Program
+
+    ArrayExpression
+    ArrayPattern
+    ArrowFunctionExpression
+    AssignmentExpression
+    AssignmentPattern
+    AwaitExpression
+    BigIntLiteral
+    BinaryExpression
+    BlockStatement
+    BooleanLiteral
+    BreakStatement
+    CallExpression
+    CatchClause
+    ChainExpression
+    ClassBody
+    ClassDeclaration
+    ClassExpression
+    ConditionalExpression
+    ContinueStatement
+    DebuggerStatement
+    Decorator
+    DoWhileStatement
+    EmptyStatement
+    ExportAllDeclaration
+    ExportDefaultDeclaration
+    ExportNamedDeclaration
+    ExportSpecifier
+    ExpressionStatement
+    ForInStatement
+    ForOfStatement
+    ForStatement
+    FunctionDeclaration
+    FunctionExpression
+    Identifier
+    IfStatement
+    ImportDeclaration
+    ImportDefaultSpecifier
+    ImportExpression
+    ImportNamespaceSpecifier
+    ImportSpecifier
+    LabeledStatement
+    LogicalExpression
+    MemberExpression
+    MetaProperty
+    MethodDefinition
+    NewExpression
+    NullLiteral
+    NumericLiteral
+    ObjectExpression
+    ObjectPattern
+    AccessorProperty
+    PrivateIdentifier
+    Property
+    PropertyDefinition
+    RegExpLiteral
+    RestElement
+    ReturnStatement
+    SequenceExpression
+    SpreadElement
+    StaticBlock
+    StringLiteral
+    Super
+    SwitchCase
+    SwitchStatement
+    TaggedTemplateExpression
+    TemplateElement
+    TemplateLiteral
+    ThisExpression
+    ThrowStatement
+    TryStatement
+    UnaryExpression
+    UpdateExpression
+    VariableDeclaration
+    VariableDeclarator
+    WhileStatement
+    YieldExpression
+
+    JSXAttribute
+    JSXClosingElement
+    JSXClosingFragment
+    JSXElement
+    JSXEmptyExpression
+    JSXExpressionContainer
+    JSXFragment
+    JSXIdentifier
+    JSXMemberExpression
+    JSXNamespacedName
+    JSXOpeningElement
+    JSXOpeningFragment
+    JSXSpreadAttribute
+    JSXSpreadChild
+    JSXText
+
+    TSAbstractAccessorProperty
+    TSAbstractMethodDefinition
+    TSAbstractPropertyDefinition
+    TSAnyKeyword
+    TSArrayType
+    TSAsExpression
+    TSBigIntKeyword
+    TSBooleanKeyword
+    TSCallSignatureDeclaration
+    TSClassImplements
+    TSConditionalType
+    TSConstructSignatureDeclaration
+    TSConstructorType
+    TSDeclareFunction
+    TSEmptyBodyFunctionExpression
+    TSEnumBody
+    TSEnumDeclaration
+    TSEnumMember
+    TSExportAssignment
+    TSExternalModuleReference
+    TSFunctionType
+    TSImportEqualsDeclaration
+    TSImportType
+    TSIndexSignature
+    TSIndexedAccessType
+    TSInferType
+    TSInstantiationExpression
+    TSInterfaceBody
+    TSInterfaceDeclaration
+    TSInterfaceHeritage
+    TSIntersectionType
+    TSIntrinsicKeyword
+    TSLiteralType
+    TSMappedType
+    TSMethodSignature
+    TSModuleBlock
+    TSModuleDeclaration
+    TSNamedTupleMember
+    TSNamespaceExportDeclaration
+    TSNeverKeyword
+    TSNonNullExpression
+    TSNullKeyword
+    TSNumberKeyword
+    TSObjectKeyword
+    TSOptionalType
+    TSParameterProperty
+    TSPropertySignature
+    TSQualifiedName
+    TSRestType
+    TSSatisfiesExpression
+    TSStringKeyword
+    TSSymbolKeyword
+    TSTemplateLiteralType
+    TSThisType
+    TSTupleType
+    TSTypeAliasDeclaration
+    TSTypeAnnotation
+    TSTypeAssertion
+    TSTypeLiteral
+    TSTypeOperator
+    TSTypeParameter
+    TSTypeParameterDeclaration
+    TSTypeParameterInstantiation
+    TSTypePredicate
+    TSTypeQuery
+    TSTypeReference
+    TSUndefinedKeyword
+    TSUnionType
+    TSUnknownKeyword
+    TSVoidKeyword
+}
+
+/// The property of its parent a node is in.
+@derive(Copy, Eq, Show)
+pub enum Key {
+    None
+    Alternate
+    Argument
+    Arguments
+    Attributes
+    Block
+    Body
+    Callee
+    Cases
+    CheckType
+    Children
+    ClosingElement
+    ClosingFragment
+    Consequent
+    Constraint
+    Declaration
+    Declarations
+    Decorators
+    Default
+    Discriminant
+    ElementType
+    ElementTypes
+    Elements
+    ExprName
+    Exported
+    Expression
+    Expressions
+    Extends
+    ExtendsType
+    FalseType
+    Finalizer
+    Handler
+    Id
+    Implements
+    Imported
+    IndexType
+    Init
+    Initializer
+    Key
+    Label
+    Left
+    Literal
+    Local
+    Members
+    Meta
+    ModuleReference
+    Name
+    NameType
+    Namespace
+    Object
+    ObjectType
+    OpeningElement
+    OpeningFragment
+    Options
+    Param
+    Parameter
+    ParameterName
+    Parameters
+    Params
+    Properties
+    Property
+    Qualifier
+    Quasi
+    Quasis
+    ReturnType
+    Right
+    Source
+    Specifiers
+    SuperClass
+    SuperTypeArguments
+    Tag
+    Test
+    TrueType
+    TypeAnnotation
+    TypeArguments
+    TypeName
+    TypeParameter
+    TypeParameters
+    Types
+    Update
+    Value
+}
+
+/// Facts about a node, in its `flags`.
+pub const OPTIONAL: u32 = 0x1
+pub const COMPUTED: u32 = 0x2
+pub const STATIC: u32 = 0x4
+pub const READONLY: u32 = 0x8
+pub const DECLARE: u32 = 0x10
+pub const ABSTRACT: u32 = 0x20
+pub const OVERRIDE: u32 = 0x40
+pub const ASYNC: u32 = 0x80
+/// A generator, or `yield*`.
+pub const GENERATOR: u32 = 0x100
+pub const DEFINITE: u32 = 0x200
+pub const SHORTHAND: u32 = 0x400
+/// `a() {}` in an object literal, which is a `Property`.
+pub const METHOD: u32 = 0x800
+/// The operator stands before its operand.
+pub const PREFIX: u32 = 0x1000
+/// `for await`.
+pub const AWAIT: u32 = 0x2000
+/// `const enum`, or `<const T>`.
+pub const CONST: u32 = 0x4000
+pub const IN: u32 = 0x8000
+pub const OUT: u32 = 0x10000
+/// `import type` and `export type`.
+pub const TYPE_ONLY: u32 = 0x20000
+pub const ASSERTS: u32 = 0x40000
+pub const PUBLIC: u32 = 0x80000
+pub const PROTECTED: u32 = 0x100000
+pub const PRIVATE: u32 = 0x200000
+/// The last text of a template.
+pub const TAIL: u32 = 0x400000
+pub const SELF_CLOSING: u32 = 0x800000
+/// `"use strict"` and the like, an `ExpressionStatement`.
+pub const DIRECTIVE: u32 = 0x1000000
+/// What a mapped type writes before `readonly` and `?`: `+` or `-`. With neither the flags
+/// `READONLY` and `OPTIONAL` stand for the plain words.
+pub const READONLY_PLUS: u32 = 0x2000000
+pub const READONLY_MINUS: u32 = 0x4000000
+pub const OPTIONAL_PLUS: u32 = 0x8000000
+pub const OPTIONAL_MINUS: u32 = 0x10000000
+/// A `// prettier-ignore` elsewhere is for this node: Prettier's `prettierIgnore`.
+pub const IGNORED: u32 = 0x20000000
+
+const FLAG_NAMES: [str; 29] = [
+    "optional", "computed", "static", "readonly", "declare", "abstract", "override", "async", "generator", "definite", "shorthand", "method", "prefix",
+    "await", "const", "in", "out", "type", "asserts", "public", "protected", "private", "tail", "selfClosing", "directive", "readonly+", "readonly-",
+    "optional+", "optional-"
+]
+
+@derive(Copy)
+pub struct Node {
+    pub kind: Kind
+    pub key: Key = .None
+    /// Prettier's `locStart` and `locEnd`: from its first decorator on, and without the
+    /// semicolon that ends a statement.
+    pub start: u32
+    pub end: u32
+    /// `locEndWithFullText`: with that semicolon.
+    pub full_end: u32
+    pub parent: u32 = 0
+    pub flags: u32 = 0
+    /// Where its `name`, `operator` or `kind` is written; nowhere when it has none.
+    pub name_start: u32 = 0
+    pub name_end: u32 = 0
+    /// Which of `Tree.attached` holds its comments; 0 for none.
+    pub comments: u32 = 0
+    priv kids_from: u32 = 0
+    priv kids_count: u32 = 0
+}
+
+pub struct Tree {
+    pub nodes: Vec<Node>
+    priv kids: Vec<u32>
+    /// The source, without a byte order mark.
+    pub text: str
+    pub root: u32 = 0
+    /// The comments, in the order of the source.
+    pub notes: Vec<Comment> = []
+    /// Lists of comments, of which the first is empty.
+    pub attached: Vec<Vec<u32>> = [[]]
+    /// Comments are placed for `experimentalTernaries`.
+    pub new_ternaries: bool = false
+    /// See `Tree.bare`.
+    priv stripped: str = ""
+}
+
+pub fn Tree.new(text: str) -> Tree { Tree { nodes: [Node { kind: .None, start: 0, end: 0, full_end: 0 }], kids: [], text: text.clone() } }
+
+@inline
+pub fn Tree.kind(t: Tree, id: u32) -> Kind { t.nodes[id].kind }
+
+@inline
+pub fn Tree.key(t: Tree, id: u32) -> Key { t.nodes[id].key }
+
+@inline
+pub fn Tree.start(t: Tree, id: u32) -> u32 { t.nodes[id].start }
+
+@inline
+pub fn Tree.end(t: Tree, id: u32) -> u32 { t.nodes[id].end }
+
+@inline
+pub fn Tree.parent(t: Tree, id: u32) -> u32 { t.nodes[id].parent }
+
+@inline
+pub fn Tree.has(t: Tree, id: u32, flag: u32) -> bool { t.nodes[id].flags & flag != 0 }
+
+/// All children, in the order of the visitor keys, which need not be that of the source.
+@inline
+pub fn Tree.children(t: Tree, id: u32) -> [u32] { t.kids[t.nodes[id].kids_from..t.nodes[id].kids_from + t.nodes[id].kids_count] }
+
+/// The source with blanks in place of comments: `stripComments`.
+@inline
+pub fn Tree.bare(t: Tree) -> view str { if t.notes.len() == 0 { t.text } else { t.stripped } }
+
+pub fn Tree.strip_comments(mut t: Tree) {
+    let out = std.bytes.Bytes.new()
+    let from: u32 = 0
+    for c in t.notes {
+        out.push_str(t.text[from..c.start])
+        for _ in c.start..c.end { out.push_str(" ") }
+        from = c.end
+    }
+    out.push_str(t.text[from..])
+    t.stripped = std.text.from_utf8_lossy(out)
+}
+
+/// The child in property `key`, or 0, whose kind is `None`.
+pub fn Tree.kid(t: Tree, id: u32, key: Key) -> u32 {
+    for kid in t.children(id) {
+        if t.nodes[kid].key == key { return kid }
+    }
+    0
+}
+
+/// The children in the list `key`. Those of a list stand side by side.
+pub fn Tree.all(t: Tree, id: u32, key: Key) -> [u32] {
+    let from: u64 = t.nodes[id].kids_from.to_u64()
+    let last = from + t.nodes[id].kids_count.to_u64()
+    while from < last && t.nodes[t.kids[from]].key != key { from += 1 }
+    let end = last
+    while end > from && t.nodes[t.kids[end - 1]].key != key { end -= 1 }
+    t.kids[from..end]
+}
+
+/// Its `name`, `operator` or `kind`, as written in the source; "" when it has none.
+@inline
+pub fn Tree.name(t: Tree, id: u32) -> str { t.text[t.nodes[id].name_start..t.nodes[id].name_end] }
+
+/// The text of a node, which for a literal is its `raw`.
+@inline
+pub fn Tree.raw(t: Tree, id: u32) -> str { t.text[t.nodes[id].start..t.nodes[id].end] }
+
+/// Closes a node. Children that are 0 are left out.
+pub fn Tree.add(mut t: Tree, node: Node, kids: [u32]) -> u32 {
+    let id = t.nodes.len().to_u32()
+    let from = t.kids.len().to_u32()
+    for kid in kids {
+        if kid == 0 { continue }
+        t.nodes[kid].parent = id
+        t.kids.push(kid)
+    }
+    t.nodes.push(Node { kids_from: from, kids_count: t.kids.len().to_u32() - from, ..node })
+    id
+}
+
+/// Every node with its place and its facts, for `oracle-format/tree.mjs`.
+pub fn Tree.dump(t: Tree) -> str {
+    let out = ""
+    t.dump_node(t.root, 0, mut out)
+    out
+}
+
+priv fn Tree.dump_node(t: Tree, id: u32, depth: u64, mut out: str) {
+    let node = t.nodes[id]
+    for _ in 0..depth { out.push(" ") }
+    out.push("${node.key} ${node.kind} ${node.start} ${node.end}")
+    if node.full_end != node.end { out.push("/${node.full_end}") }
+    if node.name_end > node.name_start { out.push(" name=${t.name(id)}") }
+    for i in 0..FLAG_NAMES.len() {
+        if node.flags & (1 << i.to_u32()) != 0 { out.push(" ${FLAG_NAMES[i]}") }
+    }
+    out.push("\n")
+    for kid in t.children(id) { t.dump_node(kid, depth + 1, mut out) }
+}

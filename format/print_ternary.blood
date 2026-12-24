@@ -1,0 +1,133 @@
+namespace format
+
+// `a ? b : c` with `experimentalTernaries`, of values and of types: `print/ternary.js`.
+
+/// `isSimpleExpressionByNodeCount`: at most `most` nodes in it, not counting those in lists.
+priv fn Tree.is_simple_by_count(t: Tree, id: u32, most: u32) -> bool { t.inner_count(id, most) <= most }
+
+priv fn Tree.inner_count(t: Tree, id: u32, most: u32) -> u32 {
+    let count: u32 = 0
+    for kid in t.children(id) {
+        if t.is_in_list(kid) { continue }
+        count += 1 + t.inner_count(kid, most)
+        if count > most { return count }
+    }
+    count
+}
+
+priv fn Tree.is_in_list(t: Tree, id: u32) -> bool {
+    match t.key(id) {
+        .Arguments | .Attributes | .Cases | .Children | .Declarations | .Decorators | .ElementTypes | .Elements | .Expressions | .Extends | .Implements => true
+        .Members | .Params | .Parameters | .Properties | .Quasis | .Specifiers | .Types => true
+        .Consequent => t.kind(t.parent(id)) == Kind.SwitchCase
+        .Body => t.kind(t.parent(id)) is .Program | .BlockStatement | .ClassBody | .StaticBlock | .TSInterfaceBody | .TSModuleBlock
+        _ => false
+    }
+}
+
+/// `hasMultilineBlockComments`
+priv fn Tree.has_long_comment(t: Tree, id: u32) -> bool {
+    for c in t.comments(id) {
+        if t.notes[c].block && has_newline_in(t.text, t.notes[c].start, t.notes[c].end) { return true }
+    }
+    false
+}
+
+pub fn Printer.new_ternary(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let is_value = kind == Kind.ConditionalExpression
+    let test_ = t.kid(id, if is_value { Key.Test } else { Key.CheckType })
+    let wanted = t.kid(id, .ExtendsType)
+    let yes = t.kid(id, if is_value { Key.Consequent } else { Key.TrueType })
+    let no = t.kid(id, if is_value { Key.Alternate } else { Key.FalseType })
+    let up = t.parent(id)
+    let around = t.kind(up)
+    let same_parent = around == kind
+    let is_test = same_parent && t.key(id) is .Test | .CheckType | .ExtendsType
+    let is_alternate = same_parent && t.key(id) is .Alternate | .FalseType
+    let yes_nested = t.kind(yes) == kind
+    let no_nested = t.kind(no) == kind
+    let in_chain = no_nested || is_alternate
+    let big_tabs = p.o.tab_width > 2 || p.o.use_tabs
+    let outermost = id
+    while t.kind(t.parent(outermost)) == kind && !(t.key(outermost) is .Test | .CheckType | .ExtendsType) { outermost = t.parent(outermost) }
+    let first_other = t.parent(outermost)
+
+    let assigned = args.layout != ValueLayout.None && args.layout != ValueLayout.BreakAfterOperator && around is .AssignmentExpression | .VariableDeclarator | .PropertyDefinition | .Property
+    let returned = around is .ReturnStatement | .ThrowStatement && !yes_nested && !no_nested
+    let in_jsx = is_value && t.kind(first_other) == Kind.JSXExpressionContainer && t.kind(t.parent(up)) != Kind.JSXAttribute
+    let extra = t.is_head_of_value(id)
+    let break_closing = around == Kind.MemberExpression && !t.has(up, COMPUTED)
+    let break_type_closing = !is_value && p.needs_parentheses(t, id)
+    let tab = if !big_tabs { "" } else if p.o.use_tabs { "\t" } else { " ".repeat(p.o.tab_width - 1) }
+    let breaks = t.has_long_comment(test_) || t.has_long_comment(wanted) || t.has_long_comment(yes) || t.has_long_comment(no) || yes_nested || no_nested
+
+    // `a ? b : (`, with what is long in the parentheses.
+    let parens = !in_chain && !same_parent && is_value && (if in_jsx { t.kind(yes) == Kind.NullLiteral } else { p.is_lone_short_argument(t, yes) && t.is_simple_by_count(test_, 3) })
+    let grouped = in_chain || (!is_value && !same_parent) || (same_parent && is_value && t.is_simple_by_count(test_, 1)) || parens
+
+    let comments: Vec<u32> = []
+    if is_value && t.has_comment(test_, DANGLING) { comments.push(p.dangling(t, test_)) }
+    if t.has_comment(id, DANGLING) { comments.push(p.dangling(t, id)) }
+
+    let test_id = p.d.new_group_id()
+    let yes_id = p.d.new_group_id()
+    let both_id = p.d.new_group_id()
+    let question = EMPTY
+    if is_value {
+        let doc = p.print(t, test_)?
+        question = p.cat([p.in_new_parentheses(doc), if t.kind(test_) == Kind.ConditionalExpression { BREAK_PARENT } else { EMPTY }])
+    } else {
+        let doc = p.print(t, wanted)?
+        if !(t.kind(wanted) is .TSConditionalType | .TSMappedType) {
+            doc = p.in_new_parentheses(doc)
+            doc = p.group(doc)
+        }
+        question = p.cat([p.print(t, test_)?, p.s(" extends "), doc])
+    }
+    question = p.d.group_with(p.cat([question, p.s(" ?")]), false, test_id)
+    let yes_line = if yes_nested || (in_jsx && (t.kind(yes).is_jsx_element() || same_parent || in_chain)) { HARDLINE } else { LINE }
+    let yes_doc = p.indent(p.cat([yes_line, p.print(t, yes)?]))
+    let both = EMPTY
+    if grouped {
+        // What follows a test over several lines is on a line of its own.
+        let after = if in_chain { yes_doc } else { p.d.if_break_of(yes_doc, p.d.group_with(yes_doc, false, yes_id), test_id) }
+        both = p.d.group_with(p.cat([question, after]), false, both_id)
+    } else {
+        both = p.cat([question, yes_doc])
+    }
+
+    let no_doc = p.print(t, no)?
+    if parens {
+        let wrapped = p.in_new_parentheses(no_doc)
+        no_doc = p.d.if_break_of(no_doc, p.d.dedent(wrapped), both_id)
+    }
+    let gap = LINE
+    if comments.len() > 0 {
+        gap = p.cat([p.indent(p.cat([HARDLINE, p.cat(comments)])), HARDLINE])
+    } else if no_nested {
+        gap = HARDLINE
+    } else if parens {
+        gap = p.d.if_break_of(LINE, p.s(" "), both_id)
+    }
+    let space = p.s(" ")
+    let after_colon = space
+    if !no_nested && big_tabs {
+        let fill_ = p.s(tab)
+        if grouped {
+            let flat = p.d.if_break(if in_chain || parens { space } else { fill_ }, space)
+            after_colon = p.d.if_break_of(fill_, flat, both_id)
+        } else {
+            after_colon = p.d.if_break(fill_, space)
+        }
+    }
+    if !no_nested { no_doc = p.group(p.cat([p.indent(no_doc), if in_jsx && !parens { SOFTLINE } else { EMPTY }])) }
+    let made = p.cat([both, gap, p.s(":"), after_colon, no_doc, if break_closing && !extra { SOFTLINE } else { EMPTY }, if breaks { BREAK_PARENT } else { EMPTY }])
+    if assigned && !breaks { return p.group(p.indent(p.cat([SOFTLINE, p.group(made)]))) }
+    if assigned || returned { return p.group(p.indent(made)) }
+    if extra || (!is_value && is_test) { return p.group(p.cat([p.indent(p.cat([SOFTLINE, made])), if break_type_closing { SOFTLINE } else { EMPTY }])) }
+    if up == first_other { p.group(made) } else { made }
+}
+
+/// `wrapInParens`
+priv fn Printer.in_new_parentheses(mut p: Printer, doc: u32) -> u32 { p.cat([p.d.if_break(p.s("("), EMPTY), p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, p.d.if_break(p.s(")"), EMPTY)]) }

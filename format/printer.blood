@@ -1,0 +1,360 @@
+namespace format
+
+// From the tree to a document: Prettier's `main/ast-to-doc.js`, `main/comments/print.js` and
+// `language-js/print/index.js`. The printers of the kinds of nodes are in files of their own.
+//
+// They follow Prettier's code closely, so that a difference can be looked up there. Where its
+// code answers "" and tests that, ours answers `EMPTY`. Its `path` is just the number of the node.
+
+pub enum Stop {
+    Unsupported(Unsupported)
+    /// Prettier's `ArgExpansionBailout`: this way of printing the arguments does not work out.
+    Bailout
+}
+
+/// How the sides of an assignment stand: `chooseLayout`.
+@derive(Copy, Eq)
+pub enum ValueLayout { None, OnlyLeft, Chain, ChainTail, ChainTailArrowChain, BreakAfterOperator, NeverBreakAfterOperator, Fluid, BreakLeft }
+
+/// What a printer tells the one of a child: `args`.
+@derive(Copy, Eq)
+pub struct Args {
+    /// `expandFirstArg` and `expandLastArg`: the child is the argument of a call that alone may
+    /// go over several lines.
+    pub first: bool = false
+    pub last: bool = false
+    pub layout: ValueLayout = .None
+}
+
+const NO_ARGS: Args = Args {}
+
+const NOT_YET: u32 = 0xFFFFFFFF
+
+pub struct Printer {
+    pub d: Docs
+    pub o: Options
+    /// Whether what is printed is a cell of a table of Jest.
+    pub in_table: bool
+    /// The document of every node that was printed without arguments.
+    priv done: Vec<u32>
+    /// Of every comment, whether it was printed, and whether it is in an ignored node.
+    priv printed: Vec<bool>
+    priv ignored: Vec<bool>
+}
+
+/// Formats a tree. The result ends with a line break unless it is empty.
+pub fn print_tree(t: Tree, options: Options) -> str fails { Unsupported } {
+    let p = Printer { d: Docs.new(), o: options, in_table: false, done: [], printed: [], ignored: [] }
+    for _ in t.nodes { p.done.push(NOT_YET) }
+    for _ in t.notes {
+        p.printed.push(false)
+        p.ignored.push(false)
+    }
+    let root = match try p.print(t, t.root) {
+        .Ok(doc) => doc
+        .Err(.Unsupported(e)) => { fail Unsupported { at: e.at, text: e.text.clone() } }
+        .Err(.Bailout) => { fail lost(0) }
+    }
+    for i in 0..t.notes.len() {
+        if !p.printed[i] && !p.ignored[i] { fail Unsupported { at: t.notes[i].start, text: "This comment got lost" } }
+    }
+    let newline = match options.end_of_line {
+        .Crlf => "\r\n"
+        .Cr => "\r"
+        _ => "\n"
+    }
+    p.d.print(root, Page { width: options.print_width, tab_width: options.tab_width, use_tabs: options.use_tabs, newline })
+}
+
+pub fn not_yet(t: Tree, id: u32, what: str) -> Stop { .Unsupported(Unsupported { at: t.start(id), text: "Bloodmoon does not format $what yet" }) }
+
+// ---- Short names for building documents ----
+
+@inline
+pub fn Printer.s(mut p: Printer, text: str) -> u32 { p.d.text(text) }
+
+/// A concatenation. It is a document also when all its parts are `EMPTY`.
+pub fn Printer.cat(mut p: Printer, parts: [u32]) -> u32 {
+    let kept: Vec<u32> = []
+    for part in parts {
+        if part != EMPTY { kept.push(part) }
+    }
+    p.d.concat(kept)
+}
+
+@inline
+pub fn Printer.group(mut p: Printer, contents: u32) -> u32 { p.d.group(contents) }
+
+@inline
+pub fn Printer.indent(mut p: Printer, contents: u32) -> u32 { p.d.indent(contents) }
+
+/// `;`, unless the options leave it out.
+pub fn Printer.semi(mut p: Printer) -> u32 { if p.o.semi { p.s(";") } else { EMPTY } }
+
+/// `printTrailingComma`; `all` when only `trailingComma: "all"` has one here.
+pub fn Printer.trailing_comma(mut p: Printer, all: bool) -> u32 {
+    if !p.wants_trailing_comma(all) { return EMPTY }
+    let comma = p.s(",")
+    p.d.if_break(comma, EMPTY)
+}
+
+pub fn Printer.wants_trailing_comma(p: Printer, all: bool) -> bool { p.o.trailing_comma == TrailingComma.All || (!all && p.o.trailing_comma == TrailingComma.Es5) }
+
+/// Text of the source that may have line breaks, which stay as they are: `replaceEndOfLine`.
+pub fn Printer.verbatim(mut p: Printer, text: str) -> u32 {
+    if !text.contains("\n") { return p.s(text) }
+    let parts: Vec<u32> = []
+    let first = true
+    for line in text.split("\n") {
+        if !first { parts.push(LITERALLINE) }
+        first = false
+        parts.push(p.s(line))
+    }
+    p.cat(parts)
+}
+
+/// `inheritLabel`: `made`, which was made from `doc`, with the label of `doc`.
+pub fn Printer.relabel(mut p: Printer, doc: u32, made: u32) -> u32 {
+    if p.d.label_of(doc) is .Some(label) { return p.d.label(label, made) }
+    made
+}
+
+// ---- Nodes ----
+
+/// The document of a node, with its comments and parentheses; `EMPTY` for 0.
+pub fn Printer.print(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    if id == 0 { return EMPTY }
+    if p.done[id] != NOT_YET { return p.done[id] }
+    let doc = p.print_node(t, id, NO_ARGS)?
+    p.done[id] = doc
+    doc
+}
+
+pub fn Printer.print_with(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    if args == NO_ARGS { return p.print(t, id)? }
+    if id == 0 { return EMPTY }
+    p.print_node(t, id, args)?
+}
+
+pub fn Printer.print_all(mut p: Printer, t: Tree, ids: [u32]) -> Vec<u32> fails { Stop } {
+    let out: Vec<u32> = []
+    for id in ids { out.push(p.print(t, id)?) }
+    out
+}
+
+priv fn Printer.print_node(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let doc = p.print_with_parentheses(t, id, args)?
+    if t.nodes[id].comments != 0 && !p.prints_own_comments(t, id) { p.with_comments(t, id, doc) } else { doc }
+}
+
+priv fn Printer.print_with_parentheses(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let doc = if t.is_ignored(id) { p.print_ignored(t, id) } else { p.print_bare(t, id, args)? }
+    if doc == EMPTY || kind.is_class_property() || kind is .MethodDefinition | .TSAbstractMethodDefinition { return doc }
+    if t.is_iife_callee(id) && t.has_comment(id, 0) && (t.has_comment(id, LEADING) || t.has_comment(id, TRAILING)) {
+        let inner = p.with_comments(t, id, doc)
+        doc = p.cat([p.indent(p.cat([SOFTLINE, inner])), SOFTLINE])
+    }
+    let decorators = if kind != Kind.ClassExpression { p.decorators(t, id)? } else { EMPTY }
+    let parens = p.needs_parentheses(t, id)
+    if decorators == EMPTY && !parens { return doc }
+    let made = doc
+    if decorators != EMPTY { made = p.group(p.cat([decorators, doc])) }
+    if parens { made = p.cat([p.s("("), made, p.s(")")]) }
+    p.relabel(doc, made)
+}
+
+pub fn Tree.is_ignored(t: Tree, id: u32) -> bool { t.has_ignore_comment(id) || t.has_jsx_ignore_comment(id) }
+
+/// A node after `// prettier-ignore`, as it stands in the source.
+priv fn Printer.print_ignored(mut p: Printer, t: Tree, id: u32) -> u32 {
+    for i in 0..t.notes.len() {
+        if t.notes[i].start >= t.start(id) && t.notes[i].end <= t.end(id) { p.ignored[i] = true }
+    }
+    let text = t.raw(id).clone()
+    if p.o.semi {
+        if !t.is_for_initializer(id) && t.ends_with_semicolon(id) { text.push(";") }
+    } else if t.can_start_with_semicolon(id) && "[(`+-/<:".contains(text[0..1]) {
+        text = ";$text"
+    }
+    let doc = p.s(text)
+    if t.kind(id) == Kind.ClassExpression && t.all(id, .Decorators).len() > 0 { return p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE]) }
+    doc
+}
+
+/// `should-ignored-node-print-semicolon.js`
+priv fn Tree.ends_with_semicolon(t: Tree, id: u32) -> bool {
+    match t.kind(id) {
+        .ExportDefaultDeclaration | .ExportNamedDeclaration => !(t.kind(t.kid(id, .Declaration)) is .ClassDeclaration | .FunctionDeclaration | .TSInterfaceDeclaration | .TSEnumDeclaration | .TSModuleDeclaration)
+        .ExpressionStatement | .ImportDeclaration | .ExportAllDeclaration | .ReturnStatement | .ThrowStatement | .DoWhileStatement => true
+        .PropertyDefinition | .AccessorProperty | .TSAbstractPropertyDefinition | .TSAbstractAccessorProperty => true
+        .BreakStatement | .ContinueStatement | .DebuggerStatement | .VariableDeclaration => true
+        .IfStatement => {
+            let other = t.kid(id, .Alternate)
+            t.ends_with_semicolon(if other != 0 { other } else { t.kid(id, .Consequent) })
+        }
+        .ForInStatement | .ForOfStatement | .ForStatement | .LabeledStatement | .WhileStatement => t.ends_with_semicolon(t.kid(id, .Body))
+        _ => false
+    }
+}
+
+/// `willPrintOwnComments`: whether the printer of the node, or of its parent, sees to its comments.
+priv fn Printer.prints_own_comments(p: Printer, t: Tree, id: u32) -> bool {
+    let up = t.kind(t.parent(id))
+    match t.key(id) {
+        .Types => { if up == Kind.TSUnionType { return true } }
+        .Argument => { if up == Kind.JSXSpreadAttribute { return true } }
+        .Expression => { if up == Kind.JSXSpreadChild { return true } }
+        .SuperClass => { if up.is_class() { return true } }
+        .Id | .TypeParameters => { if up.is_class() || up == Kind.TSInterfaceDeclaration { return true } }
+        _ => {}
+    }
+    if t.is_iife_callee(id) { return true }
+    if t.has_ignore_comment(id) { return false }
+    match t.kind(id) {
+        .ExpressionStatement => p.statement_prints_own_comments(t, id)
+        .TSUnionType => t.union_prints_own_comments(id)
+        .JSXElement | .JSXFragment => true
+        _ => false
+    }
+}
+
+/// `isIifeCalleeOrTaggedTemplateExpressionTag`
+pub fn Tree.is_iife_callee(t: Tree, id: u32) -> bool {
+    if !t.kind(id).is_function_expression() { return false }
+    let up = t.kind(t.parent(id))
+    (t.key(id) == Key.Callee && up == Kind.CallExpression) || (t.key(id) == Key.Tag && up == Kind.TaggedTemplateExpression)
+}
+
+// ---- Comments ----
+
+pub fn Printer.comment(mut p: Printer, t: Tree, comment: u32) -> u32 {
+    p.printed[comment] = true
+    let c = t.notes[comment]
+    let text = t.text[c.start..c.end]
+    if !c.block { return p.s(trim_end(text)) }
+    if !is_indentable(t.text, c) { return p.verbatim(text) }
+    // Every line starts with a `*`, which goes under the one of the first.
+    let jsdoc = text.starts_with("/**") && !text.starts_with("/***")
+    let parts: Vec<u32> = []
+    let first = true
+    let from: u64 = 0
+    while from < text.len() {
+        let end = std.bytes.find_byte2(text, from, text.len(), '\n', '\n')
+        let line = trim_start(text[from..end])
+        let trimmed = trim_end(line)
+        if !first { parts.push(p.s(" ")) }
+        if end == text.len() {
+            parts.push(p.s(line))
+        } else {
+            parts.push(p.s(trimmed))
+            if !first && jsdoc && trimmed != "*" && line.ends_with("  ") {
+                parts.push(p.s("  "))
+                parts.push(p.d.mark_as_root(LITERALLINE))
+            } else {
+                parts.push(HARDLINE)
+            }
+        }
+        first = false
+        from = end + 1
+    }
+    p.cat(parts)
+}
+
+/// `printComments`: `doc` with the leading and trailing comments of `id` around it.
+pub fn Printer.with_comments(mut p: Printer, t: Tree, id: u32, doc: u32) -> u32 {
+    let leading = p.leading_comments(t, id)
+    let trailing = p.trailing_comments(t, id)
+    if leading == EMPTY && trailing == EMPTY { return doc }
+    let made = p.cat([leading, doc, trailing])
+    p.relabel(doc, made)
+}
+
+pub fn Printer.leading_comments(mut p: Printer, t: Tree, id: u32) -> u32 { p.leading_of(t, t.get_comments(id, LEADING)) }
+
+/// The leading comments `list`, but for those of an ignored node.
+pub fn Printer.leading_of(mut p: Printer, t: Tree, list: [u32]) -> u32 {
+    let parts: Vec<u32> = []
+    for comment in list {
+        if !p.ignored[comment] { parts.push(p.leading_comment(t, comment)) }
+    }
+    if parts.len() == 0 { EMPTY } else { p.cat(parts) }
+}
+
+priv fn Printer.leading_comment(mut p: Printer, t: Tree, comment: u32) -> u32 {
+    let doc = p.comment(t, comment)
+    let c = t.notes[comment]
+    let parts: Vec<u32> = [doc]
+    if c.block {
+        parts.push(if !has_newline(t.text, c.end) { p.s(" ") } else if has_newline_before(t.text, c.start) { HARDLINE } else { LINE })
+    } else {
+        parts.push(HARDLINE)
+    }
+    let next = skip_newline(t.text, skip_spaces(t.text, c.end.to_i64()))
+    if next >= 0 && has_newline(t.text, next.to_u32()) { parts.push(HARDLINE) }
+    p.cat(parts)
+}
+
+pub fn Printer.trailing_comments(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let parts: Vec<u32> = []
+    // Whether the one before went to the end of its line, and whether it was a block.
+    let suffix = false
+    let block = false
+    for comment in t.get_comments(id, TRAILING) {
+        let doc = p.comment(t, comment)
+        let c = t.notes[comment]
+        let made = doc
+        if (suffix && !block) || has_newline_before(t.text, c.start) {
+            let empty = if is_line_before_empty(t.text, c.start) { HARDLINE } else { EMPTY }
+            made = p.d.line_suffix(p.cat([HARDLINE, empty, doc]))
+            suffix = true
+        } else if !c.block || suffix {
+            made = p.cat([p.d.line_suffix(p.cat([p.s(" "), doc])), BREAK_PARENT])
+            suffix = true
+        } else {
+            made = p.cat([p.s(" "), doc])
+        }
+        block = c.block
+        if !p.ignored[comment] { parts.push(made) }
+    }
+    if parts.len() == 0 { EMPTY } else { p.cat(parts) }
+}
+
+/// `printDanglingComments`, of those without a marker.
+pub fn Printer.dangling(mut p: Printer, t: Tree, id: u32) -> u32 { if t.nodes[id].comments == 0 { EMPTY } else { p.dangling_for(t, id, .None) } }
+
+/// Those with the marker `marker`, one to a line.
+pub fn Printer.dangling_for(mut p: Printer, t: Tree, id: u32, marker: Key) -> u32 {
+    let parts = p.dangling_parts(t, id, marker)
+    if parts.len() == 0 { EMPTY } else { p.cat(parts) }
+}
+
+/// The same as a list: the comments with what separates them.
+pub fn Printer.dangling_parts(mut p: Printer, t: Tree, id: u32, marker: Key) -> Vec<u32> {
+    let parts: Vec<u32> = []
+    for comment in t.get_comments(id, DANGLING) {
+        if t.notes[comment].marker != marker { continue }
+        if parts.len() > 0 {
+            parts.push(if is_line_before_empty(t.text, t.notes[comment].start) { p.cat([HARDLINE, HARDLINE]) } else { HARDLINE })
+        }
+        parts.push(p.comment(t, comment))
+    }
+    parts
+}
+
+/// The same, on lines of their own and one step in.
+pub fn Printer.dangling_indented(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let doc = p.dangling(t, id)
+    if doc == EMPTY { EMPTY } else { p.indent(p.cat([HARDLINE, doc])) }
+}
+
+/// `printDanglingCommentsInList`: those of an empty list, between its brackets.
+pub fn Printer.dangling_in_list(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let doc = p.dangling(t, id)
+    if doc == EMPTY { return EMPTY }
+    let has_line = false
+    for comment in t.get_comments(id, DANGLING | LINES) {
+        if t.notes[comment].marker == Key.None { has_line = true }
+    }
+    p.cat([p.indent(p.cat([SOFTLINE, doc])), if has_line { HARDLINE } else { SOFTLINE }])
+}

@@ -1,0 +1,90 @@
+namespace format
+
+// Tags, attributes and what stands between tags; see `convert.blood`.
+
+pub fn Conv.jsx(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Jsx { tag, type_args, attrs, children } => c.element(a, at, tag, a.list(type_args), attrs, children)?
+        .JsxFragment(children) => {
+            let first = tok_from(a, at.0)
+            let open = c.make(a, .JSXOpeningFragment, (at.0, a.tokens[first + 1].end), [])
+            let kids: Vec<u32> = [c.put(.OpeningFragment, open)]
+            c.jsx_children(a, children, mut kids)?
+            let close = c.make(a, .JSXClosingFragment, (a.tokens[tok_from(a, at.1) - 3].start, at.1), [])
+            kids.push(c.put(.ClosingFragment, close))
+            c.make(a, .JSXFragment, at, kids)
+        }
+        .JsxText { .. } => c.make(a, .JSXText, at, [])
+        .JsxExpr { expr, spread } => {
+            let kid = if expr is .Some(given) { c.node(a, given)? } else { c.make(a, .JSXEmptyExpression, (at.0 + 1, at.1 - 1), []) }
+            let _ = c.put(.Expression, kid)
+            c.make(a, if spread { Kind.JSXSpreadChild } else { Kind.JSXExpressionContainer }, at, [kid])
+        }
+        .JsxAttr { value, .. } => {
+            let name = c.jsx_name(a, tok_from(a, at.0))
+            let _ = c.put(.Name, name)
+            let to = c.maybe(a, .Value, value)?
+            c.make(a, .JSXAttribute, at, [name, to])
+        }
+        _ => { fail lost(at.0) }
+    }
+}
+
+priv fn Conv.element(mut c: Conv, a: syntax.Ast, at: (u32, u32), tag: u32, type_args: [u32], attrs: [u32], children: [u32]) -> u32 fails { Unsupported } {
+    let first = tok_from(a, at.0)
+    let name = c.jsx_name(a, first + 1)
+    let kids: Vec<u32> = [c.put(.Name, name)]
+    let types = c.type_args(a, .TypeArguments, type_args)?
+    kids.push(types)
+    let from = a.nodes[tag].end
+    if types != 0 { from = c.tree.end(types) }
+    for attr in attrs {
+        from = a.nodes[attr].end
+        if a.nodes[attr].data is .Spread(expr) {
+            let kid = c.kid(a, .Argument, expr)?
+            let made = c.make(a, .JSXSpreadAttribute, place(a, attr), [kid])
+            kids.push(c.put(.Attributes, made))
+        } else {
+            kids.push(c.kid(a, .Attributes, attr)?)
+        }
+    }
+    let last = tok_from(a, from)
+    let alone = a.tokens[last].tok == syntax.Tok.Slash
+    if alone { last += 1 }
+    let open = c.make(a, .JSXOpeningElement, (at.0, a.tokens[last].end), kids)
+    c.flag(open, SELF_CLOSING, alone)
+    let whole: Vec<u32> = [c.put(.OpeningElement, open)]
+    if alone { return c.make(a, .JSXElement, at, whole) }
+    c.jsx_children(a, children, mut whole)?
+    let closes = last + 1
+    if children.len() > 0 { closes = tok_from(a, a.nodes[children[children.len() - 1]].end) }
+    // Behind its `<` and `/`.
+    let closed = c.jsx_name(a, closes + 2)
+    let _ = c.put(.Name, closed)
+    let close = c.make(a, .JSXClosingElement, (a.tokens[closes].start, at.1), [closed])
+    whole.push(c.put(.ClosingElement, close))
+    c.make(a, .JSXElement, at, whole)
+}
+
+priv fn Conv.jsx_children(mut c: Conv, a: syntax.Ast, children: [u32], mut out: Vec<u32>) fails { Unsupported } { c.each(a, .Children, children, mut out)? }
+
+/// The name of a tag or an attribute, from token `i` on: `a`, `a:b` or `a.b.c`.
+priv fn Conv.jsx_name(mut c: Conv, a: syntax.Ast, i: u64) -> u32 {
+    let left = c.named(a, .JSXIdentifier, span(a, i))
+    if a.tokens[i + 1].tok == syntax.Tok.Colon {
+        let _ = c.put(.Namespace, left)
+        let name = c.named(a, .JSXIdentifier, span(a, i + 2))
+        let _ = c.put(.Name, name)
+        return c.make(a, .JSXNamespacedName, (a.tokens[i].start, a.tokens[i + 2].end), [left, name])
+    }
+    let at = i + 1
+    while a.tokens[at].tok == syntax.Tok.Dot {
+        let _ = c.put(.Object, left)
+        let name = c.named(a, .JSXIdentifier, span(a, at + 1))
+        let _ = c.put(.Property, name)
+        left = c.make(a, .JSXMemberExpression, (a.tokens[i].start, a.tokens[at + 1].end), [left, name])
+        at += 2
+    }
+    left
+}
