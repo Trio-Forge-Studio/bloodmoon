@@ -68,9 +68,9 @@ class Watcher {
 		this.process.stdout.setEncoding("utf8").on("data", d => {
 			this.#out += d;
 			for (let at; (at = this.#out.indexOf("\n\n")) >= 0; this.#out = this.#out.slice(at + 2)) {
-				this.is_busy = !this.#out.slice(0, at).endsWith("Watching for file changes.");
+				this.isBusy = !this.#out.slice(0, at).endsWith("Watching for file changes.");
 				this.found = Number(/Found (\d+)/.exec(this.#out.slice(0, at))?.[1]);
-				if (this.is_busy) [this.#said, this.builds] = ["", this.builds + 1];
+				if (this.isBusy) [this.#said, this.builds] = ["", this.builds + 1];
 			}
 		});
 		this.process.stderr.setEncoding("utf8").on("data", d => (this.#said += d));
@@ -78,7 +78,7 @@ class Watcher {
 	/** What it says once it has had the time to see a change, and has built. */
 	async rest() {
 		for (let quiet = 0; quiet < 60 && this.process.exitCode === null; quiet++) {
-			if (this.is_busy !== false) quiet = 0;
+			if (this.isBusy !== false) quiet = 0;
 			await pause(10);
 		}
 		if (this.process.exitCode !== null) return `ended with ${this.process.exitCode}\n${this.#said}`;
@@ -92,11 +92,14 @@ class Watcher {
 	}
 }
 
+/** Whether a build wrote it. */
+const isMade = f => /(^|\/)(out|include|dist|build|runtime)\//.test(f);
+
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n) {
 	const all = files(dir);
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);
-	const out = f => /^(out|include|dist)\//.test(f);
+	const out = isMade;
 	const own = texts.filter(f => !out(f) && f !== "flamework.build" && !f.startsWith("node_modules/"));
 	const code = own.filter(f => /\.tsx?$/.test(f));
 	const made = texts.filter(out);
@@ -174,7 +177,7 @@ function edit(dir, first, cases, n) {
 	if (n % 7 === 0 || code.length === 0) {
 		return ["everything back", side => {
 			for (const f of own) if (!first.has(f)) gone(f)(side);
-			for (const [f, t] of first) if (t !== "a folder" && !out(f) && f !== "flamework.build") put(f, t)(side);
+			for (const [f, t] of first) if (t !== "a folder" && !isMade(f) && f !== "flamework.build") put(f, t)(side);
 			for (const f of ["node_modules/added", "src/node_modules"]) gone(f)(side);
 		}];
 	}
@@ -224,7 +227,7 @@ for (const name of fs.readdirSync(here)) {
 			const now = files(again);
 			const other = [...new Set([...changed.keys(), ...now.keys()])].filter(f => changed.get(f) !== now.get(f));
 			const code = [...now.keys()].filter(f => /^src\/.*\.ts$/.test(f) && now.get(f) !== "a folder" && !f.includes("node_modules"));
-			if (other.some(f => /^(out|include|dist|node_modules|src\/node_modules|flamework.build)(\/|$)/.test(f)) && code.length > 0) {
+			if (other.some(f => isMade(`${f}/`) || /node_modules|^flamework.build$/.test(f)) && code.length > 0) {
 				past[past.length - 1] += ` and ${code[0]}`;
 				for (const side of sides) fs.appendFileSync(path.join(side, code[0]), `// ${n}\n`);
 			}
