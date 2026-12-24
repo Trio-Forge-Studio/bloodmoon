@@ -43,12 +43,8 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         }
         .Access { object, index } => {
             if source is .Access { object: mine, index: by } && c.fits(a, mine, object) && c.fits(a, by, index) { return true }
-            let base = c.base_bound(a, object) ?? object
-            let by = c.base_bound(a, index) ?? index
             let one_way = c.r.now.rel == Rel.Assign || c.r.now.rel == Rel.Compare
-            if one_way && base != UNKNOWN && !c.is_generic_object(a, base) && !c.is_generic_index(a, by) {
-                if c.written_access(a, base, by, base != object) is .Some(slot) && c.fits_to(a, from, slot) { return true }
-            }
+            if one_way && c.takes_at(a, object, index) is .Some(slot) && c.fits_to(a, from, slot) { return true }
         }
         .Mapped { node, .. } => {
             if c.is_generic_mapped(a, to) {
@@ -110,7 +106,8 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
             let limit = c.base_bound(a, from) ?? STR
             if limit != from { return c.fits_from(a, limit, to) }
             let whole = c.apparent(a, from)
-            whole != from && c.fits_from(a, whole, to)
+            // Text has members, and is no `object` for all that.
+            to != NON_PRIMITIVE && whole != from && c.fits_from(a, whole, to)
         }
         .Cond { node, .. } => {
             // One that leads to itself without end fits as far as anyone looks.
@@ -156,6 +153,14 @@ priv fn Checker.conds_fit(mut c: Checker, a: syntax.Ast, from: u32, node: u32, t
     if !c.fits(a, mine.0, theirs.0) && !c.fits(a, theirs.0, mine.0) { return false }
     let wanted_ways = c.branches(a, to)
     c.fits(a, ways.0, wanted_ways.0) && c.fits(a, ways.1, wanted_ways.1)
+}
+
+/// What `object[index]` takes whatever its type parameters are.
+pub fn Checker.takes_at(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> Option<u32> {
+    let base = c.base_bound(a, object) ?? object
+    let by = c.base_bound(a, index) ?? index
+    if base == UNKNOWN || c.is_generic_object(a, base) || c.is_generic_index(a, by) { return .None }
+    c.written_access(a, base, by, base != object)
 }
 
 /// What can be written to `object[index]`: something every one of the keys takes.

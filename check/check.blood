@@ -776,13 +776,16 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Unary { op, expr } => c.unary(a, id, op, expr)
         .Step { expr, .. } => {
             let place = a.skip_down(expr)
-            let ty = c.written_slot(a, place, c.expr(a, expr, .None))
-            let _ = c.writable(a, place)
+            let ty = c.expr(a, expr, .None)
+            if !is_cast_place(a, expr) {
+                ty = c.written_slot(a, place, ty)
+                if !c.writable(a, place) && a.nodes[place].data is .Ident(_) { return NUM }
+            }
             let there = c.solid(a, expr, ty)
-            if c.assignable(a, there, NUM) {
-                c.steps_there(a, expr)
-            } else {
+            if !c.assignable(a, there, NUM) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
+            } else {
+                let _ = c.writes_chain(a, expr, 2777)
             }
             NUM
         }
@@ -1114,21 +1117,21 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         }
         return c.assign_pattern(a, left, right)
     }
-    if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const | .Func | .Enum | .ConstEnum | .Class | .Namespace | .ImportAlias {
-        // The binder has reported it, but not a use that comes too early.
-        if c.b.syms[c.b.of[target]].kind is .Class | .Enum { let _ = c.slot_type(a, target) }
+    // What the slot takes, or for `+=` and the like what it holds now.
+    let cast = is_cast_place(a, left)
+    let slot = if op == syntax.Op.Set { c.slot_type(a, left) } else { c.held_slot(a, left) }
+    let now = if op == syntax.Op.Set { slot } else { c.reread(a, left, slot) }
+    c.node_ty[left] = now
+    if !cast && a.nodes[target].data is .Ident(_) && !c.is_variable(target) {
+        // The binder has reported it.
         c.node_ty[left] = ANY
         return c.expr(a, right, .None)
     }
-    // What the slot takes, or for `+=` and the like what it holds now.
-    let slot = if op == syntax.Op.Set { c.slot_type(a, target) } else { c.held_slot(a, target) }
-    let now = if op == syntax.Op.Set { slot } else { c.reread(a, left, slot) }
-    c.node_ty[left] = now
     if op is .Set | .And | .Or | .Nullish {
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }
-        if c.not_optional(a, left, target) {
-            c.expect_assignable(a, left, right, given, if op == syntax.Op.Set { slot } else { c.write_type(a, target, slot) }, 2322)
+        if !c.writes_chain(a, left, 2779) {
+            c.expect_assignable(a, left, right, given, if op == syntax.Op.Set || cast { slot } else { c.write_type(a, target, slot) }, 2322)
         }
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
     }
@@ -1139,14 +1142,14 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
     for i in before..c.diags.len() {
         if c.diags[i].code == 2362 || c.diags[i].code == 2363 { return result }
     }
-    let clean = c.diags.len() == before
+    if c.writes_chain(a, left, 2779) { return result }
     // What it changes is read for this, so what it holds now is what counts, widened.
     let takes = c.base_literal(now)
-    if a.nodes[target].data is .Member { object, name, .. } {
+    if !cast && a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
         if c.prop(a, owner, name) is .Some(p) && c.taken_by(a, owner, p.decl) is .Some(ty) { takes = ty }
     }
-    if c.not_optional(a, left, target) && clean && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
+    if c.diags.len() == before && !c.assignable(a, result, takes) { c.misfit(a, left, .None, result, takes, 2322) }
     result
 }
 
@@ -1154,7 +1157,7 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
 /// to fit.
 pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
     match a.nodes[target].data {
-        .Ident(_) => { return c.b.of[target] == NO_SYM || !(c.b.syms[c.b.of[target]].kind is .Const | .Enum | .ConstEnum) }
+        .Ident(_) => { return c.is_variable(target) }
         .Member { name, .. } => {
             if c.node_prop.lookup(target) is .Some(decl) && (c.is_readonly(a, target, decl) || c.writes_module(a, target)) {
                 c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")

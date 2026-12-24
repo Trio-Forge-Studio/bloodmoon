@@ -1,0 +1,72 @@
+namespace check
+
+// What an assignment may stand before: a variable or a property, and none at the end of an
+// optional chain.
+
+/// Reports `node`, which is written to, when it ends an optional chain, and answers whether it
+/// does. `code` says what writes to it.
+pub fn Checker.writes_chain(mut c: Checker, a: syntax.Ast, node: u32, code: u32) -> bool {
+    if !is_chain(a, a.skip_down(node)) { return false }
+    let what = match code {
+        2777 => "The operand of an increment or decrement operator"
+        2778 => "The target of an object rest assignment"
+        2780 => "The left-hand side of a 'for...in' statement"
+        2781 => "The left-hand side of a 'for...of' statement"
+        _ => "The left-hand side of an assignment expression"
+    }
+    c.report(node, code, "$what may not be an optional property access.")
+    true
+}
+
+/// Whether the name at `id` is of something that may be written to, or of nothing at all. The
+/// binder reports a write to any other, and what is written there is not looked at.
+pub fn Checker.is_variable(c: Checker, id: u32) -> bool {
+    let sym = c.b.of[id]
+    if sym == NO_SYM { return true }
+    !c.b.uses.contains(id) && c.b.syms[sym].kind is .Let | .Param | .Caught
+}
+
+/// Checks `target` when a `for...in` writes its keys there, and answers whether one does.
+pub fn Checker.takes_keys(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
+    let up = a.parent(target)
+    if !(a.nodes[up].data is .ForOf { .. }) { return false }
+    let .Refused { why, kids } = a.nodes[a.parent(up)].data else { return false }
+    if why != rbxts.NO_FOR_IN_STATEMENT { return false }
+    if a.nodes[target].data is .Array(_) | .Object(_) {
+        c.report(target, 2491, "The left-hand side of a 'for...in' statement cannot be a destructuring pattern.")
+        return true
+    }
+    let slot = c.slot_type(a, target)
+    c.node_ty[target] = slot
+    let all = c.keyof(a, c.node_ty[kids[0]])
+    let keys = [k for k in c.t.parts(all) if c.t.is_stringy(k)]
+    if !c.assignable(a, if keys.len() > 0 { c.t.union(keys) } else { STR }, slot) {
+        c.report(target, 2405, "The left-hand side of a 'for...in' statement must be of type 'string' or 'any'.")
+    } else if !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+        c.report(target, 2406, "The left-hand side of a 'for...in' statement must be a variable or a property access.")
+    } else {
+        let _ = c.writes_chain(a, target, 2780)
+    }
+    true
+}
+
+/// Reports what cannot be the target of a pattern or of a `for`. Answers whether what comes
+/// still has to fit in it.
+pub fn Checker.is_target(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
+    let up = a.parent(target)
+    let loops = a.nodes[up].data is .ForOf { .. }
+    let rest = a.nodes[up].data is .Spread(_) && a.nodes[a.parent(up)].data is .Object(_)
+    if !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+        if rest {
+            c.report(target, 2701, "The target of an object rest assignment must be a variable or a property access.")
+        } else if loops {
+            c.report(target, 2487, "The left-hand side of a 'for...of' statement must be a variable or a property access.")
+        } else {
+            c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
+        }
+        return false
+    }
+    let code: u32 = if rest { 2778 } else if loops { 2781 } else { 2779 }
+    // A `for` looks at the type all the same.
+    !c.writes_chain(a, target, code) || loops
+}

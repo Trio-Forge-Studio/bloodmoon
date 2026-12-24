@@ -1,8 +1,10 @@
-// node golden/public.mjs [--save] [--no-build] [NAME]
+// node golden/public.mjs [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
-// the exact commit and the license of each. `--save` writes the result to `public.txt`. It fails
+// the exact commit and the license of each, and which set it came in with: the sets are counted
+// apart, so that the count of the first stays comparable. `--exe` names a Bloodmoon to run
+// without building one, `--set` runs one set alone. `--save` writes the result to `public.txt`. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
 //
@@ -11,9 +13,11 @@
 // which roblox-ts loads. It, `@rbxts/compiler-types` and `@rbxts/types` have the versions that
 // go with the pinned roblox-ts, as in a project that updates it. For the same reason an older
 // `tsconfig.json` gets `"moduleDetection": "force"`, without which roblox-ts stops.
-// A project with any other transformer is not run.
+// A project with any other transformer is not run. One of many places has in `config` the file
+// that one of them is compiled with.
 import fs from "node:fs";
 import path from "node:path";
+import { createRequire } from "node:module";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const here = import.meta.dirname;
@@ -21,8 +25,9 @@ const root = path.dirname(here);
 // Both compilers name files by their real path, and roblox-ts tells its libraries by it.
 fs.mkdirSync(path.join(root, "oracle/public"), { recursive: true });
 const store = fs.realpathSync.native(path.join(root, "oracle/public"));
-const exe = path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const args = process.argv.slice(2);
+const option = name => args.find(a => a.startsWith(`--${name}=`))?.split("=")[1];
+const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
 const only = args.find(a => !a.startsWith("--"));
 const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
 const pinned = json(path.join(root, "oracle/package.json")).dependencies;
@@ -71,10 +76,34 @@ const fetchProject = p => {
 	for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".npmrc", "pnpm-workspace.yaml"]) fs.rmSync(path.join(path.dirname(file), lock), { force: true });
 	execFileSync(NPM[0], [...NPM.slice(1), "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--legacy-peer-deps", "--loglevel=error", `--before=${DAY}`], { cwd: path.dirname(file), stdio: ["ignore", "ignore", "inherit"] });
 	const options = path.join(path.dirname(file), "tsconfig.json");
+	if (!fs.existsSync(options)) throw new Error("it has no tsconfig.json at its root");
 	const text = fs.readFileSync(options, "utf8");
 	if (!text.includes('"moduleDetection"') && !/"extends"/.test(text)) fs.writeFileSync(options, text.replace(/"compilerOptions"\s*:\s*\{/, '$& "moduleDetection": "force",'));
 	fs.writeFileSync(done, wants);
 	return dir;
+};
+
+const ts = createRequire(stock)("typescript");
+/// A declaration file with its statements, members and unions in one order, whatever theirs was.
+const sorted = text => {
+	const print = ts.createPrinter({ removeComments: true });
+	const source = ts.createSourceFile("a.d.ts", text, ts.ScriptTarget.ESNext, true);
+	const order = (f, list) => {
+		const keyed = list.map(n => [print.printNode(ts.EmitHint.Unspecified, n, source), n]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+		return f.createNodeArray(keyed.map(([, n]) => n));
+	};
+	const done = ts.transform(source, [({ factory: f }) => {
+		const visit = node => {
+			const n = ts.visitEachChild(node, visit, undefined);
+			if (ts.isUnionTypeNode(n)) return f.updateUnionTypeNode(n, order(f, n.types));
+			if (ts.isTypeLiteralNode(n)) return f.updateTypeLiteralNode(n, order(f, n.members));
+			if (ts.isNamedExports(n)) return f.updateNamedExports(n, order(f, n.elements));
+			if (ts.isSourceFile(n)) return f.updateSourceFile(n, order(f, n.statements));
+			return n;
+		};
+		return visit;
+	}]);
+	return print.printFile(done.transformed[0]);
 };
 
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
@@ -88,36 +117,44 @@ const problems = (text, dir) => {
 };
 
 /// Runs a compiler on a project, and keeps what it writes in `dir/.NAME`.
-const compile = (name, command, dir, config) => {
+const compile = (name, command, dir, config, top) => {
 	const kept = path.join(dir, `.${name}`);
 	const outs = [config.outDir, "include"].map(o => path.join(dir, o));
 	fs.rmSync(kept, { recursive: true, force: true });
 	for (const o of outs) fs.rmSync(o, { recursive: true, force: true });
 	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
 	const start = Date.now();
-	const done = spawnSync(command[0], [...command.slice(1), "-p", dir], { cwd: dir, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 	const took = Date.now() - start;
 	fs.mkdirSync(kept, { recursive: true });
 	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, dir), took, kept, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, kept, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// The reason without what is particular to one file, so that equal gaps count together.
 const reason = p => `${p.code}: ${p.text.replace(/'[^']*'/g, "'…'").replace(/"[^"]*"/g, '"…"')}`;
-const key = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
+const place = p => `${p.file}:${p.line}:${p.col}: ${p.code}`;
 
 const judge = p => {
 	const top = fetchProject(p);
-	const dir = path.join(top, p.dir ?? "");
-	const config = { outDir: "out" };
-	const text = fs.readFileSync(path.join(dir, "tsconfig.json"), "utf8");
+	const home = path.join(top, p.dir ?? "");
+	const file = path.join(home, p.config ?? "tsconfig.json");
+	const dir = path.dirname(file);
+	const config = { outDir: "out", name: p.config ? path.basename(file) : "" };
+	const text = fs.readFileSync(file, "utf8");
 	const other = [...text.replace(/^\s*\/\/.*$/gm, "").matchAll(/"transform"\s*:\s*"([^"]+)"/g)].map(m => m[1]).find(t => t !== "rbxts-transformer-flamework");
 	if (other) throw new Error(`it needs the transformer ${other}`);
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
-	const right = compile("stock", ["node", stock, "build"], dir, config);
-	const ours = compile("bloodmoon", [exe], dir, config);
+	const right = compile("stock", ["node", stock, "build"], dir, config, home);
+	const ours = compile("bloodmoon", [exe], dir, config, home);
+	const crashed = !right.ok && right.found.length === 0 && /isDiagnosticWithLocation|transformers?[\\/.]/.test(right.said);
+	if (crashed) {
+		// Flamework's transformer fails on any type error, with this TypeScript. Its own list stands.
+		const tsc = spawnSync("node", [path.join(path.dirname(createRequire(stock).resolve("typescript")), "tsc.js"), "-p", file, "--noEmit", "--skipLibCheck", "--pretty", "false"], { cwd: home, encoding: "utf8", maxBuffer: 1 << 28 });
+		right.found = [...plain(tsc.stdout).matchAll(/^(\S.*?)\((\d+),(\d+)\): error (TS\d+): (.*)$/gm)].map(m => ({ file: m[1], line: +m[2], col: +m[3], code: m[4], text: m[5] }));
+	}
 	const r = { p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
@@ -129,7 +166,7 @@ const judge = p => {
 	if (ours.timeout) add("takes over five minutes", "takes over five minutes");
 	if (right.ok) {
 		if (!ours.ok) {
-			for (const e of ours.found) add(`refused: ${reason(e)}`, `${key(e)}: ${e.text}`);
+			for (const e of ours.found) add(`refused: ${reason(e)}`, `${place(e)}: ${e.text}`);
 			stops();
 			return { ...r, is: "refused" };
 		}
@@ -142,36 +179,42 @@ const judge = p => {
 			const i = a.findIndex((l, n) => l !== b[n]);
 			if (i < 0 && a.length === b.length) continue;
 			const n = i < 0 ? a.length : i;
-			add(`different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
+			const moved = f.endsWith(".d.ts") && sorted(a.join("\n")) === sorted(b.join("\n"));
+			add(moved ? "declarations in another order" : `different ${f.endsWith(".d.ts") ? "declarations" : path.extname(f)}`, `${f}:${n + 1}\n    roblox-ts: ${a.slice(n, n + 3).join("\n               ")}\n    bloodmoon: ${b.slice(n, n + 3).join("\n               ")}`);
 		}
 		for (const f of made) add(`extra: ${path.extname(f)}`, `extra ${f}`);
-		const luau = [...r.causes.keys()].some(why => !/^(different declarations|(missing|extra): \.ts)$/.test(why));
-		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : "different declarations" };
+		const luau = [...r.causes.keys()].some(why => !/^(different declarations|declarations in another order|(missing|extra): \.ts)$/.test(why));
+		const moved = [...r.causes.keys()].every(why => why === "declarations in another order");
+		return { ...r, is: !r.causes.size ? "same" : luau ? "DIFFERENT LUAU" : moved ? "declarations in another order" : "different declarations" };
 	}
 	if (ours.ok) { add("accepted, though roblox-ts refuses it", right.said.trim().slice(0, 600)); return { ...r, is: "accepted" }; }
 	stops();
+	// Flamework's transformer has roblox-ts compile what it prints, which has other lines.
+	const key = !crashed && fs.existsSync(path.join(home, "node_modules/rbxts-transformer-flamework")) ? p => `${p.file}: ${p.code}: ${p.text.slice(0, 30)}` : place;
 	const theirs = new Set(right.found.map(key));
 	const mine = new Set(ours.found.map(key));
-	for (const e of ours.found) if (!theirs.has(key(e))) add(`also refuses: ${reason(e)}`, `only Bloodmoon: ${key(e)}: ${e.text}`);
-	for (const e of right.found) if (!mine.has(key(e))) add(`misses: ${reason(e)}`, `only roblox-ts: ${key(e)}: ${e.text}`);
+	for (const e of ours.found) if (!theirs.has(key(e))) add(`also refuses: ${reason(e)}`, `only Bloodmoon: ${place(e)}: ${e.text}`);
+	for (const e of right.found) if (!mine.has(key(e))) add(`misses: ${reason(e)}`, `only roblox-ts: ${place(e)}: ${e.text}`);
 	if (right.found.length === 0) {
 		// It stops before it compiles, for how the project is set up. So must Bloodmoon.
 		r.detail.push(plain(right.said).trim().slice(0, 600));
+		const words = s => plain(s).replace(/error TS roblox-ts:/g, "").replace(/\W+/g, " ").trim();
+		if (!ours.ok && words(right.said) === words(ours.said)) return { ...r, causes: new Map(), is: "same refusals" };
 		return { ...r, is: "roblox-ts stops" };
 	}
 	return { ...r, is: r.causes.size ? "refused for another reason" : "same refusals" };
 };
 
-if (!args.includes("--no-build")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
+if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 const results = [];
-for (const p of json(path.join(here, "public.json")).filter(p => !only || p.repo.toLowerCase().includes(only.toLowerCase()))) {
+for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.repo.toLowerCase().includes(only.toLowerCase())) && (!option("set") || String(p.set ?? 1) === option("set")))) {
 	try {
 		results.push(judge(p));
 	} catch (e) {
 		results.push({ p, is: "not run", causes: new Map(), detail: [], why: String(e.message ?? e).split("\n")[0] });
 	}
 	const r = results.at(-1);
-	r.shown = `${r.is.padEnd(26)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
+	r.shown = `${r.is.padEnd(30)} ${p.repo}  ${r.why ?? (r.right.ok ? `${r.files ?? walk(r.right.kept).filter(f => /^(?!include).*\.luau?$/.test(f)).length} files` : `${r.right.found.length} errors by roblox-ts`)}${r.ours?.found.length ? `, ${r.ours.found.length} by Bloodmoon` : ""}`;
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
 	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
 }
@@ -184,7 +227,8 @@ for (const r of results) for (const [why, n] of r.causes) {
 }
 const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
 const good = is => is === "same" || is === "same refusals";
-const alike = results.filter(r => good(r.is)).length;
+const sets = [...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, results.filter(r => (r.p.set ?? 1) === n)]);
+const counts = sets.map(([n, all]) => `${all.filter(r => good(r.is)).length} of ${all.length} projects of set ${n} come out the same`).join("\n");
 const table = path.join(here, "public.txt");
 const before = new Map((fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").split(/\r?\n/).flatMap(l => {
 	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
@@ -193,8 +237,8 @@ const before = new Map((fs.existsSync(table) ? fs.readFileSync(table, "utf8") : 
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
 const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
 const causesShown = `What makes the others differ: projects, times, cause\n${ranked.join("\n")}\n`;
-if (!only) console.log(`\n${alike} of ${results.length} projects come out the same\n\n${causesShown}`);
-if (!only && args.includes("--save")) fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${alike} of ${results.length} projects come out the same\n\n${results.map(r => r.shown).join("\n")}\n\n${causesShown}`);
+if (!only) console.log(`\n${counts}\n\n${causesShown}`);
+if (!only && !option("set") && args.includes("--save")) fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${counts}\n\n${sets.map(([n, all]) => `Set ${n}\n${all.map(r => r.shown).join("\n")}\n\n`).join("")}${causesShown}`);
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
 if (lost.length || wrong.length) process.exitCode = 1;

@@ -1,0 +1,54 @@
+namespace check
+
+// The type of a parameter that is a pattern, and has no type and no default: what its parts
+// have defaults for is optional, and the others take anything.
+
+/// The type that the pattern `name` alone gives a parameter, and `any` when it is no pattern.
+pub fn Checker.pattern_type(mut c: Checker, a: syntax.Ast, name: u32) -> u32 {
+    match a.nodes[name].data {
+        .ObjPat(items) => {
+            let shape = Shape {}
+            for i in items {
+                let .PatItem { key, name: inner, init, rest } = a.nodes[i].data else { continue }
+                if rest {
+                    shape.str_index = .Some(ANY)
+                    continue
+                }
+                if c.key_name(a, key ?? inner) is .Some(text) { put_prop(mut shape, Prop { name: text, ty: c.part_of_pattern(a, inner, init), opt: init is .Some(_), decl: i }) }
+            }
+            c.t.object(move shape)
+        }
+        .ArrPat(items) => {
+            // TypeScript asks for something to go over, which is `{}` with the types of roblox-ts.
+            if items.len() == 0 || (items.len() == 1 && a.nodes[items[0]].data is .PatItem { rest: true, .. }) { return c.t.object(Shape {}) }
+            let types: Vec<u32> = []
+            let form = Form {}
+            let needed: u64 = 0
+            for i in 0..items.len() {
+                if a.nodes[items[i]].data is .PatItem { init: .None, rest: false, .. } { needed = i + 1 }
+            }
+            for i in 0..items.len() {
+                let .PatItem { name: inner, init, rest, .. } = a.nodes[items[i]].data else {
+                    types.push(ANY)
+                    form.flags.push(if i < needed { Elem.Req } else { Elem.Opt })
+                    continue
+                }
+                let ty = if rest { ANY } else { c.part_of_pattern(a, inner, init) }
+                if init is .Some(_) && i < needed { ty = c.t.union([ty, UNDEFINED]) }
+                types.push(ty)
+                form.flags.push(if rest { Elem.Rest } else if i < needed { Elem.Req } else { Elem.Opt })
+            }
+            c.tuple_type(a, types, form)
+        }
+        _ => ANY
+    }
+}
+
+priv fn Checker.part_of_pattern(mut c: Checker, a: syntax.Ast, name: u32, init: Option<u32>) -> u32 {
+    if init is .Some(e) { c.item_default(a, name, e) } else { c.pattern_type(a, name) }
+}
+
+/// Whether what stands around `func` may say what its parameters are.
+pub fn has_context(a: syntax.Ast, func: u32) -> bool {
+    a.nodes[func].data is .Func { kind: .Arrow | .Expr, .. } || a.nodes[a.parent(func)].data is .MethodDef { .. }
+}

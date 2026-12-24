@@ -96,7 +96,7 @@ pub fn import_name(a: syntax.Ast, decl: u32, text: str) -> u32 {
     decl
 }
 
-priv fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, move from: Remote) {
+pub fn Bound.declare_import(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, move from: Remote) {
     let .Ident(text) = a.nodes[name].data else { return }
     let sym = b.syms.len().to_u32()
     b.syms.push(Symbol { name: text.clone(), kind: .Import, decls: [decl], exported: false, home: NO_SYM, assigned: false, lib: false })
@@ -336,6 +336,9 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
             if f.links.lookup(name) is .Some(to) { let _ = asked.insert(to) }
         }
     }
+    for from in b.imports.keys_view() {
+        if b.imports.lookup(from) is .Some(remote) && remote.file != NO_SYM { let _ = asked.insert(remote.file) }
+    }
     for i in 0..a.files.len() {
         if !asked.contains(i.to_u32()) {
             b.modules.push(NO_SYM)
@@ -465,8 +468,8 @@ pub fn Bound.exported(b: Bound, file: u32, name: str, mut seen: Vec<(u32, str)>)
     }
     if name != "default" && name != EQUALS {
         for s in b.exports[file].stars {
-            // A missing file is reported where it is asked for, and could have any name.
-            if s.file == NO_SYM { return Meant { lost: true } }
+            // A missing file is reported where it is asked for.
+            if s.file == NO_SYM { continue }
             let t = b.exported(s.file, name, mut seen)
             if !t.lost {
                 if s.type_only && t.type_only is .No { t.type_only = .Exported }
@@ -534,6 +537,7 @@ pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meanin
     let t = b.targets.lookup(sym) ?? Meant { lost: true }
     match what {
         .Value => {
+            let _ = b.check_umd(a, id, sym)
             if !in_type_query(a, id) {
                 let name = b.syms[sym].name.clone()
                 if t.type_only is .Imported { b.report(id, 1361, "'$name' cannot be used as a value because it was imported using 'import type'.") }
@@ -554,6 +558,13 @@ pub fn Bound.passes(b: Bound, sym: u32, what: Meaning) -> bool {
     !t.lost && !t.means(what)
 }
 
+/// Whether `name` was imported for all that a file exports.
+priv fn Bound.names_module(b: Bound, name: str) -> bool {
+    let .Some(sym) = b.find(name, .Value) else { return false }
+    let t = b.targets.lookup(sym) ?? Meant { lost: true }
+    !t.lost && t.value != NO_SYM && b.syms[t.value].kind is .Module
+}
+
 /// Reports a name that is not there, or that is only the other kind of thing.
 pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: bool) {
     if name == "" { return }
@@ -563,6 +574,8 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
         if b.is_arguments(a, id, name, is_type) { return }
         if !is_type && name is "any" | "string" | "number" | "boolean" | "never" | "unknown" { return b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.") }
         b.no_name(a, id, name, if is_type { .Type } else { .Value })
+    } else if is_type && b.names_module(name) {
+        b.report(id, 2709, "Cannot use namespace '$name' as a type.")
     } else if is_type {
         b.report(id, 2749, "'$name' refers to a value, but is being used as a type here. Did you mean 'typeof $name'?")
     } else if b.extending == .Some(id) && b.find(name, .Type) is .Some(sym) && b.syms[sym].kind is .Interface {
@@ -648,6 +661,7 @@ priv fn Bound.visit_exported(mut b: Bound, a: syntax.Ast, id: u32, type_only: bo
     let value = b.scopes[top].values.lookup(name)
     let found = value is .Some(_) || b.scopes[top].types.lookup(name) is .Some(_) || b.scopes[top].spaces.lookup(name) is .Some(_)
     if !found {
+        if b.find(name, .Value) is .Some(sym) && b.check_umd(a, id, sym) { return }
         if b.find(name, .Value) is .Some(_) || b.find(name, .Type) is .Some(_) {
             b.report(id, 2661, "Cannot export '$name'. Only local declarations can be exported from a module.")
         } else {
