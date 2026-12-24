@@ -10,6 +10,8 @@ pub struct Graph {
     pub ends: Map<u32, u32>
     /// By constructor or static block: the point where all the ways out of it meet.
     pub exits: Map<u32, u32>
+    /// By clause of a `switch` that can run into the next one: the point it ends at.
+    pub falls: Map<u32, u32>
     /// Functions with a `return` that is not after another one.
     pub returns: Set<u32>
     /// By variable: where its last assignment is, or `NEVER_SETTLED` when another function
@@ -78,7 +80,7 @@ priv struct Drawing {
 
 /// Draws the graph of every module of `a`.
 pub fn draw(a: syntax.Ast, b: Bound) -> Graph {
-    let g = Graph { nodes: [], at: [], ends: Map.new(), exits: Map.new(), returns: Set.new(), last_write: Map.new(), given: Set.new(), spans: Map.new() }
+    let g = Graph { nodes: [], at: [], ends: Map.new(), exits: Map.new(), falls: Map.new(), returns: Set.new(), last_write: Map.new(), given: Set.new(), spans: Map.new() }
     for _ in 0..a.nodes.len() { g.at.push(NO_FLOW) }
     let d = Drawing {
         g: move g, cur: DEAD, breaks: NO_FLOW, continues: NO_FLOW, returns: NO_FLOW, throws: NO_FLOW, yes: NO_FLOW, no: NO_FLOW,
@@ -690,6 +692,7 @@ priv fn Drawing.clauses(mut d: Drawing, a: syntax.Ast, b: Bound, id: u32, expr: 
         has_default = has_default || a.nodes[cases[i]].data is .Case { cond: .None, .. }
         d.case_clause(a, b, cases[i])
         falling = d.cur
+        if falling != DEAD && i + 1 < cases.len() { d.g.falls.insert(cases[i], falling) }
         i += 1
     }
     d.join(after, d.cur)
