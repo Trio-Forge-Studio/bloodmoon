@@ -11,6 +11,21 @@ pub struct Past {
     pub files: Map<str, Known> = Map.new()
     /// Those among them that the others lead to.
     pub roots: Vec<str> = []
+    /// The files with Luau that every file sees something of, which are not in `files`.
+    pub shared: Map<str, Shown> = Map.new()
+}
+
+/// What is known of such a file. `Past.world` changes with it.
+pub struct Shown {
+    pub text: str
+    /// As in [[Known]].
+    pub made: str
+}
+
+/// The Luau that was made of the file at `path`, as [[Known.made]] has it.
+pub fn Past.made_of(old: Past, path: str) -> Option<str> {
+    if old.files.get_view(path) is .Some(k) { return .Some(k.made.clone()) }
+    if old.shared.get_view(path) is .Some(s) { .Some(s.made.clone()) } else { .None }
 }
 
 /// What tells a file from what it was.
@@ -155,7 +170,11 @@ pub fn Past.reached(now: Past, old: Past, p: Program) -> Option<Set<u64>> {
     let next: Vec<u64> = []
     for i in 0..p.ast.files.len() {
         for name in p.ast.files[i].links.keys_view() { importers[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].push(i) }
-        let .Some(has) = now.files.get_view(p.ast.files[i].path) else { continue }
+        let .Some(has) = now.files.get_view(p.ast.files[i].path) else {
+            // It is what it was, as `world` is, but it was made with a warning.
+            if old.shared.get_view(p.ast.files[i].path) is .Some(was) && was.made == "" { out.insert(i) }
+            continue
+        }
         if old.files.get_view(p.ast.files[i].path) is .Some(was) && was.links == has.links {
             if was.text == has.text {
                 if was.made == "" && p.ast.files[i].origin == syntax.Origin.Module { out.insert(i) }
@@ -212,10 +231,10 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
             made.push(Lowered { file: i, text: "", diags: [], warnings: [] })
             continue
         }
-        let .Some(was) = old.files.get_view(p.ast.files[i].path) else { return .None }
+        let .Some(was) = old.made_of(p.ast.files[i].path) else { return .None }
         let to = router.translator.output(p.ast.files[i].path)
-        if held.unread.holds(to, was.made) { known.push(move to) } else { rest.push((move to, was.made.clone())) }
-        made.push(Lowered { file: i, text: "", stays: .Some(was.made.clone()), diags: [], warnings: [] })
+        if held.unread.holds(to, was) { known.push(move to) } else { rest.push((move to, was.clone())) }
+        made.push(Lowered { file: i, text: "", stays: .Some(move was), diags: [], warnings: [] })
     }
     let stay = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { r => text_at(r.0) is .Some(text) && known_digest(text) == r.1 }
     if stay.any({ is_same => !is_same }) { return .None }
@@ -247,7 +266,11 @@ pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<L
     let kept = now.clone()
     for m in made {
         let path = p.ast.files[m.file].path.clone()
-        let made = m.stays ?? if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        let made = m.stays.clone() ?? if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        if !kept.files.contains(path) {
+            kept.shared.insert(move path, Shown { text: known_digest(p.ast.files[m.file].text), made: move made })
+            continue
+        }
         let _ = kept.files.modify(path) { k => k.made = made.clone() }
     }
     held.pasts.insert(config.clone(), move kept)
