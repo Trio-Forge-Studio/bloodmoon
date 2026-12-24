@@ -4,6 +4,10 @@ A compiler from TypeScript to Luau for Roblox. It takes a [roblox-ts](https://ro
 as it is, writes the same Luau byte for byte, and refuses the same programs. It is one native
 program: roblox-ts and TypeScript are not needed.
 
+**This is a prototype.** It is young, and any version may change something. Try it on a branch, and
+keep roblox-ts at hand. If its Luau differs from what roblox-ts writes, that is a bug:
+[tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
+
 ```sh
 npm uninstall roblox-ts
 npm install --save-dev bloodmoon
