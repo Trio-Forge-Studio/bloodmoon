@@ -4,6 +4,8 @@ namespace rojo
 pub struct Partition {
     pub fs: str
     pub rbx: Vec<str>
+    /// Whether `fs` is a plain absolute path, which a file can be compared with as text.
+    pub is_simple: bool = false
 }
 
 /// Where each file of a project is in Roblox, as roblox-ts's `RojoResolver` works it out.
@@ -123,7 +125,7 @@ priv fn Resolver.path(mut r: Resolver, given: str) needs { std.sys.Fs } fails { 
     let dir = is_dir(item)
     if dir && std.sys.Fs.exists("$item/$DEFAULT")? { return r.config("$item/$DEFAULT", .None)? }
     // The last one found is the first one asked.
-    let all: Vec<Partition> = [Partition { fs: item.clone(), rbx: r.at.clone() }]
+    let all: Vec<Partition> = [Partition { fs: item.clone(), rbx: r.at.clone(), is_simple: item.len() > 1 && is_absolute(item) && is_clean(item) }]
     all.append_move(std.mem.take(mut r.partitions))
     r.partitions = move all
     if dir { r.search(item, .None)? }
@@ -151,8 +153,13 @@ pub fn Resolver.place(r: Resolver, given: str) -> Option<Vec<str>> {
     let path = to_luau(given)
     if r.files.lookup(path) is .Some(at) { return .Some(at) }
     let last = ext(path)
+    let simple = is_clean(path) && is_absolute(path)
     for p in r.partitions {
-        if !is_under(path, p.fs) { continue }
+        if simple && p.is_simple {
+            if path != p.fs && !(path.len() > p.fs.len() && path.byte(p.fs.len()) == '/' && path.starts_with(p.fs)) { continue }
+        } else if !is_under(path, p.fs) {
+            continue
+        }
         let bare = path.clone()
         if is_module_ext(last) {
             bare = path[0..path.len() - last.len()].clone()
