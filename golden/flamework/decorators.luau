@@ -3,14 +3,6 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 -- Flamework's decorators, declared here as its library does.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
--- What the transformer's calls are checked against.
---[[
-	Registers a class.
-	@metadata flamework:implements flamework:parameters injectable
-]]
--- @metadata flamework:return_type flamework:parameters flamework:parameter_names
--- @metadata flamework:type flamework:guard
--- @metadata macro
 -- Sells.
 local Shop
 do

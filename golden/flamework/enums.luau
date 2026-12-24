@@ -42,8 +42,6 @@ do
 	One.Only = 3
 	_inverse[3] = "Only"
 end
--- @metadata macro
--- @metadata macro
 guard(t.literalList({ 0, 5, 6 }))
 guard(t.literal(5))
 guard(t.literal("a", "\u{00E9}\""))

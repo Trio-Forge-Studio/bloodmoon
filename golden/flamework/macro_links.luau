@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Macros whose metadata names something with `{@link}`.
--- @metadata macro {@link options intrinsic-const}
 local name = "macro_links@Thing"
 local more = { "macro_links@Thing", 24 + 1, 1 + 24, 1 < 24, 24 < 2 }
 print(#"macro_links@Thing", -25, "macro_links@Thing" == name, `a {"macro_links@Thing"}`)

@@ -1,11 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a macro can ask for besides guards.
--- @metadata macro
--- @metadata macro
--- @metadata macro
--- @metadata macro
--- @metadata macro
--- @metadata macro
 id("macros@Thing")
 id("$p:string")
 id("$ps:lit")

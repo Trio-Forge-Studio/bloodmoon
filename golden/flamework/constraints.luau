@@ -2,11 +2,6 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- What the things a decorator is put on must be: `@metadata {@link TYPE constraint}`.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
--- @metadata {@link Handler constraint}
--- @metadata {@link Shape constraint} reflect
--- @metadata {@link Tagged constraint}
--- @metadata {@link Base constraint}
--- @metadata {@link Callback constraint}
 local Player
 do
 	Player = setmetatable({}, {

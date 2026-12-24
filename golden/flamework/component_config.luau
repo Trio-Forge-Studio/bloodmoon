@@ -3,8 +3,6 @@ local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_incl
 -- What `@Component` is given, declared here as its library does.
 local Reflect = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@flamework", "core", "out").Reflect
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
--- @metadata macro
--- @metadata intrinsic-component-decorator injectable
 local tag = "Tag"
 local Enemy
 do

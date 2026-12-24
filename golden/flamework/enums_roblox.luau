@@ -2,8 +2,6 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Roblox's enums, whole and in part. Needs the real declarations.
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
--- @metadata macro
--- @metadata macro
 guard(t.interface({
 	material = t.enum(Enum.Material),
 	axis = t.optional(t.literalList({ Enum.Axis.X, Enum.Axis.Y, Enum.Axis.Z })),

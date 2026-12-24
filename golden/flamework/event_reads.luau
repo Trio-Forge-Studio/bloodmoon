@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Reads from objects whose keys Flamework hides.
 events.buy(1)
 events.buy:fire(1)
 events.buy:fire(2)

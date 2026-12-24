@@ -2,10 +2,6 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Tuples with optional, rest and named elements.
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
--- @metadata macro
--- @metadata macro
--- @metadata macro
--- @metadata macro
 guards({ {}, nil })
 guards({ { t.string }, nil })
 guards({ { t.string, t.optional(t.number) }, nil })

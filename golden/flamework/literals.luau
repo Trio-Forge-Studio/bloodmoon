@@ -2,9 +2,6 @@
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 -- Text and numbers that need care to write again.
 local t = TS.import(script, game:GetService("ReplicatedStorage"), "rbxts_include", "node_modules", "@rbxts", "t", "lib", "ts").t
--- @metadata macro
--- @metadata macro
--- @metadata macro
 guard(t.interface({
 	["single \"quoted\""] = t.literal("it's \"here\""),
 	["back\\slash"] = t.literal("a\nb"),
