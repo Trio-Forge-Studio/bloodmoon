@@ -83,3 +83,57 @@ function g<T extends object>(x: Partial<T> & { [k: string]: 1 }, k: string) { x[
 function h<K extends string>(x: Record<K, number>, k: K, s: string) { x[k] = 1; x[s] = 1; }
 // ---
 function i<T>(x: { [K in keyof T]: 1 }, k: keyof T) { x[k] = 1; }
+// ---
+type C1 = C1[];
+// ---
+type C2 = { a: C2 };
+// ---
+type C3 = C3;
+// ---
+type C4 = C4 | 1;
+// ---
+type C7 = [C7];
+// ---
+type C8 = Array<C8>;
+// ---
+type C9 = Record<string, C9>;
+// ---
+type C10 = { [K in "a"]: C10 };
+// ---
+type C11 = C11["a"];
+// ---
+type C12 = keyof C12;
+// ---
+type C13 = C13 extends 1 ? 1 : 2;
+// ---
+interface D1 { f(): this; g: this } interface D2 extends D1 { f(): D2 }
+// ---
+interface D1 { f(): this; g: this } interface D3 extends D1 { g: D1 }
+// ---
+interface D4 { m(x: this): void } interface D5 extends D4 { m(x: D5): void }
+// ---
+interface D1 { f(): this; g: this; h?: this[]; i(x: this): void } interface D2 extends D1 { f(): this; g: this; h: this[] }
+// ---
+interface D1 { f(): this; g: this; h?: this[]; i(x: this): void } interface D3 extends D1 { h: D3[] }
+// ---
+interface D1 { f(): this; g: this; h?: this[]; i(x: this): void } interface D4 extends D1 { i(x: D4): void; z: 1 }
+// ---
+interface D1 { f(): this; g: this; h?: this[]; i(x: this): void } interface D5 extends D1 { f(): never }
+// ---
+interface G1<T> { map(f: (x: T) => T): this; v: T } interface G2 extends G1<string> { map(f: (x: string) => string): G2 }
+// ---
+interface G1<T> { map(f: (x: T) => T): this; v: T } interface G3<T> extends G1<T> { w: T }
+// ---
+interface G4 extends Part { Clone(): G4 }
+// ---
+interface F1 extends Partial<{ a: 1 }> { b: 1 }
+// ---
+interface F2 extends Pick<{ a: 1; b: 2 }, "a"> { a: 2 }
+// ---
+type FU = { a: 1 } | { b: 1 }; interface F3 extends FU { }
+// ---
+interface F4<T> extends T { }
+// ---
+type FG<T> = { v: T }; interface F5 extends FG<string> { v: "x" }
+// ---
+type FG<T> = { v: T }; interface F6 extends FG<string>, FG<number> { }
