@@ -24,6 +24,7 @@ either is missing: `export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PATH"`, and r
 `BLOOD_CC` from the user environment.
 
 ```sh
+blood pkg fetch               # once per machine: the packages of package.lock
 node oracle/setup.mjs         # once per checkout and when the pin moves: stock roblox-ts and its source
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse

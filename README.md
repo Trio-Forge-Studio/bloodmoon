@@ -87,6 +87,7 @@ Until then, build it from source. You need Blood, with a C compiler set in `BLOO
 ```sh
 git clone https://github.com/Trio-Forge-Studio/bloodmoon
 cd bloodmoon
+blood pkg fetch
 blood build -o bloodmoon.exe
 ```
 
@@ -111,9 +112,12 @@ It takes the options of `rbxtsc`, on the command line or under `rbxts` in `tscon
 `--writeOnlyChanged`.
 
 With `-w` (or `--watch`) it says what `rbxtsc -w` says and sees a save within 0.3 s. As there, a
-change to `node_modules` or to the output does not start a build, but the next one takes it in. It
-always asks for the files' times, so `--usePolling` changes nothing. While it waits, that took 4% of
-one processor core for 150 files on a Windows laptop, and 14% for 600.
+change to `node_modules` or to the output does not start a build, but the next one takes it in.
+
+The system tells it of changes. Where the system does not, as on some network drives or for Windows
+folders seen from WSL, the first save can take ten seconds to be seen. `--usePolling` asks for the
+files' times instead, which sees every save at once but keeps the processor busy: 4% of one core for
+150 files on a Windows laptop, and 14% for 600, where being told takes less than 1%.
 
 [`docs/support.md`](docs/support.md) says what Bloodmoon supports today.
 
@@ -140,7 +144,7 @@ come first.
 | Output | Luau | the same Luau |
 | Flamework | `rbxts-transformer-flamework`, a transformer you install | built in, as of 1.3.2 |
 | Other transformers | yes | refused |
-| Watch mode | yes | yes, by asking for the files' times |
+| Watch mode | yes | yes |
 
 Bloodmoon is not a fork. It is written anew in Blood from a reading of roblox-ts's and
 Flamework's source, and checked against what they write. Where roblox-ts does something

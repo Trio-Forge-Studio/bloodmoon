@@ -21,6 +21,7 @@ You need [Blood](https://github.com/anomalyco/blood) with `BLOOD_CC` set, and No
 scripts that drive roblox-ts. Then, once per checkout:
 
 ```sh
+blood pkg fetch
 node oracle/setup.mjs
 ```
 
