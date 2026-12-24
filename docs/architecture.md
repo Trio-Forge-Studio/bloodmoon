@@ -121,7 +121,8 @@ return and without what nothing exported names. A file is made anew when its tex
 differ, or when a file it imports, in however many steps, shows something else. Options, routes and
 global declarations reach every file. The others keep their Luau, if it is still what the last build
 made. `check.check_some` checks only some files, and learns of the rest what these need. When
-anything is wrong, a full build says what. Projects with `declaration` or with Flamework are built in
+anything is wrong, a full build says what. When a change reaches more code than one core of a full
+build has to do, the full build is made, as it is as fast. Projects with `declaration` or with Flamework are built in
 full as yet.
 
 What a new pass takes from outside the files it is given has to join `past_of`.
