@@ -2,9 +2,9 @@
 //   node oracle/diagnose.mjs FILE.ts...   prints it
 //   diagnose({ "a.ts": text })            answers { "a.ts": [{ start, length, code, text }] }
 //
-// The files share one program, which is what makes this fast. Only the order of a union's members
-// tells: it is that in which types were first made, also by the files before. So what speaks of a
-// union is asked again of a program that holds nothing but its file.
+// Each file is a program of its own, and only the library is read once for all. In one program they
+// would see each other's globals, and a union in a text lists its members in the order their types
+// were first made, also by the files checked before.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -28,7 +28,8 @@ export function diagnose(files) {
 	const src = path.join(here, "src");
 	fs.rmSync(src, { recursive: true, force: true });
 	fs.mkdirSync(src, { recursive: true });
-	for (const name in files) fs.writeFileSync(path.join(src, name), files[name]);
+	const first = path.join(src, "first.ts").replaceAll("\\", "/");
+	fs.writeFileSync(first, "");
 	const before = process.cwd();
 	process.chdir(here);
 	try {
@@ -37,24 +38,28 @@ export function diagnose(files) {
 		data.rojoResolver ??= RojoResolver.fromPath(data.rojoConfigPath);
 		const builder = createProjectProgram(data);
 		const paths = createPathTranslator(builder, data);
-		const program = builder.getProgram();
-		const options = program.getCompilerOptions();
+		const library = builder.getProgram();
+		const options = library.getCompilerOptions();
 		const host = ts.createCompilerHost(options, true);
 		const read = host.getSourceFile;
-		host.getSourceFile = (name, ...rest) => program.getSourceFile(name) ?? read(name, ...rest);
-		const others = program.getRootFileNames().filter(f => f.endsWith(".d.ts"));
-		const ask = (program, name) => {
-			// One file at a time: an error in one would keep roblox-ts from checking the next.
-			const file = program.getSourceFile(path.join(src, name).replaceAll("\\", "/"));
+		host.getSourceFile = (name, ...rest) => library.getSourceFile(name) ?? read(name, ...rest);
+		const roots = library.getRootFileNames().filter(f => path.resolve(f) !== path.resolve(first));
+		const out = {};
+		for (const name in files) {
+			const at = path.join(src, name).replaceAll("\\", "/");
+			fs.writeFileSync(at, files[name]);
+			const program = ts.createProgram([...roots, at], options, host);
+			const file = program.getSourceFile(at);
 			const seen = new Set();
-			const out = [];
+			out[name] = [];
 			let diagnostics;
 			try {
 				diagnostics = compileFiles(program, data, paths, [file]).diagnostics;
 			} catch (error) {
 				// A few programs crash roblox-ts, which is a refusal too.
 				DiagnosticService.flush();
-				return [{ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] }];
+				out[name].push({ start: 0, length: 0, code: "crash", text: error.message.split("\n")[0] });
+				continue;
 			}
 			for (const d of diagnostics) {
 				if (d.category !== ts.DiagnosticCategory.Error) continue;
@@ -66,14 +71,9 @@ export function diagnose(files) {
 				const found = { start: d.start, length, code, text };
 				if (seen.has(JSON.stringify(found))) continue;
 				seen.add(JSON.stringify(found));
-				out.push(found);
+				out[name].push(found);
 			}
-			return out.sort((a, b) => a.start - b.start || a.length - b.length);
-		};
-		const out = {};
-		for (const name in files) {
-			out[name] = ask(program, name);
-			if (out[name].some(d => d.text.includes(" | "))) out[name] = ask(ts.createProgram([...others, path.join(src, name).replaceAll("\\", "/")], options, host), name);
+			out[name].sort((a, b) => a.start - b.start || a.length - b.length);
 		}
 		return out;
 	} finally {
