@@ -89,7 +89,8 @@ priv fn Checker.elaborate_object(mut c: Checker, a: syntax.Ast, props: Vec<u32>,
         let key = if named.1 == 0 { c.t.str_lit(named.0, false) } else { named.1 }
         let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
         let .Some(mine) = c.access(a, given, key) else { continue }
-        if c.elaborate_part(a, name, value, mine, slot) { found = true }
+        let code: u32 = if a.nodes[p].data is .Prop { .. } && a.nodes[name].data is .Computed(e) && !(a.nodes[e].data is .Str(_) | .TplText(_) | .Num(_)) { 2418 } else { 2322 }
+        if c.elaborate_as(a, name, value, mine, slot, code) { found = true }
     }
     found
 }
@@ -102,7 +103,7 @@ priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, 
         if a.nodes[items[i]].data is .Hole { continue }
         let key = c.t.num_lit("$i", false)
         let .Some(slot) = c.best_slot(a, given, wanted, key) else { continue }
-        if c.t.kinds[wanted] is .Tuple { items: slots, form } && i >= c.tuple_fixed(slots, form) && c.tuple_fixed(slots, form) == slots.len() { continue }
+        if c.t.kinds[wanted] is .Tuple { items: slots, form } && i >= c.tuple_fixed(slots, form) { continue }
         let mine = c.in_place(a, items[i], c.node_ty[items[i]], .Some(slot))
         let at = items[i]
         while a.nodes[at].data is .Paren(inner) { at = inner }
@@ -112,10 +113,12 @@ priv fn Checker.elaborate_array(mut c: Checker, a: syntax.Ast, items: Vec<u32>, 
 }
 
 /// Reports one property or element, or the parts of it that are off.
-pub fn Checker.elaborate_part(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32) -> bool {
+pub fn Checker.elaborate_part(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32) -> bool { c.elaborate_as(a, at, value, mine, slot, 2322) }
+
+priv fn Checker.elaborate_as(mut c: Checker, a: syntax.Ast, at: u32, value: Option<u32>, mine: u32, slot: u32, code: u32) -> bool {
     if c.t.kinds[slot] is .Access { .. } || c.assignable(a, mine, slot) { return false }
     let deeper = if value is .Some(v) { c.elaborate(a, v, mine, slot, 2322) } else { false }
-    if !deeper { c.blame(a, at, mine, slot, 2322) }
+    if !deeper { c.blame(a, at, mine, slot, code) }
     true
 }
 
