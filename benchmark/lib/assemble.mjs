@@ -2,7 +2,6 @@
 // its tsconfig.json and Rojo project, and the stack's packages, hard-linked.
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 
 export const BENCH = path.resolve(import.meta.dirname, "..");
 export const GAME = path.join(BENCH, "game");
@@ -171,10 +170,38 @@ export function writeSource(dir, variant, generated) {
 }
 
 /**
- * A project folder: `dir/src`, `tsconfig.json`, `default.project.json`, `package.json` and
- * `node_modules`, hard-linked from the stack so that nothing is copied twice.
+ * Makes `to` hold what `from` holds, each file hard-linked (copied where a link cannot be made, as
+ * across volumes). Node's own calls, so that it works on Windows as on Linux. A packages folder is
+ * kept inside each project this way: roblox-ts and Flamework name what they find through a link
+ * that leaves the project differently.
  */
-export function assemble({ dir, stack, variant, generated }) {
+export function linkTree(from, to) {
+	fs.mkdirSync(to, { recursive: true });
+	for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+		const source = path.join(from, entry.name);
+		const target = path.join(to, entry.name);
+		if (entry.isDirectory()) linkTree(source, target);
+		else if (entry.isSymbolicLink()) {
+			try {
+				fs.symlinkSync(fs.readlinkSync(source), target);
+			} catch {
+				// npm's .bin links: nothing a build reads.
+			}
+		} else {
+			try {
+				fs.linkSync(source, target);
+			} catch {
+				fs.copyFileSync(source, target);
+			}
+		}
+	}
+}
+
+/**
+ * A project folder: `dir/src`, `tsconfig.json`, `default.project.json`, `package.json` and
+ * `node_modules`, hard-linked from the stack's (or from `modules`) so that nothing is copied twice.
+ */
+export function assemble({ dir, stack, variant, generated, modules: from = path.join(STACKS, stack, "node_modules") }) {
 	fs.mkdirSync(dir, { recursive: true });
 	writeSource(dir, variant, generated);
 	const project = rojoProject(variant);
@@ -184,9 +211,9 @@ export function assemble({ dir, stack, variant, generated }) {
 	// One package name for every stack: Flamework puts it in its identifiers.
 	const pkg = JSON.parse(fs.readFileSync(path.join(STACKS, stack, "package.json"), "utf8"));
 	fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ ...pkg, name: "benchmark-game", description: undefined }, null, "\t") + "\n");
-	writeFlameworkBuild(dir, stack, variant);
+	writeFlameworkBuild(dir, stack, variant, from);
 	const modules = path.join(dir, "node_modules");
-	if (!fs.existsSync(modules)) execFileSync("cp", ["-al", path.join(STACKS, stack, "node_modules"), modules]);
+	if (!fs.existsSync(modules)) linkTree(from, modules);
 	fs.rmSync(path.join(dir, "out"), { recursive: true, force: true });
 	fs.rmSync(path.join(dir, "include"), { recursive: true, force: true });
 	return dir;
@@ -199,13 +226,13 @@ const FLAMEWORK_SALT = "b1oodm00n".repeat(15).slice(0, 128);
  * Flamework keeps a random salt in `flamework.build` and makes one when the file is missing. Every
  * project starts from the same file instead, so that ids compare across compilers and builds.
  */
-export function writeFlameworkBuild(dir, stack, variant) {
+export function writeFlameworkBuild(dir, stack, variant, modules = path.join(STACKS, stack, "node_modules")) {
 	const at = path.join(dir, "flamework.build");
 	const transformer = { "flamework-v1": "rbxts-transformer-flamework", "flamework-v2": "@flamework-experimental/transformer" }[variant];
 	if (!transformer) return fs.rmSync(at, { force: true });
-	const manifest = path.join(STACKS, stack, "node_modules", transformer, "package.json");
+	const manifest = path.join(modules, transformer, "package.json");
 	// flamework-rs has the transformer compiled in, of the same version as the runtime it pairs with.
-	const runtime = path.join(STACKS, stack, "node_modules/@flamework-experimental/core/package.json");
+	const runtime = path.join(modules, "@flamework-experimental/core/package.json");
 	const version = JSON.parse(fs.readFileSync(fs.existsSync(manifest) ? manifest : runtime, "utf8")).version;
 	fs.writeFileSync(at, JSON.stringify({ version: 1, flameworkVersion: version, identifiers: {}, salt: FLAMEWORK_SALT }, null, "\t"));
 }

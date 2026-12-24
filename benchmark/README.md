@@ -13,6 +13,32 @@ node benchmark/generator/generate.mjs medium  # look at what the generator makes
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
 
+## The check before a merge
+
+```sh
+blood build --dev -o bloodmoon.exe            # or a release build, or any binary
+node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
+node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
+node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folder
+```
+
+It compiles the small game, plain and with Flamework 1.3.2, and compares every file Bloodmoon
+writes under `out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
+project, byte for byte. It times nothing. It exits 0 when all is the same, and otherwise names each
+file that differs, with the first line that does.
+
+It keeps what it needs in one folder per machine, shared by every checkout:
+`%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
+`$BLOODMOON_BENCH_CACHE`.
+
+- The packages of `stacks/ts5-dev` are installed there once for each lockfile (48 MB).
+- Stock's output is made there the first time for each state of `game/`, of `lib/assemble.mjs` and of
+  the packages, which takes about a minute. The five latest are kept for each variant.
+- Each run assembles its projects there, with the packages hard-linked, and deletes them after.
+
+After the first run, a check takes a few seconds: two Bloodmoon builds. It needs Node and npm, and
+runs the same in Git Bash on Windows and on Linux.
+
 ## The game
 
 | Where | What |
@@ -143,4 +169,15 @@ Flamework's ignition or the plain wiring. It reports errors, not gameplay.
 
 ## Results
 
-See `results/`.
+Each run writes `results/NAME.md` (the tables) and `NAME.json` (every build). So far:
+
+| File | What |
+|---|---|
+| `small.md` | small game, every compiler but Bloodmoon (it crashed then), 5 runs, watch and Lune |
+| `small-bloodmoon.md` | Bloodmoon 7853659 against roblox-ts dev, small game, 5 runs |
+| `small-bloodmoon-f700158.md` | Bloodmoon f700158: plain crashes (fixed by #147), flamework-v1 identical, 1.9 s |
+| `medium.md` | medium game (594 files), every compiler, Bloodmoon 7853659, 5 runs, watch and Lune |
+
+Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 1.15 s
+against 27.9 s with Flamework), the medium game gives rbxts-rs 1.00 s against 21.3 s, and
+flamework-rs 1.24 s against 32.4 s: its own figures hold here, and stock is slower on this VPS.

@@ -28,6 +28,7 @@ node oracle/setup.mjs         # once per checkout and when the pin moves: stock 
 node golden/refresh.mjs       # rewrite the expected files; with NAMEs, only theirs
 node golden/conformance.mjs   # roblox-ts's own tests, 10 s after the build; fails when a file got worse
 node golden/run.mjs           # run the fixtures: their Luau must print what JavaScript prints
+node benchmark/check.mjs      # the benchmark game, with ./bloodmoon.exe: its Luau must be stock's, byte for byte
 blood test                    # unit tests and golden comparisons
 blood check && blood lint     # before every pull request
 ```
