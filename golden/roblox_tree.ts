@@ -1,0 +1,41 @@
+// A typed tree, remotes, properties by name, attributes, sequences and frames.
+type Ctor<T> = new () => T;
+type Tree = Folder & { A: Model & { Root: Part & { Att: Attachment }; Hum: Humanoid }; B: RemoteEvent<(x: number, y?: string) => void>; C: RemoteFunction<(a: string) => LuaTuple<[boolean, number?]>> };
+declare const tree: Tree;
+const { A: { Root, Hum }, B, C } = tree;
+Root.Att.WorldPosition = Root.CFrame.PointToWorldSpace(Root.Size.div(2));
+Hum.Died.Once(() => tree.A.Destroy());
+B.OnServerEvent.Connect((p, x, y) => print(p.Name, typeIs(x, "number") ? x + 1 : 0, y));
+B.FireAllClients(1, "a");
+B.FireAllClients(1);
+C.OnServerInvoke = (p, a) => $tuple(typeIs(a, "string"), undefined);
+const [ok, value] = pcall(() => C.InvokeServer("k"));
+print(ok, value);
+const props: Partial<WritableInstanceProperties<Part>> = { Anchored: true, Size: Vector3.one, Color: Color3.fromRGB(1, 2, 3) };
+const part = new Instance("Part");
+for (const [k, v] of pairs(props)) (part as never as Record<string, unknown>)[k] = v;
+type Creatable = keyof CreatableInstances;
+function make<K extends Creatable>(k: K, p: Partial<WritableInstanceProperties<CreatableInstances[K]>>, ...kids: Instance[]): CreatableInstances[K] {
+	const i = new Instance(k);
+	for (const [n, v] of pairs(p as never as Map<string, unknown>)) (i as never as Map<string, unknown>).set(n, v);
+	for (const kid of kids) kid.Parent = i;
+	return i;
+}
+const f = make("Frame", { Size: UDim2.fromScale(1, 1), BackgroundTransparency: 0.5 }, make("UICorner", { CornerRadius: new UDim(0, 4) }));
+f.GetPropertyChangedSignal("AbsoluteSize").Connect(() => print(f.AbsoluteSize.X / f.AbsoluteSize.Y));
+f.InputBegan.Connect((i) => { if (i.UserInputType === Enum.UserInputType.MouseButton1) f.TweenPosition(new UDim2(0, 1, 0, 1), "Out", "Quad", 1, true); });
+const attrs = part.GetAttributes();
+attrs.forEach((v, k) => print(k, v));
+const hp = part.GetAttribute("Health");
+if (typeIs(hp, "number")) part.SetAttribute("Health", hp - 1);
+const kids = tree.GetChildren().filter((c): c is BasePart => c.IsA("BasePart")).map((c) => c.AssemblyMass);
+print(math.max(...(kids as [number, ...number[]])), kids.join(","));
+const seq = new NumberSequence([new NumberSequenceKeypoint(0, 1), new NumberSequenceKeypoint(1, 0)]);
+print(seq.Keypoints[0].Value, new ColorSequence(new Color3()).Keypoints.size());
+const cf = new CFrame(1, 2, 3).mul(CFrame.lookAt(Vector3.zero, Vector3.xAxis)).add(Vector3.one).sub(Vector3.zAxis);
+const [x, y, z, r00] = cf.GetComponents();
+const [rx, ry] = cf.ToOrientation();
+const v: Vector3 = cf.mul(new Vector3(1, 2, 3));
+print(x + y + z + r00, rx * ry, v.mul(-1), v.idiv(2), cf.Inverse().mul(cf).Position.Dot(v));
+const vb = v.X > 0 && v.Magnitude !== 0 ? v.Unit : undefined;
+print(vb?.Cross(v).X, vb?.mul(2)?.Y);

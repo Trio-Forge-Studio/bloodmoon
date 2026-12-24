@@ -579,6 +579,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
         .ForOf { init, expr, body } => {
             let list = c.expr(a, expr, .None)
             c.fl.settled.insert(expr, list)
+            list = c.solid(a, expr, list)
             let elem: u32 = ANY
             if c.iterated(a, list) is .Some(e) {
                 elem = e
@@ -761,7 +762,8 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Step { expr, .. } => {
             let ty = c.expr(a, expr, .None)
             let _ = c.writable(a, a.skip_down(expr))
-            if c.is_there(a, expr, ty) && !c.assignable(a, ty, NUM) {
+            let there = c.solid(a, expr, ty)
+            if !c.assignable(a, there, NUM) {
                 c.report(expr, 2356, "An arithmetic operand must be of type 'any', 'number', 'bigint' or an enum type.")
             }
             NUM
@@ -904,17 +906,17 @@ pub fn Checker.unary(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.UnaryOp,
         }
         .Minus => {
             if c.symbol_operand("-", expr, ty, expr, ty) { return NUM }
-            let _ = c.is_there(a, expr, ty)
+            let _ = c.solid(a, expr, ty)
             let kind = c.t.kinds[ty].clone()
             if kind is .NumLit { text, fresh } && text != "0" { c.t.num_lit("-$text", fresh) } else { NUM }
         }
         .Plus => {
-            let _ = c.is_there(a, expr, ty)
+            let _ = c.solid(a, expr, ty)
             NUM
         }
         .BitNot => {
             if c.symbol_operand("~", expr, ty, expr, ty) { return NUM }
-            let _ = c.is_there(a, expr, ty)
+            let _ = c.solid(a, expr, ty)
             NUM
         }
         .Typeof => STR
@@ -1008,13 +1010,14 @@ pub fn Checker.logical_type(mut c: Checker, a: syntax.Ast, op: syntax.Op, first:
 }
 
 /// The type of `left op right`, for every operator that reads both sides.
-pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, x: u32, right: u32, y: u32) -> u32 {
+pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, now: u32, right: u32, given: u32) -> u32 {
+    let x = now
+    let y = given
     if x == SILENT || y == SILENT { return if op is .Lt | .Gt | .Le | .Ge | .Eq | .Ne | .LooseEq | .LooseNe | .In | .InstanceOf { BOOL } else { SILENT } }
     let joins_text = op == syntax.Op.Add && (c.assignable(a, x, STR) || c.assignable(a, y, STR))
     if !joins_text && !(op is .Eq | .Ne | .LooseEq | .LooseNe | .Comma | .In | .InstanceOf) {
-        let left_there = c.is_there(a, left, x)
-        let right_there = c.is_there(a, right, y)
-        if !left_there || !right_there { return if op is .Lt | .Gt | .Le | .Ge { BOOL } else { NUM } }
+        x = c.solid(a, left, x)
+        y = c.solid(a, right, y)
     }
     match op {
         .Add => {
@@ -1067,13 +1070,6 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
     }
 }
 
-/// Whether an operand is known to be there. Reports it when it is not.
-pub fn Checker.is_there(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> bool {
-    if ty == ANY || (ty != UNKNOWN && !c.is_nullish(ty)) { return true }
-    c.not_solid(a, id, ty)
-    false
-}
-
 pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 {
     let target = a.skip_down(left)
     if a.nodes[target].data is .Array(_) | .Object(_) {
@@ -1099,7 +1095,12 @@ pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, lef
         return if op == syntax.Op.Set { given } else { c.logical_type(a, op, now, given) }
     }
     let given = c.expr(a, right, .None)
+    let before = c.diags.len()
     let result = c.operator(a, id, op, left, now, right, given)
+    // What came of operands that are no numbers is not held to the place.
+    for i in before..c.diags.len() {
+        if c.diags[i].code == 2362 || c.diags[i].code == 2363 { return result }
+    }
     let takes = slot
     if a.nodes[target].data is .Member { object, name, .. } {
         let owner = c.non_null(c.node_ty[object])
