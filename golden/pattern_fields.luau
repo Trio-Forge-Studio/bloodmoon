@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Fields without a type that the constructor gives one by taking a value apart.
 local A
 do
 	A = setmetatable({}, {
