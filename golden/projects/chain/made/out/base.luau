@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- The Luau of far/top.ts follows from these types, though it does not import this file, and
--- though not all of them are exported.
 local inner = {
 	tag = "a",
 	amount = 1,

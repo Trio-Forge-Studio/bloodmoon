@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- With a `target` below ES2022 the constructor sets the fields, after the parameter properties.
 local Bag
 do
 	Bag = setmetatable({}, {
