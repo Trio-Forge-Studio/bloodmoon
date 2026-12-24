@@ -318,12 +318,23 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_), near: opt && ty is .Some(_) })
     }
     if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
-    let answer = if ret is .Some(r) { c.type_node(a, r) } else { ANY }
+    let answer = if ret is .Some(r) { c.written_ret(a, sig, r) } else { ANY }
     let inferred = ret is .None && body is .Some(_)
     c.note_defaults(a, formal)
     c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method }
     c.t.filling -= 1
     sig
+}
+
+/// What the return type `ret` of `sig` says. `typeof x` in it may ask what `sig` returns.
+priv fn Checker.written_ret(mut c: Checker, a: syntax.Ast, sig: u32, ret: u32) -> u32 {
+    if c.is_lib(ret) || !asks_params(a, ret) || !c.ask(c.t.sigs[sig].node) { return c.type_node(a, ret) }
+    c.t.sigs[sig].pending = true
+    let ty = c.type_node(a, ret)
+    c.t.sigs[sig].pending = false
+    if c.answered() { return ty }
+    c.circle(ret, 2577, "Return type annotation circularly references itself.")
+    ANY
 }
 
 /// Whether a return type may lead to the parameters.

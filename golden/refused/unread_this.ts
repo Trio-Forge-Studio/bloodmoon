@@ -39,3 +39,17 @@ class A { a = 1; s: { f: (x: typeof this.a) => void; g: typeof this.a; h(): type
 class A { a = 1; s: { h(x: typeof this.a): void; [key: string]: unknown } = undefined!; }⏎export { A };
 interface I { f: typeof none.nope; g(): typeof nowhere.x }⏎print(undefined as unknown as I);
 type T = { f: (x: typeof Sig.nope) => void };⏎print(undefined as unknown as T);
+class A { a = 1; constructor() { const x: this = this; const e: never = x; } }⏎print(A);
+class A { a = 1; constructor(y: this) {} }⏎print(A);
+class A { a = 1; m() { const f = function () { const x: this = none; return x; }; return f; } }⏎print(A);
+class A { a = 1; m() { const f = () => { const x: this = none; return x; }; const e: never = f; return f; } }⏎print(A);
+class A { a = 1; m() { function f(x: this) { return x; } return f; } }⏎print(A);
+class A { a = 1; m() { const o = { g(x: this) { return x; } }; return o; } }⏎print(A);
+class A { f = function (x: this) { return x; }; g = (x: this) => x; }⏎print(A);
+interface I { a: { f(x: this): void; g: this; (x: this): void; new (x: this): void }; b(x: this): this; (x: this): this; new (x: this): this }⏎print(undefined as unknown as I);
+type T = { a: this };⏎print(undefined as unknown as T);
+class A { a = 1; get g(): this { return this; } static s: this; static { const x: this = none; print(x); } }⏎print(A);
+interface J<T = this> { a: T }⏎print(undefined as unknown as J);
+class A { a = 1; s = { of: none as this }; t = [none as { x: this }]; }⏎print(A);
+class A { m(x: { y: this }) { const e: never = x; } }⏎print(A);
+class A { [k: string]: this | (() => void); m(x: { [K in "a"]: this }) { const e: never = x.a; } }⏎print(A);

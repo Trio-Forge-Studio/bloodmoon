@@ -40,3 +40,13 @@ delete some[any];⏎delete some.b;⏎delete some.a;
 for (const [k] of pairs(held)) delete held[k];
 function f<T extends typeof held, K extends keyof T>(t: T, k: K, n: Names) { delete t[k]; delete t[n]; }⏎print(f);
 delete fixed["a"];
+const q = p();⏎function p(): typeof q { return undefined!; }
+declare function m(n: typeof m2): typeof m2;⏎const m2 = m(1);
+class C { a = this.b(); b(): typeof this.a { return undefined!; } }⏎print(C);
+interface D { of(): typeof d.z }⏎declare const dd: D;⏎const d = { z: dd.of() };
+function k(): typeof w.a { const w = { a: k() }; return w; }⏎k();
+const h = (): typeof z => { const z = h(); return z; };⏎h();
+function f(): typeof x { const x = () => f(); return x; }⏎const e: never = f()();
+function f(g: typeof f): typeof f { return g; }⏎const e: never = f(f);
+interface D { of(x: typeof dd.of): typeof dd.of }⏎declare const dd: D;⏎const e: never = dd.of(dd.of);
+class C { b(): typeof this.b { return this.b; } }⏎print(new C().b()()());

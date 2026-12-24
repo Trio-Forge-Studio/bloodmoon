@@ -147,19 +147,22 @@ pub fn Checker.member_slot(mut c: Checker, a: syntax.Ast, sym: u32, i: u64) -> u
     let m = c.list_members(a, sym)
     if c.ops.members[m].slots[i].ty is .Some(ty) { return ty }
     let decls = c.ops.members[m].slots[i].decls.clone()
+    if a.nodes[decls[0]].data is .MMethod { .. } {
+        // It has its type at once. Only what it takes and gives may lead back to it.
+        let place = c.func_place(decls[0])
+        let calls: Vec<u32> = []
+        for d in decls {
+            if a.nodes[d].data is .MMethod { func, .. } {
+                calls.push(c.signature(a, func))
+            }
+        }
+        let ty = c.func_filled(place, move calls)
+        c.ops.members[m].slots[i].ty = .Some(ty)
+        return ty
+    }
     if !c.ask(decls[0]) { return ANY }
     let ty: u32 = ANY
     match a.nodes[decls[0]].data {
-        .MMethod { .. } => {
-            let place = c.func_place(decls[0])
-            let calls: Vec<u32> = []
-            for d in decls {
-                if a.nodes[d].data is .MMethod { func, .. } {
-                    calls.push(c.signature(a, func))
-                }
-            }
-            ty = c.func_filled(place, move calls)
-        }
         .MField { ty: written, .. } => {
             if written is .Some(t) { ty = c.type_node(a, t) }
             // The library writes `iterator: symbol`, and TypeScript knows better.
