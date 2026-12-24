@@ -302,7 +302,7 @@ priv fn Bound.aliases_in(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
             .ImportAlias { name, target, .. } => {
                 let sym = b.of[name]
                 if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { continue }
-                if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) }
+                if b.alias_target(a, target) is .Some(to) { b.aliases.insert(sym, to.clone()) } else { b.note_wait(a, sym, target) }
             }
             .ExportList { .. } => b.resolve_list(a, s)
             .Namespace { body, .. } => {
@@ -320,6 +320,7 @@ pub fn Bound.alias_target(b: Bound, a: syntax.Ast, id: u32) -> Option<Target> {
     let to = Target { done: true }
     match a.nodes[id].data {
         .Ident(name) => {
+            if b.open_alias(name) is .Some(_) { return .None }
             to.value = b.find(name, .Value)
             to.ty = b.find(name, .Type)
             to.space = b.find(name, .Space)
@@ -365,16 +366,20 @@ pub fn Bound.visit_alias(mut b: Bound, a: syntax.Ast, id: u32) {
         if b.targets.lookup(found) is .Some(t) && t.lost { return }
     }
     let sym = b.of[name]
-    if sym == NO_SYM || (b.aliases.get_view(sym) is .Some(to) && to.done) { return }
+    if sym == NO_SYM { return }
+    let to = b.aliases.lookup(sym) ?? Target {}
+    if to.done { return b.check_alias(a, name, first, to) }
+    b.check_alias_circle(sym)
     if b.find(text, .Space) is .None {
         b.no_space(a, first, text)
         if b.find(text, .Value) is .None && b.find(text, .Type) is .None {
             b.adrift.insert(sym, first)
-            if b.syms[sym].exported { let _ = b.used.insert(sym) }
+            if b.syms[sym].exported && !is_ambient(a, id) { let _ = b.used.insert(sym) }
         }
         return
     }
     let _ = b.report_part(a, target)
+    b.note_barred(a, id, sym, first)
 }
 
 // ---- Reading ----
