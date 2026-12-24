@@ -1,0 +1,19 @@
+namespace lint
+
+/// `@typescript-eslint/no-unsafe-declaration-merging`: a class and an interface of one name.
+priv fn no_unsafe_declaration_merging(mut l: Look, a: syntax.Ast, id: u32) {
+    let (name, other) = match a.nodes[id].data {
+        .Class { name: .Some(name), is_expr: false, .. } => (name, DefKind.Type)
+        // ESLint looks for one with type parameters among these, and finds nothing.
+        .Interface { name, type_params, .. } if a.list(type_params).len() == 0 => (name, DefKind.Class)
+        _ => { return }
+    }
+    l.learn_names(a)
+    // Inside, the class has a name of its own, with one declaration.
+    let is_merged = l.names.names.any { n =>
+        n.defs.len() > 1 && n.defs.any({ d => d.node == id }) && n.defs.any({ d =>
+            d.kind == other && (other == DefKind.Class || a.nodes[d.node].data is .Interface { .. })
+        })
+    }
+    if is_merged { l.report(a, name, "Unsafe declaration merging between classes and interfaces.", .None) }
+}
