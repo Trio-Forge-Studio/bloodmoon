@@ -194,7 +194,7 @@ pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) 
     for p in params {
         let kind = c.t.kinds[p].clone()
         let .Param { sym, name, bound } = kind else { continue }
-        args.push(if permissive { WILD } else if bound is .None { p } else { c.t.rebound(p, sym, name, .None) })
+        args.push(if permissive { WILD } else if bound is .Free { p } else { c.t.rebound(p, sym, name, .None) })
     }
     let out = c.subst(a, ty, params, args)
     if out == WILD { ANY } else { out }
@@ -221,7 +221,10 @@ priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Se
                 for s in c.t.shapes[shape].calls {
                     // Its own type parameters are not free.
                     for p in c.t.sigs[s].type_params { let _ = seen.insert(p) }
-                    for p in c.t.sigs[s].params { items.push(p.ty) }
+                    for p in c.t.sigs[s].params {
+                        if p.held != LATE { items.push(p.held) }
+                    }
+                    if c.t.sigs[s].waits() { items.append_copy(if c.t.sigs[s].put is .Some(put) { put.args } else { c.t.sigs[s].uses }) }
                     if !c.t.sigs[s].pending { items.push(c.t.sigs[s].ret) }
                 }
             }
@@ -238,8 +241,7 @@ priv fn Checker.inferred(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, 
     let params = outer.clone()
     params.append_copy(infers)
     for i in 0..infers.len() {
-        let kind = c.t.kinds[infers[i]].clone()
-        let .Param { bound: .Some(raw), .. } = kind else { continue }
+        let .Some(raw) = c.bound(a, infers[i]) else { continue }
         let actual = args.clone()
         actual.append_copy(out)
         let limit = c.subst(a, raw, params, actual)
@@ -280,8 +282,7 @@ priv fn Checker.bound_at(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32
             let i = args.find_index { x => x == at } ?? params.len()
             if i >= params.len() { return .None }
             let formal = c.type_param_types(a, params)
-            let kind = c.t.kinds[formal[i]].clone()
-            let .Param { bound: .Some(b), .. } = kind else { return .None }
+            let .Some(b) = c.bound(a, formal[i]) else { return .None }
             if !c.t.mentions(b, formal) { return .Some(b) }
             let actual: Vec<u32> = []
             for j in 0..formal.len() { actual.push(if j < args.len() { c.type_node(a, args[j]) } else { UNKNOWN }) }

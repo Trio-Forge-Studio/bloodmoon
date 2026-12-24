@@ -641,6 +641,7 @@ priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<
 /// The property `name` of `ty` without its type.
 pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
     let kind = c.t.kinds[ty].clone()
+    if c.no_infer_of(ty) is .Some(inner) { return c.has_prop(a, inner, name) }
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
@@ -651,6 +652,19 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
             .None
         }
         .Object(_) => c.prop(a, ty, name)
+        .Ref { sym, args, .. } => {
+            for p in c.t.shapes[c.own_shape(a, sym)].props {
+                if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
+            }
+            for base in c.bases_of(a, sym, args) {
+                if c.has_prop(a, base, name) is .Some(p) { return .Some(p) }
+            }
+            .None
+        }
+        .Mapped { .. } => {
+            let least = c.mapped_least(a, ty)
+            if least == ty { c.mapped_head(a, ty, name) } else { c.has_prop(a, least, name) }
+        }
         .Union(items) => {
             let whole: Option<Prop> = .None
             for i in items {

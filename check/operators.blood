@@ -273,15 +273,16 @@ priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             c.circle(written, 2313, "Type parameter '$name' has a circular constraint.")
         }
     }
-    if c.ops.bounding.len() == 0 || c.ops.circled == circles { c.ops.bounds.insert(ty, out) }
+    // While a bound is being read, what depends on it is not known yet.
+    if (c.ops.bounding.len() == 0 || c.ops.circled == circles) && c.ops.reading == 0 { c.ops.bounds.insert(ty, out) }
     out
 }
 
 priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Param { name, bound, .. } => {
-            let .Some(b) = bound else { return .None }
+        .Param { name, .. } => {
+            let .Some(b) = c.bound(a, ty) else { return .None }
             if name == "this" { .Some(b) } else { c.inner_bound(a, b) }
         }
         .Union(items) => {
@@ -390,7 +391,7 @@ pub fn Checker.simplest(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Param { bound, .. } => bound
+        .Param { .. } => c.bound(a, ty)
         .Access { object, index } => {
             if index == NEVER { return .Some(NEVER) }
             if c.simpler(a, ty) is .Some(s) { return .Some(s) }

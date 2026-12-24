@@ -74,16 +74,18 @@ pub fn Checker.meet(mut c: Checker, a: syntax.Ast, sym: u32) {
     let decl = c.b.syms[sym].decls[0]
     if a.nodes[decl].data is .Alias { ty, .. } && !(a.nodes[ty].data is .TObject(_)) { return }
     if !c.ops.met.insert(sym) { return }
+    let name = c.b.syms[sym].name.clone()
+    // A generic type is made before its own type parameters.
+    let at = c.t.reserve(sym, name)
     let args = c.formal(a, sym)
     let plain = args.len() == 0
-    let name = c.b.syms[sym].name.clone()
-    let _ = c.t.reference(sym, name, move args)
+    c.t.settle_reference(at, sym, name, move args)
     if plain { let _ = c.uses_this(a, sym) }
 }
 
 /// Whether the class or interface `sym` has a type for its `this`: TypeScript's
 /// `isThislessInterface`, which meets what an interface extends to tell.
-priv fn Checker.uses_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
+pub fn Checker.uses_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
     if c.ops.thisful.lookup(sym) is .Some(known) { return known }
     // What leads back here goes on with this.
     c.ops.thisful.insert(sym, false)
@@ -108,8 +110,14 @@ priv fn Checker.finds_this(mut c: Checker, a: syntax.Ast, sym: u32) -> bool {
     false
 }
 
-/// Whether the type `this` is written under `id`.
-priv fn writes_this(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .TThis || a.children(id).any { x => writes_this(a, x) } }
+/// Whether the type `this` is written under `id`: `this is T` writes it too.
+priv fn writes_this(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TThis => true
+        .TPred { name, .. } | .TAsserts { name, .. } if name == "this" => true
+        _ => a.children(id).any { x => writes_this(a, x) }
+    }
+}
 
 /// Makes the types written in the declaration of an alias or an interface, those of members
 /// too. Bloodmoon reads members when something needs them, but TypeScript checks a declaration

@@ -443,15 +443,16 @@ priv fn Checker.own_params(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     let own = c.t.sigs[sig].type_params.clone()
     let to: Vec<u32> = []
     for p in own {
+        let bound = c.bound(a, p)
         let kind = c.t.kinds[p].clone()
-        let .Param { sym, name, bound } = kind else { return sig }
+        let .Param { sym, name, .. } = kind else { return sig }
         to.push(c.t.inner_param(p, sym, name, bound))
     }
     for i in 0..to.len() {
         let kind = c.t.kinds[to[i]].clone()
-        if kind is .Param { sym, name, bound: .Some(b) } && c.t.mentions(b, own) {
+        if kind is .Param { sym, name, bound: .By(b) } && c.t.mentions(b, own) {
             let limit = c.subst(a, b, own, to)
-            c.t.kinds[to[i]] = .Param { sym, name, bound: .Some(limit) }
+            c.t.kinds[to[i]] = .Param { sym, name, bound: .By(limit) }
         }
     }
     let made = c.applied(a, sig, own, to)
@@ -721,8 +722,8 @@ priv fn Checker.nearest_sig(mut c: Checker, a: syntax.Ast, call: Call, sigs: Vec
         out.ret = c.t.intersection(rets)
         for i in 0..out.params.len() {
             let types: Vec<u32> = []
-            for s in sigs { types.push(c.param_at(a, s, i) ?? out.params[i].ty) }
-            if !out.params[i].rest { out.params[i].ty = c.t.union(types) }
+            for s in sigs { types.push(c.param_at(a, s, i) ?? c.param_ty(a, longest, i)) }
+            if !out.params[i].rest { out.params[i].held = c.t.union(types) }
         }
         out.pending = false
         out.guard = .None

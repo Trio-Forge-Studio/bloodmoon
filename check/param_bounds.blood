@@ -1,0 +1,102 @@
+namespace check
+
+// The bound of a type parameter. TypeScript reads it when something asks for it, and what it is
+// written with is made then: after the arguments of the call that has the parameter, for one.
+
+/// What is known of the bound of a type parameter.
+pub enum Limit {
+    /// It has none, or is just being read.
+    Free
+    By(u32)
+    /// Nothing asked yet for what the declaration `decl` writes. `uses` are the type parameters in it.
+    Written { decl: u32, uses: Vec<u32> }
+    /// The bound of `of`, once `args` stand for `params`.
+    Put { of: u32, params: Vec<u32>, args: Vec<u32> }
+}
+
+pub fn bound_by(ty: Option<u32>) -> Limit { if ty is .Some(b) { .By(b) } else { .Free } }
+
+/// The bound of the type parameter `ty`. `.None` also when it is something else.
+pub fn Checker.bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let known: Option<u32> = match c.t.kinds[ty] {
+        .Param { bound: .By(b), .. } => .Some(b)
+        .Param { bound: .Written { .. }, .. } | .Param { bound: .Put { .. }, .. } => .None
+        _ => { return .None }
+    }
+    if known is .Some(_) { return known }
+    let kind = c.t.kinds[ty].clone()
+    let .Param { sym, name, bound } = kind else { return .None }
+    // It may name itself: `T extends Comparable<T>`.
+    c.t.kinds[ty] = .Param { sym, name: name.clone(), bound: .Free }
+    c.ops.reading += 1
+    let found: Option<u32> = match bound {
+        // `T extends any` says nothing of `T`, and does not make it `any`.
+        .Written { decl, .. } if c.bound_of(a, decl) is .Some(b) && a.text(b) == "any" => .Some(UNKNOWN)
+        .Written { decl, .. } => if c.bound_of(a, decl) is .Some(b) { .Some(c.type_node(a, b)) } else { c.implied_bound(a, decl) }
+        .Put { of, params, args } => if c.bound(a, of) is .Some(b) { .Some(c.subst(a, b, params, args)) } else { .None }
+        _ => .None
+    }
+    c.ops.reading -= 1
+    if found is .Some(l) && bound is .Written { .. } && c.leads_back(a, l, ty) {
+        // It is reported with its list, and says nothing.
+        c.ops.circular.insert(ty, l)
+        found = .None
+    }
+    if c.t.kinds[ty] is .Param { .. } { c.t.kinds[ty] = .Param { sym, name: move name, bound: bound_by(found) } }
+    found
+}
+
+/// The bound of the type parameter `ty`, once something asked for it: checking does that for the
+/// type of every expression.
+pub fn Types.limit(t: Types, ty: u32) -> Option<u32> { if t.kinds[ty] is .Param { bound: .By(b), .. } { .Some(b) } else { .None } }
+
+/// The type parameter `of`, whose bound names some of `params`, with `args` in their place. Its
+/// default has `outer` for the type parameters around it.
+pub fn Types.put_param(mut t: Types, of: u32, params: Vec<u32>, args: Vec<u32>, move outer: Vec<u32>) -> u32 {
+    let kind = t.kinds[of].clone()
+    let .Param { sym, name, .. } = kind else { return of }
+    let key = "p$sym/$of"
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    for i in 0..params.len() {
+        if !t.bound_mentions(of, [params[i]]) { continue }
+        key.push(",${params[i]}:${args[i]}")
+        from.push(params[i])
+        to.push(args[i])
+    }
+    for ty in outer { key.push("=$ty") }
+    let made = t.intern(move key, .Param { sym, name, bound: .Put { of, params: move from, args: move to } })
+    if outer.len() > 0 { t.set_outer(of, made, move outer) }
+    made
+}
+
+/// The type parameter `own` of the signature `sig` as one that `args` do not have.
+pub fn Checker.free_param(mut c: Checker, a: syntax.Ast, own: u32, from: Vec<u32>, args: Vec<u32>, sig: u32) -> u32 {
+    let limit = c.bound(a, own)
+    if limit is .Some(b) { limit = .Some(c.subst(a, b, from, args)) }
+    let kind = c.t.kinds[own].clone()
+    let .Param { sym, name, .. } = kind else { return own }
+    c.t.free_param(sym, name, limit, args, sig)
+}
+
+/// Whether the bound of the type parameter `of` has one of `params` in it.
+pub fn Types.bound_mentions(t: Types, of: u32, params: Vec<u32>) -> bool {
+    let seen = Searched {}
+    t.bound_finds(of, params, mut seen)
+}
+
+pub fn Types.bound_finds(t: Types, of: u32, params: Vec<u32>, mut seen: Searched) -> bool {
+    match t.kinds[of] {
+        .Param { bound: .By(b), .. } => t.finds(b, params, mut seen)
+        .Param { bound: .Written { uses, .. }, .. } => t.any_finds(uses, params, mut seen)
+        .Param { bound: .Put { of: from, params: own, args }, .. } => {
+            if t.any_finds(args, params, mut seen) { return true }
+            // Fewer are looked for in there, so what it finds nothing in is not remembered.
+            let types = std.mem.take(mut seen.types)
+            let found = t.bound_finds(from, params.filter { p => !own.contains(p) }, mut seen)
+            seen.types = move types
+            found
+        }
+        _ => false
+    }
+}
