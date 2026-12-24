@@ -1,0 +1,36 @@
+namespace place.files
+
+// What stands here is what Rojo left out of a project with that pattern in `globIgnorePaths`.
+
+priv fn fits(pattern: str, path: str) -> bool { try { glob(pattern)?.fits(path) } catch { place.Wrong { .. } => false } }
+
+test "stars go across folders" {
+    assert fits("*.spec.luau", "src/n/c.spec.luau") && fits("src/*.luau", "src/n/d.luau") && fits("src**luau", "src/n/d.luau") && fits("src/**d.luau", "src/n/d.luau")
+    assert fits("src/**", "src/n") && !fits("src/**", "src") && !fits("src/n/**", "src/n") && fits("src/n/*", "src/n/d.luau") && fits("**", "a")
+    assert fits("**/n", "src/n") && fits("**/n", "n") && !fits("n", "src/n") && !fits("**/n", "src/an") && fits("src/**/d.luau", "src/d.luau") && fits("src/**/d.luau", "src/a/b/d.luau")
+    assert fits("src/***/d.luau", "src/n/d.luau") && !fits("a**", "src/a.luau") && fits("**/n/**", "a/n/b") && fits("{**,z}", "a") && !fits("{**/,z}", "a") && fits("**/", "a") && fits("**/**", "a") && !fits("src/n/", "src/n") && !fits("./src/n", "src/n")
+}
+
+test "classes, choices and escapes" {
+    assert fits("**/[bc].spec.luau", "src/b.spec.luau") && !fits("**/[!b].spec.luau", "src/b.spec.luau") && fits("**/[^b].spec.luau", "src/c.spec.luau")
+    assert fits("**/[a-b].*", "src/b.luau") && !fits("**/[a-b].*", "src/d.luau") && fits("src/[[]z].luau", "src/[z].luau") && fits("src/\\[z\\].luau", "src/[z].luau")
+    assert fits("{src/a.luau,src/{Up,n}*}", "src/a.luau") && fits("{src/a.luau,src/{Up,n}*}", "src/n") && !fits("{src/a.luau,src/{Up,n}*}", "src/b.luau") && !fits("src/{a,}.luau", "src/.luau")
+    assert fits("{**/a,b}", "x/a") && fits("a,b", "a,b") && fits("a/{b,c/**}", "a/c/d")
+    // `?` and `[ü]` are one byte.
+    assert fits("src/?.luau", "src/a.luau") && !fits("src/?.luau", "src/é.luau") && !fits("src/[ü].luau", "src/ü.luau")
+    for bad in ["[", "a{", "a}", "[b-a]", "\\"] { assert (try glob(bad)).is_err() }
+}
+
+test "a hostile pattern takes no time and no stack" {
+    let stars = "{"
+    let path = ""
+    for _ in 0..200 {
+        stars.push("*a")
+        path.push("a")
+    }
+    stars.push("}b")
+    assert !fits(stars, path)
+    let deep = ""
+    for _ in 0..100000 { deep.push("{") }
+    assert (try glob(deep)).is_err()
+}
