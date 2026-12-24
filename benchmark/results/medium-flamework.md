@@ -6,6 +6,18 @@ Load average at the start: 2.41 / 2.92 / 2.91; at the end: 1.91 / 2.50 / 2.77. E
 
 Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.
 
+## Summary
+
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.
+
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| medium | flamework-v1 | roblox-ts 3.0.0-dev-d850993 | 34.2 | 61.5 | 8.78 | 15.4 | 10.5 | 19.1 | 35.8 | 66.2 | 775 | 1.85 | 23.7 | reference |
+| medium | flamework-v1 | roblox-ts 3.0.0-dev-68648b0 | 35.2 | 63.7 | 9.55 | 16.7 | 10.9 | 20.3 | 35.8 | 66.6 | 798 | 2.87 | 20.1 | reference |
+| medium | flamework-v1 | Bloodmoon | 3.60 | 3.65 | 3.76 | 3.80 | 3.56 | 3.67 | 3.82 | 3.83 | 183 | — | — | 585 identical, 0 different, 0 missing |
+| medium | flamework-v2 | roblox-ts 3.0.0-dev-68648b0 | 37.5 | 68.1 | 10.0 | 18.0 | 10.3 | 18.8 | 33.5 | 60.4 | 809 | 2.00 | 21.3 | reference |
+| medium | flamework-v2 | flamework-rs 0.1.5 (rbxtsc-fw) | 1.68 | 3.99 | 0.42 | 0.93 | 0.41 | 0.80 | 1.21 | 2.86 | 117 | 0.29 | 0.97 | 550 identical, 36 different (3 ts7-order, 33 jsx-order), 0 missing |
+
 ## Versions
 
 | Compiler | Versions |

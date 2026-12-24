@@ -21,6 +21,36 @@ function verdict(entry, scenario) {
 	return r.right ? counts : `**wrong**: ${counts}`;
 }
 
+// One row per compiler and variant: the medians, with CPU beside wall time, since a compiler
+// that waits (on the disk, on other processes) shows it as wall time above its CPU time.
+function summary(results) {
+	const lines = [];
+	const order = ["full", "noop", "leaf", "hub"].filter(k => results.settings.scenarios?.includes(k) ?? true);
+	const head = order.flatMap(k => [`${SCENARIOS[k]} wall`, "CPU"]);
+	lines.push("## Summary", "", "Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.", "");
+	lines.push(`| Size | Variant | Compiler | ${head.join(" | ")} | Peak MiB | Watch leaf | Watch hub | Output |`, `|${"---|".repeat(head.length + 7)}`);
+	for (const [size, sr] of Object.entries(results.sizes)) {
+		for (const [variant, vr] of Object.entries(sr.variants)) {
+			for (const [id, entry] of Object.entries(vr)) {
+				if (id === "watch") continue;
+				const cells = order.flatMap(k => {
+					const r = entry.scenarios[k];
+					return r && r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
+				});
+				const full = entry.scenarios.full;
+				const watch = edit => {
+					const w = vr.watch?.find(x => x.compiler === id && x.edit === edit);
+					return w?.wall ? s(w.wall.median) : "—";
+				};
+				const verdicts = [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${verdicts.join("; ")} |`);
+			}
+		}
+	}
+	lines.push("");
+	return lines;
+}
+
 export function writeReport(results) {
 	const lines = [];
 	const m = results.machine;
@@ -33,6 +63,7 @@ export function writeReport(results) {
 		`Runs: ${results.settings.runs} of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.`,
 		"",
 	);
+	lines.push(...summary(results));
 	lines.push("## Versions", "", "| Compiler | Versions |", "|---|---|");
 	for (const [id, v] of Object.entries(results.versions)) {
 		const { label, ...rest } = v;

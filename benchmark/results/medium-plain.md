@@ -6,6 +6,17 @@ Load average at the start: 3.47 / 2.50 / 2.62; at the end: 2.74 / 3.00 / 2.93. E
 
 Runs: 5 of each scenario, interleaved across compilers. Times are wall seconds and CPU seconds of the whole process tree; memory is the peak resident memory of the tree, in MiB. Median, then the range.
 
+## Summary
+
+Medians, in seconds; peak memory of the full build in MiB; watch mode from saving the file to its Luau being written.
+
+| Size | Variant | Compiler | Full build wall | CPU | No change wall | CPU | Leaf edited wall | CPU | Hub edited wall | CPU | Peak MiB | Watch leaf | Watch hub | Output |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| medium | plain | roblox-ts 3.0.0-dev-d850993 | 16.7 | 28.8 | 5.02 | 8.59 | 5.19 | 9.17 | 19.4 | 35.1 | 475 | 1.80 | 15.2 | reference |
+| medium | plain | roblox-ts 3.0.0-dev-68648b0 | 18.0 | 30.7 | 5.28 | 9.51 | 5.27 | 9.18 | 20.2 | 37.3 | 476 | 1.63 | 14.5 | reference |
+| medium | plain | Bloodmoon | 2.02 | 2.04 | 2.08 | 2.11 | 1.96 | 1.97 | 2.21 | 2.23 | 114 | — | — | 596 identical, 0 different, 0 missing |
+| medium | plain | rbxts-rs 0.1.7 | 0.98 | 2.27 | 0.36 | 0.70 | 0.35 | 0.81 | 1.06 | 2.22 | 112 | 0.32 | 0.90 | 563 identical, 33 different (33 jsx-order), 0 missing |
+
 ## Versions
 
 | Compiler | Versions |
