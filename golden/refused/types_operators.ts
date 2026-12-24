@@ -158,7 +158,7 @@ part.id = 1;
 { const f = <T extends string>(x: T): string => x; print(f("a")); }
 { const f = <T extends string>(x: string): T => x; print(f("a")); }
 { const f = <K extends "name" | "size">(k: K): Part[K] => part[k]; print(f("size")); }
-{ const f = <K extends "name" | "size">(k: K): Part[K] => part.size; print(f("size")); } // wording: the lines that say why
+{ const f = <K extends "name" | "size">(k: K): Part[K] => part.size; print(f("size")); }
 { const f = <T>(x: T): Item<T> => x; print(f(part)); }
 lists();
 lists("a");

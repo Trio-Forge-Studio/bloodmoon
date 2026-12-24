@@ -300,8 +300,8 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
             declared = c.type_node(a, t)
         } else if init is .Some(e) {
             declared = c.open_default(a, func, p, name, e)
-        } else {
-            declared = c.untyped_slot(a, name)
+        } else if !rest && !has_context(a, func) {
+            declared = c.pattern_type(a, name)
         }
         let text = pattern_text(a, name)
         if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
@@ -431,7 +431,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     for p in params {
         let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
-            if ty is .None {
+            let known = is_held_function(a, id) || (model is .Some(m) && c.t.sigs[m].this_ty is .Some(_))
+            if ty is .None && !known {
                 for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
             }
             continue
@@ -451,7 +452,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
                 if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
                 continue
             }
-            next.params[at - 1].ty = if rest { c.array_of(ANY) } else { c.untyped_slot(a, name) }
+            next.params[at - 1].ty = if rest { c.array_of(ANY) } else { c.pattern_type(a, name) }
             let _ = c.i.untyped.insert(p)
             for d in untyped_param(a, p) { c.report(d.node, d.code, d.text.clone()) }
             continue
@@ -1074,6 +1075,8 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         let sig = c.entered.lookup(func) ?? c.f.sigs.lookup(func) ?? c.signature(a, func)
         if c.t.sigs[sig].this_ty is .Some(ty) { return ty }
         if c.written_this(a, func) is .Some(ty) { return ty }
+        // One without a type has been reported.
+        if a.nodes[func].data is .Func { params, .. } && params.any({ p => a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This }) { return ANY }
     }
     // A module's own `this` is nothing.
     if a.nodes[func].data is .File(_) && has_own_names(a, a.file_of(id)) { return UNDEFINED }
@@ -1095,7 +1098,7 @@ priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option
             if !(a.nodes[prop].data is .Prop { .. }) { break }
             at = a.parent(prop)
         }
-        if c.f.literal_want.lookup(literal) is .Some(want) { return .Some(c.non_null(want)) }
+        if c.f.literal_want.lookup(literal) is .Some(want) { return .Some(if want == UNKNOWN { c.t.object(Shape {}) } else { c.non_null(want) }) }
         if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(ty) }
         c.later.push(Diag { node: c.site, code: 0, text: "Bloodmoon cannot work out `this` while the object holding it is still being typed; write the return type down" })
         return .Some(ANY)
@@ -1104,6 +1107,15 @@ priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option
     let .Assign { left, .. } = a.nodes[up].data else { return .None }
     let .Member { object, .. } | .Index { object, .. } = a.nodes[left].data else { return .None }
     .Some(c.t.widen(c.node_ty[object]))
+}
+
+/// Whether where `func` is written says what its `this` is; see `written_this`.
+priv fn is_held_function(a: syntax.Ast, func: u32) -> bool {
+    let up = a.parent(func)
+    if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } { return true }
+    while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
+    let .Assign { op: .Set, left, .. } = a.nodes[up].data else { return false }
+    a.nodes[left].data is .Member { .. } | .Index { .. }
 }
 
 /// The argument of the `ThisType` in `ty`.

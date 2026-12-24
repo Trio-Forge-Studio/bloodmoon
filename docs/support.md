@@ -55,6 +55,7 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
+A parameter that is a pattern without a type has the type its defaults say.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 What a loop knows about a variable holds after each of its turns, and a function keeps what is
 known about a variable that nothing assigns after it.
@@ -78,6 +79,10 @@ Namespaces work as roblox-ts has them: nested, dotted, declared, with exports th
 `import A = N.B` in and out of them, and `export { a as b }` in declared ones. Two may merge, or
 one with a function, class, interface or enum, when at most one of them leaves a value at run time. As in roblox-ts, `import T = N.T` for a type reads `N.T` when the
 program runs, which fails if `N` only holds types, and an exported alias of a `let` is lost.
+`export as namespace X` in a package's declarations gives files that are no modules the name `X`.
+
+Class fields follow the `target` and `useDefineForClassFields` of the project: before ES2022 a field
+may read a parameter property, may not name what the constructor declares, and `super(…)` comes first.
 
 `as const` and `satisfies` keep and check what TypeScript does. Symbols work as values and as
 computed keys, in objects and classes; `Symbol()` itself has no `@rbxts` declaration. An object
