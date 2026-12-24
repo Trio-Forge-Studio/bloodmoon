@@ -134,7 +134,9 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
         .Cond { .. } => {
             let .Some(p) = t.split.lookup(id) else { return "a conditional type" }
             let check = t.show_at(p.check, mut room)
+            if t.is_function_text(p.check, check, room.whole) || t.is_choice_text(p.check, check, room.whole) { check = "($check)" }
             let bound = t.show_at(p.bound, mut room)
+            if t.is_choice_text(p.bound, bound, room.whole) { bound = "($bound)" }
             let yes = t.show_at(p.yes, mut room)
             let no = t.show_at(p.no, mut room)
             room.used += 15
@@ -204,8 +206,8 @@ priv fn Types.piece_text(t: Types, p: Piece, inside: Inside, mut room: Room) -> 
     let text = t.show_at(p.ty, mut room)
     let wrap = match inside {
         .List => false
-        .Union => t.is_joined(p.ty, text, " & ", room.whole) || t.is_function_text(p.ty, text, room.whole)
-        .Inter => t.is_joined(p.ty, text, " | ", room.whole) || t.is_function_text(p.ty, text, room.whole)
+        .Union => t.is_joined(p.ty, text, " & ", room.whole) || t.is_function_text(p.ty, text, room.whole) || t.is_choice_text(p.ty, text, room.whole)
+        .Inter => t.is_joined(p.ty, text, " | ", room.whole) || t.is_function_text(p.ty, text, room.whole) || t.is_choice_text(p.ty, text, room.whole)
     }
     if wrap { "($text)" } else { text }
 }
@@ -224,6 +226,9 @@ priv fn Types.is_joined(t: Types, ty: u32, text: str, mark: str, whole: bool) ->
     }
 }
 
+/// Whether `text` shows `ty` as a conditional type.
+priv fn Types.is_choice_text(t: Types, ty: u32, text: str, whole: bool) -> bool { t.kinds[ty] is .Cond { .. } && (whole || !t.is_called(ty)) && text.contains(" ? ") }
+
 /// Whether `text` shows `ty` with an arrow.
 priv fn Types.is_function_text(t: Types, ty: u32, text: str, whole: bool) -> bool { (whole || !t.is_called(ty)) && t.drawn_shape(ty) is .Some(_) && !text.starts_with("{") }
 
@@ -233,8 +238,7 @@ pub fn Types.show_keyed(t: Types, ty: u32, mut room: Room) -> str { if t.kinds[t
 
 priv fn Types.show_operand(t: Types, ty: u32, mut room: Room) -> str {
     let text = t.show_at(ty, mut room)
-    let chosen = t.kinds[ty] is .Cond { .. } && (room.whole || !t.is_called(ty)) && text.contains(" ? ")
-    let several = chosen || t.is_joined(ty, text, " | ", room.whole) || t.is_joined(ty, text, " & ", room.whole) || t.is_function_text(ty, text, room.whole)
+    let several = t.is_choice_text(ty, text, room.whole) || t.is_joined(ty, text, " | ", room.whole) || t.is_joined(ty, text, " & ", room.whole) || t.is_function_text(ty, text, room.whole)
     let behind = (room.whole || !t.is_called(ty)) && (text.starts_with("keyof ") || text.starts_with("readonly "))
     if several || behind { "($text)" } else { text }
 }

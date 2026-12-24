@@ -12,11 +12,11 @@ export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number 
 // ---
 export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as Reconstruct<UnionToIntersection<U>>) as T;⏎}
 // ---
-export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as Reconstruct<U>) as { [P in K]: string };⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as Reconstruct<U>) as { [P in K]: string };⏎}
 // ---
-export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as Reconstruct<U>) as { [P in keyof T]: string };⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as Reconstruct<U>) as { [P in keyof T]: string };⏎}
 // ---
-export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as { [P in K]: string }) as Reconstruct<U>;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as { [P in K]: string }) as Reconstruct<U>;⏎}
 // ---
 export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  k as keyof UnionToIntersection<{ [P in K]: number }>;⏎}
 // ---
@@ -24,9 +24,9 @@ export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number 
 // ---
 export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as keyof UnionToIntersection<U>) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as keyof U) as K;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  ({} as keyof U) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  k as keyof U;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  k as keyof U;⏎}
 // ---
 export function f<T extends object, K extends keyof T, U>(q: { [P in K]: number }, u: U, k: K) {⏎  const a: keyof UnionToIntersection<U> = k;⏎} // wording: shown without its alias
 // ---

@@ -42,7 +42,7 @@ declare const box: Box<string>;
 { async function f<T extends Promise<number>>(x: T) { const y: number = await x; } }
 { async function f<T extends Promise<number>>(x: T) { const y: string = await x; } }
 { async function f<T extends number | Promise<number>>(x: T) { const y: number = await x; } }
-{ async function f<T extends unknown>(x: T) { const y: T = await x; } } // wording: how a type is shown
+{ async function f<T extends unknown>(x: T) { const y: T = await x; } }
 { async function f<T extends defined>(x: T) { const y: T = await x; } }
 { async function f<T>(x: T | Promise<T>) { const y: T = await x; } }
 { async function f<T>(x: T | Promise<T>): Promise<T> { return await x; } }

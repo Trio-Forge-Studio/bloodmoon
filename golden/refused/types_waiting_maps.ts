@@ -6,7 +6,7 @@ declare function from<T extends string | number | symbol, V>(e: readonly (readon
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const g: 1 = q;⏎}
 // ---
-declare function from<T extends string | number | symbol, V>(e: readonly (readonly [T, V])[]): { [P in T]: V };⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const d = from(k.map((x, i) => [x, i] as [K, number])) as ExcludeMembers<{ [P in keyof T]: P extends K ? number : undefined }, undefined>;⏎} // wording: the lines that say why
+declare function from<T extends string | number | symbol, V>(e: readonly (readonly [T, V])[]): { [P in T]: V };⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const d = from(k.map((x, i) => [x, i] as [K, number])) as ExcludeMembers<{ [P in keyof T]: P extends K ? number : undefined }, undefined>;⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const h: 1 = {} as { readonly [P in K]?: P };⏎}
 // ---
@@ -40,17 +40,17 @@ export function f<T extends object, K extends keyof T, S extends string>(t: T, k
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, k: K[], kk: [K, number][], s: S[], q: { [P in K]: 1 }) {⏎  const z: { [P in S]: 1 } = q;⏎}
 // ---
-type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in EK<T, 1>]: number };⏎} // wording: the lines that say why
+type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in EK<T, 1>]: number };⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in keyof T]: number };⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in S]: number };⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in S]: number };⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in keyof T]: string };⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in keyof T]: string };⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in K]: string };⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as { [P in K]: string };⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<T, undefined>;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<T, undefined>;⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as Pick<T, K>;⏎}
 // ---
@@ -58,24 +58,24 @@ export function f<T extends object, K extends keyof T, S extends string>(t: T, q
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as T;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  k as S;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  k as S;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  s as K;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  s as K;⏎}
 // ---
-type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  k as EK<T, 1>;⏎} // wording: the lines that say why
+type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  k as EK<T, 1>;⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  k as keyof T;⏎}
 // ---
-type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as EK<T, 1>) as K;⏎} // wording: the lines that say why
+type EK<T, U> = { [P in keyof T]: T[P] extends U ? never : P }[keyof T];⏎export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as EK<T, 1>) as K;⏎}
 // ---
 export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as keyof T) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<T, undefined>) as K;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<T, undefined>) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<{ [P in keyof T]: 1 }, undefined>) as K;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<{ [P in keyof T]: 1 }, undefined>) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<{ [P in keyof T]: P extends K ? number : undefined }, undefined>) as K;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  ({} as ExcludeKeys<{ [P in keyof T]: P extends K ? number : undefined }, undefined>) as K;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<{ [P in keyof T]: 1 }, undefined>;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<{ [P in keyof T]: 1 }, undefined>;⏎}
 // ---
-export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<{ [P in keyof T]: P extends K ? number : undefined }, undefined>;⏎} // wording: the lines that say why
+export function f<T extends object, K extends keyof T, S extends string>(t: T, q: { [P in K]: number }, k: K, s: S) {⏎  q as ExcludeMembers<{ [P in keyof T]: P extends K ? number : undefined }, undefined>;⏎}

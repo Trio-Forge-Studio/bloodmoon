@@ -46,7 +46,7 @@ declare const o: { a: number; b: string; readonly r: number; u: number | string 
 // ---
 declare const o: { a: number; b: string; readonly r: number; u: number | string }; declare const k: "a" | "b"; declare let r: { q?: { a: number } }; let n = 1; const cc = 1; let un: number;⏎((o as { a: 1 | 2 }).a as 1) = 1;
 // ---
-declare const o: { a: number; b: string; readonly r: number; u: number | string }; declare const k: "a" | "b"; declare let r: { q?: { a: number } }; let n = 1; const cc = 1; let un: number;⏎let f: (x: number) => void = () => {}; (f as (x: string) => void) = x => { x.size(); }; // wording: the lines that say why
+declare const o: { a: number; b: string; readonly r: number; u: number | string }; declare const k: "a" | "b"; declare let r: { q?: { a: number } }; let n = 1; const cc = 1; let un: number;⏎let f: (x: number) => void = () => {}; (f as (x: string) => void) = x => { x.size(); };
 // ---
 declare const o: { a: number; b: string; readonly r: number; u: number | string }; declare const k: "a" | "b"; declare let r: { q?: { a: number } }; let n = 1; const cc = 1; let un: number;⏎(n as number)++;
 // ---

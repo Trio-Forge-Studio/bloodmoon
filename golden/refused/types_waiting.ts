@@ -12,7 +12,7 @@ type Item<T> = T extends unknown[] ? T[number] : T;
 const n: number = x; declare const x: But; type But = W<Btn>; type W<T extends { E: {} }> = T["E"]; type Btn = Ev<A>; type Ev<T> = { E: T }; type A = { a: 1 };
 const n: { a: 1 } = x; declare const x: But; type But = W<Btn>; type W<T extends { E: {} }> = T["E"]; type Btn = Ev<A>; type Ev<T> = { E: T }; type A = { a: 1 };
 function f<T extends Sub | Upd>(p: NoId<T>): T { return { type: "u", id: 1, value: (<NoId<Upd>>p).value } as T; }
-function f<T extends Sub | Upd>(p: NoId<T>) { switch (p.type) { case "s": return 1; case "u": return 2; case "v": return 3; } } // wording: the lines that say why
+function f<T extends Sub | Upd>(p: NoId<T>) { switch (p.type) { case "s": return 1; case "u": return 2; case "v": return 3; } }
 function f<T extends Upd>(p: NoId<T>) { const q: NoId<Upd> = p; }
 function f<T extends Upd>(p: NoId<Upd>) { const q: NoId<T> = p; }
 function f<T extends R>(p: Getters<T>) { const q: Getters<R> = p; }
@@ -34,7 +34,7 @@ function f<T extends R>() { const x: Partial<T> = {}; }
 function f<T extends R>() { const x: Partial<T> = { a: 1 }; }
 function f<T extends R>() { const x: Omit<T, "a"> = { b: "" }; }
 function f<T extends R>(p: Omit<T, "a">) { const x: T = p; }
-function f<T extends R>(p: Omit<T, "a">) { const x: Partial<T> = p; } // wording: the lines that say why
+function f<T extends R>(p: Omit<T, "a">) { const x: Partial<T> = p; }
 function f<T extends R>(p: Omit<T, "a">) { const { b, ...rest } = p; const x: undefined = b; const y: undefined = rest; }
 function f<T extends R>(p: Omit<T, "a">) { const x: undefined = { ...p }; }
 function f<T extends R>() { const k: keyof Omit<T, "a"> = "b"; }
