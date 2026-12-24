@@ -145,6 +145,7 @@ pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
     match kind {
         .Object(at) => .Some(at)
         .Ref { name: "", .. } => .Some(w.c.draw(a, ty))
+        .Ref { sym, .. } if w.is_spelled(a, sym) => .Some(w.c.draw(a, ty))
         _ => .None
     }
 }
@@ -366,7 +367,11 @@ priv fn Writer.is_plain(w: Writer, a: syntax.Ast, shape: check.Shape) -> bool {
     }
     match a.nodes[home].data {
         .Object(props) => props.len() == shape.props.len()
-        .TObject(members) => members.len() >= shape.props.len() && !(a.nodes[a.parent(home)].data is .Alias { .. })
+        .TObject(members) => {
+            let up = a.nodes[a.parent(home)].data
+            members.len() >= shape.props.len() && (!(up is .Alias { .. }) || (up is .Alias { name, .. } && w.is_hidden(a, w.c.b.of[name])))
+        }
+        .Class { name: .Some(name), base: .None, .. } => w.is_hidden(a, w.c.b.of[name])
         _ => false
     }
 }
@@ -374,12 +379,12 @@ priv fn Writer.is_plain(w: Writer, a: syntax.Ast, shape: check.Shape) -> bool {
 priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let outer = w.around
     let own = a.file_of(p.decl) == w.file
-    let is_field = a.nodes[p.decl].data is .MField { .. }
+    let is_field = a.nodes[p.decl].data is .MField { .. } | .CField { .. }
     let end = if own && is_field { w.past(a.nodes[p.decl].end) } else { a.nodes[p.decl].end }
     w.around = if own { (a.nodes[p.decl].full, end) } else { NOWHERE }
     w.property_alone(a, p)
     w.around = outer
-    if own && !(a.nodes[p.decl].data is .MethodDef { .. } | .MMethod { .. }) { w.after(end) }
+    if own && !(a.nodes[p.decl].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }) { w.after(end) }
     w.end_line()
 }
 
@@ -396,6 +401,8 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         .Short(name) => { from = .Some(name) }
         .MethodDef { .. } | .MMethod { .. } => { is_method = true }
         .MField { ty, .. } => { written = ty }
+        .CField { ty, mods, .. } if mods.access == syntax.Access.Public => { written = ty }
+        .CMethod { mods, .. } if mods.access == syntax.Access.Public => { is_method = true }
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
     if a.file_of(p.decl) == w.file { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
@@ -427,7 +434,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
 /// The name of a property that a type nobody wrote has.
 priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } => key
+        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } => key
         _ => { return p.name.clone() }
     }
     match a.nodes[key].data {
@@ -553,6 +560,12 @@ pub fn Writer.takes_alias(w: Writer, ty: u32) -> bool {
 
 priv fn Writer.list_aliases(mut w: Writer, a: syntax.Ast) -> Aliases {
     let out = Aliases {}
+    // TypeScript keeps a `keyof T` as it was written too, the library's as well.
+    for id in 0..a.nodes.len().to_u32() {
+        if !(a.nodes[id].data is .TKeyof(_)) || names_params(w.c, a, id) { continue }
+        let ty = w.c.type_node(a, id)
+        if w.c.t.is_union(ty) && ty != check.ANY_KEY { let _ = out.types.insert(ty) }
+    }
     for i in 0..a.files.len() {
         if a.files[i].origin is .Roblox | .Global { continue }
         for id in a.files[i].first..a.files[i].root {

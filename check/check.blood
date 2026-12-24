@@ -871,7 +871,10 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if by == SILENT { return by }
     if c.is_generic_index(a, by) {
         if c.only_by_string(a, base, by) is .Some(held) { return held }
-        if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) { return ty }
+        if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) {
+            c.check_open_read(a, id, base, ty)
+            return ty
+        }
         c.report(id, 2536, "Type '${c.shown(a, by)}' cannot be used to index type '${c.shown(a, base)}'.")
         return ANY
     }
@@ -908,7 +911,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             // An intersection has the tuple's items, and past them only its number index.
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
             if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
-            if c.element_type(a, base) is .Some(ty) { return ty }
+            if c.element_type(a, base) is .Some(ty) { return c.maybe_at(a, id, ty) }
         }
         if c.prop(a, base, text) is .Some(_) { return c.member_type(a, id, base, text, .Some(id)) }
         if c.all_hold(base, text) { return c.item_type(a, base, text) }
@@ -923,7 +926,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         c.report(index, 7015, "Element implicitly has an 'any' type because index expression is not of type 'number'.")
         return ANY
     }
-    if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return c.maybe_at(a, id, ty) }
+    if (c.assignable(a, by, NUM) || c.t.is_digits(by)) && c.element_type(a, base) is .Some(ty) { return if c.is_of_enum(base, by) { ty } else { c.maybe_at(a, id, ty) } }
     if (c.assignable(a, by, STR) || c.assignable(a, by, NUM)) && c.index_for(a, base, by) is .Some(i) { return c.maybe_at(a, id, i.ty) }
     if c.is_never(by) { return by }
     if c.t.is_union(by) && by != BOOL { return c.index_each(a, id, base, index, by) }

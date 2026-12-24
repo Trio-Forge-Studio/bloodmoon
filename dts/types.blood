@@ -57,7 +57,11 @@ priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.put(" => ")
             w.answer(a, func)
         }
-        .TObject(members) => if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
+        .TObject(members) => {
+            // TypeScript drops the comments in an empty one.
+            if members.len() == 0 && a.file_of(id) == w.file { w.know(a.nodes[id].start, a.nodes[id].end) }
+            if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
+        }
         .TLit(expr) => {
             // TypeScript writes the text of another file's strings its own way.
             if a.file_of(id) != w.file && a.text(expr).starts_with("'") { w.refuse("a type of another file has a string in single quotes") }
@@ -281,6 +285,12 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     let past = renamed ?? bound ?? param
     let from = a.nodes[past].end - a.nodes[id].start
     let to = if ty is .Some(t) { a.nodes[t].start - a.nodes[id].start } else { text.len().to_u32() }
+    if own {
+        // What follows `]` on its line is left out.
+        let close = after_space(w.src, a.nodes[past].end).to_u32() + 1
+        let mark = after_space(w.src, close).to_u32()
+        if close < mark && !w.src[close..mark].contains("\n") { w.know(close, mark) }
+    }
     w.put(match opt {
         .Keep => ""
         .Add => if text[from..to].contains("+") { "+?" } else { "?" }

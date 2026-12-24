@@ -52,15 +52,23 @@ priv fn Writer.lost(w: Writer, made: str) -> Option<u32> {
         if i == w.src.len() || j == made.len() || w.src.byte(i) != made.byte(j) { return .Some(i.to_u32()) }
         let mark = w.src.byte(i)
         let size: u64 = 1
+        let other: u64 = 1
         // Nothing in a string is a comment.
         if mark == '"' || mark == '\'' || mark == '`' {
             size = text_end(w.src, i) - i
-            if text_end(made, j) - j != size || made[j..j + size] != w.src[i..i + size] { return .Some(i.to_u32()) }
+            other = text_end(made, j) - j
+            let theirs = w.src[i..i + size].clone()
+            let ours = made[j..j + other].clone()
+            // The types in a template have their own space around them.
+            let is_same = if mark == '`' && theirs.contains("$${") { unspaced(theirs) == unspaced(ours) } else { theirs == ours }
+            if !is_same { return .Some(i.to_u32()) }
         }
         i += size
-        j += size
+        j += other
     }
 }
+
+priv fn unspaced(text: str) -> str { text.replace(" ", "").replace("\t", "").replace("\r", "").replace("\n", "") }
 
 /// Where the string at `at` ends.
 priv fn text_end(text: str, at: u64) -> u64 {
@@ -185,6 +193,11 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
             w.words(start, a.nodes[name].start)
             w.name(a, name)
             w.type_params(a, a.list(type_params))
+            if type_params.len() > 0 {
+                // What follows `>` is left out.
+                let close = after_space(w.src, w.past(a.nodes[a.list(type_params)[type_params.len() - 1]].end)).to_u32() + 1
+                w.know(close, after_space(w.src, close).to_u32())
+            }
             w.put(" = ")
             w.written(a, ty)
             w.put(";")
@@ -208,6 +221,9 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
         }
         .Global(body) => {
             w.put("declare global")
+            // The word is a name to TypeScript.
+            let word = w.src.find_from("global", start.to_u64()) ?? w.src.len()
+            if word < w.src.len() { w.after(word.to_u32() + 6) }
             w.copy_body(a, body)
         }
         .ImportAlias { name, target, .. } => {
