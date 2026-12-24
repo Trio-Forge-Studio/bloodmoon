@@ -4,7 +4,7 @@ declare function ddd(...a: any[]): any;
 const E1 = @dec class {};
 const E1 = @dec class A { @dec b = 1; };
 const E1 = [@dec class A extends Known {}, 1];
-const E1 = @dec 1; // differs: the message or its place
+const E1 = @dec 1;
 print(@dec @dec class {});
 class A { private constructor() {} static x = 1; a = 1; } const k: typeof Known = A;
 class A { protected constructor() {} } class B { constructor() {} } class C {} const k: typeof B = A; const j: typeof C = A; const i: typeof A = B; const h: typeof A = C;
