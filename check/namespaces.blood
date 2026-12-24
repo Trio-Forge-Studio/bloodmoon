@@ -380,13 +380,21 @@ pub fn Checker.shared_names(mut c: Checker, a: syntax.Ast, sym: u32, members: Ve
 
 /// Checks a namespace and the statements in it.
 pub fn Checker.check_namespace(mut c: Checker, a: syntax.Ast, id: u32) {
-    let .Namespace { name, body, .. } = a.nodes[id].data else { return }
-    if !(a.nodes[name].data is .Ident(_)) {
-        c.report(id, 0, "Bloodmoon does not support `declare module` yet")
-        return
-    }
+    let .Namespace { name, body, mods } = a.nodes[id].data else { return }
     let up = a.parent(id)
     let at_top = a.nodes[up].data is .File(_) | .Namespace { .. } | .Global(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
+    if a.nodes[name].data is .Str(_) {
+        if !at_top {
+            c.report_over(id, .Some(a.first_word(id)), 1234, "An ambient module declaration is only allowed at the top level in a file.")
+        } else if !(a.nodes[up].data is .File(_)) {
+            c.report(name, 2435, "Ambient modules cannot be nested in other modules or namespaces.")
+        } else if mods.declared && has_own_names(a, a.file_of(id)) && linked(a, name) == NO_SYM {
+            c.report(name, 2664, "Invalid module name in augmentation, module '${a.spec_text(name)}' cannot be found.")
+        } else {
+            c.report(id, 0, "Bloodmoon does not support `declare module` yet")
+        }
+        return
+    }
     if !at_top { c.report_over(id, .Some(a.first_word(id)), 1235, "A namespace declaration is only allowed at the top level of a namespace or module.") }
     c.statements(a, space_body(a, body))
 }

@@ -27,11 +27,11 @@ declare const ros: readonly number[];
 { ({ name: str = "" } = o); }
 { ({ name: str = 1 } = o); }
 { ({ name: opt } = o); }
-{ ({ nope: a } = o); } // differs: the message or its place
-{ ({ nope: a = 1 } = o); } // differs: the message or its place
+{ ({ nope: a } = o); }
+{ ({ nope: a = 1 } = o); }
 { ({ nope: a = 1 } = {}); }
-{ ({ nope: a } = {}); } // differs: the message or its place
-{ ({ id: a } = maybe); } // differs: the message or its place
+{ ({ nope: a } = {}); }
+{ ({ id: a } = maybe); }
 { ({ at: [a] } = o); }
 { ({ at: [str] } = o); }
 { ({ at: [, a] } = o); }
@@ -44,13 +44,13 @@ declare const ros: readonly number[];
 { [5] = [1]; }
 { ({ id: 5 } = o); }
 { ({ id: a + 1 } = o); }
-{ ({ id() {} } = o); } // differs: the message or its place
+{ ({ id() {} } = o); }
 { ({ a }); }
 { ({ a = 1 }); }
 { print({ a = 1 }); }
 { ([a]) = [1]; }
 { ({ id: a }) = o; }
-{ [a] += [1]; } // differs: the message or its place
+{ [a] += [1]; }
 { for ([str] of [["a"]]) print(str); }
 { for ([str] of [[1]]) print(str); }
 { for ({ id: str } of [o]) print(str); }
@@ -60,8 +60,8 @@ declare const ros: readonly number[];
 { const [p = p] = xs; }
 { const { p = q, q } = { p: 1, q: 2 }; }
 { const [p]: [number] = [1]; }
-{ const [p, q]: [number] = [1]; } // differs: the message or its place
-{ const [p, q = 1]: [number] = [1]; } // differs: the message or its place
+{ const [p, q]: [number] = [1]; }
+{ const [p, q = 1]: [number] = [1]; }
 { const { nope } = o; }
 { const { nope = 1 } = o; }
 { const { nope = 1 } = {}; }

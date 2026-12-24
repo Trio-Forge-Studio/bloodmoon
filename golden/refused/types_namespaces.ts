@@ -32,5 +32,5 @@ namespace A32 { print(x); export const x = 1; }
 namespace A33 { export let x: number; print(x); }
 namespace A34 { export const enum K { A34 } } print(A34.K);
 namespace A35 { export const x = 1; } type T35 = A35; print(1 as T35);
-declare module "x" { export const a13: number; } print(1); // differs: the message or its place
+declare module "x" { export const a13: number; } print(1);
 namespace A40 { export const enum K { P } } A40.K = A40.K; // differs: the message or its place

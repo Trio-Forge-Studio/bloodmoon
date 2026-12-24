@@ -80,12 +80,12 @@ namespace A. { }
 namespace A.1 { }
 namespace A b { }
 namespace 1 { }
-namespace "a" { } // differs: the message or its place
+namespace "a" { }
 module "a" { }
 module "a";
 declare module { }
-declare module "own-1" { const b = ; } // differs: the message or its place
-declare module "own-2" { const b: number b; } // differs: the message or its place
+declare module "own-1" { const b = ; }
+declare module "own-2" { const b: number b; }
 declare module a.b
 declare global
 declare global { const leaked: ; }
