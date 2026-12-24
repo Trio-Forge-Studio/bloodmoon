@@ -33,6 +33,10 @@ pub struct Writer {
     pub copies: bool = false
     /// The `/// <reference>`s of such a file, once they are written apart from its comments.
     pub directives: Vec<str> = []
+    /// It leaves out what a comment with `@internal` is before.
+    pub strips: bool = false
+    /// Where things were left out.
+    pub stripped: Vec<(u32, u32)> = []
 }
 
 /// The declarations of a file, or why there are none, and the checker to go on with.
@@ -42,9 +46,10 @@ pub struct Done {
     pub checker: check.Checker
 }
 
-/// The declarations of file `at` of `a`. `modules` has other names for some it imports.
-pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move modules: Map<str, str>) -> Done {
-    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), modules: move modules }
+/// The declarations of file `at` of `a`. `modules` has other names for some it imports, and
+/// `strips` is for `stripInternal`.
+pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move modules: Map<str, str>, strips: bool) -> Done {
+    let w = Writer { c: move c, file: at, src: a.files[at].text.clone(), modules: move modules, strips }
     // What is written can need more, which is then written too.
     loop {
         let before = w.needed.len()
@@ -54,6 +59,7 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move modules: Map<str
         w.whole(a)
         if w.needed.len() == before { break }
     }
+    if strips { w.check_stripped(a) }
     Done { text: w.out.clone(), diags: std.mem.take(mut w.diags), checker: move w.c }
 }
 
@@ -129,7 +135,10 @@ priv fn Writer.whole(mut w: Writer, a: syntax.Ast) {
 
 priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: u32, exports: bool, ambient: bool) {
     for s in stmts {
-        if !w.is_kept(a, s, ambient) { continue }
+        if !w.is_kept(a, s, ambient) {
+            w.leave_out(a, s)
+            continue
+        }
         w.at = s
         w.lead(if s == stmts[0] { std.num.max(first, a.nodes[s].full) } else { a.nodes[s].full }, a.nodes[s].start)
         w.statement(a, s, exports)
@@ -166,6 +175,7 @@ priv fn mods_of(a: syntax.Ast, s: u32) -> syntax.Mods {
 
 /// Whether a statement has a place in the declarations.
 priv fn Writer.is_kept(w: Writer, a: syntax.Ast, s: u32, ambient: bool) -> bool {
+    if w.is_internal(a, s) { return false }
     let open = ambient || mods_of(a, s).exported
     match a.nodes[s].data {
         .ExportList { .. } | .ExportAll { .. } | .ExportDefault(_) | .ExportEquals(_) | .Global(_) => true
@@ -442,7 +452,9 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
     w.spaces.truncate(w.spaces.len() - 1)
 }
 
-priv fn Writer.enum_members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
+priv fn Writer.enum_members(mut w: Writer, a: syntax.Ast, all: Vec<u32>) {
+    let members: Vec<u32> = []
+    for m in all { if w.is_internal(a, m) { w.leave_out(a, m) } else { members.push(m) } }
     w.open_block()
     for i in 0..members.len() {
         let .EnumMember { key, .. } = a.nodes[members[i]].data else { continue }

@@ -1,0 +1,50 @@
+// Translated from TypeScript's declarations.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// `stripInternal`: what a comment with `@internal` is before stays out of the declarations.
+
+const MARK: str = "@internal"
+
+/// Whether the comments before `id` say that it is not for others.
+pub fn Writer.is_internal(w: Writer, a: syntax.Ast, id: u32) -> bool {
+    if !w.strips || a.file_of(id) != w.file { return false }
+    for c in comments(w.src, a.nodes[id].full, false) {
+        if c.from < a.nodes[id].start && w.src[c.from..c.to].contains(MARK) { return true }
+    }
+    false
+}
+
+/// The same of a field that the parameter `p`, at `place`, declares. Only the last comment counts.
+/// The parameter itself stays.
+pub fn Writer.is_internal_param(mut w: Writer, a: syntax.Ast, p: u32, place: u64) -> bool {
+    if !w.strips { return false }
+    let found = comments(w.src, a.nodes[p].full, true)
+    found.append_move(comments(w.src, a.nodes[p].full, false))
+    let own = found.filter { c => c.from < a.nodes[p].start }
+    if own.len() == 0 { return false }
+    if place == 0 && own.len() > 1 { w.refuse("it has several comments before a parameter") }
+    let last = own[own.len() - 1]
+    if !w.src[last.from..last.to].contains(MARK) { return false }
+    w.stripped.push((a.nodes[p].full, a.nodes[p].start))
+    true
+}
+
+/// Notes that `id` is not written.
+pub fn Writer.leave_out(mut w: Writer, a: syntax.Ast, id: u32) {
+    if w.strips && a.file_of(id) == w.file { w.stripped.push((a.nodes[id].full, a.nodes[id].end)) }
+}
+
+/// Refuses a file where the mark is before something else, such as a type.
+pub fn Writer.check_stripped(mut w: Writer, a: syntax.Ast) {
+    let at: u64 = 0
+    loop {
+        let found = w.src.find_from(MARK, at) ?? w.src.len()
+        if found == w.src.len() { return }
+        at = found + MARK.len()
+        let is_out = for s in w.stripped { if s.0.to_u64() <= found && found < s.1.to_u64() { break true } } else { false }
+        if is_out { continue }
+        w.at = a.files[w.file].root
+        w.diags.push(check.Diag { node: w.at, code: syntax.OWN, text: "Bloodmoon does not know what an `@internal` of this file belongs to" })
+        return
+    }
+}

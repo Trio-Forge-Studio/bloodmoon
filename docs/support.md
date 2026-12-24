@@ -34,6 +34,7 @@ With `declaration`, each file also gets its `.d.ts`: written types as they stand
 TypeScript prints them, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
+`stripInternal` leaves out what is marked `@internal`.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
@@ -91,7 +92,8 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
   that extends an expression, class expressions, computed names and comments inside types. Write the
   type out.
 - In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
-  `declarationMap`, Flamework in projects that refer to each other, transformers but Flamework's,
+  `declarationMap`, `import *` and `import()` of an `export =` that can be called with `esModuleInterop`,
+  Flamework in projects that refer to each other, transformers but Flamework's,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
