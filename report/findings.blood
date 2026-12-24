@@ -1,0 +1,68 @@
+namespace report
+
+/// A problem that has a name of its own instead of a code, such as a rule of the linter.
+pub struct Named {
+    /// Its place among the files it is shown with.
+    pub file: u64
+    pub start: u32
+    pub end: u32
+    pub name: str
+    pub is_warning: bool
+    pub text: str
+}
+
+/// Problems with names, written like those of the compiler.
+pub fn write_named(files: Vec<syntax.SourceFile>, found: Vec<Named>, style: Style) -> str {
+    match style {
+        .Plain => named_plain(files, found)
+        .Pretty => named_pretty(files, found, false)
+        .Color => named_pretty(files, found, true)
+        .Json => named_json(files, found)
+    }
+}
+
+priv fn kind_of(p: Named) -> str { if p.is_warning { "warning" } else { "error" } }
+
+priv fn named_plain(files: Vec<syntax.SourceFile>, found: Vec<Named>) -> str {
+    let out = ""
+    for p in found {
+        let at = syntax.line_col(files[p.file].text, p.start)
+        out.push("${files[p.file].path}:${at.0}:${at.1}: ${kind_of(p)} ${p.name}: ${p.text.replace("\n", " ")}\n")
+    }
+    out
+}
+
+priv fn named_pretty(files: Vec<syntax.SourceFile>, found: Vec<Named>, color: bool) -> str {
+    let out = ""
+    for p in found {
+        let text = files[p.file].text
+        let at = syntax.line_col(text, p.start)
+        let as_code = syntax.Problem { file: p.file, start: p.start, end: p.end, code: if p.is_warning { syntax.WARNING } else { syntax.RBXTS }, text: "" }
+        out.push("${paint(color, CYAN, files[p.file].path)}:${paint(color, YELLOW, "${at.0}")}:${paint(color, YELLOW, "${at.1}")} - ")
+        out.push("${paint(color, tint(as_code.code), kind_of(p))} ${paint(color, GREY, "${p.name}:")} ${p.text}\n\n")
+        excerpt(mut out, text, as_code, color)
+        out.push("\n")
+    }
+    let warnings = found.count { p => p.is_warning }
+    if found.len() > 0 { out.push("Found ${counted(found.len() - warnings, "error")} and ${counted(warnings, "warning")}.\n") }
+    out
+}
+
+priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+priv fn named_json(files: Vec<syntax.SourceFile>, found: Vec<Named>) -> str {
+    let out: Vec<Entry> = []
+    for p in found {
+        let text = files[p.file].text
+        out.push(Entry { path: files[p.file].path.clone(), start: place_at(text, p.start), end: place_at(text, p.end), category: kind_of(p), code: p.name.clone(), message: p.text.clone() })
+    }
+    "${std.json.encode(out)}\n"
+}
+
+test "a named problem looks like one of the compiler" {
+    let s = sample("let a = null", 8, 12)
+    let one = Named { file: 0, start: 8, end: 12, name: "x/no-null", is_warning: true, text: "No." }
+    assert write_named(s.0, [one.clone()], .Plain) == "a.ts:1:9: warning x/no-null: No.\n"
+    assert write_named(s.0, [one.clone()], .Pretty) == "a.ts:1:9 - warning x/no-null: No.\n\n1 let a = null\n          ~~~~\n\nFound 0 errors and 1 warning.\n"
+    assert write_named(s.0, [one.clone()], .Json).contains("\"category\":\"warning\",\"code\":\"x/no-null\",\"message\":\"No.\"")
+}

@@ -1,0 +1,167 @@
+namespace lint
+
+// Comments that switch rules off, as ESLint reads them.
+
+/// Rules are off from one place on, or on again.
+priv struct Switch {
+    line: u64
+    column: u64
+    off: bool
+    /// "" for every rule.
+    rule: str
+}
+
+/// What the comments of a file say to the linter.
+pub struct Directives {
+    /// From `/* eslint-disable */` and `/* eslint-enable */`.
+    priv blocks: Vec<Switch> = []
+    /// From those of one line, which hold whatever the others say.
+    priv lines: Vec<Switch> = []
+    /// Rules that `/* eslint name: level */` sets for the whole file, and what stands there.
+    pub sets: Vec<(str, std.json.Value)> = []
+    /// What is wrong with a comment, with its place.
+    pub wrong: Vec<(u32, u32, str)> = []
+}
+
+/// Reads the comments of file `file`.
+pub fn directives_of(a: syntax.Ast, file: u64) -> Directives {
+    let text = a.files[file].text
+    // Most files have none, and finding every comment is work.
+    if !text.contains("eslint") { return Directives {} }
+    read_directives(text, comments_of(a, file))
+}
+
+priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives {
+    let d = Directives {}
+    for c in comments {
+        let (label, value) = said(c.text)
+        let one_line = label == "eslint-disable-line" || label == "eslint-disable-next-line"
+        if !label.starts_with("eslint") || (!c.block && !one_line) { continue }
+        let from = syntax.line_col(text, c.start)
+        let to = syntax.line_col(text, comment_end(c))
+        match label {
+            "eslint" => d.sets.append_move(levels_in(value))
+            "eslint-disable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: true, rule: rule.clone() } for rule in names_in(value)])
+            "eslint-enable" => d.blocks.append_move([Switch { line: from.0, column: from.1, off: false, rule: rule.clone() } for rule in names_in(value)])
+            "eslint-disable-line" | "eslint-disable-next-line" => {
+                let here = label == "eslint-disable-line"
+                if here && from.0 != to.0 {
+                    d.wrong.push((c.start, comment_end(c), "eslint-disable-line comment should not span multiple lines."))
+                    continue
+                }
+                let line = if here { from.0 } else { to.0 + 1 }
+                for rule in names_in(value) {
+                    d.lines.push(Switch { line, column: 1, off: true, rule: rule.clone() })
+                    d.lines.push(Switch { line: line + 1, column: 0, off: false, rule: rule.clone() })
+                }
+            }
+            _ => {}
+        }
+    }
+    d.lines.sort_by { x, y => if x.line != y.line { x.line.cmp(y.line) } else { x.column.cmp(y.column) } }
+    d
+}
+
+/// The first word of a comment, and what follows it without its `-- reason`.
+priv fn said(comment: str) -> (str, str) {
+    let whole = comment.clone()
+    let at: u64 = 0
+    while at < comment.len() {
+        if is_blank(comment.byte(at)) {
+            let end = at + 1
+            while end < comment.len() && comment.byte(end) == '-' { end += 1 }
+            if end - at > 2 && end < comment.len() && is_blank(comment.byte(end)) {
+                whole = comment[0..at].clone()
+                break
+            }
+        }
+        at += 1
+    }
+    let words = whole.trim()
+    let end: u64 = 0
+    while end < words.len() && !is_blank(words.byte(end)) { end += 1 }
+    (words[0..end].clone(), words[end..].trim().clone())
+}
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+
+/// The rules in a list, or `[""]` for all of them when it names none.
+priv fn names_in(list: str) -> Vec<str> {
+    let out = [unquoted(part.trim()) for part in list.split(",")].filter { name => name != "" }
+    if out.len() == 0 { [""] } else { out }
+}
+
+priv fn unquoted(s: str) -> str {
+    let n = s.len()
+    if n >= 2 && (s.byte(0) == '"' || s.byte(0) == '\'') && s.byte(n - 1) == s.byte(0) { s[1..n - 1].clone() } else { s.clone() }
+}
+
+/// What `name: level, name: [level, options]` sets. What cannot be read is left out: ESLint
+/// complains of it, but it may speak of a rule that is not here.
+priv fn levels_in(value: str) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    // Commas and colons inside brackets and quotes belong to a value.
+    let depth: u64 = 0
+    let quote: u8 = 0
+    let from: u64 = 0
+    let colon: Option<u64> = .None
+    for i in 0..=value.len() {
+        let c: u8 = if i < value.len() { value.byte(i) } else { ',' }
+        if i < value.len() && quote != 0 {
+            if c == quote { quote = 0 }
+            continue
+        }
+        if c == '"' || c == '\'' { quote = c }
+        if c == '[' || c == '{' { depth += 1 }
+        if (c == ']' || c == '}') && depth > 0 { depth -= 1 }
+        if c == ':' && depth == 0 && colon is .None { colon = .Some(i) }
+        if c != ',' || (depth > 0 && i < value.len()) { continue }
+        if colon is .Some(at) {
+            let given = value[at + 1..i].trim()
+            // A bare word is a text.
+            let shown = if given.starts_with("[") { given.replace("'", "\"") } else if given == "0" || given == "1" || given == "2" { given.clone() } else { "\"${unquoted(given)}\"" }
+            let read = std.json.Value.parse(shown) catch { std.json.Bad { .. } => std.json.Value.Null }
+            if !read.is_null() { out.push((unquoted(value[from..at].trim()), read.clone())) }
+        }
+        from = i + 1
+        colon = .None
+    }
+    out
+}
+
+/// Whether a comment switches `rule` off at this line and column.
+pub fn Directives.silences(d: Directives, rule: str, line: u64, column: u64) -> bool { is_off(d.blocks, rule, line, column) || is_off(d.lines, rule, line, column) }
+
+priv fn is_off(switches: Vec<Switch>, rule: str, line: u64, column: u64) -> bool {
+    let off = false
+    for s in switches {
+        if s.line > line || (s.line == line && s.column > column) { break }
+        if s.rule == "" || s.rule == rule { off = s.off }
+    }
+    off
+}
+
+priv fn reading(text: str) -> Directives { read_directives(text, comments_in(text, [])) }
+
+test "a comment holds for its line, the next one, or all that follow" {
+    let d = reading("a // eslint-disable-line x\n/* eslint-disable-next-line x, 'y' -- why */ b\nc\n/* eslint-disable x */ d\ne /* eslint-enable */ f")
+    assert d.silences("x", 1, 1) && !d.silences("y", 1, 1) && !d.silences("x", 2, 30)
+    assert d.silences("x", 3, 1) && d.silences("y", 3, 9) && !d.silences("z", 3, 1)
+    assert d.silences("x", 4, 24) && d.silences("x", 5, 1) && !d.silences("x", 5, 23)
+}
+
+test "without a name every rule is meant" {
+    let d = reading("/* eslint-disable */ a\n/* eslint-enable x */ b")
+    assert d.silences("x", 1, 22) && !d.silences("x", 2, 23) && d.silences("y", 2, 23)
+}
+
+test "only those of one line work after two slashes" {
+    assert !reading("// eslint-disable\na").silences("x", 2, 1) && !reading("/** eslint-disable */\na").silences("x", 2, 1)
+    assert reading("// eslint-disable-next-line\na").silences("x", 2, 1)
+    assert reading("/* eslint-disable-line\n */ a").wrong.len() == 1
+}
+
+test "a comment can set the level of rules" {
+    let sets = reading("/* eslint a/b: 0, \"c\": \"warn\", d: [2, { \"e\": [1, 2] }], f: error -- why */").sets
+    assert std.text.join(["${s.0}=${s.1.encode()}" for s in sets], " ") == "a/b=0 c=\"warn\" d=[2,{\"e\":[1,2]}] f=\"error\""
+}
