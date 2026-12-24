@@ -65,13 +65,37 @@ files in `golden/lint`, and the tests compare.
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
+| `roblox-ts/no-array-pairs` | error | yes | |
 | `roblox-ts/no-null` | error | | yes |
+| `roblox-ts/no-object-math` | error | yes | yes |
+| `roblox-ts/no-post-fix-new` | error | yes | yes |
+| `roblox-ts/no-preceding-spread-element` | off, refused | | |
+| `roblox-ts/no-undeclared-scope` | off, refused | | |
+| `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
+| `roblox-ts/size-method` | error | yes | yes |
+
+"Refused" means that the compiler refuses what the rule is about, with or without the linter, and that
+the rule has no fix to add to that. The plugin has these on. Here they wait until the settings name them.
+Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`.
+
+Options: `roblox-ts/prefer-get-players` takes `{ "validateType": true }`, to go by the type and not by the
+name `Players`.
+
+Fixes are the plugin's, except where those would break the code or change what it means, because they
+forget parentheses, a `?.` or a missing semicolon, or take a name of the program's own for the library's,
+such as a function `delay`: there these write it right, or repair nothing. Other differences:
+
+- `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
+- `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
+  one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
 
 ## Adding a rule
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`.
+   `node oracle-lint/refresh.mjs NAME`. Where the plugin's fix is wrong, put the case in a fixture that says
+   `// fixes differ: WHY` below its first line, and what ours writes in `lint/repairs_tests.blood`.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in
    `lint/rules.blood`. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask
    of types. ESLint's tree has no parentheses: `bare` and `around` step over them.

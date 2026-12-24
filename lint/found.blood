@@ -38,6 +38,8 @@ pub struct Look {
     pub rules: Vec<Active>
     /// The place among `rules` of the one that looks.
     pub at: u64 = 0
+    /// What the project says of npm scopes.
+    pub scopes: Scopes = Scopes {}
 }
 
 /// Reports the node `id`, as ESLint's `context.report({ node })` does.
@@ -50,8 +52,66 @@ pub fn Look.report_at(mut l: Look, start: u32, end: u32, text: str, fix: Option<
 }
 
 /// The fix that writes `text` in place of the node `id`.
-pub fn instead(a: syntax.Ast, id: u32, text: str) -> Option<Edit> {
-    .Some(Edit { start: a.nodes[id].start, end: a.nodes[id].end, text: text.clone() })
+pub fn instead(a: syntax.Ast, id: u32, text: str) -> Option<Edit> { .Some(up_to(a, id, a.nodes[id].end, text)) }
+
+/// The fix that writes `text` from the start of the node `id` to `end`, and keeps it apart from what
+/// stands before: `return(a).length`, or a statement after one that ends without a semicolon.
+pub fn up_to(a: syntax.Ast, id: u32, end: u32, text: str) -> Edit {
+    let start = a.nodes[id].start
+    let whole = a.files[a.file_of(id)].text
+    let lead = if start > 0 && syntax.is_word_part(whole.byte(start.to_u64() - 1)) && syntax.is_word_part(text.byte(0)) {
+        " "
+    } else if (text.starts_with("(") || text.starts_with("[")) && goes_on(a, id) {
+        ";"
+    } else {
+        ""
+    }
+    Edit { start, end, text: "$lead$text" }
+}
+
+/// Whether the node `id` begins a statement that a parenthesis or a bracket at its start would make a
+/// part of the one before.
+priv fn goes_on(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Eval(_)) {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].start != a.nodes[id].start { return false }
+        at = up
+    }
+    let list = match a.nodes[a.parent(at)].data {
+        .File(stmts) | .Block(stmts) | .Case { stmts, .. } => stmts.clone()
+        _ => { return false }
+    }
+    let i = list.find_index({ s => s == at }) ?? 0
+    i > 0 && !is_ended(a, list[i - 1])
+}
+
+/// Whether nothing after the statement `id` can belong to it.
+priv fn is_ended(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .If { yes, no, .. } => is_ended(a, no ?? yes)
+        .While { body, .. } | .For { body, .. } | .ForOf { body, .. } => is_ended(a, body)
+        .Block(_) | .Func { .. } | .Class { .. } | .Interface { .. } | .Enum { .. } | .Namespace { .. } | .Switch { .. } | .Try { .. } => a.text(id).ends_with("}")
+        _ => a.text(id).ends_with(";")
+    }
+}
+
+/// `id` as something that a `.name` can follow: in parentheses when it cannot do without. The plugin
+/// always leaves them out.
+pub fn subject(a: syntax.Ast, id: u32) -> str {
+    let at = bare(a, id)
+    if is_loose(a, at) || (at != id && a.in_chain(at)) { "(${a.text(at)})" } else { a.text(at) }
+}
+
+/// Whether `.name` behind the expression `id` would belong to a part of it.
+pub fn is_loose(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Unary { .. } | .Step { .. } | .Binary { .. } | .Assign { .. } | .Cond { .. } | .As { .. } | .Satisfies { .. } | .Yield { .. } | .Applied { .. } | .Refused { .. } | .Num(_) => true
+        .Func { kind, .. } => kind is .Arrow
+        // `new X`, without a list of arguments.
+        .New { callee, .. } => a.nodes[callee].end == a.nodes[id].end || !a.text(id).ends_with(")")
+        _ => false
+    }
 }
 
 /// `id` without the parentheses around it, for which ESLint has no node.
@@ -67,3 +127,18 @@ pub fn around(a: syntax.Ast, id: u32) -> u32 {
     while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
     up
 }
+
+/// Whether ESLint has a `MemberExpression` for the `Member` `id`: not in a type, where it is a
+/// qualified name, nor in the tag of an element.
+pub fn is_member(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { .. } { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .TTypeof { .. } | .TQualified { .. } | .ImportAlias { .. } => false
+        .Jsx { tag, .. } => tag != at
+        _ => true
+    }
+}
+
+/// Where the name of the member `id` stands.
+pub fn name_place(a: syntax.Ast, id: u32, name: str) -> (u32, u32) { (a.nodes[id].end - name.len().to_u32(), a.nodes[id].end) }
