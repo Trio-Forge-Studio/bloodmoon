@@ -1,6 +1,7 @@
 // rules: @typescript-eslint/no-inferrable-types
 let a: number = 1, b: string = "b", c: boolean = true, d : number = -1, e: (number) = (2), f: string = `f`, g: string = `${a}`;
-const h: number = + 1, i: boolean = !a, j: undefined = undefined, k: undefined = void 0, l: symbol = Symbol("l"), m: null = null;
+let h: number = + 1, i: boolean = !a;
+const j: undefined = undefined, k: undefined = void 0, l: symbol = Symbol("l"), m: null = null, ii: string = `${a}`;
 let n: number /* n */ = 1, o /* o */ : /* o */ number = 1, p: number=1, q:string="q", r: symbol = Symbol?.("r"), s: boolean = false;
 export function one(a: number = 1, b?: string, c: string = "c", ...d: Array<number>) {}
 export const two = (a: boolean = !b, { b }: { b: number } = { b: 1 }) => a, three = function (a: number = 1) {};
@@ -33,4 +34,4 @@ let u: number | string = 1, v: unknown = 1, w: 1 = 1, x: number = a + 1, y: stri
 let bb: any = 1, cc: Array<number> = [], dd: number = ~1, ee: boolean = a > 1, ff: string | undefined = undefined, gg: number = (1 as number), hh: object = {};
 declare function over(a?: number): void;
 type Sig = (a?: number) => void;
-export { d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, u, v, w, x, y, z, aa, bb, cc, dd, ee, ff, gg, hh, over, Sig };
+export { d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, u, v, w, x, y, z, aa, bb, cc, dd, ee, ff, gg, hh, ii, over, Sig };

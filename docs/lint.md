@@ -184,7 +184,8 @@ same, also in its spaces.
   for all files. The real one writes that name, which the declarations of Roblox do not have.
 - `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`
   and `Infinity`, unless they are the library's. Roblox has none of them, so they are the program's own, and
-  without its type `a` may get another.
+  without its type `a` may get another. None for `const a: number = 2` and the like either: without its type
+  `a` is 2 and no `number`, and `a === 1` is an error.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
