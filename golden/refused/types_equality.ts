@@ -21,6 +21,6 @@ switch (none) { case 1: print(1); }
 { const f = <T extends string, U extends string>(t: T, u: U) => t === u; }
 { const f = <T, U extends T>(t: T, u: U) => t === u; }
 { const f = <T, U extends T>(t: T, u: U): T => u; }
-{ const f = <T, U extends T>(t: T, u: U): U => t; } // wording: the message
+{ const f = <T, U extends T>(t: T, u: U): U => t; }
 { const f = <T, U extends T, V extends U>(t: T, v: V): T => v; }
 { const f = (s: string | undefined) => { s = undefined; if (s !== undefined) s = undefined; const n: undefined = s; return n; }; }

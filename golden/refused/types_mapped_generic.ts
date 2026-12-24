@@ -33,6 +33,6 @@ function f<S extends P>(v: Required<S>) { const n: string = v.b; return n; }
 function f<S extends P>(v: Same<S>) { const { a, d } = v; return a; }
 function f<S extends P | { a: string }>(v: Same<S>) { return v.a * 2; }
 function f<S extends Record<string, number>>(v: Same<S>) { return v.foo * v["bar"]; }
-function f<S extends Record<string, number>>(v: Same<S>) { const s: string = v.foo; return s; } // wording: what the bound does not fit
+function f<S extends Record<string, number>>(v: Same<S>) { const s: string = v.foo; return s; }
 function f<S extends number[]>(v: Same<S>) { const s: string = v[0]; return s; }
 class A<S extends P> { constructor(readonly s: Readonly<S>) {} go() { return this.s.a + this.s.e; } }
