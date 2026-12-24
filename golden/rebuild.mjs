@@ -111,12 +111,72 @@ const inLines = text => Object.fromEntries([...text.matchAll(/^(\w+)=(.*)$/gm)].
 /** Where a file of a golden project goes: git would leave some of them out by their own names. */
 const placed = f => f.replace(/^dot-(?=env$|git\/)/, ".");
 
+const times = (side, f) => {
+	const { atime, mtime } = fs.statSync(path.join(side, f));
+	return [atime, mtime];
+};
+/** Has `text` take the place of a file at once, as editors save. */
+function replace(side, f, text, time) {
+	const by = path.join(side, `${f}.tmp`);
+	fs.writeFileSync(by, text, "latin1");
+	if (time !== undefined) fs.utimesSync(by, ...time);
+	// Windows refuses it while someone reads the file.
+	for (let n = 0; ; n++) {
+		try {
+			return fs.renameSync(by, path.join(side, f));
+		} catch (e) {
+			if (n === 50) throw e;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+		}
+	}
+}
+/** The file that was last changed without changing its length, as it was before. */
+let older;
+/**
+ * Puts `text` in a file that is as long now, in ways that make it look the same as before: the
+ * times it was written then, or a new file under its name.
+ */
+function disguise(f, text, was) {
+	const ways = [
+		["", side => fs.writeFileSync(path.join(side, f), text, "latin1")],
+		[", with the time of before", side => {
+			const time = times(side, f);
+			fs.writeFileSync(path.join(side, f), text, "latin1");
+			fs.utimesSync(path.join(side, f), ...time);
+		}],
+		[", by a rename", side => replace(side, f, text)],
+		[", by a rename, with the time of before", side => replace(side, f, text, times(side, f))],
+		[", twice", side => {
+			fs.writeFileSync(path.join(side, f), was.replace(/[a-z]/g, "x"), "latin1");
+			fs.writeFileSync(path.join(side, f), text, "latin1");
+		}],
+	];
+	const [how, write] = pick(ways);
+	const kept = new Map();
+	older = { f, was, text, kept };
+	return [how, side => {
+		kept.set(side, times(side, f));
+		write(side);
+	}];
+}
+
 /** Whether a build wrote it. */
 const isMade = f => !f.includes("node_modules/") && /(^|\/)(out|include|dist|build|runtime)\//.test(f);
 
 /** A random change to the project in `dir`: what it is, and what does it to either copy. */
 function edit(dir, first, cases, n, isWrong, given) {
 	const all = files(dir);
+	const back = older;
+	older = undefined;
+	// An older copy comes back with its old time, as `cp -p` puts it.
+	if (!goesByCase && back !== undefined && all.get(back.f) === back.text && below(2) === 0) {
+		const { f, was, kept } = back;
+		if (below(2) === 0) return [`the older ${f}, with its time`, side => replace(side, f, was, kept.get(side))];
+		return [`the older text of ${f}, with its time`, side => {
+			fs.writeFileSync(path.join(side, f), was, "latin1");
+			fs.utimesSync(path.join(side, f), ...kept.get(side));
+		}];
+	}
 	const texts = [...all].filter(([, t]) => t !== "a folder").map(([f]) => f);
 	const out = isMade;
 	const own = texts.filter(f => !out(f) && f !== "flamework.build" && !f.startsWith("node_modules/"));
@@ -131,24 +191,23 @@ function edit(dir, first, cases, n, isWrong, given) {
 		const text = all.get(f);
 		const digits = [...text.matchAll(/\d/g)];
 		if (digits.length === 0) return [`add to ${f}`, put(f, `${text}\n`)];
-		// As long as before, and maybe within the same tick of the clock.
+		// As long as before.
 		const at = pick(digits).index;
-		const write = put(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`);
-		if (below(3) > 0) return [`a digit of ${f}`, write];
-		return [`a digit of ${f}, whose time stays`, side => {
-			const was = fs.statSync(path.join(side, f));
-			write(side);
-			fs.utimesSync(path.join(side, f), was.atime, was.mtime);
-		}];
+		const [how, write] = disguise(f, `${text.slice(0, at)}${(Number(text[at]) + 1) % 10}${text.slice(at + 1)}`, text);
+		return [`a digit of ${f}${how}`, write];
 	};
 	const declared = texts.filter(f => /^node_modules\/.*\.d\.ts$/.test(f) && !f.includes("transformer"));
 	/** Puts something else for one match of `what` in some file, now and then in one of a package. */
-	const swap = (title, what, by) => {
+	const swap = (title, what, by, isHidden = false) => {
 		const places = (declared.length > 0 && below(5) === 0 ? declared : code).flatMap(f => [...all.get(f).matchAll(what)].map(m => [f, m]));
 		if (places.length === 0) return ["nothing", () => {}];
 		const [f, m] = pick(places);
 		const text = all.get(f);
 		const to = by(m[0]);
+		if (isHidden) {
+			const [how, write] = disguise(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + to.length)}`, text);
+			return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}${how}`, write];
+		}
 		return [`${title} in ${f}: ${m[0]} at ${m.index} is ${to}`, put(f, `${text.slice(0, m.index)}${to}${text.slice(m.index + m[0].length)}`)];
 	};
 	const the = one => [`the case ${one.title}`, side => one.files.forEach(([f, t]) => (f === "env.txt" ? (variables = watches ? variables : inLines(t)) : put(f, t)(side)))];
@@ -236,8 +295,9 @@ function edit(dir, first, cases, n, isWrong, given) {
 	const seen = [
 		() => swap("another type", /\b(number|string|boolean)\b/g, () => pick(["number", "string", "boolean", "unknown"])),
 		() => swap("another type", /\b(number|string|boolean)\b/g, t => `${t} | undefined`),
-		// As long as before: only its times tell that the file changed.
-		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number")),
+		// As long as before, so that only what the system notes of the file tells that it changed.
+		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number"), true),
+		() => swap("another type", /\b(number|string)\b/g, t => (t === "number" ? "string" : "number"), true),
 		() => swap("no export", /\bexport (?=const|function|class|interface|type|enum|abstract)/g, () => ""),
 		() => swap("another export", /(?<=\bexport (const|function|class|interface|type|enum) )\w+/g, t => `${t}${n}`),
 		() => swap("no return type", /\)\s*:\s*[\w<>[\]]+(?=\s*(\{|=>))/g, () => ")"),
@@ -265,6 +325,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	isOther = /[\\/]/.test(name);
 	const project = isOther ? path.resolve(name) : path.join(here, name, "project");
 	state = seed;
+	older = undefined;
 	const [again, fresh] = sides;
 	const lay = side => {
 		fs.rmSync(side, { recursive: true, force: true });
