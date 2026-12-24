@@ -182,7 +182,8 @@ priv fn Writer.statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, first: 
         // What has no name is written before the statement.
         if !(a.nodes[s].data is .ExportDefault(expr) && !(a.nodes[expr].data is .Ident(_))) { w.start(a, s) }
         w.statement(a, s, exports)
-        w.stop_whole(a, s)
+        // What follows a function with properties is no part of it.
+        if w.given_props(a, s) is .None { w.stop_whole(a, s) }
         w.around = outer
         w.trail(a.nodes[s].end)
         w.end_line()
@@ -201,6 +202,10 @@ priv fn Writer.shape(w: Writer, a: syntax.Ast, stmts: Vec<u32>, ambient: bool) -
             }
             .Global(_) => {}
             .Namespace { name, .. } if a.nodes[name].data is .Str(_) => {}
+            _ if w.is_split(a, s) => {
+                out.is_module = true
+                out.lists = true
+            }
             _ => {
                 if mods_of(a, s).exported { out.is_module = true } else { out.hides = true }
                 if base_value(a, s) is .Some(_) { out.hides = true }
@@ -300,14 +305,12 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
             w.put(";")
         }
         .Func { name, mods, .. } => {
-            let _ = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false)
+            if w.is_split(a, s) { w.put("declare ") } else { let _ = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false) }
             w.put("function ")
-            if name is .Some(n) {
-                w.name(a, n)
-                if w.c.b.expandos.contains(w.c.b.of[n]) { w.refuse("a function is given properties") }
-            }
+            if name is .Some(n) { w.name(a, n) }
             w.signature(a, s)
             w.put(";")
+            w.props_behind(a, s, exports)
         }
         .Class { .. } => w.class(a, s, exports)
         .Interface { name, type_params, bases, members, mods } => {
@@ -649,7 +652,9 @@ priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>
     // `cond ? 1 : 2` is one of the two only until it is written down.
     given = w.c.t.widen(given)
     w.put(": ")
-    if init is .Some(e) && !is_contextual(a, a.parent(name)) && w.of_expr(a, e, is_const) { return }
+    // What a function is given stands only in its type.
+    let is_given = w.c.b.expandos.contains(w.c.b.of[name])
+    if init is .Some(e) && !is_given && !is_contextual(a, a.parent(name)) && w.of_expr(a, e, is_const) { return }
     w.of_type(a, given)
 }
 

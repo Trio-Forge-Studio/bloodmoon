@@ -598,6 +598,8 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         .MField { .. } | .CField { .. } => {}
         .CMethod { .. } => { is_method = !is_made }
         _ if p.decl == 0 && is_made => {}
+        // A function was given it.
+        .Member { .. } | .Index { .. } if w.c.b.expando_of.contains(p.decl) => { is_method = p.method && !is_made }
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
     if !is_made && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) {
@@ -646,6 +648,11 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
         .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
         .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
         _ if p.decl == 0 => { return free_key(p.name) }
+        .Index { index, .. } if !is_word(p.name) && a.text(index).starts_with("'") => {
+            if p.name.contains("'") || a.text(index) != "'${p.name}'" { w.refuse("the name of a property has escapes") }
+            return "'${p.name}'"
+        }
+        .Member { .. } | .Index { .. } => { return free_key(p.name) }
         _ => { return p.name.clone() }
     }
     match a.nodes[key].data {
@@ -683,7 +690,7 @@ priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     }
 }
 
-priv fn is_word(text: str) -> bool {
+pub fn is_word(text: str) -> bool {
     if text == "" || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
     for i in 0..text.len() {
         if !syntax.is_word_part(text.byte(i)) { return false }

@@ -156,8 +156,7 @@ Bloodmoon refuses those.
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that
   cannot be turned off are `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis` and
   `strictBuiltinIteratorReturn`.
-- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
-  declaration where `declaration` writes a `.d.ts` file.
+- Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
