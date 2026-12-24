@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- The index signature of a mapped type can lead back to the type it is a part of.
 local function run()
 	local name = maybe(words())
 	local count = maybe(counts())

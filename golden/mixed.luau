@@ -1,6 +1,5 @@
 --!strict
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A file with a bit of everything at once.
 local nextId = 0
 local function make(x, y, ...)
 	if y == nil then

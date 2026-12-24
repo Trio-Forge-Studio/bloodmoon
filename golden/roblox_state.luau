@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A small reactive store over instances.
 local State
 do
 	State = setmetatable({}, {

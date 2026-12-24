@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Third round: shapes the other fixtures leave out.
 local function insert(tree, value)
 	if not tree then
 		return {

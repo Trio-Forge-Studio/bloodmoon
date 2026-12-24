@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
--- What roblox-ts makes of the names a namespace or a file cannot give away.
 local Some = {}
 do
 	local _container = Some

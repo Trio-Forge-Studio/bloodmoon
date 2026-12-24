@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Remotes by name, animations, enums in switches, stats, overlaps and paths.
 local Router
 do
 	Router = setmetatable({}, {

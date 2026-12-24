@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Uses of one alias of a function type fit when their arguments do.
 local pass = function(info, process)
 	return function(...)
 		local params = { ... }
@@ -17,7 +16,6 @@ local function pair(given)
 		Recv = pass,
 	}
 end
--- A list of what follows from each item of another list.
 local function chain(systems)
 	for _, system in systems do
 		if type(system) == "function" then
@@ -31,7 +29,6 @@ local function chain(systems)
 		end
 	end
 end
--- Mapped twice, it is a list all the same.
 local function first(...)
 	local given = { ... }
 	local _result = given[1]

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Members under names of every kind, and the odd corners of a class body.
 local key = "k1"
 local at = 3
 local Quoted

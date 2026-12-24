@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
--- 3207: a pattern in `export let`.
 local one, two = 1, 2
 exports.three = xs[1]
 exports.four = xs[3]

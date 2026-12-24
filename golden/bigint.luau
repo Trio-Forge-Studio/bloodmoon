@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- `bigint` as a type: roblox-ts has no literals of it, but takes the values something else gives.
 take(N.x)
 take(N.f(a))
 local function case0()

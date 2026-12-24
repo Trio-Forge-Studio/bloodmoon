@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What an interface or a class built on a type of the library does, where that decides the Luau.
 local function more(x)
 	local give = function()
 		return unpack(x)

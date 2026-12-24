@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Calls through `super`, tuples that macros and constructors give, and types that hold themselves.
 local Derived
 do
 	local super = Base

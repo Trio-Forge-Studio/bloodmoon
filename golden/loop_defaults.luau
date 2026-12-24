@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A default that names what the pattern it is for declares.
 local function objects(list)
 	local reads = {}
 	for key, _binding in list do

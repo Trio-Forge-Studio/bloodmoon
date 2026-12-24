@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a pattern takes from a variable is known to be what the variable's property is there.
 local function fromParameter(item)
 	local _value = item.name
 	if not (_value ~= "" and _value) then

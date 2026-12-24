@@ -15,7 +15,6 @@ local function indices(list, i)
 	print(list[1], list[0], list[17], list[9], list[1001], list[11], list[1e+21], list[i - 1e21 + 1], list[3.5])
 	print(list[i * 2 + 0.25 + 1], list[(i + 1) * 2 + 1], list[-i + 1])
 end
--- A function takes `self` when what it is given to says so.
 local handlers = {
 	list = { function(self)
 		print("first")

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a generic type's members are bound by decides which operators and macros they get.
 local Watched
 do
 	Watched = setmetatable({}, {

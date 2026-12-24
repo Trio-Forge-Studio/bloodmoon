@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Spreads of what a type parameter stands for, in rest parameters, arrays and tuples, and the
--- members of a record whose keys wait for a call.
 local function pair(a, b)
 	local _array = {}
 	local _length = #_array
@@ -74,7 +72,6 @@ do
 		return #copy
 	end
 end
--- A string is no tuple, and a tuple no record, so neither says what the other's `T` is.
 local function held(x, out)
 	if out == nil then
 		out = {}

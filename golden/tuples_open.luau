@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Lists spread into tuples and arguments, optional and rest items, and what `pcall` gives.
 local function after()
 	return "a", unpack(list)
 end

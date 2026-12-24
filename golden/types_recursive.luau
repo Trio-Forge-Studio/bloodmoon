@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Lists whose elements may be such lists again.
 local function count(tree)
 	local seen = tree
 	local at = seen

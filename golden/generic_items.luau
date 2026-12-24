@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What an item of a generic array takes.
 local N0 = {}
 do
 	local _container = N0

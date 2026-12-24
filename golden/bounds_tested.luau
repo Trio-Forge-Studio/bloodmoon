@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What is tested, joined and iterated by the bound of its type, not by the type as written.
 local function any_defined(x, y)
 	local _exp = if x ~= 0 and x == x and x ~= "" and x then 1 else 2
 	local _exp_1 = not (x ~= 0 and x == x and x ~= "" and x)

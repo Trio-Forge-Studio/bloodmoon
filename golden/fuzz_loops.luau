@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Loops, patterns and keys that generated programs got wrong.
 -- A method's decorators and its key are inside it, so they keep the variable of the loop.
 do
 	local _i = 1
@@ -153,7 +152,6 @@ for _2, later in { function()
 end } do
 	print(later)
 end
--- A loop over `$range` goes by the type of what is called.
 for i = 1, 2 do
 	print(i)
 end

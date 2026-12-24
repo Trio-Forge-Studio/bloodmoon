@@ -1,7 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- Cases reported against roblox-ts since September 2026, in our own words. What stock does is
--- expected here even where it is wrong.
 -- 3144: clauses after `default`.
 local function after(kind)
 	repeat

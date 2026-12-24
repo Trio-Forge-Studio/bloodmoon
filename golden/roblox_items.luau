@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- inventory with nested generics, getters through methods, enums, namespaces
 local Rarity = {
 	Common = "common",
 	Rare = "rare",

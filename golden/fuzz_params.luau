@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Defaults that read other parameters, and chains that go on after a "!".
 local y = 1
 local nested = function(x)
 	if x == nil then
@@ -117,7 +116,6 @@ if _result_12 ~= nil then
 	end
 end
 print(_result_10, _result_11, _result_12)
--- A default that calls something with a name of its own pattern.
 local _binding = pair()
 local i = _binding.n
 local z = _binding.z

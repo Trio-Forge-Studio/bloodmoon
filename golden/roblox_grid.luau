@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- Lists and maps put to work: sorting, grouping, picking by weight, a spatial grid.
 local function group(list, by)
 	local out = {}
 	for _, v in list do

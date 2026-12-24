@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Shrunk from generated programs: the types of `&&`, `||`, `??` and templates, and what
--- roblox-ts does with them.
 local num = fn()
 -- A side that always decides is the whole type.
 local letter = "a"

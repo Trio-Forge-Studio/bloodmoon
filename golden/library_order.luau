@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- The functions of Luau's libraries before an argument that needs statements of its own.
--- `buffer` is an interface as well, so roblox-ts takes it for any table.
 local count = 0
 local function buffers(b)
 	local _fn = buffer.writeu16

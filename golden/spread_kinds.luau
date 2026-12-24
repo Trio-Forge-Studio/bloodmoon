@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Spreading what is an object for sure, though its type is a mapped type, an enum, a
--- namespace or a class.
 local DEFAULT = {
 	coins = 0,
 	name = "new",

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Functions and classes whose bound is made of what they take and give themselves.
 local function passed(p, t)
 	t(unpack(p))
 	local _array = {}

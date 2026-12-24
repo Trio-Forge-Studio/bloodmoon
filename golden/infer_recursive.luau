@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Type arguments worked out from types that lead back to themselves, as React's `ReactNode` does.
 local function make(value)
 	return { value }
 end

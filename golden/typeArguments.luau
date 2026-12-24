@@ -5,7 +5,6 @@ local made = if make("x", {
 		a = 1,
 	},
 }) then 1 else 2
--- Of overloads, the first whose bounds the type arguments fit.
 local sums = { #remote()(1), remote()() + 1, remote()("y") + 2 }
 local Holder
 do
@@ -43,11 +42,9 @@ do
 	end
 end
 local total = #Numbers.new(1, { 2, 3 }).more + #Holder.new("a", { "b" }).more
--- An interface that merges with a class may add type parameters.
 local props = function(part)
 	return #use(part)
 end
--- A type that holds a list of itself.
 local function count(kids)
 	local left = kids
 	if type(left) == "string" then

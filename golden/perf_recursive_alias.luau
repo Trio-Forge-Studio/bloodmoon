@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A value whose type leads back to itself, given to variables that have none.
 local function first(tree)
 	local at = tree
 	local held = {

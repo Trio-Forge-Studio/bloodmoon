@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- The interface has a type parameter that the class it merges with does not name.
 local Parts
 do
 	Parts = setmetatable({}, {

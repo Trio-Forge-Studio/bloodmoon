@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Records whose keys are numbers or strings with a brand, as the entities of jecs are.
 local place = 1
 local health = 2
 local all = {}

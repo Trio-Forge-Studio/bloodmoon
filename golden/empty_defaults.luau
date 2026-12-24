@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A pattern that takes nothing asks nothing of the default, and a bound of `any` says nothing.
 local count = function(_param)
 	if _param == nil then
 		_param = {

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Generics and callbacks that keep the count of values, which roblox-ts lets through.
 local function pair()
 	return 1, 2
 end

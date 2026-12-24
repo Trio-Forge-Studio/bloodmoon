@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A name's place is where it is first declared, functions before the rest.
 local a = 1
 local changes = 2
 local Shape = 5

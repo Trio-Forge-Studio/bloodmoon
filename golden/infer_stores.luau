@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Generic code as games have it: reducers, stores and records that may lack any key.
 local function createReducer(initial, handlers)
 	return function(state, action)
 		if state == nil then

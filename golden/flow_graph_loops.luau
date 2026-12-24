@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Types around loops: what comes back round joins what came in.
 local function last(item)
 	local at = item
 	local found = item

@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- Parameters whose context takes one of several lists.
 local N0 = {}
 do
 	local _container = N0

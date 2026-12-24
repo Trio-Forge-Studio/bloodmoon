@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Interfaces and classes built on an `IterableFunction` of tuples, like the `World` of matter.
 local function all(rows, world, names, deep, mixed)
 	for id, data in rows do
 		print(id, data)

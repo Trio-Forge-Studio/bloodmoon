@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a test says about a value, in the forms TypeScript understands.
 local function area(shape)
 	if shape.kind == "circle" then
 		return shape.radius * shape.radius

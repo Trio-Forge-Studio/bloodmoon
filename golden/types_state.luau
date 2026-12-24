@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What `useState` asks of inference: a value, or a function that makes it.
 local function counters()
 	local _binding = state(0)
 	local count = _binding[1]

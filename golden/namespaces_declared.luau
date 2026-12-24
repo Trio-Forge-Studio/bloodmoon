@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Namespaces that leave nothing at run time.
 local n = Lib.a
 print(n, Lib.f(n), Lib.Other.q, Lib.later.v, Lib.Deep.E.X, 5)
 local t = {
@@ -13,7 +12,6 @@ local lib = Lib
 print(t, w, lib.f(2))
 local v = Outer.Inner.v
 print(v)
--- Functions may hold more than themselves.
 fun(fun.inner)
 local line = { {
 	x = 1,

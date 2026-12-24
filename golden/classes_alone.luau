@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Declarations that stand where a block would.
 if go then
 	local A1
 	do

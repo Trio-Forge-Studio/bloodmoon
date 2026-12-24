@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A reducer store with typed actions, selectors and middleware.
 local function reducer(first, handlers)
 	return function(state, action)
 		if state == nil then

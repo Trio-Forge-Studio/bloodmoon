@@ -1,7 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local exports = {}
--- Shrunk from changed fixtures: what object literals become in a variable, forms around what is
--- called, and names used where they are declared.
 -- ---- Literals in a union ----
 local list = { {
 	a = 1,
@@ -66,7 +64,6 @@ exports.q = ({ {} })[2].q
 if exports.q == nil then
 	exports.q = 2
 end
--- ---- Around what is called ----
 print(v2:mul(3))
 xs:push(3)
 print(made.kind.new(3))

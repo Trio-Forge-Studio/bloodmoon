@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- `Promise.all`, and `await` on what a type parameter stands for.
 local pair = TS.async(function(a, b)
 	local _binding = TS.await(TS.Promise.all({ a, b }))
 	local count = _binding[1]

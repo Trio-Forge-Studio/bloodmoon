@@ -174,7 +174,6 @@ do
 	tag = _binding_39
 	print(x, y, tag)
 end
--- Empty patterns.
 local _ = { 1 }
 numbers()
 local _1 = all

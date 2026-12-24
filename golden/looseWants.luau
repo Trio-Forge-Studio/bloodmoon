@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What a union asks of a function when one of its members takes anything.
 local both = compose({
 	Touched = function(part)
 		return print(part.Name)

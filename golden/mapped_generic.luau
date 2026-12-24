@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Members of mapped types over type parameters: at least those of the bound.
 local function f1(v, w, m)
 	local x = v.foo
 	local y = w.foo.value

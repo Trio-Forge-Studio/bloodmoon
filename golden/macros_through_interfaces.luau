@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Macros of lists, maps and sets reached through interfaces built on them.
 local function f(n, d, b, m, u, w, p)
 	table.insert(n, "a")
 	local _exp = #n

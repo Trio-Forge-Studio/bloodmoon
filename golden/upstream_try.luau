@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- 3194, 3202: functions given back from inside `try`.
 local function arrow()
 	local x = 7
 	TS.try(function()

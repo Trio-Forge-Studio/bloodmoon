@@ -1,8 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local exports = {}
--- Shrunk from generated programs: flow through chained operators and functions called where
--- they are written, arrow functions beside conditional expressions, and object literals in unions.
 local a = given()
 local b = 1
 -- What each `??` of a chain knows.

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A generic function type as the first type argument: `<<` opens both.
 local function pick(value)
 	return value
 end

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- `in` as a value, as a test, and as what narrows a type.
 local function tests(name, map)
 	local all = { plain.a ~= nil, plain.b ~= nil, map[name] ~= nil, not (map[name] ~= nil) }
 	local later = map[key()] ~= nil

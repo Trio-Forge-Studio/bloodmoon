@@ -1,7 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- What a pattern that is a parameter names is kept in no variable of its own: roblox-ts takes it
--- for one that cannot change, except inside a `let`.
 local Size
 do
 	local _inverse = {}

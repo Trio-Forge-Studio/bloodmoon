@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- `...` over what gives several values at once.
 local _binding = { many() }
 local m1 = _binding[1]
 local m2 = table.move(_binding, 2, #_binding, 1, {})

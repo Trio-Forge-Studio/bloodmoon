@@ -1,7 +1,6 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
 local exports = {}
--- A caught variable counts as constant unless a `let` holds the whole `try`.
 local i = 0
 TS.try(function()
 	print("a")

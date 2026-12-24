@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- What must be kept in a variable before the arguments of a call, or of a macro, run.
 local double = function(n)
 	return n * 2
 end

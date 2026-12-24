@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Places whose setter takes something else than their getter gives.
 volume.level = "loud"
 local now = volume.level
 volume.level += 1

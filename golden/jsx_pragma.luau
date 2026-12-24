@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- @jsx make
--- @jsxFrag kit.All
 local one = make(Box, {
 	size = 1,
 })

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- An element in what a function returns, whose type is asked for before the element is read.
 local function first()
 	local _fn = React.createElement
 	local _arg0 = function(name)

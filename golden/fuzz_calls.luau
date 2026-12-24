@@ -1,6 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Shrunk from generated programs: names inside what a `for` goes over, `never` as an array,
--- functions called where they are written, and what a cast hides from flow.
 local Mixed
 do
 	local _inverse = {}

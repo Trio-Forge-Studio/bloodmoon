@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Spreading a tuple whose end is open, into parameters and what is past them.
 local log = function(go, event)
 	print(event)
 	return function(name, ...)

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- `!` in the middle of an optional chain: what follows it is skipped with the rest.
 local index = 0
 local function test()
 	local _a = node

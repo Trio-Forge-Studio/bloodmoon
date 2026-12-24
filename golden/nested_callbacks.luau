@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Functions inside each other, each tried with several signatures.
 local deep = pick(function(x0)
 	return pick(function(x1)
 		return pick(function(x2)

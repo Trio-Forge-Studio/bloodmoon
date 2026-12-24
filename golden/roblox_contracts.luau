@@ -1,6 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
 local TS = require(game:GetService("ReplicatedStorage"):WaitForChild("rbxts_include"):WaitForChild("RuntimeLib"))
--- Networking: contracts, middleware over tuples, and pages of results.
 local function client(names)
 	local out = {}
 	for _, name in names do

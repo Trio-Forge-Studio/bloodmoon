@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- 3124, 3132: the left side of a loop's condition, and closures that hold what its head declares.
 local LIMIT = 10
 local function sides()
 	do

@@ -1,5 +1,4 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- A typed tree, remotes, properties by name, attributes, sequences and frames.
 local _binding = tree.A
 local Root = _binding.Root
 local Hum = _binding.Hum
