@@ -17,6 +17,8 @@ pub struct Options {
     pub hash_prefix: Option<str> = .None
     pub obfuscation: bool = false
     pub mode: IdMode = .Full
+    /// Whether this is a package that takes a `hashPrefix` with `$`, which programs may not.
+    pub packs: bool = false
 }
 
 priv fn wrong(name: str, wanted: str) -> Refused { Refused { text: "Flamework's option `$name` must be $wanted" } }
@@ -34,11 +36,10 @@ priv fn flag_option(from: std.json.Value, name: str) -> bool fails { Refused } {
 
 /// Reads the transformer's entry in `plugins`.
 pub fn Options.read(entry: std.json.Value) -> Options fails { Refused } {
-    let out = Options { salt: text_option(entry, "salt")?, hash_prefix: text_option(entry, "hashPrefix")?, obfuscation: flag_option(entry, "obfuscation")? }
-    if flag_option(entry, "$$rbxpackmode$$")? { fail Refused { text: "Bloodmoon does not compile Flamework itself yet" } }
+    let out = Options { salt: text_option(entry, "salt")?, hash_prefix: text_option(entry, "hashPrefix")?, obfuscation: flag_option(entry, "obfuscation")?, packs: flag_option(entry, "$$rbxpackmode$$")? }
     // The original declares this one and never reads it.
     let _ = flag_option(entry, "preloadIds")?
-    if out.hash_prefix is .Some(prefix) && prefix.starts_with("$$") { fail Refused { text: "The hashPrefix $$ is used internally by Flamework" } }
+    if out.hash_prefix is .Some(prefix) && prefix.starts_with("$$") && !out.packs { fail Refused { text: "The hashPrefix $$ is used internally by Flamework" } }
     if out.obfuscation { out.mode = .Obfuscated }
     if text_option(entry, "idGenerationMode")? is .Some(mode) {
         out.mode = match mode {
@@ -74,6 +75,8 @@ test "options are read with their defaults" {
     assert some.mode == IdMode.Obfuscated && some.salt == Option<str>.Some("s")
     let tiny = Options.read(std.json.Value.parse("{\"obfuscation\":true,\"idGenerationMode\":\"tiny\"}")?)?
     assert tiny.mode == IdMode.Tiny
+    let packed = Options.read(std.json.Value.parse("{\"$$rbxpackmode$$\":true,\"hashPrefix\":\"$$x\"}")?)?
+    assert packed.packs && packed.hash_prefix == Option<str>.Some("$$x")
 }
 
 test "wrong options and configurations are refused" {

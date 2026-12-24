@@ -321,6 +321,29 @@ test "a project with Flamework compiles as roblox-ts has it" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("flamework")? }
 }
 
+// On purpose not as roblox-ts, which warns that it did not find the transformer, and leaves the macros.
+test "Flamework runs without the package of its transformer" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fixture = Fixture { files: listing("golden/projects/flamework/project")?, args: "", shared: installed()? }
+        assert !fixture.files.any({ f => f.0.contains("rbxts-transformer-flamework/") })
+        let done = fixture.build([])?
+        assert done.wrong == "" && done.warned == ""
+        assert done.made.any({ f => f.0 == "out/server/shop.luau" && f.1.contains("id(\"shared/init@Order\")") })
+    }
+}
+
+// Their macros are declared in the package itself, so nothing can use one without it.
+test "rbxts-transform-debug and rbxts-transform-env need their packages for the names of their macros" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for name in ["debug", "env"] {
+            let files = listing("golden/projects/$name/project")?.filter { f => !f.0.starts_with("packages/rbxts-transform-$name/") }
+            let fixture = Fixture { files: move files, args: "", shared: installed()? }
+            let done = fixture.build([])?
+            assert done.wrong.contains("Cannot find module 'rbxts-transform-$name'") && done.warned == ""
+        }
+    }
+}
+
 test "a project with rbxts-transform-debug compiles as roblox-ts has it: 1" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("debug", 0, 3)? }
 }
