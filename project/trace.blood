@@ -1,0 +1,337 @@
+namespace project
+
+// What a build asks about files and what it writes. A later build that would get the same
+// answers would write the same, so it does not have to be done.
+
+/// One question about a path.
+@derive(Copy, Eq)
+pub enum Ask {
+    /// What a file holds.
+    Text
+    /// The names in a folder, and what stands behind each.
+    Names
+    /// What stands at a path, which may be a link.
+    Kind
+    /// What stands at a path, or where the link there leads.
+    Behind
+    There
+    /// The path without links.
+    Real
+}
+
+pub fn Ask.letter(q: Ask) -> str {
+    match q {
+        .Text => "t"
+        .Names => "n"
+        .Kind => "k"
+        .Behind => "b"
+        .There => "e"
+        .Real => "r"
+    }
+}
+
+/// A question, and what the answer came to.
+pub struct Asked {
+    pub ask: Ask
+    pub path: str
+    pub answer: str
+    /// For `Names`: them, each after the letter of its kind.
+    pub names: Vec<str> = []
+}
+
+pub struct Trace {
+    pub asked: Vec<Asked> = []
+    /// Where each question is in `asked`.
+    at: Map<str, u64> = Map.new()
+    /// By path: the answer to `Text` after the last write, or "" for one that was removed.
+    wrote: Map<str, str> = Map.new()
+    /// The file being written.
+    open: str = ""
+    /// Something happened that does not fit in here, so it says nothing of the next build.
+    pub is_torn: bool = false
+}
+
+
+priv fn digest(bytes: [u8]) -> str { "=${std.hash.xxh64(bytes, 0)}" }
+
+priv fn kind_letter(k: std.sys.FileKind) -> str {
+    match k {
+        .File => "f"
+        .Dir => "d"
+        .Symlink => "l"
+        .Other => "o"
+    }
+}
+
+/// The answer when there is none.
+priv fn failed(why: std.sys.IoKind) -> str { if why is .NotFound { "-" } else { "!" } }
+
+priv fn names_of(entries: Vec<std.sys.DirEntry>) -> Vec<str> { ["${kind_letter(e.kind)}${e.name}" for e in entries] }
+
+/// No file can have a line break in its name on Windows, and none should elsewhere.
+priv fn digest_names(names: Vec<str>) -> str { digest(std.text.join(names, "\n")) }
+
+/// Asks again, of the files themselves.
+pub fn answer_now(ask: Ask, path: str) -> (str, Vec<str>) needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let said = try {
+        match ask {
+            .Text => digest(std.sys.Fs.read(path)?)
+            .Names => {
+                names = names_of(std.sys.Fs.list(path)?)
+                digest_names(names)
+            }
+            .Kind => kind_letter(std.sys.Fs.stat(path)?.kind)
+            .Behind => kind_letter(std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind)
+            .There => if std.sys.Fs.exists(path)? { "y" } else { "n" }
+            .Real => "=${std.sys.Fs.resolve(path)?}"
+        }
+    } catch { std.sys.IoError { kind, .. } => failed(kind) }
+    (move said, move names)
+}
+
+/// Whether `path` was written or removed, or a folder around it, or anything in it.
+priv fn Trace.touches(t: Trace, around: Set<str>, path: str) -> bool {
+    let at = rojo.key(rojo.clean(path))
+    if around.contains(at) { return true }
+    loop {
+        if t.wrote.contains(at) { return true }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return false }
+        at = up
+    }
+}
+
+/// Every path written or removed, with the folders around it.
+priv fn Trace.around(t: Trace) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for path in t.wrote.keys_view() {
+        let at = path.clone()
+        while out.insert(at.clone()) {
+            let up = rojo.parent(at)
+            if up == at || up == "." { break }
+            at = up
+        }
+    }
+    out
+}
+
+pub fn Trace.note(mut t: Trace, ask: Ask, path: str, answer: str, move names: Vec<str>) {
+    if path.contains("\n") || path.contains("\t") || answer.contains("\n") { t.is_torn = true }
+    let key = "${ask.letter()}$path"
+    let .Some(i) = t.at.lookup(key) else {
+        t.at.insert(move key, t.asked.len())
+        t.asked.push(Asked { ask, path: path.clone(), answer: answer.clone(), names: move names })
+        return
+    }
+    if t.asked[i].answer == answer { return }
+    // Someone else is changing files while they are read.
+    if !t.touches(t.around(), path) { t.is_torn = true }
+}
+
+pub fn Trace.note_write(mut t: Trace, path: str, holds: str) { t.wrote.insert(rojo.key(rojo.clean(path)), holds.clone()) }
+
+/// A file was opened, and is empty now.
+priv fn Trace.note_open(mut t: Trace, path: str) {
+    if t.open != "" { t.is_torn = true }
+    t.open = path.clone()
+}
+
+/// The file that is open was filled, with one write.
+priv fn Trace.note_filled(mut t: Trace, holds: str) {
+    if t.open == "" { t.is_torn = true }
+    let path = std.mem.take(mut t.open)
+    t.note_write(path, holds)
+}
+
+/// Brings the answers up to date with what the build itself wrote. Answers whether they hold
+/// for the next one: not when anyone else has written in the same places.
+pub fn Trace.settle(mut t: Trace) -> bool needs { std.sys.Fs } {
+    if t.is_torn || t.open != "" { return false }
+    if t.wrote.len() == 0 { return true }
+    let around = t.around()
+    for i in 0..t.asked.len() {
+        let q = t.asked[i].clone()
+        if !t.touches(around, q.path) { continue }
+        let now = answer_now(q.ask, q.path)
+        if q.ask == Ask.Names {
+            for n in now.1 {
+                if !q.names.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
+            }
+            for n in q.names {
+                if !now.1.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
+            }
+        }
+        t.asked[i].answer = now.0.clone()
+    }
+    let paths = [p.clone() for p in t.wrote.keys_view()]
+    for p in paths {
+        let holds = t.wrote.lookup(p) ?? ""
+        let ask = if holds == "" { Ask.There } else { Ask.Text }
+        let now = answer_now(ask, p)
+        if now.0 != (if holds == "" { "n" } else { holds.clone() }) { return false }
+        // Reading it is what tells that it is still there, even when the build did not ask.
+        if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
+    }
+    true
+}
+
+/// Notes everything asked and written. What reads or writes in a way that is not noted here
+/// leaves the trace torn. Only the kind of a file is handed on: a build that looked at when a
+/// file changed would not do the same again.
+pub layer Traced(move state: std.sync.Shared<std.sync.Mutex<Trace>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let held = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Text, path, kind, at) }
+        note(state, Ask.Text, path, digest(held), [])
+        held
+    }
+    fn read_text(path: str) -> str fails { std.sys.IoError, std.Malformed } {
+        let held = std.sys.Fs.read(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Text, path, kind, at) }
+        note(state, Ask.Text, path, digest(held), [])
+        std.text.from_utf8(held)?
+    }
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let held = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Names, dir, kind, at) }
+        let names = names_of(held)
+        let answer = digest_names(names)
+        note(state, Ask.Names, dir, answer, move names)
+        held
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let held = std.sys.Fs.stat(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Kind, path, kind, at) }
+        note(state, Ask.Kind, path, kind_letter(held.kind), [])
+        only_kind(held)
+    }
+    fn stat_follow_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        let name = path.to_str() catch { std.Malformed { .. } => "\n" }
+        let held = std.sys.Fs.stat_follow_os(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Behind, name, kind, at) }
+        note(state, Ask.Behind, name, kind_letter(held.kind), [])
+        only_kind(held)
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        let held = std.sys.Fs.exists(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.There, path, kind, at) }
+        note(state, Ask.There, path, if held { "y" } else { "n" }, [])
+        held
+    }
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        let held = std.sys.Fs.resolve(path) catch { std.sys.IoError { kind, path: at } => fail missed(state, Ask.Real, path, kind, at) }
+        note(state, Ask.Real, path, "=$held", [])
+        held
+    }
+    fn write(path: str, bytes: Vec<u8>) fails { std.sys.IoError } {
+        wrote(state, path, digest(bytes))
+        std.sys.Fs.write(path, bytes)?
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how != std.sys.OpenHow.Truncate { tear(state) }
+        let file = std.sys.Fs.open(path, how)?
+        std.sync.Shared.with_mutex(state) { mut t => t.note_open(path) }
+        file
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let holds = digest(bytes)
+        std.sync.Shared.with_mutex(state) { mut t => t.note_filled(holds) }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        wrote(state, path, "")
+        std.sys.Fs.remove(path)?
+    }
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        wrote(state, path, "")
+        std.sys.Fs.remove_tree(path)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        // What is put in it is noted, and nothing makes one to leave it empty.
+        std.sys.Fs.make_dir_all(path)?
+    }
+    // Nothing here uses the rest.
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.rename(from, to)?
+    }
+    fn read_into(path: str, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.read_into(path, mut into)?
+    }
+    fn create_dir_mode(path: str, mode: u32) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.create_dir_mode(path, mode)?
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.read_link(path)?
+    }
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.list_lossless(dir)?
+    }
+    fn copy_file_with(from: str, to: str, opts: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.copy_file_with(from, to, opts)?
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn read_into_os(path: std.path.OsPath, mut into: std.bytes.Bytes) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.read_into_os(path, mut into)?
+    }
+    fn write_os(path: std.path.OsPath, bytes: Vec<u8>) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.write_os(path, bytes)?
+    }
+    fn stat_os(path: std.path.OsPath) -> std.sys.Stat fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.stat_os(path)?
+    }
+    fn exists_os(path: std.path.OsPath) -> bool fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.exists_os(path)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.remove_os(path)?
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.rename_os(from, to)?
+    }
+    fn link_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.link_os(from, to)?
+    }
+    fn symlink(target: str, link: str) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.symlink(target, link)?
+    }
+    fn create_dir_mode_os(path: std.path.OsPath, mode: u32) fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.create_dir_mode_os(path, mode)?
+    }
+    fn mmap_ro_os(path: std.path.OsPath) -> std.ReadMap fails { std.sys.IoError } {
+        tear(state)
+        std.sys.Fs.mmap_ro_os(path)?
+    }
+    ..
+}
+
+priv fn only_kind(s: std.sys.Stat) -> std.sys.Stat { std.sys.Stat { kind: s.kind, len: 0, modified: std.time.Timestamp { ns: 0 }, inode: 0 } }
+
+priv fn note(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str, answer: str, move names: Vec<str>) {
+    std.sync.Shared.with_mutex(state) { mut t => t.note(ask, path, answer, names.clone()) }
+}
+
+priv fn missed(state: view std.sync.Shared<std.sync.Mutex<Trace>>, ask: Ask, path: str, why: std.sys.IoKind, at: str) -> std.sys.IoError {
+    note(state, ask, path, failed(why), [])
+    std.sys.IoError { kind: why, path: at.clone() }
+}
+
+priv fn wrote(state: view std.sync.Shared<std.sync.Mutex<Trace>>, path: str, holds: str) {
+    std.sync.Shared.with_mutex(state) { mut t => t.note_write(path, holds) }
+}
+
+priv fn tear(state: view std.sync.Shared<std.sync.Mutex<Trace>>) {
+    std.sync.Shared.with_mutex(state) { mut t => { t.is_torn = true } }
+}

@@ -90,6 +90,22 @@ read it through `c.want_for(a, wanted, as_sig)` or `c.members_wanted(a, wanted, 
 worked out once and kept in `c.i.calls`, unless a loop around it is still being worked out
 (`c.unsure()`); `forget_inside` drops it when the function around it gets other parameters.
 
+### Building again
+
+`project.build_again` in `project/stands.blood` does nothing when nothing changed since the last
+build. The layer `project.Traced` notes every question a build asks about files (what one holds,
+the names in a folder, what stands at a path or that nothing does) with its answer, and what the
+build writes. They are kept in `node_modules/.cache/bloodmoon` with what was said; the next build
+with the same words asks them again, and stops at the first other answer. A file that has not
+changed for longer than its clock can tell is not read again.
+
+So whatever a build depends on has to be asked through `std.sys.Fs`. Something else, such as a
+variable of the environment, has to join the words in `place_of`. A build has to leave nothing to
+do for the next one, and to say the same.
+
+`node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
+random edits to the projects of `golden/projects`. Run it when you change `project/`.
+
 ## How far it is
 
 `node golden/conformance.mjs` compiles roblox-ts's own test suite and counts the files that

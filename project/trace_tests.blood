@@ -1,0 +1,64 @@
+namespace project
+
+test "a trace notes what is asked and what is written" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a.txt", "one")?
+        let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+        defer std.sync.Shared.release_mutex(move state)
+        provide { Traced(state.share()) } {
+            assert std.sys.Fs.read_text("/a.txt")? == "one"
+            assert !std.sys.Fs.exists("/out/b.txt")?
+            put_file("/out/b.txt", std.bytes.of_str("two"))?
+        }
+        let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+        assert t.settle()
+        assert t.asked[0].answer == digest(std.bytes.of_str("one"))
+        for q in t.asked { assert answer_now(q.ask, q.path).0 == q.answer }
+    }
+}
+
+/// The trace of a build that lists `/out`, then writes a file there.
+priv fn small(state: view std.sync.Shared<std.sync.Mutex<Trace>>, text: str) -> Trace needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("/out/a", "old")?
+    provide { Traced(state.share()) } {
+        let _ = std.sys.Fs.list("/out")?
+        put_file("/out/b", std.bytes.of_str(text))?
+    }
+    std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+}
+
+test "a trace says nothing once someone else writes" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/out")?
+        let t = small(state, "one")?
+        assert t.settle()
+        // In a file the build wrote.
+        let u = small(state, "two")?
+        std.sys.write_text("/out/b", "three")?
+        assert !u.settle()
+        // Next to it.
+        let v = small(state, "four")?
+        std.sys.write_text("/out/c", "")?
+        assert !v.settle()
+        std.sys.Fs.remove("/out/c")?
+    }
+    // Between two looks at the same file.
+    let w = Trace {}
+    w.note(Ask.Text, "/a", "=1", [])
+    w.note(Ask.Text, "/a", "=1", [])
+    assert !w.is_torn
+    w.note(Ask.Text, "/a", "=2", [])
+    assert w.is_torn
+}
+
+test "a way to write that is not followed tears the trace" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", "one")?
+        provide { Traced(state.share()) } { std.sys.Fs.rename("/a", "/b")? }
+        assert std.sync.Shared.with_mutex(state) { mut t => t.is_torn }
+    }
+}
