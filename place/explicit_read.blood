@@ -15,7 +15,11 @@ pub fn of_kind(kind: str, v: std.json.Value, mut pool: Pool) -> Value fails { Wr
         "Axes" => .Axes(bits(v, AXES)?)
         "BinaryString" => .BinaryString(base64(v)?)
         "Bool" => .Bool(v.as_bool() ?? fail wrong("true or false", v))
-        "BrickColor" => .BrickColor(whole(v, 0, 65535)?.to_u16())
+        "BrickColor" => {
+            let n = whole(v, 0, 65535)?.to_u16()
+            if brick_color(n) is .None { fail wrong("the number of a BrickColor", v) }
+            .BrickColor(n)
+        }
         "CFrame" => .CFrame(cframe(v)?)
         "Color3" => .Color3(vector3(v)?)
         "Color3uint8" => .Color3uint8(rgb(v)?)
@@ -40,6 +44,10 @@ pub fn of_kind(kind: str, v: std.json.Value, mut pool: Pool) -> Value fails { Wr
             .NumberSequence(points)
         }
         "PhysicalProperties" => .PhysicalProperties(physics(v)?)
+        "Ray" if v.is_array() => {
+            let both = pair(v)?
+            .Ray(Region3 { min: vector3(both.0)?, max: vector3(both.1)? })
+        }
         "Ray" => .Ray(Region3 { min: vector3(member(v, "origin")?)?, max: vector3(member(v, "direction")?)? })
         "Rect" => {
             let both = pair(v)?
@@ -92,8 +100,12 @@ pub fn of_kind(kind: str, v: std.json.Value, mut pool: Pool) -> Value fails { Wr
         }
         "UniqueId" => .UniqueId(unique(text(v)?) ?? fail wrong("32 hexadecimal digits", v))
         "MaterialColors" => {
-            let colors: Vec<Rgb> = []
-            for name in MATERIALS { colors.push(rgb(member(v, name)?)?) }
+            let .Object { keys, values } = v else { fail wrong("an object of colors", v) }
+            let colors = MATERIAL_COLORS.to_vec()
+            for i in 0..keys.len() {
+                let at = std.slice.find_index(MATERIALS) { m => m == keys[i] } ?? fail Wrong { text: "there is no material ${keys[i]} that has a color" }
+                colors[at] = rgb(values[i])?
+            }
             .MaterialColors(colors)
         }
         "SecurityCapabilities" => .SecurityCapabilities(v.as_u64() ?? fail wrong("a whole number", v))
@@ -153,8 +165,16 @@ priv fn double(v: std.json.Value) -> f64 fails { Wrong } {
 priv fn float(v: std.json.Value) -> f32 fails { Wrong } { double(v)?.to_f32() }
 
 priv fn base64(v: std.json.Value) -> Vec<u8> fails { Wrong } {
-    let said = std.bytes.of_str(text(v)?)
-    std.enc.base64_decode_vec(said, .Standard) catch { std.Malformed { .. } => fail wrong("base64", v) }
+    from_base64(text(v)?) ?? fail wrong("base64", v)
+}
+
+/// The bytes that `said` stands for. The `=` at its end may be missing.
+pub fn from_base64(said: [u8]) -> Option<Vec<u8>> {
+    let padded = said.to_vec()
+    if said.len % 4 != 0 && !said.ends_with("=") {
+        for _ in 0..4 - said.len % 4 { padded.push('=') }
+    }
+    .Some(std.enc.base64_decode_vec(padded, .Standard) catch { std.Malformed { .. } => { return .None } })
 }
 
 priv fn bits(v: std.json.Value, names: [str]) -> u8 fails { Wrong } {
@@ -217,7 +237,7 @@ priv fn physics(v: std.json.Value) -> Option<Physics> fails { Wrong } {
         elasticity: float(member(v, "elasticity")?)?
         friction_weight: float(member(v, "frictionWeight")?)?
         elasticity_weight: float(member(v, "elasticityWeight")?)?
-        acoustic_absorption: if v.get_view("acousticAbsorption") is .Some(x) { float(x)? } else { 1.0 }
+        acoustic_absorption: float(member(v, "acousticAbsorption")?)?
     })
 }
 
