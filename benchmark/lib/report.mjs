@@ -37,7 +37,7 @@ function summary(results) {
 				if (id === "watch") continue;
 				const cells = order.flatMap(k => {
 					const r = entry.scenarios[k];
-					if (!r) return ["—", "—"];
+					if (!r || entry.untimed) return ["—", "—"];
 					return r.complete && r.right ? [s(r.wall.median), s(r.cpu.median)] : ["not a time", "—"];
 				});
 				const full = entry.scenarios.full;
@@ -47,7 +47,7 @@ function summary(results) {
 				};
 				const idle = vr.watch?.find(x => x.compiler === id && x.edit === "idle");
 				const verdicts = [...new Set(Object.keys(entry.scenarios).map(k => verdict(entry, k)))];
-				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
+				lines.push(`| ${size} | ${variant} | ${results.versions[id].label} | ${cells.join(" | ")} | ${full?.complete && full.right && !entry.untimed ? mib(full.rss.median) : "—"} | ${watch("leaf")} | ${watch("hub")} | ${watch("hubType")} | ${idle ? percent(idle.share) : "—"} | ${verdicts.join("; ")} |`);
 			}
 		}
 	}
@@ -85,9 +85,9 @@ export function writeReport(results) {
 				for (const scenario of Object.keys(entry.scenarios)) {
 					const r = entry.scenarios[scenario];
 					// A time counts only when the build finished and its output is right.
-					const counted = r.complete && r.right;
+					const counted = r.complete && r.right && !entry.untimed;
 					lines.push(
-						`| ${results.versions[id].label} | ${SCENARIOS[scenario] ?? scenario} | ${counted ? range(r.wall) : "not a time"} | ${counted ? range(r.cpu) : "—"} | ${counted ? range(r.rss, mib) : "—"} | ${verdict(entry, scenario)} |`,
+						`| ${results.versions[id].label} | ${SCENARIOS[scenario] ?? scenario} | ${counted ? range(r.wall) : entry.untimed ? "not timed" : "not a time"} | ${counted ? range(r.cpu) : "—"} | ${counted ? range(r.rss, mib) : "—"} | ${verdict(entry, scenario)} |`,
 					);
 				}
 			}

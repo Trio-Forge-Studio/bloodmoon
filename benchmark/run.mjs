@@ -14,6 +14,8 @@
 //   --no-install                 do not install or build anything missing
 //   --seed N                     the generator's seed (default: 1)
 //   --out NAME                   name of the result files (default: the date and sizes)
+//   --untimed a,b                compilers built only for the output others are compared with: once
+//                                for each state of the source, never timed, no watch mode, no Lune
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -35,6 +37,7 @@ const option = (name, fallback) => {
 };
 const flag = name => args.includes(`--${name}`);
 const list = (name, fallback) => (option(name) ?? fallback).split(",").filter(Boolean);
+const untimed = new Set(list("untimed", ""));
 
 const sizes = list("sizes", "small");
 const runs = Number(option("runs", "5"));
@@ -196,18 +199,20 @@ for (const size of sizes) {
 				if (scenario === "hub" || scenario === "hubType") state.hub = (r % 2) + 1;
 				state.typed = scenario === "hubType";
 				for (const c of here) {
+					// Untimed: its output for this state is all that is wanted of it.
+					if (untimed.has(c.id) && refSnapshots.has(`${c.id}|${key()}`)) continue;
 					setState(c, state.leaf, state.hub);
 					const result = await buildOnce(c, scenario);
 					(timed[c.id][scenario] ??= []).push(result);
 				}
-				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
+				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.filter(c => !untimed.has(c.id)).map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
 			}
 			// Back to the original source, built, before the next scenario.
 			if (scenario === "leaf" || scenario === "hub" || scenario === "hubType") {
 				state.leaf = 0;
 				state.hub = 0;
 				state.typed = false;
-				for (const c of here) {
+				for (const c of here.filter(c => !untimed.has(c.id))) {
 					setState(c, 0, 0);
 					await buildOnce(c, "settle");
 				}
@@ -215,7 +220,7 @@ for (const size of sizes) {
 		}
 
 		for (const c of compilers) {
-			const entry = (vr[c.id] = { reference: c.reference, warmup: warm[c.id], scenarios: {} });
+			const entry = (vr[c.id] = { reference: c.reference, warmup: warm[c.id], scenarios: {}, ...(untimed.has(c.id) && { untimed: true }) });
 			for (const [scenario, list] of Object.entries(timed[c.id])) {
 				const ok = list.every(r => r.code === 0);
 				const checks = list.map(r => r.check).filter(Boolean);
@@ -232,9 +237,9 @@ for (const size of sizes) {
 					runs: list,
 				};
 			}
-			if (flag("lune")) entry.lune = runLune(projects[`${variant}/${c.id}`]);
+			if (flag("lune") && !untimed.has(c.id)) entry.lune = runLune(projects[`${variant}/${c.id}`]);
 		}
-		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch), projects, variant, edits, runs, originals });
+		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch && !untimed.has(c.id)), projects, variant, edits, runs, originals });
 	}
 	results.machine.loadAfter = load();
 	results.machine.busiestAfter = busiest();
