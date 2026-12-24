@@ -9,10 +9,16 @@ node benchmark/run.mjs                        # the small size, every compiler, 
 node benchmark/run.mjs --sizes small,medium,large --runs 5 --watch --lune
 node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference is added
 node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
+node benchmark/run.mjs --slot ~/dev/bm-slot.sh ...   # on a machine shared with other threads that build
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
 The results go to `benchmark/results/NAME.json` and `NAME.md`.
+
+With `--slot`, each warm-up, each round of a scenario (one build by each compiler) and each watcher
+waits for a `measure` turn of that script: the builds of the other threads end first, and new ones
+wait for it. Builds that are not timed (back to the original source) take a `build` turn. Each turn
+stays short, a few minutes at most on the large game, so the others are not kept waiting long.
 
 ## The check before a merge
 

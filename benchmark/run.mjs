@@ -16,6 +16,8 @@
 //   --out NAME                   name of the result files (default: the date and sizes)
 //   --untimed a,b                compilers built only for the output others are compared with: once
 //                                for each state of the source, never timed, no watch mode, no Lune
+//   --slot PATH                  take turns of a shared machine through this script (bm-slot.sh):
+//                                each warm-up, each round of a scenario and each watcher alone
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -29,6 +31,7 @@ import { generate, SIZES } from "./generator/generate.mjs";
 import { runLune } from "./lune/run.mjs";
 import { watchRuns } from "./lib/watch.mjs";
 import { writeReport } from "./lib/report.mjs";
+import { slots } from "./lib/slot.mjs";
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -57,6 +60,7 @@ function fail(message) {
 }
 
 const log = (...m) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...m);
+const slot = slots(option("slot"), log);
 
 // 1. What is pinned.
 if (!flag("no-install")) {
@@ -77,7 +81,7 @@ const results = {
 	started: new Date().toISOString(),
 	machine: machine(),
 	versions,
-	settings: { sizes, runs, scenarios, seed, variants, compilers: chosen.map(c => c.id) },
+	settings: { sizes, runs, scenarios, seed, variants, compilers: chosen.map(c => c.id), slot: Boolean(option("slot")) },
 	sizes: {},
 };
 
@@ -186,7 +190,7 @@ for (const size of sizes) {
 		const warm = {};
 		for (const c of compilers) {
 			setState(c, 0, 0);
-			warm[c.id] = await buildOnce(c, "full");
+			warm[c.id] = await slot("measure", `${variant} ${c.id} warm-up`, () => buildOnce(c, "full"));
 			log(`  ${variant} ${c.id}: warm-up ${warm[c.id].wall.toFixed(2)}s exit ${warm[c.id].code}, ${warm[c.id].luauFiles} Luau files`);
 		}
 
@@ -198,13 +202,15 @@ for (const size of sizes) {
 				if (scenario === "leaf") state.leaf = (r % 2) + 1;
 				if (scenario === "hub" || scenario === "hubType") state.hub = (r % 2) + 1;
 				state.typed = scenario === "hubType";
-				for (const c of here) {
-					// Untimed: its output for this state is all that is wanted of it.
-					if (untimed.has(c.id) && refSnapshots.has(`${c.id}|${key()}`)) continue;
-					setState(c, state.leaf, state.hub);
-					const result = await buildOnce(c, scenario);
-					(timed[c.id][scenario] ??= []).push(result);
-				}
+				await slot("measure", `${variant} ${scenario} run ${r + 1}`, async () => {
+					for (const c of here) {
+						// Untimed: its output for this state is all that is wanted of it.
+						if (untimed.has(c.id) && refSnapshots.has(`${c.id}|${key()}`)) continue;
+						setState(c, state.leaf, state.hub);
+						const result = await buildOnce(c, scenario);
+						(timed[c.id][scenario] ??= []).push(result);
+					}
+				});
 				log(`  ${variant} ${scenario} run ${r + 1}/${runs}: ${here.filter(c => !untimed.has(c.id)).map(c => `${c.id} ${timed[c.id][scenario].at(-1).wall.toFixed(2)}s`).join(", ")}`);
 			}
 			// Back to the original source, built, before the next scenario.
@@ -212,10 +218,12 @@ for (const size of sizes) {
 				state.leaf = 0;
 				state.hub = 0;
 				state.typed = false;
-				for (const c of here.filter(c => !untimed.has(c.id))) {
-					setState(c, 0, 0);
-					await buildOnce(c, "settle");
-				}
+				await slot("build", `${variant} back to the original source`, async () => {
+					for (const c of here.filter(c => !untimed.has(c.id))) {
+						setState(c, 0, 0);
+						await buildOnce(c, "settle");
+					}
+				});
 			}
 		}
 
@@ -239,7 +247,7 @@ for (const size of sizes) {
 			}
 			if (flag("lune") && !untimed.has(c.id)) entry.lune = runLune(projects[`${variant}/${c.id}`]);
 		}
-		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch && !untimed.has(c.id)), projects, variant, edits, runs, originals });
+		if (flag("watch")) vr.watch = await watchRuns({ compilers: compilers.filter(c => c.watch && !untimed.has(c.id)), projects, variant, edits, runs, originals, slot });
 	}
 	results.machine.loadAfter = load();
 	results.machine.busiestAfter = busiest();
