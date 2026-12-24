@@ -1,13 +1,11 @@
 # Which parts of Roblox exist in `bloodmoon test`
 
-Findings before building `testing/luau/roblox/`. Counted on 24 December 2026 over the 80 public projects.
-
 ## What was counted
 
+On 24 December 2026, over the 80 public projects.
 Every `*.spec.ts(x)` and `*.test.ts(x)` outside `node_modules`: 330 files, 176 `.ts` and 154 `.tsx`. For each one,
 TypeScript's checker named every Roblox global, service, class and member in the spec and in all project modules it
 imports. The Luau of the packages it needs was searched by text for services, classes and globals.
-
 - 156 files are from one project and **say themselves that they need Studio**: all their 932 tests are skipped when
   not in Roblox, because they measure the layout of a mounted interface. They are not in the counts below.
 - That leaves **174 files**: 119 with TestEZ, Jest or lunit, 25 more of that same project, and 30 with vitest,
@@ -27,17 +25,7 @@ what the spec itself names and what runs when a module loads. The truth is betwe
 | + interface classes, without layout | 158 | 173 |
 | Never here: layout, text sizes, physics, paths, network, badges | 174 | 174 |
 
-So for **about 158 of 174 (91 %) every name they reach can be there without Roblox**, which is 48 % of all 330. It is
-a count of names, not of tests that passed. No single part opens much alone.
-
-### What this says about the order
-
-1. **The tree comes before everything.** What roblox-ts writes for an `import` is `TS.import(script, script.Parent, "x")`,
-   and `RuntimeLib` calls `game:GetService("RunService")` when it loads. Only a spec that imports nothing runs without
-   it. Every package does `require(script.Parent.x)` too. The command has to give the tree of the Rojo project.
-2. **Getting a service must work even when we have nothing of it.** The large step at "usual services" is mostly
-   packages that say `local X = game:GetService("X")` at the top and never use it in the test (React does so with
-   `HttpService` and `CollectionService`). So `GetService` gives an object for each real service, and only the *member* that is missing raises.
+So for **about 158 of 174 (91 %) every name they reach can be there without Roblox**. It is a count of names, not of tests that passed.
 
 ## Each part
 
@@ -52,9 +40,9 @@ a count of names, not of tests that passed. No single part opens much alone.
 | `RunService` | stand-in | The events fire each frame, `IsServer`, `IsClient` as the command says; `BindToRenderStep` on the client |
 | `Vector2`, `UDim`, `UDim2`, `Color3`, `Rect`, `NumberRange`, sequences, `TweenInfo` | real | Components are float32, as Roblox has them |
 | `Vector3`, `vector` | nearly real | Same numbers; see "Vector3" |
-| `CFrame` | nearly real | Last digit of rotations, `Inverse` and `Lerp` may differ: Roblox's exact steps are not public |
+| `CFrame` | nearly real | `Angles`, `Inverse` and `Lerp` from no rotation have Roblox's digits; elsewhere the last one can differ. `lookAt` straight down, or to where it stands, raises |
 | `BrickColor` | absent, later | 2 specs use it |
-| `Random` | stand-in | The same numbers as Luau's `math.random` with that seed, which is PCG32 as Roblox's is. Whether Roblox seeds `Random` the same way is written nowhere |
+| `Random` | real | The numbers of Roblox, compared with five seeds. An interval the wrong way round is not certain |
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags | real | Children, names, order, signals |
@@ -65,9 +53,9 @@ a count of names, not of tests that passed. No single part opens much alone.
 | `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
 | `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent. JSON of Roblox types, holes and infinity raises |
 | `CollectionService` | real | |
-| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, in `Workspace` only |
+| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health. `Died` never fires by itself: what makes Roblox fire it are the physics, and a Humanoid alone in a model does not die there either |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
-| `TweenService` | stand-in | By the clock, before `PreAnimation`. `Exponential`, `Elastic` and `Back` are the usual formulas, not checked. Raise: `Bezier`, `Spring`, booleans and enums, a delay with repeats |
+| `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums, a delay with repeats |
 | `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
 | Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
@@ -119,7 +107,7 @@ goes nowhere, and `InvokeServer` waits for ever, which the runner names. What a 
 `database.luau` is an excerpt of `place/classes.blood` in the same form: the texts `USUAL_DEFAULTS`, `CLASSES` and `ENUMS`. A function
 in Blood that writes these three, unchanged, as `return { usual = "...", classes = { "..." }, enums = { "..." } }` replaces
 it (about 505 KB for all); `classes.luau` reads a class when it is asked for. The database has no methods, events or callbacks:
-`names.luau` has them from `@rbxts/types`, with the old names of enum items.
+`names.luau` has them from `@rbxts/types` and Roblox's published list of its API, with the old names of enum items.
 
 ## What a spec file costs
 
@@ -135,14 +123,27 @@ looks, and a world that is done with is collected. CPU time and memory, a tree o
 With all of the database (505 KB) the last two do not change, and loading takes about 15 ms more. The spec has to be found by
 `world.find_source`: going through the whole tree makes all of it, 9 ms a file.
 
-## Guessed, and wrong without a word if the guess is
+## What Studio said
 
-- **Easing curves** `Exponential`, `Elastic`, `Back`: the usual formulas.
-- **`CharacterAdded` and `CharacterRemoving`** fire at once when `Player.Character` is set, the second for the one before.
-- **`Humanoid.Died`** fires at once when `Health` becomes 0, once; Roblox may do it a frame later.
-- The numbers of `Random`, and that the last connected function runs first.
+`studio/questions.luau` and `studio/player.rbxlx` asked, `studio/results/` has the answers, and `tests/roblox_studio_tests.luau` asks the
+stand-ins the same and compares line by line. Everything is the same but what the test lists. Not expected before:
 
-## To check in Studio
+- **What the engine throws has no place in front**, `x is not a valid member of Part "Part"`; what Luau throws has, `Script:3: invalid argument`.
+- `Connect(nil)` only prints. A boolean property takes a number, a callback anything, an attribute an Instance.
+- Bindables refuse a key that is neither text nor number. JSON writes infinity as `{"m":null,"t":"numeric","v":"inf"}`, a Vector3 as `null`.
+- Whole numbers round half away from zero, also in `UDim2:Lerp`, but `UDim2.fromOffset` cuts off.
+- `Elastic` is `sin(13π/2 · t) · 2^(10(t − 1))`. `CharacterRemoving` fires while `Character` is still the old one.
 
-`testing/notes/studio/questions.luau` prints what is not written anywhere: the numbers of `Random`, texts of `tostring` and errors, the order
-of connections, easing curves, rounding, attributes, what bindables do to tables, names of new instances.
+**Cannot be done:** the `-0` in `tostring(Vector3.new(0, -0, 0))`, see "Vector3".
+
+## Still guessed
+
+`studio/more.luau` and `studio/more.rbxlx` ask these; they have not run yet. Until then ours may be wrong without a word:
+
+- the digits of `Linear`, `Sine`, `Quad` to `Quint`, and of `Lerp` between two rotations; `NextInteger` with the larger number first;
+- texts: assigning to other types than Vector2 and Vector3, NaN and infinity in other types than Vector2, a property given a wrong type
+  (all but CFrame and enums), sequences that begin or end wrongly, `Parent`, `Create` of a tween, attributes of a dictionary or a function;
+- a property of 32 bits given a number too large; `Connected` of what `Connect(nil)` gives; names of new instances that were not asked;
+- `PlayerRemoving` before `CharacterRemoving` when a player leaves; tweens that run in a world which is not playing.
+
+Raises until it is known: 0 for a boolean property, a callback that is no function, a tween with delay and repeats, JSON of other Roblox types.
