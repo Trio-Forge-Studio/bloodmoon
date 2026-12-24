@@ -115,7 +115,10 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
+| `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
+| `@typescript-eslint/no-unsafe-function-type` | error | | | |
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
+| `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
 | `no-ex-assign` | error | | | |
@@ -170,6 +173,9 @@ same, also in its spaces.
   without its type `a` may get another. None for `const a: number = 2` and the like either: without its type
   `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
   `any`.
+- `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
+  whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
+  code would do something else. None for a type of the program's own that it declares for all files.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
 - `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
