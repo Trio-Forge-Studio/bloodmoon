@@ -56,6 +56,15 @@ pub enum Kind {
     Evolving { elem: u32 }
 }
 
+/// `check extends bound ? yes : no`.
+@derive(Copy)
+pub struct CondParts {
+    pub check: u32
+    pub bound: u32
+    pub yes: u32
+    pub no: u32
+}
+
 @derive(Copy, Eq)
 pub enum Casing { Upper, Lower, Capital, Uncapital }
 
@@ -241,6 +250,8 @@ pub struct Types {
     pub here: u64 = 0
     /// By a union with `undefined` or `null`: what it is without them, when that has a name.
     pub without: Map<u32, u32> = Map.new()
+    /// The parts of conditional types that an error spells out.
+    pub split: Map<u32, CondParts> = Map.new()
     /// Show what types are made of, whatever they are called.
     pub plain: bool = false
     /// Say what aliases stand for.
@@ -772,11 +783,15 @@ priv fn Types.show_at(t: Types, id: u32, depth: u64) -> str {
         .Keyof(of) => "keyof ${t.show_at(of, next)}"
         .Access { object, index } => {
             let held = t.show_at(object, next)
-            let joined = t.kinds[object] is .Inter(_) | .Keyof(_) && t.branded(object) is .None
+            let joined = t.kinds[object] is .Inter(_) | .Keyof(_) && t.branded(object) is .None && t.named(object) is .None
             if joined { held = "($held)" }
             "$held[${t.show_at(index, next)}]"
         }
-        .Cond { .. } => "a conditional type"
+        .Cond { .. } => if t.split.get_view(id) is .Some(p) {
+            "${t.show_at(p.check, next)} extends ${t.show_at(p.bound, next)} ? ${t.show_at(p.yes, next)} : ${t.show_at(p.no, next)}"
+        } else {
+            "a conditional type"
+        }
         .Tpl { texts, types } => {
             let out = "`${texts[0]}"
             for i in 0..types.len() { out.push("$${${t.show_at(types[i], next)}}${texts[i + 1]}") }
