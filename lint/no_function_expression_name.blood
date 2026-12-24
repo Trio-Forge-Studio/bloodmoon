@@ -1,0 +1,25 @@
+namespace lint
+
+/// `roblox-ts/no-function-expression-name`: `const f = function name() {}`. The fix takes the name
+/// out. The plugin means to keep one that is used, but looks for it among what the function itself
+/// declares. Here a function that calls itself by its name keeps it.
+priv fn no_function_expression_name(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Func { kind: .Expr, name: .Some(name), .. } = a.nodes[id].data else { return }
+    let .Ident(own) = a.nodes[name].data else { return }
+    let end = a.nodes[name].end
+    let fix: Option<Edit> = if uses_own(a, id, own) { .None } else { .Some(Edit { start: name_start(a, id, name), end, text: "" }) }
+    l.report(a, name, "Function expression names are not supported!", fix)
+}
+
+/// Where to begin taking out the name of the function `id`: at the character before it, which the
+/// plugin takes whatever it is. Not the `*` of `function*name`, the end of a comment, or the line
+/// break that ends one.
+priv fn name_start(a: syntax.Ast, id: u32, name: u32) -> u32 {
+    let text = a.files[a.file_of(id)].text
+    let start = a.nodes[name].start
+    let before = start - 1
+    while text.byte(before.to_u64()) >= 128 && text.byte(before.to_u64()) < 192 { before -= 1 }
+    let c = syntax.char_at(text, before.to_u64()).0
+    let goes = is_space(c) && !(syntax.is_line_break(c) && text[a.nodes[id].start..before].contains("//"))
+    if goes { before } else { start }
+}

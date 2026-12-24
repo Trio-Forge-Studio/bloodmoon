@@ -1,0 +1,116 @@
+namespace lint
+
+/// `roblox-ts/no-unsupported-syntax`: labels, regular expressions, `globalThis`, `.prototype`, and
+/// `...` where something is taken apart, which the roblox-ts of today compiles.
+priv fn no_unsupported_syntax(mut l: Look, a: syntax.Ast, id: u32) {
+    let start = a.nodes[id].start
+    match a.nodes[id].data {
+        .Refused { why, kids } => {
+            if why == rbxts.NO_REGEX { l.report(a, id, "Regex literals are not supported in roblox-ts", .None) }
+            if why == rbxts.NO_LABELED_STATEMENT {
+                // One without anything in it is the label that `break` goes to.
+                if kids.len() == 1 { l.report(a, id, "`label` is not supported in roblox-ts.", .None) }
+                let word = a.first_word(id)
+                l.global_this(a.files[l.file].text[word.0..word.1], word.0, word.1)
+            }
+        }
+        .Spread(_) => {
+            if a.nodes[a.parent(id)].data is .Array(_) | .Object(_) && is_taken_apart(a, a.parent(id)) { l.report(a, id, NO_REST, .None) }
+        }
+        .PatItem { rest: true, init: .None, .. } => l.report(a, id, NO_REST, .None)
+        .Ident(name) => {
+            if name != "globalThis" || is_tag(a, id) { return }
+            let (end, twice) = as_eslint(a, id)
+            l.global_this(name, start, end)
+            if twice { l.global_this(name, start, end) }
+        }
+        .Member { name, .. } => {
+            if is_tag(a, id) { return }
+            let place = member_name(a, id)
+            l.global_this(name, place.0, place.1)
+            if name == "prototype" && !is_type_name(a, id) { l.report_at(place.0, place.1, NO_PROTOTYPE, .None) }
+        }
+        .TName { name, .. } => l.global_this(name, start, start + name.len().to_u32())
+        .TQualified { space, name, .. } => {
+            let place = a.after_dot(space, name)
+            l.global_this(name, place.0, place.1)
+            if name == "prototype" && is_heritage(a, id) { l.report_at(place.0, place.1, NO_PROTOTYPE, .None) }
+        }
+        .TElem { name, rest, .. } => l.word_from(a, id, name, if rest { 3 } else { 0 })
+        .TPred { name, .. } => l.word_from(a, id, name, 0)
+        .TAsserts { name, .. } => l.word_from(a, id, name, 7)
+        _ => {}
+    }
+}
+
+const NO_REST: str = "Operator `...` is not supported for destructuring!"
+const NO_PROTOTYPE: str = "`.prototype` is not supported in roblox-ts."
+
+/// Reports the name at `start..end` when it is `globalThis`.
+priv fn Look.global_this(mut l: Look, name: str, start: u32, end: u32) {
+    if name == "globalThis" { l.report_at(start, end, "`globalThis` is not supported in roblox-ts.", .None) }
+}
+
+/// The same for the first name of the node `id` behind its first `past` bytes.
+priv fn Look.word_from(mut l: Look, a: syntax.Ast, id: u32, name: str, past: u32) {
+    let start = a.next_from(id, a.nodes[id].start + past)
+    l.global_this(name, start, start + name.len().to_u32())
+}
+
+/// Whether the literal `id` is a pattern: something is taken apart into what it names.
+priv fn is_taken_apart(a: syntax.Ast, id: u32) -> bool {
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Assign { op: .Set, left, .. } => left == id
+        .ForOf { init, .. } => init == id
+        .Array(_) | .Object(_) | .Spread(_) => is_taken_apart(a, up)
+        .Prop { value, .. } => value == id && is_taken_apart(a, up)
+        _ => false
+    }
+}
+
+/// Where the name `id` ends for ESLint, which counts its type in, and whether there are two of them
+/// at one place: `{ a }` is `{ a: a }`.
+priv fn as_eslint(a: syntax.Ast, id: u32) -> (u32, bool) {
+    let end = a.nodes[id].end
+    let up = a.parent(id)
+    match a.nodes[up].data {
+        .Short(_) => (end, true)
+        .ShortInit { name, .. } => (end, name == id)
+        .Specifier { from, .. } => (end, from is .None)
+        .PatItem { key: .None, name, rest: false, .. } => (end, name == id && a.nodes[a.parent(up)].data is .ObjPat(_))
+        .Param { name, ty, opt, rest: false, .. } => {
+            if name != id { return (end, false) }
+            if ty is .Some(t) { (a.nodes[t].end, false) } else { (if opt { a.next_mark(id) + 1 } else { end }, false) }
+        }
+        .Decl { name, ty: .Some(ty), .. } => (if name == id { a.nodes[ty].end } else { end }, false)
+        _ => (end, false)
+    }
+}
+
+/// Where the name behind the dot of the member access `id` stands, also one written with escapes.
+pub fn member_name(a: syntax.Ast, id: u32) -> (u32, u32) {
+    let .Member { object, opt, .. } = a.nodes[id].data else { return (a.nodes[id].start, a.nodes[id].end) }
+    (a.next_from(id, a.next_mark(object) + if opt { 2 } else { 1 }), a.nodes[id].end)
+}
+
+/// The outermost `a.b.c` that begins with `id`.
+priv fn dotted(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { object, .. } && object == at { at = a.parent(at) }
+    at
+}
+
+/// Whether the tag of an element begins with `id`. ESLint has names of another kind there.
+priv fn is_tag(a: syntax.Ast, id: u32) -> bool {
+    let at = dotted(a, id)
+    a.nodes[a.parent(at)].data is .Jsx { tag, .. } && tag == at
+}
+
+/// Whether `id` is in the name of a type or of a namespace, where a dot is no member access.
+priv fn is_type_name(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(dotted(a, id))].data {
+        .TTypeof { .. } | .TQualified { .. } | .ImportAlias { .. } => true
+        _ => false
+    }
+}

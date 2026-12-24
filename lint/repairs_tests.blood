@@ -174,3 +174,131 @@ test "a const assertion stands without parentheses, and apart from the words bes
         ])
     }
 }
+
+test "fixes of loops keep parentheses, lists and comments" {
+    provide { std.sys.Host } {
+        let head = "declare const o: { a: number };\nlet key: string;\nlet async: string;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-for-in", head, [
+            pair("for (key in o) {}", "for (key of o) {}"),
+            pair("for ((key) in (o)) {}", "for ((key) of (o)) {}"),
+            pair("for ((key)in(o)) {}", "for ((key)of(o)) {}"),
+            pair("for (const k in (o)) {}", "for (const k of (o)) {}"),
+            pair("for (const k in key, o) {}", "for (const k of (key, o)) {}"),
+            pair("for (const k /* a in b */ in /* o */ o) {}", "for (const k /* a in b */ of /* o */ o) {}"),
+            pair("for (const k // why\nin o) {}", "for (const k // why\nof o) {}"),
+            left("for (async in o) {}")
+        ])
+    }
+}
+
+test "a colon becomes a dot where a name follows" {
+    provide { std.sys.Host } {
+        let head = "declare const made: Instance;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-implicit-self", head, [
+            pair("game:GetService(\"Players\");", "game.GetService(\"Players\");"),
+            pair("game:Workspace.Destroy();", "game.Workspace.Destroy();"),
+            pair("game:/* why */Destroy();", "game./* why */Destroy();"),
+            pair("game // why\n:Destroy()", "game // why\n.Destroy()"),
+            left(";game:(made.Destroy)();"),
+            left("game:((made.Destroy()));"),
+            left("game:(made?.FindFirstChild(\"a\"))!.Destroy();"),
+            left("game:new Instance(\"Part\").Destroy();"),
+            left("game:\"text\".size();")
+        ])
+    }
+}
+
+test "a function that uses its name keeps it" {
+    provide { std.sys.Host } {
+        let head = "declare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-function-expression-name", head, [
+            pair("use(function name() {});", "use(function() {});"),
+            pair("use(function*name() {});", "use(function*() {});"),
+            pair("use(function/* a */name() {});", "use(function/* a */() {});"),
+            pair("use(function // why\nname() {});", "use(function // why\n() {});"),
+            pair("use(function\nname() {});", "use(function() {});"),
+            pair("use(function name() { return () => { const name = 1; return name; }; });", "use(function() { return () => { const name = 1; return name; }; });"),
+            pair("use(function name() { return { name: 1 }.name; });", "use(function() { return { name: 1 }.name; });"),
+            left("use(function name(n: number): number { return n <= 1 ? 1 : n * name(n - 1); });"),
+            left("use(function name() { return () => name; });"),
+            left("use(function name() { return { name }; });"),
+            left("use(function name(a = name) {});"),
+            left("use(function name() { const f: typeof name = use; });")
+        ])
+    }
+}
+
+test "private names lose their sign only when the plain one is free" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        assert repairs(library, "roblox-ts/no-private-identifier", "export function all() {", [
+            pair("class One { #x = 1; f() { return this.#x; } }", "class One { private x = 1; f() { return this.x; } }"),
+            pair("class Two { static #new = 1; #y = 1; }", "class Two { static #new = 1; private y = 1; }"),
+            left("class Three { #x = 1; x = 2; }"),
+            left("abstract class Four { abstract #x: number; }")
+        ])
+        assert repairs(library, "roblox-ts/no-private-identifier", "interface Both { x: number }\nclass Both { #x = 1; }\nexport function all() {", [])
+        assert repairs(library, "roblox-ts/no-private-identifier", "interface Open { [key: string]: unknown }\nclass Open { #x = 1; }\nexport function all() {", [])
+    }
+}
+
+test "any becomes unknown where that means the same" {
+    provide { std.sys.Host } {
+        let head = "interface Named { a: number }\nexport function all(value: Named, text: string) {"
+        assert repairs(bloodmoon.installed()?, "roblox-ts/no-any", head, [
+            pair("const a: any = value;", "const a: unknown = value;"),
+            pair("const b = value as any as string;", "const b = value as unknown as string;"),
+            pair("const c = (list: any, ...more: any[]): any => list;", "const c = (list: unknown, ...more: unknown[]): unknown => list;"),
+            pair("type D = Map<any, any>;", "type D = Map<unknown, unknown>;"),
+            pair("type E<T> = T extends any ? () => any : never;", "type E<T> = T extends unknown ? () => unknown : never;"),
+            pair("type F = Record<string, any>;", "type F = Record<string, unknown>;"),
+            left("type G = Record<any, string>;"),
+            left("type H = (value: any) => void;"),
+            left("type I<T> = T extends (...args: any[]) => void ? 1 : 2;"),
+            left("type J = new (value: any) => Named;"),
+            left("type K = { (value: any): void; [key: any]: number };"),
+            left("type L = Named[any];"),
+            left("type M = `a$${any}`;"),
+            left("type N = { [K in any]: 1 };"),
+            left("type O = any extends string ? 1 : 2;"),
+            left("function p<T extends string = any>(value: T) {}"),
+            left("const q: number = value as any;"),
+            left("print(value as any, <any>text);")
+        ])
+    }
+}
+
+test "tuples become arrays where the function is at hand" {
+    provide { std.sys.Host } {
+        let library = bloodmoon.installed()?
+        let head = "declare const given: LuaTuple<[number, string]>;\ndeclare const plain: [number, string];\ndeclare const some: unknown;\ndeclare function use<T>(...args: Array<unknown>): number;\ninterface Pairs { get(): LuaTuple<[number]> }\nexport function all() {"
+        assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", head, [
+            pair("function a(): LuaTuple<[number, string]> { return $$tuple(1, \"a\"); }", "function a(): [number, string] { return [1, \"a\"]; }"),
+            pair("function b(): LuaTuple<[number]> { return $$tuple((use(), 2)); }", "function b(): [number] { return [(use(), 2)]; }"),
+            pair("function c(): LuaTuple<[number, number]> { return $$tuple( // why\n1, // one\n2, /* two */); }", "function c(): [number, number] { return [ // why\n1, // one\n2, /* two */]; }"),
+            pair("function d(): LuaTuple<[number]> { return $$tuple<[number]>(/* one */ 1); }", "function d(): [number] { return [/* one */ 1]; }"),
+            pair("function e(): LuaTuple<[number, string]> { return plain as LuaTuple<[number, string]>; }", "function e(): [number, string] { return plain; }"),
+            pair("const f = (given) as LuaTuple<[number, string]>;", "const f = (given);"),
+            pair("const g = given /* why */ as LuaTuple<[number, string]>;", "const g = given /* why */ ;"),
+            pair("const h: LuaTuple<[number, string]> = given;", "const h: [number, string] = given;"),
+            pair("class I { get(): LuaTuple<[number]> { return $$tuple(1); } }", "class I { get(): [number] { return [1]; } }"),
+            pair("let j: LuaTuple<[number] | [string]>;", "let j: [number] | [string];"),
+            left("let k: LuaTuple<[number] | [string]>[];"),
+            left("const l = some as LuaTuple<[number]>;"),
+            left("const m = (given as unknown) as LuaTuple<[number]>;"),
+            left("const n = some as () => LuaTuple<[number]>;"),
+            left("const o = some as IterableFunction<LuaTuple<[number]>>;"),
+            left("type P = LuaTuple<[number]>;"),
+            left("use<LuaTuple<[number]>>(some);"),
+            left("class Q implements Pairs { get(): LuaTuple<[number]> { return $$tuple(1); } }"),
+            left("use((): LuaTuple<[number]> => $$tuple(1));"),
+            left("const r = () => { return $$tuple(1); };"),
+            left("function s(value: string): LuaTuple<[number]>;\nfunction s(value: number): LuaTuple<[number]>;\nfunction s(value: unknown): LuaTuple<[number]> { return $$tuple(1); }"),
+            left("let t: LuaTuple</* why */ [number]>;")
+        ])
+        assert repairs(library, "roblox-ts/no-user-defined-lua-tuple", "type LuaTuple<T> = { first: T };\nfunction $$tuple(value: number): LuaTuple<[number]> { return { first: [value] }; }\nexport function all() {", [
+            left("function a(): LuaTuple<[number]> { return $$tuple(1); }"),
+            left("let b: LuaTuple<[number]>;")
+        ])
+    }
+}
