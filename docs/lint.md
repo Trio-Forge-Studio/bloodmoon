@@ -151,6 +151,14 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
 | `unused-imports/no-unused-imports` | off | | yes | see below |
 | `unused-imports/no-unused-vars` | off | | | see below |
+| `for-direction` | error | | | |
+| `no-compare-neg-zero` | error | | | |
+| `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
+| `no-constant-condition` | error | | | `checkLoops` |
+| `no-dupe-else-if` | error | | | |
+| `no-duplicate-case` | error | | | |
+| `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
+| `no-self-assign` | error | | | `props` |
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here.
 
@@ -223,6 +231,10 @@ same, also in its spaces.
   what it reports, and there it comes to as many as it counts parts of the declaration.
 - `unused-imports/no-unused-imports`: `import a, { b }from "c"` becomes `import a from "c"`, not `import afrom "c"`. None
   between a statement that ends without a semicolon and a line that would then belong to it, such as `(a as F)()`.
+- `no-extra-boolean-cast`: after a line that ends without a semicolon, `!!(a = b) ? f() : g()` becomes
+  `;(a = b) ? f() : g()`. None for `if (!!f)` where `f` is a function or a promise that is always there and what
+  follows does not use it: the compiler refuses `if (f)`. None for `!!{ a }.a ? f() : g()` where a statement or
+  the body of an arrow function begins, which would be a block.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
@@ -237,6 +249,11 @@ same, also in its spaces.
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
    reports with, `lint/types.blood` what it can ask of types, and `Look.learn_names` who declares, reads and writes each
    name of the file. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/conditions.blood`.
+   `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
+   `lint/same_code.blood` whether two expressions are the same. ESLint's tree has no parentheses: `bare`
+   and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
    `golden/public.json`: rule, place and text of every problem.

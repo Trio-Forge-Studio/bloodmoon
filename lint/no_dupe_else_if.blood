@@ -1,0 +1,64 @@
+namespace lint
+
+/// `no-dupe-else-if`: an `else if` whose condition only holds when an earlier one of the chain does.
+priv fn no_dupe_else_if(mut l: Look, a: syntax.Ast, id: u32) {
+    let .If { cond, .. } = a.nodes[id].data else { return }
+    let .Some(first) = before_else(a, id) else { return }
+    let tested = bare(a, cond)
+    // Each of these must hold, and each does when one of its alternatives does: those that are not
+    // known to be false yet.
+    let left: Vec<Vec<Vec<u32>>> = [alternatives(a, tested)]
+    if a.nodes[tested].data is .Binary { op: .And, .. } {
+        for part in split(a, tested, .And) { left.push(alternatives(a, part)) }
+    }
+    let at: Option<u32> = .Some(first)
+    while at is .Some(above) {
+        if a.nodes[above].data is .If { cond: other, .. } {
+            let known = alternatives(a, bare(a, other))
+            for i in 0..left.len() {
+                let rest = [one.clone() for one in left[i] if !known.any({ k => covers(a, k, one) })]
+                if rest.len() == 0 {
+                    l.report(a, tested, "This branch can never execute. Its condition is a duplicate or covered by previous conditions in the if-else-if chain.", .None)
+                    return
+                }
+                left[i] = move rest
+            }
+        }
+        at = before_else(a, above)
+    }
+}
+
+/// The `if` whose `else` the statement `id` is.
+priv fn before_else(a: syntax.Ast, id: u32) -> Option<u32> {
+    let up = a.parent(id)
+    if up != id && a.nodes[up].data is .If { no: .Some(no), .. } && no == id { .Some(up) } else { .None }
+}
+
+/// What `id` is made of: it holds when, in one of the lists, everything does.
+priv fn alternatives(a: syntax.Ast, id: u32) -> Vec<Vec<u32>> { [split(a, one, .And) for one in split(a, id, .Or)] }
+
+/// The operands that `op` joins in `id`.
+priv fn split(a: syntax.Ast, id: u32, op: syntax.Op) -> Vec<u32> {
+    let at = bare(a, id)
+    if a.nodes[at].data is .Binary { op: own, left, right } && own == op {
+        let out = split(a, left, op)
+        out.append_move(split(a, right, op))
+        return out
+    }
+    [at]
+}
+
+/// Whether all of `known` is among `parts`, so that it holds when they do.
+priv fn covers(a: syntax.Ast, known: Vec<u32>, parts: Vec<u32>) -> bool { known.all { k => parts.any({ p => same_test(a, k, p) }) } }
+
+/// Whether two conditions are written alike, but for the sides of `||` and `&&`.
+priv fn same_test(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let left = bare(a, x)
+    let right = bare(a, y)
+    if a.nodes[left].data is .Binary { op, left: x1, right: x2 } && (op == syntax.Op.Or || op == syntax.Op.And) {
+        let .Binary { op: other, left: y1, right: y2 } = a.nodes[right].data else { return false }
+        if op != other { return false }
+        return (same_test(a, x1, y1) && same_test(a, x2, y2)) || (same_test(a, x1, y2) && same_test(a, x2, y1))
+    }
+    same_code(a, left, right)
+}

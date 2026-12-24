@@ -1,0 +1,110 @@
+namespace lint
+
+/// `for-direction`: a loop whose counter runs away from where its condition ends it.
+priv fn for_direction(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .For { cond: .Some(cond), update: .Some(update), body, .. } = a.nodes[id].data else { return }
+    let .Binary { op, left, right } = a.nodes[bare(a, cond)].data else { return }
+    // Which way the left side must not go.
+    let wrong = match op {
+        .Lt | .Le => -1.0
+        .Gt | .Ge => 1.0
+        _ => { return }
+    }
+    for (side, way) in [(left, wrong), (right, -wrong)] {
+        let .Ident(counter) = a.nodes[bare(a, side)].data else { continue }
+        let steps: Vec<u32> = []
+        add_steps(a, update, counter, mut steps)
+        if steps.len() != 1 || way_of(a, c, steps[0]) != way { continue }
+        // Up to the parenthesis before the body.
+        l.report_at(a.nodes[id].start, a.nodes[body].full, "The update clause in this loop moves the variable in the wrong direction.", .None)
+    }
+}
+
+/// Adds what changes `counter` in `id`, which may be several expressions with commas between them.
+priv fn add_steps(a: syntax.Ast, id: u32, counter: str, mut out: Vec<u32>) {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Binary { op: .Comma, left, right } => {
+            add_steps(a, left, counter, mut out)
+            add_steps(a, right, counter, mut out)
+        }
+        .Step { expr, .. } | .Assign { left: expr, .. } => {
+            if a.nodes[bare(a, expr)].data is .Ident(name) && name == counter { out.push(at) }
+        }
+        _ => {}
+    }
+}
+
+/// 1 for a step up, -1 for one down, and 0 when nobody can tell.
+priv fn way_of(a: syntax.Ast, c: check.Checker, id: u32) -> f64 {
+    match a.nodes[id].data {
+        .Step { up, .. } => if up { 1.0 } else { -1.0 }
+        .Assign { op, right, .. } => {
+            let .Some(by) = number_known(a, c, right, 0) else { return 0.0 }
+            let sign = if by > 0.0 { 1.0 } else if by < 0.0 { -1.0 } else { 0.0 }
+            match op {
+                .Add => sign
+                .Sub => -sign
+                _ => 0.0
+            }
+        }
+        _ => 0.0
+    }
+}
+
+/// The number that `id` always is, when the code says it: also by the name of a variable that only
+/// ever has the value it begins with. True counts as 1. `depth` is how many names led here.
+priv fn number_known(a: syntax.Ast, c: check.Checker, id: u32, depth: u64) -> Option<f64> {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Num(text) => syntax.number_value(if a.is_bigint(at) { text.replace("n", "") } else { text.clone() })
+        .True => .Some(1.0)
+        .False => .Some(0.0)
+        .As { expr, .. } | .Satisfies { expr, .. } | .NonNull(expr) => number_known(a, c, expr, depth)
+        .Unary { op, expr } => {
+            let .Some(value) = number_known(a, c, expr, depth) else { return .None }
+            match op {
+                .Minus => .Some(-value)
+                .Plus => .Some(value)
+                .BitNot => .Some(check.flipped(value))
+                .Not => .Some(if is_truthy(value) { 0.0 } else { 1.0 })
+                _ => .None
+            }
+        }
+        .Binary { op: .Comma, right, .. } | .Assign { op: .Set, right, .. } => number_known(a, c, right, depth)
+        .Binary { op, left, right } => {
+            let .Some(first) = number_known(a, c, left, depth) else { return .None }
+            if (op == syntax.Op.Or && is_truthy(first)) || (op == syntax.Op.And && !is_truthy(first)) || op == syntax.Op.Nullish { return .Some(first) }
+            let .Some(second) = number_known(a, c, right, depth) else { return .None }
+            match op {
+                .Or | .And => .Some(second)
+                .Lt => as_number(first < second)
+                .Le => as_number(first <= second)
+                .Gt => as_number(first > second)
+                .Ge => as_number(first >= second)
+                .Eq | .LooseEq => as_number(first == second)
+                .Ne | .LooseNe => as_number(first != second)
+                _ => check.fold(op, first, second)
+            }
+        }
+        .Cond { cond, yes, no } => {
+            let .Some(tested) = number_known(a, c, cond, depth) else { return .None }
+            number_known(a, c, if is_truthy(tested) { yes } else { no }, depth)
+        }
+        .Ident(_) => {
+            let sym = c.b.of[at]
+            if sym == check.NO_SYM || depth == 20 || c.b.syms[sym].assigned || c.b.syms[sym].decls.len() != 1 { return .None }
+            let decl = c.b.syms[sym].decls[0]
+            if a.file_of(decl) != a.file_of(at) { return .None }
+            // A name that a pattern takes apart has no value of its own.
+            let .Decl { name, init: .Some(init), .. } = a.nodes[decl].data else { return .None }
+            if !(a.nodes[name].data is .Ident(_)) { return .None }
+            number_known(a, c, init, depth + 1)
+        }
+        _ => .None
+    }
+}
+
+priv fn as_number(on: bool) -> Option<f64> { .Some(if on { 1.0 } else { 0.0 }) }
+
+priv fn is_truthy(value: f64) -> bool { value != 0.0 && value == value }
