@@ -35,3 +35,7 @@ interface I { n: number; f: (x: typeof this.n) => void }⏎const e: never = (non
 type I = { n: number; f: (x: typeof this.n) => void };⏎const e: never = (none as I).f;
 class A { a = 1; s: (x: this) => void = none; }⏎const e: never = new A().s;
 class A { a = 1; s: { f: (x: this) => void } = none; }⏎const e: never = new A().s;
+class A { a = 1; s: { f: (x: typeof this.a) => void; g: typeof this.a; h(): typeof this.a } = undefined!; }⏎print(A);
+class A { a = 1; s: { h(x: typeof this.a): void; [key: string]: unknown } = undefined!; }⏎export { A };
+interface I { f: typeof none.nope; g(): typeof nowhere.x }⏎print(undefined as unknown as I);
+type T = { f: (x: typeof Sig.nope) => void };⏎print(undefined as unknown as T);
