@@ -144,6 +144,44 @@ A client gets its code from the server it joins, so both normally have the same 
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
 says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
 
+## `bloodmoon/match`, and the other macros
+
+`match` gives one value for each case. The compiler turns it into a plain `if`, and nothing is left to load.
+
+```ts
+import { match } from "bloodmoon/match";
+
+const speed = match(state, { idle: 0, walk: 16, run: 24 });
+const area = match(shape, "kind", {
+	circle: s => math.pi * s.r ** 2,
+	box: s => s.w * s.h,
+});
+```
+```lua
+local speed = if state == "idle" then 0 elseif state == "walk" then 16 elseif state == "run" then 24 else error(`match: no case for {state}`)
+local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.kind == "box" then shape.w * shape.h else error(`match: no case for {shape.kind}`)
+```
+
+A missing case is a type error, so the editor shows it. `_` gives a default. The `error` at the end stays, for values
+that come from outside.
+
+This comes from the older design of a package named `sugar` (#104), which this one replaces. Its rules now hold for the
+whole library:
+
+1. It is valid TypeScript, and the types carry the rules.
+2. A program that does not use it compiles as before, byte for byte.
+3. What the compiler writes in place reads like what a person would write.
+4. A macro has a plain twin: the same program in ordinary TypeScript, which compiles to the same Luau. That
+   defines the macro and tests it. What TypeScript cannot say, such as the packing of a message, is tested by running it.
+5. What it does not support is an error at its place, never a guess.
+
+| From the older design | Now | Why |
+|---|---|---|
+| `$match` | `match`, in `bloodmoon/match` | An import from `bloodmoon` already says that the compiler handles it, so the `$` can go |
+| `$native`, `$defer`, `$dbg` | Not in the first version | 2 of 151 projects ask for native code; 24 use `finally`, which does what `$defer` would |
+| `sum`, `groupBy`, `partition`, `minBy`, `maxBy` on arrays | Not in the first version | 20 projects add up with `reduce`; 2 call one of the others |
+| `--strict`, two errors for traps of Luau | Belongs to `bloodmoon lint` | They are rules about code, and need no library |
+
 ## Only what is used
 
 ### In our library: function by function
