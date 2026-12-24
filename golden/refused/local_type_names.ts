@@ -65,3 +65,6 @@ function outer2<T>(t: T) { type A = { t: T; next: A | undefined }; interface G<X
 { function f<T>(t: T) { type In = { t: T }; return {} as In; } const x: never = f(1); }
 { function f<T>(t: T) { enum In { A } return In.A; } const x: never = f(1); }
 { function f(t: number) { interface In { t: number } return {} as In; } const x: never = f(1); }
+{ function f<T>(t: T) { type In<U> = { t: T; u: U }; const y: never = {} as In<T>; return {} as In<string>; } const x: never = f(1); }
+{ function f<T>(t: T) { type List = { t: T; next?: List }; return {} as List; } const x: never = f(1); const y: { next: string } = f(1); }
+{ function f<T>(t: T) { type Many = T | Array<Many>; return {} as Many; } const x: never = f(1); }
