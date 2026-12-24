@@ -36,6 +36,12 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
 
+Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
+`noImplicitOverride`, `noPropertyAccessFromIndexSignature` and `emitDecoratorMetadata` are followed,
+and so are `strictPropertyInitialization` and `useUnknownInCatchVariables` when they are off. Not
+yet: `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+`isolatedModules` and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
