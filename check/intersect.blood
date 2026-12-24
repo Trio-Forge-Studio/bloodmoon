@@ -46,6 +46,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             if i != UNKNOWN && i != ANY && !kept.contains(i) { kept.push(i) }
         }
     }
+    if t.fold_primitives(mut kept) { return NEVER }
     let domains = [t.domain(i) for i in kept]
     for i in 0..kept.len() {
         for j in 0..i {
@@ -63,7 +64,6 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         if at == kept.len() && t.is_union(kept[i]) { at = i }
     }
     if at < kept.len() {
-        if t.common_primitives(kept) is .Some(both) { return both }
         let out: Vec<u32> = []
         for part in t.parts(kept[at]) {
             let whole = kept.clone()
@@ -76,19 +76,41 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
     t.intern(move key, .Inter(move kept))
 }
 
-/// What two unions of primitives share, without trying every pair.
-priv fn Types.common_primitives(mut t: Types, ids: Vec<u32>) -> Option<u32> {
-    if ids.len() != 2 || !t.is_union(ids[0]) || !t.is_union(ids[1]) { return .None }
+/// Puts what the unions of primitives in `kept` share in place of the first of them, and drops
+/// the others: `keyof` a union of every class would otherwise try each name with each other.
+/// Answers whether they share nothing.
+priv fn Types.fold_primitives(mut t: Types, mut kept: Vec<u32>) -> bool {
+    let out: Vec<u32> = []
+    let first: u64 = kept.len()
+    for id in kept {
+        if !t.is_primitive_union(id) {
+            out.push(id)
+        } else if first == kept.len() {
+            first = out.len()
+            out.push(id)
+        } else {
+            out[first] = t.common_primitives(out[first], id)
+            if out[first] == NEVER { return true }
+        }
+    }
+    kept = move out
+    false
+}
+
+priv fn Types.is_primitive_union(t: Types, id: u32) -> bool {
+    if !t.is_union(id) { return false }
+    for p in t.parts(id) {
+        if t.domain(p) is .Object | .Empty | .Other || t.kinds[p] is .Tpl { .. } | .Casing { .. } { return false }
+    }
+    true
+}
+
+/// What two primitives, or unions of them, share, without trying every pair.
+priv fn Types.common_primitives(mut t: Types, x: u32, y: u32) -> u32 {
     let left: Set<u32> = Set.new()
     let right: Set<u32> = Set.new()
-    for p in t.parts(ids[0]) {
-        if t.domain(p) is .Object | .Empty | .Other || t.kinds[p] is .Tpl { .. } | .Casing { .. } { return .None }
-        let _ = left.insert(t.regular_part(p))
-    }
-    for p in t.parts(ids[1]) {
-        if t.domain(p) is .Object | .Empty | .Other || t.kinds[p] is .Tpl { .. } | .Casing { .. } { return .None }
-        let _ = right.insert(t.regular_part(p))
-    }
+    for p in t.parts(x) { let _ = left.insert(t.regular_part(p)) }
+    for p in t.parts(y) { let _ = right.insert(t.regular_part(p)) }
     let out: Vec<u32> = []
     for p in left.items_view() {
         if right.contains(p) || right.contains(t.primitive_of(p)) { out.push(p) }
@@ -96,7 +118,7 @@ priv fn Types.common_primitives(mut t: Types, ids: Vec<u32>) -> Option<u32> {
     for p in right.items_view() {
         if left.contains(t.primitive_of(p)) { out.push(p) }
     }
-    .Some(t.union(out))
+    t.union(out)
 }
 
 /// `string` for a string literal, and so on; otherwise the type itself.
@@ -155,6 +177,9 @@ test "intersections distribute, absorb and exclude" {
     assert t.intersection([STR, x]) == x
     assert t.intersection([x, y]) == NEVER
     assert t.intersection([xy, x]) == x
+    let yz = t.union([y, t.str_lit("z", false)])
+    assert t.intersection([xy, yz, t.union([STR, NUM])]) == y
+    assert t.intersection([xy, yz, x]) == NEVER
     assert t.intersection([STR, NUM]) == NEVER
     assert t.intersection([t.union([STR, UNDEFINED]), DEFINED]) == STR
     assert t.intersection([UNKNOWN, DEFINED]) == DEFINED

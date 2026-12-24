@@ -383,7 +383,6 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
         .Mapped { .. } => {
             let least = c.mapped_least(a, ty)
             if least != ty { return c.prop_for(a, least, name, self_ty) }
-            if c.is_generic_mapped(a, ty) { return .None }
             c.mapped_prop(a, ty, name)
         }
         .Tuple { .. } => {
@@ -402,7 +401,10 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                     }
                 }
             }
-            found
+            if found is .Some(_) || !items.any({ i => c.is_open(i) }) { return found }
+            // `T & {}` is what its bound is without `undefined`.
+            let .Some(limit) = c.base_bound(a, ty) else { return .None }
+            if limit == ty || c.t.kinds[limit] is .Inter(_) { .None } else { c.prop_for(a, limit, name, self_ty) }
         }
         .Union(items) => {
             let types: Vec<u32> = []
@@ -466,7 +468,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
         }
         .Space { sym, .. } => c.space_props(a, sym)
         .Object(shape) => c.t.shapes[shape].props.clone()
-        .Mapped { .. } => if c.is_generic_mapped(a, ty) { [] } else { c.mapped_props(a, ty, typed) }
+        .Mapped { .. } => c.mapped_props(a, ty, typed)
         .Tuple { items, .. } => {
             let out: Vec<Prop> = []
             for i in 0..items.len() {
@@ -550,6 +552,32 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
             .None
         }
         .Object(_) => c.prop(a, ty, name)
+        .Union(items) => {
+            let whole: Option<Prop> = .None
+            for i in items {
+                let .Some(p) = c.has_prop(a, i, name) else { return .None }
+                let out = whole ?? p.clone()
+                out.opt = out.opt || p.opt
+                out.readonly = out.readonly || p.readonly
+                whole = .Some(move out)
+            }
+            whole
+        }
+        .Inter(items) => {
+            let whole: Option<Prop> = .None
+            for i in items {
+                let .Some(p) = c.has_prop(a, i, name) else { continue }
+                let out = whole ?? p.clone()
+                out.opt = out.opt && p.opt
+                out.readonly = out.readonly && p.readonly
+                whole = .Some(move out)
+            }
+            whole
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } => {
+            let up = c.stands_for(a, ty)
+            if up == ty { .None } else { c.has_prop(a, up, name) }
+        }
         _ => {
             for p in c.prop_names(a, ty) {
                 if p.name == name { return .Some(p.clone()) }
@@ -634,7 +662,7 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
         .Mapped { .. } => {
             let least = c.mapped_least(a, ty)
             if least != ty { return c.indexes_of(a, least) }
-            if c.is_generic_mapped(a, ty) { [] } else { c.mapped_indexes(a, ty) }
+            c.mapped_indexes(a, ty)
         }
         .Tuple { .. } => c.indexes_of(a, c.apparent(a, ty))
         .Inter(items) => {
