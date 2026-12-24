@@ -52,7 +52,7 @@ const a: keyof F.I | keyof S.I = 1;
 const a: S.E = 9;
 const a: 5 = F.E.a;
 const a: F.K | S.K = 1;
-const a: F.Al | S.Al = 1; // wording: TypeScript makes the union of an alias where it checks the alias, before the next type
+const a: F.Al | S.Al = 1;
 if (fe === ({} as S.E.c)) { print(1); }
 if (fi === ({} as S.I)) { print(1); }
 print(fi + ({} as S.I));
