@@ -4,8 +4,8 @@ namespace project
 // What the `exports` of a `package.json` offer. Only an `extends` reads them: roblox-ts finds
 // modules as Node did before there were any.
 
-/// The conditions under which TypeScript looks for a configuration.
-const CONDITIONS: [str; 4] = ["require", "types", "node", "default"]
+/// Whether TypeScript looks for a configuration under the condition `name`.
+priv fn is_condition(name: str) -> bool { name == "require" || name == "types" || name == "node" || name == "default" }
 
 /// The package a module name starts with, and what follows it: `@a/b/c` is `c` of `@a/b`.
 priv fn package_of(name: str) -> (str, str) {
@@ -20,8 +20,15 @@ priv fn exported(exports: std.json.Value, rest: str) -> Option<str> {
     let wanted = if rest == "" { "." } else { "./$rest" }
     let .Object { keys, values } = exports else { return if wanted == "." { target(exports, "") } else { .None } }
     // Without paths among its keys, all of it is for the package itself.
-    if !keys.any({ k => k.starts_with(".") }) { return if wanted == "." { target(exports, "") } else { .None } }
-    if keys.find_index({ k => k == wanted && !k.contains("*") && !k.ends_with("/") }) is .Some(i) { return target(values[i], "") }
+    let paths = for i in 0..keys.len() {
+        if keys[i].starts_with(".") { break true }
+    } else {
+        false
+    }
+    if !paths { return if wanted == "." { target(exports, "") } else { .None } }
+    for i in 0..keys.len() {
+        if keys[i] == wanted && !wanted.contains("*") && !wanted.ends_with("/") { return target(values[i], "") }
+    }
     // Of the patterns, the one with the longest start.
     let best: Option<u64> = .None
     let longest: u64 = 0
@@ -47,7 +54,7 @@ priv fn target(entry: std.json.Value, held: str) -> Option<str> {
     }
     if entry is .Object { keys, values } {
         for i in 0..keys.len() {
-            if CONDITIONS.contains(keys[i]) && target(values[i], held) is .Some(path) { return .Some(path) }
+            if is_condition(keys[i]) && target(values[i], held) is .Some(path) { return .Some(path) }
         }
         return .None
     }
