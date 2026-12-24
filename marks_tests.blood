@@ -1,0 +1,29 @@
+namespace bloodmoon
+
+/// `bloodmoon test` runs marked Luau, which has to do what the Luau of a build does.
+test "marks change nothing else in the Luau" {
+    provide { std.sys.Host } {
+        let waiting = pending()?
+        let a = installed()?
+        let wanted: Vec<(u64, str, str)> = []
+        for entry in std.sys.Fs.list("golden")? {
+            let .Some(stem) = source_stem(entry.name) else { continue }
+            if waiting.contains(entry.name) { continue }
+            wanted.push((a.files.len(), entry.name.clone(), std.sys.Fs.read_text("golden/$stem.luau")?))
+            a = syntax.parse_file(move a, entry.name, std.sys.Fs.read_text("golden/${entry.name}")?)?
+        }
+        let c = check.check(a)
+        let wrong: u64 = 0
+        for w in wanted {
+            let place = lower.Place.standard()
+            place.marks = lower.marks_of(a.files[w.0].text)
+            let done = lower.file(move c, a, w.0, move place)
+            c = move done.checker
+            if !done.code.contains("--${lower.MARK}") || lower.unmarked(done.code) != w.2 {
+                std.sys.Stdio.eprintln("golden/${w.1} differs once its marks are out")
+                wrong += 1
+            }
+        }
+        assert wanted.len() > 0 && wrong == 0
+    }
+}
