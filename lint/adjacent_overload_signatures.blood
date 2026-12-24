@@ -1,0 +1,50 @@
+namespace lint
+
+/// `@typescript-eslint/adjacent-overload-signatures`: signatures of one name with others between them.
+priv fn adjacent_overload_signatures(mut l: Look, a: syntax.Ast, id: u32) {
+    let members = match a.nodes[id].data {
+        .File(stmts) => stmts.clone()
+        .Block(stmts) => if a.nodes[a.parent(id)].data is .StaticBlock(_) { return } else { stmts.clone() }
+        .Class { members, .. } | .Interface { members, .. } | .TObject(members) => members.clone()
+        _ => { return }
+    }
+    let seen: Vec<str> = []
+    let last = ""
+    for m in members {
+        let (kind, name) = l.signature(a, m) ?? ("", "")
+        let key = "$kind$name"
+        if key != "" && key != last {
+            if seen.contains(key) { l.report(a, m, "All ${if kind == "static " { kind } else { "" }}$name signatures should be adjacent.", .None) } else { seen.push(key.clone()) }
+        }
+        last = key.clone()
+    }
+}
+
+/// What sort of signature the statement or member `id` is, and its name, or nothing when it is none.
+/// `new` and `call` are the names of those that have none.
+priv fn Look.signature(l: Look, a: syntax.Ast, id: u32) -> Option<(str, str)> {
+    match a.nodes[id].data {
+        .Func { name: .Some(name), .. } => .Some(("function ", a.text(name).clone()))
+        .Ctor(_) => .Some(("method ", "constructor"))
+        .CMethod { key, mods, .. } => if mods.is_abstract { .None } else { .Some((if mods.is_static { "static " } else { "method " }, member_name(a, key))) }
+        .Accessor { key, mods, .. } => if mods.is_abstract || l.flag("ignoreAccessors", false) { .None } else { .Some((if mods.is_static { "static " } else { "method " }, member_name(a, key))) }
+        .MMethod { key, .. } => .Some(("method ", member_name(a, key)))
+        .MAccessor { key, .. } => if l.flag("ignoreAccessors", false) { .None } else { .Some(("method ", member_name(a, key))) }
+        .MCall(_) => .Some(("call ", "call"))
+        .MNew(_) => .Some(("new ", "new"))
+        _ => .None
+    }
+}
+
+/// How ESLint shows the key of a member: in quotes when it is no word.
+priv fn member_name(a: syntax.Ast, key: u32) -> str {
+    let at = key_of(a, key)
+    let given = match a.nodes[at].data {
+        .Str(raw) => syntax.cooked(raw)
+        .Num(text) => syntax.number_text(syntax.number_value(text) ?? 0.0)
+        _ => { return a.text(at).clone() }
+    }
+    let is_word = given != "" && syntax.is_word_start(given.byte(0))
+    for i in 0..given.len() { is_word = is_word && syntax.is_word_part(given.byte(i)) }
+    if is_word { given } else { "\"$given\"" }
+}

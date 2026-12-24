@@ -1,0 +1,38 @@
+namespace lint
+
+/// `@typescript-eslint/no-misused-new`: an interface that can be made with `new`, or a class with a
+/// method `new` that has no body and gives the class.
+priv fn no_misused_new(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .CMethod { key, func, mods, .. } | .Accessor { key, func, mods, .. } => {
+            if mods.is_abstract || !is_key(a, key, "new") { return }
+            let .Func { ret, body: .None, .. } = a.nodes[func].data else { return }
+            let .Class { name: .Some(own), .. } = a.nodes[a.parent(id)].data else { return }
+            if gives(a, ret, a.text(own)) { l.report(a, id, "Class cannot have method named `new`.", .None) }
+        }
+        .MNew(func) => {
+            let .Func { ret, .. } = a.nodes[func].data else { return }
+            let .Interface { name, .. } = a.nodes[a.parent(id)].data else { return }
+            if gives(a, ret, a.text(name)) { l.report(a, id, NOT_MADE, .None) }
+        }
+        // Also in a type that is no interface.
+        .MMethod { key, .. } | .MAccessor { key, .. } => {
+            if is_key(a, key, "constructor") { l.report(a, id, NOT_MADE, .None) }
+        }
+        _ => {}
+    }
+}
+
+const NOT_MADE: str = "Interfaces cannot be constructed, only classes."
+
+/// Whether the key of a member is the word `name`, also in brackets.
+priv fn is_key(a: syntax.Ast, key: u32, name: str) -> bool { a.nodes[key_of(a, key)].data is .Ident(given) && given == name }
+
+/// The key `key` of a member as ESLint has it: without its brackets.
+priv fn key_of(a: syntax.Ast, key: u32) -> u32 { if a.nodes[key].data is .Computed(expr) { bare(a, expr) } else { key } }
+
+/// Whether the type `ret` is the name `own`, with arguments or without.
+priv fn gives(a: syntax.Ast, ret: Option<u32>, own: str) -> bool {
+    let .Some(ty) = ret else { return false }
+    a.nodes[bare(a, ty)].data is .TName { name, .. } && name == own
+}

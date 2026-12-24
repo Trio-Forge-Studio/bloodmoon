@@ -104,8 +104,19 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 
 | Rule | Usually | Types | Fix | Options |
 |---|---|---|---|---|
+| `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
+| `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
+| `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
+| `@typescript-eslint/no-extra-non-null-assertion` | error | | yes | |
+| `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
+| `@typescript-eslint/no-misused-new` | error | | | |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
+| `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+
+The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here.
 
 ## Where our fix is not the plugin's
 
@@ -128,6 +139,11 @@ same, also in its spaces.
   file has another `task`.
 - `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
+- `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
+  for all files. The real one writes that name, which the declarations of Roblox do not have.
+- `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`
+  and `Infinity`, unless they are the library's. Roblox has none of them, so they are the program's own, and
+  without its type `a` may get another.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
@@ -142,5 +158,6 @@ same, also in its spaces.
 2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
    of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
    and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
-   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and
+   `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
