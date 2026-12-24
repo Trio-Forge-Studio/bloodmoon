@@ -535,10 +535,30 @@ pub fn Bound.remote(b: Bound, from: Remote, mut seen: Vec<(u32, str)>) -> Meant 
 
 // ---- Resolving uses ----
 
+/// The member whose name in brackets `id` is in.
+priv fn named_member(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[at].data is .Ident(_) | .Member { .. } { at = a.parent(at) }
+    if a.nodes[at].data is .Computed(_) { a.parent(at) } else { id }
+}
+
+/// Whether `id` is in what only declares, which uses no import: that takes in the name of a
+/// field with `declare`.
+priv fn only_declares(a: syntax.Ast, id: u32) -> bool { is_ambient(a, id) || (a.nodes[named_member(a, id)].data is .CField { mods, .. } && mods.declared) }
+
+/// Whether `id` names a member that leaves nothing behind, so that a type can name it.
+priv fn names_unwritten(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[named_member(a, id)].data {
+        .MField { .. } | .MMethod { .. } => true
+        .CField { mods, .. } | .CMethod { mods, .. } => mods.is_abstract
+        _ => false
+    }
+}
+
 /// What `sym` means where `id` uses it. For an imported name, that is in another file.
 pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meaning) -> u32 {
     if b.is_adrift(sym) {
-        if what == Meaning.Value && !in_type_query(a, id) { let _ = b.used.insert(sym) }
+        if what == Meaning.Value && !in_type_query(a, id) && !only_declares(a, id) { let _ = b.used.insert(sym) }
         return NO_SYM
     }
     if !(b.syms[sym].kind is .Import) { return sym }
@@ -549,9 +569,10 @@ pub fn Bound.follow(mut b: Bound, a: syntax.Ast, id: u32, sym: u32, what: Meanin
             let _ = b.check_umd(a, id, sym)
             if !in_type_query(a, id) {
                 let name = b.syms[sym].name.clone()
-                if t.type_only is .Imported { b.report(id, 1361, "'$name' cannot be used as a value because it was imported using 'import type'.") }
-                if t.type_only is .Exported { b.report(id, 1362, "'$name' cannot be used as a value because it was exported using 'export type'.") }
-                let _ = b.used.insert(sym)
+                let declares = only_declares(a, id)
+                if t.type_only is .Imported && !declares && !names_unwritten(a, id) { b.report(id, 1361, "'$name' cannot be used as a value because it was imported using 'import type'.") }
+                if t.type_only is .Exported && !declares && !names_unwritten(a, id) { b.report(id, 1362, "'$name' cannot be used as a value because it was exported using 'export type'.") }
+                if !declares { let _ = b.used.insert(sym) }
             }
             t.value
         }
