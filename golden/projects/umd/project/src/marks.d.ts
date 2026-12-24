@@ -1,0 +1,2 @@
+/// <reference types="marks" />
+export {};

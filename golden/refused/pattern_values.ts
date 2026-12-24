@@ -28,7 +28,7 @@ const { p: [{ x }] } = { p: [{ x: 1, y: 2 }] };
 const { p: {} } = { p: { x: 1 } };
 const f = ({ p } = { p: 1, q: 2 }) => p;
 const f = ({ p, q } = { p: 1 }) => p;
-const { p } = b ?? { p: 1, q: 2 }; // wording: how a type is shown
+const { p } = b ?? { p: 1, q: 2 };
 const { p } = (0 as number, { p: 1, q: 2 });
 let x: { p: number }; x = { p: 1, "q": 2 };
 class C { m({ p } = { p: 1, q: 2 }) {} }

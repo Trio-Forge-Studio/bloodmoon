@@ -8,14 +8,29 @@ pub fn split_default(a: syntax.Ast, item: u32) -> (u32, Option<u32>) {
     if a.nodes[item].data is .Assign { op: .Set, left, right } { (left, .Some(right)) } else { (item, .None) }
 }
 
+/// Whether `place` is written through a cast: `(x.y as T) = z`. TypeScript then takes `x.y` for
+/// something that is only read, so it may even be read-only.
+pub fn is_cast_place(a: syntax.Ast, place: u32) -> bool {
+    let at = place
+    loop {
+        match a.nodes[at].data {
+            .Paren(expr) | .NonNull(expr) => { at = expr }
+            .As { .. } | .Satisfies { .. } => { return true }
+            _ => { return false }
+        }
+    }
+}
+
 /// The type a place takes. `target_of` tells the checker that it is not read.
-pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, target: u32) -> u32 {
-    let slot = c.held_slot(a, target)
-    if slot == ANY { ANY } else { c.write_type(a, target, slot) }
+pub fn Checker.slot_type(mut c: Checker, a: syntax.Ast, place: u32) -> u32 {
+    let slot = c.held_slot(a, place)
+    if slot == ANY || is_cast_place(a, place) { slot } else { c.write_type(a, a.skip_down(place), slot) }
 }
 
 /// The type a place that is written holds.
-pub fn Checker.held_slot(mut c: Checker, a: syntax.Ast, target: u32) -> u32 {
+pub fn Checker.held_slot(mut c: Checker, a: syntax.Ast, place: u32) -> u32 {
+    if is_cast_place(a, place) { return c.expr(a, place, .None) }
+    let target = a.skip_down(place)
     let slot = c.expr(a, target, .None)
     if c.writable(a, target) { return c.written_slot(a, target, slot) }
     c.node_ty[target] = ANY
@@ -58,7 +73,7 @@ pub fn Checker.pattern_want(mut c: Checker, a: syntax.Ast, pattern: u32) -> u32 
             }
             c.t.object(move shape)
         }
-        _ => if a.nodes[a.skip_down(pattern)].data is .Ident(_) | .Member { .. } | .Index { .. } { c.slot_type(a, a.skip_down(pattern)) } else { ANY }
+        _ => if a.nodes[a.skip_down(pattern)].data is .Ident(_) | .Member { .. } | .Index { .. } { c.slot_type(a, pattern) } else { ANY }
     }
 }
 
@@ -88,7 +103,17 @@ pub fn Checker.named_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, nam
     let literal = (source is .Some(s) && a.nodes[a.skip_down(s)].data is .Object(_)) || (c.t.kinds[ty] is .Object(at) && c.t.shapes[at].literal != 0)
     if has_default && literal && c.prop(a, ty, name) is .None && c.index_by_name(a, ty, name) is .None { return UNDEFINED }
     c.check_access(a, node, ty, name)
-    c.member_type(a, node, ty, name, .None)
+    let before = c.diags.len()
+    let held = c.member_type(a, node, ty, name, .None)
+    if c.diags.len() > before && (ty == BOOL || !c.t.is_union(ty)) && !(c.t.kinds[ty] is .Param { .. }) {
+        // A pattern looks into the `Number` that a number is.
+        let from = "on type '${c.shown(a, ty)}'"
+        let to = "on type '${c.shown_apparent(a, ty)}'"
+        for i in before..c.diags.len() {
+            if c.diags[i].code == 2339 { c.diags[i].text = c.diags[i].text.replace(from, to) }
+        }
+    }
+    held
 }
 
 /// The type whose items an array pattern over `ty` takes: `ty`, or where it has none, what
@@ -294,6 +319,7 @@ pub fn Checker.keyed_part(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, key
 
 /// Assigns `held` to one target, which may be a pattern itself.
 pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32, init: Option<u32>, held: u32, source: Option<u32>) {
+    if c.takes_keys(a, target) { return }
     let value = if init is .Some(_) { c.non_null(held) } else { held }
     if a.nodes[target].data is .Array(_) | .Object(_) {
         let own: Option<u32> = .None
@@ -304,9 +330,8 @@ pub fn Checker.assign_part(mut c: Checker, a: syntax.Ast, item: u32, target: u32
         if own is .Some(ty) { c.node_ty[target] = if is_in_rest(a, target) { c.t.union([value, ty]) } else { ty } }
         return
     }
-    let place = a.skip_down(target)
-    if !c.is_place(a, target, place) { return }
-    let slot = c.slot_type(a, place)
+    if !c.is_target(a, target) { return }
+    let slot = c.slot_type(a, target)
     c.node_ty[target] = slot
     if init is .Some(e) {
         let given = c.expr(a, e, .Some(slot))

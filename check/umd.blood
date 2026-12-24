@@ -1,0 +1,26 @@
+namespace check
+
+// `export as namespace X`: the global name a module gives itself, for files that are no modules.
+
+/// Gives each module's global name to all files, unless something global has the name.
+pub fn Bound.declare_umd(mut b: Bound, a: syntax.Ast) {
+    for i in 0..a.files.len() {
+        if !has_own_names(a, i) { continue }
+        for s in a.children(a.files[i].root) {
+            let .ExportAs(name) = a.nodes[s].data else { continue }
+            let .Ident(text) = a.nodes[name].data else { continue }
+            if b.scopes[0].values.contains(text) || b.scopes[0].types.contains(text) || b.scopes[0].spaces.contains(text) { continue }
+            b.declare_import(a, name, s, Remote { file: i.to_u32(), name: EQUALS.clone(), type_only: false })
+        }
+    }
+}
+
+/// Reports the value `sym` at `id` when it is a module's global name and `id` stands in a
+/// module, which has to import it. Answers whether it does.
+pub fn Bound.check_umd(mut b: Bound, a: syntax.Ast, id: u32, sym: u32) -> bool {
+    if !(a.nodes[b.syms[sym].decls[0]].data is .ExportAs(_)) || !has_own_names(a, a.file_of(id)) { return false }
+    let name = b.syms[sym].name.clone()
+    let text = "'$name' refers to a UMD global, but the current file is a module. Consider adding an import instead."
+    if a.nodes[id].data is .Jsx { tag, .. } { b.report(tag, 2686, move text) } else { b.report(id, 2686, move text) }
+    true
+}

@@ -304,7 +304,28 @@ pub fn Lower.is_const_name(l: Lower, a: syntax.Ast, id: u32) -> bool {
     if !(a.nodes[id].data is .Ident(_)) { return false }
     let sym = l.c.b.of[id]
     // What is imported is never seen to change, even an exported `let`.
-    l.c.b.uses.contains(id) || (sym != check.NO_SYM && !l.is_mutable(sym))
+    l.c.b.uses.contains(id) || (sym != check.NO_SYM && !l.may_change(a, sym))
+}
+
+/// Whether roblox-ts takes `sym` for a variable that can change: a parameter, or whatever stands
+/// inside a `let`, be it only the function around it. The parts of a pattern that is a parameter
+/// are none.
+priv fn Lower.may_change(l: Lower, a: syntax.Ast, sym: u32) -> bool {
+    let at = l.c.b.syms[sym].decls[0]
+    for d in l.c.b.syms[sym].decls {
+        if a.nodes[d].data is .Interface { .. } | .Alias { .. } { continue }
+        at = d
+        break
+    }
+    if a.nodes[at].data is .Param { .. } { return true }
+    while at != 0 {
+        match a.nodes[at].data {
+            .Var { kind, .. } => { return kind == syntax.VarKind.Let }
+            .File(_) => { return false }
+            _ => { at = a.parent(at) }
+        }
+    }
+    false
 }
 
 /// Whether running other code first could change what `e` gives.
@@ -399,6 +420,7 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     if l.c.t.parts(ty).any({ p => l.c.t.kinds[p] is .Cond { .. } }) { ty = l.bound(ty) }
     if ty != check.ANY || is_element(a, id) { return }
     let at = a.skip_down(id)
+    if l.c.is_auto_target(a, at) { return }
     if a.nodes[at].data is .Ident(_) && !l.any_seen.insert(l.c.b.of[at]) { return }
     l.refuse(id, rbxts.NO_ANY)
 }
