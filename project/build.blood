@@ -205,13 +205,15 @@ priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (synt
 priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Map<str, syntax.Ast>) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let roblox = rojo.join(site.modules, "@rbxts/types")
     if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Map.new()) }
-    let own = [f.clone() for f in site.config.files if !unwritten.contains(f)]
+    let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f)])
     scope {
-        let texts = fork { read_ahead(own, site.options.hands()) }
+        let rest = fork { own.work_beside(site.options.hands()) }
         let known = try library_of(site.config, .Some(roblox), mut held)
-        let own = std.tasks.Task.join_ok(move texts)
+        let mine = if known is .Ok(_) { own.work() } else { [] }
+        let trees = std.tasks.Task.join_ok(move rest)
+        trees.push(move mine)
         match move known {
-            .Ok(read) => (read, own)
+            .Ok(read) => (read, by_path(move trees))
             .Err(why) => fail why
         }
     }

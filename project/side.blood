@@ -6,17 +6,40 @@ namespace project
 /// How many of `count` files one of `cores` tasks takes.
 priv fn share_of(count: u64, cores: u64) -> u64 { std.num.max((count + cores - 1) / cores, 1) }
 
-/// The tree of each file in `paths`, on its own, while another task works. One that cannot be
-/// read, or not to its end, is left out: whoever needs it reads it again, and says why. So are
-/// declarations and JSON files, which are read in ways of their own.
-pub fn read_ahead(paths: Vec<str>, cores: u64) -> Map<str, syntax.Ast> needs { std.sys.Fs, std.tasks.Tasks } {
+/// The project's own files, to parse on several cores: whoever is free takes the next one.
+pub struct Ahead {
+    paths: Vec<str>
+    next: std.sync.Atomic<u64>
+}
+
+/// Declarations and JSON files are read in ways of their own.
+pub fn Ahead.new(paths: Vec<str>) -> Ahead {
+    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], next: std.sync.Atomic.new(0) }
+}
+
+/// Parses files until none is left, on all but one of the cores.
+pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<syntax.Ast>> needs { std.sys.Fs, std.tasks.Tasks } {
+    let hands = [i for i in 1..cores]
+    std.tasks.par_map_dynamic(hands, 1) { _ => w.work() }
+}
+
+/// Parses files until none is left. One that cannot be read, or not to its end, is left out:
+/// whoever needs it reads it again, and says why.
+pub fn Ahead.work(w: Ahead) -> Vec<syntax.Ast> needs { std.sys.Fs } {
+    let out: Vec<syntax.Ast> = []
+    loop {
+        let i = w.next.fetch_add(1, .Relaxed)
+        if i >= w.paths.len() { return move out }
+        let tree = tree_at(w.paths[i])
+        if move tree is .Some(read) { out.push(move read) }
+    }
+}
+
+/// Those trees, by path.
+pub fn by_path(move found: Vec<Vec<syntax.Ast>>) -> Map<str, syntax.Ast> {
     let out: Map<str, syntax.Ast> = Map.new()
-    let own = [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"]
-    let trees = std.tasks.par_map_dynamic(own, share_of(own.len(), std.num.max((if cores == 0 { HANDS } else { cores }) - 1, 1))) { path => tree_at(path) }
-    let i: u64 = 0
-    for tree in move trees {
-        if move tree is .Some(read) { out.insert(own[i].clone(), move read) }
-        i += 1
+    for trees in move found {
+        for t in move trees { out.insert(t.files[0].path.clone(), move t) }
     }
     out
 }
