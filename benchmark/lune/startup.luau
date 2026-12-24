@@ -1130,6 +1130,27 @@ end
 
 local running = {}
 
+-- Waits until every script ran to its end, or a minute passed (a script may wait for good), and
+-- then a little more, for what they spawned.
+local MAX_WAIT_SECONDS = 60
+local function settle()
+	local started = os.clock()
+	while os.clock() - started < MAX_WAIT_SECONDS do
+		local pending = false
+		for _, entry in running do
+			if not entry.done and coroutine.status(entry.thread) ~= "dead" then
+				pending = true
+				break
+			end
+		end
+		if not pending then
+			break
+		end
+		lunetask.wait(0.05)
+	end
+	lunetask.wait(SETTLE_SECONDS)
+end
+
 local function runScript(scriptInstance)
 	scriptsRun += 1
 	local entry = { name = scriptInstance:GetFullName(), done = false }
@@ -1161,7 +1182,7 @@ for _, root in { game:GetService("ServerScriptService"), Workspace } do
 end
 
 if realm == "client" then
-	lunetask.wait(SETTLE_SECONDS)
+	settle()
 	for index, problem in errors do
 		errors[index] = `server, before the client: {problem}`
 	end
@@ -1202,7 +1223,7 @@ if realm == "client" then
 	end
 end
 
-lunetask.wait(SETTLE_SECONDS)
+settle()
 
 -- A script that is still waiting has not started the game: say where it waits.
 for _, entry in running do

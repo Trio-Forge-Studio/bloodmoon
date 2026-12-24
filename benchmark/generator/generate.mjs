@@ -785,6 +785,10 @@ function shrineFiles(b, rng) {
 		`export class ${cls} extends TagComponent<Attributes, BasePart> {`,
 		`\tprivate readonly visited = new Set<Player>();`,
 		"",
+		`\tconstructor(instance: Instance) {`,
+		`\t\tsuper(instance as BasePart);`,
+		`\t}`,
+		"",
 		`\tonStart() {`,
 		`\t\tif (this.attributes.Charges === undefined) this.setAttribute("Charges", ${charges});`,
 		`\t\tif (this.attributes.Reward === undefined) this.setAttribute("Reward", ${reward});`,
@@ -1082,6 +1086,25 @@ export function RarityBadge(props: { rarity: Rarity }) {
  * Writes the generated part of the game of `size` into `out`, from `seed`. Answers what it made:
  * the biomes and their files per layer.
  */
+/** The most imports a generated index takes before it is split into parts (Luau's limit is 200 locals). */
+const IMPORTS_PER_MODULE = 120;
+
+/** `list` cut, in order, into runs whose `cost` stays within IMPORTS_PER_MODULE; one run when it fits. */
+function parts(list, cost) {
+	const out = [[]];
+	let used = 0;
+	for (const item of list) {
+		const c = cost(item);
+		if (used + c > IMPORTS_PER_MODULE && out.at(-1).length > 0) {
+			out.push([]);
+			used = 0;
+		}
+		out.at(-1).push(item);
+		used += c;
+	}
+	return out;
+}
+
 export function generate({ size, seed = 1, out }) {
 	if (!(size in SIZES)) throw new Error(`Unknown size ${size}; sizes are ${Object.keys(SIZES).join(", ")}`);
 	fs.rmSync(out, { recursive: true, force: true });
@@ -1169,42 +1192,102 @@ export function generate({ size, seed = 1, out }) {
 			"",
 		].join("\n"),
 	);
+	// Luau allows 200 locals in a function, a module's body included, and each import is one: an
+	// index that would import more is split into parts, as a studio would have to.
+	const brainParts = parts(biomes, b => 1 + b.enemies.length);
+	const brainPart = (list, name) => [
+		`import { EnemyKindId } from "../../shared/types/ids";`,
+		...(name ? [`import type { BrainFactory } from "./brains";`] : []),
+		...list.map(b => `import { ENEMY_IDS as ${b.id.toUpperCase()} } from "../../shared/content/biomes/${b.id}/enemies";`),
+		...list.flatMap(b => b.enemies.map(e => `import { ${pascal(e.id)}Brain } from "./biomes/${b.id}/${kebab(e.key)}-brain";`)),
+	];
+	const brainEntries = list => list.flatMap(b => b.enemies.map(e => `\t[${b.id.toUpperCase()}.${e.key}, (record) => new ${pascal(e.id)}Brain(record)],`));
+	if (brainParts.length > 1) {
+		brainParts.forEach((list, i) => {
+			output.write(
+				"src",
+				`server/content/brains-${i + 1}.ts`,
+				[
+					`// Enemy brains, part ${i + 1} of ${brainParts.length}. Generated from seed ${seed}.`,
+					...brainPart(list, true),
+					"",
+					`export const BRAINS: ReadonlyArray<[EnemyKindId, BrainFactory]> = [`,
+					...brainEntries(list),
+					`];`,
+					"",
+				].join("\n"),
+			);
+		});
+	}
+	const brainTypes = [`import type { EnemyBrain } from "../enemies/brain";`, `import type { EnemyRecord } from "../enemies/enemy-record";`];
 	output.write(
 		"src",
 		"server/content/brains.ts",
 		[
 			`// Enemy kinds with a brain of their own. Generated from seed ${seed}.`,
-			`import { EnemyKindId } from "../../shared/types/ids";`,
-			`import type { EnemyBrain } from "../enemies/brain";`,
-			`import type { EnemyRecord } from "../enemies/enemy-record";`,
-			...[...new Set(biomes.map(b => b.id))].map(id => `import { ENEMY_IDS as ${id.toUpperCase()} } from "../../shared/content/biomes/${id}/enemies";`),
-			...brains.map(({ b, e }) => `import { ${pascal(e.id)}Brain } from "./biomes/${b.id}/${kebab(e.key)}-brain";`),
+			...(brainParts.length > 1
+				? [`import { EnemyKindId } from "../../shared/types/ids";`, ...brainTypes, ...brainParts.map((_, i) => `import { BRAINS as PART_${i + 1} } from "./brains-${i + 1}";`)]
+				: [brainPart(biomes, false)[0], ...brainTypes, ...brainPart(biomes, false).slice(1)]),
 			"",
 			`export type BrainFactory = (record: EnemyRecord) => EnemyBrain;`,
 			"",
-			`export const CUSTOM_BRAINS: ReadonlyMap<EnemyKindId, BrainFactory> = new Map<EnemyKindId, BrainFactory>([`,
-			...brains.map(({ b, e }) => `\t[${b.id.toUpperCase()}.${e.key}, (record) => new ${pascal(e.id)}Brain(record)],`),
-			`]);`,
+			...(brainParts.length > 1
+				? [`export const CUSTOM_BRAINS: ReadonlyMap<EnemyKindId, BrainFactory> = new Map<EnemyKindId, BrainFactory>([${brainParts.map((_, i) => `...PART_${i + 1}`).join(", ")}]);`]
+				: [`export const CUSTOM_BRAINS: ReadonlyMap<EnemyKindId, BrainFactory> = new Map<EnemyKindId, BrainFactory>([`, ...brainEntries(biomes), `]);`]),
 			"",
 		].join("\n"),
 	);
+	const pageParts = parts(pages, () => 2);
+	const pageImports = list => list.flatMap(b => [`import { ${pascal(b.id)}RegionPage } from "./biomes/${b.id}/region-page";`, `import { ${pascal(b.id)}ArmoryPage } from "./biomes/${b.id}/armory-page";`]);
+	const pageEntries = (list, from) =>
+		list.flatMap((b, j) => [
+			`\t{ id: ${str(`${b.id}_region`)}, title: ${str(b.display)}, category: "regions", order: ${from + j}, render: () => React.createElement(${pascal(b.id)}RegionPage) },`,
+			`\t{ id: ${str(`${b.id}_armory`)}, title: ${str(`${b.display} armory`)}, category: "armory", order: ${from + j}, render: () => React.createElement(${pascal(b.id)}ArmoryPage) },`,
+		]);
+	if (pageParts.length > 1) {
+		let from = 0;
+		pageParts.forEach((list, i) => {
+			output.write(
+				"src",
+				`client/ui/codex/pages-${i + 1}.ts`,
+				[
+					`// The pages of the codex, part ${i + 1} of ${pageParts.length}. Generated from seed ${seed}.`,
+					`import React from "@rbxts/react";`,
+					`import { CodexPage } from "./types";`,
+					...pageImports(list),
+					"",
+					`export const PAGES: ReadonlyArray<CodexPage> = [`,
+					...pageEntries(list, from),
+					`];`,
+					"",
+				].join("\n"),
+			);
+			from += list.length;
+		});
+	}
 	output.write(
 		"src",
 		"client/ui/codex/pages.ts",
-		[
-			`// The pages of the codex. Generated from seed ${seed}.`,
-			`import React from "@rbxts/react";`,
-			`import { CodexPage } from "./types";`,
-			...pages.flatMap(b => [`import { ${pascal(b.id)}RegionPage } from "./biomes/${b.id}/region-page";`, `import { ${pascal(b.id)}ArmoryPage } from "./biomes/${b.id}/armory-page";`]),
-			"",
-			`export const CODEX_PAGES: ReadonlyArray<CodexPage> = [`,
-			...pages.flatMap((b, i) => [
-				`\t{ id: ${str(`${b.id}_region`)}, title: ${str(b.display)}, category: "regions", order: ${i}, render: () => React.createElement(${pascal(b.id)}RegionPage) },`,
-				`\t{ id: ${str(`${b.id}_armory`)}, title: ${str(`${b.display} armory`)}, category: "armory", order: ${i}, render: () => React.createElement(${pascal(b.id)}ArmoryPage) },`,
-			]),
-			`];`,
-			"",
-		].join("\n"),
+		pageParts.length > 1
+			? [
+					`// The pages of the codex. Generated from seed ${seed}.`,
+					`import { CodexPage } from "./types";`,
+					...pageParts.map((_, i) => `import { PAGES as PART_${i + 1} } from "./pages-${i + 1}";`),
+					"",
+					`export const CODEX_PAGES: ReadonlyArray<CodexPage> = [${pageParts.map((_, i) => `...PART_${i + 1}`).join(", ")}];`,
+					"",
+				].join("\n")
+			: [
+					`// The pages of the codex. Generated from seed ${seed}.`,
+					`import React from "@rbxts/react";`,
+					`import { CodexPage } from "./types";`,
+					...pageImports(pages),
+					"",
+					`export const CODEX_PAGES: ReadonlyArray<CodexPage> = [`,
+					...pageEntries(pages, 0),
+					`];`,
+					"",
+				].join("\n"),
 	);
 	output.write(
 		"plain",
@@ -1237,19 +1320,50 @@ export function generate({ size, seed = 1, out }) {
 			"",
 		].join("\n"),
 	);
+	const shrineParts = parts(shrines, () => 2);
+	const shrineImports = list => list.map(s => `import { ${s.cls}, ${camel(s.b.id)}ShrineTag } from "./biomes/${kebab(s.b.id)}-shrine";`);
+	const shrineStarts = list => list.map(s => `\tnew ComponentRegistry(${camel(s.b.id)}ShrineTag, ${s.cls}, (instance) => instance.IsA("BasePart")).start();`);
+	if (shrineParts.length > 1) {
+		shrineParts.forEach((list, i) => {
+			output.write(
+				"plain",
+				`server/components/generated-${i + 1}.ts`,
+				[
+					`// Components the generator made, part ${i + 1} of ${shrineParts.length}. Generated from seed ${seed}.`,
+					`import { ComponentRegistry } from "../../shared/components";`,
+					...shrineImports(list),
+					"",
+					`export function startPart() {`,
+					...shrineStarts(list),
+					`}`,
+					"",
+				].join("\n"),
+			);
+		});
+	}
 	output.write(
 		"plain",
 		"server/components/generated.ts",
-		[
-			`// Components the generator made. Generated from seed ${seed}.`,
-			`import { ComponentRegistry } from "../../shared/components";`,
-			...shrines.map(s => `import { ${s.cls}, ${camel(s.b.id)}ShrineTag } from "./biomes/${kebab(s.b.id)}-shrine";`),
-			"",
-			`export function startGeneratedComponents() {`,
-			...shrines.map(s => `\tnew ComponentRegistry(${camel(s.b.id)}ShrineTag, (instance) => new ${s.cls}(instance as BasePart), (instance) => instance.IsA("BasePart")).start();`),
-			`}`,
-			"",
-		].join("\n"),
+		shrineParts.length > 1
+			? [
+					`// Components the generator made. Generated from seed ${seed}.`,
+					...shrineParts.map((_, i) => `import { startPart as startPart${i + 1} } from "./generated-${i + 1}";`),
+					"",
+					`export function startGeneratedComponents() {`,
+					...shrineParts.map((_, i) => `\tstartPart${i + 1}();`),
+					`}`,
+					"",
+				].join("\n")
+			: [
+					`// Components the generator made. Generated from seed ${seed}.`,
+					`import { ComponentRegistry } from "../../shared/components";`,
+					...shrineImports(shrines),
+					"",
+					`export function startGeneratedComponents() {`,
+					...shrineStarts(shrines),
+					`}`,
+					"",
+				].join("\n"),
 	);
 	return {
 		size,
