@@ -36,7 +36,8 @@ TypeScript prints them, by the aliases that made them, with `import("./file").Na
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
-the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top.
+the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top. With `declarationMap`
+each `.d.ts` file of a source gets its source map, also with a `sourceRoot` or a `mapRoot`.
 
 JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
 comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
@@ -148,10 +149,12 @@ Bloodmoon refuses those.
 - In declarations: names in brackets that are not a constant or a symbol, and comments between the
   words of a type. Write the type out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
-  output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
+  output, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
-  `verbatimModuleSyntax` and the other options `project/options.blood` lists.
+  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that
+  cannot be turned off are `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis` and
+  `strictBuiltinIteratorReturn`.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
   declaration where `declaration` writes a `.d.ts` file.
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or

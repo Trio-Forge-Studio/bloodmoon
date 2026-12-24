@@ -201,10 +201,10 @@ pub fn options_of(own: Vec<(str, std.json.Value)>, given: Vec<(str, std.json.Val
 /// Options of TypeScript that change what is refused or written, in ways Bloodmoon does not
 /// follow yet. Those of the second list only do so when they are off. `alwaysStrict` is not among
 /// them: every file is a module, which is strict as it is.
-const NOT_ON: [str; 8] = [
+const NOT_ON: [str; 7] = [
     "isolatedDeclarations",
     "verbatimModuleSyntax", "allowImportingTsExtensions",
-    "allowArbitraryExtensions", "declarationMap",
+    "allowArbitraryExtensions",
     "erasableSyntaxOnly", "rewriteRelativeImportExtensions", "preserveValueImports"
 ]
 const NOT_OFF: [str; 6] = [
@@ -270,11 +270,27 @@ pub fn rules_of(c: Config) -> syntax.Rules {
     }
 }
 
-/// Refuses the options Bloodmoon does not follow. `is_survey` is for when nothing is written.
-pub fn check_supported(c: Config, is_survey: bool) fails { Refused } {
+/// What stands against the options for source maps.
+priv fn map_problems(c: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    let inline = c.is_on("inlineSourceMap")
+    if inline && c.is_on("sourceMap") { out.push("error TS5053: Option 'sourceMap' cannot be specified with option 'inlineSourceMap'.") }
+    if inline && c.text("mapRoot") != "" { out.push("error TS5053: Option 'mapRoot' cannot be specified with option 'inlineSourceMap'.") }
+    if !inline && !c.is_on("sourceMap") {
+        for name in ["inlineSources", "sourceRoot"] {
+            if c.is_on(name) || c.text(name) != "" { out.push("error TS5051: Option '$name can only be used when either option '--inlineSourceMap' or option '--sourceMap' is provided.") }
+        }
+        if c.text("mapRoot") != "" && !c.is_on("declarationMap") { out.push("error TS5069: Option 'mapRoot' cannot be specified without specifying option 'sourceMap' or option 'declarationMap'.") }
+    }
+    let map_root = c.text("mapRoot").replace("\\", "/")
+    if c.is_on("declarationMap") && (map_root.starts_with("/") || map_root.contains(":")) { out.push("Bloodmoon does not support a \"mapRoot\" outside the project yet") }
+    out
+}
+
+/// Refuses the options Bloodmoon does not follow.
+pub fn check_supported(c: Config) fails { Refused } {
     let missing: Vec<str> = []
     for name in NOT_ON {
-        if is_survey && name == "declarationMap" { continue }
         if c.is_on(name) { missing.push("Bloodmoon does not support the compiler option \"$name\" yet") }
     }
     for name in NOT_OFF {
@@ -285,6 +301,8 @@ pub fn check_supported(c: Config, is_survey: bool) fails { Refused } {
     }
     if c.is_on("emitDecoratorMetadata") && !c.is_on("experimentalDecorators") { missing.push("error TS5052: Option 'emitDecoratorMetadata' cannot be specified without specifying option 'experimentalDecorators'.") }
     if c.is_on("emitDeclarationOnly") && !c.declares() { missing.push("error TS5069: Option 'emitDeclarationOnly' cannot be specified without specifying option 'declaration' or option 'composite'.") }
+    if c.is_on("declarationMap") && !c.declares() { missing.push("error TS5069: Option 'declarationMap' cannot be specified without specifying option 'declaration' or option 'composite'.") }
+    missing.append_move(map_problems(c))
     if c.is_on("checkJs") && c.is_off("allowJs") { missing.push("error TS5052: Option 'checkJs' cannot be specified without specifying option 'allowJs'.") }
     if c.is_on("isolatedModules") && c.is_off("preserveConstEnums") { missing.push("error TS5091: Option 'preserveConstEnums' cannot be disabled when 'isolatedModules' is enabled.") }
     missing.append_move(other_transformers(c))

@@ -26,7 +26,9 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
         .Null => w.put("null")
         .Func { kind: .Arrow | .Expr, .. } => {
             let outer = w.enter_params(a, id)
+            let kept = std.mem.replace(mut w.kept, .Params)
             w.head(a, id)
+            w.kept = kept
             w.put(" => ")
             w.answer(a, id)
             w.params.truncate(outer)
@@ -39,10 +41,10 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             w.written(a, ty)
         }
         .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.echo(a, id) } else { w.put("number") }
-        .Unary { op: .Plus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.put(number_of(a, expr)) } else { w.put("number") }
+        .Unary { op: .Plus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.remade(a, expr, number_of(a, expr)) } else { w.put("number") }
         // TypeScript makes numbers and strings anew.
-        .Num(_) => if exact { w.put(number_of(a, id)) } else { w.put("number") }
-        .Str(raw) => if exact { w.put(quoted(check.cooked(raw), true)) } else { w.put("string") }
+        .Num(_) => if exact { w.remade(a, id, number_of(a, id)) } else { w.put("number") }
+        .Str(raw) => if exact { w.remade(a, id, quoted(check.cooked(raw), true)) } else { w.put("string") }
         .TplText(raw) => if exact { w.put(quoted(check.cooked(raw), true)) } else { w.put("string") }
         .Tpl { .. } => {
             if exact { return false }
@@ -52,6 +54,13 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
         _ => { return false }
     }
     true
+}
+
+/// Writes the literal `id` as `text`, which is what TypeScript makes of it.
+priv fn Writer.remade(mut w: Writer, a: syntax.Ast, id: u32, text: str) {
+    w.start(a, id)
+    w.put(text)
+    w.stop(a, id)
 }
 
 priv fn number_of(a: syntax.Ast, id: u32) -> str { if a.nodes[id].data is .Num(text) { syntax.plain_number(text) } else { "" } }
@@ -443,6 +452,7 @@ pub fn Writer.wrap_generic(mut w: Writer, from: u64) {
     let made = w.out[from..].clone()
     if !made.starts_with("<") && !made.starts_with("new <") && !made.starts_with("abstract new <") { return }
     w.out = "${w.out[0..from]}($made)"
+    for m in mut w.marks { if m.at >= from { m.at += 1 } }
 }
 
 /// Whether `[]` after a type would belong to its last part.
@@ -550,7 +560,10 @@ priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     w.around = if own { (a.nodes[p.decl].full, end) } else { NOWHERE }
     w.property_alone(a, p)
     w.around = outer
+    // TypeScript keeps such a comment, but not where it was.
+    let maps = std.mem.replace(mut w.maps, false)
     if own && !(a.nodes[p.decl].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }) { w.after(end) }
+    w.maps = maps
     w.end_line()
 }
 
@@ -587,7 +600,11 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         _ if p.decl == 0 && is_made => {}
         _ => w.refuse("its type has a property Bloodmoon does not know how to write")
     }
-    if !is_made && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) { w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start) }
+    if !is_made && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. }) {
+        let maps = std.mem.replace(mut w.maps, false)
+        w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start)
+        w.maps = maps
+    }
     let name = w.made_key(a, p)
     let mark = if p.opt { "?" } else { "" }
     if is_method {
@@ -738,7 +755,9 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     if own {
         let plain = w.is_plain
         w.is_plain = true
+        let kept = std.mem.replace(mut w.kept, .Types)
         w.head(a, func)
+        w.kept = kept
         w.is_plain = plain
     } else {
         w.made_head(a, w.c.t.sigs[sig].clone())
@@ -819,7 +838,11 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         if !first { w.put(", ") }
         first = false
         if p.rest { w.put("...") }
-        if own.len() == made.params.len() && a.nodes[own[i]].data is .Param { name, .. } { w.binding(a, name) } else {
+        if own.len() == made.params.len() && a.nodes[own[i]].data is .Param { name, .. } {
+            let maps = std.mem.replace(mut w.maps, false)
+            w.binding(a, name)
+            w.maps = maps
+        } else {
             if !is_word(p.name) { w.refuse("its type is a function whose parameters are worked out") }
             w.put(p.name)
         }

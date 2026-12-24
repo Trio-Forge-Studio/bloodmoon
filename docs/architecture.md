@@ -207,6 +207,8 @@ programs with macros of their own, with Flamework's transformer.
 `node oracle/declarations.mjs --write` writes what TypeScript declares for the files of
 `golden/declarations`, and `--compare [FILE.ts]` shows where `bloodmoon --declarations` differs from it.
 Of a `.d.ts` file both print what a project with `declaration` puts in its output.
+`node oracle/maps.mjs --write` does the same for the source maps of `golden/maps`. With a file it shows
+which place each part of the declarations is from, by TypeScript or by a `.d.ts.map` of ours.
 
 ## Moving the pin
 
