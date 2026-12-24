@@ -1,39 +1,51 @@
 # Bloodmoon brand
 
 The mark is a blood moon: a thick crescent whose lower horn melts into a drip, with a drop
-falling from it. It comes in two forms with the same outline. The painted moon has volume,
-seas, gloss and a glow, for the README, the landing page, the social image and the app
-icon. The flat mark has one red, for small sizes and one-color use.
+falling from it. It comes in two forms with one outline. The painted moon is a gouache-style
+poster print, for the README, the landing page, the social image and the app icon, at 64
+pixels and up. The flat mark is one red, or three, for smaller sizes and one-color use.
+
+The originals are in [`source/`](source/README.md): `logo.png`, `night.png` and `small.svg`,
+with `render.py`, which draws all three. Every file here is made from them. Do not redraw or
+retouch the painting.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `moon.svg` | The painted moon. Square, transparent, with its glow inside the square |
-| `lockup-stacked.svg`, `lockup-stacked-dark.svg` | The painted moon above the name, for light and dark backgrounds. The top of the README uses them |
-| `lockup-painted.svg`, `lockup-painted-dark.svg` | The painted moon beside the name |
-| `mark.svg` | The flat mark in red, on any background, from 32 pixels up |
-| `mark-mono.svg` | The flat mark in `currentColor` |
-| `mark-black.svg`, `mark-white.svg` | The flat mark in one fixed color, for print and for photos |
-| `mark-16.svg`, `mark-16-mono.svg` | The mark drawn for 16 pixels: a thicker crescent and one drop |
-| `lockup.svg`, `lockup-dark.svg` | The flat mark beside the name, for light and dark backgrounds, down to 20 pixels high |
-| `lockup-mono.svg` | The same in `currentColor` |
+| `moon-1024.png`, `moon-1024.webp`, `moon-512.png`, `moon-512.webp` | The painted moon, transparent, cropped to its outline. The number is the height in pixels |
+| `lockup-stacked.png`, `lockup-stacked-dark.png` | The painted moon above the name, for light and dark backgrounds, at twice the size they are shown. The top of the README uses them at 280 pixels wide |
+| `lockup-painted.png`, `lockup-painted-dark.png` | The painted moon beside the name, at twice the size of a 78-pixel-high lockup |
+| `mark.svg` | The flat mark in three colors, on any background, from 32 pixels up. It is `source/small.svg` |
+| `mark-mono.svg` | The flat mark's outline in `currentColor` |
+| `mark-black.svg`, `mark-white.svg` | The outline in one fixed color, for print and for photos |
+| `mark-16.svg`, `mark-16-mono.svg` | The mark drawn for 16 pixels, below 32 |
+| `lockup.svg`, `lockup-dark.svg` | The flat mark beside the name, for light and dark backgrounds, from 40 pixels high |
+| `lockup-mono.svg` | The outline and the name in `currentColor` |
 | `favicon.svg`, `favicon.ico` | The favicon. The SVG is `mark-16.svg`; the ICO holds it at 16 pixels and `mark.svg` at 32 and 48 |
-| `icon.svg`, `icon-512.png`, `apple-touch-icon.png` | The painted moon on the night sky, for avatars and app icons |
-| `social-preview.svg`, `social-preview.png` | The repository's social preview, 1280 by 640 |
+| `icon.svg`, `icon-512.png`, `apple-touch-icon.png` | `source/night.png`: the painted moon on its night, for avatars and app icons. `icon.svg` holds it as a 512-pixel WebP |
+| `social-preview.png` | The repository's social preview, 1280 by 640: `night.png` at 640, extended with the night's plum |
 
-Below 32 pixels, use `mark-16.svg`: at that size the full mark's falling drop is lost in
-the drip. Keep clear space of a quarter of the mark's width around it.
+`mark-16.svg` is the same crescent at 16 pixels. Its drip is two pixels wide and lands on
+whole pixels, and it ends in one drop of two pixels after a clear gap. `small.svg`'s neck
+and falling drop are under a pixel wide at that size, and disappear. Keep clear space of a
+quarter of the mark's width around any of them.
 
-The painted moon is SVG gradients, blurs and noise, with no raster images, and `moon.svg`
-is under 5 KB. Text in every SVG file is converted to outlines, so no file needs a font. The
-PNG and ICO files were rendered from the SVG files with headless Chromium.
+On white, the peach limb of the painting has little contrast: the palest peach is 1.2:1 on
+`#FFFFFF`. The colors behind it are darker, so the outline still reads at 280 pixels and up,
+and the lockups have no line or shadow around the painting. On a light background, do not
+show the painting smaller than 64 pixels: use the flat mark.
+
+The PNG and WebP files were made from the originals with sharp (libvips), resized with
+Lanczos. Text in every file is converted to outlines, so no file needs a font.
 
 ## Colors
 
+The interface colors:
+
 | Role | Light | Dark |
 |---|---|---|
-| Red: the flat mark, buttons, highlights | `#D9402F` | `#D9402F` |
+| Red: buttons, highlights | `#D9402F` | `#D9402F` |
 | Red for text and links | `#B0261F` | `#F07360` |
 | Ink: body text | `#1B1517` | `#F3ECE6` |
 | Paper: background | `#FAF6F2` | `#141012` |
@@ -42,28 +54,30 @@ PNG and ICO files were rendered from the SVG files with headless Chromium.
 
 `#D9402F` has a contrast of 4.1:1 on the light paper and 4.3:1 on the dark one, enough for a
 graphic on both. Text in red uses the second row: 6.2:1 on the light paper and 6.6:1 on the
-dark. Muted text is 5.6:1 and 7.1:1.
+dark. Muted text is 5.6:1 and 7.1:1. The flat mark's red, `#D8392D`, is the painting's own and
+is 4.3:1 and 4.1:1 on the two papers.
 
-### The night palette
+### The painting's palette
 
-The colors of the painted moon and of the sky behind it.
+`PALETTE`, `NIGHT` and `NIGHT_HI` in `source/render.py`. The moon is painted in tones 1 to 7,
+from wine to peach, each with its own hue; the grain at their edges does the shading.
 
-| Token | Color | Use |
+| Token | Color | Note |
 |---|---|---|
-| `sky-top` | `#0B0709` | Top of the night sky |
-| `sky-mid` | `#1A0A0E` | Middle of the sky, at 55% |
-| `sky-bottom` | `#3B0D17` | Bottom of the sky, dark wine |
-| `shadow-deep` | `#2A070B` | The darkest shadow |
-| `shadow` | `#5A1119` | Shadow |
-| `wine` | `#5E1420` | Deep accents on dark backgrounds |
-| `blood` | `#8E1B22` | The inner edge of the crescent, and the sides of the drops |
-| `ember` | `#EE5E43` | The glow, and the lit body of the moon |
-| `salmon` | `#F7A08A` | The moon's lit edge |
-| `highlight` | `#FFD9CC` | Gloss on the drops |
+| `plum-black` | `#2E0B22` | The deepest accents only. `render.py` does not paint the moon with it |
+| `wine` | `#5A102C` | |
+| `crimson` | `#93172E` | |
+| `blood` | `#C92B2B` | |
+| `vermilion` | `#E85533` | |
+| `coral` | `#F58B4F` | |
+| `peach` | `#FBBF86` | Also the specks of `night.png` |
+| `pale-peach` | `#FEE3BE` | Highlights only |
+| `night` | `#150A1C` | The night behind the moon in `night.png` |
+| `night-hi` | `#2A102B` | The unlit disc and the haze outside the lit limb, in stipple |
 
-The glow is `#EE5E43` at 55% with a blur of about 5% of the moon's width, over `#B3242A` at
-45% with a blur of about 12%. The stars of `icon.svg` and the social preview are small dots
-of `#FFF4EE`, at 30% to 90% opacity, kept away from the moon.
+The flat mark uses three: `#D8392D` for the body, `#8E182C` for the shade along the inner
+edge, and `#F9A56B` for the light along the limb. On the night, the name is `#F3ECE6`
+(16:1) and muted text `#A89C9A` (7.2:1).
 
 ## Typefaces
 

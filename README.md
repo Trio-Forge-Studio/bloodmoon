@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-stacked-dark.svg">
-    <img src="brand/lockup-stacked.svg" alt="Bloodmoon" width="320">
+    <source media="(prefers-color-scheme: dark)" srcset="brand/lockup-stacked-dark.png">
+    <img src="brand/lockup-stacked.png" alt="Bloodmoon" width="280">
   </picture>
 </p>
 
