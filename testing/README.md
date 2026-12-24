@@ -7,13 +7,15 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | `testing/*.blood` | The command: finds the specs, compiles, starts the Luau machine, says what failed, watches |
 | `testing/luau/host.luau` | The only Luau that knows the machine it runs in: reading files, `require`, the clock |
 | `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
+| `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails |
+| `testing/luau/coroutines.luau` | A `coroutine` that keeps what was thrown, which the machine's own does not |
 | `testing/luau/expect.luau` | `expect` with Jest's matchers |
 | `testing/luau/chain.luau` | `expect` as TestEZ has it: `expect(x).to.equal(y)`, `.never` |
 | `testing/luau/mock.luau` | `jest.fn`, `jest.spyOn` and what they remember |
 | `testing/luau/show.luau` | Writes a value for a message |
 | `testing/luau/failure.luau` | Raises a failure |
 | `testing/luau/roblox/` | The stand-ins for Roblox: `game`, `Instance`, `Vector3`, `task`, ... |
-| `testing/luau/tests/` | Tests of the Luau above: `lune run testing/luau/tests/run.luau [TEXT]` |
+| `testing/luau/tests/` | Tests of the Luau above: `lune run testing/luau/tests/run.luau [TEXT]`. Those of the host start `lune`, or what `LUNE` names |
 
 ## Rules for the Luau
 
