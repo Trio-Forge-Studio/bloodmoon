@@ -1,0 +1,166 @@
+namespace project
+
+// A build where nothing changed since the last one. That one left, under `node_modules`, every
+// question it asked about files with the answers, and what it said. When all the answers are
+// the same, its output stands. In doubt everything is built.
+
+/// How a build went.
+pub struct Said {
+    pub is_ok: bool
+    /// Its warnings, or what is wrong.
+    pub text: str
+}
+
+/// Where the last build with the same words is kept, and what tells it from others.
+priv struct Place {
+    path: str
+    key: str
+}
+
+/// Changes with the way it is written down.
+const FORM: str = "bloodmoon build 1"
+/// Clocks of file systems go in steps: a file that changed this long before a build began cannot
+/// change again without showing it.
+const STEP: i64 = 2000000000
+
+/// Builds the project that `args` name from the folder `here`, unless the last such build stands.
+/// `own` tells this Bloodmoon from any other; without it nothing is kept. `shared` is as in [[build]].
+pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<str>, shared: Option<syntax.Ast>) -> Said needs { std.sys.Fs, std.sys.Random } {
+    let .Some(place) = place_of(args, here, style, own) else { return build_said(args, here, style, shared) }
+    if recall(place) is .Some(said) { return said }
+    let began = begin(place)
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    let said = provide { Traced(state.share()) } { build_said(args, here, style, shared) }
+    let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+    std.sync.Shared.release_mutex(move state)
+    if began is .Some(from) && t.settle() { let _ = keep(place, t, said, from) }
+    said
+}
+
+/// Builds it, whatever was built before.
+priv fn build_said(args: Vec<str>, here: str, style: report.Style, shared: Option<syntax.Ast>) -> Said needs { std.sys.Fs, std.sys.Random } {
+    try { Said { is_ok: true, text: build(command(args, here)?, shared)?.trim().clone() } } catch { why => Said { is_ok: false, text: why.show(style) } }
+}
+
+priv fn style_name(style: report.Style) -> str {
+    match style {
+        .Plain => "plain"
+        .Pretty => "pretty"
+        .Color => "color"
+        .Json => "json"
+    }
+}
+
+/// Where a build with these words is kept: under the packages of its project, when it has any.
+priv fn place_of(args: Vec<str>, here: str, style: report.Style, own: Option<str>) -> Option<Place> needs { std.sys.Fs } {
+    let .Some(me) = own else { return .None }
+    let config = try { find_config(command(args, here)?)? } catch { Refused { .. } => { return .None } }
+    let .Some(about) = find_up(rojo.parent(config), "package.json") else { return .None }
+    let modules = rojo.join(rojo.parent(about), "node_modules")
+    if !rojo.is_dir(modules) { return .None }
+    let words: Vec<str> = [real_path(here), config, style_name(style)]
+    for a in args { words.push(a.clone()) }
+    for w in words {
+        if w.contains("\n") { return .None }
+    }
+    let of = std.text.join(words, "\n")
+    .Some(Place { path: rojo.join(modules, ".cache/bloodmoon/${std.hash.xxh64(std.bytes.of_str(of), 0)}"), key: "$FORM\n$me\n${words.len()}\n$of\n" })
+}
+
+/// What tells this Bloodmoon from any other, when its file can be found.
+pub fn own_stamp() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let .Some(raw) = std.os.argv0_bytes() else { return .None }
+    let name = raw.to_str() catch { std.Malformed { .. } => { return .None } }
+    if name == "" { return .None }
+    let places: Vec<str> = []
+    if name.contains("/") || name.contains("\\") {
+        places.push(name.clone())
+    } else {
+        // Which of several was started cannot be told.
+        let path = std.sys.Env.var("PATH") ?? ""
+        places.push("./$name")
+        for dir in path.split(if path.contains(";") { ";" } else { ":" }) {
+            if dir != "" { places.push("$dir/$name") }
+        }
+    }
+    let found: Set<str> = Set.new()
+    for p in places {
+        for at in [p.clone(), "$p.exe"] {
+            if rojo.is_file(at) { found.insert(real_path(at)) }
+        }
+    }
+    if found.len() != 1 { return .None }
+    let stamp = stamp_of(found.items_view()[0], std.i64.MAX)?
+    .Some("${found.items_view()[0]}\t$stamp")
+}
+
+/// What changes with a file, if it last did so before `limit`.
+priv fn stamp_of(path: str, limit: i64) -> Option<str> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => { return .None } }
+    if s.changed.ns <= 0 || s.changed.ns >= limit { return .None }
+    .Some("${s.len} ${s.modified.ns} ${s.changed.ns} ${s.dev} ${s.inode} ${s.inode_hi}")
+}
+
+/// Takes away what was kept, and answers the time the files' own clock gives.
+priv fn begin(place: Place) -> Option<i64> needs { std.sys.Fs } {
+    try {
+        put_file(place.path, std.bytes.of_str("building\n"))?
+        .Some(std.sys.Fs.stat(place.path)?.changed.ns)
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Keeps the questions, a line each, after what tells the build from others and what it said.
+/// Answers whether it could.
+priv fn keep(place: Place, t: Trace, said: Said, began: i64) -> bool needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(place.key)
+    out.push_str("${if said.is_ok { "ok" } else { "wrong" }} ${said.text.len()}\n${said.text}\n")
+    for q in t.asked {
+        let stamp = if q.ask == Ask.Text && q.answer.starts_with("=") { stamp_of(q.path, began - STEP) ?? "" } else { "" }
+        out.push_str("${q.ask.letter()}${q.path}\t${q.answer}\t$stamp\n")
+    }
+    let whole = std.bytes.Bytes.new()
+    whole.push_str("${std.hash.xxh64(out, 0)}\n")
+    whole.push_bytes(out)
+    // Without it the next build does everything.
+    try {
+        put_file(place.path, std.bytes.Bytes.into_vec(move whole))?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// What the last build said, if it stands.
+priv fn recall(place: Place) -> Option<Said> needs { std.sys.Fs } {
+    let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
+    let cut = whole.find("\n") catch { NotFound { .. } => { return .None } }
+    let rest = whole[cut + 1..]
+    if whole[0..cut] != "${std.hash.xxh64(std.bytes.of_str(rest.clone()), 0)}" || !rest.starts_with(place.key) { return .None }
+    let after = rest[place.key.len()..].clone()
+    let line = after.find("\n") catch { NotFound { .. } => { return .None } }
+    let head = after[0..line].clone().split(" ")
+    let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    let text = after[line + 1..line + 1 + size].clone()
+    for q in after[line + 2 + size..].clone().split("\n") {
+        if q == "" { continue }
+        if !still(q) { return .None }
+    }
+    .Some(Said { is_ok: head[0] == "ok", text })
+}
+
+/// Whether the question in a line has the same answer.
+priv fn still(line: str) -> bool needs { std.sys.Fs } {
+    let parts = line.split("\t")
+    if parts.len() != 3 { return false }
+    let path = parts[0][1..].clone()
+    let ask = match parts[0].byte(0) {
+        't' => Ask.Text
+        'n' => Ask.Names
+        'k' => Ask.Kind
+        'b' => Ask.Behind
+        'e' => Ask.There
+        'r' => Ask.Real
+        _ => { return false }
+    }
+    if parts[2] != "" && stamp_of(path, std.i64.MAX) == .Some(parts[2].clone()) { return true }
+    answer_now(ask, path).0 == parts[1]
+}

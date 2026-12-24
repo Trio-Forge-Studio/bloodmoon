@@ -1,0 +1,113 @@
+namespace bloodmoon
+
+priv fn write_at(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(rojo.parent(path))?
+    std.sys.write_text(path, text)?
+}
+
+const HOME: str = "/work/game"
+const OPTIONS: str = "\"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\""
+
+/// A project of two files, one of which uses the other.
+priv fn lay() needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("$HOME/package.json", "{ \"name\": \"game\" }")?
+    write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS } }")?
+    write_at("$HOME/default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+    for p in ["types", "compiler-types"] { write_at("$HOME/node_modules/@rbxts/$p/index.d.ts", "")? }
+    write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+    write_at("$HOME/src/b.ts", "import { a } from \"./a\";\nprint(a);\n")?
+}
+
+priv fn again(shared: syntax.Ast) -> project.Said needs { std.sys.Fs, std.sys.Random } { project.build_again(["-p", HOME.clone()], "/work", .Plain, .Some("me"), .Some(shared.clone())) }
+
+/// The one file kept for the next build.
+priv fn kept() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let dir = "$HOME/node_modules/.cache/bloodmoon"
+    std.sys.Fs.read_text("$dir/${std.sys.Fs.list(dir)?[0].name}")?
+}
+
+/// Whether a build now does nothing, which it does not when what it says of the last one is false.
+priv fn stands(shared: syntax.Ast) -> bool needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.Malformed, NotFound } {
+    let dir = "$HOME/node_modules/.cache/bloodmoon"
+    let path = "$dir/${std.sys.Fs.list(dir)?[0].name}"
+    // What is not Luau tells whether the output was written again.
+    let before = kept()?
+    let mark = "[same]"
+    let line = before.find("\nok 0\n\n")?
+    let body = "${before[before.find("\n")? + 1..line + 1]}ok ${mark.len()}\n$mark\n${before[line + 7..]}"
+    std.sys.write_text(path, "${std.hash.xxh64(std.bytes.of_str(body), 0)}\n$body")?
+    let stood = again(shared).text == mark
+    if stood { std.sys.write_text(path, before)? }
+    stood
+}
+
+test "a build stands until something it asked about changes" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        lay()?
+        let first = again(shared)
+        assert first.is_ok
+        assert first.text == ""
+        let made = std.sys.Fs.read_text("$HOME/out/b.luau")?
+        assert stands(shared)?
+        // Each changes one thing, and the next build has to see it.
+        let changes: [(str, str); 7] = [
+            ("src/a.ts", "export const a = 2;\n"), ("src/c.ts", "export {};\n"), ("out/b.luau", "spoiled"), ("out/old.luau", "old"),
+            ("src/init.txt", "copied"), ("include/Promise.luau", "spoiled"), ("tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"sourceMap\": true } }")
+        ]
+        for c in changes {
+            write_at("$HOME/${c.0}", c.1)?
+            assert !stands(shared)?
+            assert stands(shared)?
+        }
+        assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("local a = 2")
+        assert std.sys.Fs.read_text("$HOME/out/b.luau")? == made
+        assert !std.sys.Fs.exists("$HOME/out/old.luau")?
+        let _ = again(shared)
+        std.sys.Fs.remove("$HOME/src/c.ts")?
+        assert !stands(shared)?
+        let _ = again(shared)
+        assert !std.sys.Fs.exists("$HOME/out/c.luau")?
+    }
+}
+
+test "what is wrong is said again" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        lay()?
+        write_at("$HOME/src/a.ts", "export const a: string = 1;\n")?
+        let first = again(shared)
+        assert !first.is_ok
+        assert first.text.contains("TS2322")
+        assert kept()?.contains("\nwrong ${first.text.len()}\n")
+        let second = again(shared)
+        assert !second.is_ok
+        assert second.text == first.text
+        assert !std.sys.Fs.exists("$HOME/out/a.luau")?
+        write_at("$HOME/src/a.ts", "export const a = 1;\n")?
+        assert again(shared).is_ok
+    }
+}
+
+test "what was kept is not used when it is damaged or another's" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        lay()?
+        let _ = again(shared)
+        let dir = "$HOME/node_modules/.cache/bloodmoon"
+        let path = "$dir/${std.sys.Fs.list(dir)?[0].name}"
+        let whole = kept()?
+        write_at(path, whole[0..whole.len() - 10].clone())?
+        write_at("$HOME/out/a.luau", "spoiled")?
+        let _ = again(shared)
+        assert std.sys.Fs.read_text("$HOME/out/a.luau")? != "spoiled"
+        // Another Bloodmoon builds anew, in the same place.
+        let _ = project.build_again(["-p", HOME.clone()], "/work", .Plain, .Some("you"), .Some(shared.clone()))
+        assert kept()?.contains("\nyou\n")
+        assert std.sys.Fs.list(dir)?.len() == 1
+        // One that cannot tell what it is keeps nothing, and neither does a project without packages.
+        std.sys.Fs.remove_tree(dir)?
+        let _ = project.build_again(["-p", HOME.clone()], "/work", .Plain, .None, .Some(shared.clone()))
+        assert !std.sys.Fs.exists(dir)?
+    }
+}
