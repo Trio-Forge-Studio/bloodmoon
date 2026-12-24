@@ -1,6 +1,9 @@
 // Translated from TypeScript's declarations.ts and expressionToTypeNode.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace dts
 
+/// No node starts or ends here.
+pub const NOWHERE: (u32, u32) = (4294967295, 4294967295)
+
 // Comments. Of those in a source file, declarations keep `/** */` and `/*! */`.
 
 /// A comment and where it is.
@@ -64,45 +67,138 @@ pub fn Writer.lead(mut w: Writer, full: u32, start: u32) {
 }
 
 /// The end of a statement or a member with the mark after it.
-priv fn Writer.past(w: Writer, end: u32) -> u32 {
-    let at = end.to_u64()
-    if at < w.src.len() && at > 0 && (w.src.byte(at) == ';' || w.src.byte(at) == ',') { end + 1 } else { end }
+pub fn Writer.past(w: Writer, end: u32) -> u32 {
+    if end > 0 && end.to_u64() <= w.src.len() && w.src.byte(end.to_u64() - 1) == ';' { return end }
+    let at = after_space(w.src, end)
+    if at < w.src.len() && (w.src.byte(at) == ';' || w.src.byte(at) == ',') { at.to_u32() + 1 } else { end }
 }
 
-/// Writes the comments before a parameter.
-pub fn Writer.inline_doc(mut w: Writer, full: u32, start: u32) {
-    if w.src[full..start].contains("\n") {
-        for c in comments(w.src, full, true) {
-            if w.keeps(c) { w.refuse("it has comments on several lines between its parameters") }
+/// Where the next token after `from` starts.
+pub fn after_space(s: str, from: u32) -> u64 {
+    let i = from.to_u64()
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c >= 128 {
+            i += 1
+        } else {
+            let end = comment_end(s, i)
+            if end == i { break }
+            i = end
         }
-        w.end_line()
-        w.lead(full, start)
-        return
     }
-    for c in comments(w.src, full, true) {
-        if c.from >= start || !w.keeps(c) { continue }
-        w.comment(c)
-        w.put(" ")
-    }
+    i
 }
 
-/// Writes the comments that follow `end` on its line.
-pub fn Writer.trail(mut w: Writer, end: u32) {
-    for c in comments(w.src, w.past(end), true) {
+/// Where the comment at `at` ends, or `at` when there is none.
+pub fn comment_end(text: str, at: u64) -> u64 {
+    if at + 1 >= text.len() || text.byte(at) != '/' { return at }
+    if text.byte(at + 1) == '/' { return text.find_from("\n", at) ?? text.len() }
+    if text.byte(at + 1) != '*' { return at }
+    std.num.min((text.find_from("*/", at + 2) ?? text.len()) + 2, text.len())
+}
+
+/// Writes the comments that follow the statement or the member that ends at `end` on its line.
+pub fn Writer.trail(mut w: Writer, end: u32) { w.after(w.past(end)) }
+
+// Where TypeScript looks for comments when it writes a node: before it, those on lines of their
+// own, and after it, those on its line. The first and the last thing in a node leave them to it.
+// In a list it also takes what stands right after a comma, and that whatever comment it is.
+
+/// Goes into a statement or a member. Answers what was around it.
+pub fn Writer.enter(mut w: Writer, a: syntax.Ast, id: u32) -> (u32, u32) {
+    let outer = w.around
+    w.around = (a.nodes[id].full, w.past(a.nodes[id].end))
+    outer
+}
+
+/// Writes the comments before a node whose text, with what is before it, starts at `at`.
+pub fn Writer.before(mut w: Writer, at: u32) {
+    if at == w.around.0 { return }
+    let first = true
+    for c in comments(w.src, at, false) {
         if !w.keeps(c) { continue }
-        w.put(" ")
+        if first { w.end_line() }
+        first = false
         w.comment(c)
+        if c.ends_line { w.end_line() } else if !w.is_line(c) { w.put(" ") }
     }
 }
 
-/// Whether there is something for `trail` to write.
-pub fn Writer.is_followed(w: Writer, end: u32) -> bool {
-    for from in [end, w.past(end)] {
-        for c in comments(w.src, from, true) {
-            if w.keeps(c) { return true }
-        }
+/// Whether a comment is one that the end of its line ends.
+priv fn Writer.is_line(w: Writer, c: Comment) -> bool { w.src.byte(c.from.to_u64() + 1) == '/' }
+
+/// Writes the comments after a node that ends at `at`.
+pub fn Writer.after(mut w: Writer, at: u32) {
+    if at == w.around.1 { return }
+    for c in comments(w.src, at, true) {
+        if !w.keeps(c) { continue }
+        if !w.fresh { w.put(" ") }
+        w.comment(c)
+        if w.is_line(c) { w.end_line() }
     }
-    false
+}
+
+/// Writes the comments after the mark before something in a list. The mark ends at `at`.
+pub fn Writer.between(mut w: Writer, at: u32) {
+    if at == w.around.1 { return }
+    for c in comments(w.src, at, true) {
+        w.comment(c)
+        if w.is_line(c) { w.end_line() } else { w.put(" ") }
+    }
+}
+
+/// Writes what stands before `ids[i]` in a list: `mark`, and comments.
+pub fn Writer.step(mut w: Writer, a: syntax.Ast, ids: [u32], i: u64, mark: str) {
+    if i > 0 {
+        if a.file_of(ids[i - 1]) == w.file {
+            w.before(a.nodes[ids[i - 1]].end)
+            w.know(a.nodes[ids[i - 1]].end, a.nodes[ids[i]].full)
+        }
+        w.put(mark)
+    }
+    if a.file_of(ids[i]) == w.file { w.between(a.nodes[ids[i]].full) }
+}
+
+/// Writes the comments that stand at the end of a list.
+pub fn Writer.finish(mut w: Writer, a: syntax.Ast, ids: [u32]) {
+    if ids.len() == 0 { return }
+    let last = ids[ids.len() - 1]
+    if a.file_of(last) == w.file && a.nodes[last].end != w.around.1 { w.before(a.nodes[last].end) }
+}
+
+/// Ends the line of the member `members[i]` of an enum.
+pub fn Writer.close_member(mut w: Writer, a: syntax.Ast, members: Vec<u32>, i: u64) {
+    let end = a.nodes[members[i]].end
+    w.after(end)
+    w.before(end)
+    if i + 1 < members.len() {
+        let next = a.nodes[members[i + 1]].full
+        w.know(end, next)
+        w.put(",")
+        for c in comments(w.src, next, true) { w.comment(c) }
+    } else {
+        w.know(end, w.around.1)
+    }
+    w.end_line()
+}
+
+/// The name of something, with the comments after it.
+pub fn Writer.name(mut w: Writer, a: syntax.Ast, id: u32) {
+    w.echo(a, id)
+    if a.file_of(id) == w.file { w.after(a.nodes[id].end) }
+}
+
+/// Opens the block of a namespace.
+pub fn Writer.open_statements(mut w: Writer, a: syntax.Ast, body: u32) {
+    w.put("{")
+    if a.file_of(body) == w.file { w.after(a.nodes[body].start + 1) }
+    w.end_line()
+    w.depth += 1
+}
+
+/// Notes that what becomes of the comments between two places is known.
+pub fn Writer.know(mut w: Writer, from: u32, to: u32) {
+    if w.copies && from < to && w.src[from..to].contains("/") { w.known.push((from, to)) }
 }
 
 /// Writes the comments at the end of the file, after its last statement.
@@ -123,6 +219,7 @@ pub fn Writer.has_doc(w: Writer, from: u32, to: u32) -> bool {
 
 /// The lines of `s` that a comment is on are set in or out as far as its first one is.
 priv fn Writer.comment(mut w: Writer, c: Comment) {
+    w.know(c.from, c.to)
     let text = w.src[c.from..c.to].clone()
     let lines = text.split("\n")
     w.put(lines[0].trim_end())

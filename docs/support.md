@@ -37,9 +37,11 @@ sources go to the output too, printed again as TypeScript prints them, with the 
 `stripInternal` leaves out what is marked `@internal`.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
-`noImplicitOverride`, `noPropertyAccessFromIndexSignature` and `emitDecoratorMetadata` are followed,
-and so are `strictPropertyInitialization` and `useUnknownInCatchVariables` when they are off. Not
-yet: `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`,
+`noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
+`noUncheckedIndexedAccess` and `emitDecoratorMetadata` are followed, and so are
+`strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
+`allowUnusedLabels` and `useDefineForClassFields` when they are off, the last also where `target` is
+before ES2022. Not yet: `exactOptionalPropertyTypes`,
 `isolatedModules` and `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
 
 Files import and export in every form: lists, names that are strings, `export default`, `export =`
@@ -117,11 +119,11 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 - In declarations: an inferred type that is an intersection or a spread
   object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, computed names and comments inside types. Write the
+  that extends an expression, class expressions and classes nothing exports, computed names, names declared in a function, and comments between the words of a type. Write the
   type out.
-- In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
-  `declarationMap`, `import *` and `import()` of an `export =` that can be called with `esModuleInterop`,
-  Flamework in projects that refer to each other, transformers but Flamework's,
+- In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
+  output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
+  `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - `declare module`, an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.

@@ -359,7 +359,17 @@ pub fn Parser.expression_statement(mut p: Parser) -> u32 fails { Syntax } {
 
 /// A declaration whose modifiers start here. `from` is where it began, maybe with `decorators`.
 pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u32 fails { Syntax } {
+    let first = p.toks[from]
     let marks = p.modifiers(false)
+    // Decorators can stand on either side of `export`.
+    if p.at(.At) && marks.len() > 0 {
+        let sign = p.toks[p.pos]
+        if decorators.len() > 0 { p.late(sign.start, sign.end, 8038, "Decorators may not appear after 'export' or 'export default' if they also appear before 'export'.") } else { first = sign }
+        let after = p.decorators()?
+        decorators.append_move(after)
+        let more = p.modifiers(false)
+        marks.append_move(more)
+    }
     let mods = mods_of(marks)
     if mods.is_default {
         p.check_marks(marks, .Other, (0, 0), false)
@@ -400,7 +410,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
         p.error_behind(1146, "Declaration expected.")
         return p.finish(from, .Empty)
     }
-    if decorators.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1206, "Decorators are not valid here.") }
+    if decorators.len() > 0 { p.late(first.start, first.end, 1206, "Decorators are not valid here.") }
     p.declaration(from, mods)?
 }
 
@@ -916,9 +926,11 @@ pub fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
 /// The type arguments of a `new`, when the `<` here is not a comparison.
 priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
     let start = p.mark()
+    let first = p.toks[p.pos]
     let given = p.value_type_args() ?? []
     if given.len() > 0 && (p.at(.TplWhole) || p.at(.TplHead)) {
         p.go_back(start)
+        p.toks[p.pos] = first
         return []
     }
     given
@@ -1015,7 +1027,7 @@ pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
                 let args = p.args()?
                 left = p.extend(left, .Call { callee: left, type_args: [], args: move args, opt: false })
             }
-            .Lt => {
+            .Lt | .LtLt => {
                 let given = p.value_type_args()
                 let .Some(type_args) = given else { break }
                 if p.at(.TplWhole) || p.at(.TplHead) {
@@ -1219,7 +1231,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         p.pos += 1
         let callee = p.new_callee()?
         if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
-        let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
+        let type_args = if p.at_type_args() { p.new_type_args() } else { [] }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }

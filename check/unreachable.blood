@@ -1,0 +1,79 @@
+// Translated from TypeScript's binder.ts and utilities.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// `allowUnreachableCode: false`: code that can never run is an error. What cannot be reached
+// because a call never returns is found where statements are checked, one by one. The rest is
+// told by the shape of the code alone, and said once for all that follows.
+
+const TEXT: str = "Unreachable code detected."
+
+/// Reports the statement `id` when only a call that never returns keeps it from running.
+pub fn Checker.report_unrun(mut c: Checker, a: syntax.Ast, id: u32) {
+    if a.files[a.file_of(id)].rules.no_dead_code && !c.fl.g.is_dead(id) { c.report(id, 7027, TEXT) }
+}
+
+/// Reports what the shape of the code of a file keeps from running.
+pub fn Checker.check_dead(mut c: Checker, a: syntax.Ast, at: u64) {
+    if a.files[at].rules.no_dead_code { let _ = c.dead_in(a, a.files[at].root, false) }
+}
+
+/// Looks through `id`, before which dead code was `said` already or not. Answers which it is
+/// after it.
+priv fn Checker.dead_in(mut c: Checker, a: syntax.Ast, id: u32, said: bool) -> bool {
+    let is_block = a.nodes[id].data is .Block(_)
+    let out = said
+    if !is_block && c.fl.g.is_dead(id) && is_code(a, id) {
+        if !said { c.report_dead(a, id) }
+        out = true
+    }
+    // A block that is no function's goes on with what is before it, and so do its statements.
+    let goes_on = is_block && !(a.nodes[a.parent(id)].data is .Func { .. } | .StaticBlock(_) | .Namespace { .. } | .Global(_))
+    let inner = if goes_on || c.fl.g.is_dead(id) { out } else { false }
+    for i in a.children(id) {
+        let starts = a.nodes[i].data is .Func { .. } | .StaticBlock(_) | .Class { .. }
+        let after = c.dead_in(a, i, if starts && !c.fl.g.is_dead(i) { false } else { inner })
+        if !starts && (is_block || a.nodes[id].data is .File(_) | .Case { .. }) { inner = after }
+    }
+    if goes_on { inner } else { out }
+}
+
+/// Whether TypeScript reports a statement that cannot run, or goes on to the next one.
+priv fn is_code(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Var { .. } => !(a.nodes[a.parent(id)].data is .ForOf { .. } | .For { .. })
+        .Eval(_) | .If { .. } | .Do { .. } | .While { .. } | .For { .. } | .ForOf { .. } | .Continue | .Break | .Return(_) | .Switch { .. } | .Throw(_) | .Try { .. } => true
+        .Class { is_expr: false, .. } | .Enum { is_const: false, .. } => true
+        .Namespace { .. } => has_values(a, id)
+        _ => false
+    }
+}
+
+/// Whether a statement does something. In a block, those that do are reported together.
+priv fn runs(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } | .Interface { .. } | .Alias { .. } | .Enum { is_const: true, .. } => false
+        .Namespace { .. } => has_values(a, id)
+        _ => true
+    }
+}
+
+priv fn Checker.report_dead(mut c: Checker, a: syntax.Ast, id: u32) {
+    let up = a.parent(id)
+    if !(a.nodes[up].data is .Block(_)) || !runs(a, id) {
+        c.report_over(id, .Some((a.nodes[id].start, a.nodes[id].end)), 7027, TEXT)
+        return
+    }
+    let first: Option<u32> = .None
+    let last = id
+    for s in a.children(up) {
+        if a.nodes[s].start < a.nodes[id].start { continue }
+        if runs(a, s) {
+            if first is .None { first = .Some(s) }
+            last = s
+        } else if first is .Some(f) {
+            c.report_over(f, .Some((a.nodes[f].start, a.nodes[last].end)), 7027, TEXT)
+            first = .None
+        }
+    }
+    if first is .Some(f) { c.report_over(f, .Some((a.nodes[f].start, a.nodes[last].end)), 7027, TEXT) }
+}

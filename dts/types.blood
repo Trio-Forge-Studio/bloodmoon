@@ -3,12 +3,26 @@ namespace dts
 
 // Types and signatures as they are written in the source, laid out as TypeScript does.
 
-/// Writes the type node `id`.
+/// Writes the type node `id`, and the comments around it.
 pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
+    if a.file_of(id) != w.file { return w.written_alone(a, id) }
+    let full = a.nodes[id].full
+    let end = a.nodes[id].end
+    w.before(full)
+    w.know(full, a.nodes[id].start)
     w.quiet(a, id)
+    let outer = w.around
+    w.around = (full, end)
+    w.written_alone(a, id)
+    w.around = outer
+    w.after(end)
+}
+
+priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .TName { name, args } => {
             let sym = w.used_by(id)
+            if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
             if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, id, .Type) }
             w.put(name)
             w.type_args(a, args)
@@ -62,6 +76,10 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
             w.written(a, ty)
         }
         .TTypeof { expr, args } => {
+            if a.nodes[expr].data is .Ident(_) && w.is_hidden(a, w.used_by(expr)) {
+                let ty = w.c.type_node(a, id)
+                return w.of_type(a, ty)
+            }
             w.put("typeof ")
             w.need_entity(a, expr)
             w.echo(a, expr)
@@ -133,26 +151,58 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     }
 }
 
-/// TypeScript keeps comments wherever they are. Bloodmoon only follows it between statements,
-/// between members, and before a parameter on its line.
+/// TypeScript keeps comments wherever they are. Bloodmoon does not look for those between the
+/// words and the names in a type, only for those around the types it is made of.
 priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
-    if a.file_of(id) != w.file { return }
-    let last = a.nodes[id].full
-    if a.nodes[id].data is .TObject(_) {
-        if w.has_doc(last, a.nodes[id].start) { w.refuse("it has a comment inside a type") }
-        return
+    // Those between the members of these are found where they are written.
+    if a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } | .TLit(_) { return }
+    let last = a.nodes[id].start
+    // Up to its first part there are only marks, or a word that TypeScript has no comments after.
+    let is_known = a.nodes[id].data is .TUnion(_) | .TInter(_) | .TTuple(_) | .TKeyof(_) | .TReadonly(_) | .TParen(_) | .TElem { name: "", .. }
+    if a.nodes[id].data is .TMapped { .. } {
+        is_known = true
+        // What is before `readonly`, or before `[` where TypeScript drops it.
+        last = after_space(w.src, last + 1).to_u32()
+        w.know(a.nodes[id].start, last)
     }
+    let is_first = true
     for i in a.children(id) {
-        if w.has_doc(last, a.nodes[i].start) { w.refuse("it has a comment inside a type") }
+        let from = if a.is_type(i) { a.nodes[i].full } else { a.nodes[i].start }
+        if a.nodes[id].data is .TTpl { .. } { from = last }
+        // There is one more place in a mapped type, between `readonly` and `[`.
+        if is_known && !(is_first && a.nodes[id].data is .TMapped { .. } && w.has_doc(last, from)) {
+            w.know(last, from)
+        } else if w.has_doc(last, from) {
+            w.refuse("it has a comment inside a type")
+        }
+        is_first = false
         last = a.nodes[i].end
+        is_known = a.is_type(i)
     }
-    if w.has_doc(last, if a.nodes[id].data is .TLit(_) | .TTpl { .. } | .TImport { .. } { last } else { a.nodes[id].end }) { w.refuse("it has a comment inside a type") }
+    if a.nodes[id].data is .TTpl { .. } | .TImport { .. } { return }
+    if is_known { w.know(last, a.nodes[id].end) } else if w.has_doc(last, a.nodes[id].end) { w.refuse("it has a comment inside a type") }
 }
 
 priv fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
     if args.len() == 0 { return }
     w.put("<")
-    w.type_list_by(a, args, ", ")
+    // A generic function that comes first gets parentheses, so that no `<<` is written.
+    let wrap = match a.nodes[args[0]].data {
+        .TFunc(func) | .TNew { func, .. } => a.nodes[func].data is .Func { type_params, .. } && a.list(type_params).len() > 0
+        _ => false
+    }
+    if wrap {
+        w.put("(")
+        w.written(a, args[0])
+        w.put(")")
+        for i in 1..args.len() {
+            w.step(a, args, i, ", ")
+            w.written(a, args[i])
+        }
+    } else {
+        w.type_list_by(a, args, ", ")
+    }
+    w.finish(a, args)
     w.put(">")
 }
 
@@ -164,48 +214,65 @@ pub fn Writer.type_list(mut w: Writer, a: syntax.Ast, before: str, ids: [u32]) {
 
 priv fn Writer.type_list_by(mut w: Writer, a: syntax.Ast, ids: [u32], between: str) {
     for i in 0..ids.len() {
-        if i > 0 { w.put(between) }
+        w.step(a, ids, i, between)
         w.written(a, ids[i])
     }
 }
 
 /// A tuple stays on one line when it is on one in the source.
 priv fn Writer.tuple(mut w: Writer, a: syntax.Ast, id: u32, items: Vec<u32>) {
+    let own = a.file_of(id) == w.file
     let text = a.files[a.file_of(id)].text[a.nodes[id].full..a.nodes[id].end].clone()
+    let open = a.nodes[id].start + 1
+    w.put("[")
+    if own { w.after(open) }
     // It does so when it makes declarations, but not when it only prints them.
-    if !w.copies && (!text.contains("\n") || items.len() == 0) {
-        w.put("[")
+    if !w.copies && (w.is_made || !text.contains("\n")) {
         w.type_list_by(a, items, ", ")
         w.put("]")
         return
     }
-    w.put("[")
     w.end_line()
     w.depth += 1
     for i in 0..items.len() {
-        w.written(a, items[i])
-        if i + 1 < items.len() { w.put(",") }
+        if own && i > 0 { w.after(a.nodes[items[i]].full) }
         w.end_line()
+        w.written(a, items[i])
+        if own { w.before(a.nodes[items[i]].end) }
+        if i + 1 < items.len() { w.put(",") }
     }
+    w.end_line()
     w.depth -= 1
+    // Then it looks again, after the last comma.
+    if own { w.before(if items.len() == 0 { open } else { w.past(a.nodes[items[items.len() - 1]].end) }) }
     w.put("]")
 }
 
 priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed: Option<u32>, ty: Option<u32>, readonly: syntax.Change, opt: syntax.Change) {
     let .TypeParam { name, bound, .. } = a.nodes[param].data else { return }
     let text = a.text(id)
-    w.open_block()
+    let own = a.file_of(id) == w.file
+    if w.is_made { w.put("{ ") } else { w.open_block() }
+    if own && readonly != syntax.Change.Keep { w.before(a.nodes[id].start + 1) }
     w.put(match readonly {
         .Keep => ""
         .Add => if text[1..].trim_start().starts_with("+") { "+readonly " } else { "readonly " }
         .Remove => "-readonly "
     })
     w.put("[")
-    w.echo(a, name)
+    let outer = w.around
+    if own {
+        w.before(a.nodes[param].full)
+        w.know_param(a, param)
+        w.around = (a.nodes[param].full, a.nodes[param].end)
+    }
+    w.name(a, name)
     if bound is .Some(b) {
         w.put(" in ")
         w.written(a, b)
     }
+    w.around = outer
+    if own { w.after(a.nodes[param].end) }
     if renamed is .Some(r) {
         w.put(" as ")
         w.written(a, r)
@@ -222,28 +289,48 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     w.put(": ")
     if ty is .Some(t) { w.written(a, t) } else if !w.copies { w.put("any") }
     w.put(";")
-    w.close_block()
+    if w.is_made { w.put(" }") } else { w.close_block() }
 }
 
 pub fn Writer.type_params(mut w: Writer, a: syntax.Ast, ids: [u32]) {
     if ids.len() == 0 { return }
     w.put("<")
     for i in 0..ids.len() {
-        if i > 0 { w.put(", ") }
+        w.step(a, ids, i, ", ")
         w.type_param(a, ids[i])
     }
+    w.finish(a, ids)
     w.put(">")
+}
+
+/// TypeScript leaves out the comments of a type parameter that are not beside its parts.
+priv fn Writer.know_param(mut w: Writer, a: syntax.Ast, id: u32) {
+    let .TypeParam { name, bound, fallback, .. } = a.nodes[id].data else { return }
+    w.know(a.nodes[id].full, a.nodes[id].start)
+    if w.has_doc(a.nodes[id].start, a.nodes[name].start) { w.refuse("it has a comment inside a type") }
+    let last = a.nodes[name].end
+    if bound is .Some(b) {
+        w.know(last, a.nodes[b].full)
+        last = a.nodes[b].end
+    }
+    if fallback is .Some(f) { w.know(last, a.nodes[f].full) }
 }
 
 priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     let .TypeParam { name, bound, fallback, .. } = a.nodes[id].data else { return }
-    w.quiet(a, id)
+    let own = a.file_of(id) == w.file
+    let outer = w.around
+    if own {
+        w.before(a.nodes[id].full)
+        w.know_param(a, id)
+        w.around = (a.nodes[id].full, a.nodes[id].end)
+    }
     // `const`, `in` and `out`.
     let before = a.files[a.file_of(id)].text[a.nodes[id].start..a.nodes[name].start].clone()
     for word in before.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
         if word != "" { w.put("$word ") }
     }
-    w.echo(a, name)
+    w.name(a, name)
     if bound is .Some(b) {
         w.put(" extends ")
         w.written(a, b)
@@ -252,6 +339,8 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
         w.put(" = ")
         w.written(a, f)
     }
+    w.around = outer
+    if own { w.after(a.nodes[id].end) }
 }
 
 // ---- Members ----
@@ -265,12 +354,25 @@ pub fn Writer.members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
             w.leave_out(a, m)
             continue
         }
-        if own { w.lead(a.nodes[m].full, a.nodes[m].start) }
+        let outer = w.around
+        if own {
+            w.lead(a.nodes[m].full, a.nodes[m].start)
+            w.around = (a.nodes[m].full, w.past(a.nodes[m].end))
+        }
         w.member(a, m)
+        w.around = outer
         if own { w.trail(a.nodes[m].end) }
         w.end_line()
     }
+    w.know_members(a, members)
     w.close_block()
+}
+
+/// TypeScript leaves out the comments on the line of `{`, and those before `}`.
+pub fn Writer.know_members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
+    if members.len() == 0 || a.file_of(members[0]) != w.file { return }
+    for m in members { w.know(a.nodes[m].full, a.nodes[m].start) }
+    w.know(w.past(a.nodes[members[members.len() - 1]].end), w.around.1)
 }
 
 /// The name of a member. One that has to be worked out is refused.
@@ -290,6 +392,7 @@ priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
         .MField { key, opt, readonly, ty } => {
             if readonly { w.put("readonly ") }
             w.key(a, key)
+            if a.file_of(m) == w.file { w.after(a.nodes[key].end) }
             if opt { w.put("?") }
             if ty is .Some(t) {
                 w.put(": ")
@@ -301,6 +404,7 @@ priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
         }
         .MMethod { key, opt, func } => {
             w.key(a, key)
+            if a.file_of(m) == w.file { w.after(a.nodes[key].end) }
             if opt { w.put("?") }
             w.signature(a, func)
             w.put(";")
@@ -330,6 +434,8 @@ pub fn Writer.index_member(mut w: Writer, a: syntax.Ast, m: u32) {
         if word.trim() == "readonly" || word.trim() == "static" { w.put("${word.trim()} ") }
     }
     let close = text[open..].find(":") ?? 1
+    let from = a.nodes[m].start
+    if a.file_of(m) == w.file && !text[open..open + close].contains("\n") { w.know(from + open.to_u32(), from + (open + close).to_u32()) }
     w.put("[${text[open + 1..open + close].trim()}: ")
     w.written(a, key)
     w.put("]: ")
@@ -357,20 +463,19 @@ pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
 
 /// `<T>(a: A)`.
 pub fn Writer.head(mut w: Writer, a: syntax.Ast, func: u32) {
-    let .Func { type_params, params, .. } = a.nodes[func].data else { return }
+    let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
     w.type_params(a, a.list(type_params))
     w.put("(")
     let needs = least(a, params)
     let at: u64 = 0
     for i in 0..params.len() {
-        let end = a.nodes[params[i]].end
-        let next = if i + 1 < params.len() { a.nodes[params[i + 1]].full } else { end }
-        if a.file_of(func) == w.file && w.has_doc(end, next) { w.refuse("it has a comment after a parameter") }
-        if i > 0 { w.put(", ") }
+        if !w.is_plain { w.step(a, params, i, ", ") } else if i > 0 { w.put(", ") }
         w.param(a, func, params[i], i, i < needs, at)
         let .Param { name, .. } = a.nodes[params[i]].data else { continue }
         if !(a.nodes[name].data is .This) { at += 1 }
     }
+    if !w.is_plain { w.finish(a, params) }
+    if ret is .Some(r) && params.len() > 0 && a.file_of(func) == w.file { w.know(a.nodes[params[params.len() - 1]].end, a.nodes[r].full) }
     w.put(")")
 }
 
@@ -386,16 +491,27 @@ priv fn least(a: syntax.Ast, params: Vec<u32>) -> u64 {
 /// One parameter: `must` when one from it on is required, `at` its place without `this`.
 priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, must: bool, at: u64) {
     let .Param { name, ty, init, opt, rest, is_prop, .. } = a.nodes[p].data else { return }
-    if a.file_of(p) == w.file && w.has_doc(a.nodes[p].full, a.nodes[p].start) { w.inline_doc(a.nodes[p].full, a.nodes[p].start) }
+    let full = a.nodes[p].full
+    let end = a.nodes[p].end
+    let own = a.file_of(p) == w.file && !w.is_plain
+    let outer = w.around
+    if own {
+        w.before(full)
+        w.know(full, a.nodes[p].start)
+        w.around = (full, end)
+    }
     if rest { w.put("...") }
     w.binding(a, name)
+    if own && !w.is_made { w.after(a.nodes[name].end) }
     if w.copies && ty is .None {
         if opt { w.put("?") }
-        return
+    } else {
+        w.put(if opt || (init is .Some(_) && !must) { "?: " } else { ": " })
+        // A default before a parameter that has to be given leaves `undefined` to pass.
+        w.param_type(a, func, p, name, ty, init, at, (init is .Some(_) && must) || (is_prop && opt))
     }
-    w.put(if opt || (init is .Some(_) && !must) { "?: " } else { ": " })
-    // A default before a parameter that has to be given leaves `undefined` to pass.
-    w.param_type(a, func, p, name, ty, init, at, (init is .Some(_) && must) || (is_prop && opt))
+    w.around = outer
+    if own { w.after(end) }
 }
 
 /// The type of a parameter. `wider` adds `undefined` to it.
@@ -410,9 +526,12 @@ pub fn Writer.param_type(mut w: Writer, a: syntax.Ast, func: u32, p: u32, name: 
             w.written(a, t)
             return
         }
-        let wrap = a.nodes[t].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInfer(_)
+        let wrap = a.nodes[t].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInfer(_) || (a.nodes[t].data is .TUnion(_) && !takes_undefined(a, t))
         if wrap { w.put("(") }
+        let outer = w.is_made
+        w.is_made = true
         w.written(a, t)
+        w.is_made = outer
         w.put(if wrap { ") | undefined" } else { " | undefined" })
         return
     }
@@ -428,6 +547,20 @@ pub fn Writer.param_type(mut w: Writer, a: syntax.Ast, func: u32, p: u32, name: 
     // A default that leads back to the function has its type once the function is known.
     let given = if init is .Some(e) && a.nodes[name].data is .Ident(_) { w.c.t.widen(w.c.node_ty[e]) } else { w.c.t.sigs[sig].params[at].ty }
     w.of_type(a, if wider { w.c.t.union([given, check.UNDEFINED]) } else { given })
+}
+
+const KEYWORDS: [str; 12] = ["any", "unknown", "never", "number", "bigint", "boolean", "string", "symbol", "void", "object", "undefined", "null"]
+
+/// Whether TypeScript knows without asking its checker what `undefined` added to a type gives.
+/// It then adds it to the members of a union, and otherwise to the union as a whole.
+priv fn takes_undefined(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TName { name, args } => args.len() == 0 && syntax.one_of(KEYWORDS, name)
+        .TLit(_) | .TFunc(_) | .TNew { .. } | .TArray(_) | .TTuple(_) | .TObject(_) | .TTpl { .. } | .TThis => true
+        .TParen(ty) => takes_undefined(a, ty)
+        .TUnion(items) | .TInter(items) => for i in items { if !takes_undefined(a, i) { break false } } else { true }
+        _ => false
+    }
 }
 
 /// The name of a parameter, or a pattern without its defaults.

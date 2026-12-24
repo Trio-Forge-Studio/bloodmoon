@@ -15,10 +15,37 @@ pub fn Writer.is_needed(w: Writer, a: syntax.Ast, id: u32) -> bool { w.needed.co
 /// Notes that what `sym` names is used. Its declarations have to be there then.
 pub fn Writer.need(mut w: Writer, a: syntax.Ast, sym: u32) {
     if sym == check.NO_SYM || w.copies { return }
+    if w.is_hidden(a, sym) { w.refuse("it names `${w.c.b.syms[sym].name}`, which is declared in a function") }
     for d in w.c.b.syms[sym].decls {
         if a.file_of(d) != w.file || a.nodes[d].data is .File(_) { continue }
         let _ = w.needed.insert("${home_of(a, d)}:${w.c.b.syms[sym].name}")
     }
+}
+
+/// Whether `sym` is declared in a function, so that no declaration can name it.
+pub fn Writer.is_hidden(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    if sym == check.NO_SYM || w.copies || w.c.b.syms[sym].decls.len() == 0 || w.c.b.syms[sym].kind is .TypeParam | .Param { return false }
+    let at = w.c.b.syms[sym].decls[0]
+    while a.parent(at) != at && !(a.nodes[at].data is .File(_)) {
+        at = a.parent(at)
+        if a.nodes[at].data is .Func { .. } { return true }
+    }
+    false
+}
+
+/// Writes what the name `id` of something hidden stands for.
+pub fn Writer.spelled_out(mut w: Writer, a: syntax.Ast, id: u32, sym: u32) {
+    let decl = w.c.b.syms[sym].decls[0]
+    let .Alias { ty: of, type_params, .. } = a.nodes[decl].data else {
+        w.refuse("it names `${w.c.b.syms[sym].name}`, which is declared in a function")
+        return
+    }
+    let is_whole = a.nodes[of].data is .TObject(_) | .TName { .. } | .TLit(_) | .TArray(_) | .TTuple(_)
+    if !is_whole && a.nodes[a.parent(id)].data is .TArray(_) | .TUnion(_) | .TInter(_) | .TIndex { .. } | .TKeyof(_) | .TReadonly(_) | .TCond { .. } {
+        w.refuse("it names `${w.c.b.syms[sym].name}`, which is declared in a function")
+    }
+    let ty = w.c.type_node(a, id)
+    if a.list(type_params).len() == 0 { w.of_node(a, of, ty) } else { w.of_type(a, ty) }
 }
 
 /// Notes the use of a name declared beside the statement `s`.

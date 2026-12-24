@@ -127,7 +127,7 @@ priv fn Writer.source_of(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> Opti
 
 /// Writes `ty`, which the type node `id` stands for. Only the names of aliases are taken from
 /// there: TypeScript writes the type, not the node.
-priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
+pub fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
     let kind = w.c.t.kinds[ty].clone()
     match a.nodes[id].data {
         .TParen(inner) => {
@@ -141,11 +141,12 @@ priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
                 return
             }
             // The alias of a function type goes wherever the type does.
-            let is_made = kind is .Inter(_) | .Mapped { .. } || w.alias_of(a, ty) == .Some(w.c.b.syms[sym].decls[0])
-            if w.c.b.syms[sym].kind is .Alias && (is_made || w.takes_alias(ty)) {
+            let is_made = kind is .Inter(_) | .Mapped { .. } | .Cond { .. } || w.alias_of(a, ty) == .Some(w.c.b.syms[sym].decls[0])
+            if w.c.b.syms[sym].kind is .Alias && !w.is_hidden(a, sym) && (is_made || w.takes_alias(ty)) {
                 let decl = w.c.b.syms[sym].decls[0]
                 // Working these out gives a type that does not know the alias.
-                if a.nodes[decl].data is .Alias { ty: of, .. } && (a.nodes[of].data is .TKeyof(_) | .TIndex { .. } | .TCond { .. } | .TTpl { .. } | .TTypeof { .. } | .TImport { is_typeof: true, .. } || (a.nodes[of].data is .TMapped { .. } && !(kind is .Mapped { .. }))) {
+                if a.nodes[decl].data is .Alias { ty: of, .. } && (a.nodes[of].data is .TKeyof(_) | .TIndex { .. } | .TTpl { .. } | .TTypeof { .. } | .TImport { is_typeof: true, .. } ||
+                    (a.nodes[of].data is .TCond { .. } && !(kind is .Cond { .. })) || (a.nodes[of].data is .TMapped { .. } && !(kind is .Mapped { .. }))) {
                     w.refuse("its type is an alias of what is worked out")
                     return
                 }
@@ -163,7 +164,9 @@ priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
                     for i in 0..args.len() {
                         if i > 0 { w.put(", ") }
                         let given = w.c.type_node(a, args[i])
+                        let from = w.out.len()
                         w.of_node(a, args[i], given)
+                        if i == 0 { w.wrap_generic(from) }
                     }
                     w.inside -= deeper
                     w.put(">")
@@ -172,6 +175,16 @@ priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
             }
             if kind is .Ref { sym: other, args: given, .. } && other == sym && given.len() == args.len() && args.len() > 0 {
                 if w.is_list(sym) { w.of_list(a, sym, args[0], given[0]) } else { w.of_args(a, sym, args, given) }
+                return
+            }
+        }
+        .TCond { check: tested, bound, yes, no } => {
+            // One that has yet to be decided is what it says.
+            if kind is .Cond { .. } && w.c.type_node(a, id) == ty && !infers(a, id) && !opens(a, tested) && !opens(a, bound) {
+                w.of_part(a, tested, " extends ")
+                w.of_part(a, bound, " ? ")
+                w.of_part(a, yes, " : ")
+                w.of_part(a, no, "")
                 return
             }
         }
@@ -203,6 +216,27 @@ priv fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
         _ => {}
     }
     w.of_type(a, ty)
+}
+
+/// Writes the type that a part of a conditional type stands for, and `mark`.
+priv fn Writer.of_part(mut w: Writer, a: syntax.Ast, id: u32, mark: str) {
+    let ty = w.c.type_node(a, id)
+    w.of_node(a, id, ty)
+    w.put(mark)
+}
+
+/// Whether a type node has an `infer`.
+priv fn infers(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .TInfer(_) { return true }
+    for i in a.children(id) { if infers(a, i) { return true } }
+    false
+}
+
+/// Whether a type would need parentheses in front of what follows it.
+priv fn opens(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    a.nodes[at].data is .TCond { .. } | .TFunc(_) | .TNew { .. }
 }
 
 /// Whether a type node is one of the types that come first or last in a union.
@@ -243,7 +277,9 @@ priv fn Writer.of_args(mut w: Writer, a: syntax.Ast, sym: u32, nodes: Vec<u32>, 
     w.inside += deeper
     for i in 0..args.len() {
         if i > 0 { w.put(", ") }
+        let from = w.out.len()
         w.of_node(a, nodes[i], args[i])
+        if i == 0 { w.wrap_generic(from) }
     }
     w.inside -= deeper
     w.put(">")
