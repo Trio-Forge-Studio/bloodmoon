@@ -270,7 +270,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         if c.fallback_of(a, params[i]) is .Some(ty) {
             if i == given.len() {
                 // A default may name the parameters before it.
-                let raw = c.type_node(a, ty)
+                let raw = c.default_type(a, params[i], ty)
                 given.push(c.subst(a, raw, formal[0..i].to_vec(), given))
             }
         } else {
@@ -390,7 +390,7 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
                 // Its own initializer asks for it.
                 if c.told_early(a, decl, root) is .Some(ty) { return ty }
                 let _ = c.ask(root)
-                c.self_typed(sym)
+                if !(a.nodes[root].data is .Decl { ty: .Some(_), .. }) { c.self_typed(sym) }
                 return ANY
             }
             if c.busy.contains(root) { return c.part_type(a, sym, decl) }
@@ -439,7 +439,14 @@ pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
 pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>, init: Option<u32>, is_const: bool) -> Option<u32> {
     if ty is .Some(t) {
         // What it is given is checked with its statement.
-        c.bind_types(a, name, c.type_node(a, t))
+        let decl = a.parent(name)
+        if !c.ask(decl) { return .None }
+        let held = c.type_node(a, t)
+        if !c.answered() {
+            if a.nodes[name].data is .Ident(text) { c.annotated_by_itself(decl, text) }
+            held = ANY
+        }
+        c.bind_types(a, name, held)
         return .None
     }
     let plain = a.nodes[name].data is .Ident(_)

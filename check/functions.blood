@@ -96,6 +96,14 @@ pub fn Checker.is_asked(c: Checker, node: u32) -> bool {
     false
 }
 
+/// Reports something that depends on itself, which holds however the code around it is read.
+pub fn Checker.circle(mut c: Checker, node: u32, code: u32, move text: str) { c.f.circles.push(Diag { node, code, text }) }
+
+/// Reports a variable, property or parameter whose own annotation asks for its type.
+pub fn Checker.annotated_by_itself(mut c: Checker, node: u32, name: str) {
+    if !c.is_lib(node) { c.circle(node, 2502, "'$name' is referenced directly or indirectly in its own type annotation.") }
+}
+
 /// Reports a variable whose type depends on itself.
 pub fn Checker.self_typed(mut c: Checker, sym: u32) {
     let name = c.b.syms[sym].name.clone()
@@ -187,7 +195,12 @@ pub fn Checker.param_type(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32, ro
     if root != decl && c.node_ty[name] != ANY { return c.part_type(a, sym, decl) }
     let held: u32 = ANY
     if ty is .Some(t) {
+        if !c.ask(root) { return ANY }
         held = c.type_node(a, t)
+        if !c.answered() {
+            c.annotated_by_itself(root, c.b.syms[sym].name)
+            held = ANY
+        }
         if opt { held = c.t.union([held, UNDEFINED]) }
     } else if init is .Some(e) {
         if !c.ask(root) { return ANY }

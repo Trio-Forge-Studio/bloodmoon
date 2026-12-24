@@ -349,7 +349,13 @@ pub fn Checker.settled(mut c: Checker, a: syntax.Ast, shape: u32, i: u64) -> Pro
     p.ty = c.member_decl_type(a, p.decl, p.name)
     c.end_once(a, p.decl, before)
     if !c.answered() {
-        c.f.circles.push(Diag { node: p.decl, code: 7022, text: "'${p.name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer." })
+        match a.nodes[p.decl].data {
+            .CField { ty: .Some(_), .. } | .Param { ty: .Some(_), .. } => c.annotated_by_itself(p.decl, p.name)
+            .Accessor { func, .. } if is_annotated(a, func) => c.annotated_by_itself(p.decl, p.name)
+            // What its getter returns was reported.
+            .Accessor { .. } | .CMethod { .. } => {}
+            _ => c.circle(p.decl, 7022, "'${p.name}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.")
+        }
         p.ty = ANY
     }
     c.t.shapes[shape].props[i] = p.clone()
@@ -380,6 +386,13 @@ pub fn Checker.member_decl_type(mut c: Checker, a: syntax.Ast, decl: u32, name: 
         .Accessor { func, is_get, .. } => c.accessor_type(a, decl, func, is_get)
         _ => ANY
     }
+}
+
+/// Whether an accessor says what it gives or takes.
+priv fn is_annotated(a: syntax.Ast, func: u32) -> bool {
+    let .Func { params, ret, .. } = a.nodes[func].data else { return false }
+    if ret is .Some(_) { return true }
+    params.len() > 0 && a.nodes[params[0]].data is .Param { ty: .Some(_), .. }
 }
 
 /// The type of a method: its overloads, or its one signature.

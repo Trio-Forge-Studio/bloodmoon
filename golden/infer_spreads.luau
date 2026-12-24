@@ -74,6 +74,44 @@ do
 		return #copy
 	end
 end
+-- A string is no tuple, and a tuple no record, so neither says what the other's `T` is.
+local function held(x, out)
+	if out == nil then
+		out = {}
+	end
+	if not (type(x) == "table") then
+		table.insert(out, x)
+	elseif x.more ~= nil then
+		held(x.more, out)
+	else
+		local first = x[1]
+		local rest = x[2]
+		table.insert(out, first)
+		held(rest, out)
+	end
+	return out
+end
+local function helds()
+	local one = held("a")
+	local two = held({
+		more = {
+			more = "b",
+		},
+	})
+	local three = held({ "c", { "d", "e" } })
+	local _exp = #one[1]
+	local _exp_1 = string.upper(two[1])
+	local _arg0 = function(x)
+		return string.upper(x)
+	end
+	-- ▼ ReadonlyArray.map ▼
+	local _newValue = table.create(#three)
+	for _k, _v in three do
+		_newValue[_k] = _arg0(_v, _k - 1, three)
+	end
+	-- ▲ ReadonlyArray.map ▲
+	return { _exp, _exp_1, table.concat(_newValue, "") }
+end
 local function same(x, f)
 	f(x)
 	return x
@@ -128,6 +166,7 @@ local function trees()
 	return { again.value, wide.n, bare.type }
 end
 return {
+	helds = helds,
 	spreads = spreads,
 	events = events,
 	trees = trees,
