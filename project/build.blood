@@ -263,6 +263,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         if c.is_on("composite") && !c.files.contains(f.path) {
             not_listed(p, c, f.path, mut wrong)
         }
+        if c.text("jsx") == "" { needs_jsx_for(p.ast, i, mut wrong) }
         if c.text("jsx") != "react" { needs_jsx(p.ast, i, c.text("jsx"), mut wrong) }
     }
     if c.is_on("composite") {
@@ -397,6 +398,17 @@ priv fn build_infos(c: Config, out: str) -> Vec<str> {
     }
     let bare = if at.ends_with(".tsbuildinfo") { at[0..at.len() - ".tsbuildinfo".len()].clone() } else { at.clone() }
     [at, "$bare.rbxtsc.tsbuildinfo"]
+}
+
+/// So do the files that can hold it, where they are imported.
+priv fn needs_jsx_for(a: syntax.Ast, at: u64, mut wrong: Problems) {
+    let f = a.files[at].clone()
+    for s in a.specs(at) {
+        let name = a.spec_text(s)
+        let .Some(to) = f.links.lookup(name) else { continue }
+        if !a.files[to].path.ends_with(".tsx") || a.nodes[a.parent(s)].data is .Import { bare: true, .. } { continue }
+        wrong.at(f.path, f.text, a.nodes[s].start, a.nodes[s].end, 6142, "Module '$name' was resolved to '${a.files[to].path}', but '--jsx' is not set.")
+    }
 }
 
 /// JSX needs to be asked for, and only one way of making it is supported.

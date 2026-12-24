@@ -1,0 +1,70 @@
+namespace project
+
+/// The names files were first asked for by. Windows and macOS find a file whatever the case of
+/// its name, and TypeScript wants every import to write it the same way.
+pub struct Names {
+    /// By name in lower case: the name that came first.
+    first: Map<str, str> = Map.new()
+    /// By that name: the import that asked for it first.
+    sites: Map<str, Mention> = Map.new()
+    /// Whether names may differ in case.
+    pub loose: bool = false
+    pub wrong: Vec<Miscased> = []
+}
+
+/// A name in another case than the first, which `at` imports, or nothing.
+pub struct Miscased {
+    pub at: Option<Mention>
+    pub code: u32
+    pub why: str
+}
+
+/// The string of an import, in the file at `path`.
+pub struct Mention {
+    pub path: str
+    pub start: u32
+    pub end: u32
+}
+
+/// The name that the file at `path` goes by, as `from` asks for it: one that came before and only
+/// differs in case, which is reported.
+pub fn Names.admit(mut n: Names, path: str, from: Option<Mention>) -> str {
+    let key = std.text.ascii_lower_str(path)
+    let known = n.first.lookup(key) ?? path.clone()
+    n.first.insert(move key, known.clone())
+    if known != path {
+        let before = n.sites.lookup(known)
+        let code: u32 = if from is .None && before is .Some(_) { 1261 } else { 1149 }
+        let why = if n.loose {
+            "Bloodmoon does not support naming '$known' in another case without 'forceConsistentCasingInFileNames'"
+        } else if code == 1261 {
+            "Already included file name '$known' differs from file name '$path' only in casing."
+        } else {
+            "File name '$path' differs from already included file name '$known' only in casing."
+        }
+        n.wrong.push(Miscased { at: if from is .Some(_) { from.clone() } else { move before }, code: if n.loose { 0 } else { code }, why: move why })
+    }
+    if from is .Some(s) && !n.sites.contains(known) { n.sites.insert(known.clone(), s.clone()) }
+    known
+}
+
+/// The name `path` goes by, if it was asked for.
+pub fn Names.known(n: Names, path: str) -> str { n.first.lookup(std.text.ascii_lower_str(path)) ?? path.clone() }
+
+test "an import writes the name of a file as the first one did" {
+    let n = Names {}
+    assert n.admit("/p/lib.ts", .None) == "/p/lib.ts"
+    assert n.admit("/p/Lib.ts", .Some(Mention { path: "a.ts", start: 3, end: 7 })) == "/p/lib.ts"
+    assert n.wrong.len() == 1 && n.wrong[0].code == 1149
+    assert n.wrong[0].why == "File name '/p/Lib.ts' differs from already included file name '/p/lib.ts' only in casing."
+}
+
+test "a file of the project that an import names in another case is reported there" {
+    let n = Names {}
+    let _ = n.admit("/p/Lib.ts", .Some(Mention { path: "a.ts", start: 3, end: 7 }))
+    assert n.wrong.len() == 0
+    assert n.admit("/p/lib.ts", .None) == "/p/Lib.ts"
+    assert n.wrong[0].code == 1261 && n.wrong[0].why == "Already included file name '/p/Lib.ts' differs from file name '/p/lib.ts' only in casing."
+    assert n.wrong[0].at is .Some(at) && at.start == 3
+    assert n.known("/p/LIB.ts") == "/p/Lib.ts"
+}

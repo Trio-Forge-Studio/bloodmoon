@@ -1,0 +1,116 @@
+namespace check
+
+// Two exports of a file under one name. TypeScript tells names taken from elsewhere (its
+// aliases) from what is declared: two aliases never go together, and an alias beside a
+// declaration is only wrong when both mean the same kind of thing.
+
+/// A name of an export list beside a declaration that is exported by that name.
+pub struct Mixed {
+    pub alias: Export
+    pub declared: Export
+}
+
+/// Whether an export stands for something that has a name of its own.
+priv fn is_alias(a: syntax.Ast, node: u32) -> bool {
+    match a.nodes[node].data {
+        .Specifier { .. } | .ExportAll { .. } | .ImportAlias { .. } | .ImportRequire { .. } => true
+        .ExportDefault(expr) | .ExportEquals(expr) => {
+            let at = expr
+            while a.nodes[at].data is .Member { object, .. } { at = object }
+            a.nodes[at].data is .Ident(_)
+        }
+        _ => false
+    }
+}
+
+/// The node TypeScript points at for a name declared twice.
+priv fn export_name(a: syntax.Ast, node: u32) -> u32 {
+    match a.nodes[node].data {
+        .Specifier { name, .. } | .ImportAlias { name, .. } | .ImportRequire { name, .. } => name
+        .ExportAll { name: .Some(name), .. } => name
+        .ExportDefault(expr) | .ExportEquals(expr) => if a.nodes[expr].data is .Ident(_) { expr } else { node }
+        _ => node
+    }
+}
+
+/// The nodes that declare what an export means.
+priv fn Bound.export_decls(b: Bound, e: Export) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for sym in [e.value, e.ty, e.space] {
+        if sym == NO_SYM { continue }
+        for d in b.syms[sym].decls {
+            if !out.contains(d) { out.push(d) }
+        }
+    }
+    out
+}
+
+/// Reports `e`, exported as `old` is already. Answers whether they are not both declarations.
+pub fn Bound.clash_exports(mut b: Bound, a: syntax.Ast, old: Export, e: Export) -> bool {
+    let news = is_alias(a, e.node)
+    let olds = is_alias(a, old.node)
+    let assigns = a.nodes[e.node].data is .ExportDefault(_) | .ExportEquals(_)
+    if assigns || (news && olds) {
+        let places: Vec<u32> = if olds { [old.node] } else { b.export_decls(old) }
+        places.push(e.node)
+        for at in places {
+            if e.name == "default" {
+                b.report_once(export_name(a, at), 2528, "A module cannot have multiple default exports.")
+            } else {
+                b.report_once(export_name(a, at), 2300, "Duplicate identifier '${e.name}'.")
+            }
+        }
+        return true
+    }
+    if news == olds { return false }
+    let both = if news { Mixed { alias: e.clone(), declared: old.clone() } } else { Mixed { alias: old.clone(), declared: e.clone() } }
+    b.mixed.push(both.clone())
+    let apart = false
+    let aliased = false
+    for sym in [both.declared.value, both.declared.ty, both.declared.space] {
+        if sym == NO_SYM { continue }
+        if b.syms[sym].kind is .Namespace | .Enum | .ConstEnum { apart = true }
+        if b.syms[sym].kind is .Alias { aliased = true }
+    }
+    if apart { return true }
+    let places: Vec<u32> = [d for d in b.export_decls(both.declared) if !is_overload(a, d)]
+    let count = 1 + [d for d in places if !(a.nodes[d].data is .Interface { .. })].len()
+    if count < 2 || (aliased && count == 2) { return true }
+    places.push(both.alias.node)
+    for at in places { b.report_export(a, at, 2323, "Cannot redeclare exported variable '${e.name}'.") }
+    true
+}
+
+/// Reports something about what `node` exports: in `export * as n from "x"`, that is `* as n`.
+priv fn Bound.report_export(mut b: Bound, a: syntax.Ast, node: u32, code: u32, move text: str) {
+    if !(a.nodes[node].data is .ExportAll { .. }) { return b.report_once(node, code, move text) }
+    let .ExportAll { name: .Some(name), .. } = a.nodes[node].data else { return }
+    let start = a.files[a.file_of(node)].text.find_from("*", a.nodes[node].start.to_u64()) ?? a.nodes[node].start.to_u64()
+    b.diags.push(Diag { node, code, text: move text, span: .Some((start.to_u32(), a.nodes[name].end)) })
+}
+
+/// Whether a declaration of a function has no body.
+priv fn is_overload(a: syntax.Ast, node: u32) -> bool { a.nodes[node].data is .Func { body: .None, .. } }
+
+/// Reports the names of export lists that mean what a declaration beside them does, now that
+/// every import can be followed.
+pub fn Bound.check_mixed(mut b: Bound, a: syntax.Ast) {
+    for m in b.mixed.clone() {
+        let seen: Vec<(u32, str)> = []
+        let t = b.export_means(m.alias, mut seen)
+        let d = m.declared.clone()
+        if !((t.value != NO_SYM && d.value != NO_SYM) || (t.ty != NO_SYM && d.ty != NO_SYM) || (t.space != NO_SYM && d.space != NO_SYM)) { continue }
+        let name = d.name.clone()
+        if name == "default" {
+            for sym in [d.space, d.ty, d.value] {
+                if sym != NO_SYM { name = b.syms[sym].name.clone() }
+            }
+        }
+        let at = m.alias.node
+        match a.nodes[at].data {
+            .Specifier { .. } => b.diags.push(Diag { node: at, code: 2484, text: "Export declaration conflicts with exported declaration of '$name'." })
+            .ExportAll { .. } | .ImportAlias { .. } | .ImportRequire { .. } => b.report_export(a, at, 2440, "Import declaration conflicts with local declaration of '$name'.")
+            _ => {}
+        }
+    }
+}
