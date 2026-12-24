@@ -253,7 +253,7 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     let least: u64 = 0
     for i in 0..params.len() {
         if c.fallback_of(a, params[i]) is .Some(ty) {
-            if i >= given.len() {
+            if i == given.len() {
                 // A default may name the parameters before it.
                 let raw = c.type_node(a, ty)
                 given.push(c.subst(a, raw, formal[0..i].to_vec(), given))
@@ -263,11 +263,13 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         }
     }
     if given.len() < least || given.len() > params.len() {
-        let shown = "$name<${std.text.join([c.b.syms[c.name_sym(a, p)].name.clone() for p in params], ", ")}>"
+        let shown = name.clone()
+        // TypeScript names an alias alone.
+        if !(a.nodes[decl].data is .Alias { .. }) { shown = "$name<${std.text.join([c.b.syms[c.name_sym(a, p)].name.clone() for p in params], ", ")}>" }
         if params.len() == 0 {
             c.report(id, 2315, "Type '$name' is not generic.")
         } else {
-            c.report(id, 2314, "Generic type '$shown' requires ${params.len()} type argument(s).")
+            c.wrong_args(id, shown, least, params.len())
         }
         return ANY
     }
@@ -285,6 +287,15 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
     let made = c.t.reference(sym, name, move all)
     if plain && a.nodes[decl].data is .Alias { .. } && c.is_empty(sym) { let _ = c.t.hollow.insert(made) }
     made
+}
+
+/// Reports a number of type arguments that the type `shown` does not take.
+pub fn Checker.wrong_args(mut c: Checker, id: u32, shown: str, least: u64, most: u64) {
+    if least < most {
+        c.report(id, 2707, "Generic type '$shown' requires between $least and $most type arguments.")
+    } else {
+        c.report(id, 2314, "Generic type '$shown' requires $most type argument(s).")
+    }
 }
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.
@@ -778,10 +789,16 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     if c.string_index(a, base) is .Some(ty) { return ty }
     if c.no_global(a, node, base, name) { return ANY }
     if a.nodes[node].data is .Member { .. } && c.static_owner(a, base, name) is .Some(owner) {
-        c.report_name(a, node, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
+        c.report_name(a, node, 2576, "Property '$name' does not exist on type '${c.shown(a, c.named_owner(a, node, base))}'. Did you mean to access the static member '$owner.$name' instead?")
         return ANY
     }
-    if name != "" { c.report_name(a, node, 2339, c.no_such_prop(a, node, base, name)) }
+    if name == "" { return ANY }
+    let what = c.no_such_prop(a, node, base, name)
+    if a.nodes[node].data is .Index { .. } {
+        c.report(node, 7053, "Element implicitly has an 'any' type because expression of type '${c.t.show(c.t.str_lit(name, false))}' can't be used to index type '${c.shown(a, c.named_owner(a, node, base))}'.\n  ${what.replace("\n", "\n  ")}")
+    } else {
+        c.report_name(a, node, 2339, what)
+    }
     ANY
 }
 

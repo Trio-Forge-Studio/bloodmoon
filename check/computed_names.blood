@@ -91,6 +91,22 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
     out
 }
 
+/// Reports the members of a class that are only named when the program runs and do not fit `all`,
+/// the index signatures of their side.
+pub fn Checker.named_fit(mut c: Checker, a: syntax.Ast, members: Vec<u32>, all: Vec<Index>, statics: bool) {
+    if all.len() == 0 { return }
+    for m in members {
+        let .Some(key) = key_of(a, m) else { continue }
+        if is_static(a, m) != statics || !(a.nodes[key].data is .Computed(_)) || c.key_name(a, key) is .Some(_) { continue }
+        let by = c.node_ty[a.children(key)[0]]
+        let held = c.computed_type(a, m)
+        for i in all {
+            if !(c.key_applies(a, by, i.key) || c.assignable(a, by, i.key)) || c.assignable(a, held, i.ty) { continue }
+            c.report(m, 2411, "Property '${a.text(key)}' of type '${c.shown(a, held)}' is not assignable to '${c.shown(a, i.key)}' index type '${c.shown(a, i.ty)}'.")
+        }
+    }
+}
+
 /// The type of a member of a class whose name is only known at run time.
 priv fn Checker.computed_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
     match a.nodes[m].data {

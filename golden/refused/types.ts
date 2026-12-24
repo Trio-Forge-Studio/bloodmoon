@@ -106,7 +106,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { xs.size = 1; }
 { let z2 = z3; let z3 = 1; }
 { const w = { a: 1, a: 2 }; }
-{ const n1: number = f; } // wording: the message
+{ const n1: number = f; }
 { const n1: number = ln as number | undefined; }
 { const n1: object = 1; }
 { const n1: {} = 1; }

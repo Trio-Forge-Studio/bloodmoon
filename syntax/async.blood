@@ -12,6 +12,15 @@ pub struct Words {
     /// In a declaration file, whose names no engine runs.
     pub ambient: bool = false
     pub in_class: bool = false
+    /// Right in a static block, where `await` is kept but may not run.
+    pub in_static: bool = false
+}
+
+/// Moves into a static block. Answers what to go back to.
+pub fn Parser.enter_static(mut p: Parser) -> Words {
+    let old = p.words
+    p.words = Words { awaits: true, nested: true, ambient: old.ambient, in_class: true, in_static: true }
+    old
 }
 
 /// Moves into the parameters of a function with these modifiers. Answers what to go back to.
@@ -35,7 +44,10 @@ pub fn Parser.await_expression(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let start = p.toks[from].start
     let end = p.toks[from].end
-    if !p.words.nested {
+    let stays = p.words.in_static
+    if stays {
+        // Said of the whole of it, below.
+    } else if !p.words.nested {
         p.late(start, end, 1378, "Top-level 'await' expressions are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.")
     } else if !p.words.awaits {
         p.late(start, end, 1308, "'await' expressions are only allowed within async functions and at the top levels of modules.")
@@ -44,6 +56,7 @@ pub fn Parser.await_expression(mut p: Parser) -> u32 fails { Syntax } {
     p.pos += 1
     let expr = p.unary()?
     let id = p.finish(from, .Unary { op: .Await, expr })
+    if stays { p.late(p.ast.nodes[id].start, p.ast.nodes[id].end, 18037, "'await' expression cannot be used inside a class static block.") }
     if in_params { p.note(id, 2524, "'await' expressions cannot be used in a parameter initializer.") }
     id
 }
@@ -60,7 +73,7 @@ pub fn Parser.keeps(p: Parser, name: str) -> bool {
 /// Moves to the value of a property, which runs outside the function around its class.
 pub fn Parser.enter_property(mut p: Parser) -> Words {
     let old = p.words
-    p.words = Words { nested: true, ambient: old.ambient, in_class: old.in_class }
+    p.words = Words { nested: true, ambient: old.ambient, in_class: old.in_class, in_static: old.in_static }
     old
 }
 
