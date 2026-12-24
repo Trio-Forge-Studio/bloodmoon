@@ -105,7 +105,6 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
   none of them names is made from a variable `Fragment`.
-- Type arguments after `typeof`, and a getter and setter of different types.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
