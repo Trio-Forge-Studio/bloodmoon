@@ -1,0 +1,59 @@
+namespace syntax
+
+/// One line for every node of `a`: where it is, what it is, and its children.
+priv fn lines_of(a: Ast) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in 0..a.nodes.len() {
+        let n = a.nodes[id].clone()
+        let kids = std.text.join(["$k" for k in a.children(id.to_u32())], " ")
+        out.push("$id: ${n.full} ${n.start} ${n.end} ${n.parent} ($kids)")
+    }
+    for f in a.files { out.push("${f.path} ${f.first} ${f.root} ${f.text.len()} ${f.directives.len()}") }
+    for p in a.problems { out.push("${p.file} ${p.start} ${p.end} ${p.code} ${p.text}") }
+    out
+}
+
+test "a tree that was parsed apart is the one that parsing in place gives" {
+    provide { std.sys.Host } {
+        let paths: Vec<str> = []
+        for dir in ["golden", "golden/refused", "golden/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if e.name.ends_with(".ts") || e.name.ends_with(".tsx") { paths.push("$dir/${e.name}") }
+            }
+        }
+        paths.sort()
+        let whole = Ast.new()
+        let apart = Ast.new()
+        // One that is there already, so that nothing starts at 0.
+        whole = parse_file(move whole, "first.ts", "class A<T, U> { a!: T }")?
+        apart = parse_file(move apart, "first.ts", "class A<T, U> { a!: T }")?
+        let kept: Vec<str> = []
+        for path in paths {
+            let text = std.sys.Fs.read_text(path)?
+            let one = parse_file(Ast.new(), path, text) catch { Syntax { .. } => continue }
+            apart.take_file(mut one, 0)
+            whole = parse_file(move whole, path, text)?
+            kept.push(path.clone())
+        }
+        assert kept.len() > 100
+        let want = lines_of(whole)
+        let got = lines_of(apart)
+        assert got.len() == want.len()
+        for i in 0..want.len() { assert got[i] == want[i] }
+        for i in 0..whole.files.len() { assert whole.dump(i) == apart.dump(i) }
+        // Every other file goes on to the next program.
+        let next = Ast.new()
+        let fresh = Ast.new()
+        for i in 0..kept.len() {
+            if i % 2 == 0 { continue }
+            next.take_file(mut apart, i + 1)
+            fresh = parse_file(move fresh, kept[i], std.sys.Fs.read_text(kept[i])?)?
+        }
+        let after = lines_of(next)
+        let anew = lines_of(fresh)
+        assert after.len() == anew.len()
+        for i in 0..anew.len() { assert after[i] == anew[i] }
+        apart.keep_files(1)
+        assert lines_of(apart) == lines_of(parse_file(Ast.new(), "first.ts", "class A<T, U> { a!: T }")?)
+    }
+}

@@ -164,23 +164,31 @@ priv fn Trace.note_filled(mut t: Trace, holds: str) {
 }
 
 /// Notes what each file read shows of itself, where it last changed before `limit`: a time
-/// before the build began.
-pub fn Trace.stamp(mut t: Trace, limit: i64) needs { std.sys.Fs } {
-    for i in 0..t.asked.len() {
-        if t.asked[i].ask == Ask.Text && t.asked[i].answer.starts_with("=") { t.asked[i].stamp = stamp_of(t.asked[i].path, limit) ?? "" }
-    }
+/// before the build began. Asks on `cores` cores.
+pub fn Trace.stamp(mut t: Trace, limit: i64, cores: u64) needs { std.sys.Fs, std.tasks.Tasks } {
+    let read = [i for i in 0..t.asked.len() if t.asked[i].ask == Ask.Text && t.asked[i].answer.starts_with("=")]
+    let paths = [t.asked[i].path.clone() for i in read]
+    let stamps = std.tasks.par_map_dynamic(paths, share_of(paths.len(), cores)) { path => stamp_of(path, limit) ?? "" }
+    for n in 0..read.len() { t.asked[read[n]].stamp = stamps[n].clone() }
+}
+
+/// The answers to questions about paths, asked on `cores` cores.
+priv fn answers_now(asked: Vec<(Ask, str)>, cores: u64) -> Vec<(str, Vec<str>)> needs { std.sys.Fs, std.tasks.Tasks } {
+    std.tasks.par_map_dynamic(asked, share_of(asked.len(), cores)) { q => answer_now(q.0, q.1) }
 }
 
 /// Brings the answers up to date with what the build itself wrote. Answers whether they hold
-/// for the next one: not when anyone else has written in the same places.
-pub fn Trace.settle(mut t: Trace) -> bool needs { std.sys.Fs } {
+/// for the next one: not when anyone else has written in the same places. Asks on `cores` cores.
+pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     if t.is_torn || t.open != "" { return false }
     if t.wrote.len() == 0 { return true }
     let around = t.around()
-    for i in 0..t.asked.len() {
+    let near = [i for i in 0..t.asked.len() if t.touches(around, t.asked[i].path)]
+    let answers = answers_now([(t.asked[i].ask, t.asked[i].path.clone()) for i in near], cores)
+    for k in 0..near.len() {
+        let i = near[k]
         let q = t.asked[i].clone()
-        if !t.touches(around, q.path) { continue }
-        let now = answer_now(q.ask, q.path)
+        let now = answers[k].clone()
         if q.ask == Ask.Names {
             for n in now.1 {
                 if !q.names.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
@@ -191,11 +199,14 @@ pub fn Trace.settle(mut t: Trace) -> bool needs { std.sys.Fs } {
         }
         t.asked[i].answer = now.0.clone()
     }
-    let paths = [p.clone() for p in t.wrote.keys_view()]
-    for p in paths {
+    let written: Vec<(Ask, str)> = []
+    for p in t.wrote.keys_view() { written.push((if (t.wrote.lookup(p) ?? "") == "" { Ask.There } else { Ask.Text }, p.clone())) }
+    let there = answers_now(written, cores)
+    for k in 0..written.len() {
+        let ask = written[k].0
+        let p = written[k].1.clone()
         let holds = t.wrote.lookup(p) ?? ""
-        let ask = if holds == "" { Ask.There } else { Ask.Text }
-        let now = answer_now(ask, p)
+        let now = there[k].clone()
         if now.0 != (if holds == "" { "n" } else { holds.clone() }) { return false }
         // Reading it is what tells that it is still there, even when the build did not ask.
         if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
