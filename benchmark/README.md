@@ -94,6 +94,10 @@ every biome reaches the rest of the game. The same seed gives the same files.
 | `rbxts-rs` | rbxts-rs 0.1.7, `rbxtsc`, built from the tag with `cargo install --locked` | `ts7` | plain | `roblox-ts-68648b0` |
 | `flamework-rs` | flamework-rs 0.1.5, `rbxtsc-fw`, built the same way | `ts7` | flamework-v2 | `roblox-ts-68648b0` |
 | `roblox-ts-3.0.0` | the 3.0.0 release on TypeScript 5.5.3; only when named in `--compilers` | `ts5-300` | all three | (reference) |
+| `bloodmoon-cores-1` | the same binary as `bloodmoon`, with `--cores 1`; the full build only | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
+| `bloodmoon-alt` | only with `BLOODMOON_ALT=PATH`: another Bloodmoon binary, such as one built by another version of Blood; `PATH.json` beside it says what it is, `BLOODMOON_ALT_LABEL` names it | `ts5-dev` | plain, flamework-v1 | `roblox-ts-dev` |
+
+`BLOODMOON_SRC=DIR` builds `bloodmoon` from another checkout instead of this one.
 
 rbxts-rs's README says it follows "stock roblox-ts (3.0.0, master 68648b0)". That commit is 128
 commits past the 3.0.0 release and 43 before Bloodmoon's pin, and its Luau is not the release's: it
@@ -182,6 +186,7 @@ newest results of each size are kept here; older ones are in the history of git.
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
 | `large-plain.md` | large game (2,401 files), plain, every compiler, Bloodmoon 813cbec |
 | `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
+| `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
 | `plain-edits.md` | small and medium, plain: leaf and hub edits and watch mode only, Bloodmoon 3086c73 (#178: it makes anew only the files a change reaches) |
 
 Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
