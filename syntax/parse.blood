@@ -426,12 +426,18 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if p.at_word("export") {
         if p.export_form()? is .Some(form) {
-            if marks.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1120, "An export assignment cannot have modifiers.") }
+            p.no_marks_on_export(from, marks, 1120)
             return form
         }
         p.pos += 1
-        if p.eat_word("default") { return p.export_default(from, move decorators)? }
-        if p.export_statement(from)? is .Some(done) { return done }
+        if p.eat_word("default") {
+            p.no_marks_on_export(from, marks, 1120)
+            return p.export_default(from, move decorators)?
+        }
+        if p.export_statement(from)? is .Some(done) {
+            p.no_marks_on_export(from, marks, 1193)
+            return done
+        }
     }
     let on: Marked = if p.at_class() {
         .Class
@@ -1013,17 +1019,6 @@ pub fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
-/// The type arguments of a `new`, when the `<` here is not a comparison.
-priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
-    let start = p.mark()
-    let given = p.value_type_args() ?? []
-    if given.len() > 0 && (p.at(.TplWhole) || p.at(.TplHead)) {
-        p.go_back(start)
-        return []
-    }
-    given
-}
-
 priv fn unary_text(op: UnaryOp) -> str {
     match op {
         .Not => "!"
@@ -1070,6 +1065,12 @@ pub fn Parser.opens_generic(p: Parser) -> bool {
 
 pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
+    p.postfix_of(left)?
+}
+
+/// What goes on from `first`: `.b`, `[c]`, `(d)`.
+pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
+    let left = first
     loop {
         match p.tok() {
             .Dot => {
@@ -1341,7 +1342,11 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         let callee = p.new_callee()?
         if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
-        let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
+        let type_args: Vec<u32> = []
+        if p.ast.nodes[callee].data is .Applied { expr, type_args: given } {
+            type_args = given.clone()
+            callee = expr
+        }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }
