@@ -1,8 +1,9 @@
-// Turns of a machine shared with other threads, through their script (`--slot PATH`, e.g.
-// ~/dev/bm-slot.sh): `measure` waits for the running builds and keeps new ones out, `build` runs
-// beside other builds. The script runs a shell that holds the turn until its input closes, so the
-// turn also ends if this process dies. A turn still waiting is killed with its process group when
-// this process ends or is stopped: the script's flock would otherwise wait on, keeping others out.
+// Turns of a machine that also does other work, through a queue script of that machine (`--slot
+// PATH`), called as `PATH measure COMMAND...` to run alone, once the running builds have ended, and
+// as `PATH build COMMAND...` to run beside other builds. The command here is a shell that holds the
+// turn until its input closes, so the turn also ends if this process dies. A turn still waiting is
+// killed with its process group when this process ends or is stopped: what the script started to
+// wait with would otherwise go on, keeping others out.
 import { spawn } from "node:child_process";
 
 const holders = new Set();

@@ -17,7 +17,7 @@
 //   --out NAME                   name of the result files (default: the date and sizes)
 //   --untimed a,b                compilers built only for the output others are compared with: once
 //                                for each state of the source, never timed, no watch mode, no Lune
-//   --slot PATH                  take turns of a shared machine through this script (bm-slot.sh):
+//   --slot PATH                  take turns through this machine's queue script (lib/slot.mjs):
 //                                the warm-ups, each scenario (its rounds) and each watcher alone
 import fs from "node:fs";
 import path from "node:path";
