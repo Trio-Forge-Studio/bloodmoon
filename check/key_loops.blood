@@ -25,3 +25,30 @@ pub fn Checker.check_keyed(mut c: Checker, a: syntax.Ast, id: u32) {
         c.report(object, 2407, "The right-hand side of a 'for...in' statement must be of type 'any', an object type or a type parameter, but here has type '${c.shown(a, ty)}'.")
     }
 }
+
+/// Whether `index` is the variable of a `for ... in` around it over an object that has numbers for
+/// keys and no other index signature. TypeScript takes it for a number, though it is a string.
+pub fn Checker.is_number_key(mut c: Checker, a: syntax.Ast, index: u32) -> bool {
+    let name = a.skip_down(index)
+    if !(a.nodes[name].data is .Ident(_)) || c.b.of[name] == NO_SYM { return false }
+    let at = name
+    loop {
+        let up = a.parent(at)
+        if up == at { return false }
+        if a.nodes[up].data is .ForOf { init, body, .. } && body == at && keyed_object(a, up) is .Some(object) {
+            let named = init
+            if a.nodes[init].data is .Var { decls, .. } && decls.len() > 0 && a.nodes[decls[0]].data is .Decl { name: n, .. } { named = n }
+            if c.b.of[named] == c.b.of[name] && c.goes_by_numbers(a, object) { return true }
+        }
+        at = up
+    }
+}
+
+/// Whether numbers are the only keys that the type of `object` has a signature for.
+priv fn Checker.goes_by_numbers(mut c: Checker, a: syntax.Ast, object: u32) -> bool {
+    let ty = c.expr(a, object, .None)
+    if ty == ANY { return false }
+    if c.is_list(ty) { return true }
+    let by = c.indexes_of(a, ty)
+    by.len() == 1 && by[0].key == NUM
+}
