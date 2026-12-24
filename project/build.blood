@@ -13,13 +13,13 @@ pub struct Site {
 
 /// Compiles the project `cmd` names into its `outDir`. Answers its warnings.
 /// `shared` stands for the declarations of its packages when it is given.
-pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> Problems needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+pub fn build(cmd: Command, shared: Option<syntax.Ast>) -> Problems needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let held = Held { given: shared.clone() }
     build_with(cmd, mut held)?
 }
 
 /// [[build]], taking over what is in `held`, and leaving there what the next build can use.
-pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let notes = Problems {}
     try { run(cmd, mut held, mut notes)? } catch {
         Refused { text, files, problems } => {
@@ -110,7 +110,7 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
     }
 }
 
-priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
     held.made = []
     for n in nodes {
@@ -161,7 +161,7 @@ priv fn outputs_of(nodes: Vec<Node>, at: u64, is_survey: bool) -> Outputs needs 
 }
 
 /// What a build of the project at `at` would write. `unwritten` is what those before it gave.
-priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: Problems) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut notes: Problems) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, true)?
     let held = Held {}
@@ -169,7 +169,7 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
 }
 
 /// Builds the project at `at`, after those it refers to.
-priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
@@ -210,7 +210,7 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file.
-priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Random } fails { Refused } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
     let known = library_of(c, .Some(rojo.join(site.modules, "@rbxts/types")), mut held)?
     // A transformer has the program read again.
@@ -274,14 +274,31 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         router.shown = p.shown.clone()
         wrong.join(p.problems)
     }
-    let checker = check.check(p.ast)
+    let order = in_turn(p, turns)
+    // Declarations name the parts of unions, in the order one checker makes them.
+    let grouped = if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
+    if grouped is .Some(.Done(files)) {
+        for f in files {
+            if !wrong.is_clear() { break }
+            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.diags]))
+            wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in f.warnings]))
+            made.files.push((translator.output(p.ast.files[f.file].path), f.text.clone()))
+        }
+        wrong.settle()?
+        notes.join(wrong)
+        return made
+    }
+    let checker = match move grouped {
+        .Some(.Checked(all)) => move all
+        _ => check.check(p.ast)
+    }
     let found = checker.diags.clone()
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
     }
     // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
-    for i in in_turn(p, turns) {
+    for i in order {
         wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives)))
         if !wrong.is_clear() { continue }
         let place = router.place(p.ast, i)
