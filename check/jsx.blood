@@ -49,7 +49,7 @@ pub fn Checker.jsx(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     let mode = std.mem.replace(mut c.i.mode, 0)
     let wants = a.files[file].jsx_module.clone()
     // Once in a file, where TypeScript first meets an element.
-    if wants != "" && !c.unsure() && c.jsx_asked.insert(file.to_u32()) {
+    if wants != "" && !a.files[file].links.contains(wants) && !c.unsure() && c.jsx_asked.insert(file.to_u32()) {
         let open = if a.nodes[id].data is .JsxFragment(_) { tag_end(a.files[file].text, a.nodes[id].start) } else { a.nodes[id].end }
         c.report_over(id, .Some((a.nodes[id].start, open)), 2875, "This JSX tag requires the module path '$wants' to exist, but none could be found. Make sure you have types for the appropriate package installed.")
     }
@@ -521,7 +521,7 @@ priv fn Checker.jsx_attributes(mut c: Checker, a: syntax.Ast, id: u32, attrs: Ve
         }
     }
     let slot = ""
-    let holder = c.jsx_name(a, id, "ElementChildrenAttribute") ?? ""
+    let holder = if a.files[a.file_of(id)].jsx_new { "children" } else { c.jsx_name(a, id, "ElementChildrenAttribute") ?? "" }
     // TypeScript gives the children of a fragment no context.
     let want: Option<u32> = if holder == "" || a.nodes[id].data is .JsxFragment(_) { .None } else { c.wanted_prop(a, target, holder) }
     let types = c.jsx_children(a, id, children, want)
@@ -758,6 +758,8 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     let is_named = a.files[file].jsx_fragment != ""
     if is_group { names.push(if is_named { a.files[file].jsx_fragment.clone() } else { a.files[file].jsx_space.clone() }) }
     let known = JsxNames {}
+    // A module may say what elements are, in place of that variable.
+    let by_module = if a.files[file].links.lookup(a.files[file].jsx_module) is .Some(at) { b.modules[at] } else { NO_SYM }
     let own = names[0][0..names[0].find(".") ?? names[0].len()].clone()
     let start = a.nodes[id].start
     let place = if a.nodes[id].data is .Jsx { tag, .. } { (a.nodes[tag].start, a.nodes[tag].end) } else { (start, tag_end(a.files[file].text, start)) }
@@ -765,7 +767,16 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
         let path = names[i].clone()
         let root = path[0..path.find(".") ?? path.len()].clone()
         let lax = if i == 0 { a.files[file].jsx_lax } else { a.files[file].jsx_group_lax }
-        if b.find(root, .Value) is .Some(sym) {
+        if by_module != NO_SYM {
+            // The variable is written all the same, but this is no use of it.
+            let sym = b.find(root, .Value) ?? NO_SYM
+            if i == 0 {
+                known.root = sym
+            } else {
+                known.group = if is_named { sym } else { b.find("Fragment", .Value) ?? NO_SYM }
+                known.group_value = by_module
+            }
+        } else if b.find(root, .Value) is .Some(sym) {
             // An element is a use of what makes it, so an import of that stays.
             let told = b.diags.len()
             let made = b.follow(a, id, sym, .Value)
@@ -789,7 +800,9 @@ pub fn Bound.visit_jsx(mut b: Bound, a: syntax.Ast, id: u32) {
     }
     // The factory's own `JSX` namespace goes before the global one.
     let space: Option<u32> = .None
-    if b.find(own, .Space) is .Some(holder) { space = b.member_of(b.follow(a, id, holder, .Space), "JSX", .Space) }
+    if by_module != NO_SYM {
+        space = b.member_of(by_module, "JSX", .Space)
+    } else if b.find(own, .Space) is .Some(holder) { space = b.member_of(b.follow(a, id, holder, .Space), "JSX", .Space) }
     if space is .None { space = b.scopes[0].spaces.lookup("JSX") }
     if space is .Some(sym) && b.through(sym, .Space) is .Some(to) { known.space = to }
     b.jsx.insert(id, known)

@@ -37,6 +37,11 @@ declaration that may come out differently is an error at its place. The `.d.ts` 
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
 
+JSX is made in every way the option `jsx` names, by the variable of `jsxFactory`, `reactNamespace` or a `@jsx`
+comment, and typed by a module where `react-jsx`, `jsxImportSource` or a comment asks for one. As in roblox-ts, a
+fragment that nothing names is made from a variable `Fragment`, and only `"jsx": "react"` asks whether what makes the
+elements is in scope.
+
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
 `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules` and `preserveConstEnums` are followed, and so are
@@ -149,12 +154,6 @@ Bloodmoon refuses those.
   declaration where `declaration` writes a `.d.ts` file.
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
-- Elements of a module, which `react-jsx`, `react-jsxdev`, `jsxImportSource` and their comments ask
-  for: refused where the module is there, and as roblox-ts does where it is not, as for
-  `@rbxts/react`. `jsxFactory`, `jsxFragmentFactory`, `reactNamespace`, and the `@jsx`, `@jsxFrag`
-  and `@jsxRuntime classic` comments work. As in roblox-ts, a fragment that none of them names is
-  made from a variable `Fragment`, and with `"jsx": "preserve"` or `"react-native"` nobody asks
-  whether what makes the elements is there.
 - Some refusals carry another message or place than roblox-ts's. Each such case of
   `golden/refused` ends with a comment that says so.
 
