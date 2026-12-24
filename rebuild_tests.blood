@@ -154,6 +154,23 @@ test "only what a change reaches is made anew" {
     }
 }
 
+test "a change to what a global declaration imports reaches every file" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/src/m.ts", "export type M = number;\n")?
+        write_at("$HOME/src/g.ts", "import type { M } from \"./m\";\ndeclare global {\n\tinterface Kept { m: M }\n}\nexport {};\n")?
+        write_at("$HOME/src/u.ts", "export const twice = (k: Kept) => k.m + k.m;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/u.luau")?.contains("k.m + k.m")
+        write_at("$HOME/src/m.ts", "export type M = string;\n")?
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/u.luau")?.contains("k.m .. k.m")
+    }
+}
+
 /// Whether nothing is kept for the next build: a build begins by taking away what there was.
 priv fn forgot() -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { kept()? == "building\n" }
 
