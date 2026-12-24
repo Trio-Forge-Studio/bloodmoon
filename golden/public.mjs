@@ -69,7 +69,7 @@ const TOOL = /^(@types\/node|@typescript-eslint\/|@eslint\/|@commitlint\/|@chang
 const fetchProject = p => {
 	const dir = path.join(store, p.repo.replace("/", "."));
 	const done = path.join(dir, ".fetched");
-	const wants = `${p.commit} ${(p.set ?? 1) < 3 ? 4 : 5}\n`;
+	const wants = `${p.commit} 5\n`;
 	if (fs.existsSync(done) && fs.readFileSync(done, "utf8") === wants) return dir;
 	fs.rmSync(dir, { recursive: true, force: true });
 	fs.mkdirSync(dir, { recursive: true });
@@ -89,6 +89,9 @@ const fetchProject = p => {
 	}
 	const { "roblox-ts": compiler, ...types } = pinned;
 	Object.assign(needs, types);
+	// Without the package roblox-ts only warns and goes on, and that is not what the project asks for.
+	const names = fs.readFileSync(path.join(path.dirname(file), p.config ?? "tsconfig.json"), "utf8");
+	if (/"transform"\s*:\s*"rbxts-transformer-flamework"/.test(names)) needs["rbxts-transformer-flamework"] ??= flamework["rbxts-transformer-flamework"];
 	const built = BUILT_IN.filter(name => own.devDependencies?.[name] ?? own.dependencies?.[name]);
 	if (built.length || Object.keys(needs).some(n => /transformer/.test(n))) {
 		needs.typescript = flamework.typescript;
@@ -140,8 +143,9 @@ const sorted = text => {
 /// Luau without its comments and blank lines, to tell those apart from code that differs.
 const bare = text => text.replace(/--\[(=*)\[[\s\S]*?\]\1\]|--[^\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\[(=*)\[[\s\S]*?\]\2\]/g, m => (m.startsWith("--") ? "" : m)).split("\n").map(l => l.trimEnd()).filter(l => l).join("\n");
 
-/// The time of the build, which `$compileTime` and `$git` write into the code.
-const TIME = /\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b1[78]\d{8}\b/g;
+/// What differs from build to build: the time, which `$compileTime` and `$git` write into the
+/// code, and the ids that Flamework makes up.
+const FRESH = /\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b|\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|\b1[78]\d{8}\b/g;
 
 const plain = text => text.replace(/\x1b\[[0-9;]*m/g, "").replaceAll("\\", "/");
 /// What a compiler says against a project, one line each: `path:line:col: CODE: text`.
@@ -185,13 +189,18 @@ const judge = p => {
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
 	const right = compile("stock", ["node", stock, "build"], dir, config, home);
-	const ours = compile("bloodmoon", [exe], dir, config, home);
+	// Without a transformer that the project names, what stock makes is no reference.
+	const unrun = plain(right.said).match(/Transformer `?([^`\n]+?)`? was not found!/);
+	if (unrun) throw new Error(`roblox-ts did not run the transformer ${unrun[1]}: ${plain(right.said).slice(unrun.index).split("\n").slice(1, 4).join(" ").trim().slice(0, 200)}`);
 	const crashed = !right.ok && right.found.length === 0 && /isDiagnosticWithLocation|transformers?[\\/.]/.test(right.said);
 	if (crashed) {
 		// Flamework's transformer fails on any type error, with this TypeScript. Its own list stands.
 		const tsc = spawnSync("node", [path.join(path.dirname(createRequire(stock).resolve("typescript")), "tsc.js"), "-p", file, "--noEmit", "--skipLibCheck", "--pretty", "false"], { cwd: home, encoding: "utf8", maxBuffer: 1 << 28 });
 		right.found = [...plain(tsc.stdout).matchAll(/^(\S.*?)\((\d+),(\d+)\): error (TS\d+): (.*)$/gm)].map(m => ({ file: m[1], line: +m[2], col: +m[3], code: m[4], text: m[5] }));
+		// Nor is it one where a transformer stopped for another reason than the project's errors.
+		if (!right.found.length) throw new Error(`a transformer stopped roblox-ts: ${plain(right.said).trim().split("\n")[0].slice(0, 200)}`);
 	}
+	const ours = compile("bloodmoon", [exe], dir, config, home);
 	const r = { p, right, ours, causes: new Map(), detail: [] };
 	const add = (why, line) => { r.causes.set(why, (r.causes.get(why) ?? 0) + 1); r.detail.push(line); };
 	/// It stops without naming a place in the code.
@@ -212,7 +221,7 @@ const judge = p => {
 		r.files = wanted.filter(f => /^(?!include).*\.luau?$/.test(f)).length;
 		for (const f of wanted) {
 			if (!made.delete(f)) { add(`missing: ${path.extname(f)}`, `missing ${f}`); continue; }
-			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").replace(TIME, "<time>").split("\n"));
+			const [a, b] = [right, ours].map(s => fs.readFileSync(path.join(s.kept, f), "utf8").replace(/\r\n/g, "\n").replace(FRESH, "<fresh>").split("\n"));
 			const i = a.findIndex((l, n) => l !== b[n]);
 			if (i < 0 && a.length === b.length) continue;
 			const n = i < 0 ? a.length : i;
