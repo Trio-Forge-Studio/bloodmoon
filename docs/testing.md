@@ -18,7 +18,7 @@ describe("units", () => {
 });
 ```
 
-EXAMPLE
+*To come: what it prints, from a real run.*
 
 - `bloodmoon test` finds every `*.spec.ts` and `*.test.ts`. `bloodmoon test units` takes only those with `units`
   in their path, and `-t "converts"` only the tests with that name.
@@ -49,7 +49,7 @@ Fast, works everywhere, needs no account. This is what most tests want: of 174 s
 could run outside Studio, about 158 (91 %) use only parts of Roblox that can be imitated. The machine that
 runs the Luau can come from three places:
 
-MACHINES
+*To come: official Luau built in, Lune beside it, or a machine of our own in Blood, with measured figures.*
 
 ### In the real Roblox
 
@@ -93,4 +93,4 @@ every spec in the real one, to compare.
 
 ## To decide
 
-DECISIONS
+*To come, with the figures.*
