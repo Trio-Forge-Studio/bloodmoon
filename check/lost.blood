@@ -1,0 +1,129 @@
+namespace check
+
+// What has no type only because something that is reported elsewhere is not there. TypeScript
+// tells that type from an `any` somebody wrote, and says nothing more of what is done with it.
+
+/// How far a type is followed to what is missing.
+const MAX_LOST: u64 = 20
+
+/// Whether `expr` has no type only because a name in it is not there, which is reported.
+pub fn Checker.is_lost(c: Checker, a: syntax.Ast, expr: u32) -> bool { c.lost_value(a, expr, 0) }
+
+/// Finds the functions among `args` that are asked to be `T extends X ? Y : Z`, where the `T` of
+/// the generic `sig` is an argument whose type is missing. So is what asks, then: they have no
+/// context.
+pub fn Checker.lose_contexts(mut c: Checker, a: syntax.Ast, args: Vec<Arg>, sig: u32) {
+    for at in 0..args.len() {
+        let .Node(func) = args[at] else { continue }
+        if !(a.nodes[a.skip_down(func)].data is .Func { .. }) { continue }
+        let .Some(slot) = c.param_at(a, sig, at) else { continue }
+        for part in c.t.parts(slot) {
+            if !(c.t.kinds[part] is .Cond { .. }) { continue }
+            let judged = c.compared(a, part).0
+            for i in 0..args.len() {
+                let .Node(other) = args[i] else { continue }
+                if other == func || !(a.nodes[a.skip_down(other)].data is .Ident(_) | .Member { .. }) { continue }
+                let .Some(from) = c.param_at(a, sig, i) else { continue }
+                if !c.t.parts(from).contains(judged) { continue }
+                // It is read before the functions in any case.
+                let _ = c.expr(a, other, .Some(from))
+                if c.is_lost(a, other) { let _ = c.i.alone.insert(a.skip_down(func)) }
+            }
+        }
+    }
+}
+
+priv fn Checker.lost_value(c: Checker, a: syntax.Ast, expr: u32, depth: u64) -> bool {
+    if depth > MAX_LOST { return false }
+    let at = expr
+    match a.nodes[at].data {
+        .Paren(inner) | .NonNull(inner) | .Satisfies { expr: inner, .. } => c.lost_value(a, inner, depth + 1)
+        .As { ty, .. } => c.lost_type(a, ty, depth + 1)
+        .Ident(_) => {
+            let sym = c.b.of[at]
+            if sym == NO_SYM { return true }
+            if c.b.syms[sym].kind is .Import { return true }
+            c.lost_name(a, sym, depth + 1)
+        }
+        .Member { object: inner, .. } | .Index { object: inner, .. } => {
+            if c.node_prop.lookup(at) is .Some(decl) { return c.lost_member(a, decl, depth + 1) || c.lost_value(a, inner, depth + 1) }
+            c.lost_value(a, inner, depth + 1) || c.is_told_missing(a, at)
+        }
+        .Call { callee: inner, .. } | .New { callee: inner, .. } => {
+            if c.lost_value(a, inner, depth + 1) { return true }
+            let from = a.skip_down(inner)
+            c.node_prop.lookup(from) is .Some(decl) && c.lost_result(a, decl, depth + 1)
+        }
+        _ => false
+    }
+}
+
+/// Whether the name behind the dot of `member` was reported as not there.
+priv fn Checker.is_told_missing(c: Checker, a: syntax.Ast, member: u32) -> bool {
+    if c.i.missing.contains(member) { return true }
+    // That of `x["name"]` is told of what is between the brackets.
+    a.nodes[member].data is .Index { index, .. } && c.i.missing.contains(index)
+}
+
+/// Whether what the variable, parameter or import `sym` is declared to be is missing.
+priv fn Checker.lost_name(c: Checker, a: syntax.Ast, sym: u32, depth: u64) -> bool {
+    if c.b.syms[sym].decls.len() == 0 { return false }
+    let at = c.b.syms[sym].decls[0]
+    let in_pattern = false
+    loop {
+        match a.nodes[at].data {
+            .Decl { ty, init, .. } | .Param { ty, init, .. } => {
+                if ty is .Some(t) { return !in_pattern && c.lost_type(a, t, depth) }
+                return init is .Some(value) && c.lost_value(a, value, depth)
+            }
+            .Ident(_) | .PatItem { .. } | .ObjPat(_) | .ArrPat(_) => {
+                in_pattern = in_pattern || !(a.nodes[at].data is .Ident(_))
+                at = a.parent(at)
+            }
+            _ => { return false }
+        }
+    }
+}
+
+/// Whether the type of the property declared at `decl` is missing.
+priv fn Checker.lost_member(c: Checker, a: syntax.Ast, decl: u32, depth: u64) -> bool {
+    match a.nodes[decl].data {
+        .MField { ty: .Some(t), .. } => c.lost_type(a, t, depth)
+        _ => false
+    }
+}
+
+/// Whether what the method declared at `decl` returns is missing.
+priv fn Checker.lost_result(c: Checker, a: syntax.Ast, decl: u32, depth: u64) -> bool {
+    let func = match a.nodes[decl].data {
+        .MMethod { func, .. } => func
+        _ => decl
+    }
+    a.nodes[func].data is .Func { ret: .Some(ret), .. } && c.lost_type(a, ret, depth)
+}
+
+/// Whether the type written at `ty` is missing.
+priv fn Checker.lost_type(c: Checker, a: syntax.Ast, ty: u32, depth: u64) -> bool {
+    if depth > MAX_LOST { return false }
+    match a.nodes[ty].data {
+        // An element of a list is as missing as what the list is of.
+        .TParen(inner) | .TArray(inner) => c.lost_type(a, inner, depth + 1)
+        // `any` and what is missing make what is missing.
+        .TUnion(items) => items.any { x => c.lost_type(a, x, depth + 1) }
+        .TName { name, args } => {
+            let sym = c.b.of[ty]
+            if sym == NO_SYM { return !is_intrinsic(name) }
+            if c.b.syms[sym].kind is .Import { return true }
+            if args.len() > 0 || !(c.b.syms[sym].kind is .Alias) || c.b.syms[sym].decls.len() == 0 { return false }
+            a.nodes[c.b.syms[sym].decls[0]].data is .Alias { ty: held, .. } && c.lost_type(a, held, depth + 1)
+        }
+        .TQualified { space, .. } => {
+            let at = space
+            while a.nodes[at].data is .Member { object, .. } { at = object }
+            c.b.of[at] == NO_SYM || c.b.syms[c.b.of[at]].kind is .Import
+        }
+        .TTypeof { expr, .. } => c.lost_value(a, expr, depth + 1)
+        .TImport { path, .. } => linked(a, path) == NO_SYM
+        _ => false
+    }
+}

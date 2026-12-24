@@ -1,0 +1,64 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// In TypeScript, the names a function declares in its body are in one table with its parameters, so
+// `function make(): typeof store { const store = …` means the one inside. What `var`
+// declares, classes and types are left out, and in the bounds of type parameters the parameters are too.
+
+/// Which names a type outside of a body does not see.
+pub struct Facing {
+    /// The scope of the body.
+    at: u64
+    /// What is in it and not seen: what `var` declares, classes and enums.
+    hidden: Set<u32>
+    /// Whether it is in the bounds of the type parameters.
+    bounds: bool
+}
+
+priv fn has_typeof(a: syntax.Ast, id: u32) -> bool {
+    if a.nodes[id].data is .TTypeof { .. } { return true }
+    for child in a.children(id) {
+        if has_typeof(a, child) { return true }
+    }
+    false
+}
+
+/// Whether the types around the function `id` can name something of its body.
+pub fn sees_body(a: syntax.Ast, id: u32) -> bool {
+    let .Func { type_params, ret, body: .Some(body), .. } = a.nodes[id].data else { return false }
+    if !(a.nodes[body].data is .Block(_)) { return false }
+    if ret is .Some(ty) && has_typeof(a, ty) { return true }
+    for p in a.list(type_params) {
+        if has_typeof(a, p) { return true }
+    }
+    false
+}
+
+/// Reads the types of the function `id` that wait for its body, whose scope is the innermost.
+pub fn Bound.late_types(mut b: Bound, a: syntax.Ast, id: u32) {
+    if !sees_body(a, id) { return }
+    let .Func { type_params, ret, .. } = a.nodes[id].data else { return }
+    let at = b.scopes.len() - 1
+    let hidden: Set<u32> = Set.new()
+    for name in b.scopes[at].values.keys_view() {
+        let .Some(sym) = b.scopes[at].values.lookup(name) else { continue }
+        // A class and an enum are types as well.
+        if b.syms[sym].kind is .Class | .Enum | .ConstEnum || is_var(a, b.syms[sym].decls[0]) { let _ = hidden.insert(sym) }
+    }
+    b.facing = .Some(Facing { at, hidden: hidden.clone(), bounds: true })
+    for p in a.list(type_params) {
+        if a.nodes[p].data is .TypeParam { bound, fallback, .. } {
+            b.visit_opt(a, bound)
+            b.visit_opt(a, fallback)
+        }
+    }
+    b.facing = .Some(Facing { at, hidden: move hidden, bounds: false })
+    b.visit_opt(a, ret)
+    b.facing = .None
+}
+
+/// Whether `sym`, found in the scope at `i`, is not seen from there.
+pub fn Bound.is_behind(b: Bound, f: Facing, i: u64, sym: u32, what: Meaning) -> bool {
+    if i == f.at { return what != Meaning.Value || f.hidden.contains(sym) }
+    f.bounds && i + 1 == f.at && b.syms[sym].kind is .Param
+}

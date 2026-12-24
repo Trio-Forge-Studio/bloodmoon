@@ -185,6 +185,7 @@ pub fn Checker.report_over(mut c: Checker, node: u32, span: Option<(u32, u32)>, 
     for d in c.diags {
         if d.node == node && d.code == code && d.text == text && d.span == span { return }
     }
+    if code is 2339 | 2551 { let _ = c.i.missing.insert(node) }
     c.diags.push(Diag { node, code, text: move text, span })
 }
 
@@ -421,7 +422,10 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
             let place = c.func_place(decl)
             let ty = c.func_filled(place, c.declared_calls(a, c.b.syms[sym].decls.clone()))
             c.sym_ty.insert(sym, ty)
+            let everywhere = a.nodes[a.parent(root)].data is .File(_) | .ExportDefault(_) || (a.nodes[a.parent(root)].data is .Block(_) && a.nodes[a.parent(a.parent(root))].data is .Namespace { .. })
+            if everywhere { c.t.functions.insert(ty, c.b.syms[sym].name.clone()) }
             c.merge_space(a, sym)
+            if everywhere && c.sym_ty.lookup(sym) is .Some(whole) { c.t.functions.insert(whole, c.b.syms[sym].name.clone()) }
         }
         .Param { .. } => { return c.param_type(a, sym, decl, root) }
         .Decl { .. } => {
@@ -954,7 +958,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             if at < c.tuple_fixed(items, form) { return c.taken_at(a, id, c.tuple_reads(a, items, form)[at]) }
             if c.tuple_fixed(items, form) < items.len() {
                 let past = c.tuple_past(a, base)
-                return c.maybe_at(a, id, past)
+                return if c.has_open_spread(base) { past } else { c.maybe_at(a, id, past) }
             }
             if text.starts_with("-") {
                 c.report(index, 2514, "A tuple type cannot be indexed with a negative value.")

@@ -110,6 +110,8 @@ pub struct Bound {
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
+    /// While the types around a function are read after its body's names: what they do not see.
+    pub facing: Option<Facing> = .None
 }
 
 /// A problem in the program, at a node.
@@ -328,6 +330,7 @@ pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
         if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
+        if b.facing is .Some(f) && b.is_behind(f, i, hit, what) { continue }
         // An alias keeps its own name as a value, and stands aside for what it is not.
         if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
         if b.is_adrift(hit) { return .Some(hit) }
@@ -421,11 +424,15 @@ pub fn Bound.visit_all(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids { b.visit(a, id) }
 }
 
-/// Declares type parameters in the scope just pushed, then reads their bounds.
-pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+pub fn Bound.name_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
     for id in ids {
         if a.nodes[id].data is .TypeParam { name, .. } { b.declare(a, name, id, .TypeParam, false) }
     }
+}
+
+/// Declares type parameters in the scope just pushed, then reads their bounds.
+pub fn Bound.type_params(mut b: Bound, a: syntax.Ast, ids: [u32]) {
+    b.name_params(a, ids)
     for id in ids {
         if a.nodes[id].data is .TypeParam { bound, fallback, .. } {
             b.visit_opt(a, bound)
@@ -495,7 +502,8 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
                 b.declare(a, named, id, .Func, false)
                 b.push()
             }
-            b.type_params(a, a.list(type_params))
+            let waits = sees_body(a, id)
+            if waits { b.name_params(a, a.list(type_params)) } else { b.type_params(a, a.list(type_params)) }
             b.untyped_function(a, id)
             for p in params {
                 if a.nodes[p].data is .Param { name, .. } { b.declare_binding(a, name, p, .Param, false) }
@@ -507,7 +515,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
                     b.visit_opt(a, init)
                 }
             }
-            b.visit_opt(a, ret)
+            if !waits { b.visit_opt(a, ret) }
             b.visit_opt(a, body)
             b.pop()
             if kind is .Expr && own is .Some(_) { b.pop() }
@@ -525,7 +533,10 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Block(stmts) => {
             b.push()
             b.hoist(a, stmts)
-            if a.nodes[a.parent(id)].data is .Func { .. } { b.clash_params(a) }
+            if a.nodes[a.parent(id)].data is .Func { .. } {
+                b.clash_params(a)
+                b.late_types(a, a.parent(id))
+            }
             b.visit_all(a, stmts)
             b.pop()
         }

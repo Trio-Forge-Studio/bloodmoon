@@ -13,6 +13,8 @@ pub struct Room {
     whole: bool = false
     /// Writes parameters as the source does.
     near: bool = false
+    /// The types with members that are being written.
+    open: Vec<u32> = []
 }
 
 const ROOM: u64 = 160
@@ -119,7 +121,7 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
                 return if name == "Array" { "$elem[]" } else { "readonly $elem[]" }
             }
             if name != "" { return t.applied(name, args, mut room) }
-            if t.drawn.lookup(id) is .Some(shape) { t.shape_text(shape, mut room) } else { "{ ... }" }
+            if t.drawn.lookup(id) is .Some(shape) { t.members_text(id, shape, mut room) } else { "{ ... }" }
         }
         .EnumLit { member, .. } => {
             let text = t.show_member([id], id) ?? member.clone()
@@ -130,8 +132,8 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             room.take_name(name)
             "typeof $name"
         }
-        .Object(shape) => t.shape_text(shape, mut room)
-        .Mapped { .. } => if t.maps.get_view(id) is .Some(parts) { t.map_text(parts, mut room) } else if t.drawn.lookup(id) is .Some(shape) { t.shape_text(shape, mut room) } else { "{ [x in ...]: ... }" }
+        .Object(shape) => t.members_text(id, shape, mut room)
+        .Mapped { .. } => if t.maps.get_view(id) is .Some(parts) { t.map_text(parts, mut room) } else if t.drawn.lookup(id) is .Some(shape) { t.members_text(id, shape, mut room) } else { "{ [x in ...]: ... }" }
         .Later(_) => "unknown"
         .Keyof(of) => {
             room.used += 6
@@ -172,6 +174,22 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             t.applied(name, [of], mut room)
         }
     }
+}
+
+/// The members of `id`. Where it is met again inside of them, a function is `typeof` its name,
+/// when that can be used everywhere, and anything else is left out.
+priv fn Types.members_text(t: Types, id: u32, shape: u32, mut room: Room) -> str {
+    if room.open.contains(id) {
+        if t.functions.lookup(id) is .Some(name) && name != "" {
+            room.take_name(name)
+            return "typeof $name"
+        }
+        return if room.whole { plain("any", mut room) } else { plain("...", mut room) }
+    }
+    room.open.push(id)
+    let text = t.shape_text(shape, mut room)
+    let _ = room.open.pop() catch { NotFound => 0 }
+    text
 }
 
 priv fn plain(text: str, mut room: Room) -> str {
@@ -242,16 +260,20 @@ priv fn Types.is_joined(t: Types, ty: u32, text: str, mark: str, whole: bool) ->
 priv fn Types.is_choice_text(t: Types, ty: u32, text: str, whole: bool) -> bool { t.kinds[ty] is .Cond { .. } && (whole || !t.is_called(ty)) && text.contains(" ? ") }
 
 /// Whether `text` shows `ty` with an arrow.
-priv fn Types.is_function_text(t: Types, ty: u32, text: str, whole: bool) -> bool { (whole || !t.is_called(ty)) && t.drawn_shape(ty) is .Some(_) && !text.starts_with("{") }
+priv fn Types.is_function_text(t: Types, ty: u32, text: str, whole: bool) -> bool { (whole || !t.is_called(ty)) && t.drawn_shape(ty) is .Some(_) && !text.starts_with("{") && !text.starts_with("typeof ") && text != "..." && text != "any" }
 
 /// A type behind `keyof` or before `[]`, in parentheses when it needs them.
 /// `ty` behind `keyof`, where `readonly` needs no parentheses.
-pub fn Types.show_keyed(t: Types, ty: u32, mut room: Room) -> str { if t.kinds[ty] is .Tuple { .. } { t.show_at(ty, mut room) } else { t.show_operand(ty, mut room) } }
+pub fn Types.show_keyed(t: Types, ty: u32, mut room: Room) -> str {
+    if t.kinds[ty] is .Tuple { .. } | .Space { .. } | .ClassOf { .. } { return t.show_at(ty, mut room) }
+    let text = t.show_operand(ty, mut room)
+    if text.starts_with("(typeof ") && text.ends_with(")") && t.drawn_shape(ty) is .Some(_) { text[1..text.len() - 1].clone() } else { text }
+}
 
 priv fn Types.show_operand(t: Types, ty: u32, mut room: Room) -> str {
     let text = t.show_at(ty, mut room)
     let several = t.is_choice_text(ty, text, room.whole) || t.is_joined(ty, text, " | ", room.whole) || t.is_joined(ty, text, " & ", room.whole) || t.is_function_text(ty, text, room.whole)
-    let behind = (room.whole || !t.is_called(ty)) && (text.starts_with("keyof ") || text.starts_with("readonly "))
+    let behind = (room.whole || !t.is_called(ty)) && (text.starts_with("keyof ") || text.starts_with("readonly ") || (text.starts_with("typeof ") && !(t.kinds[ty] is .UniqueSym { .. })))
     if several || behind { "($text)" } else { text }
 }
 
@@ -307,7 +329,7 @@ priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -
     for i in 0..items.len() {
         if t.elem(form, i) is .Opt && !room.full && !room.whole {
             // Its size is only known once it is written.
-            let apart = Room { used: room.used, whole: room.whole, depth: room.depth }
+            let apart = Room { used: room.used, whole: room.whole, depth: room.depth, open: room.open.clone() }
             let text = t.show_maybe(items[i], mut apart)
             pieces.push(Piece { ty: items[i], text: move text, used: apart.used - room.used })
         } else {
@@ -322,7 +344,7 @@ priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -
         let mark = if how is .Opt { "?" } else { "" }
         let label = t.forms[form].names.get_cloned(i) ?? ""
         let shown = list[i].clone()
-        let several = !t.is_called(items[i]) && (shown.contains(" | ") || t.is_function_text(items[i], shown, room.whole))
+        let several = shown.starts_with("typeof ") || shown.starts_with("keyof ") || (!t.is_called(items[i]) && (shown.contains(" | ") || t.is_function_text(items[i], shown, room.whole)))
         if (how is .Rest || (how is .Opt && label == "")) && (several || (how is .Opt && shown.contains(" | "))) { shown = "($shown)" }
         if how is .Rest { shown.push("[]") }
         if label == "" { out.push("$dots$shown$mark") } else { out.push("$dots$label$mark: $shown") }
@@ -466,7 +488,7 @@ priv fn Types.return_text(t: Types, sig: u32, mut room: Room) -> str {
         let name = if g.param == THIS_PARAM { "this" } else { t.sigs[sig].params[g.param].name.clone() }
         return "$asserts$name is ${t.show_at(g.ty, mut room)}"
     }
-    if t.sigs[sig].pending || t.returns_itself(sig) { return "..." }
+    if t.sigs[sig].pending { return "..." }
     t.show_at(t.sigs[sig].ret, mut room)
 }
 

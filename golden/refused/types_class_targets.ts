@@ -20,7 +20,7 @@ class N { n?: N; *[Symbol.iterator]() { let at: N | undefined = this; while (at)
 interface I { [Symbol.iterator](): Iterator<number>; } declare const i: I; for (const x of i) print(x);
 class A { x = new.target; static y = new.target; [new.target ? "a" : "b"]() {} }
 class A { constructor() { new.target.foo; new.target.prototype; } static foo2 = 1; }
-function f(this: void) { const x: string = new.target; return () => new.target; } // wording: the message
+function f(this: void) { const x: string = new.target; return () => new.target; }
 namespace N { new.target; } const o = { a: new.target, get b() { return new.target; } };
 class N { [Symbol.iterator](x: number) { return [1][Symbol.iterator](); } } for (const x of new N()) {}
 class N { [Symbol.iterator]?(): Iterator<number>; } for (const x of new N()) {}

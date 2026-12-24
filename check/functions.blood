@@ -318,12 +318,23 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_), near: opt && ty is .Some(_) })
     }
     if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
-    let answer = if ret is .Some(r) { c.type_node(a, r) } else { ANY }
+    let answer = if ret is .Some(r) { c.written_ret(a, sig, r) } else { ANY }
     let inferred = ret is .None && body is .Some(_)
     c.note_defaults(a, formal)
     c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending: inferred, inferred, guard, node: func, is_method }
     c.t.filling -= 1
     sig
+}
+
+/// What the return type `ret` of `sig` says. `typeof x` in it may ask what `sig` returns.
+priv fn Checker.written_ret(mut c: Checker, a: syntax.Ast, sig: u32, ret: u32) -> u32 {
+    if c.is_lib(ret) || !asks_params(a, ret) || !c.ask(c.t.sigs[sig].node) { return c.type_node(a, ret) }
+    c.t.sigs[sig].pending = true
+    let ty = c.type_node(a, ret)
+    c.t.sigs[sig].pending = false
+    if c.answered() { return ty }
+    c.circle(ret, 2577, "Return type annotation circularly references itself.")
+    ANY
 }
 
 /// Whether a return type may lead to the parameters.
@@ -419,6 +430,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     }
     if sensitive && c.i.mode & NO_FUNCTIONS != 0 { return c.without_context(a, id, own, wanted) }
     c.meet_patterns(a, params)
+    let wanted = if c.i.alone.contains(id) { Option<u32>.None } else { wanted }
     let asked = wanted
     if c.i.mode & INFERRING != 0 && c.i.func_wants.lookup(id) is .Some(w) { asked = .Some(w) }
     let model: Option<u32> = if asked is .Some(w) { c.asked_sig(a, id, w) } else { .None }
@@ -1216,8 +1228,9 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     }
     if c.class_this(a, id) is .Some(ty) { return ty }
     let func = func_of(a, id)
-    while a.nodes[func].data is .Func { kind: .Arrow, .. } { func = func_of(a, func) }
-    if !(a.nodes[func].data is .File(_)) {
+    while a.nodes[func].data is .Func { kind: .Arrow, .. } || is_function_type(a, func) { func = func_of(a, func) }
+    let in_member = a.nodes[this_home(a, id)].data is .MField { .. } | .MIndex { .. }
+    if !(a.nodes[func].data is .File(_)) && !in_member {
         let sig = c.entered.lookup(func) ?? c.f.sigs.lookup(func) ?? c.signature(a, func)
         if c.t.sigs[sig].this_ty is .Some(ty) { return ty }
         if c.written_this(a, func) is .Some(ty) { return ty }
@@ -1225,7 +1238,7 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         if a.nodes[func].data is .Func { params, .. } && params.any({ p => a.nodes[p].data is .Param { name, .. } && a.nodes[name].data is .This }) { return ANY }
     }
     // A module's own `this` is nothing.
-    if a.nodes[func].data is .File(_) && has_own_names(a, a.file_of(id)) { return UNDEFINED }
+    if a.nodes[func].data is .File(_) && !in_member && has_own_names(a, a.file_of(id)) { return UNDEFINED }
     c.report(id, 2683, "'this' implicitly has type 'any' because it does not have a type annotation.")
     ANY
 }

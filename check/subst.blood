@@ -180,8 +180,13 @@ priv fn Checker.subst_kind(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u
         .Object(at) => {
             let shape = c.t.shapes[at].clone()
             for p in mut shape.props { p.ty = c.subst(a, p.ty, params, args) }
-            for s in mut shape.calls { s = c.subst_sig(a, s, params, args) }
-            for s in mut shape.news { s = c.subst_sig(a, s, params, args) }
+            // A function whose own these are.
+            if shape.calls.len() == 1 && shape.props.len() == 0 && shape.news.len() == 0 {
+                let own = c.t.sigs[shape.calls[0]].type_params.clone()
+                if !params.any({ p => !own.contains(p) }) { return id }
+            }
+            for s in mut shape.calls { s = c.subst_inner(a, s, params, args) }
+            for s in mut shape.news { s = c.subst_inner(a, s, params, args) }
             for i in mut shape.more_index { i.ty = c.subst(a, i.ty, params, args) }
             if shape.num_index is .Some(ty) { shape.num_index = .Some(c.subst(a, ty, params, args)) }
             if shape.str_index is .Some(ty) { shape.str_index = .Some(c.subst(a, ty, params, args)) }
@@ -257,6 +262,21 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
     from = full
     to = twins
     true
+}
+
+/// `subst_sig` for a signature inside a type, whose own type parameters stay what they are:
+/// `f<T>(x: T): typeof f` gives an `f` for any `T`.
+priv fn Checker.subst_inner(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    let own = c.t.sigs[id].type_params.clone()
+    if !own.any({ p => params.contains(p) }) { return c.subst_sig(a, id, params, args) }
+    let from: Vec<u32> = []
+    let to: Vec<u32> = []
+    for i in 0..params.len() {
+        if own.contains(params[i]) || i >= args.len() { continue }
+        from.push(params[i])
+        to.push(args[i])
+    }
+    c.subst_sig(a, id, from, to)
 }
 
 pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
