@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // What TypeScript asks of a project whose `target` is older than ES2022: the values of class
@@ -6,17 +7,26 @@ namespace check
 /// Whether the project of the file that holds `id` compiles class fields the old way.
 pub fn sets_fields(a: syntax.Ast, id: u32) -> bool { a.files[a.file_of(id)].rules.sets_fields }
 
-/// Reports the name `id` in the value of a field when the constructor, which that value moves
+/// Whether a field without a value sets nothing there.
+pub fn keeps_fields(a: syntax.Ast, id: u32) -> bool { a.files[a.file_of(id)].rules.keeps_fields }
+
+/// Reports the name `id` in the type or the value of a field when the constructor, which that value moves
 /// into, has a variable of that name. `sym` is what it means where it stands.
 pub fn Bound.check_moved(mut b: Bound, a: syntax.Ast, id: u32, name: str, sym: u32) -> bool {
     if !sets_fields(a, id) { return false }
     let at = id
     while !(a.nodes[at].data is .File(_)) {
         let up = a.parent(at)
-        if a.nodes[up].data is .CField { key, init: .Some(e), mods, .. } && e == at && !mods.is_static {
+        if a.nodes[up].data is .CField { key, ty, init, mods, .. } && (init == .Some(at) || ty == .Some(at)) && !mods.is_static {
             // It may stand for something declared inside that value.
-            if sym != NO_SYM && a.within(b.syms[sym].decls[0], e) { return false }
+            if sym != NO_SYM && a.within(b.syms[sym].decls[0], at) { return false }
             if ctor_declares(a, a.parent(up), name) {
+                // `this.` is missing before the name of a member.
+                if sym == NO_SYM && has_member(a, a.parent(up), name) { return false }
+                if ty == .Some(at) {
+                    b.report(id, 2844, "Type of instance member variable '${a.text(key)}' cannot reference identifier '$name' declared in the constructor.")
+                    return true
+                }
                 b.report(id, 2301, "Initializer of instance member variable '${a.text(key)}' cannot reference identifier '$name' declared in the constructor.")
                 return true
             }
@@ -42,7 +52,7 @@ priv fn ctor_declares(a: syntax.Ast, class: u32, name: str) -> bool {
                         if a.nodes[d].data is .Decl { name: held, .. } && holds_name(a, held, name) { return true }
                     }
                 }
-                .Func { name: .Some(n), .. } | .Class { name: .Some(n), .. } => {
+                .Func { name: .Some(n), .. } | .Class { name: .Some(n), .. } | .Enum { name: n, .. } => {
                     if holds_name(a, n, name) { return true }
                 }
                 _ => {}
@@ -66,7 +76,7 @@ pub fn Checker.super_first(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: 
     if !sets_fields(a, m) { return }
     let .Ctor { func, .. } = a.nodes[m].data else { return }
     let .Func { params, body: .Some(body), .. } = a.nodes[func].data else { return }
-    let moved = members.any({ f => a.nodes[f].data is .CField { init: .Some(_), mods, .. } && !mods.is_static }) || params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } })
+    let moved = members.any({ f => a.nodes[f].data is .CField { key, init, mods, .. } && (a.is_private_name(key) || (init is .Some(_) && !mods.is_static)) }) || params.any({ p => a.nodes[p].data is .Param { is_prop: true, .. } })
     if !moved { return }
     let .Some(call) = first_super(a, body) else { return }
     let up = a.parent(a.skip_up(call))
@@ -97,4 +107,26 @@ priv fn uses_this(a: syntax.Ast, id: u32) -> bool {
         .Func { .. } | .Class { .. } => false
         _ => a.children(id).any({ k => uses_this(a, k) })
     }
+}
+
+/// Whether instances of the class have `name`, which `this.` is then missing before.
+priv fn has_member(a: syntax.Ast, class_node: u32, name: str) -> bool {
+    let .Class { members, .. } = a.nodes[class_node].data else { return false }
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+            for p in params {
+                if a.nodes[p].data is .Param { name: held, is_prop: true, .. } && a.text(held) == name { return true }
+            }
+        }
+        if key_of(a, m) is .Some(key) && !is_static(a, m) && a.text(key) == name { return true }
+    }
+    false
+}
+
+/// Whether a class that `decl` is in extends one that has `name` too.
+pub fn Checker.is_in_ancestor(mut c: Checker, a: syntax.Ast, decl: u32, name: str) -> bool {
+    let home = c.home_of(a, decl)
+    if home == NO_SYM { return false }
+    let .Some(base) = c.class_base(a, home) else { return false }
+    c.prop(a, base.instance, name) is .Some(_)
 }

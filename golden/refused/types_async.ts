@@ -42,7 +42,7 @@ declare const n: number;
 { async function h4(): Promise<Promise<number>> { return 1; } }
 { async function h5(): any { } }
 { function f1() { const await = 1; return await; } }
-{ async function f2() { const await = 1; } } // differs: the message or its place
+{ async function f2() { const await = 1; } }
 { async function f3() { const x = async (y = await pn) => y; } }
 { async function f4() { const x = (y = await pn) => y; } }
 { const k1 = async (x: string): Promise<string> => x; }

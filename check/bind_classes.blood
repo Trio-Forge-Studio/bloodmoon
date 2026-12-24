@@ -4,7 +4,12 @@ namespace check
 /// adds to the type of its instances.
 pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, exported: bool) {
     let .Ident(text) = a.nodes[name].data else { return }
-    if b.held(text, .Value) is .Some(old) {
+    let called: Option<u32> = .None
+    if b.held(text, .Value) is .Some(old) && b.syms[old].kind is .Func {
+        // Together they are one value, which can be called too.
+        if !is_ambient(a, decl) { b.clash(a, name, decl, old) }
+        called = .Some(old)
+    } else if b.held(text, .Value) is .Some(old) {
         if b.after_namespace(a, name, decl, old) {
             // It is reported.
         } else {
@@ -32,11 +37,47 @@ pub fn Bound.declare_class(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, ex
         b.put(text, .Type, sym)
     }
     b.put(text, .Value, sym)
+    if called is .Some(func) {
+        b.called.insert(sym, func)
+        let whole = [d for d in b.syms[func].decls if a.nodes[d].data is .Func { body: .Some(_), .. }]
+        if exported && b.syms[func].exported && b.syms[sym].home == NO_SYM && whole.len() > 0 && is_ambient(a, decl) {
+            b.report(name, 2323, "Cannot redeclare exported variable '$text'.")
+            for d in whole { b.report(declared_as(a, d, text), 2323, "Cannot redeclare exported variable '$text'.") }
+        }
+        let decls = b.syms[func].decls.clone()
+        b.syms[sym].decls.append_move(decls)
+    }
     b.of[name] = sym
     b.of[decl] = sym
 }
 
-
+/// Reports the interface that `expr` names through namespaces, where a class extends it.
+priv fn Bound.extends_interface(mut b: Bound, a: syntax.Ast, expr: u32) -> bool {
+    let steps: Vec<u32> = []
+    let at = expr
+    while a.nodes[at].data is .Member { object, opt: false, .. } {
+        steps.push(at)
+        at = object
+    }
+    let .Ident(root) = a.nodes[at].data else { return false }
+    let .Some(owner) = b.find(root, .Space) else { return false }
+    // It is said of the first name that is no value.
+    let is_value = b.find(root, .Value) is .Some(_)
+    while steps.len() > 0 {
+        let step = steps[steps.len() - 1]
+        steps.truncate(steps.len() - 1)
+        let .Member { name, .. } = a.nodes[step].data else { return false }
+        if is_value {
+            at = step
+            is_value = b.member_of(owner, name, .Value) is .Some(_)
+        }
+        let .Some(next) = b.member_of(owner, name, if steps.len() == 0 { .Type } else { .Space }) else { return false }
+        owner = next
+    }
+    if is_value || !(b.syms[owner].kind is .Interface) { return false }
+    b.report(at, 2689, "Cannot extend an interface '${a.text(expr)}'. Did you mean 'implements'?")
+    true
+}
 
 /// What messages call a class without a name: by the variable or property it is the value of.
 priv fn class_said(a: syntax.Ast, id: u32) -> str {
@@ -53,16 +94,10 @@ priv fn class_said(a: syntax.Ast, id: u32) -> str {
     }
 }
 
-/// Reports the type parameters of the class `id` inside the expression `at` that it extends.
-priv fn Bound.own_params(mut b: Bound, a: syntax.Ast, id: u32, at: u32) {
-    if a.nodes[at].data is .TName { .. } && b.of[at] != NO_SYM {
-        let sym = b.of[at]
-        if b.syms[sym].kind is .TypeParam && a.parent(b.syms[sym].decls[0]) == id {
-            b.report(at, 2562, "Base class expressions cannot reference class type parameters.")
-            b.of[at] = NO_SYM
-        }
-    }
-    for kid in a.children(at) { b.own_params(a, id, kid) }
+/// Whether `sym` is a type parameter of the class whose base expression is being read.
+pub fn Bound.is_own_param(b: Bound, a: syntax.Ast, sym: u32) -> bool {
+    let .Some(expr) = b.extending else { return false }
+    sym != NO_SYM && b.syms[sym].kind is .TypeParam && a.parent(b.syms[sym].decls[0]) == a.parent(a.parent(expr))
 }
 
 /// Resolves a class, or one of its members.
@@ -75,10 +110,13 @@ pub fn Bound.visit_class(mut b: Bound, a: syntax.Ast, id: u32) {
                 if name is .Some(n) { b.declare_class(a, n, id, false) } else { b.of[id] = b.symbol(class_said(a, id), .Class, id, false) }
             }
             b.shared_params(a, if name is .Some(n) { b.of[n] } else { NO_SYM }, id, a.list(type_params))
-            if base is .Some(from) && a.nodes[from].data is .Extends { expr, .. } { b.extending = .Some(expr) }
-            b.visit_opt(a, base)
-            b.extending = .None
-            if a.list(type_params).len() > 0 && base is .Some(from) && a.nodes[from].data is .Extends { expr, .. } { b.own_params(a, id, expr) }
+            if base is .Some(from) && a.nodes[from].data is .Extends { expr, type_args } {
+                let outer = b.extending
+                b.extending = .Some(expr)
+                if !b.extends_interface(a, expr) { b.visit(a, expr) }
+                b.extending = outer
+                b.visit_all(a, type_args)
+            }
             b.visit_all(a, a.list(implements))
             b.visit_all(a, members)
             b.pop()

@@ -17,7 +17,7 @@ statics and static blocks, `extends`, `super`, `abstract`, generics, the `this` 
 decorators, `instanceof` and `in`, mixins, and classes inside generic functions. The checker enforces visibility, `abstract`, `override`, `implements`, overloads, what a class must
 have to extend another, and fields without a value. A field without a type takes what its
 constructor or a static block leaves in it. Fields and methods whose names are only known at run time
-act as an index signature. Not yet: a function merged with a class.
+act as an index signature. A declared class can be a function as well.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
