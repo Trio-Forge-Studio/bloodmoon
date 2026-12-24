@@ -80,7 +80,7 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
                 // It counts as an array of nothing.
                 types.push(NEVER)
                 form.flags.push(.Rest)
-            } else if c.is_array(list) {
+            } else if c.like_array(a, list) {
                 types.push(list)
                 form.flags.push(.Variadic)
             } else if c.iterated(a, list) is .Some(elem) {
@@ -105,9 +105,33 @@ pub fn Checker.array_literal(mut c: Checker, a: syntax.Ast, id: u32, items: Vec<
     if is_tuple || fixed { return c.t.as_written(c.tuple_type(a, types, form)) }
     if types.len() == 0 { return c.t.as_written(c.array_of(NEVER)) }
     for i in 0..types.len() {
-        if form.flags[i] is .Variadic { types[i] = c.element_type(a, types[i]) ?? ANY }
+        if form.flags[i] is .Variadic { types[i] = c.access(a, types[i], NUM) ?? c.element_type(a, types[i]) ?? ANY }
     }
     c.t.as_written(c.array_of(c.narrow_union(a, types)))
+}
+
+/// Whether `ty` is an array or a tuple, or a type parameter that must be one.
+priv fn Checker.like_array(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            for i in items {
+                if !c.like_array(a, i) { return false }
+            }
+            true
+        }
+        .Inter(items) => {
+            for i in items {
+                if c.like_array(a, i) { return true }
+            }
+            false
+        }
+        .Param { .. } | .Access { .. } | .Cond { .. } | .Mapped { .. } => {
+            let .Some(limit) = c.base_bound(a, ty) else { return false }
+            limit != ty && c.like_array(a, limit)
+        }
+        _ => c.is_array(ty)
+    }
 }
 
 /// Notes a part of an argument that needs its context: what it turned out to be is known
