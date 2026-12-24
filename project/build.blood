@@ -254,6 +254,7 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         }
     }
     let made = Made {}
+    let turns = [p.ast.files[i].path.clone() for i in p.turns]
     if again is .Some(start) {
         let done = run_flamework(site, p, mut wrong, translator, mut finder)?
         made.files = done.artifacts.clone()
@@ -270,9 +271,15 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
         wrong.join(p.problems)
     }
     let checker = check.check(p.ast)
-    type_problems(p, checker.diags, site.options.comment_directives, mut wrong)
-    wrong.settle()?
-    for i in p.order {
+    let found = checker.diags.clone()
+    // Only the files being compiled may not silence TypeScript.
+    for i in 0..p.ast.files.len() {
+        if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
+    }
+    // roblox-ts goes on to a file's Luau until the first file with an error, and reads the types of all.
+    for i in in_turn(p, turns) {
+        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, site.options.comment_directives)))
+        if !wrong.is_clear() { continue }
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i))
         wrong.add(p.ast, report.sorted([d.locate(p.ast) for d in done.diags]))
         made.files.push((translator.output(p.ast.files[i].path), done.code.clone()))
@@ -307,11 +314,16 @@ priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
     wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
 }
 
-priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool, mut wrong: Problems) {
-    // Only the files being compiled may not silence TypeScript.
-    for i in 0..p.ast.files.len() {
-        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, silencing || !p.order.contains(i))))
+/// The files to compile, by the paths `turns` has for them.
+priv fn in_turn(p: Program, turns: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for path in turns {
+        if p.order.find_index({ i => p.ast.files[i].path == path }) is .Some(at) { out.push(p.order[at]) }
     }
+    for i in p.order {
+        if !out.contains(i) { out.push(i) }
+    }
+    out
 }
 
 /// Where TypeScript and roblox-ts keep what they know of the last build, which stays in the output.
