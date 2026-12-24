@@ -39,6 +39,32 @@ pub fn Checker.told_return(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u
     c.callee_gives(a, e)
 }
 
+/// The type of `init`, the value of the declaration `decl`, as far as what it is given does not
+/// matter, when a function around it is asked what it returns: `const rest = sum(n) as number`
+/// is a number, whatever `sum` returns. The value itself is read with its statement.
+pub fn Checker.skimmed(mut c: Checker, a: syntax.Ast, decl: u32, init: u32) -> Option<u32> {
+    let func = whole_func(a, decl)
+    let asked = false
+    while a.parent(func) != func && !asked {
+        asked = a.nodes[func].data is .Func { ret: .None, .. } && c.is_asked(func)
+        func = whole_func(a, func)
+    }
+    if !asked { return .None }
+    let told = c.quick_type(a, init)
+    if told is .Some(_) { let _ = c.f.skimmed.insert(decl) }
+    told
+}
+
+/// Reads the value of the declaration `decl`, where only its type was looked at.
+pub fn Checker.read_skimmed(mut c: Checker, a: syntax.Ast, decl: u32) {
+    if !c.f.skimmed.remove(decl) { return }
+    let .Decl { name, init: .Some(e), .. } = a.nodes[decl].data else { return }
+    let before = c.begin_once()
+    let given = c.expr(a, e, c.source_want(a, name, e))
+    c.fl.settled.insert(e, given)
+    c.end_once(a, decl, before)
+}
+
 /// What the call `id` gives, whichever overload is called and whatever is passed to it.
 priv fn Checker.callee_gives(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
     let at = a.skip_down(id)

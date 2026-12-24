@@ -41,3 +41,10 @@ let f = on([1], () => f()); let t = task.delay(1, () => { t = task.delay(1, () =
 function f() { const t = task.delay(1, () => f()); return t; } const n: number = f();
 function f() { return task.delay(1, () => f()); } const g = () => on([1], (v: number) => g()); const n: number = f(); const m: number = g();
 function f() { return map([1], (v: number) => f()); } const n: number = f();
+const f = () => task.delay(1, f); const g = (n: number) => task.delay(1, () => g(n + 1)); const n: number = f(); const m: number = g(1);
+function f(n: number) { if (n > 3) return 0; const r = math.max(1, f(n + 1), "a"); return r; } const m: string = f(1);
+function f(l: number[], i = 0) { if (i >= l.size()) return 0; const rest = f(l, "a") as number; return l[i] + rest; } const m: string = f([]);
+function f(n: number) { if (n > 3) return 0; const [r] = math.modf(f(n)); const q = r; return q; } const m: string = f(1);
+function f(n: number) { if (n > 3) return 0; const r = f(n); return r; } const m: string = f(1);
+class K { f(n: number) { if (n > 3) return 0; const r = math.max(1, this.f("a")); return r; } g = (n: number) => { if (n > 3) return 0; const r = this.g(n) as number; return r; }; } const m: string = new K().f(1); const o: string = new K().g(1);
+const f = (n: number) => { if (n > 3) return 0; const r = math.max(1, f(n)); return r; }; const o = { f(n: number) { const r = math.max(1, o.f(n)); return r; } }; const m: string = f(1); const p: string = o.f(1);
