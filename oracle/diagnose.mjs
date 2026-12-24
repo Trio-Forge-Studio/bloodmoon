@@ -1,6 +1,7 @@
 // What stock roblox-ts says about each of some files, compiled on its own.
 //   node oracle/diagnose.mjs FILE.ts...   prints it
 //   diagnose({ "a.ts": text })            answers { "a.ts": [{ start, length, code, text }] }
+//   diagnose({ "a.ts": text }, written)   also puts the Luau of those it takes in the object `written`
 //
 // Each file is a program of its own, and only the library is read once for all. In one program they
 // would see each other's globals, and a union in a text lists its members in the order their types
@@ -16,7 +17,7 @@ const require = createRequire(path.join(here, "node_modules/roblox-ts/package.js
 const load = name => require(path.join(here, "node_modules/roblox-ts/out", name));
 
 /** `start` and `length` count UTF-16 units, as TypeScript does. `code` is `TS1234`, `roblox-ts` or `crash`. */
-export function diagnose(files) {
+export function diagnose(files, written) {
 	const ts = require("typescript");
 	const { createProjectData } = load("Project/functions/createProjectData.js");
 	const { createProjectProgram } = load("Project/functions/createProjectProgram.js");
@@ -52,9 +53,12 @@ export function diagnose(files) {
 			const file = program.getSourceFile(at);
 			const seen = new Set();
 			out[name] = [];
+			const made = paths.getOutputPath(at);
+			if (written) fs.rmSync(made, { force: true });
 			let diagnostics;
 			try {
 				diagnostics = compileFiles(program, data, paths, [file]).diagnostics;
+				if (written && fs.existsSync(made)) written[name] = fs.readFileSync(made, "utf8");
 			} catch (error) {
 				// A few programs crash roblox-ts, which is a refusal too.
 				DiagnosticService.flush();
@@ -64,8 +68,13 @@ export function diagnose(files) {
 			for (const d of diagnostics) {
 				if (d.category !== ts.DiagnosticCategory.Error) continue;
 				const text = ts.flattenDiagnosticMessageText(d.messageText, "\n");
-				if (!d.file) throw new Error(text);
 				const code = typeof d.code === "number" ? `TS${d.code}` : "roblox-ts";
+				if (!d.file) {
+					// Something a program needs of the library is missing, or the library is.
+					if (!written) throw new Error(text);
+					out[name].push({ start: 0, length: 0, code, text });
+					continue;
+				}
 				// roblox-ts gives the end of a comment directive as its length.
 				const length = text.startsWith("Usage of `@ts-ignore`") ? d.length - d.start : d.length;
 				const found = { start: d.start, length, code, text };

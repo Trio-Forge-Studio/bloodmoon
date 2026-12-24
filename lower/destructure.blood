@@ -156,6 +156,25 @@ pub fn declared_names(a: syntax.Ast, name: u32) -> Vec<u32> {
 
 pub fn is_pattern(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Array(_) | .Object(_) }
 
+/// Refuses the pattern `left` of an assignment when it is a list with something of type `any`
+/// in it. roblox-ts reads the literal as a value there, whatever is assigned to it.
+pub fn Lower.no_any_target(mut l: Lower, a: syntax.Ast, left: u32) {
+    let .Array(items) = a.nodes[left].data else { return }
+    for item in items {
+        let at = a.skip_down(item)
+        let ty = match a.nodes[at].data {
+            .Array(_) | .Object(_) | .Hole => continue
+            .Spread(rest) => l.c.element_type(a, l.type_of(a, rest)) ?? check.UNKNOWN
+            .Assign { op: .Set, right, .. } => l.type_of(a, right)
+            _ => l.type_of(a, at)
+        }
+        if ty == check.ANY && !l.c.is_auto_target(a, at) {
+            l.refuse(left, rbxts.NO_ANY)
+            return
+        }
+    }
+}
+
 /// Lowers `left = right`, where `left` is a pattern. Answers the value on the right.
 pub fn Lower.assign_pattern(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: u32, left: u32, right: u32) -> luau.Expr {
     let from = l.expr(a, mut out, right)

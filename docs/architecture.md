@@ -173,6 +173,11 @@ their exact commits into `oracle/public/`, about 1.2 GB, and runs both compilers
 says which come out the same, and what stops the others, by how many projects. `node golden/public.mjs NAME`
 shows everything that differs in one.
 
+`node golden/typescript.mjs` does it for TypeScript's own tests, those of one file: it fetches them into
+`oracle/typescript/`, asks roblox-ts once what it makes of each, and counts what differs in
+`golden/typescript.txt`. With a NAME it shows what differs in the tests whose path has it. It is run by
+hand and is no part of the checks before a merge.
+
 `node bench/run.mjs` times every stage next to stock roblox-ts, and `node bench/run.mjs grow`
 finds what costs more than its share as a program grows.
 

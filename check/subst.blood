@@ -282,13 +282,23 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         }
         if from.contains(own) { continue }
         let .Param { sym, name, bound } = kind else { continue }
+        let around = c.t.outer_of(own)
+        let named = c.t.any_mentions(around, from)
         let bounded = bound is .Some(b) && c.t.mentions(b, from)
         // `map<U>(): Box<U>` of a `Box<U>`: that `U` is another one.
         let taken = args.any { x => c.t.mentions(x, [own, SURELY]) }
-        if bounded || taken {
+        if bounded || taken || named {
             let limit = bound
             if bound is .Some(b) && bounded { limit = .Some(c.subst(a, b, from, to)) }
-            let fresh = if taken { c.t.free_param(sym, name, limit, args, id) } else { c.t.rebound(sym, name, limit) }
+            let fresh: u32 = own
+            if taken {
+                fresh = c.t.free_param(sym, name, limit, args, id)
+                if around.len() > 0 { c.t.set_outer(own, fresh, c.subst_all(a, around, from, to)) }
+            } else if named {
+                fresh = c.t.with_default(own, sym, name, limit, c.subst_all(a, around, from, to))
+            } else {
+                fresh = c.t.rebound(own, sym, name, limit)
+            }
             from.push(own)
             to.push(fresh)
             sig.type_params[i] = fresh

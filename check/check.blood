@@ -56,6 +56,8 @@ pub struct Checker {
     /// By class: the shape of its static side, what it extends and how it is constructed.
     pub statics: Map<u32, u32>
     pub class_bases: Map<u32, Base>
+    /// The classes whose members are being listed: twice the class, and one more for its statics.
+    pub named_now: Set<u32> = Set.new()
     pub class_made: Map<u32, Vec<u32>>
     /// By class or interface: its `this` type, once something has used it.
     pub this_types: Map<u32, u32>
@@ -381,7 +383,7 @@ pub fn Checker.type_param_types(mut c: Checker, a: syntax.Ast, decls: [u32]) -> 
 pub fn Checker.key_name(mut c: Checker, a: syntax.Ast, key: u32) -> Option<str> {
     match a.nodes[key].data {
         .Ident(name) => .Some(name.clone())
-        .Str(raw) => .Some(raw.clone())
+        .Str(raw) => .Some(cooked(raw))
         .Num(text) => .Some(syntax.plain_number(text))
         .Computed(expr) => {
             let ty = c.expr(a, expr, .None)
@@ -532,6 +534,7 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
 /// The type a call at position `i` must match, if the signature takes one.
 pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Option<u32> {
     if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
+    if c.f.raw_defaults.len() > 0 { c.asked_first(a, sig, i) }
     let n = c.t.sigs[sig].params.len()
     if n > 0 && i + 1 >= n && c.t.sigs[sig].params[n - 1].rest {
         // What lies past the places of `[1, ...T]` is asked of all of it.
@@ -786,7 +789,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Object(props) => c.object_literal(a, id, props, wanted)
         .Member { object, name, opt } => {
             let from = c.expr(a, object, .None)
-            if a.nodes[object].data is .Super { return c.super_member(a, id, from, name) }
+            if a.nodes[object].data is .Super { return c.property(a, id, c.super_member(a, id, from, name), wanted) }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))

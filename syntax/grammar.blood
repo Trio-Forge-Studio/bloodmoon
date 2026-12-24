@@ -254,6 +254,7 @@ priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls
     let declared = a.is_declared(text, id)
     for d in decls {
         let .Decl { name, ty, init } = a.nodes[d].data else { continue }
+        if kind != VarKind.Var { a.no_let(name, mut f) }
         if declared {
             let .Some(value) = init else { continue }
             if kind == VarKind.Const && ty is .None {
@@ -270,6 +271,19 @@ priv fn Ast.check_vars(a: Ast, text: str, id: u32, up: u32, kind: VarKind, decls
                 f.late(a.range(name), 1155, "'const' declarations must be initialized.")
             }
         }
+    }
+}
+
+/// Reports each `let` among the names that `let` or `const` declares.
+priv fn Ast.no_let(a: Ast, name: u32, mut f: Findings) {
+    match a.nodes[name].data {
+        .Ident(word) if word == "let" => f.late(a.range(name), 2480, "'let' is not allowed to be used as a name in 'let' or 'const' declarations.")
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items {
+                if a.nodes[i].data is .PatItem { name: inner, .. } { a.no_let(inner, mut f) }
+            }
+        }
+        _ => {}
     }
 }
 

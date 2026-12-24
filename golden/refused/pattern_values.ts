@@ -32,6 +32,6 @@ const { p } = b ?? { p: 1, q: 2 };
 const { p } = (0 as number, { p: 1, q: 2 });
 let x: { p: number }; x = { p: 1, "q": 2 };
 class C { m({ p } = { p: 1, q: 2 }) {} }
-const f = ({ p: { x = 1 } } = { p: {} }) => x; f({ p: { x: 2 } }); f({ p: {} }); // differs: a second problem here
+const f = ({ p: { x = 1 } } = { p: {} }) => x; f({ p: { x: 2 } }); f({ p: {} });
 const f = ({ p, q = 1 } = { p: 1 }) => p + q; f({ p: 1, q: "a" });
 const f = ({ q = 1 } = {}) => q; const n: string = f();

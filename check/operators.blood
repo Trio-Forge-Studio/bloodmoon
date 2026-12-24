@@ -187,10 +187,11 @@ pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) ->
     let keys = c.keyof(a, object)
     if c.assignable(a, by, keys) { return true }
     let from = c.apparent(a, object)
-    for i in c.indexes_of(a, from) {
-        if i.key == NUM && c.assignable(a, by, NUM) { return true }
+    if !c.indexes_of(a, from).any({ i => i.key == NUM }) { return false }
+    for p in c.t.parts(by) {
+        if !c.assignable(a, p, keys) && !c.key_applies(a, p, NUM) { return false }
     }
-    false
+    true
 }
 
 /// The index signature of `object` that a key of type `key` goes through.
@@ -212,6 +213,8 @@ pub fn Checker.key_applies(mut c: Checker, a: syntax.Ast, key: u32, by: u32) -> 
     if key == by { return true }
     if by == STR && (c.t.is_stringy(key) || c.t.is_numeric(key)) { return true }
     if by == NUM && (c.t.is_numeric(key) || (c.t.kinds[key] is .StrLit { value, .. } && is_number_text(value, true))) { return true }
+    // `${number}`
+    if by == NUM && c.t.kinds[key] is .Tpl { texts, types } && types.len() == 1 && types[0] == NUM && texts[0] == "" && texts[1] == "" { return true }
     c.assignable(a, key, by) || (by == STR && c.assignable(a, key, NUM))
 }
 
@@ -394,6 +397,10 @@ pub fn Checker.limit_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
 /// meets stays alone.
 pub fn Checker.intersect(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
     let whole = c.t.intersection(ids)
+    if std.mem.replace(mut c.t.crowded, false) {
+        c.too_wide()
+        return ANY
+    }
     let kind = c.t.kinds[whole].clone()
     let .Inter(items) = kind else { return whole }
     if items.len() != 2 { return whole }
@@ -421,6 +428,7 @@ pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -
         if types[i] == NEVER { return NEVER }
         if c.t.kinds[types[i]] is .Later(_) { return types[i] }
         if !c.t.is_union(types[i]) { continue }
+        if c.cross_too_far(types) { return ANY }
         let out: Vec<u32> = []
         for p in c.t.parts(types[i]) {
             let each = types.clone()

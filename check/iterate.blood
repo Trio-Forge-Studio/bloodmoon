@@ -15,9 +15,11 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             .Some(c.t.union(out))
         }
         .Inter(items) => {
+            let all: Vec<u32> = []
             for i in items {
-                if c.iterated(a, i) is .Some(elem) { return .Some(elem) }
+                if c.iterated(a, i) is .Some(elem) { all.push(elem) }
             }
+            if all.len() > 0 { return .Some(c.t.intersection(all)) }
             // `T & {}` is what its bound is without `undefined`.
             let .Some(b) = c.base_bound(a, ty) else { return .None }
             if b == ty || c.t.kinds[b] is .Inter(_) { .None } else { c.iterated(a, b) }
@@ -26,8 +28,7 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         .Mapped { .. } => {
             let least = c.mapped_least(a, ty)
             if least != ty { return c.iterated(a, least) }
-            // Made of the members of one that can be.
-            c.by_own_iterator(a, ty)
+            c.own_yields(a, ty)
         }
         .Tuple { .. } => c.element_type(a, ty)
         .Param { .. } | .Access { .. } | .Cond { .. } => {
@@ -45,19 +46,23 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
         }
         .Ref { sym, name, args } => {
             if c.b.syms[sym].lib && (name == "Iterable" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
-            if !c.b.syms[sym].lib && c.by_own_iterator(a, ty) is .Some(elem) { return .Some(elem) }
+            if !c.b.syms[sym].lib && c.own_yields(a, ty) is .Some(elem) { return .Some(elem) }
             for base in c.bases_of(a, sym, args) {
                 if c.iterated(a, base) is .Some(elem) { return .Some(elem) }
             }
-            c.by_own_iterator(a, ty)
+            c.own_yields(a, ty)
         }
-        .Object(_) => c.by_own_iterator(a, ty)
-        _ => .None
+        _ => c.own_yields(a, ty)
     }
+}
+
+priv fn Checker.own_yields(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    if c.own_iteration(a, ty) is .Some(of) { .Some(of.yields) } else { .None }
 }
 
 /// Reports at `at` a value of type `ty` that cannot be iterated.
 pub fn Checker.no_iterator(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) {
+    if c.gives_no_value(a, ty) { return c.report(at, 2490, "The type returned by the 'next()' method of an iterator must have a 'value' property.") }
     if c.t.kinds[ty] is .Union(_) { let _ = c.ops.not_gone_over.insert(at) }
     c.report(at, 2488, "Type '${c.shown(a, ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
 }
@@ -74,42 +79,8 @@ pub fn Checker.say_once(mut c: Checker, a: syntax.Ast) {
     c.diags = move kept
 }
 
-/// What the iterators give that `ty[Symbol.iterator]()` returns.
-priv fn Checker.by_own_iterator(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
-    let .Some(p) = c.iterator_of(a, ty) else { return .None }
-    if p.opt { return .None }
-    let out: Vec<u32> = []
-    for sig in c.calls_of(a, c.read_type(p)) {
-        if c.required(sig) > 0 { continue }
-        let given = c.ret_of(a, sig)
-        for part in c.t.parts(given) {
-            let .Some(elem) = c.given_by(a, part) else { return .None }
-            out.push(elem)
-        }
-    }
-    if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
-}
-
-/// What the iterator `ty` gives before it is done, if it is one.
-priv fn Checker.given_by(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
-    if ty == ANY { return .Some(ANY) }
-    if c.t.kinds[ty] is .Ref { sym, name, args } && c.b.syms[sym].lib && args.len() > 0 && (name == "Iterator" || name == "Generator" || name == "IterableIterator") { return .Some(args[0]) }
-    let .Some(next) = c.prop(a, ty, "next") else { return .None }
-    let out: Vec<u32> = []
-    for sig in c.calls_of(a, c.read_type(next)) {
-        let given = c.ret_of(a, sig)
-        for part in c.t.parts(given) {
-            if part == ANY { return .Some(ANY) }
-            if c.prop(a, part, "done") is .Some(done) && c.t.regular(done.ty) == TRUE && !done.opt { continue }
-            let .Some(value) = c.prop(a, part, "value") else { return .None }
-            out.push(c.read_type(value))
-        }
-    }
-    if out.len() == 0 { .None } else { .Some(c.t.union(out)) }
-}
-
 /// The member `[Symbol.iterator]` of `ty`.
-priv fn Checker.iterator_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Prop> {
+pub fn Checker.iterator_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Prop> {
     for p in c.prop_names(a, ty) {
         if p.key != 0 && c.t.kinds[p.key] is .UniqueSym { decl, name, .. } && name == "iterator" && c.is_lib(decl) { return c.prop(a, ty, p.name) }
     }

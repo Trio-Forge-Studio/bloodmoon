@@ -111,7 +111,7 @@ priv fn Checker.made_by(mut c: Checker, a: syntax.Ast, maker: u32) -> Option<u32
 
 priv fn string_of(a: syntax.Ast, id: u32) -> Option<str> {
     match a.nodes[id].data {
-        .Str(raw) | .TplText(raw) => .Some(raw.clone())
+        .Str(raw) | .TplText(raw) => .Some(cooked(raw))
         _ => .None
     }
 }
@@ -221,11 +221,18 @@ priv fn Checker.with_literals_of(mut c: Checker, ty: u32, value: u32) -> u32 {
         let found = false
         let has_literal = false
         for g in given {
-            if c.t.plain(g) is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } { has_literal = true }
+            if c.t.plain(g) is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .Tpl { .. } | .Casing { .. } { has_literal = true }
         }
         if has_literal && (p == STR || p == NUM || p == BIGINT) {
             for g in given {
                 if (p == STR && c.t.is_stringy(g)) || (p == NUM && c.t.is_numeric(g)) || (p == BIGINT && c.t.kinds[g] is .BigInt | .BigLit { .. }) { out.push(g) }
+            }
+            found = true
+            changed = true
+        }
+        if !found && has_literal && c.t.is_pattern(p) && !given.any({ g => g == STR || c.t.kinds[g] is .Tpl { .. } | .Casing { .. } }) {
+            for g in given {
+                if c.t.plain(g) is .StrLit { .. } { out.push(g) }
             }
             found = true
             changed = true
@@ -391,7 +398,7 @@ priv fn Checker.tells_apart(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -
         let .Some(one) = c.holds(a, p, name) else { continue }
         if c.is_open(one) { return false }
         if first is .Some(other) { differs = differs || other != one } else { first = .Some(one) }
-        literal = literal || c.is_all_units(one)
+        literal = literal || c.is_all_units(one) || c.t.is_pattern(one)
     }
     differs && literal
 }
@@ -469,6 +476,12 @@ pub fn Checker.by_predicate(mut c: Checker, q: Query, a: syntax.Ast, start: u32,
     ty
 }
 
+/// Whether `ty` is the interface `Object` or `Function`.
+priv fn Checker.is_least(c: Checker, ty: u32) -> bool {
+    let .Ref { sym, name, .. } = c.t.kinds[ty] else { return false }
+    name is "Object" | "Function" && c.b.syms[sym].lib
+}
+
 /// `ty` when it is a `to`, or is not. `derived` asks for classes that extend `to` by name.
 pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: bool, derived: bool) -> u32 {
     let out: Vec<u32> = []
@@ -487,6 +500,8 @@ pub fn Checker.narrowed(mut c: Checker, a: syntax.Ast, ty: u32, to: u32, holds: 
         }
         return c.rejoin_unknown(c.t.union(out))
     }
+    // `x instanceof Function` says nothing of an `any`.
+    if ty == ANY && c.is_least(to) { return ty }
     if ty == ANY || ty == UNKNOWN || ty == to { return to }
     for want in c.t.parts(to) {
         let direct: Vec<u32> = []

@@ -113,7 +113,7 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if target is .Some(w) { c.unasked(a, p, n, w) }
         named.insert(n.clone(), p)
         run.held.push((ty, is_numeric(n)))
-        put_prop(mut run.shape, Prop { name: n, ty, opt: false, decl: p, key: c.written_key(a, p) })
+        put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, key: c.written_key(a, p) })
     }
     c.join_run(a, mut forms, run)
     for f in mut forms { seal(mut f, fixed) }
@@ -124,13 +124,20 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
 
 /// Reports the property `name` of a literal when the pattern that takes it apart has no such one.
 priv fn Checker.unasked(mut c: Checker, a: syntax.Ast, node: u32, name: str, want: u32) {
-    if !(c.t.kinds[want] is .Object(shape) && c.t.shapes[shape].pattern) || c.prop(a, want, name) is .Some(_) { return }
+    if !(c.t.kinds[want] is .Object(shape) && c.t.shapes[shape].pattern && c.t.shapes[shape].str_index is .None) || c.prop(a, want, name) is .Some(_) { return }
     let key = match a.nodes[node].data {
         .Prop { key, .. } | .MethodDef { key, .. } => key
         .Short(held) => held
         _ => node
     }
     c.report(key, 2353, "Object literal may only specify known properties, and '${a.text(key)}' does not exist in type '${c.shown(a, want)}'.")
+}
+
+/// Whether the pattern that takes a literal apart has a default for the property `name`: those
+/// who give a value of the literal's type may leave it out.
+priv fn Checker.may_lack(mut c: Checker, a: syntax.Ast, want: u32, name: str) -> bool {
+    if !(c.t.kinds[want] is .Object(shape) && c.t.shapes[shape].pattern) { return false }
+    if c.prop(a, want, name) is .Some(p) { p.opt } else { false }
 }
 
 /// What reading `name` gives for a member of a union that has no such property, when another

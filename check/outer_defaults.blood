@@ -1,0 +1,46 @@
+namespace check
+
+// Defaults of a signature's own type parameters that name others around it: in `Promise<T>`,
+// `then<R = T>` has `R = string` on a `Promise<string>`.
+
+/// The type parameters a default names, and what stands for them.
+pub struct Outer {
+    pub from: Vec<u32>
+    pub to: Vec<u32>
+}
+
+/// Notes which type parameters around `func` the defaults of its own, `formal`, name.
+pub fn Checker.note_defaults(mut c: Checker, a: syntax.Ast, formal: Vec<u32>) {
+    for p in formal {
+        let .Param { sym, .. } = c.t.kinds[p] else { continue }
+        let .Some(decl) = c.param_decl(a, sym) else { continue }
+        let .Some(node) = c.fallback_of(a, decl) else { continue }
+        let from = [ty for ty in c.outer_params(a, node) if !formal.contains(ty)]
+        if from.len() > 0 { c.t.outer.insert(p, Outer { from: from.clone(), to: move from }) }
+    }
+}
+
+/// What the default of `param` has in the place of the type parameters around it.
+pub fn Types.outer_of(t: Types, param: u32) -> Vec<u32> { if t.outer.get_view(param) is .Some(o) { o.to.clone() } else { [] } }
+
+/// `made`, which stands for the type parameter `own`, with its default.
+pub fn Types.with_outer(mut t: Types, own: u32, made: u32) -> u32 {
+    if made != own && t.outer.get_view(own) is .Some(o) {
+        let copy = Outer { from: o.from.clone(), to: o.to.clone() }
+        t.outer.insert(made, move copy)
+    }
+    made
+}
+
+/// Notes that the default of `made`, which stands for `own`, has `to` in the place of those around it.
+pub fn Types.set_outer(mut t: Types, own: u32, made: u32, move to: Vec<u32>) {
+    let from: Vec<u32> = if t.outer.get_view(own) is .Some(o) { o.from.clone() } else { [] }
+    t.outer.insert(made, Outer { from: move from, to: move to })
+}
+
+/// What tells type parameters of one symbol apart whose defaults differ.
+pub fn Types.outer_key(t: Types, own: u32) -> str {
+    let out = ""
+    for ty in t.outer_of(own) { out.push("=$ty") }
+    out
+}
