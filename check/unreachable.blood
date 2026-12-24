@@ -4,6 +4,7 @@ namespace check
 // `allowUnreachableCode: false`: code that can never run is an error. What cannot be reached
 // because a call never returns is found where statements are checked, one by one. The rest is
 // told by the shape of the code alone, and said once for all that follows.
+// `allowUnusedLabels: false` is here too.
 
 const TEXT: str = "Unreachable code detected."
 
@@ -15,6 +16,44 @@ pub fn Checker.report_unrun(mut c: Checker, a: syntax.Ast, id: u32) {
 /// Reports what the shape of the code of a file keeps from running.
 pub fn Checker.check_dead(mut c: Checker, a: syntax.Ast, at: u64) {
     if a.files[at].rules.no_dead_code { let _ = c.dead_in(a, a.files[at].root, false) }
+    if a.files[at].rules.no_idle_labels {
+        let uses: Vec<str> = []
+        c.labels_in(a, a.files[at].root, mut uses)
+    }
+}
+
+/// Reports the labels in `id` that no `break` and no `continue` names, which
+/// `allowUnusedLabels: false` asks for. Adds to `uses` those that `id` names.
+priv fn Checker.labels_in(mut c: Checker, a: syntax.Ast, id: u32, mut uses: Vec<str>) {
+    if a.nodes[id].data is .Func { .. } {
+        // A function does not see the labels around it.
+        let own: Vec<str> = []
+        for i in a.children(id) { c.labels_in(a, i, mut own) }
+        return
+    }
+    let is_labeled = a.nodes[id].data is .Refused { why, .. } && why == rbxts.NO_LABELED_STATEMENT
+    if !is_labeled {
+        for i in a.children(id) { c.labels_in(a, i, mut uses) }
+        return
+    }
+    let whole = a.text(id)
+    let end: u64 = 0
+    while end < whole.len() && !(whole.byte(end) is ':' | ' ' | '\t' | '\r' | '\n' | '/') { end += 1 }
+    let name = whole[0..end].clone()
+    let kids = a.children(id)
+    if kids.len() == 0 {
+        if !c.fl.g.is_dead(id) { uses.push(move name) }
+        return
+    }
+    let inner: Vec<str> = []
+    for i in kids { c.labels_in(a, i, mut inner) }
+    if !inner.contains(name) && !c.fl.g.is_dead(id) {
+        let start = a.nodes[id].start
+        c.report_over(id, .Some((start, start + end.to_u32())), 7028, "Unused label.")
+    }
+    for n in inner {
+        if n != name { uses.push(n.clone()) }
+    }
 }
 
 /// Looks through `id`, before which dead code was `said` already or not. Answers which it is
