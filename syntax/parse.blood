@@ -14,6 +14,8 @@ pub struct Parser {
     pub tsx: bool = false
     /// The token of the `{` between tags being read, if any: scanning stops at its `}`.
     pub jsx_brace: Option<u64> = .None
+    /// The labels around, from the outermost.
+    pub labels: Vec<Label> = []
     /// What the scanner found wrong, in order, and how many of those were reported.
     pub wrong: Vec<Wrong> = []
     pub seen: u64 = 0
@@ -205,7 +207,8 @@ pub fn Parser.prop_key(mut p: Parser) -> u32 fails { Syntax } {
         .Str | .Num => p.literal()
         .LBracket => {
             p.pos += 1
-            let expr = p.assign()?
+            let expr = p.expression()?
+            if p.ast.nodes[expr].data is .Binary { op: .Comma, .. } { p.late(p.ast.nodes[expr].start, p.ast.nodes[expr].end, 1171, "A comma expression is not allowed in a computed property name.") }
             p.expect(.RBracket, "]")
             p.finish(from, .Computed(expr))
         }
@@ -333,6 +336,7 @@ pub fn Parser.statement(mut p: Parser) -> u32 fails { Syntax } {
         if p.can_end() { p.end_statement() } else { p.unended(expr) }
         return p.finish(from, .Throw(expr))
     }
+    if word == "with" && p.peek(1) == Tok.LParen { return p.with_statement()? }
     if word == "try" || word == "catch" || word == "finally" { return p.try_statement()? }
     if word == "debugger" {
         p.pos += 1
@@ -524,8 +528,7 @@ pub fn Parser.open_block(mut p: Parser) -> u32 fails { Syntax } {
 pub fn Parser.for_statement(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     p.pos += 1
-    let awaited = p.eat_word("await")
-    if awaited && p.words.in_static { p.late(p.toks[p.pos - 1].start, p.toks[p.pos - 1].end, 18038, "'for await' loops cannot be used inside a class static block.") }
+    let awaited = p.for_await()
     p.expect(.LParen, "(")
     let init: Option<u32> = .None
     if p.at_word("const") || p.at_word("let") || p.at_word("var") {
@@ -612,6 +615,13 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
         p.lacks("(")
         return out
     }
+    p.param_items(mut out)?
+    p.expect(.RParen, ")")
+    out
+}
+
+/// Parameters up to what closes their list.
+pub fn Parser.param_items(mut p: Parser, mut out: Vec<u32>) fails { Syntax } {
     let outer = p.open_list(.Params)
     while p.more() {
         let from = p.pos
@@ -648,8 +658,6 @@ pub fn Parser.params(mut p: Parser) -> Vec<u32> fails { Syntax } {
         if !p.comma(from) { break }
     }
     p.close_list(outer)
-    p.expect(.RParen, ")")
-    out
 }
 
 /// Notes, for each token from `from` on, where the bracket it opens is closed, or the last
@@ -1185,6 +1193,7 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
     if word == "new" {
         p.pos += 1
         let callee = p.new_callee()?
+        if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
         let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })

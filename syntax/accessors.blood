@@ -1,0 +1,35 @@
+namespace syntax
+
+/// Reports what is wrong with the form of a getter or a setter called `key`.
+pub fn Parser.check_accessor(mut p: Parser, key: u32, func: u32, is_get: bool, is_abstract: bool) {
+    let .Func { type_params, params, ret, body, .. } = p.ast.nodes[func].data else { return }
+    let start = p.ast.nodes[key].start
+    let end = p.ast.nodes[key].end
+    if body is .None && !is_abstract && !p.words.ambient {
+        let at = p.ast.nodes[func].end
+        return p.late(at - 1, at, 1005, "'{' expected.")
+    }
+    if body is .Some(_) && is_abstract { return p.late(start, end, 1318, "An abstract accessor cannot have an implementation.") }
+    p.check_accessor_parts(start, end, type_params.count, params, ret is .Some(_), is_get)
+}
+
+/// The same for what one in a class and one in a type have in common.
+pub fn Parser.check_accessor_parts(mut p: Parser, start: u32, end: u32, types: u32, params: Vec<u32>, typed: bool, is_get: bool) {
+    let given = [x for x in params if !(p.ast.nodes[x].data is .Param { name, .. } && p.ast.nodes[name].data is .This)]
+    for x in params {
+        if !given.contains(x) { p.note(x, 2784, "'get' and 'set' accessors cannot declare 'this' parameters.") }
+    }
+    if types > 0 { return p.late(start, end, 1094, "An accessor cannot have type parameters.") }
+    if is_get {
+        if given.len() > 0 { p.late(start, end, 1054, "A 'get' accessor cannot have parameters.") }
+        return
+    }
+    if given.len() != 1 { return p.late(start, end, 1049, "A 'set' accessor must have exactly one parameter.") }
+    if typed { return p.late(start, end, 1095, "A 'set' accessor cannot have a return type annotation.") }
+    let .Param { name, opt, init, rest, .. } = p.ast.nodes[given[0]].data else { return }
+    let at = p.ast.nodes[given[0]].start
+    let behind = p.ast.nodes[name].end
+    if rest { return p.late(at, at + 3, 1053, "A 'set' accessor cannot have rest parameter.") }
+    if opt { return p.late(behind, behind + 1, 1051, "A 'set' accessor cannot have an optional parameter.") }
+    if init is .Some(_) { p.late(start, end, 1052, "A 'set' accessor parameter cannot have an initializer.") }
+}

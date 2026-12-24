@@ -1,0 +1,60 @@
+namespace syntax
+
+// Index signatures whose parameters are not the one `name: type` they take.
+
+/// Whether an index signature starts here rather than a name in brackets.
+pub fn Parser.at_index(p: Parser) -> bool {
+    if !p.at(.LBracket) { return false }
+    if p.peek(1) is .Ellipsis | .RBracket { return true }
+    if p.peek(1) != Tok.Word { return false }
+    if modifier(p.text_at(p.pos + 1)) is .Some(_) && p.peek(2) == Tok.Word { return true }
+    if p.peek(2) is .Colon | .Comma { return true }
+    p.peek(2) == Tok.Question && p.peek(3) is .Colon | .Comma | .RBracket
+}
+
+/// An index signature that is wrong in one way or another, from its `[`. `from` is where its
+/// modifiers start.
+pub fn Parser.odd_index(mut p: Parser, from: u64, marks: Vec<ModAt>) -> u32 fails { Syntax } {
+    p.pos += 1
+    let params: Vec<u32> = []
+    p.param_items(mut params)?
+    let comma = p.toks[p.pos - 1]
+    p.expect(.RBracket, "]")
+    let known = p.later.len()
+    p.check_marks(marks, .IndexSignature, (0, 0), false)
+    let value: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
+    for x in params {
+        let .Param { name, ty, is_prop, rest, .. } = p.ast.nodes[x].data else { continue }
+        let at = p.ast.nodes[name]
+        if ty is .None && at.data is .Ident(text) {
+            let what = if rest { "Rest parameter '$text' implicitly has an 'any[]' type." } else { "Parameter '$text' implicitly has an 'any' type." }
+            p.notes.push(Problem { file: p.ast.files.len(), start: if rest { p.ast.nodes[x].start } else { at.start }, end: at.end, code: if rest { 7019 } else { 7006 }, text: what })
+        }
+        if is_prop { p.note(x, 2369, "A parameter property is only allowed in a constructor implementation.") }
+    }
+    let end = p.behind()
+    if p.later.len() == known { p.check_index_params(from, params, comma, value is .Some(_)) }
+    let none = p.finish_at(end, end, .TName { name: "", args: [] })
+    p.finish(from, .MIndex { key: none, value: value ?? none, readonly: has_mark(marks, .Readonly) })
+}
+
+/// Reports what is wrong with the parameters of an index signature that is `typed` or not.
+priv fn Parser.check_index_params(mut p: Parser, from: u64, params: Vec<u32>, last: Token, typed: bool) {
+    let start = p.toks[from].start
+    let whole = p.with_separator()
+    if params.len() == 0 { return p.late(start, whole, 1096, "An index signature must have exactly one parameter.") }
+    let .Param { name, ty, init, opt, rest, mods, is_prop, .. } = p.ast.nodes[params[0]].data else { return }
+    let at = p.ast.nodes[name].start
+    let end = p.ast.nodes[name].end
+    if params.len() > 1 { return p.late(at, end, 1096, "An index signature must have exactly one parameter.") }
+    if last.tok == Tok.Comma { p.late(last.start, last.end, 1025, "An index signature cannot have a trailing comma.") }
+    if rest { return p.late(p.ast.nodes[params[0]].start, p.ast.nodes[params[0]].start + 3, 1017, "An index signature cannot have a rest parameter.") }
+    if is_prop || mods.is_static || mods.is_abstract { return p.late(at, end, 1018, "An index signature parameter cannot have an accessibility modifier.") }
+    if opt { return p.late(end, end + 1, 1019, "An index signature parameter cannot have a question mark.") }
+    if init is .Some(_) { return p.late(at, end, 1020, "An index signature parameter cannot have an initializer.") }
+    if ty is .None { return p.late(at, end, 1022, "An index signature parameter must have a type annotation.") }
+    if !typed { p.late(start, whole, 1021, "An index signature must have a type annotation.") }
+}
+
+/// The end of what was read, with the `;` or `,` behind it, which is part of a member.
+pub fn Parser.with_separator(p: Parser) -> u32 { if p.at(.Semi) || p.at(.Comma) { p.toks[p.pos].end } else { p.behind() } }

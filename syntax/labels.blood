@@ -1,0 +1,70 @@
+namespace syntax
+
+// Labels, which roblox-ts refuses once TypeScript has nothing against them.
+
+/// A label around the place the parser is at.
+pub struct Label {
+    name: str
+    /// The function it is in, by `Words.func`.
+    func: u64
+    /// It is on a loop, so `continue` can go to it.
+    loops: bool
+}
+
+/// `name: statement`, from its colon. The name is the token `from`.
+pub fn Parser.labeled(mut p: Parser, from: u64) -> u32 fails { Syntax } {
+    let name = p.text_at(from).clone()
+    let start = p.toks[from].start
+    let end = p.toks[from].end
+    p.pos += 1
+    if p.labels.any({ l => l.func == p.words.func && l.name == name }) { p.late(start, end, 1114, "Duplicate label '$name'.") }
+    // Labels in a row are all on the same statement.
+    let ahead: u64 = 0
+    while p.peek(ahead) == Tok.Word && p.peek(ahead + 1) == Tok.Colon { ahead += 2 }
+    let loops = p.peek_word(ahead, "for") || p.peek_word(ahead, "while") || p.peek_word(ahead, "do")
+    p.labels.push(Label { name: move name, func: p.words.func, loops })
+    let body = p.statement()?
+    p.labels.truncate(p.labels.len() - 1)
+    let declares = match p.ast.nodes[body].data {
+        .Var { .. } | .Interface { .. } | .Alias { .. } | .Enum { .. } | .Namespace { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } => true
+        _ => false
+    }
+    if declares { p.notes.push(Problem { file: p.ast.files.len(), start, end, code: 1344, text: "'A label is not allowed here." }) }
+    p.unported(from, rbxts.NO_LABELED_STATEMENT, [body])
+}
+
+/// `break` or `continue`, whose label is what roblox-ts refuses.
+pub fn Parser.leaving(mut p: Parser) -> u32 {
+    let from = p.pos
+    let is_break = p.at_word("break")
+    p.pos += 1
+    let label: Option<u32> = .None
+    if p.at(.Word) && !p.newline() {
+        let at = p.pos
+        let _ = p.ident()
+        label = .Some(p.unported(at, rbxts.NO_LABELED_STATEMENT, []))
+    }
+    p.end_statement()
+    let .Some(id) = label else { return if is_break { p.finish(from, .Break) } else { p.finish(from, .Continue) } }
+    p.check_label(p.toks[from].start, p.behind(), p.text_at(from + 1), is_break)
+    id
+}
+
+/// Reports a jump to a label that is not around it, or that it cannot go to.
+priv fn Parser.check_label(mut p: Parser, start: u32, end: u32, name: str, is_break: bool) {
+    let i = p.labels.len()
+    while i > 0 {
+        i -= 1
+        if p.labels[i].func != p.words.func { continue }
+        if p.labels[i].name != name { continue }
+        if !is_break && !p.labels[i].loops { p.late(start, end, 1115, "A 'continue' statement can only jump to a label of an enclosing iteration statement.") }
+        return
+    }
+    if p.words.func != 0 {
+        p.late(start, end, 1107, "Jump target cannot cross function boundary.")
+    } else if is_break {
+        p.late(start, end, 1116, "A 'break' statement can only jump to a label of an enclosing statement.")
+    } else {
+        p.late(start, end, 1115, "A 'continue' statement can only jump to a label of an enclosing iteration statement.")
+    }
+}
