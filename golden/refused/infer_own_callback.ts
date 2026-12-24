@@ -25,18 +25,18 @@ declare const g: Function | (() => object); g(1);
 declare const g: Function | (new () => object); g(1); new g();
 declare const a: { f: `a${number}` }; const b: { f: `a${string}` } = a; type A<T extends string | number> = { f: `a${T}` }; declare const s: A<string>; const n: A<number> = s;
 const f = onAny([1], (v: number) => f()); const n: number = f;
-const f = onTwo([1], (v: number) => f(), () => f()); const n: number = f;
+const f = onTwo([1], (v: number) => f(), () => f()); const n: number = f; // differs: TypeScript asks the second callback while the first is read
 const f = onObject([1], { cb: (v: number) => f() }); const g = onObject([1], { cb: (v) => g() }); const n: number = f; const m: number = g;
 const f = onEither([1], (v: number) => f()); const g = onEither([1], { run: (v) => g() }); const n: number = f; const m: number = g;
 const f = onKnown((v) => f()); const g = onKnown((v: number) => g()); const n: number = f; const m: number = g;
 const f = onPromise((v: number) => f()); const n: number = f;
 const f = two((n) => f()); const g = two(1, (n) => g()); const n: number = f; const m: string = g;
-const g = other(1, (n) => g); const m: string = g;
+const g = other(1, (n) => g); const m: string = g; // differs: what the call gives depends on the overload
 const f = map([1], (v: number) => { on([v], () => f.size()); return v; }); const n: number = f;
-const f = map([1], (v) => on([v], () => f.size())); const n: number = f;
-const f = wrap((v: number) => f(1)); const n: number = f;
+const f = map([1], (v) => on([v], () => f.size())); const n: number = f; // differs: what the call gives depends on a callback
+const f = wrap((v: number) => f(1)); const n: number = f; // differs: what the call gives depends on the callback
 class K { a = on([1], (v: number) => this.a()); b = on([1], (v) => this.b()); static c = on([1], () => K.c()); } const k = new K(); const n: number = k.a; const m: number = k.b; const o: number = K.c;
-const o = { f: on([1], () => o.f()), g() { return o.f(); }, h: () => o.g() }; const n: number = o.f;
+const o = { f: on([1], () => o.f()), g() { return o.f(); }, h: () => o.g() }; const n: number = o.f; // differs: a literal is not told by its calls
 let f = on([1], () => f()); let t = task.delay(1, () => { t = task.delay(1, () => t); }); const n: number = f; const m: number = t;
 function f() { const t = task.delay(1, () => f()); return t; } const n: number = f();
 function f() { return task.delay(1, () => f()); } const g = () => on([1], (v: number) => g()); const n: number = f(); const m: number = g();
