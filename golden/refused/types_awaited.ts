@@ -111,7 +111,7 @@ declare const box: Box<string>;
 { async function f<T extends { a: number }>(x: Promise<T>) { const { a } = await x; const n: number = a; } }
 { async function f<T extends { a: Promise<number> }>(x: T) { const n: number = await x.a; } }
 { async function f<T extends { a: unknown }>(x: T) { const n: number = await x.a; } }
-{ async function f<T, K extends keyof T>(x: T, k: K) { const n: T[K] = await x[k]; } } // wording: the lines under the message
+{ async function f<T, K extends keyof T>(x: T, k: K) { const n: T[K] = await x[k]; } }
 { async function f<T, K extends keyof T>(x: T, k: K) { const n: Awaited<T[K]> = await x[k]; } }
 { interface E {} async function f<T extends E>(x: T) { const y: T = await x; } }
 { interface E { a?: number } async function f<T extends E>(x: T) { const y: T = await x; } }

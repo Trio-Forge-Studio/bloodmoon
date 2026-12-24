@@ -10,4 +10,4 @@
 { type A<T> = { v: T; a: A<T[]> }; type B<T> = { v: T; a: B<T[]> }; const f = (b: B<1>): A<number> => b; }
 { type Rec<K extends string | number | symbol, V> = { [P in K]: V }; const f = <T extends Rec<K, unknown[]>, K extends keyof T>(t: T, k: K) => t[k].size(); }
 { type Deep<T> = T extends [infer H] ? Deep<[[H]]> : never; type X = Deep<[1]>; const x: X = 1; }
-{ type Peel<T> = T extends { then: infer F } ? Peel<F> : T; const f = <T, K extends keyof T>(p: Peel<T[K]>): T[K] => p; } // wording: the lines under the message
+{ type Peel<T> = T extends { then: infer F } ? Peel<F> : T; const f = <T, K extends keyof T>(p: Peel<T[K]>): T[K] => p; }
