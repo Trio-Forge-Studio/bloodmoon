@@ -1,0 +1,83 @@
+namespace project
+
+/// What a build has asked about files, which do not change while it reads them: each folder is
+/// listed once, instead of trying the name of every file that could be in it.
+pub struct Disk {
+    folders: Map<str, Folder> = Map.new()
+    /// By path: what the listing of its folder does not settle, such as where a link leads.
+    kinds: Map<str, std.sys.FileKind> = Map.new()
+    reals: Map<str, str> = Map.new()
+}
+
+priv struct Folder {
+    /// Whether it could be listed, or is not there.
+    is_sure: bool = true
+    names: Map<str, std.sys.FileKind> = Map.new()
+    /// The names in lower case: Windows and macOS find a file by any case.
+    lower: Set<str> = Set.new()
+}
+
+/// Whether a listing answers for `name`. Windows takes away dots and spaces at its end, finds
+/// short names such as `LONGNA~1`, and compares case beyond ASCII in its own way.
+priv fn is_plain(name: str) -> bool {
+    let bytes: [u8] = name
+    for b in bytes {
+        if b >= 128 || b < 32 || b == '~' || b == ':' || b == '\\' { return false }
+    }
+    name != "" && !name.ends_with(".") && !name.ends_with(" ")
+}
+
+priv fn Disk.read_folder(mut d: Disk, dir: str) needs { std.sys.Fs } {
+    if d.folders.contains(dir) { return }
+    let f = Folder {}
+    let up = rojo.parent(dir)
+    // One that its own folder does not have needs no question.
+    let is_gone = is_plain(rojo.base_name(dir)) && (d.folders.get_view(up) is .Some(around) && around.lacks(rojo.base_name(dir)))
+    if !is_gone {
+        try {
+            for e in std.sys.Fs.list(dir)? {
+                f.lower.insert(std.text.ascii_lower_str(e.name))
+                f.names.insert(e.name.clone(), e.kind)
+            }
+        } catch { std.sys.IoError { .. } => { f.is_sure = !rojo.is_dir(dir) } }
+    }
+    d.folders.insert(dir.clone(), move f)
+}
+
+/// Whether nothing in it is called `name`, by any case.
+priv fn Folder.lacks(f: Folder, name: str) -> bool { f.is_sure && !f.names.contains(name) && !f.lower.contains(std.text.ascii_lower_str(name)) }
+
+/// What stands at `path`, behind any link. `.Other` when nothing does.
+priv fn Disk.kind(mut d: Disk, path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    let name = rojo.base_name(path)
+    if is_plain(name) && name.len() < path.len() {
+        let up = rojo.parent(path)
+        d.read_folder(up)
+        if d.folders.get_view(up) is .Some(f) {
+            if f.names.lookup(name) is .Some(kind) {
+                if kind is .File | .Dir { return kind }
+            } else if f.lacks(name) {
+                return .Other
+            }
+        }
+    }
+    if d.kinds.lookup(path) is .Some(known) { return known }
+    let kind: std.sys.FileKind = if rojo.is_file(path) { .File } else if rojo.is_dir(path) { .Dir } else { .Other }
+    d.kinds.insert(path.clone(), kind)
+    kind
+}
+
+pub fn Disk.is_file(mut d: Disk, path: str) -> bool needs { std.sys.Fs } { d.kind(path) is .File }
+
+pub fn Disk.is_dir(mut d: Disk, path: str) -> bool needs { std.sys.Fs } { d.kind(path) is .Dir }
+
+/// [[real_path]], which goes through every folder above a file only once for them all.
+pub fn Disk.real_path(mut d: Disk, path: str) -> str needs { std.sys.Fs } {
+    if d.reals.lookup(path) is .Some(known) { return known }
+    let name = rojo.base_name(path)
+    let up = rojo.parent(path)
+    let is_listed = d.folders.get_view(up) is .Some(f) && f.names.lookup(name) is .Some(kind) && kind is .File | .Dir
+    let real = if is_listed && is_plain(name) { rojo.join(d.real_path(up), name) } else { project.real_path(path) }
+    d.reals.insert(path.clone(), real.clone())
+    real
+}
