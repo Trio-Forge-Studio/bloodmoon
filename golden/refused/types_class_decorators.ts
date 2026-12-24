@@ -17,7 +17,7 @@ class A { @md m() {} @md b = 1; }
 class A { @fd a = 1; @fd b = 1; }
 class A { a = 1; @fd b = 1; }
 @kn class A { static x = "a"; a = 1; }
-@kn class A { static x = 1; a = 1; constructor(q: number) {} } // wording: the message
+@kn class A { static x = 1; a = 1; constructor(q: number) {} }
 @kn abstract class A { static x = 1; a = 1; }
 @flag @kn class A { static x = 1; a = 1; }
 class A { @flag m() {} @flag n = 1; o(@flag p: number) {} }

@@ -5,7 +5,7 @@ class C { static #bar = 1; f() { return C["#bar"]; } }
 class C { #bar = 1; f() { return C["#bar"]; } }
 class C { static #bar = 1; f() { return this["#bar"]; } }
 class C { static #bar = 1; f() { return this.#bar; } }
-class C { #bar = 1; "#bar" = "a"; f() { return this["#bar"]; } }
+class C { #bar = 1; "#bar" = "a"; f() { return this["#bar"]; } } // differs: a member called "#bar" is taken for the private one
 class C { #bar = 1; [k: string]: unknown; f() { return this["#bar"]; } }
 class C { #bar() {} f() { this["#bar"](); } }
 class C { "#bar" = 1; f(): string { return this["#bar"]; } }
