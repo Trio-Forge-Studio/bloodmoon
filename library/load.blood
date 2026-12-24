@@ -242,10 +242,22 @@ priv fn Loader.is_roblox(l: Loader, path: str) -> bool {
     if l.options.roblox is .Some(dir) { rojo.is_under(rojo.key(path), rojo.key(dir)) } else { path.contains("/node_modules/@rbxts/types/") }
 }
 
+/// Whether `word` stands somewhere in `text` where a statement can start. Most large declaration
+/// files have it nowhere, and need not be scanned.
+priv fn may_open(text: str, word: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(word, from) catch { NotFound { .. } => { return false } }
+        let i = at
+        while i > 0 && text.byte(i - 1) is ' ' | '\t' { i -= 1 }
+        if i == 0 || text.byte(i - 1) is '\n' | '\r' | ';' | '}' | '/' { return true }
+        from = at + word.len()
+    }
+}
+
 /// Whether a declaration file imports or exports, so that its names are its own.
 pub fn is_module(text: str) -> bool {
-    let hint = text.starts_with("export") || text.starts_with("import") || text.contains("\nexport") || text.contains("\nimport")
-    if !hint { return false }
+    if !may_open(text, "export") && !may_open(text, "import") { return false }
     let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return false } }
     let depth: u64 = 0
     for i in 0..toks.len() {
