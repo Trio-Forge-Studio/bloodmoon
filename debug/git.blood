@@ -1,0 +1,183 @@
+// Translated from git-repo-info (MIT, (c) 2022 rwjblue), and changed.
+namespace debug
+
+// What can be known of a git repository by reading its files. A commit or a tag that git has put
+// in a pack counts as not known, as it does in the original.
+
+pub struct Repository {
+    pub branch: str = ""
+    pub commit: str = ""
+    /// When the commit was written, in seconds, if it can be read.
+    pub date: Option<i64> = .None
+    pub at: Option<Folders> = .None
+}
+
+/// Something is not as it should be. What was found before that stays.
+@derive(Copy)
+priv struct Odd {}
+
+/// Where a repository keeps its files. A linked worktree has some of its own.
+priv struct Folders {
+    own: str
+    common: str
+}
+
+/// The repository around `dir`.
+pub fn repository(dir: str) -> Repository needs { std.sys.Fs } {
+    let out = Repository {}
+    out.at = folders_around(dir) catch { Odd { .. } => { return out } }
+    let .Some(at) = out.at.clone() else { return out }
+    // The original keeps what it found before something was odd.
+    match (try read_repository(at, mut out)) {
+        .Ok(_) | .Err(_) => out
+    }
+}
+
+priv fn folders_around(dir: str) -> Option<Folders> needs { std.sys.Fs } fails { Odd } {
+    let at = dir.clone()
+    loop {
+        let path = rojo.join(at, ".git")
+        if rojo.is_dir(path) { return .Some(Folders { own: path.clone(), common: path.clone() }) }
+        if rojo.is_file(path) { return .Some(linked_folders(at, text_of(path)?)?) }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
+}
+
+/// Where the `.git` file of a linked worktree or a submodule in `dir` leads.
+priv fn linked_folders(dir: str, text: str) -> Folders needs { std.sys.Fs } fails { Odd } {
+    let from = text.find("gitdir: ") ?? fail Odd {}
+    let own = rojo.join(dir, slashes(text[from + 8..].lines()[0].trim()))
+    let common = rojo.join(own, "commondir")
+    if !rojo.is_file(common) { return Folders { own: own.clone(), common: own.clone() } }
+    Folders { own: own.clone(), common: rojo.join(own, slashes(text_of(common)?.trim())) }
+}
+
+priv fn slashes(path: str) -> str { path.replace("\\", "/") }
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Odd } { std.sys.Fs.read_text(path) catch { _ => fail Odd {} } }
+
+priv fn read_repository(at: Folders, mut out: Repository) needs { std.sys.Fs } fails { Odd } {
+    let head = rojo.join(at.own, "HEAD")
+    if !rojo.is_file(head) { return }
+    let text = text_of(head)?
+    let cut = text.find(" ") ?? text.len()
+    if cut < text.len() {
+        let rest = text[cut + 1..].clone()
+        let after = rest.split(" ")
+        let ref = after[0].trim().clone()
+        let parts = text.split("/")
+        out.branch = if parts.len() > 2 { std.text.join(parts.slice(2, parts.len()), "/").trim().clone() } else { parts[parts.len() - 1].trim().clone() }
+        let path = rojo.join(at.common, ref)
+        out.commit = if rojo.is_file(path) { text_of(path)?.trim().clone() } else {
+            let line = for l in packed_refs(at)? {
+                if (l.contains("refs/heads") || l.contains("^")) && l.contains(ref) { break l.clone() }
+            } else {
+                fail Odd {}
+            }
+            line.split(" ")[0].clone()
+        }
+    } else {
+        out.commit = text.split("/")[text.split("/").len() - 1].trim().clone()
+    }
+    if commit_at(at.common, out.commit)? is .Some(c) { out.date = c.date }
+}
+
+/// The lines of the file with the branches and tags that have none of their own.
+priv fn packed_refs(at: Folders) -> Vec<str> needs { std.sys.Fs } fails { Odd } {
+    let path = rojo.join(at.common, "packed-refs")
+    if rojo.is_file(path) { text_of(path)?.replace("\r\n", "\n").split("\n") } else { [] }
+}
+
+/// The nearest tag from the commit back, or "".
+pub fn Repository.tag(r: Repository) -> str needs { std.sys.Fs } {
+    let .Some(at) = r.at.clone() else { return "" }
+    nearest_tag(at, r.commit) ?? ""
+}
+
+priv fn nearest_tag(at: Folders, commit: str) -> str needs { std.sys.Fs } fails { Odd } {
+    if commit == "" { return "" }
+    // By commit: the first of its tags.
+    let first: Map<str, str> = Map.new()
+    let known = tags_in(at.common)?
+    let refs = packed_refs(at)?
+    for i in 0..refs.len() {
+        // The line after a tag with a message of its own has the commit.
+        let is_after = refs[i].starts_with("^")
+        if !is_after && !refs[i].contains("refs/tags") { continue }
+        let sha = if is_after { refs[i][1..].clone() } else { refs[i].split(" ")[0].clone() }
+        let parts = (if is_after && i > 0 { refs[i - 1].clone() } else { refs[i].clone() }).split("tags/")
+        if parts.len() > 1 { known.push((parts[1].clone(), sha)) }
+    }
+    for t in known {
+        if first.lookup(t.1) is .Some(old) && old <= t.0 { continue }
+        first.insert(t.1.clone(), t.0.clone())
+    }
+    let sha = commit.clone()
+    loop {
+        if first.lookup(sha) is .Some(name) { return name }
+        let .Some(c) = commit_at(at.common, sha)? else { return "" }
+        if c.parent == "" { return "" }
+        sha = c.parent.clone()
+    }
+}
+
+/// The tags that have files of their own, and the commit of each.
+priv fn tags_in(dir: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Odd } {
+    let at = rojo.join(dir, "refs/tags")
+    let out: Vec<(str, str)> = []
+    if !rojo.is_dir(at) { return out }
+    for e in std.sys.Fs.list(at) catch { _ => fail Odd {} } {
+        // The original stops at a tag whose name has a slash.
+        if e.kind == std.sys.FileKind.Dir { fail Odd {} }
+        let sha = text_of(rojo.join(at, e.name))?.trim().clone()
+        let object = object_at(dir, sha)?
+        if object is .Some(text) && text.starts_with("tag") {
+            for line in text.replace("\0", "\n").split("\n") {
+                if line.starts_with("object ") {
+                    sha = line[7..].clone()
+                    break
+                }
+            }
+        }
+        out.push((e.name.clone(), sha))
+    }
+    out
+}
+
+/// The most an object may hold: a message or a tag is far less.
+const MOST: u64 = 16000000
+
+/// What a file under `objects` holds, with the kind before it.
+priv fn object_at(dir: str, sha: str) -> Option<str> needs { std.sys.Fs } fails { Odd } {
+    if sha.len() < 3 { return .None }
+    let path = rojo.join(dir, "objects/${sha[0..2]}/${sha[2..]}")
+    if !rojo.is_file(path) { return .None }
+    let packed = std.sys.Fs.read(path) catch { _ => fail Odd {} }
+    let raw = std.compress.deflate.inflate_zlib(packed, std.compress.deflate.Options { max_out: MOST }) catch { _ => fail Odd {} }
+    .Some(std.text.from_utf8_lossy(raw))
+}
+
+pub struct Commit {
+    parent: str = ""
+    date: Option<i64> = .None
+}
+
+/// Reads a commit. As in the original, a line of its message can pass for one of its header.
+priv fn commit_at(dir: str, sha: str) -> Option<Commit> needs { std.sys.Fs } fails { Odd } {
+    let .Some(text) = object_at(dir, sha)? else { return .None }
+    let out = Commit {}
+    for line in text.replace("\0", "\n").replace("\r\n", "\n").split("\n") {
+        if line.starts_with("parent ") { out.parent = line.split(" ")[1].clone() }
+        if line.starts_with("author ") {
+            let parts = line.split(" ")
+            if parts.len() < 4 { continue }
+            let zone = parts[parts.len() - 1].clone()
+            let is_zone = zone.len() == 5 && (zone.starts_with("+") || zone.starts_with("-"))
+            let seconds: Option<i64> = try std.num.parse_i64(parts[parts.len() - 2])
+            if is_zone && seconds is .Some(_) { out.date = seconds }
+        }
+    }
+    .Some(move out)
+}

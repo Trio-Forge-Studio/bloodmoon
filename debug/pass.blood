@@ -1,0 +1,329 @@
+// Translated from rbxts-transform-debug (MIT, (c) 2020 Jonathan), and changed.
+namespace debug
+
+/// What the transformer knows besides the program.
+pub struct Setting {
+    /// Whether `$dbg` prints. The other macros do in any case.
+    pub enabled: bool
+    /// The folder the compiler was started in: paths are written from there, and `package.json`
+    /// and the repository are looked for there.
+    pub here: str
+    /// The file, among those of the program, with the package's declarations.
+    pub module: u32
+    /// Whether Flamework comes before it.
+    pub is_after: bool
+}
+
+/// Whether `$$dbg` prints, by the transformer's `entry` in `plugins`.
+pub fn is_enabled(entry: std.json.Value) -> bool needs { std.sys.Env } {
+    let on = if entry.get_view("enabled") is .Some(v) { is_truthy(v) } else { true }
+    if entry.get_view("environmentRequires") is .Some(asked) && asked is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let own = std.sys.Env.var(keys[i])
+            if values[i] is .Bool(_) && own is .None { on = false }
+            if values[i].as_str() is .Some(wanted) && own != .Some(wanted) { on = false }
+        }
+    }
+    on
+}
+
+/// What JavaScript takes for true.
+priv fn is_truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false
+        .Bool(b) => b
+        .Str(text) => text != ""
+        .Number(_) => (v.as_f64() ?? 1.0) != 0.0
+        _ => true
+    }
+}
+
+/// Rewrites one file after the other. See `docs/transformers.md`.
+pub struct Pass {
+    pub c: check.Checker
+    pub s: Setting
+    pub diags: Vec<check.Diag> = []
+    /// Of the file being read.
+    pub file: u64 = 0
+    pub edits: Vec<flamework.Edit> = []
+    /// The macro being written out, or 0.
+    pub owner: u32 = 0
+    /// The macros that Flamework may not have changed before.
+    pub calls: Vec<u32> = []
+    /// The statements that go before the top-level one being read.
+    pub first: Vec<str> = []
+    pub names: Set<str>
+    /// The names to be made once those of `first` are: in each edit, [[MARK]] is around its place.
+    pub late: Vec<str> = []
+    pub is_checked: bool = false
+    /// A place in the file and its line, to count on from.
+    pub seen: u32 = 0
+    pub line: u64 = 1
+    /// Kept for all files.
+    pub now: Option<i64> = .None
+    pub about: Option<std.json.Value> = .None
+    pub git: Option<Repository> = .None
+}
+
+/// What no source text of an edit has in it.
+const MARK: str = "\u{1}"
+
+pub struct Edited {
+    /// By file.
+    pub edits: Vec<Vec<flamework.Edit>>
+    /// By file: the macros in which Flamework may change nothing.
+    pub calls: Vec<Vec<u32>>
+    pub diags: Vec<check.Diag>
+}
+
+/// Why a macro cannot be written out.
+pub struct Refused { pub text: str }
+
+/// What the transformer changes in `files`, places in `a.files`.
+pub fn rewrite(a: syntax.Ast, move s: Setting, files: Vec<u64>) -> Edited needs { std.sys.Fs, std.sys.Clock } {
+    let w = Pass { c: check.start(a), s: move s, names: Set.new() }
+    let out: Vec<Vec<flamework.Edit>> = []
+    let calls: Vec<Vec<u32>> = []
+    for _ in a.files {
+        out.push([])
+        calls.push([])
+    }
+    for i in files {
+        out[i] = w.read(a, i)
+        calls[i] = std.mem.take(mut w.calls)
+    }
+    Edited { edits: move out, calls: move calls, diags: move w.diags }
+}
+
+pub fn Pass.read(mut w: Pass, a: syntax.Ast, at: u64) -> Vec<flamework.Edit> needs { std.sys.Fs, std.sys.Clock } {
+    w.file = at
+    w.edits = []
+    w.late = []
+    w.is_checked = false
+    w.seen = 0
+    w.line = 1
+    w.names = flamework.names_in(a, at)
+    let after: u32 = 0
+    for s in a.children(a.files[at].root) {
+        let from = w.edits.len()
+        w.first = []
+        w.visit(a, s)
+        if w.first.len() > 0 {
+            let place = line_end(a.files[at].text, after)
+            let made = std.text.join(w.first, "\n")
+            // Before what else changes there, when the statement goes on in the same line.
+            let own = w.edits.slice(from, w.edits.len())
+            w.edits.truncate(from)
+            w.edits.push(flamework.Edit { start: place, end: place, text: if place == 0 { "$made\n" } else { "\n$made" } })
+            w.edits.append_cloned(own)
+        }
+        after = a.nodes[s].end
+    }
+    // The list of statements is a new one, and TypeScript no longer knows the comments after it.
+    let last = line_end(a.files[at].text, after)
+    let size = a.files[at].text.len().to_u32()
+    if !a.files[at].text[last.to_u64()..].trim().is_empty() {
+        w.edits.push(flamework.Edit { start: last, end: size, text: "\n" })
+    }
+    w.edits.sort_by { x, y => x.start.cmp(y.start) }
+    w.name_late()
+    std.mem.take(mut w.edits)
+}
+
+/// Where the statement that ends at `from` is over, with the comments after it on its line.
+/// TypeScript gives those that follow to the next one.
+pub fn line_end(text: str, from: u32) -> u32 {
+    if from == 0 { return 0 }
+    let at = from.to_u64()
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == ' ' || c == '\t' || c == ';' {
+            at += 1
+        } else if text[at..].starts_with("//") {
+            while at < text.len() && text.byte(at) != '\n' && text.byte(at) != '\r' { at += 1 }
+            return at.to_u32()
+        } else if text[at..].starts_with("/*") {
+            let end = text.find_from("*/", at + 2) ?? { return at.to_u32() }
+            at = end + 2
+        } else {
+            break
+        }
+    }
+    at.to_u32()
+}
+
+/// A name that nothing in the file has, as TypeScript makes one of `base`.
+pub fn Pass.unique(mut w: Pass, base: str) -> str {
+    let stem = if base.ends_with("_") { base.clone() } else { "${base}_" }
+    let i: u64 = 1
+    while w.names.contains("$stem$i") { i += 1 }
+    let _ = w.names.insert("$stem$i")
+    "$stem$i"
+}
+
+/// The same for a name inside of an expression. TypeScript names those once it has named what
+/// the statements around them declare, so until then this is what stands for it.
+pub fn Pass.unique_later(mut w: Pass, base: str) -> str {
+    w.late.push(base.clone())
+    "$MARK${w.late.len() - 1}$MARK"
+}
+
+/// Makes the names of [[Pass.unique_later]], in the order they come in the text.
+priv fn Pass.name_late(mut w: Pass) {
+    if w.late.len() == 0 { return }
+    let made: Vec<str> = ["" for _ in w.late]
+    for i in 0..w.edits.len() {
+        let parts = w.edits[i].text.split(MARK)
+        for k in 0..parts.len() {
+            if k % 2 == 0 { continue }
+            let at = std.num.parse_u64(parts[k]) ?? 0
+            if made[at] == "" {
+                let base = w.late[at].clone()
+                made[at] = w.unique(base)
+            }
+            parts[k] = made[at].clone()
+        }
+        w.edits[i].text = std.text.join(parts, "")
+    }
+}
+
+pub fn Pass.edit(mut w: Pass, start: u32, end: u32, move text: str) { w.edits.push(flamework.Edit { start, end, text: move text, owner: w.owner }) }
+
+/// The text from `start` to `end`, with the edits from the one at `from` on made and taken back.
+pub fn Pass.taken(mut w: Pass, a: syntax.Ast, start: u32, end: u32, from: u64) -> str {
+    let inside = w.edits.slice(from, w.edits.len())
+    w.edits.truncate(from)
+    flamework.apply(a.files[w.file].text, start, end, move inside)
+}
+
+pub fn Pass.visit_below(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } {
+    for child in a.children(id) { w.visit(a, child) }
+}
+
+pub fn Pass.visit(mut w: Pass, a: syntax.Ast, id: u32) needs { std.sys.Fs, std.sys.Clock } {
+    if a.is_type(id) { return }
+    match a.nodes[id].data {
+        .Interface { .. } | .Alias { .. } => { return }
+        .Member { object, .. } => {
+            if w.macro_of(a, object) is .Some(which) && w.own(a, id, which, false) { return }
+        }
+        .Call { callee, .. } => {
+            if w.macro_of(a, callee) is .Some(which) && w.own(a, id, which, true) { return }
+        }
+        _ => {}
+    }
+    w.visit_below(a, id)
+}
+
+/// Writes out a macro, a call or a property. Answers whether it is one.
+priv fn Pass.own(mut w: Pass, a: syntax.Ast, id: u32, which: str, is_call: bool) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let around = w.owner
+    w.owner = id
+    let done = if is_call { w.call(a, id, which) } else { w.property(a, id, which) }
+    w.owner = around
+    done
+}
+
+/// The export of the package that an expression names, by itself or in the whole package.
+priv fn Pass.macro_of(w: Pass, a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Ident(_) => {
+            let sym = w.c.b.of[id]
+            if sym == check.NO_SYM || w.c.b.syms[sym].decls.len() == 0 { return .None }
+            if a.file_of(w.c.b.syms[sym].decls[0]) != w.s.module.to_u64() || !(w.c.b.uses.contains(id)) { return .None }
+            .Some(w.c.b.syms[sym].name.clone())
+        }
+        .Member { object, name, .. } => {
+            if !(a.nodes[object].data is .Ident(_)) || w.c.b.of[object] == check.NO_SYM { return .None }
+            if w.c.b.of[object] != w.c.b.modules[w.s.module] || !name.starts_with("$$") { return .None }
+            .Some(name.clone())
+        }
+        _ => .None
+    }
+}
+
+/// The macros that ask what is around them, or for their text. What Flamework made anew has
+/// neither, and the original stops there.
+const MOVED: [str; 6] = ["$$dbg", "$$print", "$$warn", "$$error", "$$assert", "$$nameof"]
+
+priv fn has_block(a: syntax.Ast, id: u32) -> bool {
+    if a.is_type(id) { return false }
+    if a.nodes[id].data is .Block(_) && a.children(id).len() > 0 { return true }
+    a.children(id).any({ x => has_block(a, x) })
+}
+
+/// Writes out a call of `$$which`, unless there is no such macro.
+pub fn Pass.call(mut w: Pass, a: syntax.Ast, id: u32, which: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let from = w.edits.len()
+    if w.s.is_after && MOVED.any({ m => m == which }) {
+        // Flamework makes every block with something in it anew, and all around it.
+        if a.children(id).any({ x => has_block(a, x) }) {
+            w.diags.push(check.Diag { node: id, code: 0, text: flamework.LISTED_LATE })
+            return true
+        }
+        w.calls.push(id)
+    }
+    try {
+        match which {
+            "$$dbg" => w.dbg(a, id)?
+            "$$print" => w.log(a, id, "print")
+            "$$warn" => w.log(a, id, "warn")
+            "$$error" => w.error(a, id)?
+            "$$assert" => w.assertion(a, id)?
+            "$$nameof" => w.name_of(a, id)?
+            "$$keysof" => w.replace(a, id, "void 0", .Void)
+            "$$git" => w.git_call(a, id)
+            "$$compileTime" => w.compile_time(a, id)?
+            _ => { return false }
+        }
+    } catch {
+        Refused { text } => {
+            w.edits.truncate(from)
+            w.diags.push(check.Diag { node: id, code: 0, text: move text })
+        }
+    }
+    true
+}
+
+pub fn Pass.property(mut w: Pass, a: syntax.Ast, id: u32, which: str) -> bool needs { std.sys.Fs } {
+    try {
+        match which {
+            "$$file" => w.file_property(a, id)?
+            "$$package" => w.package_property(a, id)?
+            _ => { return false }
+        }
+    } catch { Refused { text } => w.diags.push(check.Diag { node: id, code: 0, text: move text }) }
+    true
+}
+
+/// Puts `text`, which is an expression of the kind `shape`, in the place of the one at `id`.
+pub fn Pass.replace(mut w: Pass, a: syntax.Ast, id: u32, text: str, shape: Shape) {
+    let around = w.wrapped(a, id, shape, text)
+    w.edit(a.nodes[id].start, a.nodes[id].end, "${around.0}$text${around.1}")
+}
+
+/// The folder and line of a node, as the macros write them.
+pub fn Pass.place(mut w: Pass, a: syntax.Ast, id: u32) -> (str, u64) {
+    let f = w.file
+    let start = a.nodes[id].start
+    if start < w.seen {
+        w.seen = 0
+        w.line = 1
+    }
+    for i in w.seen..start {
+        if a.files[f].text.byte(i.to_u64()) == '\n' { w.line += 1 }
+    }
+    w.seen = start
+    (rojo.relative(w.s.here, a.files[f].path), w.line)
+}
+
+pub fn Pass.prefix(mut w: Pass, a: syntax.Ast, id: u32) -> str {
+    let at = w.place(a, id)
+    flamework.single_quoted("[${at.0}:${at.1}]")
+}
+
+/// `[FILE:LINE] TEXT =`, for an expression.
+pub fn Pass.long_prefix(mut w: Pass, a: syntax.Ast, id: u32) -> str {
+    let at = w.place(a, id)
+    flamework.single_quoted("[${at.0}:${at.1}] ${a.text(id)} =")
+}

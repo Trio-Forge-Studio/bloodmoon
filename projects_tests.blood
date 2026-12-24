@@ -43,6 +43,8 @@ priv struct Outcome {
 priv struct Fixture {
     files: Vec<(str, str)>
     args: str
+    /// Environment variables, a line `NAME=VALUE` for each.
+    env: str = ""
     shared: syntax.Ast
 }
 
@@ -70,21 +72,37 @@ priv fn warnings_in(said: str) -> str {
     std.text.join(["$w\n" for w in out], "")
 }
 
+/// When every fixture is built, in milliseconds. `golden/projects.mjs` has it too.
+const NOW: i64 = 1706933106789
+
 /// Builds a fixture with `extra` files over its own, in memory.
 priv fn Fixture.build(f: Fixture, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
-    provide { std.sys.MemFs } { f.build_in("/work/project", extra)? }
+    let env = f.env.clone()
+    for file in extra {
+        if file.0 == "env.txt" { env = file.1.clone() }
+    }
+    let variables: Vec<(str, str)> = []
+    for line in env.lines() {
+        if (try line.find("=")) is .Ok(cut) { variables.push((line[0..cut].clone(), line[cut + 1..].clone())) }
+    }
+    let map = std.sys.EnvMap.from(variables) catch { std.Malformed { .. } => std.sys.EnvMap.empty() }
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move map), std.sys.Clock.Test } {
+        std.sys.Clock.Test.advance(std.time.millis(NOW))
+        f.build_in("/work/project", extra)?
+    }
 }
 
-priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
+priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcome needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError } {
     for file in f.files {
-        let to = if file.0.starts_with("packages/") { "node_modules/${file.0[9..]}" } else { file.0.clone() }
+        // Git does not keep a folder of its own name.
+        let to = if file.0.starts_with("packages/") { "node_modules/${file.0[9..]}" } else if file.0.starts_with("dot-git/") { ".git/${file.0[8..]}" } else { file.0.clone() }
         put("$dir/$to", file.1)?
     }
     // What the packages of these names declare is in `shared`.
     for p in ["types", "compiler-types"] { put("$dir/node_modules/@rbxts/$p/index.d.ts", "")? }
     let args = f.args.clone()
     for file in extra {
-        if file.0 == "args.txt" { args = file.1.clone() } else { put("$dir/${file.0}", file.1)? }
+        if file.0 == "args.txt" { args = file.1.clone() } else if file.0 != "env.txt" { put("$dir/${file.0}", file.1)? }
     }
     let before = listing(dir)?
     let words: Vec<str> = [w.clone() for w in args.replace("\n", " ").split(" ") if w != ""]
@@ -145,7 +163,8 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
     let same = true
     let shared = installed()?
     let args = if std.sys.Fs.exists("$from/args.txt")? { std.sys.Fs.read_text("$from/args.txt")? } else { "" }
-    let fixture = Fixture { files: listing("$from/project")?, args: move args, shared: move shared }
+    let env = if std.sys.Fs.exists("$from/env.txt")? { std.sys.Fs.read_text("$from/env.txt")? } else { "" }
+    let fixture = Fixture { files: listing("$from/project")?, args: move args, env: move env, shared: move shared }
     let base = fixture.build([])?
     if base.wrong != "" {
         std.sys.Stdio.eprintln("$name is refused: ${base.wrong}")
@@ -259,6 +278,22 @@ test "options are taken and refused as roblox-ts does" {
 
 test "a project with Flamework compiles as roblox-ts has it" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("flamework")? }
+}
+
+test "a project with rbxts-transform-debug compiles as roblox-ts has it: 1" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("debug", 0, 3)? }
+}
+
+test "a project with rbxts-transform-debug compiles as roblox-ts has it: 2" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("debug", 1, 3)? }
+}
+
+test "a project with rbxts-transform-debug compiles as roblox-ts has it: 3" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_part("debug", 2, 3)? }
+}
+
+test "a project with Flamework and rbxts-transform-debug compiles as roblox-ts has it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert same_project("debug_flamework")? }
 }
 
 test "a package's declarations are those roblox-ts writes" {
