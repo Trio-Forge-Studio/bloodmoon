@@ -3,7 +3,7 @@
 declare function pick(a: number, b?: number): number;
 declare const text: string;
 declare const list: Array<number>;
-declare const table: { [key: string]: () => number };
+declare const table: { other: number };
 
 export function returned() {
 	return pick(text ? 1 : 2);
