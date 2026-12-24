@@ -5,11 +5,33 @@ namespace lint
 
 /// The type of the expression `id` where it stands, or nothing when it was not checked. Without
 /// the parentheses around it, as for ESLint.
-pub fn type_at(c: check.Checker, id: u32) -> Option<u32> { if c.fl.seen[id] { .Some(c.node_ty[id]) } else { .None } }
+pub fn type_at(c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> { if was_read(c, a, id) { .Some(c.node_ty[id]) } else { .None } }
 
-/// `ty`, or what is known of a type that waits for a type parameter. This is what the plugin's
-/// `getConstrainedType` answers: a union that has such a type in it stays as it is.
-pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 { if c.is_open(ty) { c.base_bound(a, ty) ?? ty } else { ty } }
+/// Whether the checker made a type for `id`. It reads a call once: when it needed one early, such as
+/// for what a function returns, only the call itself is marked, and not what it holds.
+priv fn was_read(c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !c.fl.seen[at] {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].data is .Func { .. } | .Class { .. } { return false }
+        at = up
+    }
+    at == id || c.i.calls.contains(at)
+}
+
+/// `ty`, or what is known of a type that waits for a type parameter, also as a member of a union.
+/// This is what the plugin's `getConstrainedType` answers.
+pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
+    // A bound that waits for nothing keeps the name it was written with.
+    let bound = ty
+    for _ in 0..50 {
+        let .Param { bound: .Some(b), .. } = c.t.kinds[bound] else { break }
+        bound = b
+    }
+    if bound != ty && c.t.is_closed(bound) { return bound }
+    let waits = c.t.parts(ty).any { p => c.is_open(p) || c.t.kinds[p] is .Tpl { .. } | .Casing { .. } }
+    if waits { c.base_bound(a, ty) ?? ty } else { ty }
+}
 
 /// Whether `ty` is an object type without a single member, such as `{}`.
 pub fn is_empty_object(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
