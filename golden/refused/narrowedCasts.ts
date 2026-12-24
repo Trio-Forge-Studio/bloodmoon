@@ -8,14 +8,14 @@ declare const list: "x"[];
 // ---
 one as number;
 two as string;
-some as number; // wording: what in the types differs
+some as number;
 some as "y";
 on as number;
 on as false;
 one as "y" | "z";
-list as "y"[]; // wording: what in the types differs
-({ a: 1 }) as { b: number }; // wording: what in the types differs
-({ a: "x" }) as { a: number }; // wording: what in the types differs
+list as "y"[];
+({ a: 1 }) as { b: number };
+({ a: "x" }) as { a: number };
 "x" as 1 | 2;
 one as { a: number };
 enum E { A, B }⏎declare const e: E.A;⏎e as string;

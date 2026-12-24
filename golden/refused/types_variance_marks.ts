@@ -23,7 +23,7 @@ type A5<in T> = (x: T) => void;
 // ---
 type A6<in T> = { [K in "a" | "b"]: T };
 // ---
-type A7<in T> = { [K in keyof T]: T[K] }; // wording: the lines that say why
+type A7<in T> = { [K in keyof T]: T[K] };
 // ---
 type A8<out T> = [T];
 // ---

@@ -105,6 +105,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let .TCond { yes, no, .. } = a.nodes[node].data else { return ANY }
         let check = c.subst(a, root.check, root.outer, args)
         let bound = c.subst(a, root.bound, root.outer, args)
+        if check == WILD || bound == WILD { return WILD }
         if c.t.kinds[check] is .Later(_) { return check }
         if c.t.kinds[bound] is .Later(_) { return bound }
         let waits = c.must_wait(a, check, root.tuples)
@@ -173,9 +174,10 @@ pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) 
     for p in params {
         let kind = c.t.kinds[p].clone()
         let .Param { sym, name, bound } = kind else { continue }
-        args.push(if permissive { ANY } else if bound is .None { p } else { c.t.rebound(sym, name, .None) })
+        args.push(if permissive { WILD } else if bound is .None { p } else { c.t.rebound(sym, name, .None) })
     }
-    c.subst(a, ty, params, args)
+    let out = c.subst(a, ty, params, args)
+    if out == WILD { ANY } else { out }
 }
 
 /// Collects the type parameters in `ty`.
@@ -289,6 +291,16 @@ pub fn Checker.taken(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     out
 }
 
+/// The same, where what it infers is what nothing tells of it: its bound, or `unknown`.
+pub fn Checker.taken_at_least(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let yes = c.taken(a, ty)
+    let .Cond { node, args } = c.t.kinds[ty].clone() else { return yes }
+    let root = c.cond_root(a, node)
+    if root.infers.len() == 0 || !c.t.mentions(yes, root.infers) { return yes }
+    let found = c.inferred(a, NEVER, NEVER, root.infers, root.outer, args)
+    c.subst(a, yes, root.infers, found)
+}
+
 priv fn Checker.taken_now(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let kind = c.t.kinds[ty].clone()
     let .Cond { node, args } = kind else { return ANY }
@@ -360,12 +372,20 @@ pub fn Checker.compared(mut c: Checker, a: syntax.Ast, ty: u32) -> (u32, u32) {
 
 /// What a waiting conditional type is at the least.
 pub fn Checker.cond_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
-    if c.spread_bound(a, ty) is .Some(b) { return .Some(b) }
-    let yes = c.taken(a, ty)
+    if c.spread_bound(a, ty) is .Some(b) {
+        // It is its own bound: `T extends new () => InstanceType<T>` says nothing of `InstanceType<T>`.
+        return if b == ty { .None } else { .Some(b) }
+    }
+    .Some(c.either_way(a, ty))
+}
+
+/// What a conditional type gives at the least, whatever it checks: one of its two branches.
+pub fn Checker.either_way(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let yes = c.taken_at_least(a, ty)
     let ways = c.branches(a, ty)
-    if ways.0 == ANY { return .Some(ways.1) }
-    if ways.1 == ANY { return .Some(yes) }
-    .Some(c.t.union([yes, ways.1]))
+    if ways.0 == ANY { return ways.1 }
+    if ways.1 == ANY { return yes }
+    c.t.union([yes, ways.1])
 }
 
 /// What it comes to when the parameter it distributes over is its bound.
@@ -382,5 +402,5 @@ pub fn Checker.spread_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     if !c.ops.spreading.insert(ty) { return .None }
     let out = c.cond_in(a, node, with_bound, true)
     let _ = c.ops.spreading.remove(ty)
-    if out == NEVER || out == ty { .None } else { .Some(out) }
+    if out == NEVER { .None } else { .Some(out) }
 }

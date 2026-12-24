@@ -39,10 +39,10 @@ function f<T extends { a: V }, K extends keyof T>(x: T[K]) { const v: V = x; }
 function f<T extends Record<number, V>, K extends keyof T>(x: T[K]) { const v: V = x; }
 function f<T extends new () => number>(c: T) { return c as Record<string, unknown>; }
 function f<T extends new () => InstanceType<T>>(c: T) { return c as Record<string, unknown>; }
-function f<T extends () => void>(c: T) { return c as Record<string, number>; } // wording: the lines that say why
-function f<T extends { b: string }>(c: T) { return c as Record<string, number>; } // wording: the lines that say why
-function f<T extends Record<string, unknown>>(c: T) { return c as () => void; } // wording: the lines that say why
-function f(c: () => void) { return c as Record<string, unknown>; } // wording: the lines that say why
+function f<T extends () => void>(c: T) { return c as Record<string, number>; }
+function f<T extends { b: string }>(c: T) { return c as Record<string, number>; }
+function f<T extends Record<string, unknown>>(c: T) { return c as () => void; }
+function f(c: () => void) { return c as Record<string, unknown>; }
 type A = Record<string, V>[symbol];
 type A = Record<number, V>[symbol];
 type A = { [k: string]: V }[string | number | symbol];

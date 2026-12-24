@@ -30,17 +30,17 @@ function m(o: {} | undefined) { return o && "a" in o; }
 // ---
 function n(o: unknown) { if (o !== undefined) return "a" in o; } // differs: `unknown` that was tested is not told apart from a written `{}` yet
 // ---
-type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function a<T>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
+type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function a<T>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function b<T>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
 // ---
-type Many<T> = T & { _many: T }; type R4<T> = [T] extends [string] ? ["a", 1] : { [K in keyof T]: 1 }; function d<T>(m: Many<R4<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
+type Many<T> = T & { _many: T }; type R4<T> = [T] extends [string] ? ["a", 1] : { [K in keyof T]: 1 }; function d<T>(m: Many<R4<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R5<T> = [T] extends [string] ? ["a", 1] : T extends object ? ["raw", { [k in keyof T]-?: [k, R5<T[k]>]; }[keyof T][]] : ["blob"]; function e<T>(m: Many<R5<T>>) { const x: { q: 1 } = m[1]; } // wording: a type written in place, or an alias, is shown in short
 // ---
 type Many<T> = T & { _many: T }; type R6<T> = [T] extends [string] ? ["a", 1] : undefined extends T ? ["o", R6<NonNullable<T>>] : ["blob"]; function f<T>(m: Many<R6<T>>) { const x: { q: 1 } = m[1]; }
 // ---
-type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function g<T extends unknown[]>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
+type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function g<T extends unknown[]>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; }
 // ---
 type Many<T> = T & { _many: T }; type R2<T> = [T] extends [string] ? ["a", 1] : [T] extends [unknown[]] ? R3<T> : ["b", 2]; type R3<T extends unknown[]> = ["array", R2<T[number]>]; function h<T extends unknown[]>(m: Many<R2<T>>) { const x: { q: 1 } = m[1]; } // wording: shown without its alias
 // ---
@@ -70,11 +70,11 @@ interface D { a: 1; b: 2; c: string } type G4<T extends { a: unknown }> = Extrac
 // ---
 interface D { a: 1; b: 2; c: string } function e<T extends string>(x: ExtractKeys<D, T>) { const y: undefined = x; }
 // ---
-interface D { a: 1; b: 2; c: string } function f<T>(x: { [K in keyof D]: D[K] extends T ? K : never }[keyof D]) { const y: undefined = x; } // wording: shown without its alias
+interface D { a: 1; b: 2; c: string } function f<T>(x: { [K in keyof D]: D[K] extends T ? K : never }[keyof D]) { const y: undefined = x; }
 // ---
-interface D1 { a(): 1; b: 2 } type B1 = { P: { x: unknown } }; function a<T extends B1>(x: ExtractKeys<D1, T["P"]>) { const y: undefined = x; } // wording: shown without its alias
+interface D1 { a(): 1; b: 2 } type B1 = { P: { x: unknown } }; function a<T extends B1>(x: ExtractKeys<D1, T["P"]>) { const y: undefined = x; }
 // ---
-interface D2 { a: () => 1; b: 2 } type B1 = { P: { x: unknown } }; function b<T extends B1>(x: ExtractKeys<D2, T["P"]>) { const y: undefined = x; } // wording: shown without its alias
+interface D2 { a: () => 1; b: 2 } type B1 = { P: { x: unknown } }; function b<T extends B1>(x: ExtractKeys<D2, T["P"]>) { const y: undefined = x; }
 // ---
 interface D3 { a: { x: 1 }; b: 2 } type B1 = { P: { x: unknown } }; function c<T extends B1>(x: ExtractKeys<D3, T["P"]>) { const y: undefined = x; }
 // ---

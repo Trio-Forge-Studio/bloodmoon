@@ -61,13 +61,13 @@ declare const m: Map<string, number>;
 { const n: number = select("#", 1, 2); }
 { const n: number = select(2, 1, 2); }
 { const x = [true] as LuaTuple<[boolean]>; }
-{ const x = [1] as LuaTuple<[string]>; } // wording: the message
-{ const x = [1, 2] as LuaTuple<[number]>; } // wording: the message
+{ const x = [1] as LuaTuple<[string]>; }
+{ const x = [1, 2] as LuaTuple<[number]>; }
 { const x = [1, "a"] as LuaTuple<Array<number | string>>; }
 { const x = pair() as [number, string]; }
-{ const x = pair() as [string, string]; } // wording: the message
+{ const x = pair() as [string, string]; }
 { const x = tup as [1, string]; }
-{ const x = tup as [string, string]; } // wording: the message
+{ const x = tup as [string, string]; }
 { const x = tup.pop(); }
 { const x: Array<defined> = tup; }
 { const x: Array<string> = tup; }

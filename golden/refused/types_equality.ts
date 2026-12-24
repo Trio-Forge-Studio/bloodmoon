@@ -9,7 +9,7 @@ if (maybe === count) print(1);
 if (maybe === undefined || undefined === count || none === 1) print(1);
 if (empty === 1) print(1);
 if (empty === count) print(1);
-switch (maybe) { case 1: print(1); } // wording: the message
+switch (maybe) { case 1: print(1); }
 switch (maybe) { case undefined: print(1); case count: print(2); }
 switch (none) { case 1: print(1); }
 { const f = <T>(t: T) => t === 1; }
