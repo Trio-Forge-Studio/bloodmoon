@@ -6,7 +6,7 @@ class B8 extends B9 {} class B9 extends B8 {}
 class C1 extends C1 { a = 1; } print(new C1().a);
 class C2 extends C3 {} class C3 extends C4 {} class C4 extends C2 {}
 class B5 extends I {}
-class B5 extends NN.J {} // differs: said of the namespace
+class B5 extends NN.J {}
 class B5 extends Al {}
 const x1 = class extends I {};
 class B5 extends I { constructor() { super(); this.zz; } m() { return this.a; } }
@@ -25,7 +25,7 @@ class J1 { static { const f = async () => { await 1; }; for await (const x of []
 class J1 { static { class Q { x = await 1; } } }
 class J1 { static { yield 1; } }
 class J1 { static { arguments; } }
-class J1 { static { let await = 1; } } // differs: `await` cannot be read as a name where it is an operator
+class J1 { static { let await = 1; } }
 class J1 { x = await 1; }
 class J1 { x = arguments; }
 class J1 { static { break; } }
@@ -42,5 +42,5 @@ class J1 { static { const f = () => { await 1; }; } }
 class J1 { static { continue; } }
 class J1 { static { while (true) { break; } } }
 class J1 { static { for (;;) { class Q { static { break; } } } } }
-class J1 { static { await; } } // differs: `await` cannot be read as a name where it is an operator
-class J1 { static { function await() {} } } // differs: `await` cannot be read as a name where it is an operator
+class J1 { static { await; } }
+class J1 { static { function await() {} } }

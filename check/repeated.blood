@@ -1,0 +1,120 @@
+// Translated from TypeScript's binder.ts and checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Members of a class that share a name. Fields and parameters that are fields are one property,
+// which each of them has to declare alike.
+
+/// A member that has a name, or a parameter that is a field.
+@derive(Copy)
+priv struct Twin {
+    at: u32
+    key: u32
+}
+
+/// What a member does under its name: `GET` and `SET` are both of a field.
+const GET: u8 = 1
+const SET: u8 = 2
+const CALL: u8 = 4
+
+priv fn use_of(a: syntax.Ast, m: u32) -> u8 {
+    match a.nodes[m].data {
+        .Accessor { is_get, .. } => if is_get { GET } else { SET }
+        .CMethod { .. } => CALL
+        _ => GET | SET
+    }
+}
+
+priv fn is_field(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CField { .. } | .Param { .. } }
+
+/// Reports the members of a class that share a name and may not, or that do not agree.
+pub fn Checker.repeated(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
+    let groups: Map<str, Vec<Twin>> = Map.new()
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } {
+            let .Func { params, .. } = a.nodes[func].data else { continue }
+            for p in params {
+                let .Param { name, is_prop: true, .. } = a.nodes[p].data else { continue }
+                note_named(mut groups, a.text(name), Twin { at: p, key: name })
+            }
+            continue
+        }
+        let .Some(key) = key_of(a, m) else { continue }
+        let name = c.full_name(a, m)
+        if name != "" { note_named(mut groups, name, Twin { at: m, key }) }
+    }
+    for name in groups.keys_view().clone() {
+        let group = groups.lookup(name) ?? []
+        if group.len() > 1 { c.repeated_as(a, group) }
+    }
+}
+
+priv fn note_named(mut groups: Map<str, Vec<Twin>>, name: str, n: Twin) {
+    let group = groups.lookup(name) ?? []
+    group.push(n)
+    groups.insert(name.clone(), group)
+}
+
+priv fn Checker.repeated_as(mut c: Checker, a: syntax.Ast, group: Vec<Twin>) {
+    let wrong: Vec<u32> = []
+    // What makes up the member; a method or an accessor that clashes with it stands apart.
+    let joined: Vec<Twin> = []
+    let used: u8 = 0
+    for n in group {
+        let mine = use_of(a, n.at)
+        let clashes = !is_field(a, n.at) && joined.any({ o => if mine == CALL { use_of(a, o.at) != CALL } else { use_of(a, o.at) & (mine | CALL) != 0 } })
+        if clashes {
+            for o in joined { wrong.push(o.key) }
+            wrong.push(n.key)
+        } else {
+            joined.push(n)
+        }
+        let known = if used == 0 { false } else if used == CALL || mine == CALL { used != mine } else { used & mine != 0 }
+        if known { wrong.push(n.key) } else { used = used | mine }
+    }
+    let said: Set<u32> = Set.new()
+    for key in wrong {
+        if said.insert(key) { c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.") }
+    }
+    let first = joined[0]
+    for n in joined {
+        if !is_field(a, n.at) { continue }
+        if n.at != first.at { c.same_as_first(a, first, n) }
+        if joined.any({ o => o.at != n.at && is_field(a, o.at) && !declared_alike(a, o.at, n.at) }) {
+            c.report(n.key, 2687, "All declarations of '${a.text(n.key)}' must have identical modifiers.")
+        }
+    }
+}
+
+/// Reports a field that has another type than the first of its name.
+priv fn Checker.same_as_first(mut c: Checker, a: syntax.Ast, first: Twin, n: Twin) {
+    let whole = c.repeated_type(a, first.at)
+    let own = c.repeated_type(a, n.at)
+    if c.identical(a, whole, own) { return }
+    let name = a.text(n.key)
+    let types = "must be of type '${c.shown(a, whole)}', but here has type '${c.shown(a, own)}'."
+    if a.nodes[n.at].data is .Param { .. } {
+        c.report(n.key, 2403, "Subsequent variable declarations must have the same type.  Variable '$name' $types")
+    } else {
+        c.report(n.key, 2717, "Subsequent property declarations must have the same type.  Property '$name' $types")
+    }
+}
+
+priv fn Checker.repeated_type(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+    let name = if key_of(a, m) is .Some(key) { c.key_name(a, key) ?? "" } else { "" }
+    let ty = c.member_decl_type(a, m, name)
+    if field_mods(a, m).1 { c.t.union([ty, UNDEFINED]) } else { ty }
+}
+
+/// Whether two fields have the modifiers that count.
+priv fn declared_alike(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let (one, one_opt) = field_mods(a, x)
+    let (other, other_opt) = field_mods(a, y)
+    one_opt == other_opt && one.access == other.access && one.readonly == other.readonly && one.is_abstract == other.is_abstract && one.is_static == other.is_static
+}
+
+priv fn field_mods(a: syntax.Ast, m: u32) -> (syntax.MemberMods, bool) {
+    match a.nodes[m].data {
+        .CField { mods, opt, .. } | .Param { mods, opt, .. } => (mods, opt)
+        _ => (syntax.MemberMods {}, false)
+    }
+}

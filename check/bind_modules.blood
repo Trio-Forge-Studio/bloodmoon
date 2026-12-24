@@ -298,7 +298,7 @@ priv fn Bound.add_export(mut b: Bound, mut out: Exports, move e: Export) {
         }
     }
     if e.name == "default" || e.name == EQUALS {
-        b.report(e.node, 2528, "A module cannot have multiple default exports.")
+        for node in [out.list[at].node, e.node] { b.report_once(node, 2528, "A module cannot have multiple default exports.") }
     } else if e.from is .None && b.is_listed(e) && !b.is_listed(out.list[at]) {
         // One that is exported where it is declared.
         for node in [out.list[at].node, e.node] { b.report(node, 2323, "Cannot redeclare exported variable '${e.name}'.") }
@@ -570,8 +570,12 @@ pub fn Bound.unknown(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: b
     if name == "" { return }
     if b.find(name, .Space) is .Some(sym) && b.syms[sym].kind is .Namespace && b.find(name, if is_type { .Type } else { .Value }) is .None {
         b.report(id, if is_type { 2709 } else { 2708 }, "Cannot use namespace '$name' as a ${if is_type { "type" } else { "value" }}.")
-    } else if b.find(name, if is_type { .Value } else { .Type }) is .None {
+    } else if b.find(name, if is_type { .Value } else { .Type }) is .None || (!is_type && b.is_own_param(a, b.find(name, .Type) ?? NO_SYM)) {
+        // A class cannot extend its own type parameter, and does not see it there.
         if b.is_arguments(a, id, name, is_type) { return }
+        if !is_type && b.extending == .Some(id) && name is "any" | "number" | "boolean" | "never" | "unknown" {
+            return b.report(id, 2863, "A class cannot extend a primitive type like '$name'. Classes can only extend constructable values.")
+        }
         if !is_type && name is "any" | "string" | "number" | "boolean" | "never" | "unknown" { return b.report(id, 2693, "'$name' only refers to a type, but is being used as a value here.") }
         b.no_name(a, id, name, if is_type { .Type } else { .Value })
     } else if is_type && b.names_module(name) {
