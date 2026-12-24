@@ -60,7 +60,7 @@ const byESLint = config => {
 		if (file.startsWith("../") || path.isAbsolute(file) || file.includes("node_modules/") || !/\.[cm]?tsx?$/.test(file)) continue;
 		try {
 			const told = linter.verify(fs.readFileSync(source.fileName, "utf8"), [{
-				files: ["**/*"],
+				files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
 				languageOptions: { parser, parserOptions: { ecmaVersion: 2018, jsx: true, programs: [program] } },
 				linterOptions: { reportUnusedDisableDirectives: "off" },
 				plugins: { "@typescript-eslint": typescript, "roblox-ts": plugin },
