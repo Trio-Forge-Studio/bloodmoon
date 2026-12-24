@@ -1,9 +1,211 @@
 namespace place.files
 
-/// The tree that the project at `path` describes: a project file, or a folder with one or with anything
-/// else that Rojo makes an instance of. Asks for files only through `std.sys.Fs`, so whoever has newer
-/// contents than the disk gives them with a layer of it.
-pub fn read(path: str, mut kit: place.Kit) -> place.Node needs { std.sys.Fs } fails { place.Problem } {
-    let _ = kit.pool.blobs.len()
-    fail place.Problem { path: path.clone(), text: "Bloodmoon does not read projects yet" }
+// From a project file to a tree of instances.
+
+/// A project, read.
+pub struct Project {
+    pub settings: Settings
+    pub root: place.Node
+    /// What the tree was read by: one for each project file, by their numbers.
+    pub rules: Vec<Rules> = []
+    pub warnings: Vec<str> = []
+}
+
+/// What reading a tree finds besides nodes.
+pub struct Notes {
+    pub rules: Vec<Rules> = []
+    pub warnings: Vec<str> = []
+}
+
+const DEFAULTS: [str; 2] = ["default.project.json", "default.project.jsonc"]
+
+/// The project at `path`, which is a project file or a folder with one. Asks for files only through
+/// `std.sys.Fs`, so whoever has newer contents than the disk gives them with a layer of it.
+pub fn read(path: str, mut kit: place.Kit) -> Project needs { std.sys.Fs } fails { place.Problem } {
+    let (home, name) = find_project(path)?
+    let file = under(home, name)
+    let notes = Notes {}
+    let outer = Rules { home: home.clone() }
+    let whole = read_config(file, home)?
+    if whole.settings.name is .None && !is_default(name) { fail place.Problem { path: file, text: "it needs a name, as it is not called default.project.json" } }
+    let settings = whole.settings.clone()
+    let found = tree_of(move whole, last_of(home), outer, mut notes, mut kit)?
+    // Rojo has this for a root whose `$$path` is optional and missing.
+    let root = found ?? kit.pool.node("DEFAULT", "DEFAULT")
+    root.origin.source = .Some(place.Source { path: move file, rules: 0, way: .Some([]) })
+    finish(mut root)
+    link(mut root, mut notes)
+    Project { settings: move settings, root: move root, rules: move notes.rules, warnings: move notes.warnings }
+}
+
+/// Reads again what `old`, a node of the project, came from, with everything below it. `parent` is the class
+/// of its parent, or "". `.None` when there is nothing any more. References that attributes make are
+/// for [[link]], once the new node is in the tree.
+pub fn read_again(mut p: Project, old: place.Node, parent: str, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let .Some(source) = old.origin.source else { return .None }
+    let notes = Notes { rules: std.mem.take(mut p.rules) }
+    let found = try again(source, old.name, parent, mut notes, mut kit)
+    p.rules = std.mem.take(mut notes.rules)
+    p.warnings.append_move(std.mem.take(mut notes.warnings))
+    let .Some(new) = found? else { return .None }
+    finish(mut new)
+    .Some(new)
+}
+
+/// What `source` is now. `name` and `parent` are for what a project file describes.
+priv fn again(source: place.Source, name: str, parent: str, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let how = notes.rules[source.rules.to_u64()].clone()
+    let .Some(way) = source.way else { return read_path(source.path, how, mut notes, mut kit)? }
+    let whole = read_config(source.path, how.home)?
+    let at = whole.tree.clone()
+    for step in way {
+        let .Some(next) = at.get_view(step) else { return .None }
+        at = next.to_owned()
+    }
+    let .Some(n) = describe(at, name, parent, Spot { file: source.path.clone(), way: way.clone() }, how, mut notes, mut kit)? else { return .None }
+    if way.len() == 0 { n.origin.files.push(source.path.clone()) }
+    .Some(n)
+}
+
+/// The folder and the name of the project file that `path` means.
+priv fn find_project(path: str) -> (str, str) needs { std.sys.Fs } fails { place.Problem } {
+    let kind = kind_at(path)?
+    if kind is .Some(.Dir) {
+        let home = real_path(path)?
+        for name in DEFAULTS {
+            if kind_at(under(home, name))? is .Some(_) { return (move home, name.clone()) }
+        }
+    } else if kind is .Some(_) {
+        let file = rojo.clean(path)
+        let name = rojo.base_name(file)
+        if name.ends_with(".project.json") || name.ends_with(".project.jsonc") { return (real_path(rojo.parent(file))?, name) }
+    }
+    fail place.Problem { path: path.clone(), text: "there is no project file" }
+}
+
+priv fn is_default(name: str) -> bool { name == DEFAULTS[0] || name == DEFAULTS[1] }
+
+/// The tree of the project file at `path`, within a tree that was read by `outer`.
+priv fn read_project(path: str, name: str, outer: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    tree_of(read_config(path, folder_of(path))?, name, outer, mut notes, mut kit)?
+}
+
+/// The tree of a project file, whose root is called `name` where the file does not say.
+priv fn tree_of(move whole: Config, name: str, outer: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let path = whole.settings.path.clone()
+    let real = under(real_path(whole.settings.home)?, last_of(path))
+    if outer.within.contains(real) { fail place.Problem { path, text: "the project is within itself" } }
+    let how = move whole.rules
+    how.number = notes.rules.len().to_u32()
+    how.within = outer.within.clone()
+    how.within.push(move real)
+    let ignored = outer.ignored.clone()
+    ignored.append_move(std.mem.take(mut how.ignored))
+    how.ignored = move ignored
+    notes.rules.push(how.clone())
+    let title = whole.settings.name.clone() ?? name.clone()
+    let .Some(root) = describe(whole.tree, title, "", Spot { file: path.clone(), way: [] }, how, mut notes, mut kit)? else { return .None }
+    root.origin.files.push(move path)
+    .Some(root)
+}
+
+/// Where in a project file a node is described.
+priv struct Spot {
+    file: str
+    /// The names on the way to it.
+    way: Vec<str>
+}
+
+priv fn Spot.wrong(s: Spot, name: str, why: str) -> place.Problem { place.Problem { path: s.file.clone(), text: "$name $why" } }
+
+/// The node that a project file describes with `v`. `.None` when its `$$path` is optional and missing.
+priv fn describe(v: std.json.Value, name: str, parent: str, at: Spot, how: Rules, mut notes: Notes, mut kit: place.Kit) -> Option<place.Node> needs { std.sys.Fs } fails { place.Problem } {
+    let .Object { keys, values } = v else { fail at.wrong(name, "should be an object") }
+    let said = Said.of(keys.view_of(), values.view_of()) catch { place.Wrong { text } => fail at.wrong(name, text) }
+    let base: Option<place.Node> = .None
+    if said.path is .Some(given) {
+        base = read_path(tidy(how.home, given)?, how, mut notes, mut kit)?
+    }
+    let known = known_class(name, parent, mut kit.data)
+    let is_plain = match base { .None => true, .Some(b) => b.class == "Folder" }
+    let class = if said.class is .Some(class) {
+        if base is .Some(b) && b.class != "Folder" { fail at.wrong(name, "has the $$className $class, and its $$path is a ${b.class}. Only a folder can be given a class") }
+        class.clone()
+    } else if known is .Some(class) && is_plain {
+        class.clone()
+    } else if base is .Some(b) {
+        b.class.clone()
+    } else if said.path is .Some(given) {
+        if said.is_optional { return .None }
+        fail at.wrong(name, "has a $$path that is missing, or no kind of file that Rojo knows: $given")
+    } else {
+        fail at.wrong(name, "needs a $$className or a $$path, as it is no service")
+    }
+    let is_new = base is .None
+    let n = base ?? kit.pool.node(name, class)
+    n.name = name.clone()
+    n.class = move class
+    n.origin.source = .Some(place.Source { path: at.file.clone(), rules: how.number, way: .Some(at.way.clone()) })
+    n.origin.keeps_unknown = said.keeps_unknown ?? (said.path is .None || (!is_new && n.origin.keeps_unknown))
+    if said.mark is .Some(mark) { n.origin.mark = mark.clone() }
+    if v.get_view("$$properties") is .Some(all) { set_properties(mut n, all, at.file, mut notes, mut kit)? }
+    if v.get_view("$$attributes") is .Some(all) { set_attributes(mut n, all, at.file, mut kit)? }
+    let order: Vec<u64> = [i for i in 0..keys.len() if !keys[i].starts_with("$$")]
+    order.sort_by { a, b => keys[a].cmp(keys[b]) }
+    for i in order {
+        let way = at.way.clone()
+        way.push(keys[i].clone())
+        let below = Spot { file: at.file.clone(), way: move way }
+        if describe(values[i], keys[i], n.class, below, how, mut notes, mut kit)? is .Some(child) { n.children.push(child) }
+    }
+    .Some(n)
+}
+
+/// The fields with a `$$` of a node in a project file, but for its properties and attributes.
+priv struct Said {
+    class: Option<str> = .None
+    path: Option<str> = .None
+    is_optional: bool = false
+    keeps_unknown: Option<bool> = .None
+    mark: Option<str> = .None
+}
+
+priv fn Said.of(keys: [str], values: [std.json.Value]) -> Said fails { place.Wrong } {
+    let s = Said {}
+    for i in 0..keys.len() {
+        let key: view str = keys[i]
+        let v = values[i]
+        if !key.starts_with("$$") { continue }
+        match key {
+            "$$properties" | "$$attributes" => {
+                if !v.is_object() { fail place.Wrong { text: "should have an object as its $key" } }
+            }
+            "$$className" | "$$path" | "$$id" | "$$ignoreUnknownInstances" => {
+                if v.is_null() { continue }
+                match key {
+                    "$$className" => s.class = .Some(text_of(v, key)?)
+                    "$$id" => s.mark = .Some(text_of(v, key)?)
+                    "$$ignoreUnknownInstances" => s.keeps_unknown = .Some(bool_of(v, key)?)
+                    _ => {
+                        s.is_optional = v.is_object()
+                        s.path = if s.is_optional { field(v, "optional")? } else { .Some(text_of(v, key)?) }
+                        if s.path is .None { fail place.Wrong { text: "should have a text as its $$path" } }
+                    }
+                }
+            }
+            _ => fail place.Wrong { text: "has a field $key, which Rojo does not know" }
+        }
+    }
+    s
+}
+
+/// The class that a name alone says: that of a service, or of what every place has in one.
+priv fn known_class(name: str, parent: str, mut data: place.Database) -> Option<str> {
+    let is_known = match parent {
+        "DataModel" => data.class(name) is .Some(c) && c.is_service
+        "Workspace" => name == "Terrain"
+        "StarterPlayer" => name == "StarterPlayerScripts" || name == "StarterCharacterScripts"
+        _ => false
+    }
+    if is_known { .Some(name.clone()) } else { .None }
 }

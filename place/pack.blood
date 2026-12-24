@@ -1,0 +1,62 @@
+namespace place
+
+// `bloodmoon pack` and `bloodmoon sourcemap`.
+
+/// Why a command could not do what it was asked.
+priv struct Failed { text: str }
+
+/// What came of a project.
+priv struct Made { project: files.Project, bytes: Vec<u8> }
+
+/// The file that `asked` is to make, or "" to print.
+priv fn output_of(asked: Asked) -> str needs { std.sys.Env } fails { Failed } {
+    if asked.plugin == "" { asked.output.clone() } else { "${plugin_folder()?}/${asked.plugin}" }
+}
+
+/// Reads the project and makes what the file `to` is to hold.
+priv fn make(command: str, asked: Asked, to: str) -> Made needs { std.sys.Fs } fails { Failed } {
+    // A place has what is in the root, whatever that is.
+    let is_place = to.ends_with(".rbxl") || to.ends_with(".rbxlx")
+    if command == "pack" && !is_place && !to.ends_with(".rbxm") && !to.ends_with(".rbxmx") {
+        fail Failed { text: "the file to make should end in .rbxl, .rbxlx, .rbxm or .rbxmx, not $to" }
+    }
+    let kit = Kit.new()
+    let p = files.read(asked.project, mut kit) catch { Problem { path, text } => fail Failed { text: "$path: $text" } }
+    if command == "sourcemap" {
+        let text = files.sourcemap(p.root, files.Mapping { home: p.settings.home.clone(), has_all: asked.has_all, is_absolute: asked.is_absolute })
+        if to == "" { text.push("\n") }
+        return Made { project: move p, bytes: std.bytes.of_str(text) }
+    }
+    let bytes = try {
+        if is_place { write_model(to, p.root.children, mut kit)? } else {
+            let roots: Vec<Node> = [std.mem.replace(mut p.root, kit.pool.node("", ""))]
+            let bytes = write_model(to, roots, mut kit)?
+            if (try roots.pop()) is .Ok(root) { p.root = move root }
+            bytes
+        }
+    } catch {
+        Wrong { text } => fail Failed { text: "$to: $text" }
+    }
+    Made { project: move p, bytes: move bytes }
+}
+
+/// Writes it, and tells of what was strange in the project.
+priv fn deliver(m: Made, to: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failed } {
+    for warning in m.project.warnings { std.sys.Stdio.eprintln("warning bloodmoon: $warning") }
+    if to == "" {
+        std.sys.Stdio.write_out(m.bytes) catch { std.sys.IoError { .. } => fail Failed { text: "cannot write the sourcemap" } }
+        return
+    }
+    std.sys.Fs.write(to, m.bytes) catch { std.sys.IoError { kind, .. } => fail Failed { text: "cannot write $to: ${kind.message()}" } }
+}
+
+/// Where Roblox Studio looks for the plugins of the person who is here.
+priv fn plugin_folder() -> str needs { std.sys.Env } fails { Failed } {
+    let (home, way) = match std.os.target() {
+        .Windows => ("LOCALAPPDATA", "Roblox/Plugins")
+        .MacOs => ("HOME", "Documents/Roblox/Plugins")
+        _ => fail Failed { text: "there is no Roblox Studio for this system, so no folder for its plugins: use -o" }
+    }
+    let .Some(dir) = std.sys.Env.var(home) else { fail Failed { text: "$home is not set, so there is no telling where Studio's plugins are: use -o" } }
+    "${dir.replace("\\", "/")}/$way"
+}

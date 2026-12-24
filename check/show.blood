@@ -15,6 +15,9 @@ pub struct Room {
     near: bool = false
     /// The types with members that are being written.
     open: Vec<u32> = []
+    /// Writes the namespaces that names are in, but for those of `within`.
+    placed: bool = false
+    within: str = ""
 }
 
 const ROOM: u64 = 160
@@ -28,10 +31,12 @@ priv fn Room.is_full(mut r: Room) -> bool {
 pub fn Room.take_name(mut r: Room, name: str) { r.used += 2 * (name.len() + 1) }
 
 /// Something in a list: a type, or the name of several members of a union.
-priv struct Piece {
+struct Piece {
     ty: u32
     text: str = ""
     used: u64 = 0
+    /// Whether `text` is the name of the enum that `ty` is a member of.
+    is_enum: bool = false
 }
 
 @derive(Copy)
@@ -46,9 +51,21 @@ pub fn Types.show(t: Types, id: u32) -> str {
     "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
 }
 
-/// The same for what an expression made, whose parameters show as they are written.
-pub fn Types.show_near(t: Types, id: u32) -> str {
-    let room = Room { near: true }
+/// The same for what an expression made, whose parameters show as they are written, and names as
+/// they have to be in the namespaces `within`.
+pub fn Types.show_near(t: Types, id: u32, within: str) -> str {
+    let room = Room { near: true, placed: true, within: within.clone() }
+    t.show_in(id, mut room)
+}
+
+/// The same with the namespaces that names are in.
+pub fn Types.show_placed(t: Types, id: u32) -> str {
+    if t.plain { return t.show_whole(id) }
+    let room = Room { placed: true }
+    t.show_in(id, mut room)
+}
+
+priv fn Types.show_in(t: Types, id: u32, mut room: Room) -> str {
     let text = t.show_at(id, mut room)
     if text.len() < 2 * ROOM { return text }
     "${text[0..text.floor_char_boundary(2 * ROOM - 3)]}..."
@@ -82,7 +99,7 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             room.used += 6
             return "keyof ${t.show_keyed(own.args[0], mut room)}"
         }
-        return t.applied(own.name, own.args, mut room)
+        return "${t.home_text(own.sym, mut room)}${t.applied(own.name, own.args, mut room)}"
     }
     if room.whole && t.hollow.contains(id) { return plain("{}", mut room) }
     match t.kinds[id] {
@@ -115,22 +132,22 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             std.text.join(t.listed([Piece { ty: i } for i in items], .Inter, mut room), " & ")
         }
         .Tuple { items, form } => t.tuple_text(items, form, mut room)
-        .Ref { name, args, .. } => {
+        .Ref { sym, name, args } => {
             if (name == "Array" || name == "ReadonlyArray") && args.len() > 0 {
                 let elem = t.show_operand(args[0], mut room)
                 return if name == "Array" { "$elem[]" } else { "readonly $elem[]" }
             }
-            if name != "" { return t.applied(name, args, mut room) }
+            if name != "" { return "${t.home_text(sym, mut room)}${t.applied(name, args, mut room)}" }
             if t.drawn.lookup(id) is .Some(shape) { t.members_text(id, shape, mut room) } else { "{ ... }" }
         }
-        .EnumLit { member, .. } => {
+        .EnumLit { owner, member, .. } => {
             let text = t.show_member([id], id) ?? member.clone()
             room.take_name(text[0..text.find(".") ?? text.len()])
-            text
+            t.enum_text(owner, text, mut room)
         }
-        .Space { name, .. } | .ClassOf { name, .. } => {
+        .Space { sym, name } | .ClassOf { sym, name, .. } => {
             room.take_name(name)
-            "typeof $name"
+            "typeof ${t.home_text(sym, mut room)}$name"
         }
         .Object(shape) => t.members_text(id, shape, mut room)
         .Mapped { .. } => if t.maps.get_view(id) is .Some(parts) { t.map_text(parts, mut room) } else if t.drawn.lookup(id) is .Some(shape) { t.members_text(id, shape, mut room) } else { "{ [x in ...]: ... }" }
@@ -219,6 +236,7 @@ priv fn Types.listed(t: Types, items: Vec<Piece>, inside: Inside, mut room: Room
         if n > 2 { return [t.piece_text(items[0], inside, mut room), "... ${n - 2} more ...", t.piece_text(items[n - 1], inside, mut room)] }
     }
     let out: Vec<str> = []
+    let twice = t.namesakes(items, room)
     for i in 0..n {
         if room.is_full() && i + 4 < n {
             out.push("... ${n - i - 1} more ...")
@@ -226,7 +244,10 @@ priv fn Types.listed(t: Types, items: Vec<Piece>, inside: Inside, mut room: Room
             break
         }
         room.used += 2
+        let is_twice = twice.len() > 0 && twice[i]
+        if is_twice { room.placed = true }
         out.push(t.piece_text(items[i], inside, mut room))
+        if is_twice { room.placed = false }
     }
     out
 }
@@ -235,6 +256,7 @@ priv fn Types.listed(t: Types, items: Vec<Piece>, inside: Inside, mut room: Room
 priv fn Types.piece_text(t: Types, p: Piece, inside: Inside, mut room: Room) -> str {
     if p.text != "" {
         room.used += p.used
+        if p.is_enum && t.kinds[p.ty] is .EnumLit { owner, .. } { return t.enum_text(owner, p.text, mut room) }
         return p.text.clone()
     }
     let text = t.show_at(p.ty, mut room)
@@ -296,7 +318,7 @@ priv fn Types.union_pieces(t: Types, id: u32, all: Vec<u32>, whole: bool) -> Vec
             owed = false
         }
         if t.show_member(items, i) is .Some(text) {
-            if text != "" { out.push(Piece { ty: i, used: 2 * (text.len() + 1), text }) }
+            if text != "" { out.push(Piece { ty: i, used: 2 * (text.len() + 1), text, is_enum: true }) }
         } else {
             out.push(Piece { ty: if whole_bool && i == TRUE { BOOL } else { i }, text: if whole_bool && i == TRUE { "boolean" } else { "" }, used: 7 })
         }
@@ -333,7 +355,7 @@ priv fn Types.tuple_text(t: Types, items: Vec<u32>, form: u32, mut room: Room) -
     for i in 0..items.len() {
         if t.elem(form, i) is .Opt && !room.full && !room.whole {
             // Its size is only known once it is written.
-            let apart = Room { used: room.used, whole: room.whole, depth: room.depth, open: room.open.clone() }
+            let apart = Room { used: room.used, whole: room.whole, depth: room.depth, open: room.open.clone(), placed: room.placed, within: room.within.clone() }
             let text = t.show_maybe(items[i], mut apart)
             pieces.push(Piece { ty: items[i], text: move text, used: apart.used - room.used })
         } else {

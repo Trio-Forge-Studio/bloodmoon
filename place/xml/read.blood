@@ -1,7 +1,115 @@
 namespace place.xml
 
+/// What is known only at the end of a file: the names that other instances and the shared blobs have in it.
+/// Until then a `Ref`, a `SharedString` and a `NetAssetRef` hold the place of theirs in `named`.
+struct Reading {
+    seen: Seen
+    named: Vec<str> = []
+    /// The numbers of the instances, by their referents.
+    instances: Map<str, u64>
+    blobs: Map<str, u32>
+}
+
+/// How deep instances can lie in each other.
+priv const DEEPEST: u64 = 1000
+
 /// The instances of a `.rbxmx` or `.rbxlx`.
 pub fn read(bytes: [u8], mut kit: place.Kit) -> Vec<place.Node> fails { place.Wrong } {
-    let _ = (bytes.len, kit.pool.blobs.len())
-    fail place.Wrong { text: "Bloodmoon does not read .rbxmx yet" }
+    let s = Scan.new(bytes)?
+    let r = Reading { seen: Seen.new(), instances: Map.new(), blobs: Map.new() }
+    if s.is_open("roblox") && s.attribute("version")? != .Some("4") { fail s.wrong("this is not version 4 of the format, the only one there is") }
+    s.open("roblox")?
+    let roots: Vec<place.Node> = []
+    while !s.is_close("roblox") {
+        if s.is_open("Item") {
+            roots.push(read_node(mut s, mut r, 0, mut kit)?)
+        } else if s.is_open("External") || s.is_open("Meta") {
+            if s.is_open("Meta") && s.attribute("name")? is .None { fail s.wrong("<Meta> has no name") }
+            s.skip()?
+        } else if s.is_open("SharedStrings") {
+            read_blobs(mut s, mut r, mut kit.pool)?
+        } else {
+            fail s.wrong("this cannot stand in <roblox>")
+        }
+    }
+    if !r.named.is_empty() {
+        for node in mut roots { settle(mut node, mut r, mut kit)? }
+    }
+    roots
+}
+
+priv fn read_blobs(mut s: Scan, mut r: Reading, mut pool: place.Pool) fails { place.Wrong } {
+    s.open("SharedStrings")?
+    while s.is_open("SharedString") {
+        let key = s.attribute("md5")? ?? fail s.wrong("<SharedString> has no md5")
+        let blob = pool.blob(base64_in(mut s, "SharedString")?)
+        r.blobs.insert(key, blob)
+    }
+    s.close("SharedStrings")?
+}
+
+priv fn read_node(mut s: Scan, mut r: Reading, depth: u64, mut kit: place.Kit) -> place.Node fails { place.Wrong } {
+    if depth == DEEPEST { fail s.wrong("there are more than $DEEPEST instances in each other") }
+    let class = s.attribute("class")? ?? fail s.wrong("<Item> has no class")
+    let node = kit.pool.node("", class)
+    if s.attribute("referent")? is .Some(name) { r.instances.insert(name.clone(), node.id) }
+    s.open("Item")?
+    let name: Option<str> = .None
+    while !s.is_close("Item") {
+        if s.is_open("Properties") {
+            read_properties(mut s, mut r, mut node, mut name, mut kit)?
+        } else if s.is_open("Item") {
+            node.children.push(read_node(mut s, mut r, depth + 1, mut kit)?)
+        } else {
+            fail s.wrong("this cannot stand in <Item>")
+        }
+    }
+    s.close("Item")?
+    node.name = name ?? class
+    node
+}
+
+priv fn read_properties(mut s: Scan, mut r: Reading, mut node: place.Node, mut name: Option<str>, mut kit: place.Kit) fails { place.Wrong } {
+    s.open("Properties")?
+    while !s.is_close("Properties") {
+        if s.next != .Open { fail s.wrong("this cannot stand in <Properties>") }
+        let said = s.attribute("name")? ?? fail s.wrong("a property has no name")
+        let known = r.seen.known(mut kit.data, node.class, said)
+        let .Some(v) = read_value(mut s, mut r.named)? else { continue }
+        let proper = if known is .Some(p) { p.name.clone() } else { said.clone() }
+        let is_named = v is .SharedString(_) | .NetAssetRef(_)
+        if known is .Some(p) && !is_named && converted(v, p.kind.name(), kit.pool)? is .Some(other) { v = other }
+        if proper == "Name" {
+            let .String(text) = v else { fail s.wrong("the Name of an instance is no text") }
+            name = .Some(text.clone())
+        } else if known is .Some(p) && p.moved is .Some(past) {
+            let new = place.migrated(past.by, v) ?? fail s.wrong("${node.class}.$said has a value that it cannot have")
+            for to in past.to {
+                if node.property(to) is .None { node.properties.push(place.Property { name: to.clone(), value: new.clone() }) }
+            }
+        } else {
+            node.set(proper, move v)
+        }
+    }
+    s.close("Properties")?
+}
+
+/// Gives the properties of `node` and of all below it what the end of the file said.
+priv fn settle(mut node: place.Node, mut r: Reading, mut kit: place.Kit) fails { place.Wrong } {
+    for p in mut node.properties {
+        match p.value {
+            .Ref(i) if i > 0 => p.value = .Ref(r.instances.lookup(r.named[i - 1]) ?? 0)
+            .SharedString(i) | .NetAssetRef(i) => {
+                let new: place.Value = match r.blobs.lookup(r.named[i.to_u64()]) {
+                    .Some(blob) if p.value is .NetAssetRef(_) => .NetAssetRef(blob)
+                    .Some(blob) => .SharedString(blob)
+                    .None => .BinaryString([])
+                }
+                p.value = move new
+                if r.seen.known(mut kit.data, node.class, p.name) is .Some(known) && converted(p.value, known.kind.name(), kit.pool)? is .Some(other) { p.value = other }
+            }
+            _ => {}
+        }
+    }
+    for child in mut node.children { settle(mut child, mut r, mut kit)? }
 }

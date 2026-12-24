@@ -666,7 +666,10 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             let _ = c.own_shape(a, sym)
             c.check_merged(a, a.children(id)[0])
             for m in members { c.meet_written(a, m) } }
-        .Refused { kids, .. } => { let _ = c.refused(a, kids) }
+        .Refused { why, kids } => {
+            let _ = c.refused(a, kids)
+            if why == rbxts.NO_FOR_IN_STATEMENT { c.check_keyed(a, kids[1]) }
+        }
         .Alias { name, ty, .. } => { c.meet(a, c.b.of[name])
             c.meet_written(a, ty)
             let _ = c.type_node(a, ty) }
@@ -676,7 +679,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             if name is .Some(n) { c.check_merged(a, n) }
         }
         .Namespace { .. } => c.check_namespace(a, id)
-        .ImportAlias { .. } => c.check_alias(a, id)
+        .ImportAlias { .. } => {}
         .Global(body) => c.check_global(a, id, body)
         .ExportAs(_) => {}
         _ => {}
@@ -822,6 +825,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let link = c.link(a, object, from, opt)
             let base = c.accessed(a, id, c.receiver(a, object, link.ty))
             let by = c.expr(a, index, .None)
+            if by == STR && c.is_number_key(a, index) { by = NUM }
             if c.auto_slot(a, id) is .Some(field) { return c.auto_read(a, id, field) }
             let ty = c.index_type(a, id, base, index, by)
             c.linked(a, id, c.property(a, id, ty, wanted), link.stops)
@@ -867,7 +871,11 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .Hole => c.t.missing
         .ImportCall(args) => c.import_call(a, id, args)
         .Refused { why: "new.target", .. } => c.new_target(a, id)
-        .Refused { why, .. } if why == rbxts.NO_REGEX => c.t.reference(c.b.lib_type("RegExp"), "RegExp", [])
+        .Refused { why, .. } if why == rbxts.NO_REGEX => {
+            let sym = c.b.lib_type("RegExp")
+            if sym == NO_SYM { ANY } else { c.t.reference(sym, "RegExp", []) }
+        }
+        .Refused { kids, .. } if is_misplaced(a, kids) => c.misplaced_write(a, kids[0])
         .Refused { kids, .. } => c.refused(a, kids)
         .Class { .. } => {
             if wanted is .Some(w) { c.class_want.insert(id, w) }
@@ -1167,7 +1175,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if c.sure_of(a, x, NUM) && c.sure_of(a, y, NUM) { return NUM }
             if c.sure_of(a, x, STR) || c.sure_of(a, y, STR) { return STR }
             if x == ANY || y == ANY { return ANY }
-            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
+            let shown = c.shown_pair(a, c.base_of(x), c.base_of(y))
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
@@ -1181,14 +1190,15 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
                 c.report(id, 2839, "This condition will always return '${op is .Ne | .LooseNe}' since JavaScript compares objects by reference, not value.")
             }
             if !c.comparable(a, x, y) {
-                let l = c.t.widen(x)
-                let r = c.t.widen(y)
+                let l = c.base_of(x)
+                let r = c.base_of(y)
                 if c.comparable(a, l, r) {
                     l = c.t.regular(x)
                     r = c.t.regular(y)
                 }
                 c.t.tags = true
-                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.shown(a, l)}' and '${c.shown(a, r)}' have no overlap.")
+                let shown = c.shown_pair(a, l, r)
+                c.report(id, 2367, "This comparison appears to be unintentional because the types '${shown.0}' and '${shown.1}' have no overlap.")
                 c.t.tags = false
             }
             BOOL
@@ -1201,7 +1211,8 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             let left_num = c.assignable(a, from, NUM)
             let right_num = c.assignable(a, to, NUM)
             if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
-                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, from)}' and '${c.shown(a, to)}'.")
+                let shown = c.shown_pair(a, from, to)
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${shown.0}' and '${shown.1}'.")
             }
             BOOL
         }

@@ -1,0 +1,68 @@
+namespace syntax
+
+// Names with characters written as `a` or `\u{61}`.
+
+/// The character that the escape at `i` stands for and how long that is, or 0 when none is here.
+pub fn name_escape(s: [u8], i: u64) -> (u32, u64) {
+    if byte_at(s, i) != '\\' || byte_at(s, i + 1) != 'u' { return (0, 0) }
+    let wide = byte_at(s, i + 2) == '{'
+    let from = if wide { i + 3 } else { i + 2 }
+    let at = from
+    let value: u64 = 0
+    while (wide || at < from + 4) && digit_of(byte_at(s, at)) < 16 {
+        if value < 0x1000000 { value = value * 16 + digit_of(s[at]) }
+        at += 1
+    }
+    if wide && at > from && byte_at(s, at) == '}' && value <= 0x10FFFF { return (value.to_u32(), at + 1 - i) }
+    if wide || at < from + 4 { return (0, 0) }
+    (value.to_u32(), 6)
+}
+
+/// The name `text` with its escapes read.
+pub fn unescaped_name(text: str) -> str {
+    let s: [u8] = text
+    let out = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let (c, size) = name_escape(s, i)
+        if size > 0 {
+            std.text.push_char(mut out, std.text.Char.check(c) ?? std.text.Char(0xFFFD))
+            i += size
+        } else {
+            let (plain, length) = char_at(s, i)
+            std.text.push_char(mut out, std.text.Char.check(plain) ?? std.text.Char(0xFFFD))
+            i += length
+        }
+    }
+    out
+}
+
+/// Reports the escapes in the words that are read as keywords: all that name nothing.
+pub fn Parser.escaped_keywords(mut p: Parser, first: u32) {
+    if !p.escapes_names { return }
+    let starts: Set<u32> = Set.new()
+    let ends: Set<u32> = Set.new()
+    for i in first.to_u64()..p.ast.nodes.len() {
+        match p.ast.nodes[i].data {
+            .Ident(_) | .Member { .. } => { let _ = ends.insert(p.ast.nodes[i].end) }
+            .TName { name, .. } => {
+                if !takes_no_args(name) && name != "void" { let _ = starts.insert(p.ast.nodes[i].start) }
+            }
+            _ => {}
+        }
+    }
+    for t in p.toks {
+        if t.tok == Tok.Word && p.src[t.start..t.end].contains("\\") && is_keyword(unescaped_name(p.src[t.start..t.end])) && !starts.contains(t.start) && !ends.contains(t.end) {
+            p.problems.push(Problem { file: p.ast.files.len(), start: t.start, end: t.end, code: 1260, text: "Keywords cannot contain escape characters." })
+        }
+    }
+}
+
+test "names are read with their escapes" {
+    let text = "a\\u0062\\u{63}"
+    assert name_end(text, 0) == text.len()
+    assert unescaped_name(text) == "abc"
+    assert name_end("a\\u0020b", 0) == 1
+    assert name_end("\\u0031a", 0) == 0
+    assert name_end("a\\u00", 0) == 1
+}

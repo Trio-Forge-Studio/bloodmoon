@@ -1,0 +1,143 @@
+namespace place.xml
+
+/// XML as Rojo lays it out: every element on a line of its own, two spaces further in than the one
+/// around it, and text right after the tag it belongs to.
+pub struct Out {
+    priv bytes: std.bytes.Bytes
+    priv depth: u64 = 0
+}
+
+pub fn Out.new() -> Out { Out { bytes: std.bytes.Bytes.new() } }
+
+pub fn Out.into_bytes(move o: Out) -> Vec<u8> { o.bytes.into_vec() }
+
+priv fn Out.line(mut o: Out) {
+    if o.bytes.is_empty() { return }
+    o.bytes.push_byte('\n')
+    for _ in 0..o.depth { o.bytes.push_str("  ") }
+}
+
+/// Opens an element.
+pub fn Out.open(mut o: Out, tag: str) {
+    o.line()
+    o.bytes.push_byte('<')
+    o.bytes.push_str(tag)
+    o.bytes.push_byte('>')
+    o.depth += 1
+}
+
+/// Opens an element with an attribute.
+pub fn Out.open_with(mut o: Out, tag: str, name: str, value: str) {
+    o.line()
+    o.bytes.push_byte('<')
+    o.bytes.push_str(tag)
+    o.attribute(name, value)
+    o.bytes.push_byte('>')
+    o.depth += 1
+}
+
+pub fn Out.open_item(mut o: Out, class: str, referent: u32) {
+    o.line()
+    o.bytes.push_str("<Item")
+    o.attribute("class", class)
+    o.bytes.push_str(" referent=\"")
+    o.bytes.push_u64(referent.to_u64())
+    o.bytes.push_str("\">")
+    o.depth += 1
+}
+
+priv fn Out.attribute(mut o: Out, name: str, value: str) {
+    o.bytes.push_byte(' ')
+    o.bytes.push_str(name)
+    o.bytes.push_str("=\"")
+    let from: u64 = 0
+    let bytes: [u8] = value
+    for i in 0..bytes.len {
+        let said = match bytes[i] {
+            '<' => "&lt;"
+            '>' => "&gt;"
+            '"' => "&quot;"
+            '\'' => "&apos;"
+            '&' => "&amp;"
+            '\n' => "&#xA;"
+            '\r' => "&#xD;"
+            _ => continue
+        }
+        o.bytes.push_bytes(bytes[from..i])
+        o.bytes.push_str(said)
+        from = i + 1
+    }
+    o.bytes.push_bytes(bytes[from..])
+    o.bytes.push_byte('"')
+}
+
+/// Closes an element that has others in it, or nothing at all.
+pub fn Out.close(mut o: Out, tag: str) {
+    o.depth -= 1
+    o.line()
+    o.end(tag)
+}
+
+/// Closes an element that has text in it, be it empty.
+pub fn Out.close_text(mut o: Out, tag: str) {
+    o.depth -= 1
+    o.end(tag)
+}
+
+priv fn Out.end(mut o: Out, tag: str) {
+    o.bytes.push_str("</")
+    o.bytes.push_str(tag)
+    o.bytes.push_byte('>')
+}
+
+/// Text in the element that was opened last. White space at one of its ends would be lost, so then it is `CDATA`.
+pub fn Out.text(mut o: Out, text: str) {
+    if has_outer_space(text) { o.cdata(text) } else { o.escaped(text) }
+}
+
+/// Text that has nothing to escape and no white space at its ends.
+pub fn Out.plain(mut o: Out, text: str) { o.bytes.push_str(text) }
+
+pub fn Out.whole(mut o: Out, n: i64) { o.bytes.push_i64(n) }
+
+priv fn Out.escaped(mut o: Out, text: str) {
+    let bytes: [u8] = text
+    let from: u64 = 0
+    loop {
+        let i = std.bytes.find_byte3(bytes, from, bytes.len, '<', '>', '&')
+        o.bytes.push_bytes(bytes[from..i])
+        if i == bytes.len { return }
+        o.bytes.push_str(match bytes[i] { '<' => "&lt;", '>' => "&gt;", _ => "&amp;" })
+        from = i + 1
+    }
+}
+
+pub fn Out.cdata(mut o: Out, text: str) {
+    let bytes: [u8] = text
+    o.bytes.push_str("<![CDATA[")
+    let from: u64 = 0
+    loop {
+        let i = std.bytes.find(bytes, from, bytes.len, "]]>")
+        o.bytes.push_bytes(bytes[from..i])
+        if i == bytes.len { break }
+        o.bytes.push_str("]]]]><![CDATA[>")
+        from = i + 3
+    }
+    o.bytes.push_str("]]>")
+}
+
+pub fn Out.base64(mut o: Out, bytes: [u8]) {
+    let text = ""
+    std.enc.push_base64(mut text, bytes, bytes.len, .Standard)
+    o.bytes.push_str(text)
+}
+
+pub fn Out.float(mut o: Out, x: f32) { place.put_float(mut o.bytes, x) }
+
+pub fn Out.double(mut o: Out, x: f64) { place.put_double(mut o.bytes, x) }
+
+priv fn has_outer_space(text: str) -> bool {
+    let n = text.len()
+    if n == 0 { return false }
+    std.text.is_whitespace(std.text.decode_char(text, 0).c) || std.text.is_whitespace(std.text.decode_char(text, text.floor_char_boundary(n - 1)).c)
+}

@@ -1,0 +1,142 @@
+namespace place.files
+
+// What the project files around a file say of how to read it.
+
+/// What reading a file takes from the project files around it. All but the patterns are those of the
+/// innermost one only.
+pub struct Rules {
+    /// Which of the `Project`'s these are.
+    pub number: u32 = 0
+    /// The folder of the project file. Its patterns are for paths that begin there.
+    pub home: str
+    /// `emitLegacyScripts`
+    pub is_legacy: bool = true
+    pub sync: Vec<SyncRule> = []
+    /// `globIgnorePaths`, those of the outermost project file first.
+    pub ignored: Vec<Ignored> = []
+    /// The project files that are being read, each within the one before.
+    pub within: Vec<str> = []
+}
+
+/// A pattern of `globIgnorePaths`.
+pub struct Ignored {
+    home: str
+    glob: Glob
+    /// With a `!` it takes back what a pattern before it ignores.
+    is_kept: bool
+}
+
+fn Ignored.of(home: str, text: str) -> Ignored fails { place.Wrong } {
+    let is_kept = text.starts_with("!")
+    Ignored { home: home.clone(), glob: glob(if is_kept { text[1..] } else { text[..] })?, is_kept }
+}
+
+/// Which files are read as if they had another ending.
+pub struct SyncRule {
+    glob: Glob
+    except: Option<Glob>
+    kind: Kind
+    /// What to take off the name of a file. Without one, its last extension.
+    suffix: Option<str>
+}
+
+/// What a file is read as.
+@derive(Copy, Eq)
+pub enum Kind {
+    Module
+    /// A script for the server, as `emitLegacyScripts` has it.
+    Server
+    Client
+    Plugin
+    LegacyServer
+    LegacyClient
+    ContextServer
+    ContextClient
+    Json
+    Toml
+    Yaml
+    Csv
+    Text
+    JsonModel
+    Model
+    XmlModel
+    Project
+    Ignore
+}
+
+/// The names of the kinds in `syncRules`.
+const USES: [(str, Kind); 18] = [
+    ("serverScript", .Server), ("clientScript", .Client), ("moduleScript", .Module), ("pluginScript", .Plugin)
+    ("legacyServerScript", .LegacyServer), ("legacyClientScript", .LegacyClient), ("runContextServerScript", .ContextServer), ("runContextClientScript", .ContextClient)
+    ("json", .Json), ("toml", .Toml), ("yaml", .Yaml), ("csv", .Csv), ("text", .Text), ("jsonModel", .JsonModel), ("rbxm", .Model), ("rbxmx", .XmlModel)
+    ("project", .Project), ("ignore", .Ignore)
+]
+
+/// What the end of a name says of a file. The first that fits counts.
+const ENDS: [(str, Kind); 24] = [
+    (".server.luau", .Server), (".server.lua", .Server), (".client.luau", .Client), (".client.lua", .Client), (".plugin.luau", .Plugin), (".plugin.lua", .Plugin)
+    (".luau", .Module), (".lua", .Module)
+    (".project.json", .Project), (".project.jsonc", .Project), (".model.json", .JsonModel), (".model.jsonc", .JsonModel), (".meta.json", .Ignore), (".meta.jsonc", .Ignore)
+    (".json", .Json), (".jsonc", .Json), (".toml", .Toml), (".yaml", .Yaml), (".yml", .Yaml), (".csv", .Csv), (".txt", .Text), (".rbxmx", .XmlModel), (".rbxm", .Model)
+    ("", .Ignore)
+]
+
+fn SyncRule.of(v: std.json.Value) -> SyncRule fails { place.Wrong } {
+    let .Some(pattern) = field(v, "pattern")? else { fail place.Wrong { text: "one of the syncRules has no pattern" } }
+    let use = field(v, "use")? ?? ""
+    let except: Option<Glob> = if field(v, "exclude")? is .Some(text) { .Some(glob(text)?) } else { .None }
+    for (name, kind) in USES {
+        if name == use { return SyncRule { glob: glob(pattern)?, except: move except, kind, suffix: field(v, "suffix")? } }
+    }
+    fail place.Wrong { text: "one of the syncRules has no use, or one that Rojo does not know: $use" }
+}
+
+/// A text of an object that may be missing.
+priv fn field(v: std.json.Value, key: str) -> Option<str> fails { place.Wrong } {
+    let .Some(x) = v.get_view(key) else { return .None }
+    if x.is_null() { .None } else { .Some(text_of(x, key)?) }
+}
+
+/// What a `path` seen from `home` is, when it begins there.
+priv fn seen_from(home: str, path: str) -> Option<view str> {
+    if home == "/" { return .Some(path[1..]) }
+    if path.starts_with(home) && path.len() > home.len() && path.byte(home.len()) == '/' { .Some(path[home.len() + 1..]) } else { .None }
+}
+
+/// Whether a file or folder is left out of the folder that it is in.
+fn Rules.ignores(r: Rules, path: str) -> bool {
+    let i = r.ignored.len()
+    while i > 0 {
+        i -= 1
+        if seen_from(r.ignored[i].home, path) is .Some(seen) && r.ignored[i].glob.fits(seen) { return !r.ignored[i].is_kept }
+    }
+    false
+}
+
+/// What the file `name` at `path` is read as, and the name of its instance.
+fn Rules.kind_of(r: Rules, path: str, name: str) -> (Kind, str) {
+    if r.sync.len() > 0 && seen_from(r.home, path) is .Some(seen) {
+        for rule in r.sync {
+            if !rule.glob.fits(seen) || (rule.except is .Some(except) && except.fits(seen)) { continue }
+            let .Some(suffix) = rule.suffix else { return (rule.kind, stem(name).to_owned()) }
+            return (rule.kind, if name.ends_with(suffix) { name[..name.len() - suffix.len()].clone() } else { name.clone() })
+        }
+    }
+    for (end, kind) in ENDS {
+        if !name.ends_with(end) { continue }
+        // `.server.luau` names nothing, and `.luau` itself.
+        let has_two = end.len() > 1 && (end.contains("json") || (try end.find_from(".", 1)).is_ok())
+        return (kind, if has_two { name[..name.len() - end.len()].clone() } else { stem(name).to_owned() })
+    }
+    (.Ignore, "")
+}
+
+/// A name without its last extension. `.a` has none.
+priv fn stem(name: str) -> view str {
+    let i = name.len()
+    while i > 1 {
+        i -= 1
+        if name.byte(i) == '.' { return name[..i] }
+    }
+    name[..]
+}

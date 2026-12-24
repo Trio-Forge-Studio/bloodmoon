@@ -3,6 +3,77 @@ namespace place.files
 /// The value that a project file or a model says for the property `name` of a `class`: in full, or as short as
 /// Rojo allows where it knows what kind the property has.
 pub fn resolve(class: str, name: str, v: std.json.Value, mut kit: place.Kit) -> place.Value fails { place.Wrong } {
-    let _ = class.len() + name.len()
-    place.from_json(v, mut kit.pool)?
+    // In full it may be of any kind, for any property.
+    if (try place.from_json(v, mut kit.pool)).ok() is .Some(full) { return full }
+    let .Some(known) = kit.data.described(class, name) else {
+        fail place.Wrong { text: "$class has no property $name that Bloodmoon knows, so its value has to say its kind, such as {\"String\": \"a\"}" }
+    }
+    match known.kind {
+        .Enum(of) => item_of(of, v)?
+        .Value(kind) => short(kind, v, mut kit.pool) catch { place.Wrong { text } => fail place.Wrong { text: "$class.$name: $text" } }
+    }
+}
+
+/// The value that a project file or a model says for an attribute.
+pub fn attribute_of(v: std.json.Value, mut kit: place.Kit) -> place.Value fails { place.Wrong } {
+    match v {
+        .Bool(b) => .Bool(b)
+        .Str(text) => .String(text.clone())
+        .Number(_) => .Float64(number_in(v)?)
+        .Object { .. } => place.from_json(v, mut kit.pool)?
+        _ => fail place.Wrong { text: "nothing tells what kind it is, as {\"Vector3\": [1, 2, 3]} would" }
+    }
+}
+
+/// The attributes of an object, by name.
+pub fn attributes_of(all: std.json.Value, mut kit: place.Kit) -> Vec<place.Property> fails { place.Wrong } {
+    let .Object { keys, values } = all else { fail place.Wrong { text: "attributes should be an object" } }
+    let out: Vec<place.Property> = []
+    for i in 0..keys.len() {
+        let value = attribute_of(values[i], mut kit) catch { place.Wrong { text } => fail place.Wrong { text: "the attribute ${keys[i]}: $text" } }
+        out.push(place.Property { name: keys[i].clone(), value: move value })
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+
+priv fn item_of(name: str, v: std.json.Value) -> place.Value fails { place.Wrong } {
+    if v is .Str(item) && place.enum_item(name, item) is .Some(n) { return .Enum(n) }
+    let known: Vec<str> = []
+    for (item, _) in place.enum_items(name) ?? [] { known.push(item.clone()) }
+    known.sort()
+    let more = if known.len() > 9 { ", or ${known.len() - 9} more" } else { "" }
+    known.truncate(9)
+    fail place.Wrong { text: "expected an item of the enum $name, such as ${std.text.join(known, ", ")}$more, got ${v.encode()}" }
+}
+
+/// A value of the kind `kind`, without its name.
+priv fn short(kind: str, v: std.json.Value, mut pool: place.Pool) -> place.Value fails { place.Wrong } {
+    match kind {
+        "Bool" | "String" | "ContentId" | "Float32" | "Float64" | "Vector2" | "Vector3" | "Color3" | "Tags" | "Attributes" | "Font" => place.of_kind(kind, v, mut pool)?
+        "MaterialColors" if v.len() > 0 => place.of_kind(kind, v, mut pool)?
+        "Content" => .Content(.Uri(v.as_str() ?? fail place.Wrong { text: "expected a text, got ${v.encode()}" }))
+        "Int32" => .Int32(number_in(v)?.to_i32_sat())
+        "Int64" => .Int64(whole_of(number_in(v)?))
+        "CFrame" => {
+            let .List { items } = v else { fail place.Wrong { text: "expected a list of 12 numbers, got ${v.encode()}" } }
+            if items.len() != 12 { fail place.Wrong { text: "expected 12 numbers, got ${items.len()}" } }
+            let n: Vec<f32> = []
+            for item in items.view_of() { n.push(number_in(item)?.to_f32()) }
+            .CFrame(place.CFrame { at: three(n, 0), x: three(n, 3), y: three(n, 6), z: three(n, 9) })
+        }
+        "Ref" => fail place.Wrong { text: "an attribute named Rojo_Target_ and this name can refer to an instance, a property cannot" }
+        _ => fail place.Wrong { text: "a $kind has to say its kind: {\"$kind\": ...}" }
+    }
+}
+
+priv fn number_in(v: std.json.Value) -> f64 fails { place.Wrong } { v.as_f64() ?? fail place.Wrong { text: "expected a number, got ${v.encode()}" } }
+
+priv fn three(n: [f32], i: u64) -> place.Vector3 { place.Vector3 { x: n[i], y: n[i + 1], z: n[i + 2] } }
+
+/// Without its fraction, and no further than 64 bits go.
+priv fn whole_of(x: f64) -> i64 {
+    if x >= 9223372036854775807.0 { return std.i64.MAX }
+    if x <= -9223372036854775808.0 { return std.i64.MIN }
+    x.to_i64()
 }

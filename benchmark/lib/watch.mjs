@@ -66,7 +66,7 @@ function treeCpu(root) {
 // How long a watcher is left alone to see what it costs while it waits.
 const IDLE_SECONDS = 30;
 
-export async function watchRuns({ compilers, projects, variant, edits, runs, originals, slot = (_k, _l, fn) => fn() }) {
+export async function watchRuns({ compilers, projects, variant, edits, runs, originals, slot = (_k, _l, fn) => fn(), kinds = ["leaf", "hub", "hubType"] }) {
 	const results = [];
 	for (const c of compilers) await slot("measure", `${variant} ${c.id} watch mode`, () => watchOne(c));
 	return results;
@@ -100,7 +100,7 @@ export async function watchRuns({ compilers, projects, variant, edits, runs, ori
 			["leaf", edits.leaf, leafOut, false, 100],
 			["hub", edits.hub, hubOut, false, 100],
 			["hubType", edits.hub, hubOut, true, 200],
-		]) {
+		].filter(([edit]) => kinds.includes(edit))) {
 			const times = [];
 			for (let r = 0; r < runs; r++) {
 				const n = base + r;

@@ -25,6 +25,12 @@ pub struct Site {
     pub wanted: u32
 }
 
+/// What is known of the type parameters of a call at some point.
+pub struct Early {
+    pub found: Vec<Found>
+    pub back: Option<Swap>
+}
+
 /// The type parameters of one call.
 pub struct Inference {
     pub found: Vec<Found>
@@ -36,6 +42,9 @@ pub struct Inference {
     pub skipped: bool = false
     /// What the place of the call says about its type parameters.
     pub back: Option<Swap> = .None
+    /// The first generic call in its arguments sees this and what is found by then. So do the
+    /// others, for what they ask of their own arguments.
+    pub early: Option<Early> = .None
     /// Type parameters of the arguments that the result keeps.
     pub extra: Vec<u32> = []
     pub sites: Vec<Site> = []
@@ -53,6 +62,8 @@ pub struct Inferring {
     /// What the next call opened is `within`.
     pub walking: Option<Rel> = .None
     pub calls: Map<u32, Resolved> = Map.new()
+    /// The nodes of the calls whose signature is being chosen, the innermost last.
+    pub choosing: Vec<u32> = []
     /// By function node: the type it has whatever is asked of it, once it was given one.
     pub settled: Map<u32, u32> = Map.new()
     /// Parameters that got no type from anywhere.
@@ -408,9 +419,12 @@ pub fn Checker.waits_on_call(mut c: Checker, a: syntax.Ast, wanted: u32) -> bool
 priv fn Checker.waits_in_part(mut c: Checker, a: syntax.Ast, wanted: u32) -> bool {
     if c.i.at is .None { return false }
     let whole = c.want_for(a, wanted, false)
-    for part in c.t.parts(whole) {
+    // Functions are told what the arguments say before what the place of the call does.
+    let parts = c.t.parts(wanted)
+    parts.append_copy(c.t.parts(whole))
+    for part in parts {
         for t in c.t.members_of(part) {
-            if c.t.kinds[t] is .Param { .. } | .Access { .. } { return true }
+            if c.t.kinds[t] is .Param { .. } | .Access { .. } | .Cond { .. } { return true }
         }
     }
     false
@@ -447,6 +461,13 @@ pub fn Checker.members_wanted(mut c: Checker, a: syntax.Ast, wanted: u32, as_sig
     if !c.has_waiting(given) { return given }
     let out: Vec<u32> = []
     for p in c.t.parts(given) {
+        let kind = c.t.kinds[p].clone()
+        if kind is .Inter(members) && c.has_waiting(p) {
+            let known: Vec<u32> = []
+            for m in members { known.push(if c.t.is_waiting(m) && !c.is_generic_mapped(a, m) { c.apparent(a, m) } else { m }) }
+            out.push(c.t.intersection(known))
+            continue
+        }
         let bound = if c.t.is_waiting(p) { c.base_bound(a, p) ?? p } else { p }
         // What is known of a tuple is more than the array it can be used as.
         out.push(if c.t.is_waiting(p) && !(c.t.kinds[bound] is .Tuple { .. }) { c.apparent(a, p) } else { bound })
