@@ -1,0 +1,317 @@
+namespace format
+
+// Types, and the members of interfaces and object types; see `convert.blood`.
+
+/// The type `ty` with its `:` or `=>`, as child `key`.
+pub fn Conv.annotation(mut c: Conv, a: syntax.Ast, key: Key, ty: u32) -> u32 fails { Unsupported } {
+    let i = tok_from(a, a.nodes[ty].start) - 1
+    // A `|` before the only member of a union is not part of our node.
+    while a.tokens[i].tok is .Pipe | .Amp { i -= 1 }
+    let kid = c.kid(a, .TypeAnnotation, ty)?
+    let made = c.make(a, .TSTypeAnnotation, (a.tokens[i].start, a.nodes[ty].end), [kid])
+    c.put(key, made)
+}
+
+/// `<A, B>` after a name or an expression; nothing for no arguments.
+pub fn Conv.type_args(mut c: Conv, a: syntax.Ast, key: Key, args: [u32]) -> u32 fails { Unsupported } {
+    if args.len() == 0 { return 0 }
+    c.angled(a, .TSTypeParameterInstantiation, key, args)?
+}
+
+pub fn Conv.type_params(mut c: Conv, a: syntax.Ast, ids: syntax.Ids) -> u32 fails { Unsupported } {
+    if ids.len() == 0 { return 0 }
+    c.angled(a, .TSTypeParameterDeclaration, .TypeParameters, a.list(ids))?
+}
+
+priv fn Conv.angled(mut c: Conv, a: syntax.Ast, kind: Kind, key: Key, items: [u32]) -> u32 fails { Unsupported } {
+    let kids: Vec<u32> = []
+    c.each(a, .Params, items, mut kids)?
+    let open = tok_from(a, a.nodes[items[0]].start) - 1
+    while a.tokens[open].tok is .Pipe | .Amp { open -= 1 }
+    let close = tok_from(a, a.nodes[items[items.len() - 1]].end)
+    if a.tokens[close].tok == syntax.Tok.Comma { close += 1 }
+    let made = c.make(a, kind, (a.tokens[open].start, a.tokens[close].end), kids)
+    c.put(key, made)
+}
+
+/// What a class implements or an interface extends: a name as an expression.
+pub fn Conv.heritage(mut c: Conv, a: syntax.Ast, kind: Kind, key: Key, id: u32) -> u32 fails { Unsupported } {
+    let of: u32 = 0
+    let types: u32 = 0
+    match a.nodes[id].data {
+        .TName { args, .. } => {
+            of = c.named(a, .Identifier, span(a, tok_from(a, a.nodes[id].start)))
+            types = c.type_args(a, .TypeArguments, args)?
+        }
+        .TQualified { space, args, .. } => {
+            let object = c.kid(a, .Object, space)?
+            let name = c.name_after(a, a.nodes[space].end)
+            let _ = c.put(.Property, name)
+            of = c.make(a, .MemberExpression, (a.nodes[space].start, c.tree.end(name)), [object, name])
+            types = c.type_args(a, .TypeArguments, args)?
+        }
+        _ => { fail lost(a.nodes[id].start) }
+    }
+    let _ = c.put(.Expression, of)
+    let made = c.make(a, kind, place(a, id), [of, types])
+    c.put(key, made)
+}
+
+/// `A.B.C` where only names can stand.
+pub fn Conv.entity(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let .Member { object, .. } = a.nodes[id].data else { return c.node(a, id)? }
+    let left = c.entity(a, object)?
+    c.qualified(a, left, a.nodes[object].end)
+}
+
+/// `left.name`, whose `.` comes after `from`.
+priv fn Conv.qualified(mut c: Conv, a: syntax.Ast, left: u32, from: u32) -> u32 {
+    let _ = c.put(.Left, left)
+    let name = c.name_after(a, from)
+    let _ = c.put(.Right, name)
+    c.make(a, .TSQualifiedName, (c.tree.start(left), c.tree.end(name)), [left, name])
+}
+
+/// The type a single word stands for.
+priv fn keyword(name: str) -> Option<Kind> {
+    match name {
+        "any" => .Some(.TSAnyKeyword)
+        "bigint" => .Some(.TSBigIntKeyword)
+        "boolean" => .Some(.TSBooleanKeyword)
+        "never" => .Some(.TSNeverKeyword)
+        "number" => .Some(.TSNumberKeyword)
+        "object" => .Some(.TSObjectKeyword)
+        "string" => .Some(.TSStringKeyword)
+        "symbol" => .Some(.TSSymbolKeyword)
+        "undefined" => .Some(.TSUndefinedKeyword)
+        "unknown" => .Some(.TSUnknownKeyword)
+        "void" => .Some(.TSVoidKeyword)
+        _ => .None
+    }
+}
+
+pub fn Conv.type_node(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .TypeParam { name, bound, fallback, is_const, is_out, is_in } => {
+            let to = c.kid(a, .Name, name)?
+            let limit = c.maybe(a, .Constraint, bound)?
+            let other = c.maybe(a, .Default, fallback)?
+            let made = c.make(a, .TSTypeParameter, at, [to, limit, other])
+            c.flag(made, CONST, is_const)
+            c.flag(made, OUT, is_out)
+            c.flag(made, IN, is_in)
+            made
+        }
+        .TName { name, args } => {
+            if args.len() == 0 && keyword(name) is .Some(kind) { return c.make(a, kind, at, []) }
+            let of = c.named(a, .Identifier, span(a, tok_from(a, at.0)))
+            let _ = c.put(.TypeName, of)
+            let types = c.type_args(a, .TypeArguments, args)?
+            c.make(a, .TSTypeReference, at, [of, types])
+        }
+        .TQualified { space, args, .. } => {
+            let left = c.entity(a, space)?
+            let of = c.qualified(a, left, a.nodes[space].end)
+            let _ = c.put(.TypeName, of)
+            let types = c.type_args(a, .TypeArguments, args)?
+            c.make(a, .TSTypeReference, at, [of, types])
+        }
+        .TArray(elem) => {
+            let kid = c.kid(a, .ElementType, elem)?
+            c.make(a, .TSArrayType, at, [kid])
+        }
+        .TTuple(items) => {
+            let kids: Vec<u32> = []
+            c.each(a, .ElementTypes, items, mut kids)?
+            c.make(a, .TSTupleType, at, kids)
+        }
+        .TElem { name, ty, opt, rest } => c.tuple_item(a, at, name != "", ty, opt, rest)?
+        .TUnion(items) => {
+            let kids: Vec<u32> = []
+            c.each(a, .Types, items, mut kids)?
+            c.make(a, .TSUnionType, at, kids)
+        }
+        .TInter(items) => {
+            let kids: Vec<u32> = []
+            c.each(a, .Types, items, mut kids)?
+            c.make(a, .TSIntersectionType, at, kids)
+        }
+        .TFunc(func) => c.signature(a, .TSFunctionType, at, func)?
+        .TNew { func, is_abstract } => {
+            let made = c.signature(a, .TSConstructorType, at, func)?
+            c.flag(made, ABSTRACT, is_abstract)
+            made
+        }
+        .TObject(members) => {
+            let kids: Vec<u32> = []
+            c.each(a, .Members, members, mut kids)?
+            c.make(a, .TSTypeLiteral, at, kids)
+        }
+        .TLit(expr) => {
+            if a.nodes[expr].data is .Null { return c.make(a, .TSNullKeyword, at, []) }
+            let kid = c.kid(a, .Literal, expr)?
+            c.make(a, .TSLiteralType, at, [kid])
+        }
+        .TKeyof(ty) | .TReadonly(ty) | .TUnique(ty) => {
+            let kid = c.kid(a, .TypeAnnotation, ty)?
+            let made = c.make(a, .TSTypeOperator, at, [kid])
+            c.call_it(made, span(a, tok_from(a, at.0)))
+            made
+        }
+        .TTypeof { expr, args } => {
+            let of = c.entity(a, expr)?
+            let _ = c.put(.ExprName, of)
+            let types = c.type_args(a, .TypeArguments, args)?
+            c.make(a, .TSTypeQuery, at, [of, types])
+        }
+        .TThis => c.make(a, .TSThisType, at, [])
+        .TIndex { object, index } => {
+            let of = c.kid(a, .ObjectType, object)?
+            let by = c.kid(a, .IndexType, index)?
+            c.make(a, .TSIndexedAccessType, at, [of, by])
+        }
+        .TCond { check, bound, yes, no } => {
+            let kids: Vec<u32> = [c.kid(a, .CheckType, check)?]
+            kids.push(c.kid(a, .ExtendsType, bound)?)
+            kids.push(c.kid(a, .TrueType, yes)?)
+            kids.push(c.kid(a, .FalseType, no)?)
+            c.make(a, .TSConditionalType, at, kids)
+        }
+        .TInfer(param) => {
+            let kid = c.kid(a, .TypeParameter, param)?
+            c.make(a, .TSInferType, at, [kid])
+        }
+        .TMapped { param, renamed, ty, readonly, opt } => {
+            let .TypeParam { name, bound: .Some(over), .. } = a.nodes[param].data else { fail lost(at.0) }
+            let kids: Vec<u32> = [c.kid(a, .Key, name)?]
+            kids.push(c.kid(a, .Constraint, over)?)
+            kids.push(c.maybe(a, .NameType, renamed)?)
+            if ty is .Some(given) { kids.push(c.kid(a, .TypeAnnotation, given)?) }
+            let made = c.make(a, .TSMappedType, at, kids)
+            let first = tok_from(a, at.0) + 1
+            if readonly == syntax.Change.Remove {
+                c.flag(made, READONLY_MINUS, true)
+            } else if readonly == syntax.Change.Add {
+                c.flag(made, if a.tokens[first].tok == syntax.Tok.Plus { READONLY_PLUS } else { READONLY }, true)
+            }
+            // Behind the `]`.
+            let last = tok_from(a, a.nodes[renamed ?? over].end) + 1
+            if opt == syntax.Change.Remove {
+                c.flag(made, OPTIONAL_MINUS, true)
+            } else if opt == syntax.Change.Add {
+                c.flag(made, if a.tokens[last].tok == syntax.Tok.Plus { OPTIONAL_PLUS } else { OPTIONAL }, true)
+            }
+            made
+        }
+        .TTpl { items, .. } => {
+            let kids: Vec<u32> = [c.template_text(a, tok_from(a, at.0))]
+            for item in items { kids.push(c.template_text(a, tok_from(a, a.nodes[item].end))) }
+            c.each(a, .Types, items, mut kids)?
+            c.make(a, .TSTemplateLiteralType, at, kids)
+        }
+        .TImport { path, names, args, is_typeof } => {
+            let source = c.kid(a, .Source, path)?
+            let name: u32 = 0
+            for one in names {
+                let word = c.node(a, one)?
+                if name == 0 {
+                    name = word
+                } else {
+                    let _ = c.put(.Left, name)
+                    let _ = c.put(.Right, word)
+                    name = c.make(a, .TSQualifiedName, (c.tree.start(name), c.tree.end(word)), [name, word])
+                }
+            }
+            let _ = c.put(.Qualifier, name)
+            let types = c.type_args(a, .TypeArguments, args)?
+            let first = tok_from(a, at.0) + if is_typeof { 1 } else { 0 }
+            let made = c.make(a, .TSImportType, (a.tokens[first].start, at.1), [source, name, types])
+            if !is_typeof { return made }
+            let _ = c.put(.ExprName, made)
+            c.make(a, .TSTypeQuery, at, [made])
+        }
+        .TPred { ty, .. } => c.predicate(a, at, .Some(ty), false)?
+        .TAsserts { ty, .. } => c.predicate(a, at, ty, true)?
+        .TParen(ty) => c.node(a, ty)?
+        .MField { key, opt, ty, .. } => {
+            let kids: Vec<u32> = [c.kid(a, .Key, key)?]
+            if ty is .Some(given) { kids.push(c.annotation(a, .TypeAnnotation, given)?) }
+            let made = c.make(a, .TSPropertySignature, at, kids)
+            c.flag(made, marks(a, at.0, a.nodes[key].start), true)
+            c.flag(made, OPTIONAL, opt)
+            c.flag(made, COMPUTED, is_computed(a, key))
+            made
+        }
+        .MMethod { key, opt, func } => c.method_signature(a, id, key, func, opt, false)?
+        .MAccessor { key, func, .. } => c.method_signature(a, id, key, func, false, true)?
+        .MCall(func) => c.signature(a, .TSCallSignatureDeclaration, at, func)?
+        .MNew(func) => c.signature(a, .TSConstructSignatureDeclaration, at, func)?
+        .MIndex { key, value, .. } => {
+            let open = tok_from(a, at.0)
+            while a.tokens[open].tok != syntax.Tok.LBracket { open += 1 }
+            if a.nodes[key].start == a.nodes[key].end || a.tokens[open + 2].tok != syntax.Tok.Colon { fail lost(at.0) }
+            let ty = c.annotation(a, .TypeAnnotation, key)?
+            let param = c.make(a, .Identifier, (a.tokens[open + 1].start, a.nodes[key].end), [ty])
+            c.call_it(param, span(a, open + 1))
+            let _ = c.put(.Parameters, param)
+            let to = c.annotation(a, .TypeAnnotation, value)?
+            let made = c.make(a, .TSIndexSignature, at, [param, to])
+            c.flag(made, marks(a, at.0, a.tokens[open].start), true)
+            made
+        }
+        _ => { fail lost(at.0) }
+    }
+}
+
+priv fn Conv.signature(mut c: Conv, a: syntax.Ast, kind: Kind, at: (u32, u32), func: u32) -> u32 fails { Unsupported } {
+    let kids: Vec<u32> = []
+    c.function_parts(a, func, mut kids)?
+    c.make(a, kind, at, kids)
+}
+
+priv fn Conv.method_signature(mut c: Conv, a: syntax.Ast, id: u32, key: u32, func: u32, opt: bool, accessor: bool) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    let kids: Vec<u32> = [c.kid(a, .Key, key)?]
+    c.function_parts(a, func, mut kids)?
+    let made = c.make(a, .TSMethodSignature, at, kids)
+    if accessor { c.call_it(made, span(a, tok_from(a, at.0))) }
+    c.flag(made, marks(a, at.0, a.nodes[key].start), true)
+    c.flag(made, OPTIONAL, opt)
+    c.flag(made, COMPUTED, is_computed(a, key))
+    made
+}
+
+priv fn Conv.tuple_item(mut c: Conv, a: syntax.Ast, at: (u32, u32), labeled: bool, ty: u32, opt: bool, rest: bool) -> u32 fails { Unsupported } {
+    let first = tok_from(a, at.0) + if rest { 1 } else { 0 }
+    let made: u32 = 0
+    if labeled {
+        let label = c.named(a, .Identifier, span(a, first))
+        let _ = c.put(.Label, label)
+        let of = c.kid(a, .ElementType, ty)?
+        made = c.make(a, .TSNamedTupleMember, (a.tokens[first].start, at.1), [label, of])
+        c.flag(made, OPTIONAL, opt)
+    } else {
+        made = c.kid(a, .TypeAnnotation, ty)?
+        if opt { made = c.make(a, .TSOptionalType, (a.tokens[first].start, at.1), [made]) }
+    }
+    if !rest { return made }
+    let _ = c.put(.TypeAnnotation, made)
+    c.make(a, .TSRestType, at, [made])
+}
+
+/// `name is T`, `asserts name is T` or `asserts name`.
+priv fn Conv.predicate(mut c: Conv, a: syntax.Ast, at: (u32, u32), ty: Option<u32>, asserts: bool) -> u32 fails { Unsupported } {
+    let i = tok_from(a, at.0) + if asserts { 1 } else { 0 }
+    let name = if tok_is(a, i, "this") { c.make(a, .TSThisType, span(a, i), []) } else { c.named(a, .Identifier, span(a, i)) }
+    let _ = c.put(.ParameterName, name)
+    let to: u32 = 0
+    if ty is .Some(given) {
+        let kid = c.kid(a, .TypeAnnotation, given)?
+        to = c.make(a, .TSTypeAnnotation, (c.tree.start(kid), c.tree.end(kid)), [kid])
+        let _ = c.put(.TypeAnnotation, to)
+    }
+    let made = c.make(a, .TSTypePredicate, at, [name, to])
+    c.flag(made, ASSERTS, asserts)
+    made
+}

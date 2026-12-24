@@ -1,0 +1,144 @@
+namespace format
+
+// Classes, their members, and enum members; see `convert.blood`.
+
+/// `@expr`, whose place begins at the `@`.
+pub fn Conv.decorator(mut c: Conv, a: syntax.Ast, expr: u32) -> u32 fails { Unsupported } {
+    let kid = c.kid(a, .Expression, expr)?
+    let made = c.make(a, .Decorator, (a.tokens[tok_from(a, a.nodes[expr].start) - 1].start, a.nodes[expr].end), [kid])
+    c.put(.Decorators, made)
+}
+
+pub fn Conv.class_like(mut c: Conv, a: syntax.Ast, id: u32, at: (u32, u32)) -> u32 fails { Unsupported } {
+    let .Class { name, type_params, base, implements, members, decorators, is_expr, mods } = a.nodes[id].data else { fail lost(at.0) }
+    let kids: Vec<u32> = []
+    // Where the last thing before the `{` ends.
+    let from = at.0
+    for one in a.list(decorators) {
+        kids.push(c.decorator(a, one)?)
+        from = std.num.max(from, a.nodes[one].end)
+    }
+    let word = tok_from(a, from)
+    while !tok_is(a, word, "class") { word += 1 }
+    from = a.tokens[word].end
+    if name is .Some(given) {
+        kids.push(c.kid(a, .Id, given)?)
+        from = a.nodes[given].end
+    }
+    let params = c.type_params(a, type_params)?
+    kids.push(params)
+    if params != 0 { from = c.tree.end(params) }
+    if base is .Some(given) && a.nodes[given].data is .Extends { expr, type_args } {
+        kids.push(c.kid(a, .SuperClass, expr)?)
+        kids.push(c.type_args(a, .SuperTypeArguments, type_args)?)
+        from = a.nodes[given].end
+    }
+    for one in a.list(implements) {
+        kids.push(c.heritage(a, .TSClassImplements, .Implements, one)?)
+        from = std.num.max(from, a.nodes[one].end)
+    }
+    let inner: Vec<u32> = []
+    c.each(a, .Body, members, mut inner)?
+    let body = c.make(a, .ClassBody, (a.tokens[tok_from(a, from)].start, at.1), inner)
+    kids.push(c.put(.Body, body))
+    let made = c.make(a, if is_expr { Kind.ClassExpression } else { Kind.ClassDeclaration }, at, kids)
+    c.flag(made, ABSTRACT, mods.is_abstract)
+    made
+}
+
+pub fn Conv.class_part(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Class { .. } => c.class_like(a, id, at)?
+        .StaticBlock(body) => {
+            let .Block(stmts) = a.nodes[body].data else { fail lost(at.0) }
+            let kids = c.body(a, stmts, false)?
+            c.make(a, .StaticBlock, at, kids)
+        }
+        .EnumMember { key, init } => {
+            if is_computed(a, key) { fail Unsupported { at: a.nodes[key].start, text: "Computed property names are not allowed in enums." } }
+            let to = c.kid(a, .Id, key)?
+            let value = c.maybe(a, .Initializer, init)?
+            c.make(a, .TSEnumMember, at, [to, value])
+        }
+        .CField { key, opt, ty, init, decorators, mods, definite } => {
+            let kids: Vec<u32> = []
+            let from = at.0
+            for one in decorators {
+                kids.push(c.decorator(a, one)?)
+                from = a.nodes[one].end
+            }
+            let flags = marks(a, from, a.nodes[key].start)
+            kids.push(c.kid(a, .Key, key)?)
+            if ty is .Some(given) { kids.push(c.annotation(a, .TypeAnnotation, given)?) }
+            kids.push(c.maybe(a, .Value, init)?)
+            let kind: Kind = if mods.accessor {
+                if mods.is_abstract { .TSAbstractAccessorProperty } else { .AccessorProperty }
+            } else if mods.is_abstract {
+                .TSAbstractPropertyDefinition
+            } else {
+                .PropertyDefinition
+            }
+            let made = c.make(a, kind, at, kids)
+            c.flag(made, flags & ~(ABSTRACT | ASYNC), true)
+            c.flag(made, OPTIONAL, opt)
+            c.flag(made, DEFINITE, definite)
+            c.flag(made, COMPUTED, is_computed(a, key))
+            made
+        }
+        .CMethod { key, opt, func, decorators, mods } => {
+            let made = c.method_of(a, id, key, func, if mods.is_abstract { .TSAbstractMethodDefinition } else { .MethodDefinition }, decorators)?
+            c.flag(made, OPTIONAL, opt)
+            made
+        }
+        .Accessor { key, func, mods, decorators, .. } => c.method_of(a, id, key, func, if mods.is_abstract { .TSAbstractMethodDefinition } else { .MethodDefinition }, decorators)?
+        .Ctor { func, .. } => {
+            let word = tok_from(a, at.0)
+            while !(a.tokens[word + 1].tok is .LParen | .Lt) { word += 1 }
+            let to = if a.tokens[word].tok == syntax.Tok.Str { c.make(a, .StringLiteral, span(a, word), []) } else { c.named(a, .Identifier, span(a, word)) }
+            let _ = c.put(.Key, to)
+            let value = c.method_value(a, func, a.tokens[word].end)?
+            let made = c.make(a, .MethodDefinition, at, [to, value])
+            c.call_it(made, span(a, word))
+            c.flag(made, marks(a, at.0, a.tokens[word].start) & (PUBLIC | PRIVATE | PROTECTED), true)
+            made
+        }
+        _ => { fail lost(at.0) }
+    }
+}
+
+pub fn Conv.method(mut c: Conv, a: syntax.Ast, id: u32, key: u32, func: u32, kind: Kind) -> u32 fails { Unsupported } { c.method_of(a, id, key, func, kind, [])? }
+
+/// `key() { ... }` in a class or an object literal, or a getter or setter.
+priv fn Conv.method_of(mut c: Conv, a: syntax.Ast, id: u32, key: u32, func: u32, kind: Kind, decorators: [u32]) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    let kids: Vec<u32> = []
+    let from = at.0
+    for one in decorators {
+        kids.push(c.decorator(a, one)?)
+        from = a.nodes[one].end
+    }
+    kids.push(c.kid(a, .Key, key)?)
+    kids.push(c.method_value(a, func, a.nodes[key].end)?)
+    let made = c.make(a, kind, at, kids)
+    let before = tok_from(a, a.nodes[key].start)
+    let accessor = before > 0 && a.tokens[before - 1].start >= from && (tok_is(a, before - 1, "get") || tok_is(a, before - 1, "set"))
+    if accessor { c.call_it(made, span(a, before - 1)) }
+    c.flag(made, marks(a, from, a.nodes[key].start) & ~(ASYNC | ABSTRACT), kind != Kind.Property)
+    c.flag(made, COMPUTED, is_computed(a, key))
+    c.flag(made, METHOD, kind == Kind.Property && !accessor)
+    made
+}
+
+/// The function of a method, from its `(` or `<` on. `from` is where its key ends.
+priv fn Conv.method_value(mut c: Conv, a: syntax.Ast, func: u32, from: u32) -> u32 fails { Unsupported } {
+    let .Func { body, mods, .. } = a.nodes[func].data else { fail lost(from) }
+    let open = tok_from(a, from)
+    if a.tokens[open].tok == syntax.Tok.Question { open += 1 }
+    let kids: Vec<u32> = []
+    c.function_parts(a, func, mut kids)?
+    let made = c.make(a, if body is .None { Kind.TSEmptyBodyFunctionExpression } else { Kind.FunctionExpression }, (a.tokens[open].start, a.nodes[func].end), kids)
+    c.flag(made, ASYNC, mods.is_async)
+    c.flag(made, GENERATOR, mods.is_gen)
+    c.put(.Value, made)
+}

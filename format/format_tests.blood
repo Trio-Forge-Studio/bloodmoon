@@ -1,0 +1,43 @@
+namespace format
+
+// The files of golden/format/ against what Prettier made of them (`node golden/format.mjs --refresh`).
+
+test "files come out as Prettier writes them" {
+    provide { std.sys.Host } {
+        let wrong: Vec<str> = []
+        for name in ["statements.ts", "expressions.ts", "types.ts", "comments.ts", "elements.tsx", "no_semi.ts", "other_options.tsx"] {
+            let text = std.sys.Fs.read_text("golden/format/$name")?
+            let options = Options {}
+            if text.starts_with("// with: ") {
+                let end = std.text.find(text, "\n")?
+                options = options_of(text[9..end]) ?? options
+            }
+            if format_source(name, text, options) != std.sys.Fs.read_text("golden/format/$name.txt")? { wrong.push(name.clone()) }
+            if compare_result(name, text, options) != "" { wrong.push("what $name says") }
+        }
+        assert std.text.join(wrong, ", ") == ""
+    }
+}
+
+/// What `print` says of a small file.
+priv fn formatted(text: str) -> str { format_source("a.ts", text, Options {}) }
+
+test "what cannot be formatted says where" {
+    assert formatted("let = = 1").starts_with("!! ")
+    assert formatted("const a = css`a { }`;").starts_with("!! 13 ")
+}
+
+priv fn same_said(a: str, b: str) -> bool {
+    let .Ok(before) = read("a.ts", a) else { return false }
+    let .Ok(after) = read("a.ts", b) else { return false }
+    difference(before, after) is .None
+}
+
+test "a result that says something else is noticed" {
+    assert same_said("a = 'x' // c", "a = \"x\"; // c\n")
+    assert same_said("({ 'a': 1, b: 0XF })", "({ a: 1, b: 0xf });")
+    assert !same_said("a = b", "a = c")
+    assert !same_said("a - (b - c)", "a - b - c")
+    assert !same_said("a // x", "a")
+    assert !same_said("a?.b.c", "(a?.b).c")
+}

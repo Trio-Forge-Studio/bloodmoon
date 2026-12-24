@@ -1,0 +1,272 @@
+namespace format
+
+// Questions about nodes that several printers ask: `language-js/utilities`.
+
+/// `isMeaningfulEmptyStatement`
+pub fn Tree.is_meaningful_empty(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.EmptyStatement { return false }
+    match t.kind(t.parent(id)) {
+        .IfStatement => t.key(id) is .Consequent | .Alternate
+        .DoWhileStatement | .ForInStatement | .ForOfStatement | .ForStatement | .LabeledStatement | .WhileStatement => t.key(id) == Key.Body
+        _ => false
+    }
+}
+
+/// `isMethod`: a `Property` that is a method, a getter or a setter.
+pub fn Tree.is_method(t: Tree, id: u32) -> bool { t.has(id, METHOD) || t.is_accessor(id) }
+
+/// Whether a member is a getter or a setter.
+pub fn Tree.is_accessor(t: Tree, id: u32) -> bool {
+    let name = t.name(id)
+    name == "get" || name == "set"
+}
+
+/// `isShorthandSpecifier`: `a`, not `a as b`.
+pub fn Tree.is_shorthand_specifier(t: Tree, id: u32) -> bool {
+    let local = t.kid(id, .Local)
+    let kind = t.kind(id)
+    let other: u32 = if kind == Kind.ImportSpecifier { t.kid(id, .Imported) } else if kind == Kind.ExportSpecifier { t.kid(id, .Exported) } else { 0 }
+    other != 0 && t.start(local) == t.start(other) && t.end(local) == t.end(other)
+}
+
+/// `isTsAsConstExpression`
+pub fn Tree.is_as_const(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.TSAsExpression { return false }
+    let ty = t.kid(id, .TypeAnnotation)
+    t.kind(ty) == Kind.TSTypeReference && t.raw(ty) == "const"
+}
+
+/// `isNextLineEmpty(node)`
+pub fn Tree.is_next_line_empty(t: Tree, id: u32) -> bool {
+    let node = t.nodes[id]
+    is_line_after_empty(t.text, node.end) || (node.full_end != node.end && is_line_after_empty(t.text, node.full_end))
+}
+
+/// The arguments of a call, a `new`, an `import()` or `import("x")` as a type.
+pub fn Tree.arguments(t: Tree, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match t.kind(id) {
+        .ImportExpression | .TSImportType => {
+            out.push(t.kid(id, .Source))
+            let options = t.kid(id, .Options)
+            if options != 0 { out.push(options) }
+        }
+        .TSExternalModuleReference => out.push(t.kid(id, .Expression))
+        _ => out.append_copy(t.all(id, .Arguments).to_vec())
+    }
+    out
+}
+
+/// `stripChainElementWrappers`: `id` without `!` and optional chains around it.
+pub fn Tree.strip_chain(t: Tree, id: u32) -> u32 {
+    let at = id
+    while t.kind(at) is .ChainExpression | .TSNonNullExpression { at = t.kid(at, .Expression) }
+    at
+}
+
+/// Where a node stands in its list.
+pub fn Tree.index(t: Tree, id: u32) -> u64 {
+    let list = t.all(t.parent(id), t.key(id))
+    for i in 0..list.len() {
+        if list[i] == id { return i }
+    }
+    0
+}
+
+/// The parent of its parent.
+@inline
+pub fn Tree.grandparent(t: Tree, id: u32) -> u32 { t.parent(t.parent(id)) }
+
+pub fn Kind.is_literal(k: Kind) -> bool { k is .BooleanLiteral | .BigIntLiteral | .NullLiteral | .NumericLiteral | .RegExpLiteral | .StringLiteral }
+
+pub fn Kind.is_jsx_element(k: Kind) -> bool { k is .JSXElement | .JSXFragment }
+
+pub fn Kind.is_class(k: Kind) -> bool { k is .ClassDeclaration | .ClassExpression }
+
+pub fn Kind.is_binaryish(k: Kind) -> bool { k is .BinaryExpression | .LogicalExpression }
+
+pub fn Kind.is_binary_cast(k: Kind) -> bool { k is .TSAsExpression | .TSSatisfiesExpression }
+
+pub fn Kind.is_call_like(k: Kind) -> bool { k is .CallExpression | .NewExpression | .ImportExpression }
+
+pub fn Kind.is_function_expression(k: Kind) -> bool { k is .FunctionExpression | .ArrowFunctionExpression }
+
+pub fn Kind.is_object_type(k: Kind) -> bool { k is .TSTypeLiteral | .TSMappedType }
+
+pub fn Kind.is_export(k: Kind) -> bool { k is .ExportDefaultDeclaration | .ExportNamedDeclaration | .ExportAllDeclaration }
+
+/// `isClassProperty`
+pub fn Kind.is_class_property(k: Kind) -> bool { k is .PropertyDefinition | .AccessorProperty | .TSAbstractPropertyDefinition | .TSAbstractAccessorProperty }
+
+/// `isObjectProperty`
+pub fn Tree.is_object_property(t: Tree, id: u32) -> bool { t.kind(id) == Kind.Property && !t.is_method(id) }
+
+/// `isForXStatementInitializer`: whether a declaration is in the head of a `for`.
+pub fn Tree.is_for_initializer(t: Tree, id: u32) -> bool {
+    match t.kind(t.parent(id)) {
+        .ForStatement => t.key(id) == Key.Init
+        .ForInStatement | .ForOfStatement => t.key(id) == Key.Left
+        _ => false
+    }
+}
+
+/// `isSignedNumericLiteral`: `+1` or `-1`.
+pub fn Tree.is_signed_number(t: Tree, id: u32) -> bool { t.kind(id) == Kind.UnaryExpression && t.name(id) is "+" | "-" && t.kind(t.kid(id, .Argument)) == Kind.NumericLiteral }
+
+/// The length of a text in JavaScript.
+pub fn js_len(s: str) -> u64 {
+    let out: u64 = 0
+    let bytes: [u8] = s
+    for c in bytes {
+        // Every byte that begins a character, and those of four bytes twice.
+        if c < 0x80 || c >= 0xC0 { out += if c >= 0xF0 { 2 } else { 1 } }
+    }
+    out
+}
+
+/// Whether a template has a line break in its text.
+pub fn Tree.template_has_newline(t: Tree, id: u32) -> bool {
+    for quasi in t.all(id, .Quasis) {
+        if t.raw(quasi).contains("\n") { return true }
+    }
+    false
+}
+
+/// `isTemplateOnItsOwnLine`: a template over several lines that begins behind something else.
+pub fn Tree.is_template_on_own_line(t: Tree, id: u32) -> bool {
+    let template: u32 = match t.kind(id) {
+        .TemplateLiteral => id
+        .TaggedTemplateExpression => t.kid(id, .Quasi)
+        _ => 0
+    }
+    template != 0 && t.template_has_newline(template) && !has_newline_before(t.text, t.start(id))
+}
+
+/// `isSimpleType`
+pub fn Tree.is_simple_type(t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    keyword_type(kind) != "" || kind is .TSThisType | .TSLiteralType | .TSTemplateLiteralType || (kind == Kind.TSTypeReference && t.kid(id, .TypeArguments) == 0)
+}
+
+/// The word of a type that is one, or "".
+pub fn keyword_type(k: Kind) -> str {
+    match k {
+        .TSAnyKeyword => "any"
+        .TSBigIntKeyword => "bigint"
+        .TSBooleanKeyword => "boolean"
+        .TSIntrinsicKeyword => "intrinsic"
+        .TSNeverKeyword => "never"
+        .TSNullKeyword => "null"
+        .TSNumberKeyword => "number"
+        .TSObjectKeyword => "object"
+        .TSStringKeyword => "string"
+        .TSSymbolKeyword => "symbol"
+        .TSUndefinedKeyword => "undefined"
+        .TSUnknownKeyword => "unknown"
+        .TSVoidKeyword => "void"
+        _ => ""
+    }
+}
+
+/// `isSimpleCallArgument`: something short, up to `depth` steps deep.
+pub fn Tree.is_simple_argument(t: Tree, given: u32, depth: u32) -> bool {
+    if depth == 0 { return false }
+    let id = t.strip_chain(given)
+    let kind = t.kind(id)
+    if kind == Kind.RegExpLiteral { return width(t.regex_pattern(id)) <= 5 }
+    if kind.is_literal() || kind is .Identifier | .ThisExpression | .Super | .PrivateIdentifier { return true }
+    match kind {
+        .TemplateLiteral => !t.template_has_newline(id) && t.are_simple_arguments(t.all(id, .Expressions), depth - 1)
+        .ObjectExpression => {
+            for property in t.all(id, .Properties) {
+                if t.has(property, COMPUTED) { return false }
+                if t.has(property, SHORTHAND) { continue }
+                let value = t.kid(property, .Value)
+                if value == 0 || !t.is_simple_argument(value, depth - 1) { return false }
+            }
+            true
+        }
+        .ArrayExpression => t.are_simple_arguments(t.all(id, .Elements), depth - 1)
+        .CallExpression | .NewExpression | .ImportExpression => {
+            if kind != Kind.ImportExpression && !t.is_simple_argument(t.kid(id, .Callee), depth) { return false }
+            let list = t.arguments(id)
+            list.len() <= depth.to_u64() && t.are_simple_arguments(list, depth - 1)
+        }
+        .MemberExpression => t.is_simple_argument(t.kid(id, .Object), depth) && t.is_simple_argument(t.kid(id, .Property), depth)
+        .UnaryExpression => t.name(id) is "!" | "-" | "+" | "~" && t.is_simple_argument(t.kid(id, .Argument), depth)
+        .UpdateExpression => t.is_simple_argument(t.kid(id, .Argument), depth)
+        _ => false
+    }
+}
+
+priv fn Tree.are_simple_arguments(t: Tree, list: [u32], depth: u32) -> bool {
+    for id in list {
+        if t.kind(id) != Kind.Hole && !t.is_simple_argument(id, depth) { return false }
+    }
+    true
+}
+
+/// What stands between the slashes of a regular expression.
+pub fn Tree.regex_pattern(t: Tree, id: u32) -> str {
+    let raw = t.raw(id)
+    let end = raw.len() - 1
+    while end > 0 && raw.byte(end) != '/' { end -= 1 }
+    raw[1..end].clone()
+}
+
+/// Whether `id` is `names`, with dots between: `isNodeMatches` for one name.
+pub fn Tree.is_path(t: Tree, id: u32, path: str) -> bool {
+    let at = id
+    let end = path.len()
+    loop {
+        let dot = end
+        while dot > 0 && path.byte(dot - 1) != '.' { dot -= 1 }
+        let word = path[dot..end]
+        if dot == 0 { return t.kind(at) == Kind.Identifier && t.name(at) == word }
+        let property = t.kid(at, .Property)
+        if t.kind(property) != Kind.Identifier || t.name(property) != word { return false }
+        if t.kind(at) == Kind.MemberExpression && !t.has(at, OPTIONAL) && !t.has(at, COMPUTED) { at = t.kid(at, .Object) } else if t.kind(at) == Kind.MetaProperty { at = t.kid(at, .Meta) } else { return false }
+        end = dot - 1
+    }
+}
+
+const TESTS: [str; 26] = [
+    "it", "it.only", "it.skip", "describe", "describe.only", "describe.skip", "test", "test.only", "test.skip", "test.fixme", "test.step", "test.describe",
+    "test.describe.only", "test.describe.skip", "test.describe.fixme", "test.describe.parallel", "test.describe.parallel.only", "test.describe.serial",
+    "test.describe.serial.only", "skip", "xit", "xdescribe", "xtest", "fit", "fdescribe", "ftest"
+]
+
+/// `isTestCall`: `it("name", () => {})` and the like. `parent` is the node around it, or 0.
+pub fn Tree.is_test_call(t: Tree, id: u32, parent: u32) -> bool {
+    if t.kind(id) != Kind.CallExpression || t.has(id, OPTIONAL) { return false }
+    let list = t.all(id, .Arguments)
+    if list.len() == 0 || list.len() > 3 { return false }
+    for arg in list {
+        if t.has_comment(arg, 0) { return false }
+    }
+    let callee = t.kid(id, .Callee)
+    if list.len() == 1 {
+        if t.is_test_wrapper(id) && parent != 0 && t.is_test_call(parent, 0) { return t.kind(list[0]).is_function_expression() }
+        return t.kind(callee) == Kind.Identifier && t.name(callee) is "beforeEach" | "beforeAll" | "afterEach" | "afterAll" && t.is_test_wrapper(list[0])
+    }
+    if !(t.kind(list[0]) is .TemplateLiteral | .StringLiteral) || !t.is_test_callee(callee) { return false }
+    if list.len() == 3 && t.kind(list[2]) != Kind.NumericLiteral { return false }
+    let body = list[1]
+    if t.is_test_wrapper(body) { return true }
+    if list.len() == 2 { return t.kind(body).is_function_expression() }
+    let has_body = t.kind(body) == Kind.FunctionExpression || (t.kind(body) == Kind.ArrowFunctionExpression && t.kind(t.kid(body, .Body)) == Kind.BlockStatement)
+    has_body && t.all(body, .Params).len() <= 1
+}
+
+priv fn Tree.is_test_callee(t: Tree, id: u32) -> bool {
+    for name in TESTS {
+        if t.is_path(id, name) { return true }
+    }
+    false
+}
+
+/// `isAngularTestWrapper`
+priv fn Tree.is_test_wrapper(t: Tree, id: u32) -> bool {
+    let callee = t.kid(id, .Callee)
+    t.kind(id) == Kind.CallExpression && t.kind(callee) == Kind.Identifier && t.name(callee) is "async" | "inject" | "fakeAsync" | "waitForAsync"
+}

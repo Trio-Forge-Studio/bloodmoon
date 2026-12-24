@@ -1,0 +1,428 @@
+namespace format
+
+// `language-js/comments/handle-comments.js` and `comments/attach`: the comments that do not simply
+// go to the node before or after them. Each handler places its comment and answers true, or leaves
+// it to the next.
+
+/// Places the comment itself and answers true, or answers false.
+pub fn Tree.handle_comment(mut t: Tree, at: Around, standing: Standing) -> bool {
+    match standing {
+        .OwnLine => {
+            t.in_empty_parentheses(at) || t.of_ignored_mapped_type(at) || t.of_type_cast(at) || t.of_ternary(at) || t.of_last_parameter(at) || t.of_member(at) || t.of_if(at) || t.of_while(at) || t.of_switch(at)
+                || t.of_try(at) || t.of_class(at) || t.of_for(at) || t.of_union(at) || t.of_empty_file(at) || t.of_specifier(at) || t.of_assignment_pattern(at) || t.of_method_name(at, standing) || t.of_label(at)
+                || t.of_nested_ternary(at)
+                || t.of_pattern_type(at) || t.of_mapped_type(at) || t.of_cast(at) || t.of_union_start(at) || t.of_sequence_start(at)
+        }
+        .EndOfLine => {
+            t.in_empty_parentheses(at) || t.of_type_cast(at) || t.of_last_parameter(at) || t.of_ternary(at) || t.of_specifier(at) || t.of_if(at) || t.of_while(at) || t.of_switch(at) || t.of_try(at) || t.of_class(at)
+                || t.of_for(at) || t.of_label(at) || t.of_first_argument(at) || t.of_property(at) || t.of_empty_file(at) || t.of_assignment(at, standing) || t.of_default_case(at) || t.of_last_of_union(at)
+                || t.of_last_operand(at) || t.of_pattern_type(at) || t.of_mapped_type(at) || t.of_arrow_body(at) || t.of_dropped_parentheses(at) || t.of_property_signature(at, standing) || t.of_cast(at)
+                || t.of_tagged_template(at) || t.of_sequence_start(at)
+        }
+        .Remaining => {
+            t.in_empty_parentheses(at) || t.of_ignored_mapped_type(at) || t.of_type_cast(at) || t.of_if(at) || t.of_while(at) || t.of_switch(at) || t.of_for(at) || t.of_method_name(at, standing) || t.of_empty_file(at)
+                || t.of_assignment(at, standing) || t.of_mapped_type(at) || t.before_arrow(at) || t.of_function_name(at) || t.after_signature(at) || t.of_dropped_parentheses(at) || t.of_property_signature(at, standing)
+                || t.of_cast(at) || t.of_union_start(at) || t.of_sequence_start(at)
+        }
+    }
+}
+
+// ---- Placing ----
+
+priv fn Tree.lead(mut t: Tree, id: u32, comment: u32) -> bool {
+    t.add_comment(id, comment, .Leading)
+    true
+}
+
+priv fn Tree.trail(mut t: Tree, id: u32, comment: u32) -> bool {
+    t.add_comment(id, comment, .Trailing)
+    true
+}
+
+priv fn Tree.dangle(mut t: Tree, id: u32, comment: u32) -> bool {
+    t.add_comment(id, comment, .Dangling)
+    true
+}
+
+/// `addBlockFirstComment`
+priv fn Tree.lead_in_block(mut t: Tree, id: u32, comment: u32) -> bool {
+    let first: u32 = 0
+    for one in t.all(id, if t.kind(id) == Kind.TSEnumBody { Key.Members } else { Key.Body }) {
+        if first == 0 && t.kind(one) != Kind.EmptyStatement { first = one }
+    }
+    if first != 0 { t.lead(first, comment) } else { t.dangle(id, comment) }
+}
+
+/// `addCommentToPossibleBlockStatement`
+priv fn Tree.lead_maybe_block(mut t: Tree, id: u32, comment: u32) -> bool { if t.kind(id) == Kind.BlockStatement { t.lead_in_block(id, comment) } else { t.lead(id, comment) } }
+
+/// `addLeadingCommentToPossibleUnionType`
+priv fn Tree.lead_maybe_union(mut t: Tree, id: u32, comment: u32) -> bool {
+    let to = if t.goes_to_first_of_union(id, comment) { t.all(id, .Types)[0] } else { id }
+    t.lead(to, comment)
+}
+
+/// `shouldAttachToUnionTypeFirstElement`
+priv fn Tree.goes_to_first_of_union(t: Tree, id: u32, comment: u32) -> bool {
+    if t.kind(id) != Kind.TSUnionType || !t.notes[comment].block || !t.is_single_line(comment) || t.is_ignore_comment(comment) || t.start(id) < t.notes[comment].end { return false }
+    let bytes: [u8] = t.bare()[t.notes[comment].end..t.start(id)]
+    for c in bytes {
+        if c != ' ' && c != '\t' { return false }
+    }
+    true
+}
+
+// ---- Asking ----
+
+/// `isSingleLineComment`
+priv fn Tree.is_single_line(t: Tree, comment: u32) -> bool {
+    let c = t.notes[comment]
+    !c.block || !has_newline_in(t.text, c.start, c.end)
+}
+
+/// The next character of code after the comment.
+priv fn Tree.next_after(t: Tree, comment: u32) -> u8 { next_byte(t.text, t.notes[comment].end) }
+
+/// Where `what` is next in the code from `from` on, or the end of it.
+priv fn Tree.find(t: Tree, what: str, from: u32) -> u32 { std.bytes.find(t.bare(), from.to_u64(), t.text.len(), what).to_u32() }
+
+/// Where `what` last begins at `from` or before.
+priv fn Tree.find_back(t: Tree, what: str, from: u32) -> u32 {
+    let text = t.bare()
+    let at = from.to_u64()
+    if at + what.len() > text.len() { at = text.len() - what.len() }
+    while at > 0 && text[at..at + what.len()] != what { at -= 1 }
+    at.to_u32()
+}
+
+/// `isRealFunctionLikeNode`
+priv fn Kind.is_function_like(k: Kind) -> bool {
+    match k {
+        .ArrowFunctionExpression | .FunctionExpression | .FunctionDeclaration | .TSDeclareFunction | .TSCallSignatureDeclaration | .TSConstructSignatureDeclaration | .TSMethodSignature | .TSConstructorType | .TSFunctionType => true
+        _ => false
+    }
+}
+
+/// `isPropertyLikeNode`
+priv fn Kind.is_member(k: Kind) -> bool { k.is_class_property() || k is .MethodDefinition | .TSAbstractMethodDefinition | .TSParameterProperty }
+
+/// `isTypeCastComment`: `/** @type {A} */`
+pub fn Tree.is_type_cast_comment(t: Tree, comment: u32) -> bool {
+    let text = t.comment_value(comment)
+    t.notes[comment].block && text.starts_with("*") && (has_word(text, "@type") || has_word(text, "@satisfies"))
+}
+
+// ---- The handlers, in the order of Prettier's file ----
+
+priv fn Tree.of_type_cast(mut t: Tree, at: Around) -> bool {
+    if at.following == 0 || !t.is_type_cast_comment(at.comment) { return false }
+    let to = at.following
+    if t.kind(at.enclosing) == Kind.ConditionalExpression && t.kind(to) == Kind.LogicalExpression && t.name(to) == "??" { to = t.kid(to, .Left) }
+    t.lead(to, at.comment)
+}
+
+priv fn Tree.of_try(mut t: Tree, at: Around) -> bool {
+    let around = t.kind(at.enclosing)
+    if !(around is .TryStatement | .CatchClause) || at.following == 0 { return false }
+    if around == Kind.CatchClause && at.preceding != 0 { return t.trail(at.preceding, at.comment) }
+    match t.kind(at.following) {
+        .BlockStatement => t.lead_in_block(at.following, at.comment)
+        .CatchClause => t.lead_maybe_block(t.kid(at.following, .Body), at.comment)
+        _ => false
+    }
+}
+
+priv fn Tree.of_member(mut t: Tree, at: Around) -> bool { t.kind(at.enclosing) == Kind.MemberExpression && t.kind(at.following) == Kind.Identifier && t.lead(at.enclosing, at.comment) }
+
+priv fn Tree.of_ternary(mut t: Tree, at: Around) -> bool {
+    if at.following == 0 || !(t.kind(at.enclosing) is .ConditionalExpression | .TSConditionalType) { return false }
+    if at.preceding != 0 && !has_newline_in(t.text, t.end(at.preceding), t.notes[at.comment].start) { return false }
+    if t.new_ternaries && t.key(at.following) == Key.Alternate && !(t.notes[at.comment].block && t.is_single_line(at.comment)) { return t.dangle(at.enclosing, at.comment) }
+    t.lead(at.following, at.comment)
+}
+
+/// `handleNestedConditionalExpressionComments`
+priv fn Tree.of_nested_ternary(mut t: Tree, at: Around) -> bool {
+    t.new_ternaries && t.kind(at.enclosing) is .ConditionalExpression | .TSConditionalType && t.kind(at.following) is .ConditionalExpression | .TSConditionalType && t.dangle(at.enclosing, at.comment)
+}
+
+priv fn Tree.of_class(mut t: Tree, at: Around) -> bool {
+    let id = at.enclosing
+    let kind = t.kind(id)
+    let class_like = kind.is_class() || kind == Kind.TSInterfaceDeclaration
+    if !class_like && !(kind is .TSModuleDeclaration | .TSEnumDeclaration) { return false }
+    if at.following != 0 && at.following == t.kid(id, .Body) && t.kind(at.following) != Kind.TSModuleDeclaration { return t.lead_in_block(at.following, at.comment) }
+    if !class_like { return false }
+    let decorators = t.all(id, .Decorators)
+    if decorators.len() > 0 && t.kind(at.following) != Kind.Decorator {
+        let last = decorators[decorators.len() - 1]
+        return t.trail(last, at.comment)
+    }
+    if at.following == 0 || at.preceding == 0 { return false }
+    // Not after `extends` or `implements`, whose list it stands before.
+    let base = t.kid(id, .SuperClass)
+    let before = t.key(at.preceding)
+    if at.following == base && before is .Id | .TypeParameters { return t.trail(at.preceding, at.comment) }
+    let key = t.key(at.following)
+    if !(key is .Implements | .Extends) || t.all(id, key)[0] != at.following { return false }
+    if before is .Id | .TypeParameters | .SuperClass {
+        let word = if key == Key.Implements { "implements" } else { "extends" }
+        return trim_start(trim_end(t.bare()[t.notes[at.comment].end..t.start(at.following)])) == word && t.trail(at.preceding, at.comment)
+    }
+    t.notes[at.comment].marker = key
+    t.dangle(id, at.comment)
+}
+
+priv fn Tree.of_method_name(mut t: Tree, at: Around, standing: Standing) -> bool {
+    let kind = t.kind(at.enclosing)
+    if at.enclosing == 0 { return false }
+    if at.preceding != 0 && t.key(at.preceding) == Key.Key && t.kind(at.preceding) == Kind.Identifier && kind is .Property | .TSAbstractMethodDefinition && t.next_after(at.comment) == '(' && next_byte(t.text, t.end(at.preceding)) != ':' {
+        return t.trail(at.preceding, at.comment)
+    }
+    if !kind.is_member() { return false }
+    if at.following == 0 && standing == Standing.Remaining { return t.trail(if t.next_after(at.comment) == '(' && at.preceding != 0 { at.preceding } else { at.enclosing }, at.comment) }
+    // Between the decorators and the member.
+    t.kind(at.preceding) == Kind.Decorator && (!t.notes[at.comment].block || standing == Standing.OwnLine) && t.trail(at.preceding, at.comment)
+}
+
+priv fn Tree.of_function_name(mut t: Tree, at: Around) -> bool { at.preceding != 0 && t.kind(at.enclosing) is .FunctionDeclaration | .FunctionExpression | .MethodDefinition && t.next_after(at.comment) == '(' && t.trail(at.preceding, at.comment) }
+
+priv fn Tree.before_arrow(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.ArrowFunctionExpression { return false }
+    let next = next_character(t.text, t.notes[at.comment].end)
+    if next < 0 || next + 2 > t.text.len().to_i64() || t.text[next.to_u64()..next.to_u64() + 2] != "=>" { return false }
+    t.notes[at.comment].marker = .Body
+    t.dangle(at.enclosing, at.comment)
+}
+
+/// `isInArgumentOrParameterParentheses`: nothing but the comment, and others, between `(` and `)`.
+priv fn Tree.is_in_parentheses(t: Tree, id: u32, comment: u32) -> bool {
+    let c = t.notes[comment]
+    if c.start >= t.end(id) || c.end <= t.start(id) { return false }
+    let text = t.bare()
+    trim_end(text[0..c.start]).ends_with("(") && trim_start(text[c.end..]).starts_with(")")
+}
+
+priv fn Tree.in_empty_parentheses(mut t: Tree, at: Around) -> bool {
+    let kind = t.kind(at.enclosing)
+    if at.enclosing == 0 { return false }
+    if kind is .CallExpression | .NewExpression && t.all(at.enclosing, .Arguments).len() == 0 && t.is_in_parentheses(at.enclosing, at.comment) { return t.dangle(at.enclosing, at.comment) }
+    let function_: u32 = if kind.is_function_like() { at.enclosing } else if kind is .MethodDefinition | .TSAbstractMethodDefinition || (kind == Kind.Property && t.is_method(at.enclosing)) { t.kid(at.enclosing, .Value) } else { 0 }
+    function_ != 0 && t.all(function_, .Params).len() == 0 && t.is_in_parentheses(function_, at.comment) && t.dangle(function_, at.comment)
+}
+
+priv fn Tree.of_last_parameter(mut t: Tree, at: Around) -> bool {
+    let kind = t.kind(at.enclosing)
+    if t.kind(at.preceding) is .Identifier | .AssignmentPattern | .ObjectPattern | .ArrayPattern | .RestElement | .TSParameterProperty {
+        let bodiless = kind is .TSAbstractMethodDefinition | .MethodDefinition && t.kind(t.kid(at.enclosing, .Value)) == Kind.TSEmptyBodyFunctionExpression
+        if (kind.is_function_like() || bodiless) && t.next_after(at.comment) == ')' { return t.trail(at.preceding, at.comment) }
+    }
+    // Between the parameters and the body.
+    if t.notes[at.comment].block || t.kind(at.following) != Kind.BlockStatement || !(kind is .FunctionDeclaration | .FunctionExpression | .MethodDefinition) { return false }
+    let body = t.kid(if kind == Kind.MethodDefinition { t.kid(at.enclosing, .Value) } else { at.enclosing }, .Body)
+    body == at.following && next_character(t.text, t.notes[at.comment].end) == t.start(body).to_i64() && t.lead_in_block(body, at.comment)
+}
+
+priv fn Tree.of_label(mut t: Tree, at: Around) -> bool { t.kind(at.enclosing) == Kind.LabeledStatement && t.lead(at.enclosing, at.comment) }
+
+priv fn Tree.of_first_argument(mut t: Tree, at: Around) -> bool {
+    let id = at.enclosing
+    if !(t.kind(id) is .CallExpression | .NewExpression) || t.key(at.preceding) != Key.Callee || at.preceding == 0 { return false }
+    let list = t.all(id, .Arguments)
+    if list.len() == 0 { return false }
+    let first = list[0]
+    let types = t.kid(id, .TypeArguments)
+    let c = t.notes[at.comment]
+    if c.end > t.end(id) - 1 || c.start <= t.find("(", t.end(if types != 0 { types } else { at.preceding })) { return false }
+    t.lead(first, at.comment)
+}
+
+/// Lets a `prettier-ignore` count for `id`.
+priv fn Tree.ignore(mut t: Tree, id: u32, comment: u32) {
+    if id != 0 { t.nodes[id].flags |= IGNORED }
+    t.notes[comment].unignored = true
+}
+
+priv fn Tree.of_union(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) == Kind.TSUnionType {
+        if t.is_ignore_comment(at.comment) { t.ignore(at.following, at.comment) }
+        return at.preceding != 0 && t.trail(at.preceding, at.comment)
+    }
+    if t.kind(at.following) == Kind.TSUnionType && t.is_ignore_comment(at.comment) {
+        let first = t.all(at.following, .Types)[0]
+        t.ignore(first, at.comment)
+    }
+    false
+}
+
+priv fn Tree.of_property(mut t: Tree, at: Around) -> bool { t.is_object_property(at.enclosing) && t.lead(at.enclosing, at.comment) }
+
+priv fn Tree.of_empty_file(mut t: Tree, at: Around) -> bool {
+    if t.all(t.root, .Body).len() > 0 { return false }
+    let root = t.root
+    if at.is_last { t.dangle(root, at.comment) } else { t.lead(root, at.comment) }
+}
+
+priv fn Tree.of_specifier(mut t: Tree, at: Around) -> bool {
+    let kind = t.kind(at.enclosing)
+    if kind is .ImportSpecifier | .ExportSpecifier { return t.lead(at.enclosing, at.comment) }
+    let before = t.kind(at.preceding)
+    let of_list = (before == Kind.ImportSpecifier && kind == Kind.ImportDeclaration) || (before == Kind.ExportSpecifier && kind == Kind.ExportNamedDeclaration)
+    of_list && has_newline(t.text, t.notes[at.comment].end) && t.trail(at.preceding, at.comment)
+}
+
+priv fn Tree.of_assignment_pattern(mut t: Tree, at: Around) -> bool { t.kind(at.enclosing) == Kind.AssignmentPattern && t.lead(at.enclosing, at.comment) }
+
+priv fn Tree.of_assignment(mut t: Tree, at: Around, standing: Standing) -> bool {
+    if at.following == 0 { return false }
+    let kind = t.kind(at.enclosing)
+    if standing == Standing.EndOfLine && kind is .VariableDeclarator | .AssignmentExpression | .TSTypeAliasDeclaration {
+        let complex = t.kind(at.following) is .ObjectExpression | .ArrayExpression | .TemplateLiteral | .TaggedTemplateExpression | .TSTypeLiteral
+        if complex || t.notes[at.comment].block { return t.lead_maybe_union(at.following, at.comment) }
+    }
+    if kind != Kind.TSTypeAliasDeclaration || t.notes[at.comment].start < t.find("=", t.end(t.kid(at.enclosing, .Id))) { return false }
+    t.lead_maybe_union(at.following, at.comment)
+}
+
+priv fn Tree.of_tagged_template(mut t: Tree, at: Around) -> bool { t.kind(at.enclosing) == Kind.TaggedTemplateExpression && t.key(at.following) == Key.Quasi && at.following != 0 && t.lead(at.following, at.comment) }
+
+priv fn Tree.after_signature(mut t: Tree, at: Around) -> bool {
+    if at.following != 0 || !(t.kind(at.enclosing) is .TSMethodSignature | .TSDeclareFunction | .TSAbstractMethodDefinition) { return false }
+    if at.preceding != 0 && at.preceding == t.kid(at.enclosing, .ReturnType) { return false }
+    t.next_after(at.comment) == ';' && t.trail(at.enclosing, at.comment)
+}
+
+priv fn Tree.of_ignored_mapped_type(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.TSMappedType || t.key(at.following) != Key.Key || at.following == 0 || !t.is_ignore_comment(at.comment) { return false }
+    t.ignore(at.enclosing, at.comment)
+    true
+}
+
+priv fn Tree.of_mapped_type(mut t: Tree, at: Around) -> bool { t.kind(at.enclosing) == Kind.TSMappedType && t.notes[at.comment].end < t.find("[", t.start(at.enclosing)) && t.dangle(at.enclosing, at.comment) }
+
+priv fn Tree.of_default_case(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.SwitchCase || at.following == 0 || t.kid(at.enclosing, .Test) != 0 || t.all(at.enclosing, .Consequent)[0] != at.following { return false }
+    if t.kind(at.following) == Kind.BlockStatement && !t.notes[at.comment].block { return t.lead_in_block(at.following, at.comment) }
+    t.dangle(at.enclosing, at.comment)
+}
+
+priv fn Tree.of_last_of_union(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.preceding) != Kind.TSUnionType { return false }
+    let kind = t.kind(at.enclosing)
+    if !((kind == Kind.TSArrayType && at.following == 0) || kind is .TSIntersectionType | .TSUnionType) { return false }
+    let list = t.all(at.preceding, .Types)
+    let last = list[list.len() - 1]
+    t.trail(last, at.comment)
+}
+
+priv fn Tree.of_pattern_type(mut t: Tree, at: Around) -> bool {
+    let kind = t.kind(at.enclosing)
+    if !(kind is .ObjectPattern | .ArrayPattern) || at.following == 0 || t.kind(at.following) != Kind.TSTypeAnnotation || t.key(at.following) != Key.TypeAnnotation { return false }
+    let close: u8 = if kind == Kind.ObjectPattern { '}' } else { ']' }
+    if t.next_after(at.comment) != close { return t.lead(at.following, at.comment) }
+    if at.preceding != 0 { t.trail(at.preceding, at.comment) } else { t.dangle(at.enclosing, at.comment) }
+}
+
+priv fn Tree.of_last_operand(mut t: Tree, at: Around) -> bool {
+    if at.following != 0 || t.kind(at.enclosing) != Kind.UnaryExpression || !t.kind(at.preceding).is_binaryish() { return false }
+    let right = t.kid(at.preceding, .Right)
+    if !has_newline_in(t.text, t.start(t.kid(at.enclosing, .Argument)), t.start(right)) || !t.is_single_line(at.comment) { return false }
+    !has_newline_in(t.text, t.start(right), t.notes[at.comment].start) && t.trail(right, at.comment)
+}
+
+priv fn Tree.of_property_signature(mut t: Tree, at: Around, standing: Standing) -> bool {
+    if at.following == 0 { return false }
+    let id = at.enclosing
+    let key: u32 = match t.kind(id) {
+        .TSPropertySignature => t.kid(id, .Key)
+        .TSMappedType => if t.kid(id, .NameType) != 0 { t.kid(id, .NameType) } else { t.kid(id, .Constraint) }
+        _ => 0
+    }
+    if key == 0 { return false }
+    if standing == Standing.EndOfLine && t.kind(at.following) is .TSUnionType | .TSIntersectionType { return t.lead(at.following, at.comment) }
+    if t.kid(id, .TypeAnnotation) == 0 || !t.notes[at.comment].block || t.find(":", t.end(key)) >= t.notes[at.comment].start { return false }
+    t.lead_maybe_union(at.following, at.comment)
+}
+
+priv fn Tree.of_cast(mut t: Tree, at: Around) -> bool {
+    if !t.kind(at.enclosing).is_binary_cast() || t.key(at.preceding) != Key.Expression || t.is_single_line(at.comment) { return false }
+    if at.following != 0 { t.lead(at.following, at.comment) } else { t.trail(at.enclosing, at.comment) }
+}
+
+priv fn Tree.of_arrow_body(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.ArrowFunctionExpression || at.following == 0 || at.preceding == 0 { return false }
+    if t.notes[at.comment].end < t.find_back("=>", t.start(t.kid(at.enclosing, .Body))) { return false }
+    t.lead_maybe_block(at.following, at.comment)
+}
+
+priv fn Tree.of_sequence_start(mut t: Tree, at: Around) -> bool {
+    if at.preceding != 0 || t.kind(at.enclosing) != Kind.SequenceExpression || at.following != t.all(at.enclosing, .Expressions)[0] { return false }
+    t.lead(at.enclosing, at.comment)
+}
+
+/// `handleParenthesizedExpressionTrailingComment`: a comment before a `)` that will go.
+priv fn Tree.of_dropped_parentheses(mut t: Tree, at: Around) -> bool {
+    if at.following != 0 || at.enclosing == 0 || at.preceding == 0 { return false }
+    let around = t.kind(at.enclosing)
+    let before = t.kind(at.preceding)
+    let key = t.key(at.preceding)
+    if around == Kind.ExpressionStatement { return key == Key.Expression && t.trail(at.enclosing, at.comment) }
+    let of_assignment = around == Kind.AssignmentExpression && key == Key.Right
+    let of_arrow = around == Kind.ArrowFunctionExpression && key == Key.Body
+    if (before == Kind.AssignmentExpression && of_assignment) || (before == Kind.ArrowFunctionExpression && of_arrow) {
+        let child = at.enclosing
+        let up = t.parent(child)
+        while (t.kind(up) == Kind.AssignmentExpression && t.key(child) == Key.Right) || (t.kind(up) == Kind.ArrowFunctionExpression && t.key(child) == Key.Body) {
+            child = up
+            up = t.parent(up)
+        }
+        if t.kind(up) == Kind.ExpressionStatement { return t.trail(up, at.comment) }
+    }
+    if !(before is .SequenceExpression | .AssignmentExpression) { return false }
+    if !of_assignment && !of_arrow && !(around == Kind.VariableDeclarator && key == Key.Init) && !(around == Kind.ReturnStatement && key == Key.Argument) { return false }
+    let last = t.kid(at.preceding, .Right)
+    if before == Kind.SequenceExpression {
+        let list = t.all(at.preceding, .Expressions)
+        last = list[list.len() - 1]
+    }
+    t.trail(last, at.comment)
+}
+
+priv fn Tree.of_union_start(mut t: Tree, at: Around) -> bool {
+    if at.following == 0 || !t.goes_to_first_of_union(at.following, at.comment) { return false }
+    let first = t.all(at.following, .Types)[0]
+    t.lead(first, at.comment)
+}
+
+priv fn Tree.of_for(mut t: Tree, at: Around) -> bool {
+    let kind = t.kind(at.enclosing)
+    if at.following == 0 || !(kind is .ForInStatement | .ForOfStatement | .ForStatement) { return false }
+    let start = t.notes[at.comment].start
+    if kind != Kind.ForStatement && at.preceding != 0 && t.key(at.preceding) == Key.Left && t.key(at.following) == Key.Right {
+        if start > t.find(if kind == Kind.ForInStatement { "in" } else { "of" }, t.end(at.preceding)) { return t.lead(at.following, at.comment) }
+        return t.trail(at.preceding, at.comment)
+    }
+    t.key(at.following) == Key.Body && start > t.find_back(")", t.start(at.following)) && t.lead(at.following, at.comment)
+}
+
+priv fn Tree.of_if(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.IfStatement || at.following == 0 { return false }
+    if t.next_after(at.comment) == ')' && at.preceding != 0 { return t.trail(at.preceding, at.comment) }
+    if t.key(at.following) == Key.Consequent { return t.lead(at.following, at.comment) }
+    if t.key(at.following) != Key.Alternate || at.preceding == 0 || t.key(at.preceding) != Key.Consequent { return false }
+    let start = t.notes[at.comment].start
+    if start >= t.find("else", t.end(at.preceding)) { return t.lead(at.following, at.comment) }
+    if t.kind(at.preceding) != Kind.BlockStatement && t.is_single_line(at.comment) && !has_newline_in(t.text, t.end(at.preceding), start) { return t.trail(at.preceding, at.comment) }
+    t.dangle(at.enclosing, at.comment)
+}
+
+priv fn Tree.of_while(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.WhileStatement || at.following == 0 { return false }
+    if t.next_after(at.comment) == ')' && at.preceding != 0 { return t.trail(at.preceding, at.comment) }
+    t.key(at.following) == Key.Body && t.lead(at.following, at.comment)
+}
+
+priv fn Tree.of_switch(mut t: Tree, at: Around) -> bool {
+    if t.kind(at.enclosing) != Kind.SwitchStatement || at.following != 0 || t.all(at.enclosing, .Cases).len() > 0 || t.key(at.preceding) != Key.Discriminant { return false }
+    t.next_after(at.comment) == '}' && t.dangle(at.enclosing, at.comment)
+}
