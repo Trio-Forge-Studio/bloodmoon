@@ -13,8 +13,9 @@ pub fn Lower.is_shared(mut l: Lower, a: syntax.Ast, parts: Vec<u32>, decl: u32, 
         let .Some(p) = l.c.prop(a, part, name) else { return false }
         if p.decl != decl { return false }
     }
-    let home = a.parent(decl)
-    let sym = l.c.b.of[home]
+    // Only the name of an interface knows its symbol.
+    let .Interface { name: called, .. } = a.nodes[a.parent(decl)].data else { return true }
+    let sym = l.c.b.of[called]
     if sym == check.NO_SYM || !l.has_this(a, sym, 0) { return true }
     let plain = l.c.b.syms[sym].decls.all { d => a.nodes[d].data is .Interface { type_params, .. } && type_params.len() == 0 }
     if plain && l.is_alone(a, sym, decl, name) && is_thisless(a, decl) { return true }
@@ -36,15 +37,16 @@ priv fn Lower.is_alone(mut l: Lower, a: syntax.Ast, sym: u32, decl: u32, name: s
 }
 
 /// Whether the interface `sym` has a `this` type of its own.
-priv fn Lower.has_this(l: Lower, a: syntax.Ast, sym: u32, depth: u32) -> bool {
+priv fn Lower.has_this(mut l: Lower, a: syntax.Ast, sym: u32, depth: u32) -> bool {
     if depth > 50 { return true }
-    for d in l.c.b.syms[sym].decls {
+    for d in l.c.b.syms[sym].decls.clone() {
         let .Interface { type_params, members, .. } = a.nodes[d].data else { return true }
         if type_params.len() > 0 { return true }
         for m in members {
             if names_this(a, m) { return true }
         }
     }
+    if l.c.bases.lookup(sym) is .None { let _ = l.c.bases_of(a, sym, l.c.formal(a, sym)) }
     for base in l.c.bases.lookup(sym) ?? [] {
         let .Ref { sym: up, .. } = l.c.t.kinds[base] else { return true }
         if l.has_this(a, up, depth + 1) { return true }
