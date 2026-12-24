@@ -69,7 +69,10 @@ TypeScript does, also where only that order tells. With `--save FILE` it keeps t
   `node oracle/move.mjs`, which moves the pin, adds lines (`docs/architecture.md`), and a branch
   begun before the pin moved.
 - `golden/run/NAME.json` gives a fixture the names it declares and calls what it exports, so
-  that `golden/run.mjs` can run it. The top of that script says how.
+  that `golden/run.mjs` can run it. The top of that script says how. GitHub runs it for every pull
+  request, so a new fixture that needs names or calls only gets in with that file: try
+  `node golden/run.mjs NAME`, which needs Lune. Where roblox-ts itself does something else
+  than JavaScript, the file says `"differs"` and why; where a run cannot tell, `"skip"` and why.
 - Leave `golden/conformance.txt` out of your commits: the conformance agent writes it after
   each batch of merges, and in every pull request it would conflict with the others.
   `golden/conformance/` is what roblox-ts makes of its tests.
@@ -82,7 +85,7 @@ you start, and use `blood test -k TEXT` while working.
 - Work in small steps. Open a pull request as soon as one useful piece passes, then go on.
 - `main` takes only pull requests, squashed, whose last commit has "blood check, lint, test" green on
   GitHub (`.github/workflows/checks.yml`). It runs by itself at each push, in about two minutes, on Linux.
-  Conformance, Windows and timings are not in it.
+  `node golden/run.mjs` is in it too. Conformance, Windows and timings are not.
 - Before merging: rebase on `origin/main`, then run `blood test`, `blood check`,
   `blood lint` and `node golden/conformance.mjs` on the result. `blood test` does not see what
   the last one does: when it says LOST for something `main` still has right, fix it first, or
