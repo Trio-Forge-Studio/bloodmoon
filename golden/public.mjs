@@ -4,7 +4,8 @@
 // everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
 // the exact commit and the license of each, and which set it came in with: the sets are counted
 // apart, so that the count of the first stays comparable. `--exe` names a Bloodmoon to run
-// without building one, `--set` runs one set alone. `--save` writes the result to `public.txt`. It fails
+// without building one, `--set` runs one set alone. `--save` writes the result to `public.txt`, each
+// set in a part of its own, and leaves the parts of the sets that did not run. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
 //
@@ -13,7 +14,7 @@
 // which roblox-ts loads. It, `@rbxts/compiler-types` and `@rbxts/types` have the versions that
 // go with the pinned roblox-ts, as in a project that updates it. For the same reason an older
 // `tsconfig.json` gets `"moduleDetection": "force"`, without which roblox-ts stops.
-// `rbxts-transform-debug` is the build of `oracle-transformers`, and every transformer uses the
+// `rbxts-transform-debug` and `rbxts-transform-env` are those of `oracle-transformers`, and every transformer uses the
 // TypeScript of the project, without which it crashes. A project with one that Bloodmoon does
 // not have is not run. One of many places has in `config` the file
 // that one of them is compiled with.
@@ -33,7 +34,7 @@ const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "blo
 const only = args.find(a => !a.startsWith("--"));
 const json = f => JSON.parse(fs.readFileSync(f, "utf8"));
 /// The transformers that are built in, but Flamework's.
-const BUILT_IN = ["rbxts-transform-debug"];
+const BUILT_IN = ["rbxts-transform-debug", "rbxts-transform-env"];
 const pinned = json(path.join(root, "oracle/package.json")).dependencies;
 const flamework = json(path.join(root, "oracle-flamework/package.json")).dependencies;
 /// Packages are installed as they were on this day, so that every checkout has the same.
@@ -265,27 +266,37 @@ for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.rep
 	console.log(`${r.shown}${r.ours ? `, ${r.right.took} ms and ${r.ours.took} ms` : ""}`);
 	if (only) console.log(r.detail.map(l => `  ${l}`).join("\n"));
 }
-const causes = new Map();
-for (const r of results) for (const [why, n] of r.causes) {
-	const c = causes.get(why) ?? { projects: 0, times: 0 };
-	c.projects++;
-	c.times += n;
-	causes.set(why, c);
-}
-const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
 const good = is => is === "same" || is === "same refusals";
-const sets = [...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, results.filter(r => (r.p.set ?? 1) === n)]);
-const counts = sets.map(([n, all]) => `${all.filter(r => good(r.is)).length} of ${all.length} projects of set ${n} come out the same`).join("\n");
+/// What `public.txt` says of the set `n`.
+const part = (n, all) => {
+	const causes = new Map();
+	for (const r of all) for (const [why, times] of r.causes) {
+		const c = causes.get(why) ?? { projects: 0, times: 0 };
+		c.projects++;
+		c.times += times;
+		causes.set(why, c);
+	}
+	const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
+	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => r.shown), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
+};
+const parts = new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n))]));
 const table = path.join(here, "public.txt");
-const before = new Map((fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").split(/\r?\n/).flatMap(l => {
+const saved = (fs.existsSync(table) ? fs.readFileSync(table, "utf8") : "").replace(/\r\n/g, "\n");
+const before = new Map(saved.split(/\r?\n/).flatMap(l => {
 	const m = l.match(/^(\S.*?) {2,}(\S+\/\S+)  /) ?? l.match(/^(refused for another reason) (\S+\/\S+)  /);
 	return m ? [[m[2], m[1]]] : [];
 }));
 const lost = results.filter(r => good(before.get(r.p.repo)) && !good(r.is));
 const wrong = results.filter(r => r.is === "DIFFERENT LUAU");
-const causesShown = `What makes the others differ: projects, times, cause\n${ranked.join("\n")}\n`;
-if (!only) console.log(`\n${counts}\n\n${causesShown}`);
-if (!only && !option("set") && args.includes("--save")) fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${counts}\n\n${sets.map(([n, all]) => `Set ${n}\n${all.map(r => r.shown).join("\n")}\n\n`).join("")}${causesShown}`);
+if (!only) console.log(`\n${[...parts.values()].join("\n\n")}\n`);
+if (!only && args.includes("--save")) {
+	for (const old of saved.split(/^(?=Set \d+: )/m).slice(1)) {
+		const n = Number(old.match(/\d+/)[0]);
+		if (!parts.has(n)) parts.set(n, old.trimEnd());
+	}
+	const text = [...parts].sort((a, b) => a[0] - b[0]).map(([, said]) => `${said}\n`).join("\n");
+	fs.writeFileSync(table, `Public projects, compiled by roblox-ts and by Bloodmoon. Written by golden/public.mjs --save.\n\n${text}`);
+}
 if (lost.length) console.log(`LOST: the same before, and not now\n${lost.map(r => `  ${r.p.repo}: ${r.is}`).join("\n")}`);
 if (wrong.length) console.log(`DIFFERENT LUAU\n${wrong.map(r => `  ${r.p.repo}`).join("\n")}`);
 if (lost.length || wrong.length) process.exitCode = 1;
