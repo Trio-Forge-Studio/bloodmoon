@@ -19,7 +19,7 @@ pub struct Lower {
     /// By statement or case clause: the names to declare ahead of it.
     pub hoists: Map<u32, Vec<str>>
     /// Variables of type `any` already reported.
-    pub any_seen: Set<u32>
+    pub any_seen: Set<str>
     /// What the project says of this file.
     pub place: Place
     /// Whether anything so far needs the runtime library.
@@ -421,8 +421,24 @@ pub fn Lower.not_any(mut l: Lower, a: syntax.Ast, id: u32) {
     if ty != check.ANY || is_element(a, id) { return }
     let at = a.skip_down(id)
     if l.c.is_auto_target(a, at) { return }
-    if a.nodes[at].data is .Ident(_) && !l.any_seen.insert(l.c.b.of[at]) { return }
+    // It is said once of each variable and property, but always of what has parentheses or `!`.
+    let named = if a.nodes[id].data is .Spread(_) { at } else { id }
+    if l.any_symbol(a, named) is .Some(key) && !l.any_seen.insert(key) { return }
     l.refuse(id, rbxts.NO_ANY)
+}
+
+/// What tells the variable or property that `id` names from any other, if it names one.
+priv fn Lower.any_symbol(mut l: Lower, a: syntax.Ast, id: u32) -> Option<str> {
+    if a.nodes[id].data is .Ident(_) { return .Some("${l.c.b.value_of(l.c.b.of[id])}") }
+    let .Member { object, .. } = a.nodes[id].data else { return .None }
+    let ty = l.c.non_null(l.c.node_ty[object])
+    let is_mapped = l.c.t.kinds[ty] is .Mapped { .. }
+    if l.c.node_prop.lookup(id) is .Some(decl) {
+        // Each set of type arguments has properties of its own.
+        let is_shared = l.c.t.kinds[ty] is .Object(_) || (l.c.t.kinds[ty] is .Ref { args, .. } && args.len() == 0)
+        return .Some(if is_shared && !is_mapped { "$decl." } else { "$decl.$ty" })
+    }
+    if l.c.t.kinds[ty] is .Object(_) | .Ref { .. } { .Some("[$ty]") } else { .None }
 }
 
 /// Whether a method may be named at `id` without being called: it is only tested there.

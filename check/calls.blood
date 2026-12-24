@@ -446,7 +446,13 @@ priv fn Checker.takes_call(mut c: Checker, a: syntax.Ast, call: Call, sig: u32, 
     let count = if rest is .Some(_) { std.num.min(c.param_count(sig) - 1, n) } else { n }
     for i in 0..count {
         let slot = c.param_at(a, sig, i) ?? ANY
+        let said = c.diags.len()
         let ty = c.argument(a, call.args[i], slot, .None, mode)
+        if report {
+            // What is wrong inside an argument is no reason why it does not fit.
+            for d in c.diags.slice(said, c.diags.len()) { c.f.in_args.push(d.clone()) }
+            c.diags.truncate(said)
+        }
         if mode & NO_FUNCTIONS != 0 { ty = c.regular_object(ty) }
         if k is .Some(at) { ty = c.peek_in(a, at, ty) }
         if c.related(a, rel, ty, slot) { continue }
@@ -701,12 +707,17 @@ priv fn Checker.explain_call(mut c: Checker, a: syntax.Ast, call: Call, sigs: Ve
     let n = call.unfit.len()
     if n > 0 {
         let failed: Vec<Tried> = []
+        let around = std.mem.take(mut c.f.in_args)
+        let inside: Vec<Diag> = []
         for sig in call.unfit {
             let known = std.mem.take(mut c.diags)
             let _ = c.takes_call(a, call, sig, .Assign, 0, .None, true)
             let wrong = std.mem.replace(mut c.diags, move known)
             failed.push(Tried { chosen: sig, wrong: move wrong })
+            inside = std.mem.take(mut c.f.in_args)
         }
+        c.f.in_args = move around
+        for d in inside { c.diags.push(d.clone()) }
         if n > 1 { return c.no_overload(a, call.node, failed, sigs.len()) }
         for d in failed[0].wrong { c.report_over(d.node, d.span, d.code, d.text.clone()) }
         return

@@ -193,7 +193,9 @@ pub fn Checker.fits_keys(mut c: Checker, a: syntax.Ast, object: u32, by: u32) ->
     let keys = c.keyof(a, object)
     if c.assignable(a, by, keys) { return true }
     let from = c.apparent(a, object)
-    if !c.indexes_of(a, from).any({ i => i.key == NUM }) { return false }
+    // An enum gives a name for any number.
+    let names_any = c.t.kinds[from] is .Space { sym, .. } && c.space_element(a, sym) is .Some(_)
+    if !names_any && !c.indexes_of(a, from).any({ i => i.key == NUM }) { return false }
     for p in c.t.parts(by) {
         if !c.assignable(a, p, keys) && !c.key_applies(a, p, NUM) { return false }
     }
@@ -244,18 +246,20 @@ priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
         // Everything on the way back here is part of the circle.
         for i in start..depth { c.ops.bounding[i].1 = true }
         c.ops.looped += 1
+        c.ops.circled += 1
         return .None
     }
     let deep = c.ops.gone_through.len()
     let who = c.identity(a, ty)
     // TypeScript stops at 50, and after 10 at what it has seen, but it does not go through what
     // it has worked out before. So this goes a little further, and never refuses for that.
-    if depth > 200 || deep >= 60 || (deep >= 10 && [w for w in c.ops.gone_through if w == who].len() > 2) {
+    if depth > 60 || deep >= 60 || (deep >= 10 && [w for w in c.ops.gone_through if w == who].len() > 2) {
         c.ops.looped += 1
         return .None
     }
     c.ops.bounding.push((ty, false))
     c.ops.gone_through.push(who)
+    let circles = c.ops.circled
     let out = c.find_bound(a, ty)
     c.ops.gone_through.truncate(deep)
     let circular = c.ops.bounding[depth].1
@@ -265,7 +269,7 @@ priv fn Checker.inner_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
             c.circle(written, 2313, "Type parameter '$name' has a circular constraint.")
         }
     }
-    if c.ops.bounding.len() == 0 { c.ops.bounds.insert(ty, out) }
+    if c.ops.bounding.len() == 0 || c.ops.circled == circles { c.ops.bounds.insert(ty, out) }
     out
 }
 
@@ -346,7 +350,8 @@ pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             for i in items { out.push(c.access_by(a, i, index, unsure) ?? UNKNOWN) }
             return .Some(c.t.union(out))
         }
-        if kind is .Inter(items) {
+        // `(T & {})[string]` stays one.
+        if kind is .Inter(items) && !(c.has_waiting(object) && items.any({ i => c.t.is_hollow(i) })) {
             let out: Vec<u32> = []
             for i in items {
                 if c.access_by(a, i, index, unsure) is .Some(held) { out.push(held) }
@@ -408,6 +413,16 @@ pub fn Checker.intersect(mut c: Checker, a: syntax.Ast, ids: Vec<u32>) -> u32 {
         c.too_wide()
         return ANY
     }
+    if !c.t.is_union(whole) { return c.without_bound(a, whole) }
+    let parts = c.t.parts(whole)
+    if !parts.any({ p => c.t.kinds[p] is .Inter(items) && items.len() == 2 }) { return whole }
+    let left: Vec<u32> = []
+    for p in parts { left.push(c.without_bound(a, p)) }
+    if left == parts { whole } else { c.t.union(left) }
+}
+
+/// An intersection of two where one is a type parameter whose bound says as much as the other.
+priv fn Checker.without_bound(mut c: Checker, a: syntax.Ast, whole: u32) -> u32 {
     let kind = c.t.kinds[whole].clone()
     let .Inter(items) = kind else { return whole }
     if items.len() != 2 { return whole }

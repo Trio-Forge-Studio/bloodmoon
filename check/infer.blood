@@ -39,6 +39,8 @@ pub struct Inference {
     /// Type parameters of the arguments that the result keeps.
     pub extra: Vec<u32> = []
     pub sites: Vec<Site> = []
+    /// The comparison of signatures it is part of, which knows what is being compared already.
+    pub within: Option<Rel> = .None
 }
 
 /// What this file and `calls.blood` keep in the checker.
@@ -48,6 +50,8 @@ pub struct Inferring {
     /// The call whose parameters the types asked for here may name, by its place in `open`.
     pub at: Option<u64> = .None
     pub mode: u8 = 0
+    /// What the next call opened is `within`.
+    pub walking: Option<Rel> = .None
     pub calls: Map<u32, Resolved> = Map.new()
     /// By function node: the type it has whatever is asked of it, once it was given one.
     pub settled: Map<u32, u32> = Map.new()
@@ -74,7 +78,7 @@ pub struct Inferring {
 pub fn Checker.open_inference(mut c: Checker, params: Vec<u32>, sig: u32) -> u64 {
     let found: Vec<Found> = []
     for p in params { found.push(Found { param: p }) }
-    c.i.open.push(Inference { found: move found, sig })
+    c.i.open.push(Inference { found: move found, sig, within: std.mem.replace(mut c.i.walking, .None) })
     c.i.open.len() - 1
 }
 
@@ -93,6 +97,13 @@ priv fn has_candidates(f: Found) -> bool { f.types.len() + f.contra.len() > 0 }
 
 /// `ty` with the parameters of `k` in it fixed as what is known of them now.
 pub fn Checker.fix_in(mut c: Checker, a: syntax.Ast, k: u64, ty: u32) -> u32 { c.swap_in(a, k, ty, true) }
+
+/// `ty` with the parameters of every call being worked out fixed.
+pub fn Checker.fix_everywhere(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let out = ty
+    for k in 0..c.i.open.len() { out = c.fix_in(a, k, out) }
+    out
+}
 
 /// `ty` as it looks from what is known now, which may still change.
 pub fn Checker.peek_in(mut c: Checker, a: syntax.Ast, k: u64, ty: u32) -> u32 { c.swap_in(a, k, ty, false) }
@@ -273,13 +284,17 @@ pub fn Checker.solved(mut c: Checker, a: syntax.Ast, k: u64, i: u64) -> u32 {
     c.i.open[k].found[i].known = .Some(out ?? UNKNOWN)
     if c.limit_of(a, f.param) is .Some(limit) && out != Option<u32>.Some(SILENT) {
         let wanted = c.peek_in(a, k, limit)
-        let fits = if out is .Some(ty) { c.assignable(a, ty, wanted) } else { false }
+        let fits = if out is .Some(ty) { c.fits_bound(a, k, ty, wanted) } else { false }
         if !fits {
-            let second = if other is .Some(ty) { c.assignable(a, ty, wanted) } else { false }
+            let second = if other is .Some(ty) { c.fits_bound(a, k, ty, wanted) } else { false }
             c.i.open[k].found[i].known = if second { other } else { .Some(wanted) }
         }
     }
     c.i.open[k].found[i].known ?? UNKNOWN
+}
+
+priv fn Checker.fits_bound(mut c: Checker, a: syntax.Ast, k: u64, ty: u32, wanted: u32) -> bool {
+    if c.i.open[k].within is .Some(rel) { c.still_related(a, rel, ty, wanted) } else { c.assignable(a, ty, wanted) }
 }
 
 /// Whether what was passed for the parameters bound to parameter `i` fits `ty` as well.
@@ -342,7 +357,7 @@ pub fn Checker.is_const_param(c: Checker, a: syntax.Ast, param: u32) -> bool {
 // ---- What is asked of an expression ----
 
 /// Whether `ty`, or a member of it, waits for a type parameter.
-priv fn Checker.has_waiting(c: Checker, ty: u32) -> bool {
+pub fn Checker.has_waiting(c: Checker, ty: u32) -> bool {
     match c.t.kinds[ty] {
         .Union(items) | .Inter(items) => items.any { i => c.has_waiting(i) }
         _ => c.t.is_waiting(ty)

@@ -108,9 +108,13 @@ const compile = list => {
 	compile(lost.slice(0, half));
 	if (lost.length > 1) compile(lost.slice(half));
 };
-for (let i = 0; i < cases.length; i += PART) {
-	compile(cases.slice(i, i + PART));
-	if (!only) console.error(`Bloodmoon: ${Math.min(i + PART, cases.length)} of ${cases.length}`);
+// The files of a batch share one checker, and with it what one of them adds to the global names.
+const global = cases.filter(c => /^\s*(export\s+)?declare\s+global\b/m.test(c.text));
+for (const c of global) compile([c]);
+const others = cases.filter(c => !global.includes(c));
+for (let i = 0; i < others.length; i += PART) {
+	compile(others.slice(i, i + PART));
+	if (!only) console.error(`Bloodmoon: ${Math.min(i + PART, others.length)} of ${others.length}`);
 }
 fs.rmSync(batch, { recursive: true, force: true });
 

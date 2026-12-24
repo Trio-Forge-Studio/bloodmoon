@@ -11,7 +11,7 @@ pub fn Checker.param_list_rules(mut c: Checker, a: syntax.Ast, params: Vec<u32>)
         if bound is .Some(b) {
             let own = c.type_param(a, params[i])
             let seen: Vec<u32> = []
-            if c.t.kinds[own] is .Param { bound: .Some(limit), .. } && c.bound_reaches(limit, own, mut seen) {
+            if c.ops.circular.contains(own) || (c.t.kinds[own] is .Param { bound: .Some(limit), .. } && c.bound_reaches(limit, own, mut seen)) {
                 c.report(b, 2313, "Type parameter '${c.t.show(own)}' has a circular constraint.")
             }
         }
@@ -23,6 +23,12 @@ pub fn Checker.param_list_rules(mut c: Checker, a: syntax.Ast, params: Vec<u32>)
     }
 }
 
+/// Whether the bound `ty` of `own` is that itself, or something bound by it.
+pub fn Checker.leads_back(c: Checker, ty: u32, own: u32) -> bool {
+    let seen: Vec<u32> = []
+    c.bound_reaches(ty, own, mut seen)
+}
+
 /// Whether the bound `ty` is `own`, or something that is bound by it.
 priv fn Checker.bound_reaches(c: Checker, ty: u32, own: u32, mut seen: Vec<u32>) -> bool {
     if ty == own { return true }
@@ -31,6 +37,12 @@ priv fn Checker.bound_reaches(c: Checker, ty: u32, own: u32, mut seen: Vec<u32>)
             if seen.contains(ty) { return false }
             seen.push(ty)
             c.bound_reaches(limit, own, mut seen)
+        }
+        .Param { .. } => if c.ops.circular.lookup(ty) is .Some(limit) && !seen.contains(ty) {
+            seen.push(ty)
+            c.bound_reaches(limit, own, mut seen)
+        } else {
+            false
         }
         .Union(items) | .Inter(items) => {
             for i in items {

@@ -16,6 +16,9 @@ pub struct FlowState {
     priv loop_types: Map<u32, Vec<Kept>>
     /// Types of expressions asked for by flow, once they can no longer change.
     pub settled: Map<u32, u32>
+    /// By where the loops that count begin, and a constant that a condition compares with: its
+    /// type, while such a loop is being worked out.
+    priv sides: Map<(u64, u32), u32> = Map.new()
     pub reached: Map<u32, bool>
     /// The point `reaches` was last asked about, and its answer.
     pub last_point: u32
@@ -647,6 +650,7 @@ priv fn Checker.at_loop(mut c: Checker, q: Query, a: syntax.Ast, at: u32) -> Ans
             c.fl.loops.push(LoopState { at, key: key.clone(), types: types.clone() })
             found = c.type_at(q, a, ways[i])
             c.fl.loops.truncate(c.fl.loops.len() - 1)
+            if c.fl.loops.len() <= c.fl.loop_start { c.fl.sides.clear() }
             if c.fl.loop_type(at, key) is .Some(ty) { return Answer { ty, partial: false } }
         }
         if !types.contains(found.ty) { types.push(found.ty) }
@@ -731,7 +735,7 @@ priv fn Checker.at_mutation(mut c: Checker, q: Query, a: syntax.Ast, node: u32, 
     }
     let now = elem
     for x in added {
-        let ty = c.base_literal(c.value_type(a, x, .None))
+        let ty = c.regular_object(c.base_literal(c.value_type(a, x, .None)))
         if !c.is_subset(ty, now) { now = c.t.union([now, ty]) }
     }
     .Some(if now == elem { was } else { c.answer(c.t.evolving(now), was.partial) })
@@ -770,7 +774,7 @@ pub fn Checker.grows_array(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
     }
     let up = a.parent(at)
     match a.nodes[up].data {
-        .Member { name, .. } => a.nodes[a.parent(up)].data is .Call { .. } && (name == "push" || name == "unshift")
+        .Member { name, .. } => name == "length" || (a.nodes[a.parent(up)].data is .Call { .. } && (name == "push" || name == "unshift"))
         .Index { object, index, .. } => {
             if object != at || !(a.nodes[a.parent(up)].data is .Assign { op: .Set, left, .. } && left == up) { return false }
             if assignment_of(a, a.parent(up)) is .Some(_) { return false }
@@ -798,8 +802,31 @@ pub fn Checker.value_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option
     c.fl.aside -= 1
     // While a pattern is read for what it asks, its own names are `any`.
     if !c.unsure() && c.i.patterns.len() == 0 { c.fl.settled.insert(id, ty) }
+    if c.fl.loops.len() > c.fl.loop_start { c.keep_missing(a, id, told) }
     c.take_back(a, id, told)
     ty
+}
+
+/// The type of what a condition compares a reference with. In a loop a constant is looked at
+/// once, as in TypeScript: each `if (a === b)` asks for `b`, which every such test before it
+/// may narrow by `a`.
+pub fn Checker.side_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
+    if c.fl.loops.len() <= c.fl.loop_start || !(a.nodes[id].data is .Ident(_)) || c.b.of[id] == NO_SYM || !c.is_const(c.b.of[id]) { return c.value_type(a, id, .None) }
+    let start = c.fl.loop_start
+    if c.fl.sides.lookup((start, id)) is .Some(ty) { return ty }
+    let ty = c.value_type(a, id, .None)
+    c.fl.sides.insert((start, id), ty)
+    ty
+}
+
+/// Keeps that a variable without a type was `undefined` the first time around a loop. It is
+/// `any` afterwards, so that nothing else says it: `let x; while (more()) x = x + 1;`.
+priv fn Checker.keep_missing(mut c: Checker, a: syntax.Ast, id: u32, told: u64) {
+    let first = first_node(a, id)
+    for i in told..c.diags.len() {
+        let d = c.diags[i].clone()
+        if d.code == 18048 && d.node >= first && d.node <= id && a.nodes[d.node].data is .Ident(_) && c.sym_ty.lookup(c.b.of[d.node]) == Option<u32>.Some(AUTO) { c.fl.kept.push(move d) }
+    }
 }
 
 /// Forgets the problems reported since there were `told`, if they are under `id`.

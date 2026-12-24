@@ -55,7 +55,11 @@ pub struct Functions {
     pub lists: Map<u32, u32> = Map.new()
     /// Functions whose bodies are still to be checked, in the order they came up.
     pub waiting: Vec<u32> = []
+    /// What was found inside the arguments of a call that is being explained.
+    pub in_args: Vec<Diag> = []
     pub asks: Vec<Ask> = []
+    /// Those before this place are asked for anew.
+    pub asks_from: u64 = 0
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -67,6 +71,8 @@ pub struct Functions {
     /// What the default of a parameter that is a pattern gives, widened for the callers and as
     /// the pattern takes it apart.
     pub raw_defaults: Map<u32, (u32, u32)> = Map.new()
+    /// Types that hold a promise of themselves, once that was said.
+    pub own_promises: Set<u32> = Set.new()
     /// By parameter: the names of its pattern that its default asks for.
     pub circled: Map<u32, Vec<u32>> = Map.new()
     /// By object literal: the type its context wants, and its own.
@@ -82,8 +88,8 @@ pub struct Functions {
 /// asked for since depends on itself. Each success needs one call of `answered`.
 pub fn Checker.ask(mut c: Checker, node: u32) -> bool {
     let at = c.f.asks.len()
-    while at > 0 && c.f.asks[at - 1].node != node { at -= 1 }
-    if at == 0 {
+    while at > c.f.asks_from && c.f.asks[at - 1].node != node { at -= 1 }
+    if at == c.f.asks_from {
         c.f.asks.push(Ask { node, circular: false })
         return true
     }
@@ -101,7 +107,7 @@ pub fn Checker.answered(mut c: Checker) -> bool {
 }
 
 pub fn Checker.is_asked(c: Checker, node: u32) -> bool {
-    for ask in c.f.asks {
+    for ask in c.f.asks[c.f.asks_from..] {
         if ask.node == node { return true }
     }
     false
@@ -505,6 +511,8 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             continue
         }
         if k is .Some(n) { g = if loose { c.peek_in(a, n, g) } else { c.fix_in(a, n, g) } }
+        // Where nothing is known, the pattern says what there is.
+        if g == UNKNOWN && a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { g = c.pattern_type(a, name) }
         if init is .Some(e) {
             // The default decides when it is the wider of the two.
             let first = c.expr(a, e, .Some(g))
@@ -1252,13 +1260,13 @@ priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option
         // `ThisType<T>`, here or around.
         let at = literal
         loop {
-            if c.f.literal_want.lookup(at) is .Some(want) && c.this_type_of(want) is .Some(ty) { return .Some(ty) }
+            if c.f.literal_want.lookup(at) is .Some(want) && c.this_type_of(want) is .Some(ty) { return .Some(c.fix_everywhere(a, ty)) }
             let prop = a.parent(at)
             if !(a.nodes[prop].data is .Prop { .. }) { break }
             at = a.parent(prop)
         }
         if c.f.literal_want.lookup(literal) is .Some(want) { return .Some(if want == UNKNOWN { c.t.object(Shape {}) } else { c.non_null(want) }) }
-        if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(ty) }
+        if c.f.literal_ty.lookup(literal) is .Some(ty) { return .Some(c.widened(a, ty)) }
         c.later.push(Diag { node: c.site, code: 0, text: "Bloodmoon cannot work out `this` while the object holding it is still being typed; write the return type down" })
         return .Some(ANY)
     }

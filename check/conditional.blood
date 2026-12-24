@@ -271,6 +271,17 @@ pub fn Checker.implied_bound(mut c: Checker, a: syntax.Ast, decl: u32) -> Option
             for j in 0..formal.len() { actual.push(if j < args.len() { c.type_node(a, args[j]) } else { UNKNOWN }) }
             .Some(c.subst(a, b, formal, actual))
         }
+        // `{ [K in X]: Y } extends { [K in X]: infer U }`
+        .TMapped { ty: .Some(held), .. } if held == at => {
+            let .TCond { check, bound, .. } = a.nodes[a.parent(up)].data else { return .None }
+            let .TMapped { param, ty: .Some(body), .. } = a.nodes[check].data else { return .None }
+            if bound != up { return .None }
+            let .TypeParam { bound: keys, .. } = a.nodes[param].data else { return .None }
+            let holds = c.type_node(a, body)
+            let key = c.type_param(a, param)
+            let by = if keys is .Some(k) { c.type_node(a, k) } else { ANY_KEY }
+            .Some(c.subst(a, holds, [key], [by]))
+        }
         .TElem { rest: true, .. } | .Param { rest: true, .. } => .Some(c.array_of(UNKNOWN))
         .TTpl { .. } => .Some(STR)
         .TypeParam { .. } => if a.nodes[a.parent(up)].data is .TMapped { .. } { .Some(ANY_KEY) } else { .None }

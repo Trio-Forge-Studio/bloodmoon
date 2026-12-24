@@ -287,7 +287,7 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
                 for i in c.indexes_of(a, from) { keys.push(i.key) }
             }
         } else {
-            keys = c.t.parts(c.least_keys(a, c.subst(a, root.keys, root.outer, args)))
+            keys = c.least_key_list(a, c.subst(a, root.keys, root.outer, args))
         }
         for key in keys {
             let name = c.name_for(a, root, args, key)
@@ -303,6 +303,20 @@ priv fn Checker.apparent_from(mut c: Checker, a: syntax.Ast, from: u32) -> u32 {
     if !c.is_open(from) { return from }
     let limit = c.apparent(a, from)
     if limit == from { UNKNOWN } else { limit }
+}
+
+/// The parts of `least_keys`. A name beside `string` stays, for it is a member of its own.
+priv fn Checker.least_key_list(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<u32> {
+    let out = c.t.parts(c.least_keys(a, ty))
+    let kind = c.t.kinds[ty].clone()
+    if kind is .Union(items) {
+        for i in items {
+            for key in c.t.parts(c.least_keys(a, i)) {
+                if !out.contains(key) { out.push(key) }
+            }
+        }
+    }
+    out
 }
 
 /// The keys `ty` has at the least: TypeScript's `getLowerBoundOfKeyType`.
@@ -353,7 +367,8 @@ priv fn Checker.add_slot(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec
         out.props.push(move slot)
         return
     }
-    let by: u32 = if name == ANY { STR } else { name }
+    // An enum whose values are only known when it runs can have any number.
+    let by: u32 = if name == ANY { STR } else if c.t.kinds[name] is .EnumLit { value: .Computed(_), .. } { NUM } else { name }
     if !c.t.is_signature_key(by) { return }
     let ty = c.mapped_value(a, root, args, key, false)
     if root.opt is .Add { ty = c.t.union([ty, c.t.missing]) }
