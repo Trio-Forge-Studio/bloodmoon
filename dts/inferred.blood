@@ -106,12 +106,12 @@ priv fn Writer.made_type(mut w: Writer, a: syntax.Ast, ty: u32) {
         .Ref { sym, args, .. } => w.reference(a, sym, args)
         .Object(_) => {}
         .Keyof(of) => {
-            if !(w.c.t.kinds[of] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            if !w.is_open_name(of) { w.refuse("its type is worked out from others") }
             w.put("keyof ")
             w.of_type(a, of)
         }
         .Access { object, index } => {
-            if !(w.c.t.kinds[object] is .Param { .. } && w.c.t.kinds[index] is .Param { .. }) { w.refuse("its type is worked out from others") }
+            if !w.is_open_name(ty) { w.refuse("its type is worked out from others") }
             w.of_type(a, object)
             w.put("[")
             w.of_type(a, index)
@@ -149,6 +149,17 @@ pub fn Writer.shape_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Option<u32> {
         .Ref { name: "", .. } => .Some(w.c.draw(a, ty))
         .Ref { sym, .. } if w.is_spelled(a, sym) => .Some(w.c.draw(a, ty))
         _ => .None
+    }
+}
+
+/// Whether a type is a type parameter, or what one gives by `keyof` and `[]` alone,
+/// so that TypeScript writes it as it stands.
+priv fn Writer.is_open_name(w: Writer, ty: u32) -> bool {
+    match w.c.t.kinds[ty] {
+        .Param { .. } => true
+        .Keyof(of) => w.is_open_name(of)
+        .Access { object, index } => w.is_open_name(object) && !(w.c.t.kinds[object] is .Keyof(_)) && (w.is_open_name(index) || w.c.t.kinds[index] is .StrLit { .. } | .NumLit { .. } | .Num)
+        _ => false
     }
 }
 
@@ -570,7 +581,7 @@ pub struct Aliases {
 pub fn Writer.takes_alias(w: Writer, ty: u32) -> bool {
     if ty == check.BOOL || w.is_enum(ty) { return false }
     match w.c.t.kinds[ty] {
-        .Union(_) | .Tuple { .. } => true
+        .Union(_) | .Tuple { .. } | .Access { .. } => true
         .Ref { sym, .. } => w.is_list(sym)
         _ => false
     }
@@ -610,6 +621,7 @@ priv fn Writer.may_be(w: Writer, ty: u32, named: u32) -> bool {
         }
         .Tuple { items, .. } => w.c.t.kinds[named] is .Tuple { items: others, .. } && others.len() == items.len()
         .Ref { sym, .. } => w.c.t.kinds[named] is .Ref { sym: other, .. } && other == sym
+        .Access { index, .. } => w.c.t.kinds[named] is .Access { index: other, .. } && (index == other || w.c.t.kinds[other] is .Param { .. } || (w.c.t.kinds[index] is .Keyof(_) && w.c.t.kinds[other] is .Keyof(_)))
         _ => false
     }
 }

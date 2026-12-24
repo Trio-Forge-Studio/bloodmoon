@@ -3,11 +3,16 @@ namespace syntax
 /// Whether `import` here opens a statement rather than `import(...)`.
 pub fn Parser.at_import(p: Parser) -> bool { p.at_word("import") && !(p.peek(1) is .LParen | .Dot) }
 
+/// Refuses `export` before an import that is no `import a = require("b")`.
+priv fn Parser.check_unmodified(mut p: Parser, from: u64, mods: Mods) {
+    if mods.exported { p.late(p.toks[from].start, p.toks[from].end, 1191, "An import declaration cannot have modifiers.") }
+}
+
 /// Any statement that starts with `import`, but `import A = N.B`.
 pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fails { Syntax } {
     p.pos += 1
-    if mods.exported && !p.peek_word(1, "require") { p.late(p.toks[from].start, p.toks[from].end, 1191, "An import declaration cannot have modifiers.") }
     if p.at(.Str) {
+        p.check_unmodified(from, mods)
         let spec = p.literal()
         p.end_statement()
         return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true })
@@ -26,6 +31,7 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
         p.end_statement()
         return p.finish(from, .ImportRequire { name: n, spec, type_only, mods })
     }
+    p.check_unmodified(from, mods)
     let space: Option<u32> = .None
     let items: Vec<u32> = []
     if name is .None || p.eat(.Comma) {
