@@ -1,0 +1,47 @@
+namespace project
+
+/// What a build may take over from those before it in the same process.
+pub struct Held {
+    /// Stands for the declarations of the packages, whatever they are.
+    pub given: Option<syntax.Ast> = .None
+    /// Whether to keep what is read, for another build.
+    pub is_kept: bool = false
+    /// The start of the build, less [[STEP]].
+    pub before: i64 = 0
+    /// The folders the last build writes to, once it knows them.
+    pub made: Vec<str> = []
+    libraries: Vec<HeldLibrary> = []
+}
+
+/// The declarations of a project's packages, with what they were read from.
+priv struct HeldLibrary {
+    key: str
+    asked: Vec<Asked>
+    ast: syntax.Ast
+    loader: library.Loader
+}
+
+/// The declarations for `options` of the project file at `c`, read again only when one of them,
+/// or where they are found, has changed.
+pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (syntax.Ast, library.Loader) needs { std.sys.Fs } fails { Refused } {
+    let loader = library.Loader.new(options.clone())
+    if h.given is .Some(given) { return (given.clone(), move loader) }
+    if !h.is_kept { return (read_library(c, mut loader)?, move loader) }
+    let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox ?? ""], "\n")
+    for l in h.libraries {
+        if l.key == key && l.asked.all({ q => q.stands() }) { return (l.ast.clone(), l.loader.clone()) }
+    }
+    h.libraries = [l.clone() for l in h.libraries if l.key != key]
+    let state = blank_trace()
+    let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
+    let t = trace_in(move state)
+    let ast = match move read {
+        .Ok(tree) => tree
+        .Err(why) => fail why
+    }
+    if t.settle() {
+        t.stamp(h.before)
+        h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: ast.clone(), loader: loader.clone() })
+    }
+    (move ast, move loader)
+}
