@@ -12,7 +12,15 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
     for id in ids {
         let before: Vec<luau.Stmt> = []
         let done = l.statement(a, mut before, id)
-        for text in syntax.leading_comments(a.files[file].text, a.nodes[id].full) { out.push(.Comment(comment_text(if l.place.is_printed { printed_comment(a, id, false, text) } else { text }))) }
+        // What makes no Luau takes the comments that belong to it along.
+        let makes = before.len() + done.len() > 0 || l.hoists.contains(id) || (l.exporting.lookup(id) is .Some(after) && after.len() > 0)
+        let all = syntax.leading_comments(a.files[file].text, a.nodes[id].full)
+        let apart = if makes { all.len() } else { apart_from(a.files[file].text, all, a.nodes[id].start) }
+        for i in 0..all.len() {
+            let text = all[i].clone()
+            if i >= apart && (text.block || !text.text.starts_with("!")) { continue }
+            out.push(.Comment(comment_text(if l.place.is_printed { printed_comment(a, id, false, text) } else { text })))
+        }
         l.push_hoists(mut out, id)
         out.append_move(move before)
         let stops = ends_final(done)
@@ -26,6 +34,26 @@ pub fn Lower.statements(mut l: Lower, a: syntax.Ast, parent: u32, ids: Vec<u32>)
         last_comments(a, parent, l.place, mut out)
     }
     out
+}
+
+/// How many of `comments` stand apart from the statement at `start`: a line without anything is
+/// between it and them.
+priv fn apart_from(text: str, comments: Vec<syntax.Comment>, start: u32) -> u64 {
+    let n = comments.len()
+    let next = start.to_u64()
+    while n > 0 {
+        let c = comments[n - 1].clone()
+        let from = c.start.to_u64()
+        let end = from + 2 + c.text.len() + if c.block { 2 } else { 0 }
+        let lines: u64 = 0
+        for i in end..next {
+            if text.byte(i) == '\n' { lines += 1 }
+        }
+        if lines > 1 { return n }
+        n -= 1
+        next = from
+    }
+    0
 }
 
 /// Adds the comments before the last token of `id`. Flamework makes a new list of the statements of a
