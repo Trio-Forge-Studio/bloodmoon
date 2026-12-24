@@ -343,7 +343,7 @@ pub fn Checker.wrong_args(mut c: Checker, id: u32, shown: str, least: u64, most:
 
 /// `NonNullable<T>` of a parameter keeps the parameter, met with `{}`.
 pub fn Checker.non_null_param(mut c: Checker, ty: u32) -> u32 {
-    if c.t.kinds[ty] is .Param { .. } { return c.t.intersection([ty, DEFINED]) }
+    if c.t.kinds[ty] is .Param { .. } { return c.called_there(ty, c.t.intersection([ty, DEFINED])) }
     c.non_null(ty)
 }
 
@@ -361,6 +361,8 @@ pub fn Checker.type_param(mut c: Checker, a: syntax.Ast, decl: u32) -> u32 {
     let ty = c.t.param(sym, name, .None)
     c.sym_ty.insert(sym, ty)
     let limit = if c.bound_of(a, decl) is .Some(b) { Option.Some(c.type_node(a, b)) } else { c.implied_bound(a, decl) }
+    // `T extends any` says nothing of `T`, and does not make it `any`.
+    if limit == .Some(ANY) && c.bound_of(a, decl) is .Some(b) && a.text(b) == "any" { limit = .Some(UNKNOWN) }
     if limit is .Some(_) && c.t.kinds[ty] is .Param { .. } {
         c.t.kinds[ty] = .Param { sym, name, bound: limit }
         c.ops.bounds = Map.new()
@@ -461,7 +463,7 @@ pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     let declared = c.node_ty[name]
     let given = c.expr(a, e, .Some(declared))
     c.fl.settled.insert(e, given)
-    c.expect_assignable(a, name, e, given, declared, 2322)
+    c.expect_given(a, name, name, e, given, declared)
 }
 
 /// Types the names a declaration introduces. Answers the type of its initializer.
@@ -529,6 +531,12 @@ pub fn Checker.is_array(c: Checker, ty: u32) -> bool {
 /// The type a call at position `i` must match, if the signature takes one.
 pub fn Checker.param_at(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> Option<u32> {
     if c.f.defaults.len() > 0 { c.takes_default(a, c.t.sigs[sig].node, i) }
+    let n = c.t.sigs[sig].params.len()
+    if n > 0 && i + 1 >= n && c.t.sigs[sig].params[n - 1].rest {
+        // What lies past the places of `[1, ...T]` is asked of all of it.
+        let whole = c.t.sigs[sig].params[n - 1].ty
+        if c.t.kinds[whole] is .Tuple { items, form } && c.has_open_spread(whole) && i + 1 - n >= c.tuple_fixed(items, form) { return c.access(a, whole, c.t.num_lit("${i + 1 - n}", false)) }
+    }
     let list = c.param_list(a, sig)
     c.listed_at(a, list, i)
 }

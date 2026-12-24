@@ -48,6 +48,7 @@ pub fn Checker.relate_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     if x == ANY_FUNC || y == ANY_FUNC { return YES }
     let wanted = if news { c.news_of(a, y) } else { c.calls_of(a, y) }
     if wanted.len() == 0 { return YES }
+    if !news && wanted.len() == 1 && c.puts_off(a, x) && c.is_top_sig(a, wanted[0]) { return YES }
     let given = if news { c.news_of(a, x) } else { c.calls_of(a, x) }
     if news && given.len() > 0 && !c.ctor_fits(a, given[0], wanted[0]) { return NO }
     let same_decl = given.len() == wanted.len()
@@ -271,6 +272,8 @@ pub fn Checker.relate_indexes(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y
             for i in c.indexes_of(a, x) {
                 if one != NO && c.key_applies(a, i.key, want.key) { one = std.num.min(one, c.relate(a, rel, i.ty, want.ty, BOTH_SIDES, state)) }
             }
+            // An enum with numbers gives the names of its members by them.
+            if one != NO && c.t.kinds[x] is .Space { sym, .. } && c.space_element(a, sym) is .Some(ty) { one = c.relate(a, rel, ty, want.ty, BOTH_SIDES, state) }
         }
         if one == NO { return NO }
         out = std.num.min(out, one)
@@ -399,7 +402,7 @@ priv fn least_of(marks: Vec<Elem>) -> u64 {
 pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
     if c.prop(a, ty, name) is .Some(p) { return .Some(p) }
     let sym = c.b.lib_type("Function")
-    if sym == NO_SYM || (c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0) { return .None }
+    if sym == NO_SYM || (!c.can_call(a, ty) && c.news_of(a, ty).len() == 0) { return .None }
     let whole = c.t.reference(sym, "Function", [])
     if whole == ty { .None } else { c.prop(a, whole, name) }
 }

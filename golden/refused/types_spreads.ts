@@ -38,7 +38,7 @@ type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K exte
 type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K extends keyof F>(k: K, ...a: Parameters<F[K]>): void; f("a", "");
 type F = { a: (x: number) => 1; b: (y: string) => 2 }; declare function f<K extends keyof F>(k: K, ...a: Parameters<F[K]>): void; f("b");
 type M = { [E in { k: 1 } | { k: "b" } as E["k"]]: E["k"] }; export const a: M = { 1: 1, b: "b" };
-export type M = { [E in { k: {} } as E["k"]]: 1 }; // wording: why it does not fit is not told
+export type M = { [E in { k: {} } as E["k"]]: 1 };
 export type M = { [E in {}]: 1 };
 declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a = f({ a: { n: 1 }, b: { n: 2 } }, v => v.m);
 declare function f<T, R>(o: T, f: <K extends keyof T>(v: T[K], k: K) => R): R; export const a: string = f({ a: 1, b: 2 }, (v, k) => v);

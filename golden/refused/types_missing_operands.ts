@@ -32,7 +32,7 @@ for (const v of none) print(v);
 for (const v of what) print(v);
 for (const c of text) print(c);
 function f<K extends keyof Props>(x: Props[K]) { return x * 2; }
-function f<K extends keyof Props>(x: Props[K], y: Props[K]) { return x + y; } // wording: NonNullable<Props[K]>
+function f<K extends keyof Props>(x: Props[K], y: Props[K]) { return x + y; }
 function f<K extends keyof Props>(x: Props[K], y: Props[K]) { return x < y; }
 function f<K extends keyof Props>(x: Props[K]) { return -x; }
 function f<K extends keyof Props>(x: Props[K]) { return ~x; }

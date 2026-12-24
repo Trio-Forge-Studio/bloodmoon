@@ -64,9 +64,9 @@ type G<T> = [T] extends [EnumItem] ? ExtractKeys<Enums, T["EnumType"]> : never; 
 // ---
 type G2<T extends EnumItem> = ExtractKeys<Enums, T["EnumType"]>; function b<T extends EnumItem>(x: G2<T>) { const y: { q: 1 } = x; } // wording: a type written in place, or an alias, is shown in short
 // ---
-interface D { a: 1; b: 2; c: string } type G3<T extends D> = ExtractKeys<D, T["a"]>; function c<T extends D>(x: G3<T>) { const y: undefined = x; } // wording: shown without its alias
+interface D { a: 1; b: 2; c: string } type G3<T extends D> = ExtractKeys<D, T["a"]>; function c<T extends D>(x: G3<T>) { const y: undefined = x; }
 // ---
-interface D { a: 1; b: 2; c: string } type G4<T extends { a: unknown }> = ExtractKeys<D, T["a"]>; function d<T extends { a: unknown }>(x: G4<T>) { const y: undefined = x; } // wording: shown without its alias
+interface D { a: 1; b: 2; c: string } type G4<T extends { a: unknown }> = ExtractKeys<D, T["a"]>; function d<T extends { a: unknown }>(x: G4<T>) { const y: undefined = x; }
 // ---
 interface D { a: 1; b: 2; c: string } function e<T extends string>(x: ExtractKeys<D, T>) { const y: undefined = x; }
 // ---
@@ -124,7 +124,7 @@ type Pairs<T> = { [K in keyof T]: [K, T[K]] }[keyof T]; function b<T extends {a:
 // ---
 function c<T extends [1, "x"]>(p: T) { const [k, v] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---
-function d<T extends [1, "x"] | [2]>(p: T) { const [k, v = 5] = p; const kk: undefined = k; const vv: undefined = v; } // wording: shown without its alias
+function d<T extends [1, "x"] | [2]>(p: T) { const [k, v = 5] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---
 function e<T extends 1[]>(p: T) { const [k, v] = p; const kk: undefined = k; const vv: undefined = v; }
 // ---

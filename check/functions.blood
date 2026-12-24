@@ -51,6 +51,8 @@ pub struct Functions {
     pub written: Map<u32, u32> = Map.new()
     /// By signature.
     pub made: Map<u32, Making> = Map.new()
+    /// By function whose context takes one of several lists of parameters: those lists.
+    pub lists: Map<u32, u32> = Map.new()
     /// Functions whose bodies are still to be checked, in the order they came up.
     pub waiting: Vec<u32> = []
     pub asks: Vec<Ask> = []
@@ -288,8 +290,6 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     // Only a default can ask for it by then. TypeScript reads what is written in order.
     let open = params.any({ p => a.nodes[p].data is .Param { ty: .None, .. } })
     if open && ret is .Some(r) && !asks_params(a, r) { c.t.sigs[sig].ret = c.type_node(a, r) }
-    // TypeScript writes the parameters of an arrow as the source does.
-    let is_arrow = a.nodes[func].data is .Func { kind: .Arrow, .. }
     for p in params {
         let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
         if a.nodes[name].data is .This {
@@ -310,7 +310,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         }
         let text = pattern_text(a, name)
         if text == guarded && to is .Some(t) { guard = .Some(Guard { param: out.len(), ty: c.type_node(a, t) }) }
-        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_) || is_arrow })
+        out.push(SigParam { name: move text, ty: declared, opt: opt || init is .Some(_), rest, filled: init is .Some(_), near: opt && ty is .Some(_) })
     }
     if guarded == "this" && to is .Some(t) { guard = .Some(Guard { param: THIS_PARAM, ty: c.type_node(a, t) }) }
     let answer = if ret is .Some(r) { c.type_node(a, r) } else { ANY }
@@ -432,6 +432,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     if model is .Some(m) && c.i.mode & INFERRING != 0 && type_params.len() == 0 && (sensitive || c.t.sigs[m].params.len() > next.params.len()) { c.infer_written(a, id, next, m) }
     let loose = if model is .Some(m) && c.i.mode & INFERRING != 0 { c.open_rest(a, m) is .Some(rest) && c.t.kinds[rest] is .Param { .. } } else { false }
     if model is .Some(m) && k is .Some(n) && sensitive && type_params.len() == 0 { model = .Some(c.rebound_in(a, n, m, loose)) }
+    c.note_lists(a, id, if sensitive { model } else { .None })
     let at: u64 = 0
     for p in params {
         let .Param { name, ty, init, opt, rest } = a.nodes[p].data else { continue }
@@ -450,7 +451,17 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             given = c.passed_at_once(a, args, at - 1, rest, init is .Some(_))
             if params.len() > args.len() { next.params[at - 1].opt = true }
         } else if model is .Some(m) && sensitive && type_params.len() == 0 {
-            given = if rest { .Some(c.rest_from(a, c.param_list(a, m), at - 1)) } else { c.param_at(a, m, at - 1) }
+            if rest {
+                let list = c.t.sigs[m].params.clone()
+                // The places of its elements are known once the list is.
+                if k is .Some(n) && !loose && list.len() > 0 && list[list.len() - 1].rest {
+                    let whole = c.fix_in(a, n, list[list.len() - 1].ty)
+                    list[list.len() - 1].ty = whole
+                }
+                given = .Some(c.rest_from(a, c.spelled_out(a, list), at - 1))
+            } else {
+                given = c.param_at(a, m, at - 1)
+            }
         }
         let .Some(g) = given else {
             if init is .Some(_) {
@@ -1029,7 +1040,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
             let given = c.expr(a, e, .Some(held))
             // A signature may not have one at all.
             let is_real = a.nodes[c.t.sigs[sig].node].data is .Func { body: .Some(_), .. }
-            if ty is .Some(_) && is_real { c.expect_assignable(a, p, e, given, held, 2322) }
+            if ty is .Some(_) && is_real { c.expect_given(a, p, name, e, given, held) }
             if c.t.is_union(held) && !c.is_nullish(given) { held = c.non_null(held) }
         }
         if rest && !c.assignable(a, held, c.t.reference(c.readonly_sym, "ReadonlyArray", [ANY])) { c.report(p, 2370, "A rest parameter must be of an array type.") }

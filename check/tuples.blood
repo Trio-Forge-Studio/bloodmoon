@@ -171,6 +171,31 @@ pub fn Checker.tuple_past(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
 /// element: `T[9e99]` asks what the rest of a tuple holds.
 pub fn is_place(name: str) -> bool { name != "" && name.byte(0) >= '0' && name.byte(0) <= '9' && syntax.number_value(name) is .Some(_) && syntax.plain_number(name) == name }
 
+/// Whether a tuple spreads a list that is not known yet.
+pub fn Checker.has_open_spread(c: Checker, ty: u32) -> bool {
+    let .Tuple { items, form } = c.t.kinds[ty] else { return false }
+    for i in 0..items.len() {
+        if c.t.elem(form, i) is .Variadic { return true }
+    }
+    false
+}
+
+/// The tuple `ty` with the bounds of the lists it spreads, where those are lists that are known.
+pub fn Checker.spread_at_least(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Tuple { items, form } = kind else { return ty }
+    let types: Vec<u32> = []
+    for i in 0..items.len() {
+        let held = items[i]
+        if c.t.elem(form, i) is .Variadic && c.t.kinds[held] is .Param { .. } && c.base_bound(a, held) is .Some(limit) {
+            if c.t.parts(limit).all({ p => c.is_list(p) && !c.has_open_spread(p) }) { held = limit }
+        }
+        types.push(held)
+    }
+    if types == items { return ty }
+    c.tuple_type(a, types, c.t.forms[form].clone())
+}
+
 /// Whether `index` only names elements of the tuple that have a place of their own.
 pub fn Checker.is_fixed_index(c: Checker, object: u32, index: u32) -> bool {
     let .Tuple { items, form } = c.t.kinds[object] else { return false }
@@ -201,6 +226,10 @@ pub fn Checker.tuple_slice(mut c: Checker, a: syntax.Ast, items: Vec<u32>, form:
 
 /// Compares `[...T]` with what a `T` alone compares with: the two are the same list.
 pub fn Checker.relate_lone(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<u8> {
+    if c.t.kinds[y] is .Tuple { .. } && !c.has_open_spread(y) && c.has_open_spread(x) {
+        let least = c.spread_at_least(a, x)
+        if least != x { return .Some(c.relate(a, rel, least, y, FROM_SIDE, 0)) }
+    }
     if c.lone_spread(x) is .Some(of) && !c.is_readonly_list(x) {
         let out = c.relate(a, rel, of, y, FROM_SIDE, 0)
         if out != NO { return .Some(out) }

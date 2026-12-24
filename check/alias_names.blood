@@ -136,6 +136,14 @@ pub fn Types.note_crossed(mut t: Types, id: u32, from: Vec<u32>) {
     t.origins.insert(id, [whole])
 }
 
+/// Whether a tuple with the elements `items` spreads something else than `T[]`.
+priv fn spreads_list(a: syntax.Ast, items: Vec<u32>) -> bool {
+    for i in items {
+        if a.nodes[i].data is .TElem { ty, rest: true, .. } && !(a.nodes[ty].data is .TArray(_)) { return true }
+    }
+    false
+}
+
 /// `body`, what the alias `name` is declared as, with that name.
 pub fn Checker.name_body(mut c: Checker, a: syntax.Ast, node: u32, body: u32, sym: u32, formal: Vec<u32>) -> u32 {
     if !c.t.can_be_named(body) { return body }
@@ -168,20 +176,30 @@ pub fn Checker.name_body(mut c: Checker, a: syntax.Ast, node: u32, body: u32, sy
         }
         .TTuple(items) => {
             // `[...T]` is worked out each time.
-            for i in items {
-                if a.nodes[i].data is .TElem { ty, rest: true, .. } && !(a.nodes[ty].data is .TArray(_)) { return body }
-            }
+            if spreads_list(a, items) { return body }
         }
-        .TArray(_) | .TReadonly(_) => {}
+        .TReadonly(ty) => {
+            let list = ty
+            while a.nodes[list].data is .TParen(inner) { list = inner }
+            if a.nodes[list].data is .TTuple(items) && spreads_list(a, items) { return body }
+        }
+        .TArray(_) => {}
         _ => { return body }
     }
     c.t.named_as(body, c.b.syms[sym].name.clone(), formal, sym)
+}
+
+/// `there`, which is `ty` met with `{}`, under the name TypeScript gives it: `NonNullable<T>`.
+pub fn Checker.called_there(mut c: Checker, ty: u32, there: u32) -> u32 {
+    if there == ty || !(c.t.kinds[there] is .Inter(_)) || c.t.names.contains(there) { return there }
+    c.t.named_as(there, "NonNullable", [ty], c.b.lib_type("NonNullable"))
 }
 
 /// Whether `node` names an alias that picks one of the types it is given, which keeps the name
 /// that one has. Only with a union does it make a type of its own.
 priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -> bool {
     let at = node
+    let last = NO_SYM
     for _ in 0..20 {
         let args = match a.nodes[at].data {
             .TName { args, .. } | .TQualified { args, .. } => args.clone()
@@ -189,6 +207,8 @@ priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -
                 at = inner
                 continue
             }
+            // A union of what several keys hold was made by the alias that asks for them.
+            .TIndex { .. } if last != NO_SYM && c.t.kinds[body] is .Union(_) && c.t.names.lookup(body) is .Some(own) && own.sym == last => { return false }
             .TCond { .. } | .TIndex { .. } => { return at != node }
             _ => { return false }
         }
@@ -201,6 +221,7 @@ priv fn Checker.is_chosen(mut c: Checker, a: syntax.Ast, node: u32, body: u32) -
         if sym == NO_SYM || args.len() == 0 { return false }
         let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return false }
         at = ty
+        last = sym
     }
     false
 }

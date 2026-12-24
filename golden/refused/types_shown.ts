@@ -63,6 +63,6 @@ const d13: Map<{ alpha: number; bravo: string; charlie: boolean; delta: number; 
 const d14: { alpha: number; bravo: string; charlie: boolean; delta: number; echo: string; foxtrot: boolean; golf: number; hotel: string; india: boolean; juliet: number } & { kilo: string } & { lima: string } & { mike: string } & Part = 1;
 const x: undefined = (x?: number) => 1;
 const f = function (x?: number) { return 1; }; const x: undefined = f;
-const x: undefined = { f(x?: number) { return 1; }, g: (x?: number) => 1 }; // wording: when TypeScript repeats an annotation as it is written
+const x: undefined = { f(x?: number) { return 1; }, g: (x?: number) => 1 };
 declare const f: (x?: number, y?: Part) => number; const x: undefined = f;
 class A { m = (x?: number) => 1; n(x?: number) { return 1; } } const x: undefined = new A().m; const y: undefined = new A().n;

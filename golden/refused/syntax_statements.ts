@@ -121,7 +121,7 @@ try { f(); } catch f(); }
 try { f(); } catch () { f(); }
 catch { f(); }
 finally { f(); }
-delete ; // differs: the message or its place
+delete ;
 typeof ;
 -;
 !;

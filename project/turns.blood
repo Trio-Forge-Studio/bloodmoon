@@ -17,10 +17,8 @@ priv fn referred(mut loader: library.Loader, index: Map<str, u32>, path: str, te
     paths
 }
 
-/// The files each file of `a` leads to, in the order TypeScript follows them.
-priv fn reached(a: syntax.Ast, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
-    let index: Map<str, u32> = Map.new()
-    for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
+/// The files each file of `a`, whose places are in `index`, leads to, in the order TypeScript follows them.
+priv fn reached(a: syntax.Ast, index: Map<str, u32>, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
     let out: Vec<Vec<u32>> = []
     for i in 0..a.files.len() {
         let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
@@ -52,19 +50,21 @@ priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: V
 
 /// The files of `order` in the order roblox-ts compiles them. `roots` are those of the project.
 pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: library.Loader) -> Vec<u64> needs { std.sys.Fs } {
-    let to = reached(a, mut loader)
+    let index: Map<str, u32> = Map.new()
+    for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
+    let to = reached(a, index, mut loader)
     let seen: Set<u32> = Set.new()
     let all: Vec<u32> = []
     for root in roots {
-        for i in 0..a.files.len() {
-            if a.files[i].path == root { list_from(to, i.to_u32(), mut seen, mut all) }
-        }
+        if index.lookup(root) is .Some(at) { list_from(to, at, mut seen, mut all) }
     }
     for i in order { list_from(to, i.to_u32(), mut seen, mut all) }
     let from: Vec<Vec<u32>> = [[] for _ in 0..a.files.len()]
     for at in all {
         for next in to[at] {
-            if !from[next].contains(at) { from[next].push(at) }
+            // `at` comes once, so it is the last one if it is there.
+            let n = from[next].len()
+            if n == 0 || from[next][n - 1] != at { from[next].push(at) }
         }
     }
     let known: Set<u32> = Set.new()
@@ -73,5 +73,7 @@ pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: librar
         if known.insert(at) { changed.push(at) }
         spread_from(from, at, mut known, mut changed)
     }
-    [at.to_u64() for at in changed if order.contains(at.to_u64())]
+    let wanted: Set<u64> = Set.new()
+    for i in order { let _ = wanted.insert(i) }
+    [at.to_u64() for at in changed if wanted.contains(at.to_u64())]
 }

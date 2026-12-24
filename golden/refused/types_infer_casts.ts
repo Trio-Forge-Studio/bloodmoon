@@ -56,4 +56,4 @@ function b<T extends new () => InstanceType<T>>(p: InstanceType<T>, t: T) {⏎  
 // ---
 function b<T extends new () => InstanceType<T>>(p: InstanceType<T>, t: T) {⏎  return new t() || p;⏎}
 // ---
-function b<T extends new () => InstanceType<T>>(p: InstanceType<T>, t: T) {⏎  const o: 1 = p || 1;⏎} // wording: shown without its alias
+function b<T extends new () => InstanceType<T>>(p: InstanceType<T>, t: T) {⏎  const o: 1 = p || 1;⏎}
