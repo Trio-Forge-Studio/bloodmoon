@@ -15,15 +15,36 @@ local serde = require("@lune/serde")
 local stdio = require("@lune/stdio")
 local task = require("@lune/task")
 
-local make_core = require("./core")
-local failure = require("./failure")
-local make_expect = require("./expect").make
-local make_chain = require("./chain").make
-local make_coroutine = require("./coroutines")
-local make_mock = require("./mock").make
-local make_modules = require("./modules").make
-local make_show = require("./show").make
-local make_world = require("./roblox")
+-- Where a function of a script that Lune loaded comes from: `[string "/a/b"]`.
+local OWN = string.match(string.gsub(debug.info(1, "s") :: string, '^%[string "(.*)"%]$', "%1"), "^(.*)[/\\]") or "."
+
+-- Our own modules are loaded here and not by Lune's `require`, which compiles them to machine code: that takes much
+-- longer than a run of tests gets back from it.
+local own: { [string]: any } = {}
+local function own_module(path: string): any
+	if own[path] == nil then
+		local file, dir = path .. ".luau", string.match(path, "^(.*)/") :: string
+		if not fs.isFile(file) then
+			file, dir = path .. "/init.luau", path
+		end
+		local code = luau.compile("local require = ...; " .. fs.readFile(file), { optimizationLevel = 2, debugLevel = 1 })
+		own[path] = luau.load(code, { debugName = "=" .. path, codegenEnabled = false })(function(name: string): any
+			local self = string.match(name, "^@self/(.*)")
+			return own_module(if self then `{dir}/{self}` else `{string.match(path, "^(.*)/")}/{string.match(name, "^%./(.*)")}`)
+		end)
+	end
+	return own[path]
+end
+
+local make_core = own_module(OWN .. "/core")
+local failure = own_module(OWN .. "/failure")
+local make_expect = own_module(OWN .. "/expect").make
+local make_chain = own_module(OWN .. "/chain").make
+local make_coroutine = own_module(OWN .. "/coroutines")
+local make_mock = own_module(OWN .. "/mock").make
+local make_modules = own_module(OWN .. "/modules").make
+local make_show = own_module(OWN .. "/show").make
+local make_world = own_module(OWN .. "/roblox")
 
 local job = serde.decode("json", fs.readFile(process.args[1]))
 -- What Luau itself gives every script. The rest is the world's, or an error.
@@ -229,7 +250,9 @@ local function run_spec(path: string)
 	names = {}
 	local output: { any } = {}
 	local world = make_world({
+		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
 		is_server = true,
+		is_client = true,
 		now = os.clock,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })

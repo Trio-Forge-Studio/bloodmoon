@@ -103,7 +103,13 @@ tests["a spec that does not load does not hide the others"] = function()
 	files["out/c.spec.luau"] = "game:GetService('ReplicatedStorage'):WaitForChild('Nothing')"
 	files["out/d.spec.luau"] = "return {}"
 	files["out/e.spec.luau"] = TOP .. "return nil"
-	files["out/f.spec.luau"] = "return function() it('works', function() print('hello') end) end"
+	files["out/f.spec.luau"] = [[return function()
+		it("works", function()
+			print("hello")
+			local run = game:GetService("RunService")
+			expect(run:IsServer() and run:IsClient() and not run:IsRunning()).to.equal(true)
+		end)
+	end]]
 	files["out/g.spec.luau"] = "return require(game.ReplicatedStorage.packages['@rbxts']['jest-utils'])"
 	local specs = {}
 	for i, name in { "a", "b", "c", "d", "e", "gone", "g", "f" } do
