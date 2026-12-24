@@ -17,6 +17,8 @@ pub struct Held {
     pub pasts: Map<str, Past> = Map.new()
     /// How many files the last build made anew, for tests.
     pub anew: u64 = 0
+    /// By project file: the trees of the last build's program, by path, but for those of `libraries`.
+    trees: Map<str, Map<str, syntax.Ast>> = Map.new()
 }
 
 /// The declarations of a project's packages, with what they were read from.
@@ -25,6 +27,8 @@ priv struct HeldLibrary {
     asked: Vec<Asked>
     ast: syntax.Ast
     loader: library.Loader
+    /// A build has `ast`, and may bring it back with [[Held.keep]].
+    is_out: bool
 }
 
 /// The declarations for `options` of the project file at `c`, read again only when one of them,
@@ -34,8 +38,12 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
     if h.given is .Some(given) { return (given.clone(), move loader) }
     if !h.is_kept { return (read_library(c, mut loader)?, move loader) }
     let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox ?? ""], "\n")
-    for l in h.libraries {
-        if l.key == key && l.asked.all({ q => q.stands() }) { return (l.ast.clone(), l.loader.clone()) }
+    // One that did not come back is lost.
+    if h.libraries.any({ l => l.is_out }) { h.libraries = [l.clone() for l in h.libraries if !l.is_out] }
+    for i in 0..h.libraries.len() {
+        if h.libraries[i].key != key || !h.libraries[i].asked.all({ q => q.stands() }) { continue }
+        h.libraries[i].is_out = true
+        return (std.mem.replace(mut h.libraries[i].ast, syntax.Ast.new()), h.libraries[i].loader.clone())
     }
     h.libraries = [l.clone() for l in h.libraries if l.key != key]
     let state = blank_trace()
@@ -47,7 +55,23 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
     }
     if t.settle(1) {
         t.stamp(h.before, 1)
-        h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: ast.clone(), loader: loader.clone() })
+        h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: syntax.Ast.new(), loader: loader.clone(), is_out: true })
     }
     (move ast, move loader)
 }
+
+/// Takes back the program of the project file at `config`, for the next build. Its first `count`
+/// files are what [[Held.library]] gave.
+pub fn Held.keep(mut h: Held, config: str, move program: syntax.Ast, count: u64) {
+    if !h.is_kept || program.files.len() < count { return }
+    h.trees.insert(config.clone(), trees_after(mut program, count, Map.new()))
+    for i in 0..h.libraries.len() {
+        if !h.libraries[i].is_out { continue }
+        h.libraries[i].ast = move program
+        h.libraries[i].is_out = false
+        return
+    }
+}
+
+/// The trees that [[Held.keep]] has of a project.
+pub fn Held.trees_of(mut h: Held, config: str) -> Map<str, syntax.Ast> { h.trees.remove(config) ?? Map.new() }

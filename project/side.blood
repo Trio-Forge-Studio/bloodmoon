@@ -9,47 +9,80 @@ priv fn share_of(count: u64, cores: u64) -> u64 { std.num.max((count + cores - 1
 /// The project's own files, to parse on several cores: whoever is free takes the next one.
 pub struct Ahead {
     paths: Vec<str>
+    /// Trees of an earlier build, by path. They stand for files that still have the same text.
+    kept: Map<str, syntax.Ast>
     next: std.sync.Atomic<u64>
 }
 
 /// Declarations and JSON files are read in ways of their own.
-pub fn Ahead.new(paths: Vec<str>) -> Ahead {
-    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], next: std.sync.Atomic.new(0) }
+pub fn Ahead.new(paths: Vec<str>, move kept: Map<str, syntax.Ast>) -> Ahead {
+    Ahead { paths: [p.clone() for p in paths if source_ext(p) == ".ts" || source_ext(p) == ".tsx"], kept: move kept, next: std.sync.Atomic.new(0) }
+}
+
+/// What came of a file.
+pub enum Read {
+    Parsed(syntax.Ast)
+    /// The one at this place still has the text of the tree that was kept.
+    Same(u64)
 }
 
 /// Parses files until none is left, on all but one of the cores.
-pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<syntax.Ast>> needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn Ahead.work_beside(w: Ahead, cores: u64) -> Vec<Vec<Read>> needs { std.sys.Fs, std.tasks.Tasks } {
     let hands = [i for i in 1..cores]
     std.tasks.par_map_dynamic(hands, 1) { _ => w.work() }
 }
 
 /// Parses files until none is left. One that cannot be read, or not to its end, is left out:
 /// whoever needs it reads it again, and says why.
-pub fn Ahead.work(w: Ahead) -> Vec<syntax.Ast> needs { std.sys.Fs } {
-    let out: Vec<syntax.Ast> = []
+pub fn Ahead.work(w: Ahead) -> Vec<Read> needs { std.sys.Fs } {
+    let out: Vec<Read> = []
     loop {
         let i = w.next.fetch_add(1, .Relaxed)
         if i >= w.paths.len() { return move out }
-        let tree = tree_at(w.paths[i])
-        if move tree is .Some(read) { out.push(move read) }
+        let read = w.read(i)
+        if move read is .Some(what) { out.push(move what) }
     }
 }
 
-/// Those trees, by path.
-pub fn by_path(move found: Vec<Vec<syntax.Ast>>) -> Map<str, syntax.Ast> {
-    let out: Map<str, syntax.Ast> = Map.new()
-    for trees in move found {
-        for t in move trees { out.insert(t.files[0].path.clone(), move t) }
-    }
-    out
-}
-
-priv fn tree_at(path: str) -> Option<syntax.Ast> needs { std.sys.Fs } {
-    try { .Some(syntax.parse_file(syntax.Ast.new(), path, std.sys.Fs.read_text(path)?)?) } catch {
+priv fn Ahead.read(w: Ahead, i: u64) -> Option<Read> needs { std.sys.Fs } {
+    let path = w.paths[i].clone()
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        if w.kept.get_view(path) is .Some(tree) && tree.files[0].text == text { return .Some(.Same(i)) }
+        .Some(.Parsed(syntax.parse_file(syntax.Ast.new(), path, text)?))
+    } catch {
         std.sys.IoError { .. } => .None
         std.Malformed { .. } => .None
         syntax.Syntax { .. } => .None
     }
+}
+
+/// The trees of files by path, for a program to take.
+pub struct Trees {
+    /// Of files as they are now.
+    pub read: Map<str, syntax.Ast> = Map.new()
+    /// Of files as they were for an earlier build, and may still be.
+    pub kept: Map<str, syntax.Ast> = Map.new()
+}
+
+/// What [[Ahead.work]] found, and what is left of the trees that were kept.
+pub fn Ahead.trees(move w: Ahead, move found: Vec<Vec<Read>>) -> Trees {
+    let out = Trees { kept: std.mem.replace(mut w.kept, Map.new()) }
+    for part in move found {
+        for r in move part {
+            match move r {
+                .Parsed(tree) => {
+                    let path = tree.files[0].path.clone()
+                    out.read.insert(move path, move tree)
+                }
+                .Same(i) => {
+                    let tree = out.kept.remove(w.paths[i])
+                    if move tree is .Some(old) { out.read.insert(w.paths[i].clone(), move old) }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Takes from `a` the trees of the files after the first `count`, but for those in `changed`.
@@ -64,7 +97,10 @@ pub fn trees_after(mut a: syntax.Ast, count: u64, changed: Map<str, str>) -> Map
         out.insert(move path, move one)
     }
     a.keep_files(count)
-    for i in 0..a.files.len() { a.files[i].links = Map.new() }
+    for i in 0..a.files.len() {
+        a.files[i].links = Map.new()
+        a.files[i].module_name = ""
+    }
     out
 }
 
