@@ -1,0 +1,73 @@
+---
+title: Rojo projects
+description: "How Bloodmoon reads your Rojo project to know where each file ends up in Roblox, and what it checks."
+---
+
+import { RepoFile } from "../../../components/docs";
+
+Bloodmoon does not sync anything to Roblox; [Rojo](https://rojo.space) does. But Bloodmoon reads the
+Rojo project, as roblox-ts does, for three reasons:
+
+- an import must name the place where the other module will be in Roblox;
+- a game cannot import a server module from the client;
+- the runtime library must be somewhere every script can reach.
+
+## Which file
+
+In order, Bloodmoon uses:
+
+1. the file given with `--rojo`, or `rojo` in the `rbxts` section of `tsconfig.json`;
+2. `default.project.json` beside `tsconfig.json`;
+3. any other `*.project.json` there. With several, it warns:
+   `Multiple *.project.json files found, using …`.
+
+Nested projects work: a `$path` may name another `.project.json`, or a folder that has a
+`default.project.json`.
+
+## A game
+
+A game's Rojo project. Each `$path` points into `out/`, where the Luau is, and the runtime
+library sits in `ReplicatedStorage`, beside the `@rbxts` packages:
+
+<RepoFile path="golden/projects/game/project/default.project.json" title="default.project.json" lang="json" />
+
+An import in `src/server/main.server.ts` of `shared/counter` becomes:
+
+```luau
+local bump = TS.import(script, game:GetService("ReplicatedStorage"), "TS", "counter").bump
+```
+
+## Server and client
+
+In a game, Bloodmoon knows which containers run on the server, on the client, or apart, and
+refuses the imports that would fail in Roblox, with roblox-ts's messages:
+
+| Container | Kind |
+|---|---|
+| `ServerScriptService`, `ServerStorage` | Server only |
+| `StarterPlayer`, `StarterGui`, `StarterPack` | Client |
+| `StarterPack`, `StarterGui`, `StarterPlayer.StarterPlayerScripts`, `StarterPlayer.StarterCharacterScripts`, `StarterPlayer.StarterCharacter`, `PluginDebugService` | Isolated: Roblox copies or runs them apart, so a module outside cannot import from them |
+
+```txt
+Cannot import a server file from a shared or client location!
+Suggestion: Move the file you want to import to a shared location.
+```
+
+## What it checks
+
+| Problem | Message |
+|---|---|
+| A game or model without a Rojo project | `Non-package projects must have a Rojo project file!` |
+| No `$path` for the runtime library's folder | `Rojo project contained no data for include folder!` |
+| The runtime library in a server or client container | `Runtime library cannot be in a server-only or client-only container!` |
+| A file that no `$path` covers, when it imports or is imported | `Could not find Rojo data. There is no $path in your Rojo config that covers …` |
+| A `$path` that points at `src/` instead of `out/` | `Invalid Rojo configuration. $path fields should be relative to out directory.` with the path to use |
+
+A Rojo project that does not match Rojo's schema only gives a warning,
+`RojoResolver: Invalid configuration!`, as in roblox-ts.
+
+## Packages
+
+A package needs no Rojo project: the game that installs it decides where it goes. Bloodmoon writes
+no runtime library for it, and its modules reach the game's with `local TS = _G[script]`, as
+roblox-ts's packages do.

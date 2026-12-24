@@ -1,0 +1,78 @@
+---
+title: Transformers
+description: "The two transformers built into Bloodmoon, Flamework's and rbxts-transform-debug: how to turn them on, and what the debug macros become."
+---
+
+A transformer rewrites your program before roblox-ts compiles it. Bloodmoon has two built in:
+
+- **Flamework's**, `rbxts-transformer-flamework`. See [Flamework](/docs/flamework/).
+- **`rbxts-transform-debug`**, the `$print`, `$dbg` and `$nameof` macros. This page.
+
+Each turns on as with roblox-ts: list it in `plugins` in `tsconfig.json`. Bloodmoon does not run
+the package's JavaScript, so it works whether the package is installed or not. Any other
+transformer in `plugins` is refused with `Bloodmoon does not support the transformer "…"`.
+
+```jsonc
+{
+	"compilerOptions": {
+		"plugins": [
+			{ "transform": "rbxts-transform-debug" },
+			{ "transform": "rbxts-transformer-flamework" }
+		]
+	}
+}
+```
+
+## Both together
+
+Bloodmoon runs both on your source and puts their changes together. The debug macros work inside
+Flamework's code too, also in the arguments of a decorator.
+
+List `rbxts-transform-debug` first, as above. The other way round, the original crashes on a
+debug macro that holds something Flamework rewrites: one of its macros, or a function with
+statements. Bloodmoon then gives an error at that macro. Everything else comes out the same in
+both orders.
+
+## The debug macros
+
+Bloodmoon follows the main branch of
+[rbxts-transform-debug](https://github.com/roblox-aurora/rbxts-transform-debug). Version 2.2.0 on
+npm differs in one way: with TypeScript 5 it crashes on a `$dbg` whose value is used.
+
+| Macro | Becomes |
+|---|---|
+| `$print(…)`, `$warn(…)` | `print('[FILE:LINE]', …)`, `warn(…)` |
+| `$error(message, level)` | `error('[FILE:LINE]' + message, level)` |
+| `$assert(x, message)` | `assert(x, …)`, with the place, the source of `x` and the message |
+| `$dbg(x);` | `print('[FILE:LINE] x =', x)` |
+| `$dbg(x)` as a value | a call of a function that prints it and gives it back |
+| `$dbg(x, handler)` | the same with the code of `handler`, or a call of it when it is a name |
+| `$nameof(x)`, `$nameof<T>()` | the name as a string |
+| `$file.filePath`, `$file.lineNumber` | a string, a number |
+| `$package.NAME` | the value in `package.json`; an object without the lists in it |
+| `$git()`, `$git("Branch")`, `$git().Commit` | an object with what is asked for |
+| `$compileTime(kind)` | the time of the build |
+| `$keysof` | `void 0`: it was never finished |
+
+The options `enabled` and `environmentRequires` only turn `$dbg` off; the other macros stay.
+`verbose` changes nothing here. Where the original would throw, Bloodmoon gives an error at the
+macro.
+
+The original's quirks are kept:
+
+- A handler written as `x => f(x)` is forgotten, and `$dbg` prints as without one.
+- A macro that is the whole argument of a `$dbg` that is turned off stays as it is, and roblox-ts
+  then refuses it. So it does `$package.keywords`, any list, and `$package["name"]`.
+
+## What it reads
+
+- **The folder you run Bloodmoon in.** `FILE` is the path from there, and `package.json` and the
+  Git repository are looked for there, not in the project's folder.
+- **`package.json`**, for `$package`.
+- **The environment variables** that `environmentRequires` names.
+- **`.git`**, for `$git`. Branches, tags and commits packed by Git are not read, as in the
+  original: then the date is the time of the build, and only a tag on the very commit is found.
+- **The time**, for `$compileTime`.
+
+A new commit or another `package.json` counts as a change for the next build. A build that read
+an environment variable or the time is always built again.

@@ -1,0 +1,238 @@
+---
+// TypeScript beside the Luau that roblox-ts makes of it, read from the tests while building.
+// Radio buttons choose the example, so it works without JavaScript and does not shift.
+import { Code } from "astro:components";
+import { excerpt, fixture, type Lines } from "../../lib/golden";
+import { darkTheme, lightTheme } from "../../lib/code-themes.mjs";
+import type { ShikiTransformer } from "shiki";
+
+export interface Example {
+	id: string;
+	label: string;
+	/** A fixture of golden/, or of golden/flamework as `flamework/NAME`. */
+	name: string;
+	source?: Lines;
+	luau?: Lines;
+	/** Where the files would sit in a project. */
+	as: [string, string];
+}
+interface Props {
+	examples: Example[];
+}
+const { examples } = Astro.props;
+const shown = examples.map((e) => {
+	const f = fixture(e.name);
+	return {
+		...e,
+		f,
+		source: excerpt(f.source, e.source, f.sourcePath),
+		luau: excerpt(f.luau, { drop: [], ...e.luau }, f.luauPath),
+	};
+});
+const themes = { light: lightTheme, dark: darkTheme };
+// The scroll area around each block is the tab stop; Shiki's own would make a second one.
+const oneStop: ShikiTransformer[] = [{ pre(node) { delete node.properties.tabindex; } }];
+---
+
+<div class="compare">
+	<fieldset class="choices">
+		<legend class="sr-only">Example</legend>
+		{
+			shown.map((e, i) => (
+				<label>
+					<input type="radio" name="bm-example" value={e.id} checked={i === 0} />
+					<span>{e.label}</span>
+				</label>
+			))
+		}
+	</fieldset>
+	<div class="panels">
+		{
+			shown.map((e) => (
+				<figure class="panel" data-example={e.id}>
+					<div class="pane">
+						<div class="bar">
+							<span class="lang">TypeScript</span>
+							<span class="path">{e.as[0]}</span>
+						</div>
+						<div class="scroll" tabindex="0" role="region" aria-label={`${e.label}: TypeScript`}>
+							<Code code={e.source} lang={e.f.sourceLang} themes={themes} defaultColor={false} transformers={oneStop} />
+						</div>
+					</div>
+					<div class="pane out">
+						<div class="bar">
+							<span class="lang">Luau</span>
+							<span class="path">{e.as[1]}</span>
+						</div>
+						<div class="scroll" tabindex="0" role="region" aria-label={`${e.label}: Luau`}>
+							<Code code={e.luau} lang="luau" themes={themes} defaultColor={false} transformers={oneStop} />
+						</div>
+					</div>
+				</figure>
+			))
+		}
+	</div>
+</div>
+
+<style>
+	.compare {
+		--pane-height: 30rem;
+	}
+	.choices {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+		border: 0;
+		margin: 0 0 1rem;
+		padding: 0;
+	}
+	.choices label {
+		position: relative;
+		cursor: pointer;
+	}
+	.choices input {
+		position: absolute;
+		opacity: 0;
+		inset: 0;
+		margin: 0;
+		cursor: pointer;
+	}
+	.choices span {
+		display: inline-block;
+		padding: 0.4rem 0.85rem;
+		border: 1px solid var(--bm-line);
+		border-radius: 999px;
+		font-size: 0.875rem;
+		color: var(--bm-muted);
+		background: transparent;
+	}
+	.choices label:hover span {
+		color: var(--bm-ink);
+		border-color: var(--bm-line-strong);
+	}
+	.choices input:checked + span {
+		color: var(--bm-paper);
+		background: var(--bm-ink);
+		border-color: var(--bm-ink);
+	}
+	.choices input:focus-visible + span {
+		box-shadow: var(--bm-focus);
+	}
+	.panel {
+		display: none;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		margin: 0;
+		border: 1px solid var(--bm-line);
+		border-radius: 10px;
+		overflow: hidden;
+		background: var(--bm-raised);
+	}
+	@supports not selector(:has(a)) {
+		.panel:first-child {
+			display: grid;
+		}
+	}
+	.pane {
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.pane.out {
+		border-inline-start: 1px solid var(--bm-line);
+	}
+	.bar {
+		display: flex;
+		align-items: baseline;
+		gap: 0.75rem;
+		padding: 0.6rem 1rem;
+		border-bottom: 1px solid var(--bm-line);
+		background: var(--bm-sunk);
+		font-size: 0.8125rem;
+	}
+	.lang {
+		font-weight: 600;
+		color: var(--bm-ink);
+	}
+	.out .lang::before {
+		content: "";
+		display: inline-block;
+		width: 0.5rem;
+		height: 0.5rem;
+		margin-inline-end: 0.45rem;
+		border-radius: 50%;
+		background: var(--bm-red);
+		vertical-align: 0.05em;
+	}
+	.path {
+		font-family: var(--bm-font-mono);
+		color: var(--bm-muted);
+		font-size: 0.75rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	/* A shade at each edge with more beyond it: the covers scroll with the code, the shades do not. */
+	.scroll {
+		--edge-bg: var(--bm-raised);
+		--edge-shade: color-mix(in srgb, var(--bm-ink) 11%, transparent);
+		flex: 1 1 auto;
+		max-height: var(--pane-height);
+		overflow: auto;
+		overscroll-behavior: contain;
+		background:
+			linear-gradient(to right, var(--edge-bg) 40%, transparent) left / 2rem 100% no-repeat local,
+			linear-gradient(to left, var(--edge-bg) 40%, transparent) right / 2rem 100% no-repeat local,
+			linear-gradient(to bottom, var(--edge-bg) 40%, transparent) top / 100% 2rem no-repeat local,
+			linear-gradient(to top, var(--edge-bg) 40%, transparent) bottom / 100% 2rem no-repeat local,
+			linear-gradient(to right, var(--edge-shade), transparent) left / 1.25rem 100% no-repeat scroll,
+			linear-gradient(to left, var(--edge-shade), transparent) right / 1.25rem 100% no-repeat scroll,
+			linear-gradient(to bottom, var(--edge-shade), transparent) top / 100% 1.25rem no-repeat scroll,
+			linear-gradient(to top, var(--edge-shade), transparent) bottom / 100% 1.25rem no-repeat scroll,
+			var(--edge-bg);
+		scrollbar-width: thin;
+		scrollbar-color: var(--bm-line-strong) transparent;
+	}
+	.scroll:focus-visible {
+		outline: 2px solid var(--bm-red-strong);
+		outline-offset: -2px;
+	}
+	.scroll :global(pre) {
+		margin: 0;
+		padding: 1rem 1.1rem 1.5rem;
+		font-size: 0.8125rem;
+		line-height: 1.65;
+		tab-size: 4;
+		background: transparent !important;
+		min-width: max-content;
+	}
+	.scroll :global(.astro-code span) {
+		color: var(--shiki-light);
+	}
+	:global([data-theme="dark"]) .scroll :global(.astro-code span),
+	:global(.bm-dark) .scroll :global(.astro-code span) {
+		color: var(--shiki-dark);
+	}
+	@media (max-width: 52rem) {
+		.compare {
+			--pane-height: 22rem;
+		}
+		.panel {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.pane.out {
+			border-inline-start: 0;
+			border-top: 1px solid var(--bm-line);
+		}
+	}
+</style>
+
+{/* Which panel shows: one rule for each example, since CSS cannot compare values. */}
+<style
+	is:global
+	set:html={examples
+		.map(
+			(e) =>
+				`.compare:has(input[value="${e.id}"]:checked) .panel[data-example="${e.id}"]{display:grid}`,
+		)
+		.join("\n")}
+/>
