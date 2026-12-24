@@ -21,11 +21,13 @@ pub fn build_with(cmd: Command, mut held: Held) -> Problems needs { std.sys.Fs, 
         Refused { text, files, problems } => {
             let said = notes.text.clone()
             notes.join(Problems { files, problems })
-            fail Refused { text, files: notes.files.clone(), problems: notes.problems.clone(), notes: move said }
+            notes.arrange()
+            fail Refused { text: ranked(text), files: notes.files.clone(), problems: notes.problems.clone(), notes: move said }
         }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read or write $path" }
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
     }
+    notes.arrange()
     notes
 }
 
@@ -315,9 +317,17 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let c = site.config.clone()
     let wrong = p.problems.clone()
     if c.is_on("composite") && c.is_off("declaration") { wrong.say("${c.path}: error TS6304: Composite projects may not disable declaration emit.") }
+    let read: Set<str> = Set.new()
+    if c.declares() {
+        for f in p.ast.files { read.insert(f.path.clone()) }
+    }
     for i in p.order {
         o.add_source(translator, p.ast.files[i].path)?
-        if c.declares() { o.add(declarations_path(c, p, i), p.ast.files[i].path)? }
+        if !c.declares() { continue }
+        let to = declarations_path(c, p, i)
+        o.add(to, p.ast.files[i].path)?
+        // What an earlier build wrote may be read as a part of the project.
+        if read.contains(to) { wrong.say("error TS5055: Cannot write file '$to' because it would overwrite input file.") }
     }
     if c.missing.len() > 0 {
         for f in c.missing { wrong.say("error TS6053: File '$f' not found.") }
@@ -409,7 +419,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         .Some(.Checked(all)) => move all
         _ => check.check(p.ast)
     }
-    let found = checker.diags.clone()
+    let found = placed(checker.diags, mut wrong)
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
         if !p.order.contains(i) { wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, true))) }
@@ -461,11 +471,20 @@ priv fn not_listed(p: Program, c: Config, path: str, mut wrong: Problems) {
     wrong.at(by.path, by.text, p.ast.nodes[spec].start, p.ast.nodes[spec].end, 6307, why)
 }
 
+/// Those of `found` that have a place. What every file lacks is said once, without one.
+priv fn placed(found: Vec<check.Diag>, mut wrong: Problems) -> Vec<check.Diag> {
+    for d in found {
+        if d.code == 2318 { wrong.say("error TS2318: ${d.text}") }
+    }
+    found.filter { d => d.code != 2318 }
+}
+
 /// What stands against the program before any of it is lowered.
 priv fn type_problems(p: Program, found: Vec<check.Diag>, silencing: bool, mut wrong: Problems) {
+    let all = placed(found, mut wrong)
     // Only the files being compiled may not silence TypeScript.
     for i in 0..p.ast.files.len() {
-        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, found, silencing || !p.order.contains(i))))
+        wrong.add(p.ast, report.sorted(report.before_lowering(p.ast, i, all, silencing || !p.order.contains(i))))
     }
 }
 

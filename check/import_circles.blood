@@ -1,0 +1,59 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// Imports and exports that lead back to themselves. TypeScript reports each circle once, at the
+// first of its names that it comes to, and takes the others for known.
+
+/// Reports the circle that `from`, asked for at `id`, leads into.
+pub fn Bound.check_circle(mut b: Bound, a: syntax.Ast, id: u32, from: Remote) {
+    let way: Vec<(str, u32)> = [(b.own_step(a, id), id)]
+    let next: Option<Remote> = .Some(from.clone())
+    while next is .Some(to) {
+        let key = "${to.file}\n${to.name}"
+        next = .None
+        if b.circled.contains(key) { return }
+        if way.find_index({ w => w.0 == key }) is .Some(at) {
+            b.report_circle(a, way, [w.1 for w in way[at..]])
+            return
+        }
+        let .Some(i) = b.exports[to.file].at(to.name) else { break }
+        let e = b.exports[to.file].list[i].clone()
+        way.push((key, e.node))
+        next = e.from.clone()
+        if next is .Some(_) { continue }
+        let sym = for s in [e.value, e.ty, e.space] {
+            if s != NO_SYM && b.syms[s].kind is .Import { break s }
+        } else {
+            NO_SYM
+        }
+        if sym == NO_SYM { break }
+        if b.circled.contains("$sym") { return }
+        if way.find_index({ w => w.0 == "$sym" }) is .Some(at) {
+            b.report_circle(a, way, [w.1 for w in way[at..]])
+            return
+        }
+        way.push(("$sym", b.syms[sym].decls[0]))
+        next = b.imports.lookup(sym)
+    }
+    b.report_circle(a, way, [id])
+}
+
+/// What the name at `id`, in a list of imports or exports, stands for on a way.
+priv fn Bound.own_step(b: Bound, a: syntax.Ast, id: u32) -> str {
+    let up = a.parent(id)
+    let name = if a.nodes[up].data is .Specifier { name, .. } { name } else { id }
+    if a.nodes[a.parent(up)].data is .ExportList { .. } { "${a.file_of(id)}\n${a.outer_name(name)}" } else { "${b.of[name]}" }
+}
+
+/// Reports the circle of the names `nodes`, which `way` leads to, at the one in the file that
+/// TypeScript checks first.
+priv fn Bound.report_circle(mut b: Bound, a: syntax.Ast, way: Vec<(str, u32)>, nodes: Vec<u32>) {
+    for w in way { let _ = b.circled.insert(w.0.clone()) }
+    let first = in_turn(a, [a.file_of(n) for n in nodes])
+    let node = nodes[0]
+    for n in nodes {
+        if first.len() > 0 && a.file_of(n) == first[0] && (a.file_of(node) != first[0] || n < node) { node = n }
+    }
+    let name = if a.nodes[node].data is .Specifier { name, .. } { name } else { node }
+    b.report(node, 2303, "Circular definition of import alias '${a.outer_name(name)}'.")
+}
