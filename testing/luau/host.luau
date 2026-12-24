@@ -246,13 +246,24 @@ local function run_spec(path: string)
 		end
 		return nil
 	end
+	-- The code of a package asks `_G` for the runtime library, where `TS.import` leaves it for each module it
+	-- loads. Nothing imported the spec, so it is left there before.
+	local function loaded_by_import(module: any): any
+		local include = root:GetService("ReplicatedStorage"):FindFirstChild("rbxts_include")
+		local runtime = include and include:FindFirstChild("RuntimeLib")
+		if runtime then
+			env._G[module] = env.require(runtime)
+		end
+		return env.require(module)
+	end
+
 	local module = find(root)
 	if not module then
 		table.insert(failures, { kind = "failure", message = "the Rojo project has no place for this file", trace = "" })
 	else
 		local is_loaded = false
 		env.task.spawn(function()
-			local ok, value = xpcall(env.require, core.failure_of, module)
+			local ok, value = xpcall(loaded_by_import, core.failure_of, module)
 			if not ok then
 				table.insert(failures, value)
 			elseif type(value) == "function" then
