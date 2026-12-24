@@ -8,6 +8,7 @@ there are no models and no gameplay tuning. It exists to be compiled.
 node benchmark/run.mjs                        # the small size, every compiler, every scenario
 node benchmark/run.mjs --sizes small,medium,large --runs 5 --watch --lune
 node benchmark/run.mjs --compilers bloodmoon --scenarios full   # its reference is added
+node benchmark/run.mjs --sizes large --untimed roblox-ts-dev,roblox-ts-68648b0   # stock only for the comparison
 node benchmark/generator/generate.mjs medium  # look at what the generator makes
 ```
 
@@ -185,17 +186,22 @@ newest results of each size are kept here; older ones are in the history of git.
 
 | File | What |
 |---|---|
-| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon ad5cd5a |
-| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon ad5cd5a |
+| `small.md` | small game (195 files), plain and flamework-v1, every compiler, Bloodmoon 8dc50a1 |
+| `medium-plain.md` | medium game (594 files), plain, every compiler, Bloodmoon 8dc50a1 |
 | `medium-flamework.md` | the same with Flamework v1 and v2 |
-| `large-plain.md` | large game (2,401 files), plain, every compiler, Bloodmoon 813cbec |
+| `large-plain.md` | large game (2,401 files), plain, Bloodmoon 8dc50a1; stock built only to compare outputs |
 | `large-flamework-v1.md`, `large-flamework-v2.md` | the same with Flamework, one variant each |
 | `medium-plain-blood-022.md` | medium, plain: the same commit of Bloodmoon (23e60a1) built by Blood 0.0.19 and by Blood 0.0.22, every scenario and watch mode |
-| `plain-edits.md` | small and medium, plain: leaf and hub edits and watch mode only, Bloodmoon 3086c73 (#178: it makes anew only the files a change reaches) |
 
 Each has 5 runs of each scenario, interleaved, watch mode and the Lune check of each build. From
 ad5cd5a on (small and medium), watch mode also gives the CPU a watcher takes while idle, Bloodmoon
-has one, and Bloodmoon's full build is timed with `--cores 1` too.
+has one, and Bloodmoon's full build is timed with `--cores 1` too. From 8dc50a1 on, the hub is
+edited twice: "Hub, body" changes only its code, "Hub, type" changes its exported types too.
+
+The large game has not changed since stock was timed on it, so the large runs of 8dc50a1 pass
+`--untimed roblox-ts-dev,roblox-ts-68648b0`: stock builds each state of the source once, for the
+comparison, and is not timed again. Its times on the large game are those of c1c9e76
+(`git show c1c9e76:benchmark/results/large-plain.md`).
 
 Against rbxts-rs's README (a 656-file project on Windows: 1.05 s against 16.1 s for stock, 15 times
 as fast; 1.15 s against 27.9 s with Flamework, 24 times), the medium game gives rbxts-rs 1.60 s
