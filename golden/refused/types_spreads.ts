@@ -28,7 +28,7 @@ export const a = bind(three)(1, "");
 export function f<E>() { const a: { [K in keyof E]?: 1 } = { x: 1 }; return a; }
 export function f<E>(e: { x: 1 }) { const a: { [K in keyof E]?: 1 } = e; return a; }
 export function f<S>(a: S, b?: S) { return (state: S | undefined = b): S => state; }
-export function f<T, K extends keyof T>(p: Pick<T, K>) { const a: Partial<T> = { ...p }; return a; } // wording: why the keys do not fit is not told
+export function f<T, K extends keyof T>(p: Pick<T, K>) { const a: Partial<T> = { ...p }; return a; }
 export function f<T extends object>(t: T) { const a: T = { ...t, x: 1 }; const b: T = { x: 1 }; return [a, b]; }
 export function f<T extends object>(t: T, d: Partial<T>): T { return { ...d }; }
 export function f(...a: { length: number }) { return a; }

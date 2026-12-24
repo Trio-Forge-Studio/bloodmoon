@@ -44,4 +44,4 @@ function f<T extends S>(p: Partial<T>) { const x: undefined = p[1]; }
 function f<T>(p: Partial<T>) { p.a; }
 function f<T extends object, K extends keyof T>(p: Pick<T, K>, q: Omit<T, K>) { const x: T = { ...p, ...q }; }
 function f<T extends object, K extends keyof T>(p: Pick<T, K>) { p.a; }
-function f<T extends object, K extends keyof T>(p: Pick<T, K>) { const x: Partial<T> = p; } // wording: the lines that say why
+function f<T extends object, K extends keyof T>(p: Pick<T, K>) { const x: Partial<T> = p; }

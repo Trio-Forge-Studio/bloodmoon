@@ -31,7 +31,7 @@ type Sized<T> = T extends { size: number } ? T["size"] : never;
 { function f<T>(x: Takes<T>, y: Text<T>) { x(y); } }
 { function f<T>(x: Takes<T>) { x("a"); } } // wording: shown without its alias
 { function f<T>(x: Sized<T>) { const s: number = x; } }
-{ function f<T>(x: Item<T>) { const s: string = x; } } // wording: shown without its alias
+{ function f<T>(x: Item<T>) { const s: string = x; } }
 { function f<T>(s: string): If<T> { return s; } }
 { function f<T>(x: Text<T>): If<T> { return x; } }
 { function f<T extends string | number>(x: If<T>) { const s: string | number = x; } }
