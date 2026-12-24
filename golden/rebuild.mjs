@@ -169,6 +169,14 @@ function edit(dir, first, cases, n, isWrong) {
 			return [`write ${f}`, put(f, f.endsWith("json") ? `{ "name": "added", "tree": { "$path": "x" } }` : `export const added = ${n};\n`)];
 		},
 		() => {
+			// Another file for what other files ask for, until it goes again.
+			const f = pick(code);
+			const stem = f.replace(/\/index\.tsx?$|\.tsx?$/, "");
+			if (/\/index\.tsx?$/.test(f)) return [`write ${stem}.ts before ${f}`, put(`${stem}.ts`, all.get(f).replaceAll(/\bnumber\b/g, "string").replaceAll('"../', '"./'))];
+			const text = all.get(f).replaceAll('"../', '"../../').replaceAll('"./', '"../');
+			return [`${f} is a folder`, side => { gone(f)(side); put(`${stem}/index.ts`, text)(side); }];
+		},
+		() => {
 			// Files the first build would have looked for before those it found.
 			const f = pick(["node_modules/added/index.d.ts", "src/node_modules/added/index.d.ts", "package.json", "src/index.d.ts", "tsconfig.base.json"]);
 			return [`write ${f}`, put(f, f.endsWith("json") ? `{ "name": "added${n}" }` : `export declare const added: ${n};\n`)];

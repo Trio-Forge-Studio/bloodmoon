@@ -203,12 +203,25 @@ priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (synt
 }
 
 /// The declarations of the project's packages, what reads more, and the trees of its own files.
-/// Those that `unwritten` stands for are not read.
-priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+/// Those that `unwritten` stands for are not read. When little changed since the last build, it
+/// says which files need no tree.
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let roblox = rojo.join(site.modules, "@rbxts/types")
     let kept = held.trees_of(site.config.path)
-    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { kept: move kept }) }
-    let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f)], move kept)
+    let leaving = Leaving {}
+    let read: Map<str, syntax.Ast> = Map.new()
+    if held.is_partial && site.config.transformers.len() == 0 && !site.config.declares() && unwritten.len() == 0 {
+        if held.pasts.get_view(site.config.path) is .Some(past) {
+            let guess = past.leave(site.config.files, site.options)
+            if move guess is .Some(some) {
+                let (l, changed) = move some
+                leaving = move l
+                read = move changed
+            }
+        }
+    }
+    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
+    let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
         let known = try library_of(site.config, .Some(roblox), mut held)
@@ -219,7 +232,13 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
     }
     let trees = own.trees(move found)
     match move known {
-        .Ok(read) => (read, move trees)
+        .Ok(all) => {
+            for path in [p.clone() for p in read.keys_view()] {
+                let tree = read.remove(path)
+                if move tree is .Some(one) { trees.read.insert(path.clone(), move one) }
+            }
+            (all, move trees, move leaving)
+        }
         .Err(why) => fail why
     }
 }
@@ -248,16 +267,42 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
 
 priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
-    let (known, ahead) = begin_reading(site, unwritten, mut held)?
-    // A transformer has the program read again.
-    let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
+    let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
     let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()
     finder.made = unwritten.clone()
-    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead)?
+    let round: u64 = 0
+    // The first guess at what needs no tree can be wrong, and a wrong program needs every tree to
+    // say why. What `read_program` itself refuses has no place in a file that was left, so that
+    // is said at once.
+    while leaving.is_some() {
+        let p = read_program(c, mut finder, std.mem.replace(mut known.0, syntax.Ast.new()), known.1.clone(), Map.new(), false, move ahead, move leaving)?
+        let more = missing_trees(p.ast)
+        if more.len() == 0 {
+            let to = o.clone()
+            let said = notes.clone()
+            let made = try compile_program(site, behind, translator, .None, given, mut p, mut finder, mut held, mut to, mut said, mut secrets)
+            if move made is .Ok(files) {
+                o = move to
+                notes = move said
+                held.left = [true for f in p.ast.files if f.left is .Some(_)].len()
+                held.keep(c.path, move p.ast, given, move p.kept)
+                return files
+            }
+        }
+        round += 1
+        leaving = if more.len() == 0 || round == 4 { Leaving {} } else { std.mem.replace(mut p.leaving, Leaving {}) }
+        leaving.need(move more)
+        ahead = Trees { read: trees_after(mut p.ast, given, Map.new()), kept: std.mem.replace(mut p.kept, Map.new()) }
+        known.0 = std.mem.replace(mut p.ast, syntax.Ast.new())
+    }
+    // A transformer has the program read again.
+    let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
+    held.left = 0
+    let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
-    held.keep(c.path, move p.ast, given)
+    held.keep(c.path, move p.ast, given, Map.new())
     match move made {
         .Ok(files) => files
         .Err(why) => fail why
@@ -321,7 +366,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         if c.entry(FLAMEWORK) is .None { before = Before { ast: p.ast.clone(), order: p.order.clone() } }
         // What was left alone does not have to be parsed again.
         let ahead = Trees { read: trees_after(mut p.ast, given, done.changed) }
-        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead)? } catch {
+        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), done.changed.clone(), false, move ahead, Leaving {})? } catch {
             Refused { text, files, problems } => {
                 before.blame(site.options, mut wrong)?
                 fail Refused { text, files, problems }
@@ -342,6 +387,7 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let now: Option<Past> = if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
     let kept: Option<Vec<Lowered>> = if now is .Some(known) { held.remake(c.path, known, p, router, site.options) } else { .None }
+    if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = if kept is .Some(files) { Option.Some(Grouped.Done(files.clone())) } else if c.declares() || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options) }
     if grouped is .Some(.Done(files)) {
