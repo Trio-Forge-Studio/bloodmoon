@@ -27,7 +27,8 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
         let held = Held { given: shared.clone() }
         return build_said(args, here, style, mut held)
     }
-    if recall(place) is .Some(said) { return said }
+    let cores = cores_for(args)
+    if recall(place, cores) is .Some(said) { return said }
     let began = begin(place)
     let held = Held { given: shared.clone(), is_partial: true }
     let files = pasts_path(args, here)
@@ -36,8 +37,8 @@ pub fn build_again(args: Vec<str>, here: str, style: report.Style, own: Option<s
     let said = provide { Traced(state.share()) } { build_said(args, here, style, mut held) }
     let t = trace_in(move state)
     if said.is_ok && files is .Some(path) && own is .Some(me) { let _ = held.save(path, me) }
-    if began is .Some(from) && t.settle() {
-        t.stamp(from - STEP)
+    if began is .Some(from) && t.settle(cores) {
+        t.stamp(from - STEP, cores)
         let _ = keep(place, t, said)
     }
     said
@@ -131,7 +132,7 @@ priv fn keep(place: Place, t: Trace, said: Said) -> bool needs { std.sys.Fs } {
 }
 
 /// What the last build said, if it stands.
-priv fn recall(place: Place) -> Option<Said> needs { std.sys.Fs } {
+priv fn recall(place: Place, cores: u64) -> Option<Said> needs { std.sys.Fs, std.tasks.Tasks } {
     let whole = std.sys.Fs.read_text(place.path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
     let cut = whole.find("\n") catch { NotFound { .. } => { return .None } }
     let rest = whole[cut + 1..]
@@ -141,11 +142,27 @@ priv fn recall(place: Place) -> Option<Said> needs { std.sys.Fs } {
     let head = after[0..line].clone().split(" ")
     let size = std.num.parse_u64(head[1]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
     let text = after[line + 1..line + 1 + size].clone()
-    for q in after[line + 2 + size..].clone().split("\n") {
-        if q == "" { continue }
-        if !still(q) { return .None }
-    }
+    if !all_still(after[line + 2 + size..].clone().split("\n"), cores) { return .None }
     .Some(Said { is_ok: head[0] == "ok", text })
+}
+
+/// Whether the question in every line has the same answer. Several cores take one line after the
+/// other, and all stop at the first that does not.
+priv fn all_still(lines: Vec<str>, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
+    let next = std.sync.Atomic.new(0u64)
+    let hands = [i for i in 0..cores]
+    std.tasks.par_map_dynamic(hands, 1) { _ => are_still(lines, next) }.all { fine => fine }
+}
+
+priv fn are_still(lines: Vec<str>, next: std.sync.Atomic<u64>) -> bool needs { std.sys.Fs } {
+    loop {
+        let i = next.fetch_add(1, .Relaxed)
+        if i >= lines.len() { return true }
+        if lines[i] != "" && !still(lines[i]) {
+            next.store(lines.len(), .Relaxed)
+            return false
+        }
+    }
 }
 
 /// Whether the question in a line has the same answer.
