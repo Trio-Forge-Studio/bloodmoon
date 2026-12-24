@@ -188,6 +188,44 @@ pub fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
                 return
             }
         }
+        .TFunc(func) => {
+            // A signature is written from its text wherever it goes.
+            if w.is_from(a, id, ty) {
+                let made = w.is_made
+                let plain = w.is_plain
+                w.is_made = true
+                w.is_plain = true
+                w.head(a, func)
+                w.is_plain = plain
+                w.put(" => ")
+                w.answer(a, func)
+                w.is_made = made
+                return
+            }
+        }
+        .TInter(items) => {
+            // Its parts stay in their order, unless some of them are made one.
+            if kind is .Inter(types) && types.len() == items.len() && w.c.type_node(a, id) == ty {
+                for i in 0..items.len() {
+                    let part = w.c.type_node(a, items[i])
+                    if part != types[i] || opens(a, items[i]) || w.c.t.is_union(part) || w.is_function(a, part) { return w.of_type(a, ty) }
+                }
+                for i in 0..items.len() {
+                    if i > 0 { w.put(" & ") }
+                    w.of_node(a, items[i], types[i])
+                }
+                return
+            }
+        }
+        .TIndex { object, index } => {
+            if kind is .Access { object: whole, index: by } && w.c.t.kinds[whole] is .Param { .. } && w.c.type_node(a, id) == ty {
+                w.of_node(a, object, whole)
+                w.put("[")
+                w.of_node(a, index, by)
+                w.put("]")
+                return
+            }
+        }
         .TArray(elem) => {
             if kind is .Ref { sym, args, .. } && args.len() == 1 {
                 w.of_list(a, sym, elem, args[0])
@@ -218,9 +256,20 @@ pub fn Writer.of_node(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
     w.of_type(a, ty)
 }
 
+/// Whether `ty` is the function type written at `id` as it stands there. Such types are new each
+/// time they are worked out.
+priv fn Writer.is_from(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
+    let .Some(at) = w.shape_of(a, ty) else { return false }
+    let .Some(from) = w.shape_of(a, w.c.type_node(a, id)) else { return false }
+    let mine = w.c.t.shapes[at].calls.clone()
+    let own = w.c.t.shapes[from].calls.clone()
+    mine.len() == 1 && own.len() == 1 && w.c.t.sigs[mine[0]].node == w.c.t.sigs[own[0]].node && w.c.identical(a, ty, w.c.type_node(a, id))
+}
+
 /// Writes the type that a part of a conditional type stands for, and `mark`.
 priv fn Writer.of_part(mut w: Writer, a: syntax.Ast, id: u32, mark: str) {
     let ty = w.c.type_node(a, id)
+    if mark is " extends " | " ? " && (w.is_function(a, ty) || (w.c.t.kinds[ty] is .Cond { .. } && w.is_hidden(a, w.c.b.of[id]))) { w.refuse("its type has a condition about a function") }
     w.of_node(a, id, ty)
     w.put(mark)
 }
@@ -291,7 +340,7 @@ priv fn Writer.of_list(mut w: Writer, a: syntax.Ast, sym: u32, node: u32, elem: 
     let inner = node
     while a.nodes[inner].data is .TParen(x) { inner = x }
     let is_alias = a.nodes[inner].data is .TName { .. } | .TQualified { .. } | .TImport { .. } && w.c.b.of[inner] != check.NO_SYM && w.c.b.syms[w.c.b.of[inner]].kind is .Alias
-    let wrap = !is_alias && w.needs_parens(a, elem)
+    let wrap = (!is_alias || w.is_hidden(a, w.c.b.of[inner])) && w.needs_parens(a, elem)
     if wrap { w.put("(") }
     w.of_node(a, inner, elem)
     w.put(if wrap { ")[]" } else { "[]" })
