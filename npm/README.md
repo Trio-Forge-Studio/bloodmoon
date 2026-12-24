@@ -1,9 +1,10 @@
 # The npm packages
 
-`bloodmoon` is what a project installs. The program itself is in `@bloodmoon/win32-x64`,
-`@bloodmoon/linux-x64`, `@bloodmoon/linux-arm64` and `@bloodmoon/darwin-arm64`: optional dependencies
-of `bloodmoon` with the same version, of which a package manager installs only the one whose `os`,
-`cpu` and `libc` fit. No package has an install script. `include/` is inside the program.
+`bloodmoon` is what a project installs. The program itself is in `@bloodmoon-rbx/win32-x64`,
+`@bloodmoon-rbx/linux-x64`, `@bloodmoon-rbx/linux-arm64` and `@bloodmoon-rbx/darwin-arm64`: optional
+dependencies of `bloodmoon` with the same version, of which a package manager installs only the one
+whose `os`, `cpu` and `libc` fit. No package has an install script. `include/` is inside the program.
+The scope without `-rbx` belongs to somebody else.
 
 ```sh
 node npm/build.mjs bloodmoon.exe

@@ -30,7 +30,8 @@ for (let i = 0; i < given.length; i++) {
 
 const version = /^ {4}version: "([^"]+)"$/m.exec(fs.readFileSync(path.join(repo, "package.blood"), "utf8"))[1];
 const main = JSON.parse(fs.readFileSync(path.join(here, "bloodmoon/package.json"), "utf8"));
-const name = system => `@${main.name}/${system}`;
+// The scope `@bloodmoon` is somebody else's. Any scope comes before `bloodmoon` by name: see README.md.
+const name = system => `@bloodmoon-rbx/${system}`;
 const NOTICES = ["LICENSE", "THIRD_PARTY_NOTICES.md"];
 
 fs.mkdirSync(out, { recursive: true });
