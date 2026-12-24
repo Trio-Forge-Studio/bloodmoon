@@ -1,0 +1,65 @@
+namespace check
+
+// A name that means nothing is `any`, and so is a union or an intersection with one in it. But
+// TypeScript tells that union apart: a conditional type that asks about it becomes `any`
+// itself, where a written `any` would pick its branches. Declaration files may hold such names
+// without a word, as with `skipLibCheck`.
+
+pub const SOUND: u8 = 0
+/// A name that means nothing, by itself.
+const LOST: u8 = 1
+/// Something made with such a name.
+const BROKEN: u8 = 2
+
+/// How deep aliases given such types are followed.
+const MOST_ALIASES: u64 = 10
+
+/// Whether the type `node` writes is made with a name that means nothing.
+pub fn Checker.is_broken(mut c: Checker, a: syntax.Ast, node: u32) -> bool { c.damage(a, node, [], 0) == BROKEN }
+
+/// What `node` is where the type parameters `known` stand for types like these.
+priv fn Checker.damage(mut c: Checker, a: syntax.Ast, node: u32, known: Vec<(u32, u8)>, depth: u64) -> u8 {
+    if known.len() > 0 { return if depth > MOST_ALIASES { SOUND } else { c.damage_of(a, node, known, depth) } }
+    if c.ops.broken.lookup(node) is .Some(out) { return out }
+    // An alias that leads back here says nothing.
+    c.ops.broken.insert(node, SOUND)
+    let out = c.damage_of(a, node, known, depth)
+    c.ops.broken.insert(node, out)
+    out
+}
+
+priv fn Checker.damage_of(mut c: Checker, a: syntax.Ast, node: u32, known: Vec<(u32, u8)>, depth: u64) -> u8 {
+    match a.nodes[node].data {
+        .TParen(inner) => c.damage(a, inner, known, depth)
+        .TUnion(items) | .TInter(items) => {
+            for i in items {
+                if c.damage(a, i, known, depth) != SOUND { return BROKEN }
+            }
+            SOUND
+        }
+        .TIndex { object, .. } => c.damage(a, object, known, depth)
+        .TCond { check, bound, .. } => if c.damage(a, check, known, depth) == BROKEN || c.damage(a, bound, known, depth) == BROKEN { BROKEN } else { SOUND }
+        .TName { name, args } | .TQualified { name, args, .. } => {
+            let sym = c.b.of[node]
+            if sym == NO_SYM { return if a.nodes[node].data is .TQualified { .. } || !is_built_in(name) { LOST } else { SOUND } }
+            let decl = c.b.syms[sym].decls[0]
+            for k in known {
+                if k.0 == decl { return k.1 }
+            }
+            let .Alias { ty, .. } = a.nodes[decl].data else { return SOUND }
+            // `Exclude<string, Lost | Other>` asks about what it is given.
+            let params = c.params_of(a, sym)
+            let given: Vec<(u32, u8)> = []
+            for i in 0..std.num.min(params.len(), args.len()) {
+                let one = c.damage(a, args[i], known, depth)
+                if one != SOUND { given.push((params[i], one)) }
+            }
+            c.damage(a, ty, given, depth + 1)
+        }
+        _ => SOUND
+    }
+}
+
+priv fn is_built_in(name: str) -> bool {
+    name is "" | "any" | "unknown" | "never" | "undefined" | "void" | "string" | "number" | "boolean" | "object" | "symbol" | "bigint" | "null" | "this" | "const" | "defined" | "NonNullable"
+}

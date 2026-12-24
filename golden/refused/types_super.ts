@@ -5,7 +5,7 @@ const d6 = { f() { return super.m(); } };
 const d7 = { f() { super.toString; } };
 const d8 = { f: function () { return super.m(); } };
 const d9 = { f: () => super.m() };
-const e1 = { get f() { return super.m(); } }; // differs: the message or its place
+const e1 = { get f() { return super.m(); } };
 const e2 = { f() { return (() => super.m())(); } };
 const e3 = { f() { super.m(); return 1; } };
 const e4 = { f() { const x = super.m; } };

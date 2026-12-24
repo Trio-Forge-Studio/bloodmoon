@@ -164,6 +164,7 @@ pub fn Checker.report_name(mut c: Checker, a: syntax.Ast, node: u32, code: u32, 
             c.report_over(node, .Some((end - name.len().to_u32(), end)), code, move text)
         }
         .Index { index, .. } => c.report(index, code, move text)
+        .Prop { key, .. } => c.report(key, code, move text)
         _ => c.report(node, code, move text)
     }
 }
@@ -242,6 +243,7 @@ pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, arg
 pub fn Checker.named_now(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u32 {
     let given: Vec<u32> = []
     for i in args { given.push(c.type_node(a, i)) }
+    if c.is_broken(a, id) { return ANY }
     c.symbol_named(a, id, c.b.of[id], name, move given)
 }
 
@@ -428,7 +430,6 @@ pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     let given = c.expr(a, e, .Some(declared))
     c.fl.settled.insert(e, given)
     c.expect_assignable(a, name, e, given, declared, 2322)
-    c.enough_items(a, name, given, declared, e)
 }
 
 /// Types the names a declaration introduces. Answers the type of its initializer.
@@ -714,7 +715,11 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
         .True => FRESH_TRUE
         .False => FRESH_FALSE
         .Null => NULL
-        .Paren(expr) => c.expr(a, expr, wanted)
+        .Paren(expr) => {
+            let ty = c.expr(a, expr, wanted)
+            c.enum_use(a, id, ty)
+            ty
+        }
         .As { ty, .. } if is_const_word(a, ty) => c.const_cast(a, id, wanted)
         .As { expr, ty } => {
             let to = c.type_node(a, ty)
@@ -819,7 +824,7 @@ pub fn Checker.member_type(mut c: Checker, a: syntax.Ast, node: u32, base: u32, 
     if base == ANY || base == SILENT { return base }
     // `T & string` of a `T extends number`.
     if c.t.kinds[base] is .Inter(_) && c.base_bound(a, base) == .Some(NEVER) { return c.member_type(a, node, NEVER, name, site) }
-    if c.prop(a, base, name) is .Some(p) {
+    if c.function_prop(a, base, name) is .Some(p) {
         if site is .Some(s) { c.node_prop.insert(s, p.decl) }
         return c.read_type(p)
     }
@@ -857,7 +862,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if syntax.number_value(value) is .Some(n) && syntax.number_text(n) == value && c.prop(a, base, value) is .None && c.element_type(a, base) is .Some(_) {
             return c.index_type(a, id, base, index, c.t.num_lit(value, false))
         }
-        if c.prop(a, base, value) is .None && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
+        if c.function_prop(a, base, value) is .None && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
         return c.member_type(a, id, base, value, .Some(id))
     }
     if kind is .NumLit { text, .. } {
@@ -1095,21 +1100,30 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
 pub fn Checker.assign(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 {
     let target = a.skip_down(left)
     if a.nodes[target].data is .Array(_) | .Object(_) {
+        if !(op is .Set | .And | .Or | .Nullish) {
+            let now = c.pattern_want(a, target)
+            let given = c.expr(a, right, .None)
+            let before = c.diags.len()
+            let result = c.operator(a, id, op, left, now, right, given)
+            if c.diags.len() == before { c.report(left, 2364, "The left-hand side of an assignment expression must be a variable or a property access.") }
+            return result
+        }
         if op != syntax.Op.Set || target != left {
             c.report(left, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
             return ANY
         }
         return c.assign_pattern(a, left, right)
     }
+    if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const | .Func | .Enum | .ConstEnum | .Class | .Namespace | .ImportAlias {
+        // The binder has reported it, but not a use that comes too early.
+        if c.b.syms[c.b.of[target]].kind is .Class | .Enum { let _ = c.slot_type(a, target) }
+        c.node_ty[left] = ANY
+        return c.expr(a, right, .None)
+    }
     // What the slot takes, or for `+=` and the like what it holds now.
     let slot = if op == syntax.Op.Set { c.slot_type(a, target) } else { c.held_slot(a, target) }
     let now = if op == syntax.Op.Set { slot } else { c.reread(a, left, slot) }
     c.node_ty[left] = now
-    if a.nodes[target].data is .Ident(_) && c.b.of[target] != NO_SYM && c.b.syms[c.b.of[target]].kind is .Const {
-        // The binder has reported it.
-        c.node_ty[left] = ANY
-        return c.expr(a, right, .None)
-    }
     if op is .Set | .And | .Or | .Nullish {
         let given = c.expr(a, right, if c.own_auto(a, target) is .Some(_) { .None } else { .Some(slot) })
         if !c.unsure() { c.fl.settled.insert(right, given) }

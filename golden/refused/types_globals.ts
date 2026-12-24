@@ -1,6 +1,6 @@
 declare const n: number;
 // ---
-print(globalThis.nothing); // differs: the message or its place
+print(globalThis.nothing);
 type A = typeof globalThis.print; print(n);
 type B = typeof globalThis.game; print(n);
 type C = globalThis.Nothing; print(n);

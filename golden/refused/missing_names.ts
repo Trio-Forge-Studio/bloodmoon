@@ -103,7 +103,7 @@ BigInt(1);
 JSON.stringify(o);
 Object.create(o);
 window;
-globalThis.window; // differs: the message or its place
+globalThis.window;
 setTimeout(() => {}, 1);
 Atomics;
 Intl;

@@ -70,7 +70,7 @@ class A implements { }
 class A implements B extends C { }
 class A implements B implements C { }
 class A extends B<number { }
-class A extends B { constructor() { super; } } // differs: the message or its place
+class A extends B { constructor() { super; } }
 class A { constructor() { super(); } }
 class A< { }
 class A<> { }
