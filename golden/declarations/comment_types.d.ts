@@ -65,3 +65,7 @@ export type V = {
 export type W = (a: string, 
 /** second */
 b: number) => void;
+export type X = `a${ /** x */string}b${ /** z */ /** y */number}`;
+export type Y = `${string}${ /** z */number}`;
+export type Z = `${ /** x */string}${
+/** z */ number}`;
