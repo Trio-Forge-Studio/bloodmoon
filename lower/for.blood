@@ -178,7 +178,13 @@ priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
         let text = l.c.b.syms[sym].name.clone()
         // What the initializer reads must stay the very first variable.
         if l.uses(a, sym, init).len() > 0 { text.push("Copy") }
-        l.renamed.insert(sym, l.temp(text))
+        let first = l.temp(text)
+        l.renamed.insert(sym, first.clone())
+        // A function in the head can hold a variable that is declared after it.
+        if l.uses(a, sym, init).any { r => a.nodes[r].start < a.nodes[declaration_of(a, name)].end } {
+            out.push(.Local { names: [move first], values: [] })
+            let _ = l.hoisted.insert(sym)
+        }
     }
     for d in decls {
         if a.nodes[d].data is .Decl { name, .. } { l.check_name(a, name) }
@@ -195,6 +201,13 @@ priv fn Lower.loop_variables(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt
         finish.push(.Assign { target: move carried, op: "=", value: move real })
     }
     l.finishers.insert(id, move finish)
+}
+
+/// The `Decl` that holds the declared name `id`.
+priv fn declaration_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while !(a.nodes[at].data is .Decl { .. }) { at = a.parent(at) }
+    at
 }
 
 priv fn Lower.needs_copy(mut l: Lower, a: syntax.Ast, sym: u32, id: u32, update: Option<u32>) -> bool {
