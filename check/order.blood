@@ -120,6 +120,7 @@ pub fn Checker.meet_written(mut c: Checker, a: syntax.Ast, id: u32) {
     if a.nodes[id].data is .TName { .. } | .TQualified { .. } | .TImport { .. } | .TArray(_) | .TTuple(_) | .TUnion(_) | .TInter(_) | .TObject(_) | .TLit(_) | .TReadonly(_) | .TIndex { .. } | .TFunc(_) | .TNew { .. } {
         let _ = c.type_node(a, id)
     }
+    c.check_in_place(a, id)
 }
 
 /// As `meet_written`, for what an interface extends. What is no type there is an error of its own.
@@ -127,14 +128,9 @@ pub fn Checker.meet_base(mut c: Checker, a: syntax.Ast, id: u32) {
     if a.nodes[id].data is .TName { .. } | .TQualified { .. } && c.b.of[id] != NO_SYM { c.meet_written(a, id) }
 }
 
-/// Whether a type is written with members, which wait in Bloodmoon.
-priv fn holds_members(a: syntax.Ast, id: u32) -> bool {
-    a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } || a.children(id).any { x => holds_members(a, x) }
-}
-
 /// As `meet_written`, for the type a variable, a field or a parameter is declared with.
 pub fn Checker.meet_declared(mut c: Checker, a: syntax.Ast, ty: Option<u32>) {
-    if ty is .Some(t) && holds_members(a, t) { c.meet_written(a, t) }
+    if ty is .Some(t) { c.meet_written(a, t) }
 }
 
 /// As `meet_written`, for what a function says of its parameters and result.
@@ -145,7 +141,12 @@ pub fn Checker.meet_params(mut c: Checker, a: syntax.Ast, func: u32) {
         if a.nodes[p].data is .Param { ty: .Some(ty), .. } { written.push(ty) }
     }
     if ret is .Some(r) { written.push(r) }
-    if !written.any({ ty => holds_members(a, ty) }) { return }
-    let _ = c.type_param_types(a, a.list(type_params))
+    for p in a.list(type_params) {
+        let .TypeParam { bound, fallback, .. } = a.nodes[p].data else { continue }
+        let own = c.type_param(a, p)
+        if bound is .Some(b) { c.meet_written(a, b) }
+        if fallback is .Some(f) { c.meet_written(a, f) }
+        let _ = c.bound(a, own)
+    }
     for ty in written { c.meet_written(a, ty) }
 }
