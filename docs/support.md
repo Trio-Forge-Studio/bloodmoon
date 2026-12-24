@@ -31,7 +31,7 @@ the declarations of those it refers to. They can be `composite`, have a `declara
 Rojo project or have their own. When the code of one is wrong, those that need it are not built.
 
 With `declaration`, each file also gets its `.d.ts`: written types as they stand, inferred ones as
-TypeScript prints them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
+TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
 `stripInternal` leaves out what is marked `@internal`.
@@ -121,10 +121,11 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 
 ## What does not yet
 
-- In declarations: an inferred type that is an intersection or a spread
-  object, or that waits for a type parameter, a class
-  that extends an expression, class expressions and classes nothing exports, names in brackets that are not a constant or a symbol, interfaces and enums declared in a function, and comments between the words of a type. Write the
-  type out.
+- In declarations: inferred types with a symbol of their own, with two type parameters of one name, or with
+  a conditional or mapped type of an alias nothing exports that has something filled in, private
+  members of a class that is a value, names in brackets that are not a constant or a symbol,
+  interfaces and enums declared in a function, and comments between the words of a type. Write the type
+  out.
 - In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
   output, `declarationMap`, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`

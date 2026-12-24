@@ -188,7 +188,7 @@ priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
     if is_known { w.know(last, a.nodes[id].end) } else if w.has_doc(last, a.nodes[id].end) { w.refuse("it has a comment inside a type") }
 }
 
-priv fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
+pub fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
     if args.len() == 0 { return }
     w.put("<")
     // A generic function that comes first gets parentheses, so that no `<<` is written.
@@ -476,10 +476,16 @@ priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_ge
 
 /// `<T>(a: A): R`.
 pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
+    let outer = w.params.len()
+    if a.nodes[func].data is .Func { type_params, .. } && !w.copies {
+        for p in a.list(type_params) { w.params.push((w.c.b.syms[w.c.name_sym(a, p)].name.clone(), w.c.name_sym(a, p))) }
+    }
     w.head(a, func)
-    if w.copies && a.nodes[func].data is .Func { ret: .None, .. } { return }
-    w.put(": ")
-    w.answer(a, func)
+    if !w.copies || !(a.nodes[func].data is .Func { ret: .None, .. }) {
+        w.put(": ")
+        w.answer(a, func)
+    }
+    w.params.truncate(outer)
 }
 
 /// `<T>(a: A)`.
@@ -644,9 +650,9 @@ pub fn Writer.answer(mut w: Writer, a: syntax.Ast, func: u32) {
         if (cast || !is_contextual(a, e)) && w.of_expr(a, e, false) { return }
     }
     let sig = w.c.f.sigs.lookup(func) ?? w.c.signature(a, func)
-    if w.c.t.sigs[sig].guard is .Some(_) { w.refuse("it is a type guard that does not say so") }
+    if w.c.t.sigs[sig].guard is .Some(_) { return w.made_answer(a, sig) }
     let ty = w.c.ret_of(a, sig)
-    if !mods.is_async && !mods.is_gen && only_return(a, func) is .Some(e) { w.of_value(a, e, ty) } else { w.of_type(a, ty) }
+    w.of_type(a, ty)
 }
 
 /// What a function returns, when it has one `return` and that is not in a block of its own.
