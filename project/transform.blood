@@ -12,6 +12,38 @@ pub fn transformers_in(plugins: std.json.Value) -> Vec<std.json.Value> {
     out
 }
 
+/// Warns of the transformers that are not installed, which roblox-ts goes on without.
+/// Flamework's is part of Bloodmoon.
+pub fn Config.drop_missing_transformers(mut c: Config) needs { std.sys.Fs } {
+    let kept: Vec<std.json.Value> = []
+    for t in c.transformers {
+        let name = if t.get_view("transform") is .Some(v) { v.as_str() ?? "" } else { "" }
+        if name == FLAMEWORK || is_installed(c.dir, name) {
+            kept.push(t.clone())
+        } else {
+            c.notes.push("${rbxts.transformer_not_found(name, c.dir)}\n")
+        }
+    }
+    c.transformers = move kept
+}
+
+/// Whether code in `dir` can reach the script or package `name`.
+priv fn is_installed(dir: str, name: str) -> bool needs { std.sys.Fs } {
+    if name.starts_with(".") || name.starts_with("/") || name.contains(":") {
+        let at = rojo.join(dir, name)
+        return rojo.is_dir(at) || rojo.is_file(at) || rojo.is_file("$at.js")
+    }
+    let parts = name.split("/")
+    let package = if name.starts_with("@") && parts.len() > 1 { "${parts[0]}/${parts[1]}" } else { parts[0].clone() }
+    let at = dir.clone()
+    loop {
+        if rojo.is_dir(rojo.join(at, "node_modules/$package")) { return true }
+        let up = rojo.parent(at)
+        if up == at || up == "." { return false }
+        at = up
+    }
+}
+
 /// What is wrong with the project's transformers: only Flamework's can run, and once.
 pub fn other_transformers(c: Config) -> Vec<str> {
     let out: Vec<str> = []

@@ -11,12 +11,42 @@ pub fn Bound.builtins(mut b: Bound, a: syntax.Ast) {
     b.syms.push(Symbol { name: "globalThis", kind: .Const, decls: [root], exported: false, home: NO_SYM, assigned: false, lib: true })
     b.scopes[0].values.insert("globalThis", b.global_this)
     b.scopes[0].spaces.insert("globalThis", b.global_this)
+    // Only functions have it.
+    b.arguments = b.syms.len().to_u32()
+    b.syms.push(Symbol { name: "arguments", kind: .Const, decls: [root], exported: false, home: NO_SYM, assigned: false, lib: true })
 }
 
 /// Makes every global name a member of `globalThis`, once all files have declared theirs.
 pub fn Bound.fill_global_this(mut b: Bound) {
     b.globals = b.scopes[0].clone()
     b.members.insert(b.global_this, b.scopes[0].clone())
+}
+
+/// Takes the name at `id`, which nothing declares, for the `arguments` of a function around it.
+/// Answers whether there is one, also after reporting it as a type.
+pub fn Bound.is_arguments(mut b: Bound, a: syntax.Ast, id: u32, name: str, is_type: bool) -> bool {
+    if name != "arguments" { return false }
+    let at = a.parent(id)
+    let in_class = false
+    loop {
+        match a.nodes[at].data {
+            .File(_) => { return false }
+            .Func { kind: .Arrow, .. } => {}
+            .Func { .. } | .Accessor { .. } | .CMethod { .. } => { break }
+            .CField { init: .Some(e), .. } if a.within(id, e) => { in_class = true }
+            .StaticBlock(_) => { in_class = true }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    if is_type {
+        b.report(id, 2749, "'arguments' refers to a value, but is being used as a type here. Did you mean 'typeof arguments'?")
+    } else if in_class {
+        b.report(id, 2815, "'arguments' cannot be referenced in property initializers or class static initialization blocks.")
+    } else {
+        b.of[id] = b.arguments
+    }
+    true
 }
 
 /// The symbol of the global type called `name`, or `NO_SYM`.

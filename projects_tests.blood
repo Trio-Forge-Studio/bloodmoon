@@ -35,6 +35,8 @@ priv struct Outcome {
     made: Vec<(str, str)>
     /// `removed PATH` for each file that is gone.
     removed: str
+    /// `warns of WHAT` for each warning.
+    warned: str
 }
 
 /// A fixture: its files, and what the command line says.
@@ -42,6 +44,30 @@ priv struct Fixture {
     files: Vec<(str, str)>
     args: str
     shared: syntax.Ast
+}
+
+/// The warnings of code among what a build says, as `golden/projects.mjs` writes them. Those of
+/// the project come on several lines.
+priv fn warnings_in(said: str) -> str {
+    let out: Vec<str> = []
+    let last = ""
+    for line in said.lines() {
+        if line.contains(": warning roblox-ts: ") {
+            let cut = line.find(": warning roblox-ts: ") ?? 0
+            let place = line[0..cut].clone()
+            let parts = place.split(":")
+            // The column is left out.
+            let column = parts[parts.len() - 1].len()
+            out.push("warns of ${place[0..place.len() - column - 1]}: ${line[cut + 21..]}")
+        } else if line.starts_with("Transformer ") {
+            last = line.clone()
+        } else if last != "" {
+            last.push(" $line")
+            if line.starts_with("Suggestion: ") { out.push("warns of ${std.mem.take(mut last)}") }
+        }
+    }
+    out.sort()
+    std.text.join(["$w\n" for w in out], "")
 }
 
 /// Builds a fixture with `extra` files over its own, in memory.
@@ -63,10 +89,13 @@ priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcom
     let before = listing(dir)?
     let words: Vec<str> = [w.clone() for w in args.replace("\n", " ").split(" ") if w != ""]
     let wrong = ""
+    let warned = ""
     try {
         let cmd = project.command(words, dir)?
-        let _ = project.build(cmd, .Some(f.shared.clone()))?
-    } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) } } }
+        warned = warnings_in(project.build(cmd, .Some(f.shared.clone()))?.show(.Plain))
+    } catch { why => { wrong = if why.text == "" && why.problems.len() == 0 { "refused" } else { why.show(.Plain) }
+        warned = warnings_in(wrong)
+    } }
     let after = listing(dir)?
     let made: Vec<(str, str)> = [file.clone() for file in after if !before.contains(file)]
     let removed = ""
@@ -78,7 +107,7 @@ priv fn Fixture.build_in(f: Fixture, dir: str, extra: Vec<(str, str)>) -> Outcom
         }
         if !stays { removed.push("removed ${b.0}\n") }
     }
-    Outcome { wrong: wrong.replace("$dir/", ""), made: move made, removed: move removed }
+    Outcome { wrong: wrong.replace("$dir/", ""), made: move made, removed: move removed, warned: warned.replace("$dir/", "").replace("'$dir'", "'.'") }
 }
 
 priv fn is_library(path: str) -> bool { is_runtime(rojo.base_name(path)) }
@@ -149,13 +178,15 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
         let title = wanted[i][0..end].clone()
         let verdict = wanted[i][std.num.min(end + 1, wanted[i].len())..].trim()
         let one = fixture.build(extra)?
+        one.warned = std.text.join(["$w\n" for w in one.warned.lines() if !"\n${base.warned}".contains("\n$w\n")], "")
         if !verdict.starts_with("ok") {
             let touched = one.removed.clone()
             for f in one.made {
                 if !is_library(f.0) { touched.push("wrote ${f.0}\n") }
             }
+            touched.push(one.warned)
             for w in "$verdict\n$touched".lines() {
-                let is_file = w.starts_with("wrote ") || w.starts_with("removed ")
+                let is_file = w.starts_with("wrote ") || w.starts_with("removed ") || w.starts_with("warns of ")
                 if w == "" || (if is_file { "\n$verdict\n".contains("\n$w\n") && "\n$touched".contains("\n$w\n") } else { has_problem(one.wrong, w) }) { continue }
                 std.sys.Stdio.eprintln("$name, $title: roblox-ts says `$w`, and Bloodmoon:\n${one.wrong}")
                 same = false
@@ -172,6 +203,7 @@ priv fn same_part(name: str, part: u64, parts: u64) -> bool needs { std.sys.Fs, 
             if !old { got.push("--- ${f.0}\n${if is_library(f.0) { "" } else if f.1 == "" || f.1.ends_with("\n") { f.1.clone() } else { "${f.1}\n" }}") }
         }
         got.push(one.removed)
+        got.push(one.warned)
         if one.wrong != "" { got = one.wrong.clone() }
         if got.trim() == verdict { continue }
         std.sys.Stdio.eprintln("$name, $title: this should be ok:\n$got")
@@ -194,6 +226,10 @@ test "a game compiles as roblox-ts has it: 3" {
 
 test "a model compiles as roblox-ts has it" {
     provide { std.sys.Host } { assert same_project("model")? }
+}
+
+test "warnings are those of roblox-ts, and stop nothing" {
+    provide { std.sys.Host } { assert same_project("warnings")? }
 }
 
 test "a package compiles as roblox-ts has it" {
