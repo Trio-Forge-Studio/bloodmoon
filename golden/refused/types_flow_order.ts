@@ -99,3 +99,5 @@ async function r4(): Promise<number> { return flag ? 1 : "a"; } use(r4);
 { class A { static { this.y = 1; } static x = this.y; static y: number; } use(A); }
 { class A { static x = this.y; static y: number; static { this.y = 1; } } use(A); }
 { class A { get [k]() { return 1; } static s = 1; } const k = "a"; use(A); }
+{ const none = !undefined; const some = !use; let grows = !undefined; grows = flag; const n: false = none, m: true = some; use([n, m, grows]); }
+{ const o = !{ a: 1 }; const p = !flag; const n: number = o, m: number = p; use([n, m]); }
