@@ -20,8 +20,7 @@ project's license and copyright notice follows in full.
 | [dotenv](https://github.com/motdotla/dotenv) | 8.6.0 | BSD-2-Clause | How `env/variables.blood` reads a `.env` file, translated from it |
 | [git-repo-info](https://github.com/rwjblue/git-repo-info) | 2.1.1 | MIT | `debug/git.blood`, translated from it |
 | [Hashids](https://github.com/niieani/hashids.js) | 2.3.0 | MIT | `encode` for one number, in `flamework/hashids.blood` |
-| [Blood](https://github.com/anomalyco/blood) | 0.1.0 of `watch`, commit 2d107f13 | MIT | `pkg/watch`, copied as it is: it tells of changes in a folder |
-| Blood's standard library | as in the Blood it was built with | MIT | It is compiled into every Bloodmoon program |
+| [Blood](https://github.com/anomalyco/blood) | 0.0.22 | MIT | Its standard library and its packages `watch` and `walk`, compiled into every Bloodmoon program |
 | [Żmij](https://github.com/vitaut/zmij) | as in Blood | MIT | How Blood's standard library writes numbers |
 | [Dragonbox](https://github.com/jk-jeon/dragonbox) | as in Blood | Apache 2.0 with LLVM Exceptions | Parts of the same |
 | [Unicode Character Database](https://www.unicode.org/ucd/) | 15.1.0 | Unicode License V3 | Which characters can stand in a name: `syntax/unicode.blood`, made from `DerivedCoreProperties.txt` |
@@ -364,7 +363,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-## Blood, `watch` and the standard library
+## Blood
 
 ```text
 MIT License

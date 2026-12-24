@@ -40,7 +40,6 @@ tree into a Luau tree, and `luau` names temporaries and prints it.
 | `env/` | The same for `rbxts-transform-env`; see `docs/transformers.md` |
 | `rbxts/` | What roblox-ts says when it refuses a program |
 | `report/` | Problems for a terminal, one per line, or as JSON |
-| `pkg/watch/` | Blood's own package that tells of changes in a folder, copied. `package.blood` there says why, and until when |
 | `golden/` | What stock roblox-ts makes of each fixture |
 | `bench/` | How long each stage takes, and how that grows |
 | `oracle/` | A project with stock roblox-ts, for writing `golden/` |
