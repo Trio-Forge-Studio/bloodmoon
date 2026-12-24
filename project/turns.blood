@@ -1,0 +1,77 @@
+namespace project
+
+// The order roblox-ts compiles files in, which is not that of the program. It starts with the
+// first file and goes on to what imports it, so what uses a package comes early. A transformer
+// sees the files in this order, and TypeScript makes types on the way.
+
+/// The files `path` names in `/// <reference>` comments, by their places in `index`.
+priv fn referred(mut loader: library.Loader, index: Map<str, u32>, path: str, text: str) -> Vec<u32> needs { std.sys.Fs } {
+    let paths: Vec<u32> = []
+    let types: Vec<u32> = []
+    for r in library.refs(text) {
+        let .Some(real) = loader.referred(path, r) else { continue }
+        let .Some(at) = index.lookup(real) else { continue }
+        if r.kind is .Path { paths.push(at) } else { types.push(at) }
+    }
+    paths.append_move(move types)
+    paths
+}
+
+/// The files each file of `a` leads to, in the order TypeScript follows them.
+priv fn reached(a: syntax.Ast, mut loader: library.Loader) -> Vec<Vec<u32>> needs { std.sys.Fs } {
+    let index: Map<str, u32> = Map.new()
+    for i in 0..a.files.len() { index.insert(a.files[i].path.clone(), i.to_u32()) }
+    let out: Vec<Vec<u32>> = []
+    for i in 0..a.files.len() {
+        let to = referred(mut loader, index, a.files[i].path, a.files[i].text)
+        if a.files[i].links.len() > 0 {
+            for s in a.specs(i) {
+                if a.files[i].links.lookup(a.spec_text(s)) is .Some(at) { to.push(at) }
+            }
+        }
+        out.push(move to)
+    }
+    out
+}
+
+/// Adds `at` after what it leads to.
+priv fn list_from(to: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: Vec<u32>) {
+    if !seen.insert(at) { return }
+    for next in to[at] { list_from(to, next, mut seen, mut out) }
+    out.push(at)
+}
+
+/// Adds `at`, and then what leads to it.
+priv fn spread_from(from: Vec<Vec<u32>>, at: u32, mut seen: Set<u32>, mut out: Vec<u32>) {
+    for next in from[at] {
+        if !seen.insert(next) { continue }
+        out.push(next)
+        spread_from(from, next, mut seen, mut out)
+    }
+}
+
+/// The files of `order` in the order roblox-ts compiles them. `roots` are those of the project.
+pub fn turns(a: syntax.Ast, order: Vec<u64>, roots: Vec<str>, mut loader: library.Loader) -> Vec<u64> needs { std.sys.Fs } {
+    let to = reached(a, mut loader)
+    let seen: Set<u32> = Set.new()
+    let all: Vec<u32> = []
+    for root in roots {
+        for i in 0..a.files.len() {
+            if a.files[i].path == root { list_from(to, i.to_u32(), mut seen, mut all) }
+        }
+    }
+    for i in order { list_from(to, i.to_u32(), mut seen, mut all) }
+    let from: Vec<Vec<u32>> = [[] for _ in 0..a.files.len()]
+    for at in all {
+        for next in to[at] {
+            if !from[next].contains(at) { from[next].push(at) }
+        }
+    }
+    let known: Set<u32> = Set.new()
+    let changed: Vec<u32> = []
+    for at in all {
+        if known.insert(at) { changed.push(at) }
+        spread_from(from, at, mut known, mut changed)
+    }
+    [at.to_u64() for at in changed if order.contains(at.to_u64())]
+}

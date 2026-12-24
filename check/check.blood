@@ -80,6 +80,14 @@ pub struct Checker {
 
 /// Checks every module of `a`.
 pub fn check(a: syntax.Ast) -> Checker {
+    let c = start(a)
+    for i in 0..a.files.len() { c.check_file(a, i) }
+    c.complete(a)
+    c
+}
+
+/// A checker that knows the names of `a` and has checked nothing yet.
+pub fn start(a: syntax.Ast) -> Checker {
     let b = bind(a)
     let graph = draw(a, b)
     let c = Checker {
@@ -97,11 +105,18 @@ pub fn check(a: syntax.Ast) -> Checker {
     c.string_sym = c.b.lib_type("String")
     c.number_sym = c.b.lib_type("Number")
     c.promise_sym = c.b.lib_type("Promise")
-    for i in 0..a.files.len() {
-        if a.files[i].origin != syntax.Origin.Module { continue }
-        c.statements(a, a.children(a.files[i].root))
-        c.finish_bodies(a)
-    }
+    c
+}
+
+/// Checks file `i`, when it is a module.
+pub fn Checker.check_file(mut c: Checker, a: syntax.Ast, i: u64) {
+    if a.files[i].origin != syntax.Origin.Module { return }
+    c.statements(a, a.children(a.files[i].root))
+    c.finish_bodies(a)
+}
+
+/// Checks what waits for every file to be checked, and gathers what is wrong.
+pub fn Checker.complete(mut c: Checker, a: syntax.Ast) {
     c.check_types(a)
     // Lowering asks what the types of expressions are at the least.
     for i in 0..c.node_ty.len() {
@@ -117,7 +132,6 @@ pub fn check(a: syntax.Ast) -> Checker {
     for d in c.f.circles.clone() { c.report(d.node, d.code, d.text.clone()) }
     for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
-    c
 }
 
 pub fn Checker.array_of(mut c: Checker, elem: u32) -> u32 { c.t.reference(c.array_sym, "Array", [elem]) }

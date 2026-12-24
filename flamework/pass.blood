@@ -33,6 +33,8 @@ pub struct Pass {
     names: Set<str>
     /// The node a problem is with, when it is not the whole of what was being read.
     blame: u32 = 0
+    /// The files the checker is done with.
+    checked: Set<u64> = Set.new()
 }
 
 pub struct Rewritten {
@@ -43,14 +45,35 @@ pub struct Rewritten {
     pub diags: Vec<check.Diag>
 }
 
-/// What Flamework makes of the modules of `a`, which has passed the checker. `modules` has them
-/// in TypeScript's order, which identifiers can count.
-pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project, modules: Vec<u64>) -> Rewritten {
-    let w = Pass { c: move c, p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
+/// Checks the modules of `a`, and gives what Flamework makes of them. `modules` has them in
+/// TypeScript's order, which identifiers can count, and `turns` in the order they are compiled.
+///
+/// Like the original, it rewrites each file as soon as that one is checked: what it asks makes
+/// types, and unions follow the order types are made in. It stops at the first problem of the
+/// checker, unless `stubborn`: comments can silence them all.
+pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64>, stubborn: bool) -> Rewritten {
+    let w = Pass { c: check.start(a), p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
     let texts: Vec<Option<str>> = []
     for _ in a.files { texts.push(.None) }
-    for i in modules { w.view(a, a.files[i].root) }
-    for i in modules { texts[i] = w.file(a, i) }
+    let sound = stubborn || (a.problems.len() == 0 && !(w.c.b.diags.any { d => !w.c.is_lib(d.node) }))
+    let viewed = false
+    for i in turns {
+        w.c.check_file(a, i)
+        let _ = w.checked.insert(i)
+        if !stubborn && w.c.has_problems() { sound = false }
+        if !sound { continue }
+        let before = w.c.said()
+        if !viewed {
+            for m in modules { w.view(a, a.files[m].root) }
+        }
+        viewed = true
+        texts[i] = w.file(a, i)
+        w.forget(a, before)
+    }
+    for i in 0..a.files.len() {
+        if !w.checked.contains(i) { w.c.check_file(a, i) }
+    }
+    w.c.complete(a)
     // A macro in the arguments of a decorator is read twice, and its problem said once.
     let diags: Vec<check.Diag> = []
     for d in w.diags {
@@ -61,6 +84,16 @@ pub fn rewrite(move c: check.Checker, a: syntax.Ast, move p: Project, modules: V
         if !known { diags.push(d.clone()) }
     }
     Rewritten { checker: move w.c, project: move w.p, texts: move texts, diags: move diags }
+}
+
+/// Takes back what the checker said of files it is done with, when only Flamework asked. In the
+/// others it says what it finds once.
+priv fn Pass.forget(mut w: Pass, a: syntax.Ast, before: check.Said) {
+    let done = w.checked.clone()
+    w.c.unsay(before, { node =>
+        let at = a.file_of(node)
+        a.files[at].origin != syntax.Origin.Module || done.contains(at)
+    })
 }
 
 pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
