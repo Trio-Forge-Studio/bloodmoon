@@ -18,10 +18,12 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     w.after(end)
 }
 
-priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
+pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
     match a.nodes[id].data {
         .TName { name, args } => {
             let sym = w.used_by(id)
+            let shown = w.shown_param(sym)
+            if shown != "" { return w.put(shown) }
             if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
             if a.file_of(id) == w.file { w.need(a, sym) } else { w.borrowed(a, id, .Type) }
             w.put(name)
@@ -47,15 +49,19 @@ priv fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         .TUnion(items) => w.type_list_by(a, items, " | ")
         .TInter(items) => w.type_list_by(a, items, " & ")
         .TFunc(func) => {
+            let outer = w.enter_params(a, func)
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.params.truncate(outer)
         }
         .TNew { func, is_abstract } => {
             w.put(if is_abstract { "abstract new " } else { "new " })
+            let outer = w.enter_params(a, func)
             w.head(a, func)
             w.put(" => ")
             w.answer(a, func)
+            w.params.truncate(outer)
         }
         .TObject(members) => {
             // TypeScript drops the comments in an empty one.
@@ -341,7 +347,9 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     for word in before.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
         if word != "" { w.put("$word ") }
     }
-    w.name(a, name)
+    let sym = w.c.name_sym(a, id)
+    let shown = w.shown_param(sym)
+    if shown != "" && shown != a.text(name) { w.put(shown) } else { w.name(a, name) }
     if bound is .Some(b) {
         w.put(" extends ")
         w.written(a, b)
@@ -476,10 +484,7 @@ priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_ge
 
 /// `<T>(a: A): R`.
 pub fn Writer.signature(mut w: Writer, a: syntax.Ast, func: u32) {
-    let outer = w.params.len()
-    if a.nodes[func].data is .Func { type_params, .. } && !w.copies {
-        for p in a.list(type_params) { w.params.push((w.c.b.syms[w.c.name_sym(a, p)].name.clone(), w.c.name_sym(a, p))) }
-    }
+    let outer = w.enter_params(a, func)
     w.head(a, func)
     if !w.copies || !(a.nodes[func].data is .Func { ret: .None, .. }) {
         w.put(": ")
