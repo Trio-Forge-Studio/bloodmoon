@@ -30,10 +30,12 @@ It needs Node 22.23 or later.
 
 ## The moon
 
-The landing page shows one file, `src/assets/brand/moon`, as `.svg`, `.webp`, `.avif` or `.png`.
-To change it, put the new file there and delete the old one; `src/lib/moon.ts` takes its shape
-from the file, and the build stops if there is not exactly one. A picture should be about 1040
-pixels wide, twice the width it is shown at, with its glow inside it and a transparent ground.
+The landing page's moon is the painting of `brand/source/logo.png`, never retouched.
+`npm run moon -- ../brand/source/logo.png` crops its transparent margin and writes AVIF and WebP
+at 400 to 1040 pixels into `src/assets/brand/moon/`, with `moon.json`: the size of the crop and
+the line between the bulb and the falling drop. The page shows the picture twice, cut at that
+line, so that only the drop falls; with reduced motion, the painting shows whole and still. The
+same script draws the dry grain of the night (`grain.png`).
 
 ## Examples come from the tests
 

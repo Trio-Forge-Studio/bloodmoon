@@ -66,6 +66,9 @@ const fwLuau = excerpt(
 );
 const themes = { light: lightTheme, dark: darkTheme };
 
+/** The width the moon is shown at, as .moon-frame sets it below. */
+const moonSizes = "(max-width: 48rem) 12rem, 25rem";
+
 // A few stars, placed by hand away from the moon: left %, top %, size, opacity.
 const stars: [number, number, number, number][] = [
 	[3, 5, 2, 0.7], [19, 3, 1.5, 0.45], [37, 7, 1.5, 0.5], [54, 4, 2, 0.8], [57, 28, 1.5, 0.35], [56, 61, 2.5, 0.9],
@@ -78,7 +81,8 @@ const stars: [number, number, number, number][] = [
 	title="Bloodmoon: TypeScript to Luau, for Roblox"
 	description="A compiler for roblox-ts projects, written in Blood. The same Luau as roblox-ts, byte for byte, and the same programs refused. Flamework included."
 >
-	<div class="night bm-dark">
+	<link slot="head" rel="preload" as="image" type="image/avif" imagesrcset={moon.avif} imagesizes={moonSizes} fetchpriority="high" />
+	<div class="night bm-dark bm-night">
 		<section class="hero">
 			<div class="stars" aria-hidden="true">
 				{stars.map(([x, y, r, o]) => <span class:list={{ low: y > 20 }} style={`left:${x}%;top:${y}%;--r:${r};opacity:${o}`} />)}
@@ -97,7 +101,23 @@ const stars: [number, number, number, number][] = [
 					</div>
 				</div>
 				<div class="hero-art">
-					<img class="moon" src={moon.src} alt="" width={moon.width} height={moon.height} decoding="async" fetchpriority="high" />
+					<div class:list={["moon-frame", { splits: moon.drop !== null }]} style={moon.drop !== null ? `--drop:${(moon.drop * 100).toFixed(2)}%` : undefined}>
+						<picture>
+							<source type="image/avif" srcset={moon.avif} sizes={moonSizes} />
+							<source type="image/webp" srcset={moon.webp} sizes={moonSizes} />
+							<img class="moon" src={moon.fallback} alt="" width={moon.width} height={moon.height} fetchpriority="high" />
+						</picture>
+						{
+							moon.drop !== null && (
+								// The same picture again, cut to the falling drop, which alone moves.
+								<picture class="falling" aria-hidden="true">
+									<source type="image/avif" srcset={moon.avif} sizes={moonSizes} />
+									<source type="image/webp" srcset={moon.webp} sizes={moonSizes} />
+									<img class="moon" src={moon.fallback} alt="" width={moon.width} height={moon.height} />
+								</picture>
+							)
+						}
+					</div>
 				</div>
 			</div>
 		</section>
@@ -214,15 +234,37 @@ const stars: [number, number, number, number][] = [
 </Base>
 
 <style>
+	/* Under the night too, the reds are the painting's: crimson in the light theme, vermilion and
+	   coral in the dark one. */
+	:global(body) {
+		--bm-red: var(--bm-blood);
+		--bm-red-strong: var(--bm-crimson);
+		--bm-solid: var(--bm-crimson);
+		--bm-on-red: #ffffff;
+		--bm-focus: 0 0 0 2px var(--bm-paper), 0 0 0 4px var(--bm-crimson);
+	}
+	:global(:root[data-theme="dark"] body) {
+		--bm-red: var(--bm-vermilion);
+		--bm-red-strong: var(--bm-coral);
+		--bm-solid: var(--bm-vermilion);
+		--bm-on-red: var(--bm-night);
+		--bm-focus: 0 0 0 2px #100a13, 0 0 0 4px var(--bm-coral);
+	}
+	/* In the dark theme, the rest of this page is a plum black under the night, not a warm one. */
+	:global(:root[data-theme="dark"] body) {
+		--bm-paper: #100a13;
+		--bm-raised: #1a1020;
+		--bm-sunk: #0c070e;
+		--bm-line: #2d1b30;
+		--bm-line-strong: #46293f;
+		--bm-muted: #b0a0ae;
+		background: var(--bm-paper);
+	}
+	/* Flat plum with a dry grain, as the painting is: no gradient, no glow. */
 	.night {
 		position: relative;
 		overflow: hidden;
-		background: linear-gradient(
-			180deg,
-			var(--bm-sky-top) 0%,
-			var(--bm-sky-mid) 55%,
-			var(--bm-sky-bottom) 100%
-		);
+		background: url(../assets/brand/moon/grain.png) var(--bm-night);
 		color: var(--bm-ink);
 	}
 	.stars {
@@ -234,16 +276,60 @@ const stars: [number, number, number, number][] = [
 		width: calc(var(--r) * 1px);
 		height: calc(var(--r) * 1px);
 		border-radius: 50%;
-		background: var(--bm-star);
+		background: var(--bm-peach);
 	}
 	.hero {
 		position: relative;
 		padding-block: clamp(2.5rem, 6vw, 5rem) clamp(1rem, 3vw, 2rem);
 	}
+	.moon-frame {
+		position: relative;
+		width: min(25rem, 100%);
+	}
 	.moon {
-		width: min(32rem, 100%);
+		display: block;
+		width: 100%;
 		height: auto;
-		margin-block: -2rem;
+	}
+	.falling {
+		display: none;
+	}
+	/* Only the drop moves: it falls slowly, fades, and forms again. Without motion, the painting
+	   shows whole and still. */
+	@media (prefers-reduced-motion: no-preference) {
+		.splits > picture:first-child .moon {
+			clip-path: inset(0 0 calc(100% - var(--drop)) 0);
+		}
+		.splits .falling {
+			display: block;
+			position: absolute;
+			inset: 0;
+		}
+		.splits .falling .moon {
+			clip-path: inset(var(--drop) 0 0 0);
+			animation: fall 9s infinite;
+		}
+	}
+	@keyframes fall {
+		0%,
+		55% {
+			transform: translateY(0);
+			opacity: 1;
+			animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+		}
+		78% {
+			transform: translateY(7%);
+			opacity: 0;
+		}
+		80% {
+			transform: translateY(0);
+			opacity: 0;
+			animation-timing-function: ease-out;
+		}
+		100% {
+			transform: translateY(0);
+			opacity: 1;
+		}
 	}
 	.proof {
 		position: relative;
@@ -523,9 +609,8 @@ const stars: [number, number, number, number][] = [
 		.stars .low {
 			display: none;
 		}
-		.moon {
-			width: 13rem;
-			margin-block: -1.5rem -0.5rem;
+		.moon-frame {
+			width: 12rem;
 		}
 		.proof-head {
 			grid-template-columns: minmax(0, 1fr);
