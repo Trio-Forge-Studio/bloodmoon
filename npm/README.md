@@ -13,9 +13,32 @@ node npm/try.mjs                            # installs them in a project, builds
 ```
 
 `try.mjs` serves the packages from a registry on this machine (`registry.mjs`), so nothing is
-published to try them. Everything is `"private": true`, which npm refuses to publish.
-The workflow `packages.yml` does the same for all four systems. Only a person starts it, and it
-publishes nothing either.
+published to try them. Everything is `"private": true`, which npm refuses to publish, but with
+`--release`. The workflow `packages.yml` does the same for all four systems, and publishes nothing
+either.
+
+## A release
+
+1. A pull request with the version in `package.blood` and `main.blood`, and what is new under
+   `## VERSION` in `CHANGELOG.md`.
+2. When it is on `main` and the checks of `main` are green:
+   `gh workflow run release.yml --ref main -f version=VERSION`.
+
+`release.yml` looks whether that commit may go out (`release.mjs check`), builds and tries the four
+systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). When it stops
+halfway, run its failed job again, not a new release: it goes on with the same files. A version on
+npm can never be used again, so after something worse, take the next one.
+
+There is no token anywhere: npm trusts `release.yml` of this repository, with the environment `npm`.
+If one of these three names changes, so must the setting of each package on npm.
+
+npm gives the first version of a package the tag `latest`, and `npm install bloodmoon` takes that
+tag. So while there is no stable version, each new one gets `latest`, or newcomers would get the
+oldest for ever. After the first stable version, an alpha is tagged `alpha`.
+
+npm trusts a workflow only for a package that exists, so the first version is published by hand,
+with `first-release.ps1`. `node npm/try_release.mjs` tries all this against a registry on this
+machine, and with `--hand` the script too, on Windows.
 
 ## The launcher
 

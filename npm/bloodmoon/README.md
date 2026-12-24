@@ -5,8 +5,7 @@ as it is, writes the same Luau byte for byte, and refuses the same programs. It 
 program: roblox-ts and TypeScript are not needed.
 
 **This is a prototype.** It is young, and any version may change something. Try it on a branch, and
-keep roblox-ts at hand. If its Luau differs from what roblox-ts writes, that is a bug:
-[tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
+keep roblox-ts at hand.
 
 ```sh
 npm uninstall roblox-ts
@@ -27,8 +26,12 @@ Then call `bloodmoon` where your scripts call `rbxtsc`. The options are the same
 This package does not bring a command `rbxtsc`, so it never takes the place of roblox-ts unasked.
 Both can be installed side by side.
 
-It matches `roblox-ts@next`, and `bloodmoon --version` says which one. What it does not support yet
-is an error with a place in your code, never other Luau.
+It matches `roblox-ts@next`, and `bloodmoon --version` says which one. If your project is on an
+older roblox-ts, such as 3.0.0, some Luau changes as it would with `@next`, and the files in
+`include` end in `.luau`. If the Luau differs from that of the `@next` it names, that is a bug:
+[tell us](https://github.com/Trio-Forge-Studio/bloodmoon/issues).
+
+What it does not support yet is an error with a place in your code, never other Luau.
 
 ## Systems
 
