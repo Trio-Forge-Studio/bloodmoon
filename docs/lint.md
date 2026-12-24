@@ -110,6 +110,7 @@ real ones in the same way. What these only suggest in an editor is no fix, and i
 | `no-ex-assign` | error | | | |
 | `no-unassigned-vars` | error | | | |
 | `no-undef-init` | off | | yes | |
+| `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
 
 `@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
 refuses the usual name for it, `self`.
@@ -137,6 +138,8 @@ same, also in its spaces.
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
   `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
+  what it reports, and there it comes to as many as it counts parts of the declaration.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule

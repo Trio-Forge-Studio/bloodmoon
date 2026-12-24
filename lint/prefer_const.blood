@@ -1,0 +1,246 @@
+namespace lint
+
+/// `prefer-const`: a `let` that is written once, where it could be a `const`.
+priv fn prefer_const(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    l.learn_names(a)
+    l.report_all(lasting(l.names, a, l.text("destructuring") == "all", l.flag("ignoreReadBeforeAssign", false)))
+}
+
+/// What the rule says of all names of a file. With `whole`, of a pattern only when all of its names could
+/// be constants. With `lenient`, not of what something reads before it is written.
+priv fn lasting(n: Names, a: syntax.Ast, whole: bool, lenient: bool) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    let count = Count {}
+    for group in groups_of(n, a, lenient) {
+        let found: Vec<u32> = []
+        for one in group {
+            if one is .Some(id) { found.push(id) }
+        }
+        if found.len() == 0 || (whole && found.len() < group.len()) { continue }
+        let fix: Option<Edit> = .None
+        if group[0] is .Some(first) && declaration_of(a, first) is .Some(var) {
+            let is_fixed = count.allows(a, var, found.len()) && found.len() == group.len() && is_lasting(n, a, var)
+            if is_fixed { fix = .Some(as_const(a, var)) }
+        }
+        for id in found {
+            out.push(Hit { start: a.nodes[id].start, end: name_end(a, id), text: "'${a.text(id)}' is never reassigned. Use 'const' instead.", fix: fix.clone() })
+        }
+    }
+    out
+}
+
+/// For each declaration and assignment that writes to a `let`: its names, or nothing in place of one that
+/// has to stay a variable.
+priv fn groups_of(n: Names, a: syntax.Ast, lenient: bool) -> Vec<Vec<Option<u32>>> {
+    // ESLint asks them by declaration, and one inside of another comes after all of that one.
+    let lets: Vec<(u32, u64)> = []
+    for i in 0..n.names.len() {
+        for d in n.names[i].defs {
+            if d.kind != DefKind.Variable { continue }
+            let var = a.parent(d.node)
+            let .Var { kind: .Let, .. } = a.nodes[var].data else { continue }
+            if a.nodes[a.parent(var)].data is .For { init, .. } && init == .Some(var) { continue }
+            lets.push((a.nodes[var].start, i))
+            break
+        }
+    }
+    lets.sort_by { x, y => if x.0 != y.0 { x.0.cmp(y.0) } else { x.1.cmp(y.1) } }
+    let out: Vec<Vec<Option<u32>>> = []
+    let places: Map<u32, u64> = Map.new()
+    for one in lets {
+        let constant = constant_at(n, a, one.1, lenient)
+        let last: Option<u32> = .None
+        for i in n.names[one.1].uses {
+            let u = n.uses[i]
+            if last == .Some(u.id) { continue }
+            last = .Some(u.id)
+            if !u.how.writes() { continue }
+            let .Some(host) = host_of(a, u.id) else { continue }
+            let at = places.lookup(host) ?? out.len()
+            if at == out.len() {
+                out.push([])
+                places.insert(host, at)
+            }
+            out[at].push(constant)
+        }
+    }
+    out
+}
+
+/// The declaration or assignment that writes to the name `id`, by itself or in a pattern. Nothing for a loop,
+/// `a++` and `(a as T) = 1`.
+priv fn host_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    loop {
+        let up = around(a, at)
+        match a.nodes[up].data {
+            .Decl { .. } => { return .Some(up) }
+            .Assign { .. } => {
+                if !is_written_to(a, up) { return .Some(up) }
+            }
+            .PatItem { .. } | .ObjPat(_) | .ArrPat(_) | .Array(_) | .Object(_) | .Prop { .. } | .Short(_) | .ShortInit { .. } | .Spread(_) => {}
+            _ => { return .None }
+        }
+        at = up
+    }
+}
+
+/// Where the name `name` could be declared as a constant: the only place that writes to it, or its
+/// declaration when something reads it before.
+priv fn constant_at(n: Names, a: syntax.Ast, name: u64, lenient: bool) -> Option<u32> {
+    let writer: Option<Use> = .None
+    let read_first = false
+    for i in n.names[name].uses {
+        let u = n.uses[i]
+        if !u.how.writes() {
+            if writer is .None {
+                if lenient { return .None }
+                read_first = true
+            }
+            continue
+        }
+        if writer is .Some(w) && w.id != u.id { return .None }
+        if host_of(a, u.id) is .Some(host) && a.nodes[host].data is .Assign { left, .. } && writes_elsewhere(n, a, bare(a, left), n.names[name].scope) { return .None }
+        writer = .Some(u)
+    }
+    let .Some(only) = writer else { return .None }
+    if only.from != n.names[name].scope || !can_declare(a, only.id) { return .None }
+    .Some(if read_first { n.names[name].defs[0].name } else { only.id })
+}
+
+/// Whether `const` can stand before what writes to the name `id`.
+priv fn can_declare(a: syntax.Ast, id: u32) -> bool {
+    let .Some(host) = host_of(a, id) else { return false }
+    if a.nodes[host].data is .Decl { .. } { return true }
+    let up = around(a, host)
+    if !(a.nodes[up].data is .Eval(_)) { return false }
+    let block = a.parent(up)
+    match a.nodes[block].data {
+        .File(_) | .Case { .. } => true
+        // ESLint does not look into namespaces.
+        .Block(_) => !(a.nodes[a.parent(block)].data is .Namespace { .. } | .Global(_))
+        _ => false
+    }
+}
+
+/// Whether the pattern `id` of an assignment also writes to a member, to a name from outside of `scope` or to
+/// a parameter. ESLint only looks at the outermost names.
+priv fn writes_elsewhere(n: Names, a: syntax.Ast, id: u32, scope: u64) -> bool {
+    let items: Vec<u32> = match a.nodes[id].data {
+        .Array(items) | .Object(items) => items.clone()
+        _ => { return false }
+    }
+    for i in items {
+        let at = match a.nodes[i].data {
+            .Prop { value, .. } => bare(a, value)
+            .Short(name) => name
+            _ => bare(a, i)
+        }
+        if a.nodes[at].data is .Ident(text) && is_from_outside(n, text, scope) { return true }
+    }
+    has_member(a, id)
+}
+
+priv fn has_member(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Array(items) => items.any { i => !(a.nodes[i].data is .Spread(_)) && has_member(a, bare(a, i)) }
+        .Object(items) => items.any { i =>
+            match a.nodes[i].data {
+                .Prop { value: inner, .. } | .Spread(inner) => has_member(a, bare(a, inner))
+                _ => false
+            }
+        }
+        .Assign { left, .. } => has_member(a, bare(a, left))
+        .Member { .. } | .Index { .. } => true
+        _ => false
+    }
+}
+
+priv fn is_from_outside(n: Names, text: str, scope: u64) -> bool {
+    if n.seen_from(scope, text) is .Some(seen) && n.names[seen].defs.any({ d => d.kind == DefKind.Param }) { return true }
+    n.uses.any { u =>
+        match u.name {
+            .Some(i) => n.names[i].text == text && n.names[i].scope < scope && !n.is_inside(n.names[i].scope, scope) && n.is_inside(u.from, scope)
+            _ => false
+        }
+    }
+}
+
+/// The `let` statement that declares the name `id`, when it does not stand in an assignment.
+priv fn declaration_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    while (a.nodes[at].data is .Ident(_) | .PatItem { .. } | .ObjPat(_) | .ArrPat(_) | .Decl { .. }) { at = a.parent(at) }
+    if a.nodes[at].data is .Var { .. } { .Some(at) } else { .None }
+}
+
+/// Where the name `id` ends for ESLint: behind its type, when a declaration gives it one.
+priv fn name_end(a: syntax.Ast, id: u32) -> u32 {
+    if a.nodes[a.parent(id)].data is .Decl { name, ty, .. } && name == id { typed_end(a, name, ty) } else { a.nodes[id].end }
+}
+
+/// How ESLint counts whether all of a declaration was reported. It loses count in some, which then
+/// have no fix.
+priv struct Count {
+    count: u64 = 0
+    /// What the first part of the declaration declares.
+    first: Option<u32> = .None
+    /// The name of that, or of the value of a pattern.
+    name: Option<str> = .Some("")
+}
+
+/// Whether ESLint has a fix for the statement `var`, of which `more` names are reported now.
+priv fn Count.allows(mut c: Count, a: syntax.Ast, var: u32, more: u64) -> bool {
+    let .Var { decls, .. } = a.nodes[var].data else { return false }
+    if a.nodes[decls[0]].data is .Decl { name, init: .Some(init), .. } {
+        c.look(ident_text(a, name))
+        if a.nodes[name].data is .ObjPat(_) { c.look(ident_text(a, bare(a, init))) }
+        if c.first != .Some(name) {
+            c.first = .Some(name)
+            c.count = 0
+        }
+    }
+    let in_loop = a.nodes[a.parent(var)].data is .ForOf { .. }
+    let total: u64 = 0
+    let all_given = true
+    for d in decls {
+        let .Decl { name, init, .. } = a.nodes[d].data else { continue }
+        if init is .None { all_given = false }
+        total += match a.nodes[name].data {
+            .ObjPat(items) | .ArrPat(items) => items.len()
+            _ => 1
+        }
+    }
+    if decls.len() != 1 { c.count += more }
+    (in_loop || all_given) && (decls.len() == 1 || c.count == total)
+}
+
+priv fn Count.look(mut c: Count, name: Option<str>) {
+    if c.name == name { return }
+    c.name = name.clone()
+    c.count = 0
+}
+
+priv fn ident_text(a: syntax.Ast, id: u32) -> Option<str> { if a.nodes[id].data is .Ident(text) { .Some(text.clone()) } else { .None } }
+
+/// Whether nothing writes again to what the statement `var` declares. ESLint counts the names of a pattern
+/// in another way than those it reports, and has a fix for some that something does write to.
+priv fn is_lasting(n: Names, a: syntax.Ast, var: u32) -> bool {
+    for name in n.names {
+        if !name.defs.any({ d => d.kind == DefKind.Variable && a.parent(d.node) == var }) { continue }
+        for i in name.uses {
+            if n.uses[i].how is .Write { first: false } | .Update { return false }
+        }
+    }
+    true
+}
+
+/// The fix that makes a `const` of the `let` statement `var`. It takes in the whole of it, as ESLint's, so that no
+/// other fix comes between.
+priv fn as_const(a: syntax.Ast, var: u32) -> Edit {
+    let text = a.files[a.file_of(var)].text
+    let start = a.nodes[var].start
+    if a.nodes[var].data is .Var { mods, .. } && mods.exported { start = a.next_from(var, start + 6) }
+    let end = a.nodes[var].end
+    Edit { start, end, text: "const${text[start + 3..end]}" }
+}
