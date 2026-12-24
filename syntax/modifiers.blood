@@ -8,7 +8,7 @@ pub struct ModAt {
 }
 
 @derive(Copy, Eq)
-pub enum Modifier { Abstract, Accessor, Async, Const, Declare, Default, Export, Public, Private, Protected, Readonly, Static, Override }
+pub enum Modifier { Abstract, Accessor, Async, Const, Declare, Default, Export, Public, Private, Protected, Readonly, Static, Override, In, Out }
 
 /// What modifiers stand before.
 @derive(Copy, Eq)
@@ -29,6 +29,8 @@ priv fn modifier(word: str) -> Option<Modifier> {
         "readonly" => .Readonly
         "static" => .Static
         "override" => .Override
+        "in" => .In
+        "out" => .Out
         _ => { return .None }
     })
 }
@@ -140,6 +142,16 @@ pub fn Parser.check_marks(mut p: Parser, marks: Vec<ModAt>, on: Marked, name: (u
     }
 }
 
+/// Reports the modifiers of a member of an object, which takes none but the `async` of a method.
+pub fn Parser.no_marks(mut p: Parser, marks: Vec<ModAt>, is_method: bool) {
+    for m in marks {
+        if !(is_method && m.kind == Modifier.Async) { p.late(p.toks[m.at].start, p.toks[m.at].end, 1042, "'${p.text_at(m.at)}' modifier cannot be used here.") }
+    }
+    if is_method && marks.len() > 0 && !(marks.len() == 1 && marks[0].kind == Modifier.Async) {
+        p.late(p.toks[marks[0].at].start, p.toks[marks[0].at].end, 1184, "Modifiers cannot appear here.")
+    }
+}
+
 /// What is wrong with the modifier `m` behind those in `seen`.
 priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, open: bool) -> Option<(u32, str)> {
     let word = p.text_at(m.at)
@@ -151,6 +163,7 @@ priv fn Parser.wrong_mark(p: Parser, m: ModAt, seen: Vec<ModAt>, on: Marked, ope
         if on == Marked.IndexSignature || (on == Marked.Index && m.kind != Modifier.Static) { return .Some((1071, "'$word' modifier cannot appear on an index signature.")) }
     }
     match m.kind {
+        .In | .Out => return .Some((1274, "'$word' modifier can only appear on a type parameter of a class, interface or type alias"))
         .Const => return .Some((1248, "A class member cannot have the 'const' keyword."))
         .Override => {
             if has_mark(seen, .Override) { return .Some(again) }
@@ -249,5 +262,7 @@ priv fn spelled(m: Modifier) -> str {
         .Readonly => "readonly"
         .Static => "static"
         .Override => "override"
+        .In => "in"
+        .Out => "out"
     }
 }

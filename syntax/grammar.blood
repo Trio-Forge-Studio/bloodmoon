@@ -179,6 +179,13 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
             }
         }
         .TTuple(items) => a.check_tuple(text, items, mut f)
+        .Refused { kids, .. } if kids.len() == 0 && text[a.nodes[id].start.to_u64()..a.nodes[id].end.to_u64()].starts_with("new") => {
+            if a.has_target(id) {
+                f.late(a.range(id), OWN, "Bloodmoon does not support `new.target`, on which roblox-ts crashes")
+            } else {
+                f.note(a.range(id), 17013, "Meta-property 'new.target' is only allowed in the body of a function declaration, function expression, or constructor.")
+            }
+        }
         .TUnique(ty) => {
             if !(a.nodes[ty].data is .TName { name: "symbol", .. }) { f.late(a.range(ty), 1005, "'symbol' expected.") }
         }
@@ -194,6 +201,20 @@ priv fn Ast.check_node(a: Ast, text: str, id: u32, mut f: Findings) {
         }
         _ => {}
     }
+}
+
+/// Whether `new.target` means something at `id`: in a constructor or a function that is no
+/// arrow function, method or accessor.
+priv fn Ast.has_target(a: Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].parent != at {
+        at = a.nodes[at].parent
+        if a.nodes[at].data is .CField { .. } | .StaticBlock(_) { return false }
+        let .Func { kind, .. } = a.nodes[at].data else { continue }
+        if kind == FuncKind.Arrow { continue }
+        return kind is .Decl | .Expr || a.nodes[a.nodes[at].parent].data is .Ctor { .. }
+    }
+    false
 }
 
 /// Reports what is declared with the name of a type every program has.

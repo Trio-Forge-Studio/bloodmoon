@@ -36,7 +36,25 @@ pub fn Parser.enter_function(mut p: Parser, mods: Mods) -> Words {
 pub fn Parser.at_async(p: Parser) -> bool { p.at_word("async") && p.pos + 1 < p.toks.len() && !p.toks[p.pos + 1].newline }
 
 /// Whether `await` here is the operator.
-pub fn Parser.at_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || p.before_operand()) }
+pub fn Parser.at_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || p.before_operand() || (!p.words.nested && !p.words.ambient && p.in_module())) }
+
+/// Whether something of this file is imported or exported.
+priv fn Parser.in_module(p: Parser) -> bool {
+    let i: u64 = 0
+    while i < p.toks.len() {
+        if p.toks[i].tok is .LParen | .LBracket | .LBrace {
+            i = p.closes[i].to_u64() + 1
+            continue
+        }
+        if p.toks[i].tok == Tok.Word && (i == 0 || p.toks[i - 1].tok != Tok.Dot) {
+            let next = p.toks[std.num.min(i + 1, p.toks.len() - 1)].tok
+            let word = p.text_at(i)
+            if (word == "import" && next is .Word | .LBrace | .Star | .Str) || (word == "export" && next is .Word | .LBrace | .Star | .Eq) { return true }
+        }
+        i += 1
+    }
+    false
+}
 
 /// Whether the word here must be an operator, seen from what follows.
 priv fn Parser.before_operand(p: Parser) -> bool { p.peek(1) is .Word | .Str | .Num && !p.toks[p.pos + 1].newline }
@@ -50,7 +68,8 @@ pub fn Parser.await_expression(mut p: Parser) -> u32 fails { Syntax } {
     if stays {
         // Said of the whole of it, below.
     } else if !p.words.nested {
-        p.late(start, end, 1378, "Top-level 'await' expressions are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.")
+        // Where TypeScript takes it for a name at first, it does not ask this later on.
+        if p.before_operand() { p.late(start, end, 1378, "Top-level 'await' expressions are only allowed when the 'module' option is set to 'es2022', 'esnext', 'system', 'node16', 'node18', 'node20', 'nodenext', or 'preserve', and the 'target' option is set to 'es2017' or higher.") }
     } else if !p.words.awaits {
         p.late(start, end, 1308, "'await' expressions are only allowed within async functions and at the top levels of modules.")
     }
@@ -110,17 +129,6 @@ pub fn Parser.yield_expression(mut p: Parser) -> u32 fails { Syntax } {
     let id = p.finish(from, .Yield { expr, all })
     if in_params { p.note(id, 2523, "'yield' expressions cannot be used in a parameter initializer.") }
     id
-}
-
-/// Reads the `async` and `*` before the name of a method.
-pub fn Parser.method_mods(mut p: Parser) -> Mods fails { Syntax } {
-    let mods = Mods {}
-    if p.at_async() && (p.toks[p.pos + 1].tok is .Word | .Str | .Num | .LBracket | .Star) {
-        mods.is_async = true
-        p.pos += 1
-    }
-    p.star(mut mods)?
-    mods
 }
 
 /// Reads the `*` of a generator, if there is one.
