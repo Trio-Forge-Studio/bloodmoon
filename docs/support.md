@@ -20,7 +20,7 @@ constructor or a static block leaves in it. Fields and methods whose names are o
 act as an index signature. A declared class can be a function as well. A function can have properties
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
-Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, `paths`,
+Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
 `rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
@@ -222,6 +222,10 @@ roblox-ts's warnings show as well, and stop nothing: a call of the runtime libra
 asks more of a value than Luau does. In `--json` each entry has a `category`, `error` or `warning`.
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
+Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
+What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
+say less than TypeScript does: roblox-ts takes none of them.
+A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.
 An unknown name or property says what TypeScript says of it: the name close to it that exists, the

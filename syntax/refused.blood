@@ -9,12 +9,9 @@ pub fn Parser.unported(mut p: Parser, from: u64, why: str, move kids: Vec<u32>) 
 /// `for (init in expr) body`, from the word `in`.
 pub fn Parser.for_in(mut p: Parser, from: u64, init: u32) -> u32 fails { Syntax } {
     p.pos += 1
+    // That it is an `await using` is the error then, not where it stands.
+    if p.later.len() > 0 && p.later[p.later.len() - 1].code is 2852 | 2854 && p.later[p.later.len() - 1].start == p.ast.nodes[init].start { let _ = p.later.pop() ?? Problem { file: 0, start: 0, end: 0, code: 0, text: "" } }
     let expr = p.expression()?
-    p.keys_of(from, init, expr)?
-}
-
-/// The same from the `)`.
-pub fn Parser.keys_of(mut p: Parser, from: u64, init: u32, expr: u32) -> u32 fails { Syntax } {
     let at = p.pos - 1
     // Its variable is a string, as if it went over one.
     let key = p.finish(at, .Str(""))
@@ -28,6 +25,7 @@ pub fn Parser.keys_of(mut p: Parser, from: u64, init: u32, expr: u32) -> u32 fai
 pub fn Parser.with_statement(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     let start = p.toks[from].start
+    if p.words.awaits { p.late(start, p.toks[from].end, 1300, "'with' statements are not allowed in an async function block.") }
     p.notes.push(Problem { file: p.ast.files.len(), start, end: p.toks[from].end, code: 1101, text: "'with' statements are not allowed in strict mode." })
     p.pos += 1
     p.expect(.LParen, "(")
@@ -59,6 +57,7 @@ pub fn Parser.regex(mut p: Parser) -> u32 {
             break
         }
     }
+    let flags = i
     if closed { i = parts_end(s, i) }
     let from = p.pos
     if !closed { i = regex_guess(s, open, i) }
@@ -68,8 +67,29 @@ pub fn Parser.regex(mut p: Parser) -> u32 {
     p.toks[from].end = end
     p.pos += 1
     p.rescan(end)
-    if !closed { p.error_at(open.to_u32(), end, 1161, "Unterminated regular expression literal.") }
+    if !closed { p.error_at(open.to_u32(), end, 1161, "Unterminated regular expression literal.") } else { p.check_flags(flags, i) }
     p.unported(from, rbxts.NO_REGEX, [])
+}
+
+/// Reports what is wrong with the flags from `from` to `end` of a regular expression.
+priv fn Parser.check_flags(mut p: Parser, from: u64, end: u64) {
+    let seen = ""
+    let i = from
+    while i < end {
+        let (c, size) = char_at(p.src, i)
+        let flag = if c < 128 { p.src[i..i + size].clone() } else { "" }
+        let at = i.to_u32()
+        i += size
+        if !(flag is "d" | "g" | "i" | "m" | "s" | "u" | "v" | "y") {
+            p.late(at, i.to_u32(), 1499, "Unknown regular expression flag.")
+        } else if seen.contains(flag) {
+            p.late(at, i.to_u32(), 1500, "Duplicate regular expression flag.")
+        } else if (flag == "u" && seen.contains("v")) || (flag == "v" && seen.contains("u")) {
+            p.late(at, i.to_u32(), 1502, "The Unicode (u) flag and the Unicode Sets (v) flag cannot be set simultaneously.")
+        } else {
+            seen.push(flag)
+        }
+    }
 }
 
 /// Where TypeScript thinks a regular expression that is never closed was meant to end: at a

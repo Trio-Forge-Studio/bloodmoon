@@ -92,9 +92,30 @@ priv fn is_empty_list(a: syntax.Ast, pattern: u32) -> bool {
     items.len() == 0 || (items.len() == 1 && a.nodes[items[0]].data is .PatItem { rest: true, .. })
 }
 
+priv fn plain_key(a: syntax.Ast, m: u32) -> Option<str> {
+    let .CField { key, .. } | .MField { key, .. } = a.nodes[m].data else { return .None }
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Str(raw) => .Some(cooked(raw))
+        .Num(text) => .Some(syntax.plain_number(text))
+        _ => .None
+    }
+}
+
+/// Whether a field before `id` has its name. The two are one to TypeScript, whose type is told of
+/// at the first.
+pub fn is_repeated(a: syntax.Ast, id: u32) -> bool {
+    let .Some(name) = plain_key(a, id) else { return false }
+    for m in a.children(a.parent(id)) {
+        if m == id { break }
+        if is_static(a, m) == is_static(a, id) && plain_key(a, m) == Option<str>.Some(name.clone()) { return true }
+    }
+    false
+}
+
 /// Reports the member `id` of a type when it does not say what it holds.
 pub fn Bound.untyped_field(mut b: Bound, a: syntax.Ast, id: u32) {
-    if a.nodes[id].data is .MField { key, ty: .None, .. } { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
+    if a.nodes[id].data is .MField { key, ty: .None, .. } && !is_repeated(a, id) { b.report(id, 7008, "Member '${shown(a, key)}' implicitly has an 'any' type.") }
 }
 
 /// Reports a property named `1n`, or `#name` in an object. A method named `1n` is
@@ -155,17 +176,42 @@ pub fn shown(a: syntax.Ast, name: u32) -> str {
     if text == "" { NAMELESS } else { text }
 }
 
-/// Reports two entries of an object literal with one name, unless they are its getter and its
-/// setter.
+/// Reports the entry `now` of an object literal, before which others have its name, unless they are
+/// its getter and its setter. `before` is the last of them.
 pub fn Checker.named_twice(mut c: Checker, a: syntax.Ast, before: u32, now: u32) {
     let key = a.children(now)[0]
     let first = a.is_getter(before)
     let second = a.is_getter(now)
-    if first is .None && second is .None { return c.report(key, 1117, "An object literal cannot have multiple properties with the same name.") }
+    // TypeScript looks no further than the first of these.
+    let told = c.diags.any { d => d.code is 1118 | 1119 && a.parent(a.parent(d.node)) == a.parent(now) }
+    let was_method = a.nodes[before].data is .MethodDef { .. }
+    let is_method = a.nodes[now].data is .MethodDef { .. }
+    if first is .None && second is .None && was_method == is_method {
+        if told { return }
+        return if is_method {
+            c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.")
+        } else {
+            c.report(key, 1117, "An object literal cannot have multiple properties with the same name.")
+        }
+    }
     if first is .Some(_) && second is .Some(_) && first != second { return }
-    let why: (u32, str) = if first == second { (1118, "An object literal cannot have multiple get/set accessors with the same name.") } else { (1119, "An object literal cannot have property and accessor with the same name.") }
-    c.report(key, why.0, why.1.clone())
+    if !told {
+        if first is .Some(_) && first == second {
+            c.report(key, 1118, "An object literal cannot have multiple get/set accessors with the same name.")
+        } else {
+            c.report(key, 1119, "An object literal cannot have property and accessor with the same name.")
+        }
+    }
     if second is .Some(_) {
-        for id in [a.children(before)[0], key] { c.report(id, 2300, "Duplicate identifier '${a.text(key)}'.") }
+        for id in a.children(a.parent(now)) {
+            if id == now { break }
+            if a.children(id).len() > 0 && a.text(a.children(id)[0]) == a.text(key) { c.report(a.children(id)[0], 2300, "Duplicate identifier '${a.text(a.children(id)[0])}'.") }
+        }
+        if a.text(a.children(before)[0]) != a.text(key) { c.report(a.children(before)[0], 2300, "Duplicate identifier '${a.text(a.children(before)[0])}'.") }
+        c.report(key, 2300, "Duplicate identifier '${a.text(key)}'.")
+    } else if was_method && first is .None {
+        // The method declares it, whose type then is that of the property.
+        let name = a.children(before)[0]
+        c.report(name, 7022, "'${a.text(name)}' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.")
     }
 }

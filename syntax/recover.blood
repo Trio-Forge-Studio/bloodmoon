@@ -43,6 +43,8 @@ pub struct Mark {
     pub depth: u64
     pub no_cond: bool
     pub words: Words
+    pub no_in: bool
+    pub left: u64
 }
 
 pub fn Parser.mark(p: Parser) -> Mark { 
@@ -56,7 +58,9 @@ pub fn Parser.mark(p: Parser) -> Mark {
         lists: p.lists.len(),
         depth: p.depth,
         no_cond: p.no_cond,
-        words: p.words
+        words: p.words,
+        no_in: p.no_in,
+        left: p.left
     }
  }
 
@@ -71,6 +75,14 @@ pub fn Parser.go_back(mut p: Parser, to: Mark) {
     p.depth = to.depth
     p.no_cond = to.no_cond
     p.words = to.words
+    p.no_in = to.no_in
+    // A template that was given up is whole again: in `f(a < b, `${g(c)}`)`, `g(c)` is no type.
+    if p.left > to.left {
+        let first = p.toks[p.pos]
+        p.rescan(first.start)
+        p.toks[p.pos].newline = first.newline
+    }
+    p.left = to.left
 }
 
 // ---- Errors ----
@@ -103,7 +115,10 @@ pub fn Parser.error_at(mut p: Parser, start: u32, end: u32, code: u32, text: str
 pub fn Parser.error(mut p: Parser, code: u32, text: str) {
     let t = p.toks[p.pos]
     // The `}` in a template is a token of its own until TypeScript looks further.
-    p.error_at(t.start, if t.tok is .TplMid | .TplTail { t.start + 1 } else { t.end }, code, text)
+    let end = if t.tok is .TplMid | .TplTail { t.start + 1 } else { t.end }
+    // `#name` is one token to TypeScript.
+    if t.tok == Tok.Hash && p.peek(1) == Tok.Word && p.toks[p.pos + 1].start == end { end = p.toks[p.pos + 1].end }
+    p.error_at(t.start, end, code, text)
 }
 
 /// Reports that `what` belongs here.
@@ -188,7 +203,7 @@ pub fn Parser.own_private(mut p: Parser) -> u32 {
     let from = p.pos
     let wide = p.peek(1) == Tok.Word && p.toks[from].end == p.toks[from + 1].start
     p.pos += if wide { 2 } else { 1 }
-    let name = if wide { p.src[p.toks[from].start..p.toks[from + 1].end].clone() } else { "" }
+    let name = if wide { "#${p.text_at(from + 1)}" } else { "" }
     p.reach(p.pos)
     p.finish(from, .Ident(move name))
 }
@@ -213,12 +228,12 @@ priv fn Parser.private_name(mut p: Parser, code: u32, text: str) -> u32 {
     let wide = p.peek(1) == Tok.Word && p.toks[from].end == p.toks[from + 1].start
     let last = if wide { from + 1 } else { from }
     p.error_at(p.toks[from].start, p.toks[last].end, code, text)
-    let name = if wide { p.src[p.toks[from].start..p.toks[last].end].clone() } else { "" }
+    let name = if wide { "#${p.text_at(last)}" } else { "" }
     p.pos = last + 1
     p.finish(from, .Ident(move name))
 }
 
-priv fn Parser.no_name(mut p: Parser, code: u32, text: str) -> u32 {
+pub fn Parser.no_name(mut p: Parser, code: u32, text: str) -> u32 {
     let reserved = p.at(.Word) && is_reserved(p.text_at(p.pos))
     let why = if code != 0 {
         text.clone()
@@ -257,6 +272,7 @@ pub fn Parser.member_name(mut p: Parser) -> str {
 /// Gives up the template that token `head` opened, as TypeScript does where a `}` is missing: what
 /// comes is read as if the template had not begun.
 pub fn Parser.leave_template(mut p: Parser, head: u64) {
+    p.left += 1
     p.toks[head].tok = Tok.TplWhole
     p.rescan(p.toks[p.pos].start)
 }
@@ -366,7 +382,7 @@ pub fn Parser.declares(p: Parser) -> bool {
         if p.peek(n) != Tok.Word { return false }
         let word = p.text_at(p.pos + n)
         let next = p.pos + n + 1 < p.toks.len() && !p.toks[p.pos + n + 1].newline
-        if one_of(DECLARING, word) { return true }
+        if one_of(DECLARING, word) || p.at_using(n) { return true }
         if word == "interface" || word == "type" { return next && p.is_name(n + 1) }
         if word == "module" || word == "namespace" { return next && (p.is_name(n + 1) || p.peek(n + 1) == Tok.Str) }
         if one_of(MODIFYING, word) || word == "readonly" {

@@ -31,8 +31,8 @@ is an error with a place in your code, never other Luau.
 | System | Needs |
 |---|---|
 | Windows x64 | Windows 10 |
-| Linux x64 | glibc: not Alpine |
-| Linux arm64 | glibc: not Alpine |
+| Linux x64 | glibc 2.34 or newer, as in Ubuntu 22.04 and Debian 12: not Alpine |
+| Linux arm64 | the same |
 | macOS arm64 | macOS 15 |
 
 Each system has its program in a package of its own, an optional dependency of this one. npm

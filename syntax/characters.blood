@@ -25,9 +25,15 @@ priv fn is_in(table: [u32], c: u32) -> bool {
     low * 2 < table.len() && c >= table[low * 2]
 }
 
+priv fn can_start(c: u32) -> bool { if c < 128 { is_word_start(c.to_u8()) } else { is_in(NAME_START, c) } }
+
 /// The end of the name that starts at `i`, or `i` when none does.
 pub fn name_end(s: [u8], i: u64) -> u64 {
     if i >= s.len() { return i }
+    if s[i] == '\\' {
+        let (c, size) = name_escape(s, i)
+        return if size > 0 && can_start(c) { parts_end(s, i + size) } else { i }
+    }
     if s[i] < 128 { return if is_word_start(s[i]) { parts_end(s, i + 1) } else { i } }
     let (c, size) = char_at(s, i)
     if is_in(NAME_START, c) { parts_end(s, i + size) } else { i }
@@ -37,6 +43,12 @@ pub fn name_end(s: [u8], i: u64) -> u64 {
 pub fn parts_end(s: [u8], from: u64) -> u64 {
     let i = from
     while i < s.len() {
+        if s[i] == '\\' {
+            let (c, size) = name_escape(s, i)
+            if size == 0 || !(can_start(c) || (c < 128 && is_digit(c.to_u8())) || (c >= 128 && is_in(NAME_PART, c))) { break }
+            i += size
+            continue
+        }
         if s[i] < 128 {
             if !is_word_part(s[i]) { break }
             i += 1
