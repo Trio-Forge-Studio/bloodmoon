@@ -49,7 +49,7 @@ export const lightTheme = theme("bloodmoon-light", "light", {
 	bg: "#f3ede7",
 	text: "#1b1517",
 	comment: "#6b6062",
-	keyword: "#b0261f",
+	keyword: "#93172e",
 	string: "#4d6420",
 	number: "#8a4b0f",
 	function: "#2a4f80",
@@ -59,14 +59,14 @@ export const lightTheme = theme("bloodmoon-light", "light", {
 });
 
 export const darkTheme = theme("bloodmoon-dark", "dark", {
-	bg: "#1c1719",
+	bg: "#1f0e26",
 	text: "#ece4de",
-	comment: "#9a8e8c",
-	keyword: "#f07360",
+	comment: "#a894a6",
+	keyword: "#f58b4f",
 	string: "#b5c785",
 	number: "#e7a867",
 	function: "#9cbbe6",
 	type: "#82c9c2",
 	punct: "#b4a9a7",
-	selection: "#2e2629",
+	selection: "#3a1e3e",
 });
