@@ -68,7 +68,9 @@ local function make(host)
 	local show = {}
 
 	local function asymmetric(value): boolean
-		return host.typeof(value) == "table" and type(field(value, "asymmetricMatch")) == "function"
+		return type(value) == "table"
+			and host.typeof(value) == "table"
+			and type(field(value, "asymmetricMatch")) == "function"
 	end
 	show.asymmetric = asymmetric
 
