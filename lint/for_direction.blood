@@ -5,19 +5,23 @@ priv fn for_direction(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     let .For { cond: .Some(cond), update: .Some(update), body, .. } = a.nodes[id].data else { return }
     let .Binary { op, left, right } = a.nodes[bare(a, cond)].data else { return }
     // Which way the left side must not go.
-    let wrong = match op {
+    let wrong: f64 = match op {
         .Lt | .Le => -1.0
         .Gt | .Ge => 1.0
         _ => { return }
     }
-    for (side, way) in [(left, wrong), (right, -wrong)] {
-        let .Ident(counter) = a.nodes[bare(a, side)].data else { continue }
-        let steps: Vec<u32> = []
-        add_steps(a, update, counter, mut steps)
-        if steps.len() != 1 || way_of(a, c, steps[0]) != way { continue }
-        // Up to the parenthesis before the body.
-        l.report_at(a.nodes[id].start, a.nodes[body].full, "The update clause in this loop moves the variable in the wrong direction.", .None)
-    }
+    if runs_away(a, c, update, left, wrong) { l.report_at(a.nodes[id].start, a.nodes[body].full, RUNS_AWAY, .None) }
+    if runs_away(a, c, update, right, -wrong) { l.report_at(a.nodes[id].start, a.nodes[body].full, RUNS_AWAY, .None) }
+}
+
+const RUNS_AWAY: str = "The update clause in this loop moves the variable in the wrong direction."
+
+/// Whether `side` is a name that `update` moves the way `wrong`, and nothing else in it does.
+priv fn runs_away(a: syntax.Ast, c: check.Checker, update: u32, side: u32, wrong: f64) -> bool {
+    let .Ident(counter) = a.nodes[bare(a, side)].data else { return false }
+    let steps: Vec<u32> = []
+    add_steps(a, update, counter, mut steps)
+    steps.len() == 1 && way_of(a, c, steps[0]) == wrong
 }
 
 /// Adds what changes `counter` in `id`, which may be several expressions with commas between them.
