@@ -41,6 +41,8 @@ pub struct Ops {
     /// By conditional type without a bound that always gives a list, such as `Parameters<T>`
     /// inside the bound of `T`: that list.
     pub lists: Map<u32, u32> = Map.new()
+    /// The type parameters that `look_ahead` made and gave their bounds.
+    pub twins: Set<u32> = Set.new()
     /// Types whose bounds are being worked out, and whether that led back to them.
     pub bounding: Vec<(u32, bool)> = []
     /// What the bound now asked for has gone through, by `identity`.
@@ -202,6 +204,58 @@ pub fn Checker.subst_all(mut c: Checker, a: syntax.Ast, ids: Vec<u32>, params: V
     out
 }
 
+/// New type parameters for those of `own` that get a new bound, when one of these bounds has
+/// itself or a later one in it: `<O extends M extends true ? U : object, M extends keyof O>`.
+priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut from: Vec<u32>, mut to: Vec<u32>) -> bool {
+    let news: Vec<u32> = []
+    let known = from.clone()
+    let grew = true
+    while grew {
+        grew = false
+        for p in own {
+            if known.contains(p) { continue }
+            let .Param { bound: .Some(b), .. } = c.t.kinds[p] else { continue }
+            if !c.t.mentions(b, known) { continue }
+            known.push(p)
+            news.push(p)
+            grew = true
+        }
+    }
+    let ahead = false
+    for i in 0..own.len() {
+        if !news.contains(own[i]) { continue }
+        let .Param { bound: .Some(b), .. } = c.t.kinds[own[i]] else { continue }
+        if c.t.mentions(b, [p for p in own.slice(i, own.len()) if news.contains(p)]) { ahead = true }
+    }
+    if !ahead { return false }
+    // Their name is every bound with only the arguments in it, and then they get their own.
+    let first: Vec<u32> = []
+    let key = ""
+    for p in news {
+        let limit = c.subst(a, c.limit_of(a, p) ?? UNKNOWN, from, to)
+        first.push(limit)
+        key.push(":$limit")
+    }
+    let full = from.clone()
+    let twins = to.clone()
+    for i in 0..news.len() {
+        let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
+        full.push(news[i])
+        twins.push(c.t.twin_param(sym, name, key, first[i]))
+    }
+    for i in 0..news.len() {
+        let twin = twins[to.len() + i]
+        if !c.ops.twins.insert(twin) { continue }
+        let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
+        let limit = c.subst(a, c.limit_of(a, news[i]) ?? UNKNOWN, full, twins)
+        c.t.kinds[twin] = .Param { sym, name, bound: .Some(limit) }
+    }
+    for t in twins.slice(to.len(), twins.len()) { let _ = c.ops.bounds.remove(t) }
+    from = full
+    to = twins
+    true
+}
+
 pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32>, args: Vec<u32>) -> u32 {
     if params.len() == 0 || !c.t.sig_mentions(id, params) { return id }
     let sig = c.t.sigs[id].clone()
@@ -215,9 +269,14 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
         if c.ops.puts.lookup(key) is .Some(made) { return made }
     }
     // Its own type parameters get the new bounds: `<K extends keyof T>` inside `Box<T>`.
+    let ahead = c.look_ahead(a, sig.type_params, mut from, mut to)
     for i in 0..sig.type_params.len() {
         let own = sig.type_params[i]
         let kind = c.t.kinds[own].clone()
+        if ahead && from.find_index({ x => x == own }) is .Some(at) {
+            sig.type_params[i] = to[at]
+            continue
+        }
         if from.contains(own) { continue }
         let .Param { sym, name, bound } = kind else { continue }
         let bounded = bound is .Some(b) && c.t.mentions(b, from)
