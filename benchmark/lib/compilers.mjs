@@ -100,8 +100,9 @@ export const COMPILERS = [
 			// BLOODMOON_SRC: another checkout to build, such as a branch not merged yet.
 			const source = process.env.BLOODMOON_SRC ? path.resolve(process.env.BLOODMOON_SRC) : REPO;
 			const stamp = {
-				// The last commit of the compiler itself: this branch only adds benchmark/.
-				commit: run("git", ["log", "-1", "--format=%H", "--", ".", ":!benchmark"], { cwd: source }),
+				// The last commit of the compiler itself: the benchmark's own commits touch only
+				// benchmark/ and the line of AGENTS.md that names its check.
+				commit: run("git", ["log", "-1", "--format=%H", "--", ".", ":!benchmark", ":!AGENTS.md"], { cwd: source }),
 				branch: run("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: source }),
 				dirty: run("git", ["status", "--porcelain", "--", ".", ":!benchmark"], { cwd: source }) !== "",
 				blood: run(blood, ["--version"]),
