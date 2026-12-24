@@ -1,53 +1,122 @@
 ---
-// Bloodmoon's speed next to roblox-ts's, once the benchmark has measured it. Until
-// benchmark/site.json exists, this shows nothing at all. Its form is in site/README.md.
-import { existsRepo, readRepo } from "../lib/golden";
+// The time and memory of a full build of the benchmark's medium game, roblox-ts against
+// Bloodmoon, without and with Flamework. Read from benchmark/results/*.json while building:
+// each variant comes from the newest run that has it, and a variant is left out unless both
+// builds finished and Bloodmoon's output was the same as roblox-ts's for every file. With
+// nothing to show, the section is not there. See site/README.md.
+import { listRepo, readRepo } from "../lib/golden";
+import { repo } from "../lib/site";
 
-interface Row {
-	label: string;
-	rbxtsc: number;
-	bloodmoon: number;
-	unit: string;
+interface Stat {
+	median: number;
 }
-interface Speed {
-	title?: string;
-	project: string;
-	machine: string;
-	date: string;
-	rows: Row[];
-	source?: string;
+interface Scenario {
+	complete?: boolean;
+	right?: boolean;
+	wall: Stat;
+	rss: Stat;
+	check?: { different: number; missing: number };
 }
-const speed: Speed | undefined = existsRepo("benchmark/site.json")
-	? JSON.parse(readRepo("benchmark/site.json"))
-	: undefined;
-const max = speed ? Math.max(...speed.rows.flatMap((r) => [r.rbxtsc, r.bloodmoon])) : 0;
-const fmt = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2));
+interface Results {
+	started: string;
+	machine: { cpu?: string; logicalCpus?: number; host?: string };
+	settings: { runs: number };
+	sizes: Record<string, { files?: Record<string, number>; variants: Record<string, Record<string, { scenarios?: Record<string, Scenario> }>> }>;
+}
+
+/** The benchmark's names: the size, the compiler held as the reference, and Bloodmoon. */
+const size = "medium";
+const them = "roblox-ts-dev";
+const us = "bloodmoon";
+const shown = [
+	{ variant: "plain", label: "Without Flamework" },
+	{ variant: "flamework-v1", label: "With Flamework" },
+];
+
+const runs = listRepo("benchmark/results")
+	.filter((f) => f.endsWith(".json"))
+	.map((f) => ({ name: f.replace(/\.json$/, ""), data: JSON.parse(readRepo(`benchmark/results/${f}`)) as Results }))
+	.sort((a, b) => b.data.started.localeCompare(a.data.started));
+
+const usable = (s?: Scenario) => s?.complete !== false && s?.right !== false && s?.wall && s?.rss;
+const rows = shown.flatMap(({ variant, label }) => {
+	for (const run of runs) {
+		const compilers = run.data.sizes?.[size]?.variants?.[variant];
+		const a = compilers?.[them]?.scenarios?.full;
+		const b = compilers?.[us]?.scenarios?.full;
+		if (!usable(a) || !usable(b)) continue;
+		if (!b!.check || b!.check.different !== 0 || b!.check.missing !== 0) continue;
+		return [
+			{
+				label,
+				files: run.data.sizes[size].files?.[variant],
+				time: [a!.wall.median, b!.wall.median],
+				memory: [a!.rss.median / 2 ** 20, b!.rss.median / 2 ** 20],
+				run,
+			},
+		];
+	}
+	return [];
+});
+
+const newest = rows.map((r) => r.run).sort((a, b) => b.data.started.localeCompare(a.data.started))[0];
+const times = Math.floor(Math.min(...rows.map((r) => r.time[0] / r.time[1])));
+const lighter = Math.floor(Math.min(...rows.map((r) => r.memory[0] / r.memory[1])));
+const seconds = (s: number) => `${s.toFixed(1)} s`;
+const mebibytes = (m: number) => `${Math.round(m)} MiB`;
+const metrics = [
+	{ title: "Time", unit: seconds, key: "time" as const },
+	{ title: "Peak memory", unit: mebibytes, key: "memory" as const },
+];
+const files = rows.map((r) => r.files).filter((n) => n !== undefined);
+const machine = newest?.data.machine;
+const date = newest && new Date(newest.data.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 ---
 
 {
-	speed && (
+	rows.length > 0 && (
 		<section class="speed" aria-labelledby="speed-title">
 			<div class="wrap">
-				<h2 id="speed-title">{speed.title ?? "How long a build takes"}</h2>
-				<p class="lede">
-					{speed.project}. Measured on {speed.machine}, {speed.date}.
+				<h2 id="speed-title">
+					A full build, {times} times faster
+					<span class="sub">with {lighter} times less memory</span>
+				</h2>
+				<div class="metrics">
+					{metrics.map((m) => {
+						const max = Math.max(...rows.map((r) => r[m.key][0]));
+						return (
+							<figure class="metric">
+								<figcaption>{m.title}</figcaption>
+								{rows.map((r) => (
+									<div class="group">
+										<p class="group-label">{r.label}</p>
+										<p class="bar-row">
+											<span class="who">roblox-ts</span>
+											<span class="track">
+												<span class="bar them" style={`--w:${(r[m.key][0] / max) * 100}%`} />
+											</span>
+											<span class="value">{m.unit(r[m.key][0])}</span>
+										</p>
+										<p class="bar-row">
+											<span class="who">Bloodmoon</span>
+											<span class="track">
+												<span class="bar us" style={`--w:${(r[m.key][1] / max) * 100}%`} />
+											</span>
+											<span class="value us-value">{m.unit(r[m.key][1])}</span>
+										</p>
+									</div>
+								))}
+							</figure>
+						);
+					})}
+				</div>
+				<p class="note">
+					A full build of a generated game of {files.length ? `${Math.max(...files)} TypeScript files` : "medium size"}, the
+					same Luau from both; the median of {newest.data.settings.runs} runs on a shared{" "}
+					{machine?.logicalCpus ? `${machine.logicalCpus}-thread ` : ""}
+					{machine?.cpu ? machine.cpu.replace(/\s*\(.*\)$/, "") : "server"}, {date}.{" "}
+					<a href={`${repo}/tree/main/benchmark/results`}>All the figures</a>
 				</p>
-				<dl>
-					{speed.rows.map((r) => (
-						<div class="row">
-							<dt>{r.label}</dt>
-							<dd>
-								<span class="bar rbxtsc" style={`--w:${(r.rbxtsc / max) * 100}%`}>
-									<span class="who">roblox-ts</span> {fmt(r.rbxtsc)} {r.unit}
-								</span>
-								<span class="bar bm" style={`--w:${(r.bloodmoon / max) * 100}%`}>
-									<span class="who">Bloodmoon</span> {fmt(r.bloodmoon)} {r.unit}
-								</span>
-							</dd>
-						</div>
-					))}
-				</dl>
-				{speed.source && <p class="source">How it was measured: {speed.source}</p>}
 			</div>
 		</section>
 	)
@@ -55,64 +124,99 @@ const fmt = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.t
 
 <style>
 	.speed {
-		padding-block: 5rem;
-		border-top: 1px solid var(--bm-line);
+		position: relative;
+		padding-block: clamp(1rem, 3vw, 2rem) clamp(2.5rem, 5vw, 4rem);
 	}
 	h2 {
+		margin: 0 0 1.75rem;
 		font-family: var(--bm-font-display);
 		font-weight: 500;
-		font-size: clamp(1.75rem, 3vw, 2.5rem);
-		line-height: 1.1;
-		margin: 0 0 0.75rem;
+		font-size: clamp(1.875rem, 3.4vw, 2.75rem);
+		line-height: 1.08;
+		letter-spacing: -0.01em;
+		text-wrap: balance;
 	}
-	.lede,
-	.source {
+	.sub {
+		display: block;
 		color: var(--bm-muted);
-		margin: 0 0 2rem;
+		font-size: 0.6em;
+		letter-spacing: 0;
+		margin-top: 0.5rem;
 	}
-	dl {
+	.metrics {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1rem clamp(1.5rem, 4vw, 3rem);
+	}
+	.metric {
 		margin: 0;
-		display: grid;
-		gap: 1.25rem;
+		padding: 1.25rem 1.25rem 0.5rem;
+		border: 1px solid var(--bm-line);
+		border-radius: 10px;
+		background: var(--bm-raised);
 	}
-	.row {
+	figcaption {
+		font-family: var(--bm-font-display);
+		font-size: 1.125rem;
+		margin-bottom: 0.75rem;
+	}
+	.group {
+		margin-bottom: 1rem;
+	}
+	.group-label {
+		margin: 0 0 0.4rem;
+		font-size: 0.8125rem;
+		color: var(--bm-muted);
+	}
+	.bar-row {
 		display: grid;
-		grid-template-columns: 12rem 1fr;
-		gap: 1rem;
+		grid-template-columns: 6rem minmax(0, 1fr) 4.75rem;
 		align-items: center;
+		gap: 0.75rem;
+		margin: 0 0 0.35rem;
+		font-size: 0.875rem;
 	}
-	dt {
-		font-weight: 600;
-	}
-	dd {
-		margin: 0;
-		display: grid;
-		gap: 0.35rem;
+	.track {
+		height: 0.875rem;
 	}
 	.bar {
 		display: block;
-		width: max(var(--w), 12rem);
-		padding: 0.3rem 0.6rem;
-		border-radius: 4px;
-		font-size: 0.875rem;
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
+		height: 100%;
+		width: var(--w);
+		min-width: 3px;
+		border-radius: 2px;
 	}
-	.rbxtsc {
-		background: var(--bm-sunk);
-		border: 1px solid var(--bm-line);
+	.them {
+		background: var(--bm-line-strong);
 	}
-	.bm {
-		background: var(--bm-solid);
-		color: var(--bm-on-red);
+	.us {
+		background: var(--bm-red);
 	}
-	.who {
-		font-weight: 600;
-		margin-inline-end: 0.5rem;
+	.value {
+		font-family: var(--bm-font-mono);
+		font-size: 0.8125rem;
+		text-align: right;
+		color: var(--bm-muted);
 	}
-	@media (max-width: 40rem) {
-		.row {
-			grid-template-columns: 1fr;
+	.us-value {
+		color: var(--bm-ink);
+	}
+	.note {
+		margin: 1rem 0 0;
+		font-size: 0.8125rem;
+		color: var(--bm-muted);
+		max-width: 60rem;
+	}
+	.note a {
+		color: var(--bm-red-strong);
+	}
+	@media (max-width: 48rem) {
+		.metrics {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.bar-row {
+			grid-template-columns: 5.25rem minmax(0, 1fr) 4.5rem;
+			gap: 0.5rem;
 		}
 	}
 </style>

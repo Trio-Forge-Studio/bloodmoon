@@ -22,6 +22,12 @@ export function readRepo(relative: string): string {
 	return fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 }
 
+/** The names of the files in a folder of the repository, or none if it does not exist. */
+export function listRepo(relative: string): string[] {
+	const at = path.join(repoRoot, relative);
+	return fs.existsSync(at) ? fs.readdirSync(at).sort() : [];
+}
+
 export function existsRepo(relative: string): boolean {
 	return fs.existsSync(path.join(repoRoot, relative));
 }
@@ -202,15 +208,16 @@ function place(r: Refusal, d: Diagnostic) {
 
 /**
  * What Bloodmoon prints for a refused case compiled as its file, the way report/report.blood
- * writes it in a terminal without color.
+ * writes it in a terminal without color. `as` is the file name to print, so that a page shows a
+ * path a game would have rather than the test's.
  */
-export function pretty(r: Refusal): string {
+export function pretty(r: Refusal, as: string = r.file): string {
 	const lines = r.program.split("\n");
 	let out = "";
 	for (const d of r.diagnostics) {
 		const p = place(r, d);
 		if (p.lastLine - p.line >= 4) throw new Error("pretty() does not shorten problems of five lines or more");
-		out += `${r.file}:${p.line}:${p.column} - error ${d.code}: ${d.message}\n\n`;
+		out += `${as}:${p.line}:${p.column} - error ${d.code}: ${d.message}\n\n`;
 		const width = String(p.lastLine).length;
 		for (let i = p.firstCaseLine; i <= p.lastCaseLine; i++) {
 			const n = p.line + (i - p.firstCaseLine);
@@ -227,12 +234,12 @@ export function pretty(r: Refusal): string {
 }
 
 /** The same, one line for each problem, as Bloodmoon prints it when its output is not a terminal. */
-export function plain(r: Refusal): string {
+export function plain(r: Refusal, as: string = r.file): string {
 	return r.diagnostics
 		.map((d) => {
 			const p = place(r, d);
 			const text = d.message.split("\n").map((l) => l.trim()).join(" ");
-			return `${r.file}:${p.line}:${p.column}: error ${d.code}: ${text}`;
+			return `${as}:${p.line}:${p.column}: error ${d.code}: ${text}`;
 		})
 		.join("\n");
 }

@@ -2,6 +2,7 @@
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import { darkTheme, lightTheme } from "./src/lib/code-themes.mjs";
+import noPlumbing from "./src/lib/no-plumbing.mjs";
 
 // The address the site will live at, once the owner picks one. Only used for absolute links
 // such as the social preview; the site works anywhere without it.
@@ -29,7 +30,7 @@ export default defineConfig({
 			head: [
 				{ tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
 				{ tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
-				{ tag: "meta", attrs: { name: "theme-color", content: "#141012" } },
+				{ tag: "meta", attrs: { name: "theme-color", content: "#150a1c" } },
 				...(site
 					? [
 							{ tag: /** @type {const} */ ("meta"), attrs: { property: "og:image", content: new URL("/social-preview.png", site).href } },
@@ -107,5 +108,6 @@ export default defineConfig({
 				},
 			],
 		}),
+		noPlumbing(),
 	],
 });

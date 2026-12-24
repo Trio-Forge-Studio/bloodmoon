@@ -40,37 +40,40 @@ same script draws the dry grain of the night (`grain.png`).
 ## Examples come from the tests
 
 The code on the site is never typed in by hand. `src/lib/golden.ts` reads the fixtures of
-`golden/` while the site is built: the TypeScript of each fixture, and the Luau that stock
-roblox-ts makes of it, which Bloodmoon's tests require byte for byte. In a page:
+`golden/` while the site is built: the TypeScript of each fixture, and the Luau that roblox-ts
+makes of it, which Bloodmoon's tests require byte for byte. In a page:
 
 ```mdx
-import { Compiled, Refused, Fact } from "../../../components/docs";
+import { Compiled, Refused } from "../../../components/docs";
 
-<Compiled name="chains" source={{ from: "export function deep", to: /^}$/ }}
+<Compiled name="chains" as={["src/shared/tree.ts", "out/shared/tree.luau"]}
+          source={{ from: "export function deep", to: /^}$/ }}
           luau={{ from: "local function deep", to: /^end$/ }} />
-<Refused name="luau" text="const x = n == 1;" />
-The version is <Fact of="version" />.
+<Refused name="luau" text="const x = n == 1;" as="src/shared/rules.ts" />
 ```
 
 `from` and `to` pick the lines that contain a text or match a pattern. When a fixture changes,
 the page changes with it. When the lines can no longer be found, the build fails and says where,
 so the documentation cannot show output that is out of date.
 
+`as` is required: it names the files as a game would have them. A reader sees game code, never
+the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`
+comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
+
+### What a page may not show
+
+The pages speak of roblox-ts@next, never of the exact version, and never of the test folders.
+`src/lib/no-plumbing.mjs` fails the build when the HTML of a page holds `golden/` or `oracle/`
+(allowed in `how-it-works` and `contributing`) or `3.0.0-dev` (allowed in `contributing`).
+
 ## Speed
 
-The landing page has a place for speed figures that stays hidden until the benchmark has
-some. It shows when `benchmark/site.json` exists at the root of the repository:
-
-```json
-{
-  "title": "How long a build takes",
-  "project": "What was compiled, and how big it is",
-  "machine": "The computer it ran on",
-  "date": "2027-01-15",
-  "rows": [{ "label": "Full build", "rbxtsc": 10.2, "bloodmoon": 0.9, "unit": "s" }],
-  "source": "benchmark/README.md"
-}
-```
+Right after the hero, the landing page shows a full build of the benchmark's medium game,
+without and with Flamework: time and peak memory, roblox-ts against Bloodmoon. `Speed.astro`
+reads every `benchmark/results/*.json` while building, and takes each variant from the newest
+run that has it. A variant shows only when both builds finished and Bloodmoon wrote the same
+Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
+the smallest of the variants shown, rounded down.
 
 ## Deploying
 
