@@ -40,9 +40,9 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `RunService` | stand-in | The events fire each frame, `IsServer`, `IsClient` as the command says; `BindToRenderStep` on the client |
 | `Vector2`, `UDim`, `UDim2`, `Color3`, `Rect`, `NumberRange`, sequences, `TweenInfo` | real | Components are float32, as Roblox has them |
 | `Vector3`, `vector` | nearly real | Same numbers; see "Vector3" |
-| `CFrame` | nearly real | `Angles`, `Inverse` and `Lerp` from no rotation have Roblox's digits; elsewhere the last one can differ. `lookAt` straight down, or to where it stands, raises |
+| `CFrame` | real | Roblox's digits in all that was compared: 22 results of `Lerp`, `lookAt`, products, angles and quaternions |
 | `BrickColor` | absent, later | 2 specs use it |
-| `Random` | real | The numbers of Roblox, compared with five seeds. An interval the wrong way round is not certain |
+| `Random` | real | The numbers of Roblox, compared with five seeds. |
 | `DateTime` | stand-in | UTC is right; local time is UTC |
 | `Enum` | real | The enums of the excerpt of the database, old names of items too; another one raises |
 | `Instance` tree, `Find*`, `Clone`, `Destroy`, attributes, tags | real | Children, names, order, signals |
@@ -51,11 +51,11 @@ So for **about 158 of 174 (91 %) every name they reach can be there without Robl
 | `BindableEvent`, `BindableFunction` | real | Tables are copied and lose their metatable, as in Roblox |
 | `RemoteEvent`, `RemoteFunction` | stand-in | Arguments are copied. See "One side or both" |
 | `game:GetService` | real | An object for each service; an unknown name raises as Roblox does |
-| `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent. JSON of Roblox types, holes and infinity raises |
+| `HttpService` JSON, GUID, `UrlEncode` | real | GUIDs come from a fixed row. Requests absent |
 | `CollectionService` | real | |
-| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health. `Died` never fires by itself: what makes Roblox fire it are the physics, and a Humanoid alone in a model does not die there either |
+| `Players`, `Humanoid` | stand-in | No player until the test adds one; a client has `Player1`. A humanoid loses health and dies, see below, but not in a world that is both server and client: that one does not play. It never walks or heals |
 | `UserInputService`, `ContextActionService` | stand-in | A desktop with mouse and keyboard, nothing pressed, a window of 1280 x 720. The test fires the events; an action bound is never called |
-| `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums, a delay with repeats |
+| `TweenService` | stand-in | By the clock, before `PreAnimation`. Easing has Roblox's digits. Raise: `Bezier`, `Spring`, booleans and enums |
 | `DataStoreService`, `MemoryStoreService`, `MessagingService` | absent | A store in memory later, if asked: nobody's spec uses one |
 | Interface classes | stand-in | Properties only. `AbsoluteSize`, `TextBounds`, `GetTextBoundsAsync` absent: a wrong 0 would be a guess |
 | Physics, `Raycast`, `GetPartsInPart`, `PathfindingService`, `Humanoid:MoveTo` | absent | |
@@ -125,25 +125,25 @@ With all of the database (505 KB) the last two do not change, and loading takes 
 
 ## What Studio said
 
-`studio/questions.luau` and `studio/player.rbxlx` asked, `studio/results/` has the answers, and `tests/roblox_studio_tests.luau` asks the
-stand-ins the same and compares line by line. Everything is the same but what the test lists. Not expected before:
+`studio/questions.luau`, `more.luau`, `player.rbxlx` and `more.rbxlx` asked, `studio/results/` has the answers, and
+`tests/roblox_studio_tests.luau` asks the stand-ins the same and compares line by line. All is the same but what the test lists. Not expected:
 
 - **What the engine throws has no place in front**, `x is not a valid member of Part "Part"`; what Luau throws has, `Script:3: invalid argument`.
-- `Connect(nil)` only prints. A boolean property takes a number, a callback anything, an attribute an Instance.
-- Bindables refuse a key that is neither text nor number. JSON writes infinity as `{"m":null,"t":"numeric","v":"inf"}`, a Vector3 as `null`.
-- Whole numbers round half away from zero, also in `UDim2:Lerp`, but `UDim2.fromOffset` cuts off.
-- `Elastic` is `sin(13π/2 · t) · 2^(10(t − 1))`. `CharacterRemoving` fires while `Character` is still the old one.
+- **A boolean property takes anything, as an `if` does: 0 and "false" are true.** A number from a wrong type is 0, a callback may be anything,
+  `Connect(nil)` and `FindFirstChild({})` go on: all of these only print.
+- Bindables and JSON make texts of keys: 1.5 becomes "1", an instance `<Instance> (Name)`; `true` is refused. JSON writes infinity as
+  `{"m":null,"t":"numeric","v":"inf"}` and reads it back, and `null` for functions, instances and all types of Roblox.
+- An `IntValue` rounds half away from zero, as `UDim2:Lerp`; properties of 32 bits (`ZIndex`) and `UDim2.fromOffset` cut off.
+- A tween waits before each of its turns, and is `Delayed` then. `Elastic` is `sin(13π/2 · t) · 2^(10(t − 1))`.
+- A humanoid dies in the physics after its health is 0, once, if its model is in Workspace and has a `HumanoidRootPart`.
+- One who leaves loses the character first; then `PlayerRemoving` fires, and `Character` is nil already.
 
-**Cannot be done:** the `-0` in `tostring(Vector3.new(0, -0, 0))`, see "Vector3".
+**Cannot be done:** `-0` in a Vector3, see "Vector3"; `Vector2.zero < 1` says "table < number", as Luau looks at the types first.
 
 ## Still guessed
 
-`studio/more.luau` and `studio/more.rbxlx` ask these; they have not run yet. Until then ours may be wrong without a word:
+Seldom met, so not asked a third time. Without a word: that a bad text gives the number 0; 1e-7 in JSON; the order of `Lerp`'s steps where
+no digit told; NaN as an offset; that nobody dies in a place that is not playing; other methods given no argument.
 
-- the digits of `Linear`, `Sine`, `Quad` to `Quint`, and of `Lerp` between two rotations; `NextInteger` with the larger number first;
-- texts: assigning to other types than Vector2 and Vector3, NaN and infinity in other types than Vector2, a property given a wrong type
-  (all but CFrame and enums), sequences that begin or end wrongly, `Parent`, `Create` of a tween, attributes of a dictionary or a function;
-- a property of 32 bits given a number too large; `Connected` of what `Connect(nil)` gives; names of new instances that were not asked;
-- `PlayerRemoving` before `CharacterRemoving` when a player leaves; tweens that run in a world which is not playing.
-
-Raises until it is known: 0 for a boolean property, a callback that is no function, a tween with delay and repeats, JSON of other Roblox types.
+Raises: a tween of a boolean or an enum (Roblox takes them, but when they change on the way is not known), a call of a callback that is no
+function, a `CFrame` or `Color3` as a key in a bindable, a buffer in JSON.
