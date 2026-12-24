@@ -81,3 +81,33 @@ function f<A, B extends A>(a: Partial<A>, b: Partial<B>, c: Readonly<A>, d: Read
 type V<T> = { x: void extends T ? 1 : 2 }; declare let a: V<void>; declare let b: V<number>; a = b; b = a; export {};
 // ---
 type V<T> = { f: () => T }; declare let a: V<void>; declare let b: V<number>; a = b; b = a; export {};
+// ---
+interface S1<T> { connect: (cb: T extends unknown[] ? (...a: T) => void : (a: T) => void) => void } declare let a: S1<"a">; declare let b: S1<string>; a = b; b = a; export {};
+// ---
+interface S2<T> { connect: (cb: T extends unknown[] ? 1 : (a: T) => void) => void } declare let c: S2<"a">; declare let d: S2<string>; c = d; d = c; export {};
+// ---
+interface S3<T> { connect: (cb: (a: T) => void) => void } declare let e: S3<"a">; declare let f: S3<string>; e = f; f = e; export {};
+// ---
+interface S4<T> { cb: T extends unknown[] ? 1 : (a: T) => void } declare let g: S4<"a">; declare let h: S4<string>; g = h; h = g; export {};
+// ---
+interface S5<T> { cb: T extends unknown[] ? (...a: T) => void : 1 } declare let i: S5<["a"]>; declare let j: S5<[string]>; i = j; j = i; export {};
+// ---
+declare let k: (cb: (a: string) => void) => void; declare let l: (cb: (a: "a") => void) => void; k = l; l = k; export {};
+// ---
+interface S6<T> { connect: (cb: [T] extends [1] ? 1 : (a: T) => void) => void } declare let m: S6<"a">; declare let n: S6<string>; m = n; n = m; export {};
+// ---
+interface S1<T> { x: T extends 1 ? 1 : (a: T) => void } declare let a: S1<"a">; declare let b: S1<string>; a = b; b = a; export {};
+// ---
+interface S2<T> { x: [T] extends [unknown[]] ? 1 : (a: T) => void } declare let c: S2<"a">; declare let d: S2<string>; c = d; d = c; export {};
+// ---
+interface S3<T> { x: T extends 1 ? 1 : T } declare let e: S3<"a">; declare let f: S3<string>; e = f; f = e; export {};
+// ---
+interface S4<T> { x: [T] extends [1] ? 1 : T } declare let g: S4<"a">; declare let h: S4<string>; g = h; h = g; export {};
+// ---
+interface S5<T> { x: T extends 1 ? T : 1 } declare let i: S5<"a">; declare let j: S5<string>; i = j; j = i; export {};
+// ---
+interface S6<T> { x: T extends 1 ? (a: T) => void : T } declare let k: S6<"a">; declare let l: S6<string>; k = l; l = k; export {};
+// ---
+interface S7<T> { x: T extends 1 ? { a: T } : { b: T } } declare let m: S7<"a">; declare let n: S7<string>; m = n; n = m; export {};
+// ---
+interface S8<T, U> { x: T extends 1 ? { a: U } : { b: U } } declare let o: S8<"a", "a">; declare let p: S8<"a", string>; o = p; p = o; export {};
