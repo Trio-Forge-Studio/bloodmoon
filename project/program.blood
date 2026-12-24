@@ -184,9 +184,9 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         r.later.push(path.clone())
         r.held.insert(path.clone(), text.clone())
         // Those of packages lead to no file of the program.
-        if path.contains("/node_modules/") || !library.is_module(text) { return }
+        if path.contains("/node_modules/") || !may_import(text) { return }
         if r.leaving.is_for(path, text) is .Some(names) { return r.follow(path, [(n.clone(), 0, 0) for n in names])? }
-        let apart = try { syntax.parse_as(syntax.Ast.new(), path, text, .Package)? } catch { syntax.Syntax { .. } => { return } }
+        let apart = try { syntax.parse_as(syntax.Ast.new(), path, text, if library.is_module(text) { .Package } else { .Global })? } catch { syntax.Syntax { .. } => { return } }
         r.follow(path, imports(apart, 0))?
         return
     }
@@ -235,5 +235,9 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
         }
     }
     let at = r.parse(path, text, if own { .Package } else { .Global })?
-    if own { r.follow(path, imports(r.ast, at))? }
+    if may_import(text) { r.follow(path, imports(r.ast, at))? }
 }
+
+/// Whether a declaration file can lead to others. One without imports of its own may still name
+/// the type `import("./a").T`.
+priv fn may_import(text: str) -> bool { text.contains("import") || library.is_module(text) }
