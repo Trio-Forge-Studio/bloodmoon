@@ -5,15 +5,14 @@ Checked with Luau 0.751 (2026-12-18), Lune 0.11.2 (Luau 0.748 inside), Blood 0.0
 
 ## Recommendation
 
-**Build the official Luau in, behind a door of nine functions. Keep Lune as the machine until that has landed, and write a
-machine in Blood only later, if at all, behind the same door.**
+**The official Luau, in a small second program: `bloodmoon-luau`, in `machine/`.** Decided on 2026-12-24. No machine in Blood is planned; what
+one would take is kept below. Lune stays until `testing/luau/host.luau` has moved over.
 
 - It is Roblox's own language code, so a passing test means what it means there. Lune changes errors (below).
 - A Blood program that starts Luau, compiles a file and prints its first line takes about 7 ms; Lune 43 ms.
 - It adds 0.9 MB to the program. Lune is a second program of 14 MB, which every user would have to install.
-- Bloodmoon needs one file of C++ for it, about 290 lines, and the C++ of Luau (59 files, 2.7 MB) in a package of its own.
-
-One question of building decides *where* it is linked: see "What it does to `blood build`".
+- Bloodmoon needs one file of C++ for it, about 330 lines, and the C++ of Luau (52 files) in a package of its own.
+- A second program, because linked into Bloodmoon it would slow down every build of everybody: see "What it does to `blood build`".
 
 ## Side by side
 
@@ -27,7 +26,7 @@ One question of building decides *where* it is linked: see "What it does to `blo
 | Stop an endless test | yes, checked, `pcall` cannot hold it | only by killing the program | yes |
 | Line of an error, traceback | yes | yes, inside a text | yes |
 | Coverage | yes, checked, by line | no: nothing in Lune reads it | yes |
-| Work | about a week, I assume | done | many months |
+| Work | days: the machine is done, the host has to move | done | many months |
 
 ## Figures
 
@@ -72,22 +71,20 @@ A Blood package links `libLuau.{VM,Compiler,Bytecode,Ast,Common}.a` and one `shi
 
 ### The door
 
-The smallest set, for this machine and for one in Blood. A machine is an opaque number.
+What came of it is in `machine/src/machine.blood`: `open(most)`, `close`, `give(name, text)`, `seal`, `load(name, source)`, `run(program, seconds)`,
+`told`. `most` is the memory the programs may use. In Luau, a program sees one table, `host`:
 
-```blood
-fn open() -> u64
-fn close(m: u64)
-fn seal(m: u64)                                                  // libraries read-only; programs get their own globals
-fn load(m: u64, name: [u8], source: [u8], coverage: i32) -> i32  // a coroutine; 0: refused, see text
-fn resume(m: u64, thread: i32, answer: [u8], seconds: f64) -> i32 // 0 ended, 1 asks, 2 failed, 3 stopped
-fn text(m: u64, mut out: [u8]) -> u64                            // the question, or the error with its traceback
-fn told(m: u64, mut out: [u8]) -> u64                            // what the program told since the last time
-fn function(m: u64, thread: i32) -> i32                          // to ask its coverage after it ran
-fn coverage(m: u64, function: i32, mut hits: [i32])
-```
+| | |
+|---|---|
+| `tell(text)` | kept until Blood takes it with `told` |
+| `read(name)` | what Blood gave under that name, or the file; nil when there is neither |
+| `list(folder)` | its names, sorted, those of folders with a `/` at the end; nil when it is none |
+| `compile(source)`, `load(bytecode, name, environment)` | compiled once, loaded as often as wanted; an error as `name:line: text` |
+| `vector(metatable)` | the metatable of Luau's own vectors |
+| `limit(seconds)` | from now on, what runs in a coroutine is stopped after that time; gives why the last one was stopped, or nil |
 
-In Luau, `host.luau` sees one table: `tell(what, text)`, `ask(text)` (stops until Blood answers), `compile(source, coverage)`,
-`load(bytecode, name, environment)`, `vector(metatable)`. Everything else stays in Luau, so it serves every machine.
+The spike had an `ask` that stopped the program until Blood answered. It is gone: a Luau program can only stop where no C function is
+below it, so not in a metamethod or a `table.sort`, and files are all that the host asks for.
 
 The part worth keeping as it is, the stop. A paused coroutine is not an error, so `pcall` never hears of it:
 
@@ -106,6 +103,13 @@ static void interrupt(lua_State* L, int gc) // Luau calls it at every loop, call
 
 One long call inside C (`string.rep` of a huge size) is not interrupted.
 
+With `host.limit`, a coroutine of the program is stopped with `lua_yield` in place of `lua_break`: the program itself goes on and can say
+which test took too long. The same call of `interrupt` stops a program that uses too much memory.
+
+**Coverage** is not in the door, as nothing asks for it yet. How it was done: compile without optimization and with `coverageLevel = 1` (each statement) or 2 (each
+expression), keep the loaded function with `lua_ref`, and after the run call `lua_getcoverage` on it. It gives, for each function in the file, how often
+each line ran, and -1 for a line without code.
+
 ### What it does to `blood build`
 
 Small packages, a machine with other work on it:
@@ -114,29 +118,33 @@ Small packages, a machine with other work on it:
 |---|---|---|---|
 | Blood alone | 5.1 s | 0.05 s | 0.15 MB |
 | with prebuilt Luau libraries | 5.7 s | 2 to 4 s | 1.06 MB |
-| with Luau's 59 files in `c_sources` | open | open | open |
+| with Luau's 59 files in `c_sources` | 113 s | 96 s | 1.37 MB, with Luau's own checks on |
 
-Luau's own CMake build of the five libraries took 67 s with three jobs at low priority.
+`blood build --dev` of Bloodmoon itself, one run each on a machine with much other work, with prebuilt libraries where Luau is linked in:
 
-- **`blood build --dev` loses its fast way.** Blood's quick development build on x86-64 is refused for a program with C inputs
-  (read in Blood's source: "package native inputs"). In the small packages an edit took 1.1 to 1.7 s instead of 0.6, also for a
-  program that only depends on the Luau package and never calls it. For Bloodmoon itself: **open**.
-- If it costs much, link Luau into a small second Blood program, started once per run. It costs a process start, and gains: a crash in
-  C++ or a full memory does not take `--watch` down, and a call that cannot be interrupted can be killed.
+| | first build | again, nothing changed | after an edit in `testing/report.blood` |
+|---|---|---|---|
+| without Luau | 305 s | 0.8 s | 16 s |
+| Luau linked in | 327 s | 116 s | 143 s |
+| Luau in a second program | 312 s | 0.2 s | 19 s |
 
-### What has to change
+- **`--dev` loses its fast way.** Blood's quick development build on x86-64 is refused for a program with C inputs (read in Blood's source:
+  "package native inputs"), also for one that only depends on such a package. This alone decided for the second program.
+- The second program costs one process start for a run, and gains: a crash in C++ or a full memory does not take `--watch` down, and
+  a call that cannot be interrupted can be killed.
 
-- A package of its own, `luau-machine` or so, with the `ffi` block, the shim and Luau's sources at a fixed tag. Bloodmoon names it with
-  `Dep { …, caps: [], allow_ffi: true }`. Bloodmoon's own `ffi: Ffi {}` stays as it is; `docs/architecture.md` gets a line.
-- The sources rather than built archives, I recommend: one way for every system, nothing binary in the repository.
-- **Windows: not tried.** Read in Blood's source: it compiles C with `clang.exe` and `-fms-runtime-lib=dll`, and links with `lld-link`
-  and `msvcrt.lib`. So `-std=c++17` stays, `stdc++` and `m` stand only under `linux`, and archives would have to be built `/MD`.
-  I assume the C++ library comes by itself (`msvcprt.lib`, named in the objects), and that users then need `msvcp140.dll`, from Microsoft's
-  Visual C++ package. To try first, on Windows: the spike with `c_sources`, on a computer without Visual Studio.
-- Linux: the program asks for `libstdc++.so.6`. With a copy of `libstdc++.a` in the package's `lib_dirs` it no longer does, and is 1.14 MB
-  instead of 1.06. (`libs: [":libstdc++.a"]` is refused by Blood.)
-- License: MIT, twice (Roblox Corporation; Lua.org, PUC-Rio). Both notices, `LICENSE.txt` and `lua_LICENSE.txt`, go in full into
-  `THIRD_PARTY_NOTICES.md`, which has to go with the program. Nothing else is asked.
+### What it took
+
+- `machine/` has a `package.blood` of its own, so nothing at the top of the repository looks into it.
+- **`c_sources` was not enough.** Blood compiles a source that includes `<string>`, `<map>` or `<vector>` again on every build; on Windows it always
+  compiles for Microsoft's DLLs (`-fms-runtime-lib=dll`); and it refuses `-ffunction-sections`, `-fvisibility=hidden` and `-static-libgcc` in a
+  package. So `machine/build.mjs` compiles the C++ into one library, and Blood only links it.
+- **Linux:** the program asks for libc, libm and the loader. `libstdc++.a` and `libgcc_eh.a` are copied beside our library, where the linker finds them
+  first. From GCC 12 on, `libgcc_eh.a` asks for `_dl_find_object` of glibc 2.35, so that of the oldest GCC is taken. Built against the
+  libraries of Ubuntu 22.04, it needs glibc 2.34.
+- **Windows: written, not tried yet.** Our objects are compiled for the static C++ library and name no library; `package.blood` names `libcpmt.lib`,
+  and `build.mjs` puts `libvcruntime.lib` first, as `npm/build.mjs` does. The rest of the C library is in Windows itself since 10.
+- License: MIT, twice (Roblox Corporation; Lua.org, PUC-Rio). Both are in full in `THIRD_PARTY_NOTICES.md`, which has to go with the program.
 
 ## 2. Lune
 
@@ -170,15 +178,14 @@ What there is to write, by the lines of C++ that do it (blank lines and comments
 
 I assume 15 000 to 20 000 lines of Blood for a slower one that passes the tests; all of Bloodmoon is about 73 000 today.
 
-- **Speed:** Blood has no shared references, so a table is a number in a list, and each step checks its bounds. A trial of 100 lines
-  runs the bytecode of the arithmetic loop above in safe Blood, with typed values: time **open**.
+- **Speed:** Blood has no shared references, so a table is a number in a list, and each step checks its bounds. Not measured.
 - **Where it would differ:** the order of `next` (hash, size of the table and the history of its keys all count; Roblox programs do lean on it);
   `#t` with holes; the last digits of `%.14g` and `tostring`; `math.noise` and `math.random` with a seed; the words of errors, which tests compare; when weak
   tables empty; which calls can yield; stack limits. Each difference is a test that passes here and fails in Roblox, or the reverse, and the user
   cannot tell whose fault it is. Luau also brings out a version nearly every week.
 - **How to hold it to the official one:** Luau's `tests/conformance` has 58 files, 17 200 lines, that check themselves with `assert`. 32 run
   as they are, given `loadstring` and `collectgarbage`; the others need helpers in C++ or native code. Then run both machines on the same programs, ours and random ones,
-  and compare every printed byte. This needs road 1 in any case: **the official machine comes first, and stays as the judge.**
+  and compare every printed byte.
 
 ## For custom lint rules
 
