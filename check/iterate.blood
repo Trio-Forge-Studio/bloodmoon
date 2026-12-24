@@ -29,7 +29,9 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
             // Made of the members of one that can be.
             let .Some(p) = c.iterator_of(a, ty) else { return .None }
             let sigs = c.calls_of(a, c.read_type(p))
-            if sigs.len() == 1 { c.iterated(a, c.ret_of(a, sigs[0])) } else { .None }
+            if sigs.len() != 1 { return .None }
+            let steps = c.ret_of(a, sigs[0])
+            if c.t.kinds[steps] is .Ref { sym, name: "Iterator", args } && c.b.syms[sym].lib { .Some(args[0]) } else { c.iterated(a, steps) }
         }
         .Tuple { .. } => c.element_type(a, ty)
         .Param { .. } | .Access { .. } | .Cond { .. } => {
@@ -56,6 +58,24 @@ pub fn Checker.iterated(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     }
 }
 
+/// Reports at `at` a value of type `ty` that cannot be iterated.
+pub fn Checker.no_iterator(mut c: Checker, a: syntax.Ast, at: u32, ty: u32) {
+    if c.t.kinds[ty] is .Union(_) { let _ = c.ops.not_gone_over.insert(at) }
+    c.report(at, 2488, "Type '${c.shown(a, ty)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+}
+
+/// Leaves out what TypeScript does not say again: it remembers which unions cannot be iterated.
+pub fn Checker.say_once(mut c: Checker, a: syntax.Ast) {
+    if c.ops.not_gone_over.len() < 2 { return }
+    let kept: Vec<Diag> = []
+    let said: Set<str> = Set.new()
+    for d in c.diags {
+        if d.code == 2488 && c.ops.not_gone_over.contains(d.node) && !said.insert("${a.file_of(d.node)} ${d.text}") { continue }
+        kept.push(d.clone())
+    }
+    c.diags = move kept
+}
+
 /// The member `[Symbol.iterator]` of `ty`.
 priv fn Checker.iterator_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Prop> {
     for p in c.prop_names(a, ty) {
@@ -66,6 +86,8 @@ priv fn Checker.iterator_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<Pr
 
 /// Whether `ty` is one of the library types `names`, or an interface built on one.
 pub fn Checker.is_lib_type(c: Checker, ty: u32, names: [str]) -> bool {
+    // What an interface extends may be an intersection that has a name.
+    if c.t.kinds[ty] is .Inter(items) { return items.any { i => c.is_lib_type(i, names) } }
     let .Ref { sym, name, args } = c.t.kinds[ty] else { return false }
     if c.b.syms[sym].lib {
         for n in names {

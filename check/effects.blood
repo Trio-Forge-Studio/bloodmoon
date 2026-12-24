@@ -45,9 +45,18 @@ pub fn Checker.deletable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
     let before = c.diags.len()
     let _ = c.writable(a, target)
     if c.diags.len() == before || c.diags[before].code == 2542 { return true }
-    let generic = c.diags[before].code == 2862
+    // Through a type parameter, only a signature for reading stands in the way.
+    let generic = c.diags[before].code == 2862 || c.diags[before].code == 2339
     c.diags.truncate(before)
-    if generic { return true }
+    if generic {
+        let object = match a.nodes[target].data {
+            .Member { object, .. } => object
+            .Index { object, .. } => object
+            _ => { return true }
+        }
+        let _ = c.changes_signature(a, target, c.apparent(a, c.non_null(c.node_ty[object])))
+        return true
+    }
     c.report(target, 2704, "The operand of a 'delete' operator cannot be a read-only property.")
     false
 }
