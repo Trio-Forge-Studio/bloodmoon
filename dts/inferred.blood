@@ -176,39 +176,36 @@ pub fn Writer.union(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
             .BoolLit { .. } if both => {}
             .EnumLit { owner, .. } => {
                 if enums.contains(owner) { continue }
-                enums.push(owner)
+                if w.holds_enum(items, owner) { enums.push(owner) }
                 others.push(i)
             }
             _ => others.push(i)
         }
     }
-    if others.len() > 1 { w.refuse("its type is a union nobody wrote down, whose order Bloodmoon does not know") }
     for text in parts { w.put(if text == parts[0] { text } else { " | $text" }) }
-    if others.len() == 1 {
-        if parts.len() > 0 { w.put(" | ") }
-        let i = others[0]
-        if enums.len() == 1 {
-            let owner = enums[0]
-            let all = w.c.t.parts(w.c.t.enums.lookup(owner) ?? check.NEVER)
-            for m in all {
-                let held = false
-                for x in items {
-                    if w.c.t.same_member(x, m) { held = true }
-                }
-                if !held { w.refuse("its type is a part of an enum") }
-            }
+    for i in others {
+        if parts.len() > 0 || i != others[0] { w.put(" | ") }
+        if w.c.t.kinds[i] is .EnumLit { owner, .. } && enums.contains(owner) {
             let name = w.name_of(a, owner, .Value)
             w.put(name)
-        } else {
-            let wrap = w.is_function(a, i)
-            if wrap { w.put("(") }
-            w.of_type(a, i)
-            if wrap { w.put(")") }
+            continue
         }
+        let wrap = w.is_function(a, i)
+        if wrap { w.put("(") }
+        w.of_type(a, i)
+        if wrap { w.put(")") }
     }
     let some = parts.len() + others.len() > 0
     if items.contains(check.NULL) { w.put(if some { " | null" } else { "null" }) }
     if items.contains(check.UNDEFINED) { w.put(if some || items.contains(check.NULL) { " | undefined" } else { "undefined" }) }
+}
+
+/// Whether a union has every member of the enum `owner`.
+priv fn Writer.holds_enum(w: Writer, items: Vec<u32>, owner: u32) -> bool {
+    for m in w.c.t.parts(w.c.t.enums.lookup(owner) ?? check.NEVER) {
+        if !(items.any { x => w.c.t.same_member(x, m) }) { return false }
+    }
+    true
 }
 
 /// Whether a type is written with `=>`.

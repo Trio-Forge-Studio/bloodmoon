@@ -90,10 +90,22 @@ The library is the real one: every global, class, enum and service of `@rbxts/ty
 `@rbxts/compiler-types`, with `GetService`, `Instance` trees, `RBXScriptSignal`, `typeIs` and
 `Enum.X.Y`. A macro is found by the global interface that declares it, as roblox-ts does.
 
+## Known differences
+
+- To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
+  TypeScript puts them in the order it first met each type anywhere in the program: `pick` in
+  `golden/declarations/order.ts` gives `First | 1 | "text"` there, and `1 | First | "text"` here.
+  The members are the same, and so is what the type means. `node oracle/declarations.mjs --compare`
+  names the files where this shows. The cause is when the checker makes each type.
+- To be fixed with it: that order can reach the Luau of another project through Flamework, which
+  writes a guard from the members of a union as it meets them: `t.literalList({ "try", "catch" })`
+  or `t.union(...)`. A guard made from the `.d.ts` file of a package that Bloodmoon built can then
+  list them in another order. It accepts the same values.
+
 ## What does not yet
 
-- In declarations: an inferred type that is an intersection, a spread
-  object or a union of several named types nobody wrote, or that waits for a type parameter, a class
+- In declarations: an inferred type that is an intersection or a spread
+  object, or that waits for a type parameter, a class
   that extends an expression, class expressions and classes nothing exports, computed names and comments inside types. Write the
   type out.
 - In projects: comments inside the types of a `.d.ts` file that `declaration` puts in the output,
