@@ -66,8 +66,8 @@ This is the large question. There are two places, and both are needed in the end
 ### On your computer, without Roblox
 
 Fast, works everywhere, needs no account. This is what most tests want: of 174 spec files in public projects that
-could run outside Studio, about 158 (91 %) use only parts of Roblox that can be imitated. The machine that
-runs the Luau can come from three places:
+could run outside Studio, about 158 (91 %) use only parts of Roblox that can be imitated. (That
+counts what they name; running them comes next.) The machine that the Luau can come from three places:
 
 | | **Roblox's own, built in** | **Lune, beside it** | **Our own, in Blood** |
 |---|---|---|---|
@@ -75,7 +75,7 @@ runs the Luau can come from three places:
 | Same results as Roblox | Yes, it is the same code | Yes, but some errors arrive changed | As good as our tests of it. Each slip is a test that passes here and fails in Roblox |
 | You install | Nothing | One more program, 14 MB | Nothing |
 | Time to the first line | 7 ms | 43 ms | Not known |
-| A hundred tiny tests | 9 ms | 89 ms | Not known, slower than the official one |
+| A hundred tiny tests | 9 ms | 89 ms | Not known, we expect slower |
 | Memory | 9 MB | 21 MB | Not known |
 | Stops an endless loop, and names its test | Yes | No, only by ending everything | Yes |
 | Can show which lines the tests reach | Yes | No | Yes |
@@ -85,11 +85,12 @@ runs the Luau can come from three places:
 The times are of one run each on a busy computer, without our stand-ins for Roblox. With them, the trial in Lune takes 0.2 to 0.5 s of
 work and 22 MB for a hundred small tests in ten files.
 
-**Recommended: build in Roblox's own.** It is the only one of which we can say "what passes here means the same there", and it is
-the fastest. The command speaks to the machine through nine functions, so a machine in Blood can take its place later without a
+**Recommended: build in Roblox's own.** It is the only one that surely treats the language itself as Roblox does (our
+stand-ins for the rest of Roblox are the same with all three), and it is the fastest. The command speaks to the machine through nine functions, so a machine in Blood can take its place later without a
 change for anybody. That one would need the official one anyway, to be compared with. So choosing it now closes no door.
 
-What we do not know yet: it was tried on Linux, not on Windows. And building Bloodmoon itself may get slower for those who work on it. If
+What we do not know yet: it was tried on Linux, not on Windows, where it may need a library of Microsoft's that most computers have.
+And building Bloodmoon itself may get slower for those who work on it. If
 it does, the machine becomes a small second program that comes along with Bloodmoon. You would not notice.
 
 ### In the real Roblox
@@ -113,7 +114,7 @@ again. Open Cloud we have only read about.
 
 | | |
 |---|---|
-| **The same results** | `Vector3`, `CFrame`, `Color3`, `UDim2` and the other values; `Enum`; the tree of instances with `FindFirstChild`, `Clone`, `Destroy`, attributes and tags; signals; bindables; JSON |
+| **The same results** | `Vector3`, `CFrame`, `Color3`, `UDim2` and the other values; `Enum`; the tree of instances with `FindFirstChild`, `Clone`, `Destroy`, attributes and tags; signals; bindables; JSON. The last digits of a `CFrame` can differ |
 | **Imitated** | `task` and the clock, `RunService`, remotes, `Players`, keyboard and mouse, `TweenService`, the properties of instances |
 | **Not there** | Physics, ray casts, path finding, text and interface sizes, data stores, the network |
 
@@ -122,14 +123,14 @@ or run that spec in Roblox. It never gives a made-up answer. The class database 
 classes, properties and values exist.
 
 **The danger of any imitation** is a test that passes here and fails in Roblox. Three things hold it small: what we do
-not know raises an error; the list of known differences is part of the documentation; and `--roblox=all` can run
+not have raises an error; the list of known differences is part of the documentation; and `--roblox=all` can run
 every spec in the real one, to compare.
 
 ## The order of the work
 
-1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, the stand-ins above, the report,
+1. **First version:** finding and compiling specs, Jest's and TestEZ's functions, mocks, fake timers, the stand-ins above, the report,
    `--watch`.
-2. **Then:** fake timers, `jest.mock`, snapshots, how much of the code the tests reach, results as JSON or for GitHub.
+2. **Then:** snapshots, how much of the code the tests reach, results as JSON or for GitHub.
 3. **Then:** Studio.
 4. **Later:** Open Cloud.
 
