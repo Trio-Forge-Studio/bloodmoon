@@ -53,19 +53,19 @@ part.Size = 5;
 part.Size.X = 5;
 part.ClassName = "Part";
 part.Anchored = "yes";
-part.Material = Enum.KeyCode.A;
+part.Material = Enum.KeyCode.A; // wording: it says the union once more
 part.Material = "Wood";
 part.Material = Enum.Material.Wod;
 part.Parent = 5;
 part.Name = 5;
 print(thing.Size);
 { if (!thing.IsA("BasePart")) print(thing.Size); }
-{ if (thing.IsA("Bsepart")) print(1); } // wording: TypeScript names a type written `keyof Objects` so
+{ if (thing.IsA("Bsepart")) print(1); }
 print(game.GetService("Player"));
 print(game.GetService("Players").LocalPlayer.Nam);
 print(game.Workspace.Baseplate);
-print(new Instance("Prt")); // wording: TypeScript names a type written `keyof CreatableInstances` so
-print(new Instance("BasePart")); // wording: TypeScript names a type written `keyof CreatableInstances` so
+print(new Instance("Prt"));
+print(new Instance("BasePart"));
 print(new Vector3(1, 2, 3, 4));
 print(new CFrame("x"));
 print(v.mul(cf));
@@ -85,10 +85,10 @@ remote.FireClient(1);
 remote.FireAllClients(1, "x", 2);
 remote.OnClientEvent.Connect((amount, why) => print(amount + 1, why.size()));
 { const s: number = ask.InvokeServer(1); print(s); }
-print(typeIs(value, "Vectr3")); // wording: TypeScript names a type written `keyof CheckableTypes` so
+print(typeIs(value, "Vectr3"));
 { if (typeIs(value, "Vector3")) print(value.X, value.W); }
 { if (typeIs(value, "table")) print(value.x); }
-print(material.Value.size()); // wording: TypeScript shortens long unions
+print(material.Value.size());
 print(material.Nme);
 { const m: Enum.Material.Wood = material; print(m); }
 { const m: Enum.Mat = material; print(m); }
