@@ -29,14 +29,14 @@ do
 		return self:constructor(...) or self
 	end
 	function Tool:constructor()
-		self.size = 3
+		self.width = 3
 	end
 	function Tool:grow(by, unit)
 		return by * 2
 	end
 	named(function(key)
 		return print(key)
-	end)(Tool, "size")
+	end)(Tool, "width")
 	local _descriptor = traced(function(name, by, unit)
 		return `{name} {by + 1} {#unit}`
 	end)(Tool, "grow", {
@@ -46,7 +46,7 @@ do
 		Tool.grow = _descriptor.value
 	end
 	Tool = made(function(ctor)
-		return print(ctor.new().size)
+		return print(ctor.new().width)
 	end)(Tool) or Tool
 end
 return {

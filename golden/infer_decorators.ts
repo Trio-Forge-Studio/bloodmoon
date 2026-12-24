@@ -13,10 +13,10 @@ function made<T extends object>(tell: (ctor: new () => T) => void) {
 	return (ctor: new () => T) => tell(ctor);
 }
 
-@made((ctor) => print(new ctor().size))
+@made((ctor) => print(new ctor().width))
 class Tool {
 	@named((key) => print(key))
-	size = 3;
+	width = 3;
 
 	@traced((name, by, unit) => `${name} ${by + 1} ${unit.size()}`)
 	grow(by: number, unit: string) {
