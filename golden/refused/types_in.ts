@@ -20,7 +20,7 @@ declare const list: number[];
 { if (!("one" in w)) w.one; }
 { if ("two" in w) w.one; }
 { if (!("two" in w)) w.foo; }
-{ if ("one" in v) v.foo; } // wording: the message
+{ if ("one" in v) v.foo; }
 { if ("other" in w) w.foo; } // wording: the message
 { if ("b" in o) o.foo; }
 { if (!("b" in o)) o.foo; }

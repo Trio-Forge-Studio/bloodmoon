@@ -35,7 +35,7 @@ declare function h<T extends { id: number }>(x: T): T;
 { if (ms !== undefined) ms.size(); else ms.size(); }
 { mn + 1; }
 { (mn ?? 1) + 1; }
-{ u.a; } // wording: the message
+{ u.a; }
 { if (u.k === "a") u.a; else u.b; }
 { if (u.k === "a") u.b; }
 { if (u.k === "c") u.k; }

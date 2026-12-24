@@ -20,7 +20,7 @@ class C2 { [key + "x"]() { return 1; } } const c2: string = new C2().foo;
 class C4 { [key]?: number; } const c4: string = new C4().foo;
 class C5 { [key] = 1; private b = 2; } class C6 { [key]: number = 1; b: string = "x"; }
 interface I { [x: string]: number } class C7 implements I { [key] = 1; } class C8 implements I { [key] = "x"; }
-const c9: Record<string, number> = new (class { [key] = "s"; })(); // wording: the message
+const c9: Record<string, number> = new (class { [key] = "s"; })();
 class D1 { [nk]() { return 1; } } const d1: string = new D1()[4];
 class D2 { [names.n] = 1; [key] = "x"; }
 class D3 { [key] = 1; [nk] = "x"; }

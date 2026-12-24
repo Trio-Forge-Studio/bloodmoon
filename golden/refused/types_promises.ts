@@ -19,14 +19,14 @@ declare const e: unknown;
 { const [status, value] = pn.awaitStatus(); const s: number = status; }
 { const [status] = pn.awaitStatus(); if (status === Promise.Status.Resolved) print(1); }
 { const s: Promise.Status = "Started"; }
-{ const s: Promise.Status = "Other"; } // wording: how a type is shown
+{ const s: Promise.Status = "Other"; }
 { const s: Promise.Status = pn.getStatus(); }
 { const x = new Promise.Error({ kind: "TimedOut" }); const k: Promise.Error.Kind | undefined = x.kind; }
-{ const x = new Promise.Error({ kind: "Other" }); } // wording: the lines under the message
+{ const x = new Promise.Error({ kind: "Other" }); }
 { const x: Promise.Error = new Promise.Error(); print(x.error, x.getErrorChain().size()); }
 { if (Promise.Error.is(e)) print(e.createdTrace); }
 { if (Promise.Error.isKind(e, Promise.Error.Kind.TimedOut)) print(e.kind); }
-{ if (Promise.Error.isKind(e, "Nope")) print(e.kind); } // wording: the message
+{ if (Promise.Error.isKind(e, "Nope")) print(e.kind); }
 { const a: Promise<string> = pn.andThenCall((x: number, y: string) => y, 1, "a"); }
 { const a: Promise<number> = pn.andThenCall((x: number, y: string) => y, 1, "a"); }
 { pn.andThenCall((x: number, y: string) => y, 1, 2); }

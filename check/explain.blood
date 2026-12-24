@@ -127,6 +127,7 @@ priv fn Checker.only_part(c: Checker, from: u32, to: u32) -> u32 {
 /// Says what is wrong with a pair, after what is wrong inside it.
 priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, given_to: u32, code: u32) {
     let to = c.only_part(from, given_to)
+    let told = if c.has_name(a, given_to) { given_to } else { to }
     let part = std.mem.replace(mut say.part, false)
     let judged = c.t.is_primitive(from) || c.t.is_object(from) || c.t.kinds[from] is .Inter(_)
     if !part && judged && !c.is_fresh(from) && (c.t.is_object(to) || c.t.kinds[to] is .Inter(_)) && c.nothing_shared(a, from, to) {
@@ -146,10 +147,10 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, giv
         quiet = true
     }
     if code == 2322 && quiet {
-        say.skipped = .Some((from, to))
+        say.skipped = .Some((from, told))
         return
     }
-    c.tell_pair(a, mut say, from, to, code)
+    c.tell_pair(a, mut say, from, told, code)
 }
 
 /// `Type 'x' is not assignable to type 'y'`, or what `code` says instead.
@@ -218,6 +219,10 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     }
     if from == NON_PRIMITIVE && c.t.is_structured(to) {
         c.tell_structure(a, mut say, DEFINED, c.t.kinds[DEFINED].clone(), to, target)
+        return
+    }
+    if source is .Cond { .. } && !c.t.is_structured(to) && !(target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. }) {
+        c.tell(a, mut say, c.limit_of(a, from) ?? UNKNOWN, to, 2322)
         return
     }
     if target is .Param { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Tpl { .. } | .Casing { .. } || !c.t.is_structured(to) || !c.t.is_structured(from) { return }

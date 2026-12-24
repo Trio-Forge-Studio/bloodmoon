@@ -16,7 +16,7 @@ export function f<R extends readonly unknown[]>(r: R) { const a: [...R] = r; ret
 export function f<T extends unknown[]>(list: unknown[]) { const a: [...T] = list; return a; }
 export function f<P, T extends unknown[]>(p: P, t: T) { const a: [...T, P] = [p, ...t]; return a; }
 export type A = Kind extends infer E ? (E extends Kind ? Omit<E, "zz"> : never) : never; // wording: the line that says which keys E has
-export type A<E> = E extends Kind ? Own<E, Kind> : never; // wording: Kind is written out
+export type A<E> = E extends Kind ? Own<E, Kind> : never;
 export type A = { [name: string]: number }[symbol];
 export type A = { [name: string]: number }[string | symbol];
 bus.fire("hit", 1);

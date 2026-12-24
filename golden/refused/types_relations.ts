@@ -97,10 +97,10 @@ declare const methodAny: Method<string | number>;
 { const a: Shape = { kind: "circle", radius: "a" }; print(a); }
 { const a: Shape = { kind: "circle", radius: 1, size: 1 }; print(a); }
 { const a: Shape = { kind: "oval", radius: 1 }; print(a); }
-{ const a: Shape = { kind: "circle" }; print(a); } // wording: how a type is shown
-{ const a: Shape = { radius: 1 }; print(a); } // wording: how a type is shown
+{ const a: Shape = { kind: "circle" }; print(a); }
+{ const a: Shape = { radius: 1 }; print(a); }
 { const kind = shape.kind; const a: { kind: "circle" | "square" } = { kind }; print(a); }
-{ const a: { kind: "circle" } = shape; print(a); } // wording: how a type is shown
+{ const a: { kind: "circle" } = shape; print(a); }
 { const a: { kind: "circle" | "square" } = shape; print(a); }
 { const a: { on: true; v: number } | { on: false; v: number } = { on: flag, v: 1 }; print(a); }
 { const a: { on: true; v: number } | { on: false; v: string } = { on: flag, v: 1 }; print(a); }
@@ -213,7 +213,7 @@ declare const methodAny: Method<string | number>;
 { print(numbers !== [1]); }
 { const a = {}; print(a as Point); }
 { const a = { x: 1 }; const b: Point | undefined = a; const c: Point = a; print(b, c); }
-{ const a: {} = flag; const b: { [key: string]: unknown } = flag; const c: object = flag; print(a, b, c); } // wording: how a type is shown
+{ const a: {} = flag; const b: { [key: string]: unknown } = flag; const c: object = flag; print(a, b, c); }
 { const f = (): Point => flag ? named : { x: 1, y: "a" }; print(f); }
 { function f(): number { return flag ? 1 : flag ? "a" : 2; } print(f); }
 { async function f(): Promise<number> { return flag ? "a" : 2; } print(f); }

@@ -68,4 +68,4 @@ class E6<T> { static x: T; }
 class E7<T> { static m(t: T) {} }
 class E8<T> { static m<T>(t: T) { return t; } } E8.m(1);
 class C1 { private x = 1; go() { return this.x; } } declare const c1: C1 & { [k: number]: unknown }; (c1[1 as never] as (this: C1) => string)(); (c1[1]! as (this: C1) => string)(); const c2 = c1[1] as (this: C1) => string; c2();
-class C1 { private x = 1; go() { return this.x; } } declare const c1: { [k: number]: unknown }; (c1[1] as (this: C1) => string)(); // wording: the message
+class C1 { private x = 1; go() { return this.x; } } declare const c1: { [k: number]: unknown }; (c1[1] as (this: C1) => string)();

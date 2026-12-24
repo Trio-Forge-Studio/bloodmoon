@@ -1,0 +1,163 @@
+namespace check
+
+// What an error calls a type: by the alias that stands for it, or as the `keyof` it came from.
+// TypeScript keeps this on the type itself, so one union written twice is two types there. Here
+// it is one type, and has a name in the files where only aliases write it.
+
+/// `Maybe<Part>`, or `keyof Part` when it is `keyof` its only argument.
+pub struct TypeName {
+    pub text: str
+    pub args: Vec<u32> = []
+    pub is_keyof: bool = false
+}
+
+/// The alias that `node` is the whole body of names what it gives at `from`: `ty`, for the
+/// arguments `args`.
+pub fn Checker.name_alias(mut c: Checker, a: syntax.Ast, ty: u32, sym: u32, node: u32, args: Vec<u32>, from: u32) {
+    if !c.can_be_named(ty) { return }
+    let _ = c.t.called.insert(in_file(a.file_of(from), ty))
+    let at = node
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    let is_cond = c.t.kinds[ty] is .Cond { .. }
+    match a.nodes[at].data {
+        .TUnion(_) | .TMapped { .. } | .TFunc(_) | .TNew { .. } => {
+            if c.t.names.contains(ty) { return }
+        }
+        .TInter(_) => {
+            // One that comes down to a union is no longer the intersection the alias names.
+            if c.t.names.contains(ty) || !(c.t.kinds[ty] is .Inter(_)) { return }
+        }
+        .TIndex { .. } => {
+            if c.t.names.get_view(ty) is .Some(had) && !had.is_keyof { return }
+        }
+        .TCond { .. } => {
+            // One that is worked out gives the type of its branch, whose name is its own.
+            if !is_cond || c.t.names.contains(ty) { return }
+        }
+        .TTuple(_) => {
+            // Values have types like it too, but without labels.
+            if c.t.names.contains(ty) || !c.has_labels(ty) { return }
+        }
+        .TName { args: inner, .. } | .TQualified { args: inner, .. } => {
+            // The outer of two aliases names it, when the inner one takes arguments.
+            let from = c.b.of[at]
+            if inner.len() == 0 || from == NO_SYM || !(c.b.syms[from].kind is .Alias) { return }
+        }
+        _ => { return }
+    }
+    c.t.names.insert(ty, TypeName { text: c.b.syms[sym].name.clone(), args: args.clone() })
+}
+
+/// Names `ty`, the keys of `of`, unless a program writes the same keys as a union.
+pub fn Checker.name_keys(mut c: Checker, a: syntax.Ast, ty: u32, of: u32, from: u32) -> u32 {
+    let _ = c.t.called.insert(in_file(a.file_of(from), ty))
+    // An object type written in place has no name to give.
+    let called = c.t.names.contains(of) || (c.t.kinds[of] is .Ref { name, .. } && name != "")
+    if called && c.t.is_union(ty) && ty != BOOL && ty != ANY_KEY && !c.t.names.contains(ty) {
+        c.t.names.insert(ty, TypeName { text: "keyof", args: [of], is_keyof: true })
+    }
+    ty
+}
+
+/// Gives `made`, which came from `from` by putting arguments in, the name of `from`.
+pub fn Checker.name_like(mut c: Checker, a: syntax.Ast, from: u32, made: u32, params: Vec<u32>, args: Vec<u32>) {
+    if from == made { return }
+    let .Some(name) = c.t.names.lookup(from) else { return }
+    if name.is_keyof || !c.can_be_named(made) { return }
+    let _ = c.t.called.insert(in_file(a.file_of(c.site), made))
+    if c.t.names.contains(made) { return }
+    if c.t.kinds[from] is .Cond { .. } && !(c.t.kinds[made] is .Cond { .. }) { return }
+    if c.t.kinds[from] is .Inter(_) && !(c.t.kinds[made] is .Inter(_)) { return }
+    let given = c.subst_all(a, name.args.clone(), params, args)
+    c.t.names.insert(made, TypeName { text: name.text.clone(), args: given })
+}
+
+/// Names a conditional or mapped type that was made without a reference to its alias.
+pub fn Checker.name_waiting(mut c: Checker, a: syntax.Ast, ty: u32) {
+    if c.t.names.contains(ty) { return }
+    let node: u32 = 0
+    let given: Vec<u32> = []
+    let outer: Vec<u32> = []
+    match c.t.kinds[ty].clone() {
+        .Cond { node: at, args } => {
+            node = at
+            given = args.clone()
+            outer = c.cond_root(a, at).outer.clone()
+        }
+        .Mapped { node: at, args } => {
+            node = at
+            given = args.clone()
+            outer = c.map_root(a, at).outer.clone()
+        }
+        _ => { return }
+    }
+    let up = a.parent(node)
+    while a.nodes[up].data is .TParen(_) { up = a.parent(up) }
+    let .Alias { name, type_params, .. } = a.nodes[up].data else { return }
+    let sym = c.b.of[name]
+    if sym == NO_SYM { return }
+    let args: Vec<u32> = []
+    for d in a.list(type_params) {
+        let .Some(i) = outer.find_index { p => p == c.type_param(a, d) } else { return }
+        args.push(given[i])
+    }
+    c.t.names.insert(ty, TypeName { text: c.b.syms[sym].name.clone(), args })
+}
+
+/// Whether TypeScript would keep the name of an alias on `ty`.
+priv fn Checker.can_be_named(c: Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Union(_) => ty != BOOL && ty != ANY_KEY && !c.is_enum_type(ty)
+        .Inter(_) => c.t.branded(ty) is .None
+        .Mapped { .. } | .Cond { .. } | .Tuple { .. } => true
+        .Ref { name, .. } => name == ""
+        _ => false
+    }
+}
+
+priv fn Checker.has_labels(c: Checker, ty: u32) -> bool {
+    let .Tuple { form, .. } = c.t.kinds[ty] else { return false }
+    c.t.forms[form].names.any { n => n != "" }
+}
+
+/// The name the index signature `node` gives its keys, in `Types.words`.
+pub fn Checker.key_word(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
+    let text = a.text(node)
+    let from = (text.find("[") ?? 0) + 1
+    let to = text.find_from(":", from) ?? from
+    let word = text[from..to].trim().clone()
+    for i in 0..c.t.words.len() {
+        if c.t.words[i] == word { return i.to_u32() }
+    }
+    c.t.words.push(move word)
+    (c.t.words.len() - 1).to_u32()
+}
+
+/// Whether the type of `node`, a union, is written there and not as the body of an alias.
+pub fn is_bare(a: syntax.Ast, node: u32) -> bool {
+    let up = a.parent(node)
+    while a.nodes[up].data is .TParen(_) { up = a.parent(up) }
+    !(a.nodes[up].data is .Alias { .. })
+}
+
+/// An entry of `Types.bare` and `Types.called`: `ty` in the file at `file`.
+pub fn in_file(file: u64, ty: u32) -> u64 { file * 4294967296 + ty.to_u64() }
+
+/// Whether the file whose errors are written now writes `id` without a name.
+pub fn Types.is_bare(t: Types, id: u32) -> bool { t.bare.contains(in_file(t.here, id)) }
+
+/// Whether an error writes the name of an alias for `ty`.
+pub fn Checker.has_name(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.t.here = a.file_of(c.site)
+    c.t.named(ty) is .Some(_)
+}
+
+/// How an error writes the name of `id`, if it has one.
+pub fn Types.named(t: Types, id: u32) -> Option<view TypeName> {
+    if t.plain || t.unnamed || t.is_bare(id) { return .None }
+    let .Some(name) = t.names.get_view(id) else { return .None }
+    // Such types come about in many other ways.
+    let common = name.is_keyof || (t.kinds[id] is .Union(items) && (items.contains(UNDEFINED) || items.contains(NULL)))
+    if common && !t.called.contains(in_file(t.here, id)) { return .None }
+    .Some(name)
+}

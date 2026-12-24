@@ -81,8 +81,8 @@ take<Guarded>({} as { inner: number });
 take<{ inner: number }>(new Guarded());
 take<Index>({} as { a: string });
 take<Index>({} as Point);
-take<Index>({} as { [key: string]: string }); // wording: the message
-take<{ [key: number]: string }>(list); // wording: the message
+take<Index>({} as { [key: string]: string });
+take<{ [key: number]: string }>(list);
 function generic<T>(value: T) { take<T>(1); }
 function bounded<T extends string>(value: T) { take<T>("a"); }
 function other<T, U>(value: T) { take<U>(value); }

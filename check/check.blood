@@ -181,7 +181,9 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         .TUnion(items) => {
             let types: Vec<u32> = []
             for i in items { types.push(c.type_node(a, i)) }
-            c.t.union(types)
+            let ty = c.t.union(types)
+            if is_bare(a, id) { let _ = c.t.bare.insert(in_file(a.file_of(id), ty)) }
+            ty
         }
         .TInter(items) => {
             let types: Vec<u32> = []
@@ -201,7 +203,8 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         }
         .TKeyof(of) => {
             let ty = c.type_node(a, of)
-            c.keyof(a, ty)
+            let keys = c.keyof(a, ty)
+            c.name_keys(a, keys, ty, id)
         }
         .TParen(ty) => c.type_node(a, ty)
         // The caller of a guard sees a boolean; `signature` keeps the rest.
@@ -277,7 +280,9 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         if name == "NoInfer" && c.b.syms[sym].lib { return c.no_infer(given[0]) }
         if c.casing_of(sym) is .Some(how) { return c.casing_type(a, how, given[0]) }
         let body = c.alias_body(a, id, sym, ty)
-        return c.subst(a, body, formal, given)
+        let made = c.subst(a, body, formal, given)
+        c.name_alias(a, made, sym, ty, given, id)
+        return made
     }
     // Lowering asks whether it is empty, and cannot list its members then.
     let plain = given.len() == 0
@@ -564,7 +569,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             if c.iterated(a, list) is .Some(e) {
                 elem = e
             } else {
-                c.report(expr, 2488, "Type '${c.t.show(list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
+                c.report(expr, 2488, "Type '${c.shown(a, list)}' must have a '[Symbol.iterator]()' method that returns an iterator.")
             }
             c.check_sent(a, expr, list, 2763)
             if a.nodes[init].data is .Var { .. } {
@@ -614,7 +619,7 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
             if ty != UNDEFINED && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
-                c.report(e, 2678, "Type '${c.show_given(a, ty, subject)}' is not comparable to type '${c.t.show(subject)}'.")
+                c.report(e, 2678, "Type '${c.show_given(a, ty, subject)}' is not comparable to type '${c.shown(a, subject)}'.")
             }
         }
         c.statements(a, stmts)
@@ -690,7 +695,7 @@ pub fn Checker.expr_type(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<
             let from = c.expr_in(a, expr, .Some(to))
             let wide = c.t.widen(c.widened(a, from))
             if !c.related(a, .Compare, to, wide) && !c.related(a, .Compare, wide, to) {
-                c.report(id, 2352, "Conversion of type '${c.t.show(c.t.widen(from))}' to type '${c.t.show(to)}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.")
+                c.report(id, 2352, "Conversion of type '${c.shown(a, c.t.widen(from))}' to type '${c.shown(a, to)}' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.")
             }
             to
         }
@@ -808,7 +813,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
     if c.is_generic_index(a, by) {
         if c.only_by_string(a, base, by) is .Some(held) { return held }
         if c.fits_keys(a, base, by) && c.access(a, base, by) is .Some(ty) { return ty }
-        c.report(id, 2536, "Type '${c.t.show(by)}' cannot be used to index type '${c.t.show(base)}'.")
+        c.report(id, 2536, "Type '${c.shown(a, by)}' cannot be used to index type '${c.shown(a, base)}'.")
         return ANY
     }
     let kind = c.t.plain(by)
@@ -825,7 +830,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             let at = std.num.parse_u64(text) catch { std.Malformed { .. } => std.u64.MAX, std.Overflow { .. } => std.u64.MAX }
             if at < c.tuple_fixed(items, form) { return c.tuple_reads(a, items, form)[at] }
             if c.tuple_fixed(items, form) < items.len() { return c.tuple_past(a, base) }
-            c.report(index, 2493, "Tuple type '${c.t.show(base)}' of length '${items.len()}' has no element at index '$text'.")
+            c.report(index, 2493, "Tuple type '${c.shown(a, base)}' of length '${items.len()}' has no element at index '$text'.")
             return ANY
         }
         if c.t.is_union(base) && c.all_tuples(base) {
@@ -849,7 +854,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         for part in c.t.parts(by) { types.push(c.index_type(a, id, base, index, part)) }
         return c.t.union(types)
     }
-    c.report(id, 7053, "Element implicitly has an 'any' type because expression of type '${c.t.show(by)}' can't be used to index type '${c.t.show(base)}'.")
+    c.report(id, 7053, "Element implicitly has an 'any' type because expression of type '${c.shown(a, by)}' can't be used to index type '${c.shown(a, base)}'.")
     ANY
 }
 
@@ -991,7 +996,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             if (c.assignable(a, x, STR) || c.assignable(a, y, STR)) && c.symbol_operand("+", left, x, right, y) { return ANY }
             if c.assignable(a, x, NUM) && c.assignable(a, y, NUM) { return NUM }
             if c.assignable(a, x, STR) || c.assignable(a, y, STR) { return STR }
-            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(c.t.widen(x))}' and '${c.t.show(c.t.widen(y))}'.")
+            c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, c.t.widen(x))}' and '${c.shown(a, c.t.widen(y))}'.")
             ANY
         }
         .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
@@ -1010,7 +1015,9 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
                     l = c.t.regular(x)
                     r = c.t.regular(y)
                 }
-                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.t.show(l)}' and '${c.t.show(r)}' have no overlap.")
+                c.t.tags = true
+                c.report(id, 2367, "This comparison appears to be unintentional because the types '${c.shown(a, l)}' and '${c.shown(a, r)}' have no overlap.")
+                c.t.tags = false
             }
             BOOL
         }
@@ -1021,7 +1028,7 @@ pub fn Checker.operator(mut c: Checker, a: syntax.Ast, id: u32, op: syntax.Op, l
             let left_num = c.assignable(a, from, NUM)
             let right_num = c.assignable(a, to, NUM)
             if !(left_num && right_num) && (left_num || right_num || !c.comparable(a, from, to)) {
-                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.t.show(from)}' and '${c.t.show(to)}'.")
+                c.report(id, 2365, "Operator '${a.operator_text(id)}' cannot be applied to types '${c.shown(a, from)}' and '${c.shown(a, to)}'.")
             }
             BOOL
         }

@@ -75,4 +75,4 @@ declare const m: Map<string, number>;
 { const x: { [k: number]: string } = { 1: "a" }; }
 { const x: { [k: number]: string } = { 1: 2 }; }
 { const y = { 1: "a", b: 1 }; const x: { [k: number]: string } = y; }
-{ const y = { 1: 2, b: 1 }; const x: { [k: number]: string } = y; } // wording: how a type is shown
+{ const y = { 1: 2, b: 1 }; const x: { [k: number]: string } = y; }

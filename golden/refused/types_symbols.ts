@@ -14,7 +14,7 @@ print(s + 1);
 print(s < s);
 print(-s);
 print(s === tag);
-print(tag === other); // wording: the message
+print(tag === other);
 let a4: unique symbol; // differs: the message or its place
 declare let a5: unique symbol; // differs: the message or its place
 print(s.toString());
@@ -27,7 +27,7 @@ print(t[tag].size());
 print(t[tag] + 1);
 t[tag] = 1;
 t[tag] = "a";
-t[other] = "a"; // wording: the message
+t[other] = "a";
 print(t[s]);
 const c1: Tagged = { [tag]: 1, [other]: "a" }; print(c1);
 const c2: Tagged = { [tag]: 1 };
@@ -39,7 +39,7 @@ const c7: defined = s; print(c7);
 const c8: unknown = s; print(c8);
 const d1: { [K in typeof tag | typeof other]: number } = { [tag]: 1, [other]: 2 }; print(d1[tag]);
 const d2: keyof Tagged = tag; print(d2);
-const d3: keyof Tagged = s; // wording: how a type is shown
+const d3: keyof Tagged = s;
 const d4: { [k: symbol]: number } = { [tag]: 1 }; print(d4[s], d4[tag]);
 const d5: { [k: symbol]: number } = { [tag]: "a" }; // differs: the message or its place
 const { [tag]: e1 } = t; print(e1 + 1);
@@ -53,5 +53,5 @@ function f2(x: unique symbol) { print(x); }
 type F3 = { readonly x: unique symbol }; declare const f3: F3; const f4: symbol = f3.x; print(f4);
 print(-tag);
 print({ [s]: 1 }[tag]);
-const f5: { [k: symbol]: number } = { a: 1 }; // wording: the message
+const f5: { [k: symbol]: number } = { a: 1 };
 const f6: { [k: string]: number } = { [tag]: 1 };
