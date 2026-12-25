@@ -168,8 +168,8 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
     }
     let judged = from == BOOL || c.t.is_primitive(from) || c.t.is_object(from) || c.t.kinds[from] is .Inter(_)
     if !part && judged && c.r.told != Rel.Compare && !(c.is_fresh(from) && c.excess_prop(a, .Assign, from, to) is .Some(_)) && (c.t.is_object(to) || c.t.kinds[to] is .Inter(_)) && c.nothing_shared(a, from, to) {
-        let given = c.shown_near(a, from)
-        let wanted = c.shown_near(a, to)
+        let given = c.shown_near(a, c.compared_base(a, from))
+        let wanted = c.shown_near(a, c.compared_base(a, to))
         let calls = c.calls_of(a, from)
         if calls.len() > 0 && c.fits_told(a, c.ret_of(a, calls[0]), to) { return c.add_line(a, mut say, 2560, "Value of type '$given' has no properties in common with type '$wanted'. Did you mean to call it?") }
         return c.add_line(a, mut say, 2559, "Type '$given' has no properties in common with type '$wanted'.")
@@ -183,7 +183,10 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
             // The pair has its own message all the same.
             say.hide -= 1
         } else {
-            c.tell_inside(a, mut say, from, to)
+            // What a type parameter is bound by takes its place in the comparison.
+            say.part = part && c.t.kinds[from] is .Param { .. } | .Access { .. }
+            c.tell_inside(a, mut say, c.compared_base(a, from), c.compared_base(a, to))
+            say.part = false
         }
     }
     say.depth -= 1
@@ -230,6 +233,7 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
             c.add_line(a, mut say, 5082, "'$wanted' could be instantiated with an arbitrary type which could be unrelated to '$given'.")
         }
     }
+    if jsx_misfit(code, given) is .Some(text) { return c.add_line(a, mut say, 2786, text) }
     if code == 2352 { return c.add_line(a, mut say, 2352, "Conversion of type '$given' to type '$wanted' may be a mistake because neither type sufficiently overlaps with the other. If this was intentional, convert the expression to 'unknown' first.") }
     if c.r.told == Rel.Compare { return c.add_line(a, mut say, 2678, "Type '$given' is not comparable to type '$wanted'.") }
     if code == 2412 { return c.add_line(a, mut say, 2412, "Type '$given' is not assignable to type '$wanted'$EXACT type of the target.") }

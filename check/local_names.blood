@@ -1,0 +1,79 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// How an error names a type that is declared inside of a generic function or class. It has the
+// type parameters of those too. They only show where they stand for something else than
+// themselves, and then as those of what is around: `box<number>.In<string>`.
+
+/// A function or a class with type parameters that has a declaration in it.
+pub struct Around {
+    /// Empty where it never shows: an alias has no arguments but its own.
+    pub name: str
+    pub params: Vec<u32>
+}
+
+/// Notes what is around the type `sym`, from the outermost on.
+pub fn Checker.note_around(mut c: Checker, a: syntax.Ast, sym: u32) {
+    if c.t.around.contains(sym) { return }
+    let found: Vec<u32> = []
+    let at = a.parent(c.b.syms[sym].decls[0])
+    while a.parent(at) != at {
+        match a.nodes[at].data {
+            .Func { type_params, .. } | .Class { type_params, .. } => {
+                if type_params.len() > 0 { found.push(at) }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    let is_alias = c.b.syms[sym].kind is .Alias
+    let out: Vec<Around> = []
+    for i in 0..found.len() {
+        let node = found[found.len() - 1 - i]
+        match a.nodes[node].data {
+            .Func { type_params, .. } | .Class { type_params, .. } => out.push(Around { name: if is_alias { "" } else { holder_name(a, node) }, params: c.type_param_types(a, a.list(type_params)) })
+            _ => {}
+        }
+    }
+    c.t.around.insert(sym, move out)
+}
+
+/// The name of a function or a class as the source writes it. One without a name has that of
+/// what it is assigned to.
+priv fn holder_name(a: syntax.Ast, node: u32) -> str {
+    match a.nodes[node].data {
+        .Func { name: .Some(name), .. } | .Class { name: .Some(name), .. } => { return a.text(name).clone() }
+        .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } => { return "default" }
+        _ => {}
+    }
+    match a.nodes[a.parent(node)].data {
+        .CMethod { key, .. } | .MethodDef { key, .. } | .Prop { key, .. } => { return a.text(key).clone() }
+        .Decl { name, .. } | .PatItem { name, .. } => { return a.text(name).clone() }
+        .Assign { left, .. } => {
+            match a.nodes[left].data {
+                .Ident(name) | .Member { name, .. } => { return name.clone() }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    if a.nodes[node].data is .Class { .. } { "(Anonymous class)" } else { "(Anonymous function)" }
+}
+
+/// The type `name` with what is `around` it. `args` begins with the arguments of that.
+pub fn Types.local_text(t: Types, around: Vec<Around>, name: str, args: Vec<u32>, mut room: Room) -> str {
+    let out = ""
+    let from: u64 = 0
+    for x in around {
+        let to = from + x.params.len()
+        if to > args.len() { break }
+        let given = args.slice(from, to)
+        if x.name != "" && given != x.params {
+            out.push(t.applied(x.name, given, mut room))
+            out.push(".")
+        }
+        from = to
+    }
+    out.push(t.applied(name, args.slice(from, args.len()), mut room))
+    out
+}

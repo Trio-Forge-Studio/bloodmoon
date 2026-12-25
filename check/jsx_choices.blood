@@ -1,0 +1,40 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What an element can be made with when its tag is one of several components: classes,
+// functions, and names of `JSX.IntrinsicElements` in any mix. TypeScript's
+// `getUninstantiatedJsxSignaturesOfType`.
+
+/// The signatures that make an element of a tag of type `ty`: those of a class, or else those of
+/// a function, or else those that suit each member of a union.
+pub fn Checker.jsx_sigs(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) -> Vec<u32> {
+    if ty == STR { return [c.t.sig(Sig { type_params: [], params: [], ret: ANY, pending: false, guard: .None, node: id, is_method: false })] }
+    let kind = c.t.kinds[ty].clone()
+    if kind is .StrLit { value, .. } {
+        let .Some(own) = c.jsx_named(a, id, value) else { return [] }
+        let maker = c.jsx_maker(a, id, own)
+        return c.calls_of(a, maker)
+    }
+    let sigs = c.news_of(a, ty)
+    if sigs.len() == 0 { sigs = c.calls_of(a, ty) }
+    let least = c.apparent(a, ty)
+    if sigs.len() > 0 || !c.t.is_union(least) { return sigs }
+    let lists: Vec<Vec<u32>> = []
+    for part in c.t.parts(least).clone() { lists.push(c.jsx_sigs(a, id, part)) }
+    c.union_sigs(a, lists)
+}
+
+/// The property `holder` of what the signature `sig` of a class makes, which holds the
+/// attributes. One that stands for several classes asks for what each of them does.
+pub fn Checker.jsx_held(mut c: Checker, a: syntax.Ast, sig: u32, holder: str) -> Option<u32> {
+    let parts = c.t.sigs[sig].parts.clone()
+    if parts.len() == 0 { parts.push(sig) }
+    let out: Vec<u32> = []
+    for part in parts {
+        let made = c.ret_of(a, part)
+        if made == ANY { return .Some(ANY) }
+        let .Some(p) = c.prop(a, made, holder) else { return .None }
+        out.push(c.read_type(p))
+    }
+    .Some(if out.len() == 1 { out[0] } else { c.intersect(a, out) })
+}
