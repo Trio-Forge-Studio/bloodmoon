@@ -8,14 +8,14 @@ namespace check
 const SIDE: u64 = 20
 
 /// How many members of unions are tried with others for a literal of `count` properties, each of
-/// which a conditional type checks.
-fn tried(count: u64) -> u64 fails { syntax.Syntax } {
+/// which a conditional type checks and holds an `x`, written as `name`.
+fn tried(count: u64, name: str) -> u64 fails { syntax.Syntax } {
     let text = ""
-    for name in ["Left", "Right"] {
-        let each = ["{ $name$i?: number; [other: string]: unknown }" for i in 0..SIDE]
-        text.push("type $name = ${std.text.join(each, " | ")};\n")
+    for side in ["Left", "Right"] {
+        let each = ["{ $side$i?: number; [other: string]: unknown }" for i in 0..SIDE]
+        text.push("type $side = ${std.text.join(each, " | ")};\n")
     }
-    let props = ["p$i: { x: $i }" for i in 0..count]
+    let props = ["p$i: { $name: $i }" for i in 0..count]
     text.push("type Checked<B> = { [K in keyof B]: B[K] extends string ? B[K] : Right };\ndeclare function take<B extends { [name: string]: Left }>(b: B & Checked<B>): B;\nexport const made = take({ ${std.text.join(props, ", ")} });\n")
     check(syntax.parse_file(syntax.Ast.new(), "t.ts", text)?).t.tried
 }
@@ -23,8 +23,13 @@ fn tried(count: u64) -> u64 fails { syntax.Syntax } {
 test "two unions are crossed once, not again for each property of a literal" {
     // Each property still costs `2 * SIDE`, as in TypeScript: its own type is tried with each member of `Right`,
     // and its own condition with each of `Left`.
-    let few = tried(4)?
-    let many = tried(8)?
+    // A name that is worked out has all of them tried.
+    let few = tried(4, "[\"x\"]")?
+    let many = tried(8, "[\"x\"]")?
     assert few >= SIDE * SIDE
     assert many - few < SIDE * SIDE
+}
+
+test "members that say the same of the names of a literal are not all tried" {
+    assert tried(8, "x")? < SIDE * SIDE
 }
