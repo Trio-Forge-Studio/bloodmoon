@@ -68,18 +68,43 @@ priv fn Checker.cond_in(mut c: Checker, a: syntax.Ast, node: u32, given: Vec<u32
     let out: u32 = NEVER
     if root.spread is .Some(i) { args[i] = c.reduced(a, args[i]) }
     if root.spread is .Some(i) && c.t.kinds[args[i]] is .Union(_) | .Never {
-        let each: Vec<u32> = []
-        for p in c.t.parts(args[i]) {
-            let one = args.clone()
-            one[i] = p
-            each.push(c.cond_in(a, node, one, for_bound))
-        }
-        out = c.t.union(each)
+        out = c.cond_of_each(a, node, root, args, i, for_bound)
     } else {
         out = c.settle_cond(a, node, args, for_bound)
     }
     c.ops.settled.insert(move key, out)
     out
+}
+
+/// The conditional type at `node` for each member of the union that `args[i]` is. `T extends "a" ? X : Y`
+/// is the same `Y` for all texts but `"a"`, so one of them answers for the others.
+priv fn Checker.cond_of_each(mut c: Checker, a: syntax.Ast, node: u32, root: CondRoot, args: Vec<u32>, i: u64, for_bound: bool) -> u32 {
+    let each: Vec<u32> = []
+    // The literal that is checked for, once a member was told from it.
+    let bound: Option<u32> = .None
+    let tried = root.infers.len() > 0
+    for p in c.t.parts(args[i]) {
+        let is_literal = c.t.kinds[p] is .StrLit { .. } | .NumLit { .. }
+        if is_literal && bound is .Some(b) && p != b {
+            let is_fresh = c.t.kinds[p] is .StrLit { fresh: true, .. } | .NumLit { fresh: true, .. }
+            if !is_fresh || c.t.regular(p) != b { continue }
+        }
+        let one = args.clone()
+        one[i] = p
+        each.push(c.cond_in(a, node, one, for_bound))
+        if tried || !is_literal { continue }
+        tried = true
+        if c.t.mentions(root.bound, [root.check]) { continue }
+        let known = c.t.regular(c.subst(a, root.bound, root.outer, args))
+        if !(c.t.kinds[known] is .StrLit { .. } | .NumLit { .. }) { continue }
+        let .TCond { no, .. } = a.nodes[node].data else { continue }
+        if known == c.t.regular(p) {
+            tried = false
+        } else if !c.t.mentions(c.written(a, no), [root.check]) {
+            bound = .Some(known)
+        }
+    }
+    c.t.union(each)
 }
 
 /// Whether the check must wait for a type parameter.
