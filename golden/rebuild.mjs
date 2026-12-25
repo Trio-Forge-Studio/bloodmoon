@@ -3,12 +3,16 @@
 // Holds that a build which may lean on the last one leaves what a full build does. Two copies of
 // each project of golden/projects get the same random edits; EXE builds both after each, one of
 // them having forgotten the last build. Their files and what is said have to stay the same.
+// With Flamework, a build after an edit follows roblox-ts, which does not meet the members of a union
+// in the order of a full build then; golden/edits.mjs holds that. Here that order is left out, and
+// of flamework.build, which keeps what is no more, only what both have counts.
 // With --watch, one EXE that goes on watching builds the first copy instead. With --cases, the edits
 // are the cases of `cases.txt`, one after the other, with the project as it was in between.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { settled } from "./unions.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
@@ -61,6 +65,15 @@ function files(dir) {
 
 /** `text` without the time of the build, which rbxts-transform-debug writes and the two builds do not share. */
 const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
+/** What two builds of `f` by Flamework have to have alike. */
+function alike(f, a, b) {
+	if (a === undefined || b === undefined) return a === b;
+	if (f === "flamework.build") {
+		const [x, y] = [a, b].map(t => JSON.parse(t));
+		return ["identifiers", "stringHashes"].every(k => Object.entries(x[k] ?? {}).every(([name, id]) => (y[k]?.[name] ?? id) === id));
+	}
+	return /\.luau?$/.test(f) && settled(a) === settled(b);
+}
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
 	const done = spawnSync(exe, words, { cwd: dir, encoding: "utf8", env: { ...process.env, ...variables } });
@@ -410,7 +423,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
 		const compare = () => {
 			const [a, b] = sides.map(files);
-			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)));
+			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)) && !(name === "flamework" && alike(f, a.get(f), b.get(f))));
 		};
 		let differs = compare();
 		// The machine may be busy with other things.

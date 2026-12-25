@@ -139,6 +139,15 @@ yet. Transformers always go over the whole project: what Flamework writes for a 
 any other, and rbxts-transform-debug writes the time. Only their output is compiled in part, and it
 is that text which is compared.
 
+Flamework alone is the exception (`project/onward.blood`). It writes down the order types are made in,
+and in roblox-ts an edit makes the changed files and all that import them, in an order of their own.
+So a full build is not what to compare with, but roblox-ts after the same edits. `Held.onward`
+compares the source, makes the same files in the same order (`turns_from` in `project/turns.blood`),
+and leaves the others, without looking at shapes. Where roblox-ts makes everything, so does Bloodmoon:
+in a new process or after another list of files without `incremental`, and after an error. When something
+changed that every file sees, which roblox-ts misses, the others are made after its files, and written
+where more than the order of a union changed (`project/alike.blood`). `support.md` has that as a difference.
+
 For the same reason, a file that Flamework left alone, and that reaches no file it changed, has
 the Luau it had before the transform. When the last build's Luau is not all there to be kept, the
 checker that read the source for Flamework lowers those files before the program is read again,
@@ -158,6 +167,9 @@ do for the next one, and to say the same.
 
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
+With Flamework, it leaves out the order of a union, and `node golden/edits.mjs ./bloodmoon.exe` holds
+the rest: it edits a made-up project at random and compares with what stock roblox-ts leaves after
+the same edits, byte for byte. Both take `--watch`, `--seed` and `--steps`.
 
 ### Watching
 
