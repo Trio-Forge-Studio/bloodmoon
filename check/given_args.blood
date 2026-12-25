@@ -87,9 +87,18 @@ pub fn Checker.uses_generic(mut c: Checker, a: syntax.Ast, id: u32, written: u64
     sym != NO_SYM && c.b.syms[sym].kind is .Alias && c.params_of(a, sym).len() > 0
 }
 
-/// Whether the alias `sym` is declared in a function. Only one that is gives its name to another that is.
-pub fn is_local_alias(a: syntax.Ast, b: Bound, sym: u32) -> bool {
-    if sym == NO_SYM || !(b.syms[sym].kind is .Alias) { return false }
+/// Whether what `node` names is an alias declared outside of every function, though `sym`, which stands
+/// for it, is declared in one. TypeScript leaves it the name it has.
+pub fn keeps_outer(a: syntax.Ast, b: Bound, node: u32, sym: u32) -> bool {
+    let at = node
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    if !(a.nodes[at].data is .TName { .. } | .TQualified { .. }) { return false }
+    let of = b.of[at]
+    of != NO_SYM && b.syms[of].kind is .Alias && is_local(a, b, sym) && !is_local(a, b, of)
+}
+
+/// Whether `sym` is declared in a function.
+priv fn is_local(a: syntax.Ast, b: Bound, sym: u32) -> bool {
     let at = b.syms[sym].decls[0]
     while !(a.nodes[at].data is .File(_)) && a.parent(at) != at {
         if a.nodes[at].data is .Func { .. } { return true }
