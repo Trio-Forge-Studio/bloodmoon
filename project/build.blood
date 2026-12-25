@@ -267,6 +267,15 @@ priv struct Made {
     stale: Vec<str> = []
 }
 
+/// [[past_of]], beside [[in_groups]].
+priv fn past_beside(site: Site, p: Program, router: Router, order: Vec<u64>, w: Stopwatch) -> (Past, Option<Grouped>) needs { std.tasks.Tasks, std.sys.Clock } {
+    scope {
+        let rest = fork { past_of(site, router, p) }
+        let out = in_groups(p, router, order, site.options, w)
+        (std.tasks.Task.join_ok(move rest), move out)
+    }
+}
+
 /// Makes the Luau of every file. No problem shows what the environment has.
 priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let secrets: Vec<str> = []
@@ -467,7 +476,10 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let w = held.steps.stopwatch(p)
     w.take_up(p, first_took)
     // Not yet for declarations. What a transformer made is compared as it left it.
-    let now: Option<Past> = if onward.is_on { .Some(std.mem.replace(mut onward.now, Past { world: "" })) } else if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
+    let is_noted = !onward.is_on && held.is_partial && !c.declares() && wrong.is_empty()
+    // With nothing to compare it with, that is not needed before the check, which begins on one core.
+    let is_beside = is_noted && site.options.hands() > 1 && early.len() == 0 && !(held.pasts.get_view(c.path) is .Some(_)) && !p.ast.leaves_some()
+    let now: Option<Past> = if onward.is_on { .Some(std.mem.replace(mut onward.now, Past { world: "" })) } else if is_noted && !is_beside { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
     let kept: Option<Vec<Lowered>> = if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
     if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w) }
@@ -475,7 +487,11 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     // Declarations name the parts of unions, in the order one checker makes them.
     let grouped = match move kept {
         .Some(files) => Option.Some(Grouped.Done(move files))
-        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options.cores) || !wrong.is_clear() { Option<Grouped>.None } else { in_groups(p, router, order, site.options, w) }
+        .None => if c.declares() || is_part && !is_most(p.ast, set_of(order), site.options.cores) || !wrong.is_clear() { Option<Grouped>.None } else if is_beside {
+            let (past, out) = past_beside(site, p, router, order, w)
+            now = .Some(move past)
+            move out
+        } else { in_groups(p, router, order, site.options, w) }
     }
     // What is made again whenever roblox-ts does, though nothing changed for it: it had a warning, or its output
     // is in another order.
