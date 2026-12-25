@@ -15,7 +15,6 @@ pub fn Writer.lead_piece(mut w: Writer, own: bool, full: u32, text: str) -> u32 
     }
     w.before(full)
     let at = after_space(w.src, full).to_u32()
-    w.know(full, at)
     w.put_at(true, at, text)
     at + text.len().to_u32()
 }
@@ -31,7 +30,6 @@ pub fn Writer.piece(mut w: Writer, own: bool, full: u32, text: str) -> u32 {
 pub fn Writer.named(mut w: Writer, a: syntax.Ast, id: u32) {
     if a.file_of(id) == w.file {
         w.before(a.nodes[id].full)
-        w.know(a.nodes[id].full, a.nodes[id].start)
     }
     w.name(a, id)
 }
@@ -54,7 +52,6 @@ pub fn Writer.dot(mut w: Writer, own: bool, end: u32, name: str) -> u32 {
     }
     w.after(end)
     let at = after_space(w.src, end).to_u32()
-    w.know(end, at)
     w.put(".")
     w.lead_piece(true, at + 1, name)
 }
@@ -80,7 +77,6 @@ pub fn Writer.access_dot(mut w: Writer, end: u32, name: str) -> u32 {
         w.depth += 1
     }
     w.before(end)
-    w.know(end, dot)
     w.put(".")
     w.after(dot + 1)
     if w.src[dot + 1..next].contains("\n") {
@@ -92,6 +88,23 @@ pub fn Writer.access_dot(mut w: Writer, end: u32, name: str) -> u32 {
     past
 }
 
+/// Writes the block of a namespace with nothing in it. TypeScript keeps it on one line only when it
+/// was written on one.
+pub fn Writer.empty_block(mut w: Writer, a: syntax.Ast, body: u32) {
+    let from = a.nodes[body].start + 1
+    let text = a.text(body)
+    // The comments between statements that are left out are left out with them.
+    let own = a.file_of(body) == w.file && a.children(body).len() == 0
+    w.put("{")
+    if own { w.after(from) }
+    if !text.contains("\n") { return w.put(" }") }
+    w.end_line()
+    w.depth += 1
+    if own { w.before(from) }
+    w.depth -= 1
+    w.put("}")
+}
+
 /// Writes ` = ` after what ends at `end`. TypeScript takes the next mark in the source for the `=`
 /// also where there is none. `whole` is where the declaration ends.
 pub fn Writer.equals(mut w: Writer, own: bool, end: u32, whole: u32) {
@@ -99,7 +112,6 @@ pub fn Writer.equals(mut w: Writer, own: bool, end: u32, whole: u32) {
     let at = after_space(w.src, end).to_u32()
     w.put(" ")
     w.before(end)
-    w.know(end, at)
     w.put("=")
     if at + 1 != whole { w.after(at + 1) }
     w.put(" ")
@@ -111,7 +123,6 @@ pub fn Writer.clause(mut w: Writer, a: syntax.Ast, word: str, ids: [u32], from: 
     if a.file_of(ids[0]) == w.file {
         w.between(from)
         w.before(from)
-        w.know(from, after_space(w.src, from).to_u32())
     }
     w.mark_clause(a, ids, word.len().to_u32())
     w.put(" $word ")
@@ -139,7 +150,6 @@ pub fn Writer.index_param(mut w: Writer, a: syntax.Ast, open: u32, key: u32) {
     w.depth += 1
     w.between(full)
     w.before(full)
-    w.know(full, a.nodes[key].full)
     let outer = w.around
     w.around = (full, end)
     w.put_at(true, from, w.src[from..to].clone())
@@ -149,7 +159,6 @@ pub fn Writer.index_param(mut w: Writer, a: syntax.Ast, open: u32, key: u32) {
     w.around = outer
     w.after(end)
     w.before(end)
-    w.know(end, after_space(w.src, end).to_u32())
     w.depth -= 1
     w.put("]")
 }
@@ -159,7 +168,6 @@ pub fn Writer.index_param(mut w: Writer, a: syntax.Ast, open: u32, key: u32) {
 pub fn Writer.token(mut w: Writer, full: u32, text: str) -> u32 {
     w.before(full)
     let at = after_space(w.src, full).to_u32()
-    w.know(full, at)
     w.put(text)
     let end = at + text.len().to_u32()
     w.after(end)
@@ -169,7 +177,6 @@ pub fn Writer.token(mut w: Writer, full: u32, text: str) -> u32 {
 /// Writes a node of the file as it stands, with the comments around it.
 pub fn Writer.whole_node(mut w: Writer, a: syntax.Ast, id: u32) -> u32 {
     w.before(a.nodes[id].full)
-    w.know(a.nodes[id].full, a.nodes[id].start)
     w.echo(a, id)
     w.after(a.nodes[id].end)
     a.nodes[id].end

@@ -15,6 +15,7 @@ pub struct Mark {
 }
 
 /// How much of a function's head TypeScript keeps as it is in the source.
+@derive(Copy)
 pub enum Kept {
     /// The parameters, and all that is in them.
     All
@@ -137,7 +138,6 @@ pub fn Writer.accessor_word(mut w: Writer, a: syntax.Ast, m: u32, key: u32, is_g
     if words.len() > 0 {
         let last = words[words.len() - 1].clone()
         w.before(last.0 + last.1.len().to_u32())
-        w.know(last.0, end)
     }
     w.put(word)
     w.after(end)
@@ -159,7 +159,6 @@ pub fn Writer.put_words(mut w: Writer, words: Vec<(u32, str)>) {
     for x in words {
         if last > 0 {
             w.before(last)
-            w.know(last, x.0)
         }
         w.put_at(true, x.0, x.1)
         last = x.0 + x.1.len().to_u32()
@@ -196,7 +195,6 @@ pub fn Writer.elem_name(mut w: Writer, a: syntax.Ast, id: u32, name: str, rest: 
     if opt { let _ = w.piece(own, end, "?") }
     if !own { return w.put(": ") }
     w.before(end)
-    w.know(end, past)
     w.put(":")
     // TypeScript looks behind the first mark after the name, which may be the `?`.
     w.after(after_space(w.src, end).to_u32() + 1)
@@ -217,14 +215,13 @@ pub fn Writer.spec_in(mut w: Writer, a: syntax.Ast, s: u32, id: u32) {
 /// Notes what is next in the source after `from`.
 pub fn Writer.mark_next(mut w: Writer, from: u32) { if w.maps { w.mark(after_space(w.src, from).to_u32()) } }
 
-/// Writes `declare global `.
+/// Writes `declare global`.
 pub fn Writer.put_global(mut w: Writer, a: syntax.Ast, s: u32) {
-    let text = a.text(s)
-    if !w.maps || !text.starts_with("declare") { return w.put("declare global ") }
-    w.put_at(true, a.nodes[s].start, "declare")
-    w.put(" ")
-    w.put_at(true, after_space(w.src, a.nodes[s].start + 7).to_u32(), "global")
-    w.put(" ")
+    let words = w.words_of(a, s, a.nodes[s].end)
+    if words.len() == 0 { return w.put("declare global") }
+    let last = words[words.len() - 1].clone()
+    w.put_words(words)
+    let _ = w.piece(true, last.0 + last.1.len().to_u32(), "global")
 }
 
 /// Notes the end of all that the import `s` takes, whose names start at `open`: also of what is left out.

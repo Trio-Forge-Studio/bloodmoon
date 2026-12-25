@@ -9,8 +9,6 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     let full = a.nodes[id].full
     let end = a.nodes[id].end
     w.before(full)
-    w.know(full, a.nodes[id].start)
-    w.quiet(a, id)
     let outer = w.around
     w.around = (full, end)
     let kept = std.mem.replace(mut w.kept, .All)
@@ -87,8 +85,6 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.params.truncate(outer)
         }
         .TObject(members) => {
-            // TypeScript drops the comments in an empty one.
-            if members.len() == 0 && a.file_of(id) == w.file { w.know(a.nodes[id].start, a.nodes[id].end) }
             if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
         }
         .TLit(expr) => {
@@ -223,18 +219,6 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
     }
 }
 
-/// Notes that what becomes of the comments between the words and the names in a type is known.
-priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
-    // Those between the members of these are found where they are written.
-    if !w.copies || a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } { return }
-    let last = a.nodes[id].start
-    for i in a.children(id) {
-        w.know(last, a.nodes[i].start)
-        last = a.nodes[i].end
-    }
-    w.know(last, a.nodes[id].end)
-}
-
 pub fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
     if args.len() == 0 { return }
     w.type_args_of(a, args, !w.copies || (generic_first(a, args) && w.renames_in(a, args)))
@@ -342,7 +326,6 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     let outer = w.around
     if own {
         w.before(a.nodes[param].full)
-        w.know_param(a, param)
         w.around = (a.nodes[param].full, a.nodes[param].end)
         w.start(a, param)
     }
@@ -393,18 +376,6 @@ pub fn Writer.type_params(mut w: Writer, a: syntax.Ast, ids: [u32]) {
     w.put(">")
 }
 
-/// TypeScript leaves out the comments of a type parameter that are not beside its parts.
-priv fn Writer.know_param(mut w: Writer, a: syntax.Ast, id: u32) {
-    let .TypeParam { name, bound, fallback, .. } = a.nodes[id].data else { return }
-    w.know(a.nodes[id].full, a.nodes[id].start)
-    let last = a.nodes[name].end
-    if bound is .Some(b) {
-        w.know(last, a.nodes[b].full)
-        last = a.nodes[b].end
-    }
-    if fallback is .Some(f) { w.know(last, a.nodes[f].full) }
-}
-
 /// The words before the name of a type parameter.
 priv fn param_words(a: syntax.Ast, id: u32, name: u32) -> Vec<str> {
     let out: Vec<str> = []
@@ -426,7 +397,6 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     let outer = w.around
     if own {
         w.before(a.nodes[id].full)
-        w.know_param(a, id)
         w.around = (a.nodes[id].full, a.nodes[id].end)
         w.start(a, id)
     }
@@ -475,15 +445,7 @@ pub fn Writer.members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
         if own { w.trail(a.nodes[m].end) }
         w.end_line()
     }
-    w.know_members(a, members)
     w.close_block()
-}
-
-/// TypeScript leaves out the comments on the line of `{`, and those before `}`.
-pub fn Writer.know_members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
-    if members.len() == 0 || a.file_of(members[0]) != w.file { return }
-    for m in members { w.know(a.nodes[m].full, a.nodes[m].start) }
-    w.know(w.past(a.nodes[members[members.len() - 1]].end), w.around.1)
 }
 
 /// The name of a member. One that has to be worked out is refused.
@@ -580,7 +542,6 @@ pub fn Writer.index_member(mut w: Writer, a: syntax.Ast, m: u32) {
     if own { w.put_words(w.words_of(a, m, from + open.to_u32())) } else if before.contains("readonly") { w.put("readonly ") }
     if own {
         w.index_param(a, from + open.to_u32(), key)
-        w.know(after_space(w.src, a.nodes[key].end).to_u32(), a.nodes[value].full)
         w.put(": ")
     } else {
         let close = text[open..].find(":") ?? 1
@@ -635,7 +596,6 @@ pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<
         if !(a.nodes[name].data is .This) { at += 1 }
     }
     if !w.is_plain { w.finish(a, params) }
-    if ret is .Some(r) && params.len() > 0 && a.file_of(func) == w.file { w.know(a.nodes[params[params.len() - 1]].end, a.nodes[r].full) }
     w.put(")")
 }
 
@@ -657,7 +617,6 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     let outer = w.around
     if own {
         w.before(full)
-        w.know(full, a.nodes[p].start)
         w.around = (full, end)
     }
     // Its type is as it was written.
@@ -669,7 +628,9 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     if rest { let _ = w.piece(own, full, "...") }
     if !(kept is .All) { w.maps = false }
     if whole_param { w.before(a.nodes[name].full) }
+    w.kept = kept
     w.binding(a, name)
+    w.kept = .All
     if own && !w.is_made { w.after(a.nodes[name].end) }
     if w.copies && ty is .None {
         if opt { let _ = w.piece(whole_param, a.nodes[name].end, "?") }
@@ -762,14 +723,13 @@ pub fn Writer.binding(mut w: Writer, a: syntax.Ast, name: u32) {
 
 priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     for i in 0..items.len() {
-        let .PatItem { key, name, rest, .. } = a.nodes[items[i]].data else { continue }
         let own = a.file_of(items[i]) == w.file && !w.is_plain && w.kept is .All
         let full = a.nodes[items[i]].full
         if own { w.step(a, items, i, ", ") } else if i > 0 { w.put(", ") }
+        let .PatItem { key, name, rest, .. } = a.nodes[items[i]].data else { continue }
         let outer = w.around
         if own {
             w.before(full)
-            w.know(full, a.nodes[items[i]].start)
             w.around = (full, a.nodes[items[i]].end)
         }
         w.start(a, items[i])

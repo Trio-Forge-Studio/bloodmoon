@@ -28,8 +28,8 @@ pub fn copied(path: str, text: str, move modules: Map<str, str>) -> Result<str, 
     .Ok(w.out.clone())
 }
 
-/// Where `made` first differs from the source in more than space and the marks between things,
-/// or where a comment is that Bloodmoon does not look for.
+/// Where `made` first differs from the source in more than space, comments and the marks between
+/// things.
 priv fn Writer.lost(w: Writer, made: str) -> Option<u32> {
     let i: u64 = 0
     let j: u64 = 0
@@ -38,8 +38,6 @@ priv fn Writer.lost(w: Writer, made: str) -> Option<u32> {
             while i < w.src.len() && is_between(w.src.byte(i)) { i += 1 }
             let end = comment_end(w.src, i)
             if end == i { break }
-            let is_known = for k in w.known { if k.0.to_u64() <= i && i < k.1.to_u64() { break true } } else { false }
-            if !is_known { return .Some(i.to_u32()) }
             i = end
         }
         loop {
@@ -137,15 +135,6 @@ priv fn Writer.copy_statements(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>, fi
     }
 }
 
-/// Writes the words between two places, with one space after each.
-priv fn Writer.words(mut w: Writer, from: u32, to: u32) {
-    let text = w.src[from..to].clone().replace("\n", " ").replace("\r", " ").replace("\t", " ")
-    if text.contains("/") { w.refuse("it has a comment between its first words") }
-    for word in text.split(" ") {
-        if word != "" { w.put("$word ") }
-    }
-}
-
 /// Writes the words before the name `name` of the statement `s`, the last of which says what it is.
 /// TypeScript drops the comments behind that one, when they are on its line.
 priv fn Writer.copy_words(mut w: Writer, a: syntax.Ast, s: u32, name: u32) {
@@ -163,15 +152,11 @@ priv fn Writer.copy_mods(mut w: Writer, a: syntax.Ast, id: u32, limit: u32) -> u
     let words = w.words_of(a, id, limit)
     if words.len() == 0 { return a.nodes[id].start }
     let last = words[words.len() - 1].clone()
-    let end = last.0 + last.1.len().to_u32()
     w.put_words(words)
-    let next = after_space(w.src, end).to_u32()
-    w.know(end, next)
-    next
+    after_space(w.src, last.0 + last.1.len().to_u32()).to_u32()
 }
 
 priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
-    let start = a.nodes[s].start
     match a.nodes[s].data {
         .Var { decls, .. } => {
             let list = w.list_start(a, decls)
@@ -179,7 +164,6 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
             let word = list
             while syntax.is_word_part(w.src.byte(word.to_u64())) { word += 1 }
             w.put("${w.src[list..word]} ")
-            w.know(word, a.nodes[decls[0]].start)
             for i in 0..decls.len() {
                 let .Decl { name, ty, init, definite } = a.nodes[decls[i]].data else { continue }
                 w.step(a, decls, i, ", ")
@@ -201,7 +185,8 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
                 w.copy_words(a, s, n)
             } else {
                 if !mods.is_default || mods.declared || mods.is_async || mods.is_gen { w.refuse("it is not a declaration") }
-                w.put("export default function ")
+                let _ = w.copy_mods(a, s, a.nodes[s].end)
+                w.put("function ")
             }
             w.signature(a, s)
             w.put(";")
@@ -217,11 +202,6 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
         .Alias { name, type_params, ty, .. } => {
             w.copy_words(a, s, name)
             w.type_params(a, a.list(type_params))
-            if type_params.len() > 0 {
-                // What follows `>` is left out.
-                let close = after_space(w.src, w.past(a.nodes[a.list(type_params)[type_params.len() - 1]].end)).to_u32() + 1
-                w.know(close, after_space(w.src, close).to_u32())
-            }
             w.put(" = ")
             w.written(a, ty)
             w.put(";")
@@ -242,26 +222,20 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
             if a.nodes[at].start == a.nodes[at].end { w.put(";") } else { w.copy_body(a, at) }
         }
         .Global(body) => {
-            w.put("declare global")
-            // The word is a name to TypeScript.
-            let word = w.src.find_from("global", start.to_u64()) ?? w.src.len()
-            if word < w.src.len() { w.after(word.to_u32() + 6) }
+            w.put_global(a, s)
             w.copy_body(a, body)
         }
         .ImportAlias { .. } | .ImportRequire { .. } | .Import { .. } => w.statement(a, s, true)
-        .ExportDefault(expr) => {
-            w.put("export default ")
-            w.copy_plain(a, expr)
-            w.put(";")
-        }
-        .ExportEquals(expr) => {
-            w.put("export = ")
-            w.copy_plain(a, expr)
-            w.put(";")
-        }
+        .ExportDefault(expr) => w.copy_export(a, s, expr, "default")
+        .ExportEquals(expr) => w.copy_export(a, s, expr, "=")
         .ExportAs(name) => {
-            w.put("export as namespace ")
-            w.echo(a, name)
+            let at = w.token(a.nodes[s].full, "export")
+            w.put(" ")
+            at = w.token(at, "as")
+            w.put(" ")
+            at = w.token(at, "namespace")
+            w.put(" ")
+            let _ = w.whole_node(a, name)
             w.put(";")
         }
         .ExportList { .. } | .ExportAll { .. } => w.statement(a, s, true)
@@ -272,15 +246,24 @@ priv fn Writer.copy_statement(mut w: Writer, a: syntax.Ast, s: u32) {
 /// The body of a namespace, with a space before it.
 priv fn Writer.copy_body(mut w: Writer, a: syntax.Ast, body: u32) {
     let stmts = a.children(body)
-    if stmts.len() == 0 {
-        w.put(" { }")
-        return
-    }
     w.put(" ")
     w.before(a.nodes[body].full)
+    if stmts.len() == 0 { return w.empty_block(a, body) }
     w.open_statements(a, body)
     w.copy_statements(a, stmts, 0)
     w.close_statements(a, stmts)
+}
+
+/// `export default a;` or `export = a;`
+priv fn Writer.copy_export(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how: str) {
+    let at = w.token(a.nodes[s].full, "export")
+    w.put(" ")
+    let _ = w.token(at, how)
+    w.put(" ")
+    w.before(a.nodes[expr].full)
+    w.copy_plain(a, expr)
+    w.after(a.nodes[expr].end)
+    w.put(";")
 }
 
 /// `: T`, if there is one.
@@ -295,7 +278,6 @@ priv fn Writer.copy_value(mut w: Writer, a: syntax.Ast, init: Option<u32>, from:
     let .Some(e) = init else { return }
     w.equals(true, from, whole)
     w.before(a.nodes[e].full)
-    w.know(a.nodes[e].full, a.nodes[e].start)
     w.copy_plain(a, e)
 }
 
@@ -307,11 +289,11 @@ priv fn Writer.copy_plain(mut w: Writer, a: syntax.Ast, e: u32) {
         .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => {
             w.put("-")
             w.before(a.nodes[expr].full)
-            w.know(a.nodes[expr].full, a.nodes[expr].start)
             w.echo(a, expr)
         }
         .Binary { left, right, .. } => {
             let sign = w.src[a.nodes[left].end..a.nodes[right].start].trim().clone()
+            if sign.len() > 3 { w.refuse("it has a value Bloodmoon does not know how to write") }
             w.copy_plain(a, left)
             w.put(" $sign ")
             w.copy_plain(a, right)
@@ -359,7 +341,6 @@ priv fn Writer.copy_class(mut w: Writer, a: syntax.Ast, s: u32) {
         w.trail(a.nodes[m].end)
         w.end_line()
     }
-    w.know_members(a, members)
     w.close_block()
 }
 
