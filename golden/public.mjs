@@ -263,7 +263,7 @@ const again = (dir, config, top, hides, first) => {
 	};
 	const build = () => {
 		const done = spawnSync(exe, ["-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
-		if (done.error) throw new Error(`a second build broke off: ${done.error.code}`);
+		if (done.error) return { said: `breaks off: ${done.error.code}`, files: new Map() };
 		return state(done.status === 0, problems(`${done.stdout ?? ""}\n${done.stderr ?? ""}`, top));
 	};
 	const found = [];
@@ -288,13 +288,17 @@ const again = (dir, config, top, hides, first) => {
 			const text = fs.readFileSync(path.join(dir, f), "utf8");
 			return /^export (const|function|class|interface|type) /m.test(text) && !/^export =/m.test(text);
 		});
-		if (fit.length) {
+		if (!fit.length) console.log("  no file to add a line to");
+		else {
 			edited = path.join(dir, fit[fit.length >> 1]);
 			before = fs.readFileSync(edited);
 			fs.appendFileSync(edited, '\nexport const bloodmoonWasHere = "again";\n');
 			const after = build();
 			empty(dir, config, top, hides);
-			compare("built after an edit", build(), after);
+			const fresh = build();
+			compare("built after an edit", fresh, after);
+			// An edit that shows nowhere would test nothing.
+			if (first.ok && ![...fresh.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${fit[fit.length >> 1]} is not in the output`);
 		}
 	} finally {
 		if (edited) fs.writeFileSync(edited, before);
