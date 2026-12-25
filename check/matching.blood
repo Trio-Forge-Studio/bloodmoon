@@ -37,6 +37,9 @@ pub struct Matching {
     refs: Vec<(u32, u32)> = []
     /// The target the matching started with.
     pub whole: u32 = 0
+    /// What the conditional types around the target have checked, in whose first branch it stands:
+    /// `T` counts for `T & object` there, and nothing is found by its keys.
+    checked: Vec<u32> = []
 }
 
 const NONE: i64 = 1000000
@@ -460,7 +463,10 @@ priv fn Checker.match_cond(mut c: Checker, a: syntax.Ast, source: u32, target: u
     if m.contra { m.priority += CONTRA_COND }
     // `T` in `T extends string ? T : 1` is no bare `T`: it is a string as well.
     let known = m.params.contains(ways.0) && c.taken(a, target) != ways.0
+    let around = m.checked.len()
+    if c.narrowed_check(a, target) is .Some(check) { m.checked.push(check) }
     if known || !m.params.contains(ways.0) { c.match_in(a, source, ways.0, mut m) }
+    m.checked.truncate(around)
     if !m.params.contains(ways.1) { c.match_in(a, source, ways.1, mut m) }
     if !known && m.params.contains(ways.0) { c.match_with(a, source, ways.0, NAKED, mut m) }
     if m.params.contains(ways.1) { c.match_with(a, source, ways.1, NAKED, mut m) }
@@ -678,7 +684,7 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
         }
         .Keyof(of) => {
             let .Some(at) = m.params.find_index({ p => p == of }) else { return true }
-            if !c.can_unmap(a, source) { return true }
+            if m.checked.contains(of) || !c.can_unmap(a, source) { return true }
             let more = if c.is_stub(source) { PARTIAL } else { HOMOMORPHIC }
             // What was found already may be worth more: then nothing looks at this one.
             let worth = if m.priority / more % 2 == 0 { m.priority + more } else { m.priority }
@@ -720,18 +726,32 @@ priv fn Checker.can_unmap(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     c.is_list(ty) || c.indexes_of(a, ty).len() > 0 || (c.all_props(a, ty).len() > 0 && c.tells_some(a, ty))
 }
 
-/// How many mapped types are undone inside one another. TypeScript undoes each when something
-/// looks at it, so that a type which leads back to itself needs no end.
-const UNMAP_DEPTH: u64 = 5
+/// How often a mapped type is undone for a type that grows each time. TypeScript undoes each when
+/// something looks at it, so that it needs no end.
+const MAX_GROWN: u64 = 5
+
+/// Whether `given` is one of a type that comes back each time as a newer one.
+priv fn Checker.keeps_growing(c: Checker, a: syntax.Ast, given: u32) -> bool {
+    if c.ops.undoing.len() < MAX_GROWN { return false }
+    let who = c.identity(a, given)
+    let count: u64 = 0
+    let last: u32 = 0
+    for x in c.ops.undoing {
+        if c.identity(a, x) != who { continue }
+        if c.t.delayed.contains(x) || x > last { count += 1 }
+        last = x
+    }
+    count >= MAX_GROWN
+}
 
 /// What `slot` must be for `held` to be `given`.
 priv fn Checker.solve(mut c: Checker, a: syntax.Ast, given: u32, held: u32, slot: u32) -> u32 {
-    if c.ops.unmapping >= UNMAP_DEPTH { return UNKNOWN }
-    let key = "$given,$held,$slot,${c.ops.unmapping}"
+    let key = "$given,$held,$slot"
     if c.ops.solved.lookup(key) is .Some(known) { return known }
-    c.ops.unmapping += 1
+    if c.keeps_growing(a, given) { return UNKNOWN }
+    c.ops.undoing.push(given)
     let out = c.solve_now(a, given, held, slot)
-    c.ops.unmapping -= 1
+    c.ops.undoing.truncate(c.ops.undoing.len() - 1)
     c.ops.solved.insert(key, out)
     out
 }
@@ -776,6 +796,10 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
         let elem = c.element_type(a, source) ?? ANY
         return .Some(c.array_of(c.solve(a, elem, held, slot)))
     }
+    if c.ops.undone.lookup((source, target, of)) is .Some(known) { return .Some(known) }
+    // It is there before its members are, one of which may lead back to it.
+    let id = c.t.object(Shape {})
+    c.ops.undone.insert((source, target, of), id)
     let props = c.all_props(a, source)
     let indexes = c.indexes_of(a, source)
     let out = Shape {}
@@ -786,7 +810,8 @@ pub fn Checker.unmapped(mut c: Checker, a: syntax.Ast, source: u32, given_target
     for i in indexes {
         if i.key == STR { add_index(mut out, Index { key: STR, ty: c.solve(a, i.ty, held, slot), readonly: i.readonly }) }
     }
-    .Some(c.t.object(move out))
+    if c.t.kinds[id] is .Object(shape) { c.t.shapes[shape] = move out }
+    .Some(id)
 }
 
 priv fn Checker.match_tuple(mut c: Checker, a: syntax.Ast, source: u32, wanted: Vec<u32>, want: u32, mut m: Matching) {
