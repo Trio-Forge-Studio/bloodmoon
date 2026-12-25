@@ -172,7 +172,7 @@ parentheses where it needs them: with `$X / 2`, `half(a + b)` becomes `(a + b) /
 the first. Whether the new code does the same is for the author of the rule to know. The linter sees to the rest:
 there is no fix where a comment would be lost, where the code has something that the pattern does not say (`export`, a type,
 another member), or where several statements would stand where only one can, as behind `if (a)`. A fix that leaves a
-file that does not parse is not made, and `--fix` says of which rule it was. One that brings a type error is taken back,
+file that does not parse is not made, and `--fix` says of which rule it was. One that brings a new error is taken back,
 [as with every rule](#what---fix-promises).
 
 ### Examples
@@ -482,22 +482,27 @@ refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` a
 
 ## What `--fix` promises
 
-`--fix` brings no new type error, anywhere in the project. After its changes, and before it writes a file, it checks the
-whole project again, also when only some files were asked for. Where an error is there that was not there before, it
-takes back what it did in that file. When it did nothing there, it takes back the nearest file it changed among those
-that the file imports. When there is none, it takes back everything. It says so, with the error and the rules that had
-something to fix in the file:
+`--fix` brings no new error of a build, anywhere in the project: no type error, nothing that roblox-ts refuses, and nothing
+that Bloodmoon does not support yet. After its changes, and before it writes a file, it checks the whole project again, also
+when only some files were asked for. Where an error is there that was not there before, it takes back what it did in that
+file. When it did nothing there, it takes back the nearest file it changed among those that the file imports. When there is
+none, it takes back everything. It says so, with the error and the rules that had something to fix in the file:
 
 ```
 src/a.ts: the fixes in this file were taken back, since they would bring an error of types in src/b.ts: TS2322: Type 'string' is not assignable to type 'number'. They came from: curly, prefer-const. With the right one of these off, --fix makes the others.
 ```
 
 The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
-another text, it counts as new.
+another text, it counts as new. So does what is refused in a file that had a type error before the fixes: nobody can tell
+whether it was there already.
 
-This is about type errors alone. `--fix` does not look for:
+What is refused is only looked for in a project without a type error, as in a build. When a type error is left after the
+fixes, `--fix` checks the types alone, and the next errors show once that one is gone.
 
-- what roblox-ts refuses in code without a type error, which the next build tells;
+`--fix` does not look for:
+
+- what Flamework or another transformer refuses, or makes of the code: it checks the code as you wrote it;
+- what depends on where Rojo puts a file, such as an import from a place that the file cannot reach. No fix moves a file;
 - code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
 
 ## Where our fix is not the plugin's
