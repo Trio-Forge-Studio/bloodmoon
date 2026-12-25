@@ -18,6 +18,13 @@
   These two repair the known faults of 0.1.0-alpha.4.
 - A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
   is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
+- More of Flamework's guards are as with roblox-ts now:
+  - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
+  - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
+    one for `thread`, which asks for a table.
+  - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
+    Its guard asked for a field with a number for a name.
+  - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
 - A `declare class` or `declare function` may stand after the namespace of its name.
 - `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
   refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
