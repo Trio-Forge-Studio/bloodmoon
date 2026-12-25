@@ -61,7 +61,7 @@ function places(program) {
 	for (const file of program.getSourceFiles().filter(f => compiled(f.fileName))) {
 		const visit = node => {
 			const named = five.isVariableDeclaration(node) || five.isParameter(node) || five.isBindingElement(node);
-			if (named && five.isIdentifier(node.name) && node.name.text) found.push({ file, node: node.name, start: node.name.getStart(file) });
+			if (named && node.name && five.isIdentifier(node.name) && node.name.text) found.push({ file, node: node.name, start: node.name.getStart(file) });
 			five.forEachChild(node, visit);
 		};
 		visit(file);
