@@ -46,3 +46,47 @@ test "files have to stay as they are for the whole time, whatever else the syste
         assert (std.sys.Clock.now() - from) / 1000000 == 50
     }
 }
+
+/// Counts how often it is asked where a path really is.
+priv layer Resolving(move asked: std.sync.Shared<std.sync.Mutex<u64>>): std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(asked) { mut n => { n += 1 } }
+        std.sys.Fs.resolve(path)?
+    }
+    ..
+}
+
+test "where a folder is, is asked once until something happens at it" {
+    let asked = std.sync.Shared.new_mutex<u64>(0)
+    defer std.sync.Shared.release_mutex(move asked)
+    provide { std.sys.MemFs } {
+        for f in ["/work/game/src/a.ts", "/work/game/src/deep/b.ts", "/work/game/src/other/c.ts", "/away/b.ts"] {
+            std.sys.Fs.make_dir_all(rojo.parent(f))?
+            std.sys.write_text(f, "")?
+        }
+        provide { Resolving(asked.share()) } {
+            let ears = Ears { home: "/work/game" }
+            let eyes: Vec<Asked> = [eye(.Names, "/work/game/src"), eye(.Text, "/work/game/src/a.ts"), eye(.Text, "/work/game/src/deep/b.ts"), eye(.Text, "/work/game/src/other/c.ts")]
+            assert ears.split(eyes, { root => root == "/work/game" }).0.len() == 4
+            assert std.sync.Shared.with_mutex(asked) { mut n => std.mem.take(mut n) } == 3
+            // A save, and a change to a folder of the output.
+            ears.forget(["/work/game/src/a.ts", "/work/game/out"])
+            assert !ears.is_stale
+            assert ears.split(eyes, { root => root == "/work/game" }).0.len() == 4
+            assert std.sync.Shared.with_mutex(asked) { mut n => std.mem.take(mut n) } == 0
+            // A link takes the place of a folder, and what is behind it is not watched.
+            std.sys.Fs.remove_tree("/work/game/src/deep")?
+            std.sys.Fs.symlink("/away", "/work/game/src/deep")?
+            ears.forget(["C:\\work\\game\\src\\DEEP"])
+            assert ears.is_stale
+            let both = ears.split(eyes, { root => root == "/work/game" })
+            assert !ears.is_stale
+            assert both.0.len() == 3 && both.1.len() == 1 && both.1[0].path == "/work/game/src/deep/b.ts"
+            assert std.sync.Shared.with_mutex(asked) { mut n => std.mem.take(mut n) } == 1
+            // What happens to a folder may happen to all in it.
+            ears.forget(["/work/game/src"])
+            let _ = ears.split(eyes, { root => root == "/work/game" })
+            assert std.sync.Shared.with_mutex(asked) { mut n => std.mem.take(mut n) } == 3
+        }
+    }
+}
