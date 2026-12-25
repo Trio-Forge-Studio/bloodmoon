@@ -1,0 +1,76 @@
+namespace format
+
+// `bloodmoon fmt`. What people ask it for is in `command.blood`; the modes here are for scripts.
+
+/// Runs `bloodmoon fmt` with the words after it.
+pub fn main_of(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let mode = if args.len() > 0 { args[0].clone() } else { "" }
+    if mode == "--tree" {
+        for path in args[1..] { say(path, dump_tree(path)) }
+        return 0
+    }
+    if mode == "--print" {
+        for path in args[1..] { say(path, printed(path, Options {})) }
+        return 0
+    }
+    if mode == "--same" {
+        for path in args[1..] { say(path, checked(path, Options {})) }
+        return 0
+    }
+    if (mode == "--print-with" || mode == "--same-with") && args.len() > 1 {
+        let .Some(options) = options_of(args[1]) else { return 2 }
+        for path in args[2..] { say(path, if mode == "--same-with" { checked(path, options) } else { printed(path, options) }) }
+        return 0
+    }
+    format_command(args)
+}
+
+/// Prints what a mode for `oracle-format/` has to say of one file.
+priv fn say(path: str, text: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("=== $path\n")
+    out.push_str(text)
+    let _ = try std.sys.Stdio.write_out(out)
+}
+
+/// The text of a file as Prettier's core hands it on: without a byte order mark and with `\n` for
+/// every line break.
+priv fn source(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if text.starts_with("\u{FEFF}") { text = text[3..].clone() }
+    if text.contains("\r") { text = text.replace("\r\n", "\n").replace("\r", "\n") }
+    text
+}
+
+priv fn dump_tree(path: str) -> str needs { std.sys.Fs } {
+    match read(path, source(path)) {
+        .Err(e) => "!! ${e.at} ${e.text}\n"
+        .Ok(t) => t.dump()
+    }
+}
+
+/// The formatted text of a file, with the byte order mark it had.
+priv fn printed(path: str, given: Options) -> str needs { std.sys.Fs } {
+    let source = Source.new(std.sys.Fs.read_text(path) ?? "")
+    source.print(path, Options { plain_ts: path.ends_with(".ts"), ..given }) catch { Unsupported { at, text } => "!! $at $text\n" }
+}
+
+/// The formatted text, or `!! at text` when that cannot be done.
+priv fn format_source(path: str, text: str, given: Options) -> str {
+    let options = Options { plain_ts: path.ends_with(".ts"), ..given }
+    match read_for(path, text, options.experimental_ternaries) {
+        .Err(e) => "!! ${e.at} ${e.text}\n"
+        .Ok(t) => match try print_tree(t, options) {
+            .Err(e) => "!! ${e.at} ${e.text}\n"
+            .Ok(out) => out
+        }
+    }
+}
+
+/// Why the command would leave a file alone although it can be printed, or nothing.
+priv fn checked(path: str, given: Options) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if printed(path, given).starts_with("!! ") { return "" }
+    let _ = format_text(path, text, given) catch { Trouble { line, column, text: why } => return "!! $line:$column $why\n" }
+    ""
+}

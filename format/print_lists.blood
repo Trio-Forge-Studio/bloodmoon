@@ -1,0 +1,161 @@
+namespace format
+
+// Objects, arrays, tuples and the bodies of enums.
+
+pub fn Printer.object(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let list = t.all(id, if kind == Kind.TSEnumBody { Key.Members } else { Key.Properties })
+    let up = t.kind(t.parent(id))
+    let breaks = kind == Kind.TSEnumBody
+    if kind == Kind.ObjectPattern {
+        if !(up is .FunctionDeclaration | .FunctionExpression | .ArrowFunctionExpression | .AssignmentPattern | .CatchClause) {
+            for one in list {
+                if t.kind(t.kid(one, .Value)) is .ObjectPattern | .ArrayPattern { breaks = true }
+            }
+        }
+    } else if !p.o.collapse_objects && list.len() > 0 && has_newline_in(t.text, t.start(id), t.start(list[0])) {
+        breaks = true
+    }
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        if i > 0 {
+            parts.push(p.s(","))
+            parts.push(LINE)
+            if t.is_next_line_empty(list[i - 1]) { parts.push(HARDLINE) }
+        }
+        parts.push(p.print(t, list[i])?)
+    }
+    let content = EMPTY
+    if list.len() == 0 {
+        let inner = p.cat([p.s("{"), p.dangling_in_list(t, id), p.s("}"), p.optional_token(t, id), p.typed(t, id, .TypeAnnotation)?])
+        content = p.group(inner)
+    } else {
+        let spacing = if p.o.bracket_spacing { LINE } else { SOFTLINE }
+        let inner = p.indent(p.cat([spacing, p.cat(parts)]))
+        let comma = if t.kind(list[list.len() - 1]) == Kind.RestElement { EMPTY } else { p.trailing_comma(false) }
+        content = p.cat([p.s("{"), inner, comma, spacing, p.s("}"), p.optional_token(t, id), p.typed(t, id, .TypeAnnotation)?])
+    }
+    // The parameters, or the assignment, make the group.
+    if kind == Kind.ObjectPattern {
+        if t.all(id, .Decorators).len() == 0 && t.key(id) == Key.Params && t.hugs_only_parameter(t.parent(id)) { return content }
+        if !breaks && up is .AssignmentExpression | .VariableDeclarator { return content }
+    }
+    p.d.group_with(content, breaks, 0)
+}
+
+/// Whether an object type is that of the only parameter of a function, which it hugs.
+pub fn Tree.is_hugged_type(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    let param = t.parent(up)
+    t.key(id) == Key.TypeAnnotation && t.key(up) == Key.TypeAnnotation && t.key(param) == Key.Params && t.hugs_only_parameter(t.parent(param))
+}
+
+/// `shouldHugTheOnlyFunctionParameter`
+pub fn Tree.hugs_only_parameter(t: Tree, function_: u32) -> bool {
+    let list = t.all(function_, .Params)
+    if list.len() != 1 || t.has_comment(list[0], 0) { return false }
+    let param = list[0]
+    match t.kind(param) {
+        .ObjectPattern | .ArrayPattern => true
+        .Identifier => {
+            let ty = t.kid(param, .TypeAnnotation)
+            t.kind(ty) == Kind.TSTypeAnnotation && t.kind(t.kid(ty, .TypeAnnotation)).is_object_type()
+        }
+        .AssignmentPattern => {
+            if !(t.kind(t.kid(param, .Left)) is .ObjectPattern | .ArrayPattern) { return false }
+            let right = t.kid(param, .Right)
+            match t.kind(right) {
+                .Identifier => true
+                .ObjectExpression => t.all(right, .Properties).len() == 0
+                .ArrayExpression => t.all(right, .Elements).len() == 0
+                _ => false
+            }
+        }
+        _ => false
+    }
+}
+
+pub fn Printer.array(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let is_tuple = t.kind(id) == Kind.TSTupleType
+    let list = t.all(id, if is_tuple { Key.ElementTypes } else { Key.Elements })
+    let doc = EMPTY
+    if list.len() == 0 {
+        doc = p.group(p.cat([p.s("["), p.dangling_in_list(t, id), p.s("]")]))
+    } else {
+        let last = t.kind(list[list.len() - 1])
+        let name = p.d.new_group_id()
+        let breaks = !p.in_table && list.len() > 1 && t.are_all_large(list)
+        if t.has_comment(id, DANGLING | LINES) { breaks = true }
+        let concise = t.is_concise_array(id)
+        let comma = EMPTY
+        if last == Kind.Hole {
+            comma = p.s(",")
+        } else if last != Kind.RestElement && p.wants_trailing_comma(false) {
+            comma = p.d.if_break_of(p.s(","), EMPTY, if concise { name } else { 0 })
+        }
+        let inner = if concise { p.concise_elements(t, list, comma)? } else { p.cat([p.elements(t, list)?, comma]) }
+        let body = p.indent(p.cat([SOFTLINE, inner, p.dangling(t, id)]))
+        doc = p.d.group_with(p.cat([p.s("["), body, SOFTLINE, p.s("]")]), breaks, name)
+    }
+    p.cat([doc, p.optional_token(t, id), p.typed(t, id, .TypeAnnotation)?])
+}
+
+/// Whether all are arrays, or all objects, of more than one element.
+priv fn Tree.are_all_large(t: Tree, list: [u32]) -> bool {
+    let kind = t.kind(list[0])
+    if !(kind is .ArrayExpression | .ObjectExpression) { return false }
+    for one in list {
+        if t.kind(one) != kind || t.all(one, if kind == Kind.ArrayExpression { Key.Elements } else { Key.Properties }).len() <= 1 { return false }
+    }
+    true
+}
+
+/// `isConciselyPrintedArray`: numbers, which fill the lines.
+pub fn Tree.is_concise_array(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.ArrayExpression { return false }
+    let list = t.all(id, .Elements)
+    for one in list {
+        if t.kind(one) != Kind.NumericLiteral && !(t.is_signed_number(one) && !t.has_comment(t.kid(one, .Argument), 0)) { return false }
+        for c in t.get_comments(one, TRAILING | LINES) {
+            if !has_newline_before(t.text, t.notes[c].start) { return false }
+        }
+    }
+    list.len() > 0
+}
+
+/// `isLineAfterElementEmpty`
+priv fn Tree.is_line_after_element_empty(t: Tree, id: u32) -> bool {
+    let at = t.end(id).to_i64()
+    if t.end(id) == t.start(id) { return false }
+    let size = t.text.len().to_i64()
+    while at >= 0 && at < size && t.text.byte(at.to_u64()) != ',' { at = skip_block_comment(t.text, skip_line_comment(t.text, at + 1)) }
+    at >= 0 && is_line_after_empty(t.text, at.to_u32())
+}
+
+priv fn Printer.elements(mut p: Printer, t: Tree, list: [u32]) -> u32 fails { Stop } {
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        let hole = t.kind(list[i]) == Kind.Hole
+        if !hole {
+            let doc = p.print(t, list[i])?
+            parts.push(p.group(doc))
+        }
+        if i + 1 < list.len() {
+            parts.push(p.s(","))
+            parts.push(LINE)
+            if !hole && t.is_line_after_element_empty(list[i]) { parts.push(SOFTLINE) }
+        }
+    }
+    p.cat(parts)
+}
+
+priv fn Printer.concise_elements(mut p: Printer, t: Tree, list: [u32], comma: u32) -> u32 fails { Stop } {
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        let is_last = i + 1 == list.len()
+        parts.push(p.cat([p.print(t, list[i])?, if is_last { comma } else { p.s(",") }]))
+        if is_last { break }
+        parts.push(if t.is_line_after_element_empty(list[i]) { p.cat([HARDLINE, HARDLINE]) } else if t.has_comment(list[i + 1], LEADING | LINES) { HARDLINE } else { LINE })
+    }
+    p.d.fill(parts)
+}

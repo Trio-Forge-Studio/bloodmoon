@@ -1,0 +1,26 @@
+namespace format
+
+/// The tree of a file, or the first thing that is wrong with it. `text` has no byte order mark
+/// and no `\r`.
+pub fn read(path: str, text: str) -> Result<Tree, Unsupported> { read_for(path, text, false) }
+
+/// The same; `new_ternaries` for `experimentalTernaries`, which has other places for comments.
+pub fn read_for(path: str, text: str, new_ternaries: bool) -> Result<Tree, Unsupported> { try read_tree(path, text, new_ternaries) }
+
+priv fn read_tree(path: str, text: str, new_ternaries: bool) -> Tree fails { Unsupported } {
+    let start = syntax.Ast.new()
+    start.keeps_tokens = true
+    let a = syntax.parse_file(move start, path, without_hashbang(text)) catch {
+        syntax.Syntax { at, text: why } => { fail Unsupported { at, text: why.clone() } }
+    }
+    if a.files[0].syntax_errors > 0 { fail Unsupported { at: a.problems[0].start, text: a.problems[0].text.clone() } }
+    let tree = convert(a)?
+    tree.new_ternaries = new_ternaries
+    tree.attach(gather(a)?)
+    tree.text = text.clone()
+    tree.tokens = std.mem.take(mut a.tokens)
+    tree
+}
+
+/// A first line `#!...` is made a comment, which has the same length.
+priv fn without_hashbang(text: str) -> str { if text.starts_with("#!") { "//${text[2..]}" } else { text.clone() } }

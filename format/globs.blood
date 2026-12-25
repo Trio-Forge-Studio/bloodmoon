@@ -1,0 +1,461 @@
+namespace format
+
+// The globs of `overrides` and of the command line, as micromatch 4.0.8 with picomatch 2.3.2 takes
+// them, always with `dot`: `parse` of picomatch, without what nobody writes in a config file. That
+// is refused, so that no glob ever says something else here than in Prettier.
+
+/// A glob that is not supported, or no glob at all.
+pub struct BadGlob { pub why: str }
+
+pub struct Glob {
+    pub text: str
+    /// Nothing when JavaScript refuses the expression, which then matches nothing.
+    priv regex: Option<Regex>
+}
+
+@derive(Copy, Eq)
+priv enum GlobPart { Start, Text, Slash, Dot, Dots, Star, Globstar, Question, Open, Close, Brace, Comma, Bracket, Plus, At, Slashes }
+
+/// A token of picomatch: what stood in the glob, and what it is in the expression.
+priv struct GlobToken {
+    part: GlobPart
+    value: str
+    output: str
+    /// It has no output of its own: its text is that.
+    is_plain: bool = false
+    /// More than two stars in a row.
+    is_run: bool = false
+}
+
+priv struct GlobBrace {
+    token: u64
+    /// Where it begins in the expression.
+    start: u64
+    has_comma: bool = false
+    has_dots: bool = false
+}
+
+priv struct GlobReader {
+    input: str
+    /// The byte being read. Like picomatch's, it stays on the last one of a token.
+    at: i64 = -1
+    start: i64 = 0
+    output: str = ""
+    tokens: Vec<GlobToken> = []
+    braces: Vec<GlobBrace> = []
+    /// For each `(` that is open, what its `)` becomes.
+    parens: Vec<str> = []
+    /// `b` and `p`, for what was opened last.
+    stack: Vec<u8> = []
+    brackets: u64 = 0
+    is_negated: bool = false
+    /// `[!a]` is `[^a]`.
+    has_posix: bool
+    /// The expression has to be put together anew from the tokens.
+    is_stale: bool = false
+}
+
+const ONE_CHAR: str = "(?=.)"
+const NO_DOTS: str = r"(?!(?:^|\/)\.{1,2}(?:\/|$))"
+const NO_DOTS_SLASH: str = r"(?!\.{1,2}(?:\/|$))"
+const NO_DOT_SLASH: str = r"(?!\.{0,1}(?:\/|$))"
+const STAR: str = "[^/]*?"
+const GLOBSTAR: str = r"(?:(?:(?!(?:^|\/)\.{1,2}(?:\/|$)).)*?)"
+
+pub fn Glob.new(text: str, has_posix: bool) -> Glob fails { BadGlob } {
+    if text == "" { fail BadGlob { why: "Expected pattern to be a non-empty string" } }
+    let source = glob_source(text, has_posix)?
+    Glob { text: text.clone(), regex: (try Regex.new(source, false)).ok() }
+}
+
+/// Whether the glob matches a path. With `by_name` only the last part of the path is looked at.
+pub fn Glob.matches(g: Glob, path: str, by_name: bool) -> bool {
+    if path == "" { return false }
+    if path == g.text { return true }
+    let .Some(regex) = g.regex else { return false }
+    regex.test(if by_name { rojo.base_name(path) } else { path.clone() })
+}
+
+/// Whether the expression of the glob matches a path, as fast-glob asks.
+pub fn Glob.fits(g: Glob, path: str) -> bool {
+    let .Some(regex) = g.regex else { return false }
+    regex.test(path)
+}
+
+/// The expression for a glob. `has_posix` is the option `posix`, which fast-glob sets.
+pub fn glob_source(text: str, has_posix: bool) -> str fails { BadGlob } {
+    let input = match text {
+        "***" => "*"
+        "**/**" | "**/**/**" => "**"
+        _ => if text.starts_with("./") { text[2..].clone() } else { text.clone() }
+    }
+    if input.contains("$$$$") || input.contains("^^") || input.contains("++") { fail BadGlob { why: "it repeats a sign, which is not supported" } }
+    // Not as gitignore has it: `**.ts` looks into folders.
+    if input.starts_with("**.") && is_endings(input) { return "^(?:$NO_DOTS$GLOBSTAR${regex_text(input[2..].clone())}\\/?)$$" }
+    let g = GlobReader { input: move input, has_posix }
+    g.tokens.push(GlobToken { part: .Start, value: "", output: "" })
+    while !g.is_last() { g.token()? }
+    if g.brackets > 0 || g.parens.len() > 0 || g.braces.len() > 0 { fail BadGlob { why: "it opens something it does not close" } }
+    let last = g.last().part
+    if last == .Star || last == .Bracket { g.push(.Slashes, "", r"\/?") }
+    if g.is_stale {
+        let whole = std.bytes.Bytes.new()
+        for t in g.tokens { whole.push_str(if t.is_plain { t.value } else { t.output }) }
+        g.output = std.text.from_utf8_lossy(whole)
+    }
+    let source = "^(?:${g.output})$$"
+    if g.is_negated { "^(?!$source).*$$" } else { source }
+}
+
+/// `**.a.b`
+priv fn is_endings(text: str) -> bool {
+    let endings = text[3..].clone()
+    for ending in endings.split(".") {
+        if ending == "" { return false }
+        for b in std.bytes.of_str(ending) {
+            if !std.text.is_ascii_alnum(b) && b != '_' { return false }
+        }
+    }
+    true
+}
+
+priv fn GlobReader.is_last(g: GlobReader) -> bool { g.at == g.input.len().to_i64() - 1 }
+
+priv fn GlobReader.peek(g: GlobReader, ahead: i64) -> u8 {
+    let at = (g.at + ahead).to_u64()
+    if at < g.input.len() { g.input.byte(at) } else { 0 }
+}
+
+priv fn GlobReader.rest(g: GlobReader) -> str { g.input[(g.at + 1).to_u64()..].clone() }
+
+priv fn GlobReader.last(g: GlobReader) -> GlobToken { g.tokens[g.tokens.len() - 1].clone() }
+
+/// Adds to the output of the last token, and to the expression.
+priv fn GlobReader.extend(mut g: GlobReader, output: str) {
+    let last = g.tokens.len() - 1
+    g.tokens[last].output.push(output)
+    g.output.push(output)
+}
+
+priv fn GlobReader.push(mut g: GlobReader, part: GlobPart, value: str, output: str) {
+    let last = g.tokens.len() - 1
+    if g.tokens[last].part == .Globstar {
+        let is_in_brace = g.braces.len() > 0 && (part == .Comma || part == .Brace)
+        if part != .Slash && part != .Open && part != .Close && part != .At && !is_in_brace {
+            g.shorten(g.tokens[last].output.len())
+            g.tokens[last] = GlobToken { part: .Star, value: "*", output: STAR.clone() }
+            g.output.push(STAR)
+        }
+    }
+    g.output.push(output)
+    if part == .Text && g.tokens[last].part == .Text {
+        // Picomatch loses the output of the token before, and puts the text for that of this one.
+        // It shows once the expression is put together anew.
+        if g.tokens[last].is_plain { g.tokens[last].output = "" }
+        g.tokens[last].is_plain = false
+        g.tokens[last].value.push(value)
+        g.tokens[last].output.push(value)
+        return
+    }
+    g.tokens.push(GlobToken { part, value: value.clone(), output: output.clone() })
+}
+
+/// Adds text that is the same in the expression.
+priv fn GlobReader.push_text(mut g: GlobReader, value: str) {
+    let is_new = g.last().part != .Text
+    g.push(.Text, value, value)
+    let last = g.tokens.len() - 1
+    if is_new { g.tokens[last].is_plain = true }
+}
+
+priv fn GlobReader.shorten(mut g: GlobReader, by: u64) { g.output = g.output[..g.output.len() - by].clone() }
+
+priv fn GlobReader.token(mut g: GlobReader) fails { BadGlob } {
+    g.at += 1
+    let c = g.peek(0)
+    let last = g.last()
+    if c == '\\' {
+        let next = g.peek(1)
+        if next == '\\' || next == 0 || next >= 128 || g.brackets > 0 { fail BadGlob { why: "it has a backslash where none is supported" } }
+        // Before these picomatch drops the backslash and reads on.
+        if next == '/' || next == '.' || next == ';' { return }
+        if std.text.is_ascii_alnum(next) || next == '_' { fail BadGlob { why: "it has a backslash where none is supported" } }
+        g.at += 1
+        let text = std.text.from_scalar(next.to_u32())
+        g.push_text("\\$text")
+        return
+    }
+    if g.brackets > 0 && (c != ']' || last.value == "[" || last.value == "[^") {
+        g.in_brackets(c)?
+        return
+    }
+    match c {
+        '"' => fail BadGlob { why: "quotes in it are not supported" }
+        '|' => {
+            if g.parens.len() == 0 { fail BadGlob { why: "`|` is only supported in `@(a|b)` and `?(a|b)`" } }
+            g.push_text("|")
+        }
+        '(' => {
+            if last.part != .At || last.output != "" { fail BadGlob { why: "`(` is only supported in `@(a|b)` and `?(a|b)`" } }
+            g.stack.push('p')
+            g.parens.push(")")
+            g.push(.Open, "(", "(")
+        }
+        ')' => {
+            if g.parens.len() == 0 || g.stack[g.stack.len() - 1] != 'p' { fail BadGlob { why: "it closes something it did not open" } }
+            let close = g.parens[g.parens.len() - 1].clone()
+            g.parens.truncate(g.parens.len() - 1)
+            g.stack.truncate(g.stack.len() - 1)
+            g.push(.Close, ")", close)
+        }
+        '[' => {
+            if g.rest().contains("]") {
+                g.brackets += 1
+                g.push(.Bracket, "[", "[")
+            } else {
+                g.push(.Bracket, r"\[", r"\[")
+            }
+        }
+        ']' => g.close_bracket()
+        '{' => {
+            g.braces.push(GlobBrace { token: g.tokens.len(), start: g.output.len() })
+            g.stack.push('b')
+            g.push(.Brace, "{", "(")
+        }
+        '}' => g.close_brace()?
+        ',' => {
+            let is_choice = g.braces.len() > 0 && g.stack[g.stack.len() - 1] == 'b'
+            if is_choice {
+                let brace = g.braces.len() - 1
+                g.braces[brace].has_comma = true
+            }
+            g.push(.Comma, ",", if is_choice { "|" } else { "," })
+        }
+        '/' => {
+            if last.part == .Dot && g.at == g.start + 1 {
+                g.start = g.at + 1
+                g.output = ""
+                let _ = try g.tokens.pop()
+                return
+            }
+            g.push(.Slash, "/", r"\/")
+        }
+        '.' => {
+            if g.braces.len() > 0 && last.part == .Dot {
+                let i = g.tokens.len() - 1
+                let brace = g.braces.len() - 1
+                g.tokens[i].part = .Dots
+                g.tokens[i].value.push(".")
+                g.tokens[i].output.push(".")
+                g.braces[brace].has_dots = true
+                return
+            }
+            let is_text = g.braces.len() + g.parens.len() == 0 && last.part != .Start && last.part != .Slash
+            g.push(if is_text { .Text } else { .Dot }, ".", r"\.")
+        }
+        '?' => {
+            if last.part == .Open || (last.part == .Close && g.peek(1) != '(') || (g.peek(1) == '(' && g.peek(2) == '?') { fail BadGlob { why: "`?` next to a parenthesis is not supported" } }
+            if g.peek(1) == '(' {
+                g.stack.push('p')
+                g.parens.push(")?")
+                g.push(.Question, "?", if g.output == "" { ONE_CHAR } else { "" })
+                g.at += 1
+                g.push(.Open, "(", "(?:")
+                return
+            }
+            g.push(.Question, "?", "[^/]")
+        }
+        '!' => {
+            if g.peek(1) == '(' { fail BadGlob { why: "`!(...)` is not supported" } }
+            if g.at == 0 {
+                let count: u64 = 1
+                while g.peek(1) == '!' && g.peek(2) != '(' {
+                    g.at += 1
+                    g.start += 1
+                    count += 1
+                }
+                if count % 2 == 1 {
+                    g.is_negated = true
+                    g.start += 1
+                }
+                return
+            }
+            g.run("!")
+        }
+        '+' => {
+            if g.peek(1) == '(' { fail BadGlob { why: "`+(...)` is not supported" } }
+            if g.parens.len() > 0 || last.part is .Bracket | .Open | .Close | .Brace { fail BadGlob { why: "`+` next to brackets is not supported" } }
+            g.push(.Plus, r"\+", r"\+")
+        }
+        '@' => if g.peek(1) == '(' && g.peek(2) != '?' { g.push(.At, "@", "") } else { g.push_text("@") }
+        '*' => g.star()?
+        '$' => g.run(r"\$")
+        '^' => g.run(r"\^")
+        _ => {
+            let next = std.text.decode_char(g.input, g.at.to_u64())
+            g.at += next.len.to_i64() - 1
+            g.run(std.text.from_scalar(next.c))
+        }
+    }
+}
+
+/// Adds a text, and what follows it without a sign.
+priv fn GlobReader.run(mut g: GlobReader, text: str) {
+    let from = (g.at + 1).to_u64()
+    let to = from
+    while to < g.input.len() && !is_glob_sign(g.input.byte(to)) { to += 1 }
+    g.at = to.to_i64() - 1
+    g.push_text("$text${g.input[from..to]}")
+}
+
+priv fn is_glob_sign(c: u8) -> bool {
+    match c {
+        '@' | '!' | '[' | ']' | '.' | ',' | '$' | '*' | '+' | '?' | '^' | '{' | '}' | '(' | ')' | '|' | '\\' | '/' | '"' => true
+        _ => false
+    }
+}
+
+/// A character between `[` and `]`.
+priv fn GlobReader.in_brackets(mut g: GlobReader, c: u8) fails { BadGlob } {
+    if c >= 128 || c == ':' || c == '/' || c == '"' { fail BadGlob { why: "it has a character between `[` and `]` that is not supported there" } }
+    let last = g.tokens.len() - 1
+    let text = if c == '!' && g.has_posix && g.tokens[last].value == "[" { "^" } else { std.text.from_scalar(c.to_u32()) }
+    let is_first = g.tokens[last].value == "[" || g.tokens[last].value == "[^"
+    if c == '[' || (c == '-' && g.peek(1) == ']') || (c == ']' && is_first) { text = "\\$text" }
+    g.tokens[last].value.push(text)
+    g.tokens[last].output.push(text)
+    g.output.push(text)
+}
+
+priv fn GlobReader.close_bracket(mut g: GlobReader) {
+    let last = g.tokens.len() - 1
+    if g.brackets == 0 || (g.tokens[last].part == .Bracket && g.tokens[last].value.len() == 1) {
+        g.push(.Text, "]", r"\]")
+        return
+    }
+    g.brackets -= 1
+    let inner = g.tokens[last].value[1..].clone()
+    let opened = g.tokens[last].value.len()
+    let whole = if inner.starts_with("^") { "[$inner/]" } else { "[$inner]" }
+    g.tokens[last].value = whole.clone()
+    g.tokens[last].output = whole.clone()
+    g.shorten(opened)
+    // One without a sign in it can also mean its own text.
+    let signs = false
+    for b in std.bytes.of_str(inner) { signs = signs || (is_regex_sign(b) && b != '/') }
+    if !signs { whole = "(?:${regex_text(whole)}|$whole)" }
+    g.tokens[last].value = whole.clone()
+    g.tokens[last].output = whole.clone()
+    g.output.push(whole)
+}
+
+priv fn GlobReader.close_brace(mut g: GlobReader) fails { BadGlob } {
+    if g.braces.len() == 0 {
+        g.push(.Text, "}", "}")
+        return
+    }
+    if g.stack[g.stack.len() - 1] != 'b' { fail BadGlob { why: "its braces and parentheses cross" } }
+    let brace = g.braces[g.braces.len() - 1].clone()
+    let value = "}"
+    let output = ")"
+    if brace.has_dots {
+        // `{1..3}` is `[1-3]` to picomatch, whatever the numbers are.
+        let ends: Vec<str> = []
+        for i in brace.token + 1..g.tokens.len() {
+            let t = g.tokens[i]
+            if t.part != .Text && t.part != .Dots { fail BadGlob { why: "a range like this one is not supported" } }
+            if t.part != .Dots { ends.push(t.value.clone()) }
+        }
+        if ends.len() != 2 || brace.has_comma || !is_word(ends[0]) || !is_word(ends[1]) { fail BadGlob { why: "a range like this one is not supported" } }
+        ends.sort()
+        output = "[${ends[0]}-${ends[1]}]"
+        if (try Regex.new(output, false)).is_err() { fail BadGlob { why: "a range like this one is not supported" } }
+        g.tokens.truncate(brace.token)
+        g.is_stale = true
+    } else if !brace.has_comma {
+        g.tokens[brace.token].value = r"\{"
+        g.tokens[brace.token].output = r"\{"
+        value = r"\}"
+        output = r"\}"
+        g.output = g.output[..brace.start].clone()
+        for i in brace.token..g.tokens.len() { g.output.push(if g.tokens[i].output != "" && !g.tokens[i].is_plain { g.tokens[i].output } else { g.tokens[i].value }) }
+    }
+    g.push(.Brace, value, output)
+    let _ = try g.stack.pop()
+    let _ = try g.braces.pop()
+}
+
+priv fn is_word(text: str) -> bool {
+    for b in std.bytes.of_str(text) {
+        if !std.text.is_ascii_alnum(b) { return false }
+    }
+    text != ""
+}
+
+priv fn GlobReader.star(mut g: GlobReader) fails { BadGlob } {
+    let i = g.tokens.len() - 1
+    let last = g.last()
+    if g.peek(1) == '(' { fail BadGlob { why: "`*(...)` is not supported" } }
+    if last.part == .Globstar || last.is_run {
+        g.tokens[i] = GlobToken { part: .Star, value: "${last.value}*", output: STAR.clone(), is_run: true }
+        g.is_stale = true
+        return
+    }
+    if last.part == .Star {
+        g.second_star()
+        return
+    }
+    if g.at == g.start || last.part == .Slash || last.part == .Dot {
+        g.extend(if last.part == .Dot { NO_DOT_SLASH } else { NO_DOTS_SLASH })
+        if g.peek(1) != '*' { g.extend(ONE_CHAR) }
+    }
+    g.push(.Star, "*", STAR)
+}
+
+/// The second star of `**`, which is a globstar when it is alone between two slashes.
+priv fn GlobReader.second_star(mut g: GlobReader) {
+    let i = g.tokens.len() - 1
+    let prior = g.tokens[i - 1].part
+    let is_start = prior == .Slash || prior == .Start
+    let is_after_star = i >= 2 && (g.tokens[i - 2].part == .Star || g.tokens[i - 2].part == .Globstar)
+    let is_in_brace = g.braces.len() > 0 && (prior == .Comma || prior == .Brace)
+    if !is_start && prior != .Open && prior != .Close && !is_in_brace {
+        g.push(.Star, "*", "")
+        return
+    }
+    while g.peek(1) == '/' && g.peek(2) == '*' && g.peek(3) == '*' && (g.peek(4) == 0 || g.peek(4) == '/') { g.at += 3 }
+    let is_end = g.is_last()
+    let next = g.peek(1)
+    g.tokens[i].part = .Globstar
+    g.tokens[i].value = "**"
+    if prior == .Start && is_end {
+        g.tokens[i].output = GLOBSTAR.clone()
+        g.output = GLOBSTAR.clone()
+        return
+    }
+    let is_inner = prior == .Slash && g.tokens[i - 2].part != .Start
+    if is_inner && ((is_end && !is_after_star) || next == '/') {
+        g.shorten(g.tokens[i - 1].output.len() + g.tokens[i].output.len())
+        g.tokens[i - 1].output = "(?:${g.tokens[i - 1].output}"
+        g.tokens[i].output = if is_end { "$GLOBSTAR|$$)" } else { "$GLOBSTAR\\/|\\/${if g.peek(2) != 0 { "|$$" } else { "" }})" }
+        g.output.push(g.tokens[i - 1].output)
+        g.output.push(g.tokens[i].output)
+        if !is_end { g.skip_slash() }
+        return
+    }
+    if prior == .Start && next == '/' {
+        g.tokens[i].output = "(?:^|\\/|$GLOBSTAR\\/)"
+        g.output = g.tokens[i].output.clone()
+        g.skip_slash()
+        return
+    }
+    g.shorten(g.tokens[i].output.len())
+    g.tokens[i].output = GLOBSTAR.clone()
+    g.output.push(GLOBSTAR)
+}
+
+/// Steps over the slash after a globstar, which is already in its expression.
+priv fn GlobReader.skip_slash(mut g: GlobReader) {
+    g.at += 1
+    g.push(.Slash, "/", "")
+}

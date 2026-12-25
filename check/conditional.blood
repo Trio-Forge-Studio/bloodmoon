@@ -89,7 +89,6 @@ priv fn Checker.must_wait(mut c: Checker, a: syntax.Ast, ty: u32, tuples: bool) 
     let kind = c.t.kinds[ty].clone()
     let .Tuple { items, .. } = kind else { return false }
     for i in items {
-        c.fill_early(a, i)
         if c.is_generic(a, i) { return true }
     }
     false
@@ -107,9 +106,12 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
         let check = c.subst(a, root.check, root.outer, args)
         let bound = c.subst(a, root.bound, root.outer, args)
         if check == WILD || bound == WILD { return WILD }
-        // A tuple written in an alias may still wait, and what is in it decides.
-        c.fill_early(a, check)
-        c.fill_early(a, bound)
+        // A tuple written in an alias may still wait, and what is in it decides. An array may wait
+        // on, as may what a tuple holds: neither is a type parameter.
+        if root.tuples {
+            c.fill_early(a, check)
+            c.fill_early(a, bound)
+        }
         if c.t.kinds[check] is .Later(_) { return check }
         if c.t.kinds[bound] is .Later(_) { return bound }
         let waits = c.must_wait(a, check, root.tuples)

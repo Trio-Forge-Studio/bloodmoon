@@ -1,0 +1,108 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// The methods of one name that several interfaces declare, or a class and the interfaces that
+// share its name: together they are the overloads of one method.
+
+priv struct Part {
+    member: u32
+    /// The interface or class it stands in.
+    home: u32
+}
+
+priv fn own_members(a: syntax.Ast, decl: u32) -> Vec<u32> {
+    match a.nodes[decl].data {
+        .Interface { members, .. } => members.clone()
+        .Class { members, .. } => [m for m in members if !is_static(a, m)]
+        _ => []
+    }
+}
+
+/// Whether more than one class or interface declares `sym`.
+pub fn Checker.is_merged_type(c: Checker, a: syntax.Ast, sym: u32) -> bool {
+    if sym == NO_SYM || c.b.syms[sym].decls.len() < 2 { return false }
+    let n: u64 = 0
+    for d in c.b.syms[sym].decls {
+        if a.nodes[d].data is .Interface { .. } | .Class { .. } { n += 1 }
+    }
+    n > 1
+}
+
+/// Reports the methods in `home`, one of several declarations of `sym`, that do not go with those
+/// of the same name in all of them.
+pub fn Checker.merged_methods(mut c: Checker, a: syntax.Ast, sym: u32, home: u32) {
+    if !c.is_merged_type(a, sym) { return }
+    let groups: Map<str, Vec<Part>> = Map.new()
+    for m in own_members(a, home) {
+        let .Some(key) = declared_key(a, m) else { continue }
+        if c.key_name(a, key) is .Some(name) { groups.insert(name, []) }
+    }
+    // A class is bound before the interfaces that stand before it.
+    let decls = c.b.syms[sym].decls.clone()
+    decls.sort()
+    for d in decls {
+        for m in own_members(a, d) {
+            let .Some(key) = declared_key(a, m) else { continue }
+            let .Some(name) = c.key_name(a, key) else { continue }
+            let .Some(group) = groups.lookup(name) else { continue }
+            group.push(Part { member: m, home: d })
+            groups.insert(name, move group)
+        }
+    }
+    for name in groups.keys_view().to_vec() { c.methods_agree(a, name, groups.lookup(name) ?? [], home) }
+}
+
+priv fn Checker.methods_agree(mut c: Checker, a: syntax.Ast, name: str, group: Vec<Part>, home: u32) {
+    if group.len() < 2 || c.meets_property(a, name, group) { return }
+    if !group.all({ p => a.nodes[p.member].data is .MMethod { .. } | .CMethod { .. } }) { return }
+    let whole: Option<Part> = .None
+    for p in group {
+        if whole is .None && body_of(a, p.member) is .Some(_) { whole = .Some(p) }
+    }
+    if group.all({ p => body_of(a, p.member) is .Some(_) }) { return }
+    let model = group[0].member
+    if whole is .Some(w) && w.home == group[0].home { model = w.member }
+    for p in group {
+        if p.home == home { c.unlike_overload(a, p.member, model) }
+    }
+    let .Some(w) = whole else { return }
+    let mine = c.func_sig(a, w.member)
+    for p in group {
+        if p.member == w.member || body_of(a, p.member) is .Some(_) || c.implements(a, mine, c.func_sig(a, p.member)) { continue }
+        if p.home == home { c.report(p.member, 2394, "This overload signature is not compatible with its implementation signature.") }
+        return
+    }
+}
+
+/// Reports a method that comes after a property of the same name, one of them in a class and the
+/// other in an interface. Those of one class or of interfaces alone are compared elsewhere.
+priv fn Checker.meets_property(mut c: Checker, a: syntax.Ast, name: str, group: Vec<Part>) -> bool {
+    for i in 1..group.len() {
+        if !(a.nodes[group[i].member].data is .MMethod { .. } | .CMethod { .. }) { continue }
+        let in_class = a.nodes[group[i].home].data is .Class { .. }
+        for j in 0..i {
+            if a.nodes[group[j].member].data is .MMethod { .. } | .CMethod { .. } { continue }
+            if (a.nodes[group[j].home].data is .Class { .. }) == in_class { continue }
+            for k in 0..i + 1 {
+                let m = group[k].member
+                c.report(declared_key(a, m) ?? m, 2300, "Duplicate identifier '$name'.")
+            }
+            return true
+        }
+    }
+    false
+}
+
+/// Reports what the overload `m` says otherwise than `model`.
+pub fn Checker.unlike_overload(mut c: Checker, a: syntax.Ast, m: u32, model: u32) {
+    let key = declared_key(a, m) ?? m
+    if access_of_any(a, m) != access_of_any(a, model) {
+        c.report(key, 2385, "Overload signatures must all be public, private or protected.")
+    } else if is_abstract(a, m) != is_abstract(a, model) {
+        c.report(key, 2512, "Overload signatures must all be abstract or non-abstract.")
+    }
+    if is_marked(a, m) != is_marked(a, model) { c.report(key, 2386, "Overload signatures must all be optional or required.") }
+}
+
+/// Whether a member has a `?` of its own.
+pub fn is_marked(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CMethod { opt: true, .. } | .MMethod { opt: true, .. } | .CField { opt: true, .. } | .MField { opt: true, .. } }

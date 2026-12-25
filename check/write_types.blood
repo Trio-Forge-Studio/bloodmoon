@@ -45,7 +45,7 @@ pub fn Checker.taken_by(mut c: Checker, a: syntax.Ast, owner: u32, name: str) ->
         }
         _ => {
             let .Some(p) = c.prop(a, owner, name) else { return .None }
-            let .Some(written) = setter_type(a, p.decl) else { return .None }
+            let .Some(written) = c.setter_type(a, p.decl) else { return .None }
             let ty = c.type_node(a, written)
             if c.t.is_closed(ty) { return .Some(ty) }
             c.as_seen_from(a, ty, owner, a.parent(p.decl))
@@ -53,10 +53,23 @@ pub fn Checker.taken_by(mut c: Checker, a: syntax.Ast, owner: u32, name: str) ->
     }
 }
 
-/// The type written on the setter that belongs to the accessor `decl`.
-pub fn setter_type(a: syntax.Ast, decl: u32) -> Option<u32> {
+/// The type written on the setter that belongs to the accessor `decl`. Another declaration of the
+/// same interface may have it.
+pub fn Checker.setter_type(c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+    let home = a.parent(decl)
+    let near = setter_in(a, home, decl)
+    if near is .Some(_) { return near }
+    let .Interface { name, .. } = a.nodes[home].data else { return .None }
+    for d in c.b.syms[c.b.of[name]].decls {
+        if d != home && setter_in(a, d, decl) is .Some(ty) { return .Some(ty) }
+    }
+    .None
+}
+
+/// The type written on the setter in `home` that has the name of the accessor `decl`.
+priv fn setter_in(a: syntax.Ast, home: u32, decl: u32) -> Option<u32> {
     let .Some(own) = accessor_parts(a, decl) else { return .None }
-    for m in a.children(a.parent(decl)) {
+    for m in a.children(home) {
         let .Some(other) = accessor_parts(a, m) else { continue }
         if other.2 || is_static(a, m) != is_static(a, decl) || a.text(other.0) != a.text(own.0) { continue }
         let .Func { params, .. } = a.nodes[other.1].data else { continue }

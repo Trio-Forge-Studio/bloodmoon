@@ -1,0 +1,409 @@
+namespace format
+
+// JSX: `print/jsx.js`.
+
+pub fn Kind.is_jsx(k: Kind) -> bool {
+    match k {
+        .JSXAttribute | .JSXClosingElement | .JSXClosingFragment | .JSXElement | .JSXEmptyExpression | .JSXExpressionContainer | .JSXFragment | .JSXIdentifier => true
+        .JSXMemberExpression | .JSXNamespacedName | .JSXOpeningElement | .JSXOpeningFragment | .JSXSpreadAttribute | .JSXSpreadChild | .JSXText => true
+        _ => false
+    }
+}
+
+pub fn Printer.jsx(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    match t.kind(id) {
+        .JSXElement | .JSXFragment => {
+            let doc = p.jsx_element(t, id)?
+            doc = p.with_comments(t, id, doc)
+            p.jsx_in_parentheses(t, id, doc)
+        }
+        .JSXAttribute => p.jsx_attribute(t, id)?
+        .JSXIdentifier => p.s(t.name(id))
+        .JSXNamespacedName => p.cat([p.print(t, t.kid(id, .Namespace))?, p.s(":"), p.print(t, t.kid(id, .Name))?])
+        .JSXMemberExpression => p.cat([p.print(t, t.kid(id, .Object))?, p.s("."), p.print(t, t.kid(id, .Property))?])
+        .JSXSpreadAttribute | .JSXSpreadChild => {
+            let inner = t.kid(id, if t.kind(id) == Kind.JSXSpreadAttribute { Key.Argument } else { Key.Expression })
+            let doc = p.cat([p.s("..."), p.print(t, inner)?])
+            if t.has_comment(inner, 0) {
+                doc = p.with_comments(t, inner, doc)
+                doc = p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE])
+            }
+            p.cat([p.s("{"), doc, p.s("}")])
+        }
+        .JSXExpressionContainer => {
+            let inner = t.kid(id, .Expression)
+            let doc = p.print(t, inner)?
+            if t.is_jsx_inline(inner, t.parent(id)) { return p.group(p.cat([p.s("{"), doc, LINE_SUFFIX_BOUNDARY, p.s("}")])) }
+            p.group(p.cat([p.s("{"), p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, LINE_SUFFIX_BOUNDARY, p.s("}")]))
+        }
+        .JSXOpeningElement => p.jsx_opening(t, id)?
+        .JSXClosingElement => p.cat([p.s("</"), p.jsx_name(t, id)?, p.s(">")])
+        .JSXOpeningFragment | .JSXClosingFragment => {
+            let opens = t.kind(id) == Kind.JSXOpeningFragment
+            let own_line = t.has_comment(id, LINES)
+            let gap = if own_line { HARDLINE } else if t.has_comment(id, 0) && !opens { p.s(" ") } else { EMPTY }
+            p.cat([p.s(if opens { "<" } else { "</" }), p.indent(p.cat([gap, p.dangling(t, id)])), if own_line { HARDLINE } else { EMPTY }, p.s(">")])
+        }
+        .JSXEmptyExpression => if t.has_comment(id, LINES) { p.cat([p.dangling_indented(t, id), HARDLINE]) } else { p.dangling(t, id) }
+        _ => { fail not_yet(t, id, "this JSX") }
+    }
+}
+
+pub fn is_jsx_white(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' }
+
+/// `isMeaningfulJsxText`: text, or blanks without a line break.
+priv fn is_meaningful(text: str) -> bool {
+    let has_line = false
+    let bytes: [u8] = text
+    for c in bytes {
+        if !is_jsx_white(c) { return true }
+        if c == '\n' { has_line = true }
+    }
+    !has_line
+}
+
+/// `hasJsxIgnoreComment`: `{/* prettier-ignore */}` before an element among its siblings.
+pub fn Tree.has_jsx_ignore_comment(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    if !t.kind(id).is_jsx_element() || !t.kind(up).is_jsx_element() { return false }
+    let list = t.all(up, .Children)
+    let i = t.index(id)
+    while i > 0 {
+        i -= 1
+        if t.kind(list[i]) == Kind.JSXText && !is_meaningful(t.raw(list[i])) { continue }
+        let inner = t.kid(list[i], .Expression)
+        return t.kind(list[i]) == Kind.JSXExpressionContainer && t.kind(inner) == Kind.JSXEmptyExpression && t.has_ignore_comment(inner)
+    }
+    false
+}
+
+/// Whether `{` stays next to what is in it.
+priv fn Tree.is_jsx_inline(t: Tree, id: u32, parent: u32) -> bool {
+    let kind = t.kind(id)
+    if kind == Kind.JSXEmptyExpression { return true }
+    if t.has_comment(id, 0) { return false }
+    match kind {
+        .ArrayExpression | .ObjectExpression | .ArrowFunctionExpression | .FunctionExpression | .TemplateLiteral | .TaggedTemplateExpression => true
+        .AwaitExpression => t.is_jsx_inline(t.kid(id, .Argument), id) || t.kind(t.kid(id, .Argument)) == Kind.JSXElement
+        .ConditionalExpression | .BinaryExpression | .LogicalExpression => t.kind(parent).is_jsx_element()
+        _ => t.kind(t.strip_chain(id)) == Kind.CallExpression
+    }
+}
+
+// ---- Tags ----
+
+priv fn Printer.jsx_attribute(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let name = p.print(t, t.kid(id, .Name))?
+    let value = t.kid(id, .Value)
+    if value == 0 { return name }
+    let doc = EMPTY
+    if t.kind(value) == Kind.StringLiteral {
+        let raw = t.raw(value)
+        let text = raw[1..raw.len() - 1].clone().replace("&apos;", "'").replace("&quot;", "\"")
+        let quote = preferred_quote(text, p.o.jsx_single_quote)
+        let quoted_ = if quote == '"' { "\"${text.replace("\"", "&quot;")}\"" } else { "'${text.replace("'", "&apos;")}'" }
+        doc = p.verbatim(quoted_)
+        doc = p.with_comments(t, value, doc)
+    } else {
+        doc = p.print(t, value)?
+    }
+    p.cat([name, p.s("="), doc])
+}
+
+/// Whether the value of an attribute is a string, over several lines when `broken`.
+priv fn Tree.has_string_value(t: Tree, attribute: u32, broken: bool) -> bool {
+    let value = t.kid(attribute, .Value)
+    t.kind(attribute) == Kind.JSXAttribute && t.kind(value) == Kind.StringLiteral && t.raw(value).contains("\n") == broken
+}
+
+priv fn Printer.jsx_opening(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let name = t.kid(id, .Name)
+    let types = t.kid(id, .TypeArguments)
+    let list = t.all(id, .Attributes)
+    let closes = t.has(id, SELF_CLOSING)
+    let has_comments = t.has_comment(name, 0) || (types != 0 && t.has_comment(types, 0))
+    if closes && list.len() == 0 && !has_comments { return p.cat([p.s("<"), p.print(t, name)?, p.print(t, types)?, p.s(" />")]) }
+    if list.len() == 1 && !has_comments && t.has_string_value(list[0], false) && !t.has_comment(list[0], 0) {
+        return p.group(p.cat([p.s("<"), p.print(t, name)?, p.print(t, types)?, p.s(" "), p.print(t, list[0])?, p.s(if closes { " />" } else { ">" })]))
+    }
+    let breaks = false
+    let gap = if p.o.single_attribute_per_line && list.len() > 1 { HARDLINE } else { LINE }
+    let parts: Vec<u32> = []
+    for i in 0..list.len() {
+        if t.has_string_value(list[i], true) { breaks = true }
+        if i > 0 && t.is_next_line_empty(list[i - 1]) {
+            parts.push(HARDLINE)
+            parts.push(HARDLINE)
+        } else {
+            parts.push(gap)
+        }
+        parts.push(p.print(t, list[i])?)
+    }
+    let end = EMPTY
+    if closes {
+        end = p.cat([LINE, p.s("/>")])
+    } else {
+        let same_line = (list.len() == 0 && !has_comments) || (p.o.bracket_same_line && (!has_comments || list.len() > 0) && !(list.len() > 0 && t.has_comment(list[list.len() - 1], TRAILING)))
+        end = p.cat([if same_line { EMPTY } else { SOFTLINE }, p.s(">")])
+    }
+    p.d.group_with(p.cat([p.s("<"), p.jsx_name(t, id)?, p.print(t, types)?, p.indent(p.cat(parts)), end]), breaks, 0)
+}
+
+/// `printJsxElementName`
+priv fn Printer.jsx_name(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let name = t.kid(id, .Name)
+    let doc = p.print(t, name)?
+    if t.has_comment(name, LEADING | LINES) { return p.cat([p.indent(p.cat([HARDLINE, doc])), if t.kind(id) == Kind.JSXClosingElement { HARDLINE } else { EMPTY }]) }
+    if t.has_comment(name, LEADING | BLOCK) { return p.cat([p.s(" "), doc]) }
+    doc
+}
+
+/// `maybeWrapJsxElementInParens`
+priv fn Printer.jsx_in_parentheses(mut p: Printer, t: Tree, id: u32, doc: u32) -> u32 {
+    let up = t.parent(id)
+    match t.kind(up) {
+        .ArrayExpression | .JSXAttribute | .JSXElement | .JSXExpressionContainer | .JSXFragment | .ExpressionStatement | .NewExpression | .CallExpression | .ConditionalExpression => { return doc }
+        _ => {}
+    }
+    // `{list.map((a) => <A />)}`
+    let breaks = false
+    if t.key(id) == Key.Body && t.kind(up) == Kind.ArrowFunctionExpression && t.key(up) == Key.Arguments {
+        let call = t.parent(up)
+        if t.kind(call) == Kind.CallExpression && t.key(call) == Key.Expression {
+            let around = t.parent(call)
+            if t.kind(around) == Kind.ChainExpression && t.key(around) == Key.Expression { around = t.parent(around) }
+            breaks = t.kind(around) == Kind.JSXExpressionContainer
+        }
+    }
+    let open = EMPTY
+    let close = EMPTY
+    if !p.needs_parentheses(t, id) {
+        open = p.d.if_break(p.s("("), EMPTY)
+        close = p.d.if_break(p.s(")"), EMPTY)
+    }
+    p.d.group_with(p.cat([open, p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, close]), breaks, 0)
+}
+
+// ---- Elements ----
+
+/// A child of an element: a node, or text. `{" "}` is the text " ".
+priv struct Child {
+    id: u32
+    is_text: bool
+    text: str
+}
+
+pub fn Tree.is_jsx_space(t: Tree, id: u32) -> bool {
+    let inner = t.kid(id, .Expression)
+    t.kind(id) == Kind.JSXExpressionContainer && t.kind(inner) == Kind.StringLiteral && t.raw(inner) is "' '" | "\" \"" && !t.has_comment(inner, 0)
+}
+
+/// Whether an element has no closing tag.
+priv fn Tree.is_self_closing(t: Tree, id: u32) -> bool { t.kind(id) == Kind.JSXElement && t.kid(id, .ClosingElement) == 0 }
+
+priv fn Printer.jsx_element(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let is_element = t.kind(id) == Kind.JSXElement
+    let list = t.all(id, .Children)
+    let opening = t.kid(id, if is_element { Key.OpeningElement } else { Key.OpeningFragment })
+    let open = p.print(t, opening)?
+    let close = p.print(t, t.kid(id, if is_element { Key.ClosingElement } else { Key.ClosingFragment }))?
+    if is_element && (list.len() == 0 || (list.len() == 1 && t.kind(list[0]) == Kind.JSXText && !is_meaningful(t.raw(list[0])))) { return p.cat([open, close]) }
+    if list.len() == 1 && t.kind(list[0]) == Kind.JSXExpressionContainer && t.kind(t.kid(list[0], .Expression)) is .TemplateLiteral | .TaggedTemplateExpression { return p.cat([open, p.print(t, list[0])?, close]) }
+    let kids: Vec<Child> = []
+    let has_text = false
+    let has_element = false
+    let expressions: u32 = 0
+    for one in list {
+        let is_space = t.is_jsx_space(one)
+        let is_text = is_space || t.kind(one) == Kind.JSXText
+        let text = if is_space { " " } else { t.raw(one).clone() }
+        if is_text && is_meaningful(text) { has_text = true }
+        if t.kind(one).is_jsx_element() { has_element = true }
+        if !is_text && t.kind(one) == Kind.JSXExpressionContainer { expressions += 1 }
+        kids.push(Child { id: one, is_text, text: move text })
+    }
+    let breaks = p.d.will_break(open) || has_element || expressions > 1 || (is_element && t.all(opening, .Attributes).len() > 1)
+    let raw_space = p.s(if p.o.single_quote { "{' '}" } else { "{\" \"}" })
+    let space = p.d.if_break(p.cat([raw_space, SOFTLINE]), p.s(" "))
+    let is_fbt = is_element && t.raw(t.kid(opening, .Name)) == "fbt"
+    let children = p.jsx_children(t, kids, space, is_fbt)?
+    clean_children(mut children, space, has_text)
+
+    // As the element is over several lines: blanks that would get lost are written `{" "}`.
+    let lines: Vec<u32> = [EMPTY]
+    for i in 0..children.len() {
+        let child = children[i]
+        if child == space {
+            if i == 1 && (p.d.only_text(children[0]) ?? "-") == "" {
+                if children.len() == 2 {
+                    p.add_to_last(mut lines, raw_space)
+                    continue
+                }
+                lines.push(p.cat([raw_space, HARDLINE]))
+                lines.push(EMPTY)
+                continue
+            }
+            if i + 1 == children.len() || (i >= 2 && children[i - 1] == EMPTY && children[i - 2] == HARDLINE) {
+                p.add_to_last(mut lines, raw_space)
+                continue
+            }
+        }
+        if i % 2 == 0 {
+            p.add_to_last(mut lines, child)
+        } else {
+            lines.push(child)
+            lines.push(EMPTY)
+        }
+        if p.d.will_break(child) { breaks = true }
+    }
+    let content = if has_text { p.d.fill(lines) } else { p.d.group_with(p.cat(lines), true, 0) }
+    let broken = p.group(p.cat([open, p.indent(p.cat([HARDLINE, content])), HARDLINE, close]))
+    if breaks { return broken }
+    let flat = p.group(p.cat([open, p.cat(children), close]))
+    p.d.conditional_group([flat, broken])
+}
+
+/// `parts.push([parts.pop(), doc])`
+priv fn Printer.add_to_last(mut p: Printer, mut parts: Vec<u32>, doc: u32) {
+    let last = parts.len() - 1
+    parts[last] = p.cat([parts[last], doc])
+}
+
+/// Takes out lines that say the same twice, and those at both ends.
+priv fn clean_children(mut list: Vec<u32>, space: u32, has_text: bool) {
+    let i = list.len().to_i64() - 2
+    while i >= 0 {
+        let at = i.to_u64()
+        let a = list[at]
+        let b = list[at + 1]
+        let c = if at + 2 < list.len() { list[at + 2] } else { NOT_YET }
+        i -= 1
+        if a == EMPTY && b == EMPTY {
+            cut(mut list, at)
+            continue
+        }
+        if b != EMPTY { continue }
+        let line = a == SOFTLINE || a == HARDLINE
+        if (a == HARDLINE && c == HARDLINE && has_text) || (line && c == space) || (a == space && c == space) || (a == SOFTLINE && c == HARDLINE) || (a == HARDLINE && c == SOFTLINE) {
+            cut(mut list, at)
+        } else if a == space && (c == SOFTLINE || c == HARDLINE) {
+            cut(mut list, at + 1)
+        }
+    }
+    while list.len() > 0 && is_line_or_empty(list[list.len() - 1]) { list.truncate(list.len() - 1) }
+    while list.len() > 1 && is_line_or_empty(list[0]) && is_line_or_empty(list[1]) {
+        cut(mut list, 0)
+    }
+}
+
+/// Takes out two.
+priv fn cut(mut list: Vec<u32>, at: u64) {
+    for i in at..list.len() - 2 { list[i] = list[i + 2] }
+    list.truncate(list.len() - 2)
+}
+
+priv fn is_line_or_empty(doc: u32) -> bool { doc == EMPTY || doc == LINE || doc == HARDLINE || doc == SOFTLINE }
+
+/// `text.split(/([ \n\r\t]+)/)`: words at even places, the blanks between at odd ones.
+priv fn split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let white = false
+    for i in 0..text.len() {
+        if is_jsx_white(text.byte(i)) == white { continue }
+        out.push(text[from..i].clone())
+        from = i
+        white = !white
+    }
+    out.push(text[from..].clone())
+    if white { out.push("") }
+    out
+}
+
+/// The first word of a text.
+priv fn first_word(text: str) -> str {
+    let from: u64 = 0
+    while from < text.len() && is_jsx_white(text.byte(from)) { from += 1 }
+    let end = from
+    while end < text.len() && !is_jsx_white(text.byte(end)) { end += 1 }
+    text[from..end].clone()
+}
+
+/// What `fill` takes: a child at every even place, and what is between two at the odd ones.
+priv fn Printer.jsx_children(mut p: Printer, t: Tree, kids: [Child], space: u32, is_fbt: bool) -> Vec<u32> fails { Stop } {
+    let parts: Vec<u32> = [EMPTY]
+    for k in 0..kids.len() {
+        let closed_by_next = k + 1 < kids.len() && !kids[k + 1].is_text && t.is_self_closing(kids[k + 1].id)
+        if !kids[k].is_text {
+            let doc = p.print(t, kids[k].id)?
+            p.add_to_last(mut parts, doc)
+            if k + 1 < kids.len() && kids[k + 1].is_text && is_meaningful(kids[k + 1].text) {
+                push_line(mut parts, no_space(is_fbt, first_word(kids[k + 1].text), t.is_self_closing(kids[k].id)))
+            } else {
+                push_line(mut parts, HARDLINE)
+            }
+            continue
+        }
+        let text = kids[k].text.clone()
+        if !is_meaningful(text) {
+            // One empty line stays, but not between texts.
+            let count: u32 = 0
+            let bytes: [u8] = text
+            for c in bytes {
+                if c == '\n' { count += 1 }
+            }
+            if count > 1 { push_line(mut parts, HARDLINE) }
+            continue
+        }
+        let words = split_words(text)
+        let from: u64 = 0
+        let end = words.len()
+        if words[0] == "" {
+            if words[1].contains("\n") {
+                let last = words[end - 1] == ""
+                // The blanks at the end of the text, when they stay on the line.
+                let alone = last && !words[end - 2].contains("\n")
+                push_line(mut parts, with_space(is_fbt, words[2], closed_by_next && !alone))
+            } else {
+                push_line(mut parts, space)
+            }
+            from = 2
+        }
+        let after: Option<bool> = .None
+        if end > from && words[end - 1] == "" {
+            end -= 1
+            if end > from {
+                end -= 1
+                after = .Some(words[end].contains("\n"))
+            }
+        }
+        if end == from { continue }
+        for i in from..end {
+            if (i - from) % 2 == 1 {
+                push_line(mut parts, LINE)
+            } else {
+                let word = p.s(words[i])
+                p.add_to_last(mut parts, word)
+            }
+        }
+        let last = words[end - 1].clone()
+        match after {
+            .Some(true) => push_line(mut parts, with_space(is_fbt, last, closed_by_next))
+            .Some(false) => push_line(mut parts, space)
+            .None => push_line(mut parts, no_space(is_fbt, last, closed_by_next))
+        }
+    }
+    parts
+}
+
+priv fn push_line(mut parts: Vec<u32>, doc: u32) {
+    if doc == EMPTY { return }
+    parts.push(doc)
+    parts.push(EMPTY)
+}
+
+/// `separatorNoWhitespace`; `closes` when an element without a closing tag is next to it.
+priv fn no_space(is_fbt: bool, word: str, closes: bool) -> u32 { if is_fbt { EMPTY } else if closes && js_len(word) != 1 { HARDLINE } else { SOFTLINE } }
+
+/// `separatorWithWhitespace`
+priv fn with_space(is_fbt: bool, word: str, closes: bool) -> u32 { if !is_fbt && js_len(word) == 1 && !closes { SOFTLINE } else { HARDLINE } }

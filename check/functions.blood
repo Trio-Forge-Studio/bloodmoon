@@ -60,6 +60,10 @@ pub struct Functions {
     pub asks: Vec<Ask> = []
     /// Those before this place are asked for anew.
     pub asks_from: u64 = 0
+    /// Declarations whose values were not read yet, only what they give.
+    pub skimmed: Set<u32> = Set.new()
+    /// Functions being read now though nothing asks what they return.
+    pub unasked: Vec<u32> = []
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -73,6 +77,8 @@ pub struct Functions {
     pub raw_defaults: Map<u32, (u32, u32)> = Map.new()
     /// Types that hold a promise of themselves, once that was said.
     pub own_promises: Set<u32> = Set.new()
+    /// Unions with members that no promise can settle to, once that was said.
+    pub half_settled: Set<u32> = Set.new()
     /// By parameter: the names of its pattern that its default asks for.
     pub circled: Map<u32, Vec<u32>> = Map.new()
     /// By object literal: the type its context wants, and its own.
@@ -130,7 +136,8 @@ pub fn Checker.self_typed(mut c: Checker, sym: u32) {
 /// The type of a variable's initializer. `.None` when it depends on the variable.
 pub fn Checker.initial(mut c: Checker, a: syntax.Ast, name: u32, init: u32) -> Option<u32> {
     if !c.ask(a.parent(name)) { return .None }
-    let ty = c.expr(a, init, c.source_want(a, name, init))
+    let quick = c.skimmed(a, a.parent(name), init)
+    let ty = if quick is .Some(told) { told } else { c.expr(a, init, c.source_want(a, name, init)) }
     if c.answered() { return .Some(ty) }
     for sym in c.names_of(a, name) { c.self_typed(sym) }
     .None
@@ -159,6 +166,7 @@ pub fn Checker.told_early(mut c: Checker, a: syntax.Ast, decl: u32, root: u32) -
     // A default may read the names before it in its pattern.
     if from == NO_NODE || !c.ask(if decl == root { from } else { decl }) { return .None }
     let whole = c.quick_type(a, from)
+    if whole is .None { whole = c.told_by_callee(a, root, from) }
     let ty = if whole is .Some(own) { if plain { own } else { c.given_type(a, decl, .None) } } else { ANY }
     if !c.answered() || whole is .None { return .None }
     let kept = if fixed { ty } else { c.t.widen(ty) }
@@ -390,7 +398,7 @@ pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) 
         let calls = [s for s in c.calls_of(a, part) if c.has_rest(s) || c.param_count(s) >= takes]
         // Overloads ask nothing where parameters may stay without a type.
         if calls.len() == 0 || (calls.len() > 1 && c.loose_any) { continue }
-        let sig = if calls.len() == 1 { calls[0] } else { c.either_sig(a, calls) }
+        let .Some(sig) = c.either_sig(a, calls) else { continue }
         if found.len() > 0 && c.same_sig(a, found[0], sig, false, true, true) == NO { return .None }
         found.push(sig)
     }
@@ -405,8 +413,15 @@ pub fn Checker.asked_sig(mut c: Checker, a: syntax.Ast, func: u32, wanted: u32) 
 }
 
 /// One signature for a function that must do for all of `sigs`: each parameter takes what
-/// any of them passes.
-priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> u32 {
+/// any of them passes. There is none when their type parameters differ.
+priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, given: Vec<u32>) -> Option<u32> {
+    if given.len() == 1 { return .Some(given[0]) }
+    let formal = c.t.sigs[given[0]].type_params.clone()
+    let sigs: Vec<u32> = [given[0]]
+    for sig in given[1..] {
+        let .Some(same) = c.in_params_of(a, sig, given[0]) else { return .None }
+        sigs.push(same)
+    }
     let longest = sigs[0]
     for sig in sigs {
         if c.t.sigs[sig].params.len() > c.t.sigs[longest].params.len() { longest = sig }
@@ -422,7 +437,8 @@ priv fn Checker.either_sig(mut c: Checker, a: syntax.Ast, sigs: Vec<u32>) -> u32
     }
     out.ret = c.t.intersection(rets)
     out.guard = .None
-    c.t.sig(move out)
+    out.type_params = move formal
+    .Some(c.t.sig(move out))
 }
 
 /// The type of a function expression. Its bare parameters take their types from the
@@ -550,7 +566,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     c.f.made.insert(sig, Making { wanted: want, around, at: k, mode: c.i.mode & INFERRING })
     c.wait(id)
     // What it returns is part of what the call around it learns from it.
-    if ret is .None && model is .Some(_) && k is .Some(_) { let _ = c.ret_of(a, sig) }
+    if ret is .None && model is .Some(m) && k is .Some(_) {
+        let unasked = c.may_return_any(a, m)
+        if unasked { c.f.unasked.push(id) }
+        let _ = c.ret_of(a, sig)
+        if unasked { c.f.unasked.truncate(c.f.unasked.len() - 1) }
+    }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
     let ty = c.expando_function(a, id, sig) ?? c.t.callable([sig])
     if c.t.kinds[c.node_ty[id]] is .Object(shape) && c.t.shapes[shape].calls == [sig] { ty = c.node_ty[id] }
@@ -785,6 +806,7 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     }
     if c.t.sigs[sig].parts.len() > 0 { return c.any_ret(a, sig) }
     let func = c.t.sigs[sig].node
+    if c.is_asked(func) && c.told_return(a, func) is .Some(ty) { return ty }
     if !c.ask(func) { return ANY }
     // The body is checked for good later.
     let before = c.step_aside(a, sig)
@@ -1182,7 +1204,7 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     let running = c.funcs[top - 1].func
     if declared is .None && c.is_getter(a, running) && a.nodes[running].data is .Func { ret: .None, .. } {
         let member = if a.nodes[a.parent(running)].data is .Accessor { .. } { a.parent(running) } else { a.parent(a.parent(running)) }
-        if setter_type(a, member) is .Some(ty) { declared = .Some(c.type_node(a, ty)) }
+        if c.setter_type(a, member) is .Some(ty) { declared = .Some(c.type_node(a, ty)) }
     }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
