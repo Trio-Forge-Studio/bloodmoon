@@ -54,13 +54,15 @@ slowed rbxts-rs most, as it works on several cores, and hid that it is ahead.
 blood build --dev -o bloodmoon.exe            # or a release build, or any binary
 node benchmark/check.mjs                      # takes ./bloodmoon.exe (or ./bloodmoon)
 node benchmark/check.mjs --bloodmoon PATH     # another binary; also $BLOODMOON
-node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folder
+node benchmark/check.mjs --variants plain --keep   # one variant, and keep its project folders
+node benchmark/check.mjs --cores 2                 # another number of cores than 1 and 4
 ```
 
 It compiles the small game, plain and with Flamework 1.3.2, and compares every file Bloodmoon
 writes under `out/` and `include/` with what stock roblox-ts 3.0.0-dev-d850993 writes from the same
-project, byte for byte. It times nothing. It exits 0 when all is the same, and otherwise names each
-file that differs, with the first line that does.
+project, byte for byte. Each is built with `--cores 1` and with `--cores 4`, as how many Bloodmoon
+takes by itself depends on the system: one on Linux, four on Windows. It times nothing. It exits 0
+when all is the same, and otherwise names each file that differs, with the first line that does.
 
 It keeps what it needs in one folder per machine, shared by every checkout:
 `%LOCALAPPDATA%\bloodmoon-benchmark` on Windows, `~/.cache/bloodmoon-benchmark` elsewhere, or
@@ -71,7 +73,7 @@ It keeps what it needs in one folder per machine, shared by every checkout:
   the packages, which takes about a minute. The five latest are kept for each variant.
 - Each run assembles its projects there, with the packages hard-linked, and deletes them after.
 
-After the first run, a check takes a few seconds: two Bloodmoon builds. It needs Node and npm, and
+After the first run, a check takes a few seconds: four Bloodmoon builds. It needs Node and npm, and
 runs the same in Git Bash on Windows and on Linux.
 
 ## The game
