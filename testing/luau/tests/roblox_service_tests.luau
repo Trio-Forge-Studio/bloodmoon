@@ -5,6 +5,13 @@ local help = require("./roblox_world")
 local same, near, list, raises, run, world = help.same, help.near, help.list, help.raises, help.run, help.world
 local tests = {}
 
+tests["the place was never published"] = function()
+	local game = world().env.game
+	same(game.PlaceId, 0)
+	same(game.GameId, 0)
+	same(game.JobId, "")
+end
+
 -- HttpService -----------------------------------------------------------------------------------------------------
 
 tests["a GUID has the form of version 4 and comes once"] = function()
