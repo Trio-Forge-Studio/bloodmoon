@@ -31,8 +31,8 @@ pub struct Program {
     pub built: Option<Built> = .None
 }
 
-priv struct Reader {
-    ast: syntax.Ast
+pub struct Reader {
+    pub ast: syntax.Ast
     options: Config
     finder: Finder
     loader: library.Loader
@@ -40,19 +40,26 @@ priv struct Reader {
     seen: Set<str> = Set.new()
     /// Declaration files, which are parsed once the program's own are.
     later: Vec<str> = []
-    names: Names = Names {}
+    pub names: Names = Names {}
     /// By declaration file: what is in it.
-    held: Map<str, str> = Map.new()
+    pub held: Map<str, str> = Map.new()
     /// By file read: its place among `ast.files`.
     index: Map<str, u32> = Map.new()
+    /// The same of the files that were there before.
+    given: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
     /// The same of every `declare module` that adds to a module. It brings no file in.
-    additions: Vec<Link> = []
+    pub additions: Vec<Link> = []
     /// Whether what is being read is only there because its package is installed, and the files of which that
     /// is so.
-    is_spare: bool = false
+    pub is_spare: bool = false
     spare: Set<str> = Set.new()
+    /// Of these, the modules that say nothing to all, and what they ask for; see `quiet.blood`.
+    pub quiet: Map<str, Vec<str>> = Map.new()
+    /// Whether what is being followed is what one of them asks for, and what other files ask for.
+    is_quiet: bool = false
+    pub wanted: Set<str> = Set.new()
     problems: Problems = Problems {}
     /// By file: what a transformer made of it, to read instead.
     changed: Map<str, str> = Map.new()
@@ -62,13 +69,13 @@ priv struct Reader {
     /// Trees that were parsed before their turn.
     ahead: Trees = Trees {}
     leaving: Leaving = Leaving {}
-    copies: Copies = Copies {}
+    pub copies: Copies = Copies {}
 }
 
-priv struct Link {
-    from: str
+pub struct Link {
+    pub from: str
     name: str
-    to: Found
+    pub to: Found
 }
 
 /// Reads the files of `c` over `shared`, the declarations every file sees, which `loader` read.
@@ -79,6 +86,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let r = Reader { ast: move shared, options: c.clone(), finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead, leaving: move leaving }
     let given = r.loader.files.len()
     let shared_files = r.ast.files.len()
+    for at in 0..shared_files { r.given.insert(r.ast.files[at].path.clone(), at.to_u32()) }
     for f in c.files {
         let path = r.names.admit(f, .None)
         r.visit(path)?
@@ -98,19 +106,23 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             let f = r.loader.files[n].clone()
             n += 1
             // It is there already when it is also a file of the project.
-            if r.ast.files.any({ known => known.path == f.path }) { continue }
+            if r.index.contains(f.path) || r.given.contains(f.path) { continue }
             let at = r.parse(f.path, f.text, f.origin)?
             r.follow_declared(at)?
             continue
         }
         // Packages that nobody asked for so far come last: only then is it known which these are.
-        if known >= r.loader.modules.len() { break }
+        if known >= r.loader.modules.len() {
+            if r.wake()? { continue }
+            break
+        }
         let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known]), .None)
         known += 1
         r.is_spare = true
         r.visit(path)?
         r.is_spare = false
     }
+    r.add_quiet()?
     for one in r.additions {
         let to = one.to.clone()
         to.real = r.names.known(r.copies.one_of(to.real, to.shown))
@@ -139,12 +151,19 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let shown: Map<str, str> = Map.new()
     let asked: Map<str, u32> = Map.new()
+    // The links of a file mostly follow each other.
+    let from = std.u32.MAX
+    let specs: Vec<u32> = []
     for l in r.links {
         let at = r.index.lookup(l.from) ?? 0
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
         shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
         if asked.contains(l.to.real) { continue }
-        for s in r.ast.specs(at.to_u64()) {
+        if at != from {
+            specs = r.ast.specs(at.to_u64())
+            from = at
+        }
+        for s in specs {
             if r.ast.spec_text(s) != l.name { continue }
             asked.insert(l.to.real.clone(), s)
             break
@@ -184,7 +203,7 @@ priv fn is_json(path: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Adds the file at `path` without its tree. Its text may be missing when it has no references.
-priv fn Reader.leave(mut r: Reader, path: str, text: str, origin: syntax.Origin, names: Vec<str>) -> u64 fails { Refused } {
+pub fn Reader.leave(mut r: Reader, path: str, text: str, origin: syntax.Origin, names: Vec<str>) -> u64 fails { Refused } {
     r.ast = syntax.leave_file(std.mem.replace(mut r.ast, syntax.Ast.new()), path, text, origin, names.clone()) catch { syntax.Syntax { text: why, .. } => fail stop(why) }
     r.index.insert(path.clone(), (r.ast.files.len() - 1).to_u32())
     r.ast.files.len() - 1
@@ -298,14 +317,19 @@ priv fn Reader.note_additions(mut r: Reader, at: u64) needs { std.sys.Fs } {
 
 /// Finds and reads the modules the file at `path` names.
 priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) needs { std.sys.Fs } fails { Refused } {
+    let is_quiet = r.is_quiet
     for one in names {
         let .Some(to) = r.finder.find_in(path, one.0) else { continue }
         // What nobody uses does not have to be right.
         if r.is_spare && to.real.ends_with(".json") && !is_json(to.real) { continue }
         to.real = r.names.admit(r.copies.one_of(to.real, to.shown), .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
         r.links.push(Link { from: path.clone(), name: one.0.clone(), to: to.clone() })
+        if !is_quiet { let _ = r.wanted.insert(to.real.clone()) }
+        // A source file that it leads to is none.
+        r.is_quiet = is_quiet && to.real.ends_with(".d.ts")
         r.visit(to.real)?
     }
+    r.is_quiet = is_quiet
 }
 
 /// Reads what the modules import that file `at`, which every file sees, declares.
@@ -318,15 +342,27 @@ priv fn Reader.follow_declared(mut r: Reader, at: u64) needs { std.sys.Fs } fail
 
 priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     let text = r.held.lookup(path) ?? ""
-    let own = library.is_module(text)
     // The library's own files may be there already.
-    for i in 0..r.ast.files.len() {
-        if r.ast.files[i].path == path {
-            r.index.insert(path.clone(), i.to_u32())
-            return
-        }
+    if r.index.contains(path) { return }
+    if r.given.lookup(path) is .Some(at) {
+        r.index.insert(path.clone(), at)
+        return
     }
     r.is_spare = r.spare.contains(path)
+    // With `declaration`, a type can be named by any module that exports it.
+    if r.is_spare && !r.options.declares() && !r.wanted.contains(path) && quiet_names(text) is .Some(names) {
+        r.quiet.insert(path.clone(), names.clone())
+        r.is_quiet = true
+        r.follow(path, [(n.clone(), 0, 0) for n in names])?
+        r.is_quiet = false
+        r.is_spare = false
+        return
+    }
+    r.open(path, text, library.is_module(text))?
+}
+
+/// Adds the declaration file at `path` with its tree, and follows what it asks for.
+pub fn Reader.open(mut r: Reader, path: str, text: str, own: bool) needs { std.sys.Fs } fails { Refused } {
     // Nothing that the project uses leads to it, and it says nothing to all: what cannot be read of it is left out.
     if r.is_spare && own && !says_to_all(text) && (try syntax.parse_as(syntax.Ast.new(), path, text, .Package)) is .Err(_) {
         r.is_spare = false
