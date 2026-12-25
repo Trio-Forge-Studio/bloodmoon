@@ -159,6 +159,10 @@ do for the next one, and to say the same.
 `node golden/rebuild.mjs ./bloodmoon.exe` holds that such a build leaves what a full one does, after
 random edits to the projects of `golden/projects`. Run it when you change `project/`.
 
+`node golden/back.mjs ./bloodmoon.exe` holds that one can go from roblox-ts to Bloodmoon and back in the
+same folder: `project/info.blood` has roblox-ts forget the build it noted in its `.rbxtsc.tsbuildinfo`
+once Bloodmoon has changed the output.
+
 ### Watching
 
 `project.keep_building` in `project/watch.blood` is `-w`. Each round is a build like any other, but
