@@ -1,0 +1,52 @@
+namespace lint
+
+/// `@typescript-eslint/require-await`: an `async` function that waits for nothing and gives no promise.
+priv fn require_await(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let .Func { kind, params, mods, body: .Some(body), .. } = a.nodes[id].data else { return }
+    if !mods.is_async { return }
+    let is_block = a.nodes[body].data is .Block(_)
+    if a.nodes[body].data is .Block(stmts) && stmts.len() == 0 { return }
+    if kind == syntax.FuncKind.Arrow {
+        if !is_block && is_promised(mut c, a, body) { return }
+        // The real rule takes a parameter that is a promise for something that is waited for.
+        for p in params { if takes_promise(mut c, a, p) { return } }
+    }
+    for child in a.children(id) { if waits_for(mut c, a, child) { return } }
+    let name = known_name(a, id)
+    let place = function_head(a, id)
+    let first = std.text.ascii_upper_str(name[..1].clone())
+    let rest = name[1..].clone()
+    l.report_at(place.0, place.1, "$first$rest has no 'await' expression.", .None)
+}
+
+/// Whether `id` or what it holds, in the same function, waits for a promise, returns one or yields one.
+priv fn waits_for(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Func { .. } => { return false }
+        .Unary { op: .Await, .. } => { return true }
+        .Return(.Some(value)) => { if is_promised(mut c, a, value) { return true } }
+        .Yield { expr: .Some(value), all } => {
+            if !all {
+                if is_promised(mut c, a, value) { return true }
+            } else if type_at(c, a, bare(a, value)) is .Some(ty) {
+                for part in c.t.parts(ty) {
+                    if is_builtin(mut c, a, part, ["AsyncIterable", "AsyncIterableIterator", "AsyncIteratorObject", "AsyncGenerator"]) { return true }
+                }
+            }
+        }
+        _ => {}
+    }
+    for child in a.children(id) { if waits_for(mut c, a, child) { return true } }
+    false
+}
+
+priv fn is_promised(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let .Some(ty) = type_at(c, a, bare(a, id)) else { return false }
+    is_thenable(mut c, a, ty)
+}
+
+priv fn takes_promise(mut c: check.Checker, a: syntax.Ast, param: u32) -> bool {
+    let .Param { name, .. } = a.nodes[param].data else { return false }
+    let ty = if a.nodes[name].data is .Ident(_) { c.symbol_type(a, c.b.of[name]) } else { c.node_ty[name] }
+    is_thenable(mut c, a, ty)
+}

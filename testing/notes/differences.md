@@ -12,6 +12,8 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 - A method can be spied on again after `mockRestore`.
 - An argument that is `undefined` is `nil` in `mock.calls`. Jest on Roblox puts a value of its own there.
 - `expect.extend` of TestEZ works from TypeScript. On Roblox the call that roblox-ts writes adds nothing.
+- `expect(x).to.be.a(name)` takes what `type` gives and what `typeof` gives. Roblox's TestEZ asks `type` alone, `@rbxts/testez`
+  `typeof` alone: a Vector2 is "userdata" to the one and "Vector2" to the other. `never` fails only when both would.
 - The hooks of a TestEZ block in which every test is skipped do not run, so they cannot fail.
 - A module that fails to load gives its own error to all who require it. Roblox says "Requested module experienced an
   error while loading" to them, which matters to a test that looks at that text.
@@ -46,5 +48,5 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 ## Time
 
 The time of a test is not real: `task.wait(5)` takes none. `os.clock()` moves only a little while code runs, so a test
-of how fast something is says nothing here. A loop that never waits and never ends cannot be stopped by a timeout,
-here or on Roblox.
+of how fast something is says nothing here. A loop that never waits and never ends is stopped after ten real seconds, as
+on Roblox. Its test fails with the line, and the others go on.

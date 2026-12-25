@@ -4,9 +4,8 @@ import starlight from "@astrojs/starlight";
 import { darkTheme, lightTheme } from "./src/lib/code-themes.mjs";
 import noPlumbing from "./src/lib/no-plumbing.mjs";
 
-// The address the site will live at, once the owner picks one. Only used for absolute links
-// such as the social preview; the site works anywhere without it.
-const site = process.env.SITE_URL || undefined;
+// The address the site lives at, for absolute links such as the social preview. SITE_URL names another.
+const site = process.env.SITE_URL || "https://bloodmoon-rbx.dev";
 
 /** @param {string} label @param {string} slug */
 const page = (label, slug) => ({ label, slug: `docs/${slug}` });
@@ -31,12 +30,8 @@ export default defineConfig({
 				{ tag: "link", attrs: { rel: "icon", href: "/favicon.ico", sizes: "32x32" } },
 				{ tag: "link", attrs: { rel: "apple-touch-icon", href: "/apple-touch-icon.png" } },
 				{ tag: "meta", attrs: { name: "theme-color", content: "#0b0909" } },
-				...(site
-					? [
-							{ tag: /** @type {const} */ ("meta"), attrs: { property: "og:image", content: new URL("/social-preview.png", site).href } },
-							{ tag: /** @type {const} */ ("meta"), attrs: { name: "twitter:card", content: "summary_large_image" } },
-						]
-					: []),
+				{ tag: "meta", attrs: { property: "og:image", content: new URL("/social-preview.png", site).href } },
+				{ tag: "meta", attrs: { name: "twitter:card", content: "summary_large_image" } },
 			],
 			disable404Route: true,
 			lastUpdated: false,
@@ -79,7 +74,7 @@ export default defineConfig({
 					label: "Getting started",
 					items: [
 						page("Introduction", "introduction"),
-						page("Installation", "installation"),
+						page("Install", "installation"),
 						page("Your first project", "first-project"),
 						page("Moving from roblox-ts", "from-roblox-ts"),
 					],

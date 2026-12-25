@@ -4,6 +4,9 @@
 local FRAME = 1 / 60
 -- A reading of the clock moves it, so that `while os.clock() < limit do end` ends.
 local READING = 1e-6
+-- What `os.clock` says at first. Roblox counts from a moment long before the program: one that begins with "never happened yet"
+-- as 0 and asks how long ago that was, as `debounce` does, must not take it for a moment ago.
+local LONG_AGO = 10000
 -- The least a `wait()` takes, from Roblox's documentation.
 local LEGACY_LEAST = 0.029
 -- Roblox stops signals that fire each other at this depth when they are deferred.
@@ -40,7 +43,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 
 	local function read(): number
 		readings += 1
-		return now() + readings * READING
+		return LONG_AGO + now() + readings * READING
 	end
 
 	local function resume(thread: thread, ...: any)
@@ -51,8 +54,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 		end
 	end
 
-	-- The error is caught inside the thread, where its trace still is and nothing has changed the value: Lune's
-	-- `coroutine.resume` gives a text of its own in place of what was thrown.
+	-- The error is caught inside the thread, where its trace still is.
 	local function create(work: (...any) -> ...any): thread
 		return coroutine.create(function(...)
 			xpcall(work, function(thrown)
@@ -284,7 +286,7 @@ return function(report: (any, string) -> (), epoch: () -> number)
 	end
 
 	function clock.tick(): number
-		return started + read()
+		return started + read() - LONG_AGO
 	end
 
 	-- `run` at the end of this point of the frame. `what` names it when it goes too deep.

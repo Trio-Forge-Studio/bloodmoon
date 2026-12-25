@@ -59,8 +59,8 @@ test "all that a build writes without a pause is one change" {
         }
         // A file of no node is of no matter, unless a project file names its place.
         shown.with { mut s =>
-            assert !s.project.may_have("$dir/src/a.ts") && !s.project.may_have("$dir/outer")
-            for path in [dir.clone(), "$dir/later", "$dir/later/a.luau", "$dir/out/a", "$dir/default.project.json"] { assert s.project.may_have(path) }
+            assert !place.files.may_have(s.project.named, "$dir/src/a.ts") && !place.files.may_have(s.project.named, "$dir/outer")
+            for path in [dir.clone(), "$dir/later", "$dir/later/a.luau", "$dir/out/a", "$dir/default.project.json"] { assert place.files.may_have(s.project.named, path) }
         }
         std.sys.Fs.make_dir_all("$dir/later")?
         assert changed(.Some(["$dir/later"]), handed, shown, bell).is_new
@@ -89,5 +89,41 @@ test "what a build writes last is handed over, though nothing is read after it a
         assert is_rung(mut poll)?
         let (paths, build) = handed.with_mutex { mut h => h.take() }
         assert paths.len() == 2 && build == 2
+    }
+}
+
+test "the notes that a build writes for the next one are no part of what it hands over" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.sys.Fs.resolve(t.path())?.replace("\\", "/")
+        std.sys.Fs.make_dir_all("$dir/out")?
+        put("$dir/default.project.json", "{\"name\": \"g\", \"tree\": {\"$$path\": \"out\"}}")?
+        let shown = std.sync.Mutex.new(shown_in(dir)?)
+        defer { let _ = std.sync.Mutex.into_inner(move shown) }
+        let poll = std.sys.Poll.open()?
+        let bell = poll.waker(NEWS)?
+        defer std.sys.Waker.release(move bell)
+        let handed = std.sync.Shared.new_mutex<Handed>(Handed {})
+        defer std.sync.Shared.release_mutex(move handed)
+        // Whoever has read the project says what it has.
+        let _ = changed(.Some([]), handed, shown, bell)
+        assert !is_rung(mut poll)?
+        provide { Passing(handed.share(), bell.share()) } {
+            put("$dir/notes.clock", "1")?
+            let _ = std.sys.Fs.exists(dir)?
+            assert !is_rung(mut poll)?
+            for name in ["a", "b"] { put("$dir/out/$name.luau", "return 1")? }
+            let _ = std.sys.Fs.exists(dir)?
+            assert is_rung(mut poll)?
+            put("$dir/notes.files", "1")?
+            std.sys.Fs.remove("$dir/notes.clock")?
+        }
+        assert !is_rung(mut poll)?
+        assert changed(.Some([]), handed, shown, bell).is_new
+        shown.with { mut s =>
+            let .Some(all) = s.session.since(0) else { assert false; return }
+            assert all.len == 1 && all[0].build == 1 && all[0].added.len() == 2
+        }
     }
 }

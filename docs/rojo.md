@@ -54,11 +54,14 @@ of a change and files have stayed as they are for 10 ms, 50 ms when something is
 without one, for places the system cannot tell of.
 
 **`bloodmoon -w --serve`** (`live.blood`, `place/serve/live.blood`) is both programs in one, with `--port`, `--address` and
-`--allowed-hosts`. The compiler runs as it does without `--serve`, over a layer of `std.sys.Fs`, `Passing`, that notes the
-path of each file it opens to write. A build writes all its Luau in a row and then reads something, and that ends the
-row: the paths are handed over, and the thread of the door calls `changed` at once, without waiting for the system. So:
+`--allowed-hosts`. The compiler runs as it does without `--serve`, but each build over a layer of `std.sys.Fs`, `Passing`,
+that notes the path of each file it opens to write. The layer is not around the waiting: under one, Blood does not let
+the system tell of changes, and the compiler would ask for the time of every file again and again. A build writes all its
+Luau in a row and then reads something, and that ends the row: the paths are handed over, and the thread of the door calls
+`changed` at once, without waiting for the system. So:
 
 - What one build writes in a row is one message. Files that are only copied are written one by one, after the Luau, and may be more.
+- What it writes where the served project has nothing, as its notes for the next build, is not handed over.
 - What it removes goes with what it writes next, or when the system tells of it.
 - What the system tells of is not taken in while a row is being written, and takes along what is handed over.
 - The door is open from the start, so that a port that is taken is known before the first build, but nobody is answered until the project

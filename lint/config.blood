@@ -5,24 +5,52 @@ namespace lint
 ///     "lint": {
 ///         "rules": { "roblox-ts/no-null": "off", "roblox-ts/no-any": ["warn", { "fixToUnknown": true }] },
 ///         "ignores": ["src/generated/**"],
-///         "recommended": true
+///         "recommended": true,
+///         "reportUnusedDisableDirectives": "warn"
 ///     }
 ///
-/// A rule that `rules` does not name is as eslint-plugin-roblox-ts recommends it, or off when
-/// `recommended` is false.
+/// A rule that `rules` does not name is as `lint/presets.blood` has it, or off when `recommended` is
+/// false.
 pub struct Config {
+    /// The rules that a preset or the settings name, also those that are off: ESLint asks them in the
+    /// order they were first named, whatever switches them on.
     pub active: Vec<Active>
     /// What to tell the user, one line each: rules that ESLint may have and that are not here.
     pub notes: Vec<str> = []
     /// Patterns of files to leave alone, from the folder of the settings, as parts of paths.
     priv ignores: Vec<Vec<str>> = []
     priv dir: str = ""
+    /// What the project says of npm scopes, which is no setting of the linter's own.
+    pub scopes: Scopes = Scopes {}
+    /// How much a comment matters that silences nothing.
+    pub unused: Level = .Warn
+    /// Whether rules are asked for that ESLint may have and that are not here.
+    pub lacks: bool = false
 }
 
 /// The rules as they are without any settings.
-pub fn usual() -> Config { Config { active: usual_rules() } }
+pub fn usual() -> Config { Config { active: usual_rules(), lacks: presets_lack() } }
 
-priv fn usual_rules() -> Vec<Active> { [Active { rule: r, level: r.about().usual } for r in RULES if r.about().usual != Level.Off] }
+/// Whether a preset has a rule on that is not here yet.
+priv fn presets_lack() -> bool {
+    for (name, level) in PRESETS {
+        if level != Level.Off && is_elsewhere(name) { return true }
+    }
+    false
+}
+
+/// Whether the rule `name` is not here, and may find something in code that compiles.
+priv fn is_elsewhere(name: str) -> bool { rule_named(name) is .None && !is_needless(name) }
+
+priv fn usual_rules() -> Vec<Active> {
+    let out: Vec<Active> = []
+    for (name, level) in PRESETS {
+        let .Some(rule) = rule_named(name) else { continue }
+        let is_refused = rule.about().refused
+        out.push(Active { rule, level: if is_refused { Level.Off } else { level }, quiet: is_refused && level != Level.Off })
+    }
+    out
+}
 
 pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
     let .Some(own) = s.section("lint") else { return usual() }
@@ -43,14 +71,25 @@ pub fn config_of(s: settings.Settings) -> Config fails { settings.Bad } {
                 let .Some(on) = v.as_bool() else { fail wrong(s, "\"recommended\" is neither true nor false") }
                 recommended = on
             }
+            "reportUnusedDisableDirectives" => {
+                let given: Option<Level> = if v.as_bool() is .Some(on) { .Some(if on { Level.Warn } else { Level.Off }) } else { level_of(v) }
+                let .Some(level) = given else { fail wrong(s, "\"reportUnusedDisableDirectives\" needs \"off\", \"warn\" or \"error\"") }
+                config.unused = level
+            }
             _ => fail wrong(s, "\"lint\" has no setting \"$name\"")
         }
     }
-    if recommended { config.active = usual_rules() }
+    if recommended {
+        config.active = usual_rules()
+        config.lacks = presets_lack()
+    }
     for (name, v) in rules {
         let .Some(rule) = rule_named(name) else {
             // Settings may come from an ESLint configuration, which names rules of any plugin.
-            if !is_needless(name) { config.notes.push("${s.path}: there is no rule \"$name\"") }
+            if !is_needless(name) {
+                config.notes.push("${s.path}: there is no rule \"$name\"")
+                if level_of(v) != .Some(.Off) { config.lacks = true }
+            }
             continue
         }
         config.active = set(move config.active, rule, v) catch { Unclear { text } => fail wrong(s, "\"$name\" $text") }
@@ -71,36 +110,81 @@ priv fn set(move active: Vec<Active>, rule: Rule, v: std.json.Value) -> Vec<Acti
         if v.at_view(0) is .Some(first) { given = first.to_owned() }
     }
     let .Some(level) = level_of(given) else { fail Unclear { text: "needs \"off\", \"warn\" or \"error\"" } }
+    let at = active.find_index({ one => one.rule == rule })
     let options: Vec<std.json.Value> = []
-    if !v.is_array() || v.len() < 2 {
-        // A level alone leaves the options that were given before.
-        for one in active {
-            if one.rule == rule { options = one.options.clone() }
-        }
-    }
+    // A level alone leaves the options that were given before.
+    if (!v.is_array() || v.len() < 2) && at is .Some(i) { options = active[i].options.clone() }
     for i in 1..std.num.max(v.len(), 1) {
         if !v.is_array() { break }
         let .Some(more) = v.at_view(i) else { break }
         if more.as_str() is .Some(word) {
             if !rule.about().words.contains(word) { fail Unclear { text: "has no option \"$word\"" } }
         } else if more.is_object() {
-            for (name, _) in settings.entries(more) {
-                if !rule.about().options.contains(name) { fail Unclear { text: "has no option \"$name\"" } }
-            }
+            for (name, value) in settings.entries(more) { check_option(rule.about(), name, value)? }
         } else {
             fail Unclear { text: "takes words and an object as options" }
         }
         options.push(more.to_owned())
     }
-    let out: Vec<Active> = []
-    for r in RULES {
-        if r == rule {
-            if level != Level.Off { out.push(Active { rule, level, options: options.clone() }) }
-            continue
+    let out = move active
+    let now = Active { rule, level, options: move options }
+    if at is .Some(i) { out[i] = move now } else { out.push(move now) }
+    out
+}
+
+/// Refuses an option that the rule does not have, or a value that it does not take.
+priv fn check_option(rule: About, name: str, value: std.json.Value) fails { Unclear } {
+    if value.is_object() && rule.options.any({ o => o.starts_with("${name}.") }) {
+        for (inner, v) in settings.entries(value) { check_option(rule, "${name}.$inner", v)? }
+        return
+    }
+    if !rule.options.contains(name) { fail Unclear { text: "has no option \"$name\"" } }
+    for (option, words) in rule.texts {
+        if option != name { continue }
+        if value.as_str() is .Some(word) && words.contains(word) { return }
+        if rule.or_flags.contains(name) && value.as_bool() is .Some(_) { return }
+        fail Unclear { text: "takes ${std.text.join(["\"$w\"" for w in words], " or ")} as \"$name\"" }
+    }
+    for (option, words) in rule.lists {
+        if option != name { continue }
+        if !value.is_array() { fail Unclear { text: "takes a list as \"$name\"" } }
+        for i in 0..value.len() {
+            if value.at_view(i) is .Some(one) && one.as_str() is .Some(word) && words.contains(word) { continue }
+            fail Unclear { text: "takes only ${std.text.join(["\"$w\"" for w in words], ", ")} in \"$name\"" }
         }
-        for one in active {
-            if one.rule == r { out.push(one.clone()) }
-        }
+        return
+    }
+    if rule.names.contains(name) {
+        if !value.is_array() || project.texts(value).len() != value.len() { fail Unclear { text: "takes a list of names as \"$name\"" } }
+        return
+    }
+    if rule.numbers.contains(name) {
+        if value.as_u64() is .None { fail Unclear { text: "takes a number as \"$name\"" } }
+        return
+    }
+    if rule.patterns.contains(name) {
+        let .Some(text) = value.as_str() else { fail Unclear { text: "takes a pattern as \"$name\"" } }
+        let _ = pattern_of(text) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
+        return
+    }
+    if rule.groups.contains(name) {
+        let _ = groups_in(value) catch { Unclear { text: why } => fail Unclear { text: "cannot read \"$name\": $why" } }
+        return
+    }
+    if value.as_bool() is .None { fail Unclear { text: "takes true or false as \"$name\"" } }
+}
+
+/// A list of lists of patterns.
+priv fn groups_in(value: std.json.Value) -> Vec<Vec<Pattern>> fails { Unclear } {
+    let out: Vec<Vec<Pattern>> = []
+    if !value.is_array() { fail Unclear { text: "it is not a list of lists of patterns" } }
+    for i in 0..value.len() {
+        let .Some(one) = value.at_view(i) else { break }
+        let texts = project.texts(one)
+        if !one.is_array() || texts.len() != one.len() { fail Unclear { text: "it is not a list of lists of patterns" } }
+        let group: Vec<Pattern> = []
+        for text in texts { group.push(pattern_of(text)?) }
+        out.push(move group)
     }
     out
 }
@@ -114,15 +198,16 @@ priv fn level_of(v: std.json.Value) -> Option<Level> {
     }
 }
 
-/// The rules for one file, whose comments may set some. ESLint knows more rules than are here, so
-/// what a comment says of others is no mistake.
-pub fn Config.rules_for(c: Config, d: Directives) -> Vec<Active> {
+/// The rules that run on one file, whose comments may set some. ESLint knows more rules than are here,
+/// so what a comment says of others is no mistake. With `quiet`, also those that only ESLint asks.
+pub fn Config.rules_for(c: Config, d: Directives, quiet: bool) -> Vec<Active> {
     let out = c.active.clone()
     for (name, v) in d.sets {
         let .Some(rule) = rule_named(name) else { continue }
         // ESLint says so when the comment gives a level that is none. Here it changes nothing.
         out = set(out.clone(), rule, v) catch { Unclear { .. } => out.clone() }
     }
+    out.retain { r => r.level != Level.Off || (quiet && r.quiet) }
     out
 }
 
@@ -141,6 +226,60 @@ pub fn Look.flag(l: Look, name: str, usual: bool) -> bool {
     usual
 }
 
+/// Whether `part` of the option `name` of the rule that looks now is true, where that option may be an
+/// object. `usual` when nobody says.
+pub fn Look.part_flag(l: Look, name: str, part: str, usual: bool) -> bool {
+    for one in l.rules[l.at].options {
+        if one.get_view(name) is .Some(v) {
+            if v.get_view(part) is .Some(inner) { return inner.as_bool() ?? usual }
+            return v.as_bool() ?? usual
+        }
+    }
+    usual
+}
+
+/// The text that the option `name` of the rule that looks now has. `usual` when nobody says.
+pub fn Look.choice(l: Look, name: str, usual: str) -> str {
+    for one in l.rules[l.at].options {
+        if (try name.find(".")).ok() is .Some(dot) {
+            if one.get_view(name[..dot]) is .Some(outer) && outer.get_view(name[dot + 1..]) is .Some(v) && v.as_str() is .Some(word) { return word.clone() }
+        } else if one.get_view(name) is .Some(v) && v.as_str() is .Some(word) {
+            return word.clone()
+        }
+    }
+    usual.clone()
+}
+
+/// The number that the option `name` of the rule that looks now has. `usual` when nobody says.
+pub fn Look.count(l: Look, name: str, usual: u64) -> u64 {
+    for one in l.rules[l.at].options {
+        if one.get_view(name) is .Some(v) { return v.as_u64() ?? usual }
+    }
+    usual
+}
+
+/// Whether the settings say anything of the option `name` of the rule that looks now.
+pub fn Look.has_option(l: Look, name: str) -> bool { l.rules[l.at].options.any { one => one.get_view(name) is .Some(_) } }
+
+/// Whether the option `name` of the rule that looks now is a list with `word` in it.
+pub fn Look.lists(l: Look, name: str, word: str) -> bool {
+    for one in l.rules[l.at].options {
+        if one.get_view(name) is .Some(v) { return project.texts(v.to_owned()).contains(word) }
+    }
+    false
+}
+
+/// The patterns that the option `name` of the rule that looks now has, or nothing when nobody says.
+pub fn Look.groups_of(l: Look, name: str) -> Option<Vec<Vec<Pattern>>> {
+    for one in l.rules[l.at].options {
+        let .Some(v) = one.get_view(name) else { continue }
+        // They are some, or the settings were refused.
+        let found = groups_in(v) catch { Unclear { .. } => { return .None } }
+        return .Some(found)
+    }
+    .None
+}
+
 /// Whether `word` stands among the options of the rule that looks now.
 pub fn Look.has_word(l: Look, word: str) -> bool {
     for one in l.rules[l.at].options {
@@ -152,21 +291,69 @@ pub fn Look.has_word(l: Look, word: str) -> bool {
 priv fn shown(text: str) -> str {
     try {
         let c = config_of(settings.parse("/p/bloodmoon.json", text)?)?
-        std.text.join(["${a.rule.about().name[10..]}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.active], " ")
+        std.text.join(["${a.rule.about().name}:${if a.level == Level.Warn { "warn" } else { "error" }}" for a in c.rules_for(Directives {}, false)], " ")
     } catch { settings.Bad { text: why } => why.clone() }
 }
 
 test "rules are as recommended until the settings say otherwise" {
     assert shown("{}") == shown("{ \"lint\": {} }")
     assert shown("{ \"lint\": { \"recommended\": false } }") == ""
-    assert shown("{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": 1, \"roblox-ts/lua-truthiness\": [\"error\"] } } }") == "lua-truthiness:error no-null:warn"
+    assert shown("{ \"lint\": { \"recommended\": false, \"rules\": { \"roblox-ts/no-null\": 1, \"roblox-ts/lua-truthiness\": [\"error\"] } } }") == "roblox-ts/no-null:warn roblox-ts/lua-truthiness:error"
     assert !shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": \"off\" } } }").contains("no-null")
+}
+
+test "general rules are as the presets have them, and those the compiler stands in for are off" {
+    assert shown("{}").contains("@typescript-eslint/prefer-as-const:error") && !shown("{}").contains("no-undeclared-scope")
+}
+
+test "a rule keeps the place where it was first named" {
+    let given = "{ \"lint\": { \"rules\": { \"roblox-ts/lua-truthiness\": \"off\" } } }"
+    let c = config_of(settings.parse("/p/bloodmoon.json", given)?)?
+    let on = c.rules_for(reading("/* eslint roblox-ts/lua-truthiness: 2 */"), false)
+    assert [r.rule.about().name.clone() for r in on] == [r.rule.about().name.clone() for r in usual().rules_for(Directives {}, false)]
+}
+
+test "whether a comment that silences nothing matters" {
+    for (given, level) in [("{}", Level.Warn), ("{ \"reportUnusedDisableDirectives\": \"off\" }", Level.Off), ("{ \"reportUnusedDisableDirectives\": 2 }", Level.Error), ("{ \"reportUnusedDisableDirectives\": true }", Level.Warn)] {
+        assert config_of(settings.parse("/p/bloodmoon.json", "{ \"lint\": $given }")?)?.unused == level
+    }
+    assert shown("{ \"lint\": { \"reportUnusedDisableDirectives\": \"yes\" } }") == "/p/bloodmoon.json: error: \"reportUnusedDisableDirectives\" needs \"off\", \"warn\" or \"error\""
+}
+
+test "rules that are asked for and not here are known" {
+    for (rules, wanted) in [("\"no-void\": 2", false), ("\"eqeqeq\": 2", false), ("\"other/rule\": 2", true), ("\"other/rule\": \"off\"", false)] {
+        let c = config_of(settings.parse("/p/bloodmoon.json", "{ \"lint\": { \"recommended\": false, \"rules\": { $rules } } }")?)?
+        assert c.lacks == wanted
+    }
 }
 
 test "settings that mean nothing are refused" {
     assert shown("{ \"lint\": { \"rule\": {} } }") == "/p/bloodmoon.json: error: \"lint\" has no setting \"rule\""
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": \"on\" } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" needs \"off\", \"warn\" or \"error\""
     assert shown("{ \"lint\": { \"rules\": { \"roblox-ts/no-null\": [1, { \"a\": 1 }] } } }") == "/p/bloodmoon.json: error: \"roblox-ts/no-null\" has no option \"a\""
+    assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"destructuring\": \"some\" }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes \"any\" or \"all\" as \"destructuring\""
+    assert shown("{ \"lint\": { \"rules\": { \"prefer-const\": [1, { \"ignoreReadBeforeAssign\": 1 }] } } }") == "/p/bloodmoon.json: error: \"prefer-const\" takes true or false as \"ignoreReadBeforeAssign\""
+    let loops = "{ \"lint\": { \"recommended\": false, \"rules\": { \"no-constant-condition\": [1, { \"checkLoops\": VALUE }] } } }"
+    assert shown(loops.replace("VALUE", "false")) == "no-constant-condition:warn" && shown(loops.replace("VALUE", "\"all\"")) == "no-constant-condition:warn"
+    assert shown(loops.replace("VALUE", "\"some\"")).contains("takes \"all\" or \"allExceptWhileTrue\" or \"none\" as \"checkLoops\"")
+    let empty = "{ \"lint\": { \"recommended\": false, \"rules\": { \"@typescript-eslint/no-empty-function\": [1, { \"allow\": VALUE }] } } }"
+    assert shown(empty.replace("VALUE", "[\"methods\", \"getters\"]")) == "@typescript-eslint/no-empty-function:warn"
+    assert shown(empty.replace("VALUE", "true")).contains("takes a list as \"allow\"") && shown(empty.replace("VALUE", "[\"method\"]")).contains("in \"allow\"")
+    let access = "{ \"lint\": { \"rules\": { \"@typescript-eslint/explicit-member-accessibility\": [1, { \"overrides\": OPTION }] } } }"
+    assert shown(access.replace("OPTION", "{ \"fields\": \"off\" }")).contains("has no option \"overrides.fields\"")
+    assert shown(access.replace("OPTION", "{ \"methods\": true }")).contains("takes \"explicit\" or \"no-public\" or \"off\" as \"overrides.methods\"")
+    assert shown(access.replace("OPTION", "\"off\"")).contains("has no option \"overrides\"")
+    let order = "{ \"lint\": { \"rules\": { \"simple-import-sort/imports\": [1, { \"groups\": OPTION }] } } }"
+    assert shown(order.replace("OPTION", "[\"^a\"]")).contains("it is not a list of lists of patterns")
+    assert shown(order.replace("OPTION", "[[\"^\\\\u0000\"], [\"(\"]]")).contains("cannot read \"groups\"")
+    let promises = "{ \"lint\": { \"recommended\": false, \"rules\": { \"@typescript-eslint/no-misused-promises\": [1, { \"checksVoidReturn\": VALUE }] } } }"
+    assert shown(promises.replace("VALUE", "false")) == "@typescript-eslint/no-misused-promises:warn" && shown(promises.replace("VALUE", "{ \"returns\": false }")) == "@typescript-eslint/no-misused-promises:warn"
+    assert shown(promises.replace("VALUE", "{ \"others\": false }")).contains("has no option \"checksVoidReturn.others\"")
+    assert shown(promises.replace("VALUE", "{ \"returns\": 1 }")).contains("takes true or false as \"checksVoidReturn.returns\"") && shown(promises.replace("VALUE", "1")).contains("as \"checksVoidReturn\"")
+    let unused = "{ \"lint\": { \"rules\": { \"@typescript-eslint/no-unused-vars\": [1, { OPTION }] } } }"
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": 1")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" takes a pattern as \"argsIgnorePattern\""
+    assert shown(unused.replace("OPTION", "\"argsIgnorePattern\": \"(?i)a\"")).contains("cannot read \"argsIgnorePattern\": what is at character 1 has no meaning here")
+    assert shown(unused.replace("OPTION", "\"reportUsedIgnorePattern\": true")) == "/p/bloodmoon.json: error: \"@typescript-eslint/no-unused-vars\" has no option \"reportUsedIgnorePattern\""
 }
 
 test "rules that are not here are told of, but for those the compiler stands in for" {
@@ -175,8 +362,8 @@ test "rules that are not here are told of, but for those the compiler stands in 
 }
 
 test "a level alone keeps the options" {
-    let before: Vec<Active> = [Active { rule: .NoNull, level: .Error, options: [std.json.Value.parse("{ \"a\": true }")?] }]
-    let after = set(before.clone(), .NoNull, std.json.Value.parse("[1]")?)?
+    let before: Vec<Active> = [Active { rule: .Roblox(.NoNull), level: .Error, options: [std.json.Value.parse("{ \"a\": true }")?] }]
+    let after = set(before.clone(), .Roblox(.NoNull), std.json.Value.parse("[1]")?)?
     assert after.len() == 1 && after[0].level == Level.Warn && after[0].options.len() == 1
 }
 

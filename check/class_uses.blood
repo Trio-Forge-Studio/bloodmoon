@@ -83,10 +83,22 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         if c.prop(a, part, name) is .None { return }
     }
     if c.t.is_union(base) && c.prop(a, base, name) is .None { return }
+    // One that is public in a part is public in the whole.
+    let writes = assignment_of(a, id) is .Some(_)
+    let open = false
+    let closed = false
+    for part in c.t.parts(base) {
+        for p in c.sources(a, part, name) {
+            let access = access_of(a, used_accessor(a, p.decl, writes))
+            open = open || access is .Public
+            closed = closed || access is .Private
+        }
+    }
     for part in c.t.parts(base) {
         let .Some(p) = c.prop(a, part, name) else { continue }
         c.abstract_early(a, id, name, p.decl)
-        let access = access_of(a, used_accessor(a, p.decl, assignment_of(a, id) is .Some(_)))
+        if open && !closed { continue }
+        let access = access_of(a, used_accessor(a, p.decl, writes))
         let home = c.home_of(a, p.decl)
         let around = c.classes_around(a, id)
         if name.starts_with("#") {
@@ -104,14 +116,19 @@ pub fn Checker.check_access(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
             c.touch(a, id, p.decl)
             continue
         }
+        let homes = [c.home_of(a, q.decl) for q in c.sources(a, part, name)]
         let from: Option<u32> = .None
         for sym in around {
-            if from is .None && c.is_within(a, sym, home) { from = .Some(sym) }
+            if from is .Some(_) { break }
+            let all = true
+            for h in homes { all = all && c.is_within(a, sym, h) }
+            if all { from = .Some(sym) }
         }
         // A function may say what class its `this` is of.
         if from is .None && !is_static(a, p.decl) && c.this_class(a, id) is .Some(sym) && c.is_within(a, sym, home) { from = .Some(sym) }
         let .Some(seen) = from else {
-            c.report_name(a, id, 2445, "Property '$name' is protected and only accessible within class '${c.class_name(a, home)}' and its subclasses.")
+            let whose = if homes.len() > 1 { c.shown(a, part) } else { c.class_name(a, home) }
+            c.report_name(a, id, 2445, "Property '$name' is protected and only accessible within class '$whose' and its subclasses.")
             return
         }
         if is_static(a, p.decl) { continue }
@@ -198,8 +215,13 @@ pub fn Checker.ctor_fits(c: Checker, a: syntax.Ast, have: u32, want: u32) -> boo
 pub fn Checker.static_owner(mut c: Checker, a: syntax.Ast, base: u32, name: str) -> Option<str> {
     let kind = c.t.kinds[c.apparent(a, base)].clone()
     let .Ref { sym, .. } = kind else { return .None }
-    if !(c.b.syms[sym].kind is .Class) || c.static_prop(a, sym, name) is .None { return .None }
-    .Some(c.b.syms[sym].name.clone())
+    if !(c.b.syms[sym].kind is .Class) { return .None }
+    let .Some(p) = c.static_prop(a, sym, name) else { return .None }
+    // What a namespace of the same name holds is no member.
+    if !is_static(a, p.decl) || is_private_member(a, p.decl) { return .None }
+    // `this` is said as its class.
+    let whose = if c.t.kinds[base] is .Param { sym: of, .. } && c.this_types.lookup(of) == .Some(base) { c.base_bound(a, base) ?? base } else { base }
+    .Some(c.shown(a, whose))
 }
 
 // ---- Before there is a value ----
@@ -269,7 +291,11 @@ pub fn Checker.awaits_value(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
 pub fn Checker.check_ready(mut c: Checker, a: syntax.Ast, id: u32, name: str) {
     let .Some(decl) = c.node_prop.lookup(id) else { return }
     let .Member { object, .. } = a.nodes[id].data else { return }
-    if a.nodes[object].data is .Member { .. } | .Index { .. } || !sets_up_class(a, id) { return }
+    if a.nodes[object].data is .Member { .. } | .Index { .. } || !sets_up_class(a, id) {
+        // A class that a namespace holds.
+        if a.nodes[decl].data is .Class { .. } && !is_ambient(a, decl) && !declared_before(a, decl, id) { c.report_name(a, id, 2449, "Class '$name' used before its declaration.") }
+        return
+    }
     match a.nodes[decl].data {
         .CField { opt: true, .. } => { return }
         .CMethod { opt, mods, .. } => {

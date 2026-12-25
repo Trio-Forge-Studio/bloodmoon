@@ -1,0 +1,48 @@
+// rules: @typescript-eslint/await-thenable
+declare const p: Promise<number>;
+declare const maybe: Promise<number> | number;
+declare const list: Array<Promise<number>>;
+declare const numbers: Array<number>;
+declare const mixed: Array<number | Promise<number>>;
+declare const tuple: [number, Promise<number>];
+declare const loose: any;
+declare const dark: unknown;
+declare function several(): LuaTuple<[boolean, number]>;
+declare const thing: { then: number };
+declare const own: { then(f: (v: number) => void): void };
+async function all<T, U extends number, P extends Promise<number>>(t: T, u: U, q: P) {
+	await p;
+	await maybe;
+	await 1;
+	await "a";
+	await undefined;
+	await numbers;
+	await list;
+	await loose;
+	await dark;
+	await several();
+	await thing;
+	await own;
+	await t;
+	await u;
+	await q;
+	await (1);
+	await p.await();
+	await p.expect();
+	(await 1) + 1;
+	await Promise.all(list);
+	await Promise.all(numbers);
+	await Promise.all([1, p]);
+	await Promise.all([1, 2]);
+	await Promise.all([...numbers, ...list]);
+	await Promise["all"](numbers);
+	await Promise.all(mixed);
+	await Promise.all([loose, dark, t, u, q, maybe]);
+	await Promise.all(tuple);
+	await Promise.all([]);
+	await (q as Promise<number> | undefined);
+	await Promise.race(list);
+	await Promise.any([p]);
+	await Promise.allSettled([p, q]);
+}
+export { all };

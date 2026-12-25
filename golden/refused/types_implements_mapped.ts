@@ -13,10 +13,10 @@ class A implements Record<"a" | "b", number> { a = 1; }
 type U = { a: number } | { b: number }; class A implements U { a = 1; }
 type U = "a"; class A implements U { a = 1; }
 type U = [number]; class A implements U { a = 1; } // wording: a tuple is shown by its name, and why it does not fit
-type U = () => void; class A implements U { a = 1; } // wording: the lines that say why
+type U = () => void; class A implements U { a = 1; }
 type U<T> = T extends string ? { a: 1 } : { b: 1 }; class A<T> implements U<T> { a = 1; }
 type U<T> = T extends string ? { a: 1 } : { b: 1 }; class A implements U<number> { a = 1; }
-type U = typeof A; class A implements U { a = 1; } // missed: a class that implements what its own name stands for
+type U = typeof A; class A implements U { a = 1; }
 type U = { a: number } & string; class A implements U { a = 1; }
 type U<T> = T; class A<T> implements U<T> { a = 1; }
 type U<T> = T; class A implements U<{ b: number }> { a = 1; }

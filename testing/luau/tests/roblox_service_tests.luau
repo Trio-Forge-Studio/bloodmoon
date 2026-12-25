@@ -12,6 +12,47 @@ tests["the place was never published"] = function()
 	same(game.JobId, "")
 end
 
+-- ReflectionService -----------------------------------------------------------------------------------------------
+
+-- As React does it for the names of its tags.
+tests["ReflectionService names the classes"] = function()
+	local service = help.world().env.game:GetService("ReflectionService")
+	local tags, count = {}, 0
+	for _, class in service:GetClasses() do
+		tags[string.lower(class.Name)] = class.Name
+		count += 1
+	end
+	for _, name in { "Frame", "TextLabel", "ScreenGui", "UIListLayout", "Part", "Instance", "Workspace", "VideoFrame" } do
+		help.same(tags[string.lower(name)], name)
+	end
+	assert(count > 500, count)
+	-- Each caller has a list of its own, and each class is in it once.
+	table.clear(service:GetClasses())
+	help.same(#service:GetClasses(), count)
+	local different = 0
+	for _ in tags do
+		different += 1
+	end
+	help.same(different, count)
+end
+
+tests["what ReflectionService does not tell is an error"] = function()
+	local service = help.world().env.game:GetService("ReflectionService")
+	help.raises(function()
+		return service:GetClasses()[1].Superclass
+	end, "ReflectedClass.Superclass does not exist in bloodmoon test")
+	help.raises(function()
+		for _ in service:GetClasses()[1] do
+		end
+	end, "Going through a ReflectedClass does not exist in bloodmoon test")
+	help.raises(function()
+		service:GetClasses({ IsA = "GuiObject" })
+	end, "A filter for ReflectionService:GetClasses does not exist in bloodmoon test")
+	help.raises(function()
+		service:GetClass("Part")
+	end, "ReflectionService:GetClass does not exist in bloodmoon test")
+end
+
 -- HttpService -----------------------------------------------------------------------------------------------------
 
 tests["a GUID has the form of version 4 and comes once"] = function()

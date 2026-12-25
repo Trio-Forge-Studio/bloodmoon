@@ -1,0 +1,38 @@
+namespace lint
+
+/// `no-inner-declarations`: a function, or with `both` a `var` too, in a block that is no function's own. All code
+/// here is strict, where a function in a block is fine unless the settings say otherwise.
+priv fn no_inner_declarations(mut l: Look, a: syntax.Ast, id: u32) {
+    let (what, mods) = match a.nodes[id].data {
+        .Func { kind: .Decl, body: .Some(_), mods, .. } => ("function", mods)
+        .Var { kind: .Var, mods, .. } => ("variable", mods)
+        _ => { return }
+    }
+    if what == "function" && l.choice("blockScopedFunctions", "allow") == "allow" { return }
+    if what == "variable" && !l.has_word("both") { return }
+    if mods.exported || mods.is_default || is_at_top(a, a.parent(id)) { return }
+    l.report_at(own_start(a, id), a.nodes[id].end, "Move $what declaration to ${place_for(a, id)} root.", .None)
+}
+
+/// Whether `id` is a file, or the block of a function or of a `static` one.
+priv fn is_at_top(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .File(_) => true
+        .Block(_) => a.nodes[a.parent(id)].data is .Func { .. } | .StaticBlock(_)
+        _ => false
+    }
+}
+
+/// What the innermost of these around `id` is called.
+priv fn place_for(a: syntax.Ast, id: u32) -> str {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        match a.nodes[at].data {
+            .StaticBlock(_) => { return "class static block body" }
+            .Func { .. } => { return "function body" }
+            _ => {}
+        }
+    }
+    "program"
+}

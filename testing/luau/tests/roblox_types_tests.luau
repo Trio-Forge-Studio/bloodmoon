@@ -315,7 +315,9 @@ tests["DateTime"] = function()
 	same(DateTime.now().UnixTimestamp, 1_700_000_000)
 	same(DateTime.fromUnixTimestamp(5), DateTime.fromUnixTimestampMillis(5000))
 	for seconds = -9e9, 9e9, 123456789 do
-		same(DateTime.fromUnixTimestamp(seconds):ToIsoDate(), os.date("!%Y-%m-%dT%H:%M:%SZ", seconds))
+		local date = DateTime.fromUnixTimestamp(seconds):ToIsoDate()
+		-- Windows has no dates before 1970.
+		same(date, os.date("!%Y-%m-%dT%H:%M:%SZ", seconds) or date)
 	end
 	raises(function()
 		DateTime.fromUniversalTime(2023, 2, 29)

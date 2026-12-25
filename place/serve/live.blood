@@ -11,6 +11,24 @@ pub struct Handed {
     ready: Vec<str> = []
     /// How many rows are over.
     build: u64 = 0
+    /// Where something is that the served project has, or `.None` while that is not known. A build also writes notes for the
+    /// next one, and those are no part of a row.
+    places: Option<Vec<str>> = .None
+}
+
+/// Whether the served project may have what is at `path`.
+priv fn Handed.is_served(h: Handed, path: str) -> bool { h.places is .None || place.files.may_have(h.places ?? [], path) }
+
+/// Notes that a file is written.
+priv fn Handed.begin(mut h: Handed, path: str) {
+    let at = path.replace("\\", "/")
+    if h.is_served(at) { h.row.push(move at) }
+}
+
+/// Notes that something is gone.
+priv fn Handed.drop(mut h: Handed, path: str) {
+    let at = path.replace("\\", "/")
+    if h.is_served(at) { h.ready.push(move at) }
 }
 
 /// Whether there is something to read again.
@@ -42,23 +60,23 @@ priv fn end_row(handed: std.sync.Shared<std.sync.Mutex<Handed>>, bell: std.sys.W
     if is_over { bell.wake() }
 }
 
-/// The file system for a compiler that watches. It notes where something is written, and rings `bell` when a build is through
-/// with that. What a build removes goes with what it writes after that.
+/// The file system for a build of a compiler that watches. It notes where something is written that is served, and rings
+/// `bell` when the build is through with that. What a build removes goes with what it writes after that.
 pub layer Passing(move handed: std.sync.Shared<std.sync.Mutex<Handed>>, move bell: std.sys.Waker): std.sys.Fs needs { std.sys.Fs } {
     defer std.sys.Waker.release(move bell)
-    // What is written last, as the notes a build leaves for the next one, is followed by nothing.
+    // Nothing may be read after what is written last.
     defer end_row(handed, bell)
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
-        if how == std.sys.OpenHow.Truncate { handed.with_mutex { mut h => h.row.push(path.replace("\\", "/")) } }
+        if how == std.sys.OpenHow.Truncate { handed.with_mutex { mut h => h.begin(path) } }
         std.sys.Fs.open(path, how)?
     }
     fn remove(path: str) fails { std.sys.IoError } {
         std.sys.Fs.remove(path)?
-        handed.with_mutex { mut h => h.ready.push(path.replace("\\", "/")) }
+        handed.with_mutex { mut h => h.drop(path) }
     }
     fn remove_tree(path: str) fails { std.sys.IoError } {
         std.sys.Fs.remove_tree(path)?
-        handed.with_mutex { mut h => h.ready.push(path.replace("\\", "/")) }
+        handed.with_mutex { mut h => h.drop(path) }
     }
     fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
         end_row(handed, bell)

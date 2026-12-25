@@ -1,0 +1,94 @@
+namespace lint
+
+/// Whether the nodes `x` and `y` of one file are written alike, as ESLint's `equalTokens` has it:
+/// token by token, whatever blanks and comments stand between. `"a"` and `'a'` are not alike.
+pub fn same_code(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let whole = a.files[a.file_of(x)].text
+    let left = whole[a.nodes[x].start..a.nodes[x].end]
+    let right = whole[a.nodes[y].start..a.nodes[y].end]
+    if left == right { return true }
+    // A token is never empty, so the first bytes are of one token each, and so are the last ones.
+    if left.len() == 0 || right.len() == 0 { return false }
+    if left.byte(0) != right.byte(0) || left.byte(left.len() - 1) != right.byte(right.len() - 1) { return false }
+    // What cannot be read apart from the code around it has a regular expression in it.
+    let mine = syntax.scan(left) catch { syntax.Syntax { .. } => { return false } }
+    let other = syntax.scan(right) catch { syntax.Syntax { .. } => { return false } }
+    if mine.len() != other.len() { return false }
+    for i in 0..mine.len() {
+        if left[mine[i].start..mine[i].end] != right[other[i].start..other[i].end] { return false }
+    }
+    true
+}
+
+/// Whether `x` and `y` read the same thing, as ESLint's `isSameReference` has it: `a.b`, `a?.b` and
+/// `a["b"]` do.
+pub fn same_reference(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let left = bare(a, x)
+    let right = bare(a, y)
+    match a.nodes[left].data {
+        .Super => a.nodes[right].data is .Super
+        .This => a.nodes[right].data is .This
+        .Ident(name) => a.nodes[right].data is .Ident(other) && name == other
+        .Member { object, name, .. } => {
+            let .Some(other) = object_of(a, right) else { return false }
+            member_name(a, right) == .Some(name.clone()) && same_reference(a, object, other)
+        }
+        .Index { object, index, .. } => {
+            let .Some(other) = object_of(a, right) else { return false }
+            if !same_reference(a, object, other) { return false }
+            if member_name(a, left) is .Some(name) { return member_name(a, right) == .Some(name.clone()) }
+            a.nodes[right].data is .Index { index: at, .. } && same_reference(a, index, at)
+        }
+        _ => false
+    }
+}
+
+priv fn object_of(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Member { object, .. } | .Index { object, .. } => .Some(object)
+        _ => .None
+    }
+}
+
+/// The name of what the member access `id` reads, when the code says it.
+priv fn member_name(a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Member { name, .. } => .Some(name.clone())
+        .Index { index, .. } => literal_name(a, index)
+        _ => .None
+    }
+}
+
+/// The name of the property with the key `key`, when the code says it.
+pub fn property_name(a: syntax.Ast, key: u32) -> Option<str> {
+    match a.nodes[key].data {
+        .Ident(name) => .Some(name.clone())
+        .Computed(expr) => literal_name(a, expr)
+        _ => literal_name(a, key)
+    }
+}
+
+/// The text that the literal `id` stands for as a key.
+priv fn literal_name(a: syntax.Ast, id: u32) -> Option<str> {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Str(raw) | .TplText(raw) => .Some(syntax.cooked(raw))
+        .Num(text) => {
+            if a.is_bigint(at) { return .Some(text.replace("n", "")) }
+            let .Some(value) = syntax.number_value(text) else { return .None }
+            .Some(syntax.number_text(value))
+        }
+        .True => .Some("true")
+        .False => .Some("false")
+        .Null => .Some("null")
+        _ => .None
+    }
+}
+
+/// Whether the name `id` is one of JavaScript's own for ESLint: the file does not declare it.
+pub fn is_global(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM { return true }
+    let file = a.file_of(id)
+    !c.b.syms[sym].decls.any { at => a.file_of(at) == file }
+}

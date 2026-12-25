@@ -14,6 +14,7 @@ local make_bindables = require("@self/bindable")
 local make_spatial = require("@self/spatial")
 local make_httpservice = require("@self/httpservice")
 local make_players = require("@self/players")
+local make_reflection = require("@self/reflection")
 local make_input = require("@self/input")
 local make_tweens = require("@self/tween")
 local enum = require("@self/enum")
@@ -146,6 +147,7 @@ return function(options: Options): World
 		local_player = players.local_player,
 	})
 	make_spatial({ instances = instances })
+	make_reflection({ instances = instances })
 	local datamodel = make_datamodel({ classes = classes, instances = instances })
 
 	local env: { [string]: any } = {}

@@ -1,0 +1,31 @@
+namespace lint
+
+/// `no-unassigned-vars`: a variable that is read and that nothing writes to.
+priv fn no_unassigned_vars(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Decl { name, init: .None, .. } = a.nodes[id].data else { return }
+    let .Ident(text) = a.nodes[name].data else { return }
+    let .Var { kind, mods, .. } = a.nodes[a.parent(id)].data else { return }
+    if kind == syntax.VarKind.Const || mods.declared || is_in_declared_module(a, id) { return }
+    l.learn_names(a)
+    if !is_only_read(l.names, id) { return }
+    l.report(a, id, "'$text' is always 'undefined' because it's never assigned.", .None)
+}
+
+priv fn is_in_declared_module(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.parent(at) != at {
+        at = a.parent(at)
+        if a.nodes[at].data is .Global(_) { return true }
+        if a.nodes[at].data is .Namespace { mods, .. } && mods.declared { return true }
+    }
+    false
+}
+
+/// Whether the name that `decl` declares has uses, and none of them writes.
+priv fn is_only_read(n: Names, decl: u32) -> bool {
+    for name in n.names {
+        if !name.defs.any({ d => d.node == decl }) { continue }
+        return name.uses.len() > 0 && !name.uses.any({ i => n.uses[i].how.writes() })
+    }
+    false
+}

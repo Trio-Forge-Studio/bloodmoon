@@ -28,6 +28,8 @@ pub struct Active {
     pub level: Level
     /// What stands after the level in the settings: words, and an object at most.
     pub options: Vec<std.json.Value> = []
+    /// Whether it is off here only because the compiler refuses what it is about. See [[file]].
+    pub quiet: bool = false
 }
 
 /// What the rules find in one file, and the rule that is looking now.
@@ -38,6 +40,12 @@ pub struct Look {
     pub rules: Vec<Active>
     /// The place among `rules` of the one that looks.
     pub at: u64 = 0
+    /// Whether what stands inside the node was looked at already.
+    pub leaving: bool = false
+    /// What the project says of npm scopes.
+    pub scopes: Scopes = Scopes {}
+    /// Empty until [[Look.learn_names]].
+    pub names: Names = Names {}
 }
 
 /// Reports the node `id`, as ESLint's `context.report({ node })` does.
@@ -50,20 +58,167 @@ pub fn Look.report_at(mut l: Look, start: u32, end: u32, text: str, fix: Option<
 }
 
 /// The fix that writes `text` in place of the node `id`.
-pub fn instead(a: syntax.Ast, id: u32, text: str) -> Option<Edit> {
-    .Some(Edit { start: a.nodes[id].start, end: a.nodes[id].end, text: text.clone() })
+pub fn instead(a: syntax.Ast, id: u32, text: str) -> Option<Edit> { .Some(up_to(a, id, a.nodes[id].end, text)) }
+
+/// The fix that writes `text` from the start of the node `id` to `end`, and keeps it apart from what
+/// stands before: `return(a).length`, or a statement after one that ends without a semicolon.
+pub fn up_to(a: syntax.Ast, id: u32, end: u32, text: str) -> Edit {
+    let start = a.nodes[id].start
+    let whole = a.files[a.file_of(id)].text
+    let lead = if start > 0 && syntax.is_word_part(whole.byte(start.to_u64() - 1)) && syntax.is_word_part(text.byte(0)) {
+        " "
+    } else if can_go_on(text) && goes_on(a, id) {
+        ";"
+    } else {
+        ""
+    }
+    Edit { start, end, text: "$lead$text" }
 }
+
+/// Whether `text` on a line of its own can belong to what stands above.
+priv fn can_go_on(text: str) -> bool { !text.starts_with("++") && !text.starts_with("--") && text.len() > 0 && text.byte(0) is '(' | '[' | '`' | '+' | '-' | '/' | '<' }
+
+/// Whether the node `id` begins a statement that [[can_go_on]] would make a part of the one before.
+priv fn goes_on(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while !(a.nodes[at].data is .Eval(_)) {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].start != a.nodes[id].start { return false }
+        at = up
+    }
+    let list = match a.nodes[a.parent(at)].data {
+        .File(stmts) | .Block(stmts) | .Case { stmts, .. } => stmts.clone()
+        _ => { return false }
+    }
+    let i = list.find_index({ s => s == at }) ?? 0
+    i > 0 && !is_ended(a, list[i - 1])
+}
+
+/// Whether nothing after the statement `id` can belong to it.
+priv fn is_ended(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .If { yes, no, .. } => is_ended(a, no ?? yes)
+        .While { body, .. } | .For { body, .. } | .ForOf { body, .. } => is_ended(a, body)
+        .Block(_) | .Func { .. } | .Class { .. } | .Interface { .. } | .Enum { .. } | .Namespace { .. } | .Switch { .. } | .Try { .. } => a.text(id).ends_with("}")
+        _ => a.text(id).ends_with(";")
+    }
+}
+
+/// `id` as something that a `.name` can follow: in parentheses when it cannot do without. The plugin
+/// always leaves them out.
+pub fn subject(a: syntax.Ast, id: u32) -> str {
+    let at = bare(a, id)
+    if is_loose(a, at) || (at != id && a.in_chain(at)) { "(${a.text(at)})" } else { a.text(at) }
+}
+
+/// Whether `.name` behind the expression `id` would belong to a part of it.
+pub fn is_loose(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Unary { .. } | .Step { .. } | .Binary { .. } | .Assign { .. } | .Cond { .. } | .As { .. } | .Satisfies { .. } | .Yield { .. } | .Applied { .. } | .Refused { .. } | .Num(_) => true
+        .Func { kind, .. } => kind is .Arrow
+        // `new X`, without a list of arguments.
+        .New { callee, .. } => a.nodes[callee].end == a.nodes[id].end || !a.text(id).ends_with(")")
+        _ => false
+    }
+}
+
+/// One fix that makes several edits, as ESLint joins them: what stands between them is in it too.
+pub fn joined(text: str, move edits: Vec<Edit>) -> Option<Edit> {
+    if edits.len() == 0 { return .None }
+    edits.sort_by { x, y => if x.start != y.start { x.start.cmp(y.start) } else { x.end.cmp(y.end) } }
+    let at = edits[0].start
+    let start = at
+    let out = ""
+    for e in edits {
+        out.push(text[at..e.start])
+        out.push(e.text)
+        at = e.end
+    }
+    .Some(Edit { start, end: at, text: out })
+}
+
+/// What the parentheses `id` are around, in code or in a type, or nothing when it is no such pair.
+priv fn in_parens(a: syntax.Ast, id: u32) -> Option<u32> {
+    match a.nodes[id].data {
+        .Paren(inner) | .TParen(inner) => .Some(inner)
+        _ => .None
+    }
+}
+
+/// Whether `id` is the name `name`.
+pub fn is_named(a: syntax.Ast, id: u32, name: str) -> bool { a.nodes[id].data is .Ident(given) && given == name }
 
 /// `id` without the parentheses around it, for which ESLint has no node.
 pub fn bare(a: syntax.Ast, id: u32) -> u32 {
     let at = id
-    while a.nodes[at].data is .Paren(expr) { at = expr }
+    while in_parens(a, at) is .Some(inner) { at = inner }
     at
 }
 
 /// The node around `id` that is no parenthesis, as `parent` is in ESLint.
 pub fn around(a: syntax.Ast, id: u32) -> u32 {
     let up = a.parent(id)
-    while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
+    while in_parens(a, up) is .Some(_) { up = a.parent(up) }
     up
+}
+
+/// Whether the list or the object `id` is a pattern that is given something: `[a, b] = list`.
+pub fn is_pattern(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Array(_) | .Object(_) | .Spread(_) | .Paren(_) => {}
+            .Prop { value, .. } => { if value != at { return false } }
+            .Assign { left, .. } => { return left == at }
+            .ForOf { init, .. } => { return init == at }
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// Whether ESLint has a `MemberExpression` for the `Member` `id`: not in a type, where it is a
+/// qualified name, nor in the tag of an element.
+pub fn is_member(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[a.parent(at)].data is .Member { .. } { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .TTypeof { .. } | .TQualified { .. } | .ImportAlias { .. } => false
+        .Jsx { tag, .. } => tag != at
+        _ => true
+    }
+}
+
+/// Where the name behind the dot of the member access `id` stands, also one written with escapes.
+pub fn name_place(a: syntax.Ast, id: u32) -> (u32, u32) {
+    let .Member { object, opt, .. } = a.nodes[id].data else { return (a.nodes[id].start, a.nodes[id].end) }
+    (a.next_from(id, a.next_mark(object) + if opt { 2 } else { 1 }), a.nodes[id].end)
+}
+
+/// Where ESLint has the declaration `id` start: behind `export` and `default`, for which it has a
+/// node of its own. Decorators may stand on either side of them.
+pub fn own_start(a: syntax.Ast, id: u32) -> u32 {
+    let start = a.nodes[id].start
+    let text = a.files[a.file_of(id)].text
+    let places: Vec<u32> = [start]
+    if a.nodes[id].data is .Class { decorators, .. } {
+        for d in a.list(decorators) { places.push(a.next_mark(d)) }
+    }
+    for at in places {
+        if !text[at..].starts_with("export") || syntax.is_word_part(syntax.byte_at(text, at.to_u64() + 6)) { continue }
+        let next = a.next_from(id, at + 6)
+        return if text[next..].starts_with("default") { a.next_from(id, next + 7) } else { next }
+    }
+    start
+}
+
+/// Whether the type `id` is what an interface extends or a class implements. ESLint has a name
+/// there, and no type.
+pub fn is_heritage(a: syntax.Ast, id: u32) -> bool { a.nodes[a.parent(id)].data is .Interface { .. } | .Class { .. } }
+
+/// Whether a comment stands in the bytes `from..to`, which hold no string.
+pub fn has_comment(a: syntax.Ast, id: u32, from: u32, to: u32) -> bool {
+    let between = a.files[a.file_of(id)].text[from..to]
+    between.contains("//") || between.contains("/*")
 }

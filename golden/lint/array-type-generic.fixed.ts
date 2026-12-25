@@ -1,0 +1,21 @@
+// rules: @typescript-eslint/array-type [{ "default": "generic" }]
+type A = Array<number>;
+type B = ReadonlyArray<string>;
+type C = Array<string | number>;
+type D = Array<Array<number>>;
+type E = ReadonlyArray<ReadonlyArray<number>>;
+type F = ReadonlyArray<Array<number>>;
+type G = Array<() => void>;
+type H = Array<{ a: number }>;
+type I = Array<number> | ReadonlyArray<number>;
+type J = Readonly<Array<number>>;
+type L = Array<number>[number];
+type M = readonly[number, string];
+type N = [Array<number>?, ...Array<string>];
+type O = Array<Array<number>>;
+type P = ReadonlyArray<number>;
+type Q = ReadonlyArray<Array<number>>;
+type R = Array<"a">;
+type S = Array<typeof all>;
+type T = Array<typeof all>;
+export const all: Array<number> = [] as Array<number>;

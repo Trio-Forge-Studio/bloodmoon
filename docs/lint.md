@@ -30,16 +30,25 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 			"roblox-ts/no-null": ["error"]
 		},
 		"ignores": ["src/generated", "**/*.gen.ts"],
-		"recommended": true
+		"recommended": true,
+		"reportUnusedDisableDirectives": "warn"
 	}
 }
 ```
 
 - `rules`: `off`, `warn` or `error` (or 0, 1, 2) for each rule, or a list of that and an object of
   options, as in ESLint. Rules have the names they have there. One that is not here changes nothing: the
-  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`).
+  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
+  that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
-- `recommended`: with `false`, only the rules that `rules` names run.
+- `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
+  configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
+  the plugin's `recommended`, one over the other (`lint/presets.blood`).
+- `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
+  or `true` for `warn` and `false` for `off`. Without it they are warnings, as in ESLint.
+
+Several problems at one place come in ESLint's order: about the node outside first, and about one node in
+the order in which these presets, then `rules`, then a comment first name the rules.
 
 ## Comments
 
@@ -53,26 +62,375 @@ wait(); // eslint-disable-line roblox-ts/prefer-task-library
 /* eslint roblox-ts/no-null: "off" */   // for the whole file
 ```
 
-What they say of rules that are not here is no mistake. ESLint can also report comments that silence
-nothing; that is not here yet.
+`bloodmoon-disable`, `bloodmoon-enable`, `bloodmoon-disable-line` and `bloodmoon-disable-next-line` mean the same.
+They are for projects that run ESLint too: it complains of names it does not know in its own comments,
+and does not look at these.
 
-## Rules
+What comments say of rules that are not here is no mistake.
+
+### Comments that silence nothing
+
+A comment that switches off a rule which finds nothing there is reported, and so is one that switches on what
+was not off. Place, text and fix are ESLint's: `--fix` takes the comment out, or only the names in it that are of
+no use. In a comment that begins with `bloodmoon-`, the text says `bloodmoon-disable`.
+
+ESLint may find what this linter does not look for. So nothing is said of
+
+- a rule that is not here;
+- a rule that the compiler stands in for, "refused" in the table below, unless the settings switch it on;
+- a rule that needs types, in a file that has none, such as a declaration file;
+- a comment that names no rule, while `rules` switches one on that is not here;
+- a comment that names no rule, where a "refused" rule of the table below finds something;
+- a comment that names no rule, in a file with code that the compiler lets pass without looking: what stands behind
+  a `return`, a `break` or a `continue`, and what uses a `RegExp` that the project declares. ESLint has rules about
+  such code that are not here (`lint/needless.blood`).
+
+Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint does not look at these.
+
+A comment over several lines that stands between code leaves a line break, not a space. Without one,
+`return /* ... */ a` would return something else.
+
+## Rules of eslint-plugin-roblox-ts
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place, same text and same fix (but that a text which names `eslint.config` names `bloodmoon.json`): `node oracle-lint/refresh.mjs` writes what the real one says of the
-files in `golden/lint`, and the tests compare.
+same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
+but for [those listed below](#where-our-fix-is-not-the-plugins). `node oracle-lint/refresh.mjs` writes what
+the real one says of the files in `golden/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
+| `roblox-ts/no-any` | error | | with `fixToUnknown` |
+| `roblox-ts/no-array-pairs` | error | yes | |
+| `roblox-ts/no-enum-merging` | off, refused | | |
+| `roblox-ts/no-export-assignment-let` | off, refused | | |
+| `roblox-ts/no-for-in` | error | | yes |
+| `roblox-ts/no-function-expression-name` | error | | yes |
+| `roblox-ts/no-get-set` | off, refused | | |
+| `roblox-ts/no-implicit-self` | error | | yes |
+| `roblox-ts/no-invalid-identifier` | off, refused | | |
+| `roblox-ts/no-namespace-merging` | off, refused | | |
 | `roblox-ts/no-null` | error | | yes |
+| `roblox-ts/no-object-math` | error | yes | yes |
+| `roblox-ts/no-post-fix-new` | error | yes | yes |
+| `roblox-ts/no-preceding-spread-element` | off, refused | | |
+| `roblox-ts/no-private-identifier` | error | | yes |
+| `roblox-ts/no-undeclared-scope` | off, refused | | |
+| `roblox-ts/no-unsupported-syntax` | off, refused | | |
+| `roblox-ts/no-user-defined-lua-tuple` | error | | yes |
+| `roblox-ts/no-value-typeof` | off, refused | | |
+| `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
+| `roblox-ts/size-method` | error | yes | yes |
+
+"Refused" means that the compiler refuses what the rule is about, with or without the linter, and that
+the rule has no fix to add to that. The plugin has these on. Here they wait until the settings name them.
+Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`. It also takes
+`[a, ...b] = list`, which `no-unsupported-syntax` is against, and a namespace of types beside a value of its
+name, which `no-namespace-merging` and `no-enum-merging` are against.
+
+Options, as in the plugin but for `fixToUnknown`:
+
+- `roblox-ts/no-any`: `{ "fixToUnknown": true }` to have the fix. The plugin has it without being asked, but
+  `unknown` leaves code that does not compile wherever such a value is used.
+- `roblox-ts/no-user-defined-lua-tuple`: `{ "shouldFix": false }` to have no fix, and
+  `{ "allowTupleMacro": true }` to allow `$tuple`.
+- `roblox-ts/prefer-get-players`: `{ "validateType": true }`, to go by the type and not by the name `Players`.
+
+Other differences:
+
+- `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
+- `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
+  one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
+
+## General rules
+
+Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0,
+[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 and
+[eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 that are here,
+held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+
+| Rule | Usually | Types | Fix | Options |
+|---|---|---|---|---|
+| `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
+| `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
+| `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
+| `@typescript-eslint/ban-ts-comment` | error | | | see below |
+| `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
+| `@typescript-eslint/explicit-function-return-type` | off | | | see below |
+| `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
+| `@typescript-eslint/no-array-constructor` | error | | yes | |
+| `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-empty-function` | off | | | `allow` |
+| `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
+| `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
+| `@typescript-eslint/no-extra-non-null-assertion` | error | | yes | |
+| `@typescript-eslint/no-floating-promises` | off | yes | | `checkThenables`, `ignoreIIFE`, `ignoreVoid` |
+| `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
+| `@typescript-eslint/no-misused-new` | error | | | |
+| `@typescript-eslint/no-misused-promises` | off | yes | | `checksConditionals`, `checksSpreads`, `checksVoidReturn` |
+| `@typescript-eslint/no-namespace` | error | | | `allowDeclarations`, `allowDefinitionFiles` |
+| `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/no-non-null-assertion` | off | | | |
+| `@typescript-eslint/no-require-imports` | error | | | `allowAsImport` |
+| `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
+| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
+| `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
+| `@typescript-eslint/no-unsafe-argument` | off | yes | | |
+| `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
+| `@typescript-eslint/no-unsafe-call` | off | yes | | |
+| `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
+| `@typescript-eslint/no-unsafe-function-type` | error | | | |
+| `@typescript-eslint/no-unsafe-member-access` | off | yes | | `allowOptionalChaining` |
+| `@typescript-eslint/no-unsafe-return` | off | yes | | |
+| `@typescript-eslint/no-unsafe-unary-minus` | off | yes | | |
+| `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
+| `@typescript-eslint/no-unused-vars` | error | | | see below |
+| `@typescript-eslint/no-var-requires` | off | | | |
+| `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
+| `@typescript-eslint/prefer-as-const` | error | | yes | |
+| `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `@typescript-eslint/require-await` | off | yes | | |
+| `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
+| `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
+| `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
+| `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
+| `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
+| `for-direction` | error | | | |
+| `no-async-promise-executor` | error | | | |
+| `no-case-declarations` | error | | | |
+| `no-class-assign` | off | | | |
+| `no-compare-neg-zero` | error | | | |
+| `no-cond-assign` | error | | | `"always"` or `"except-parens"` |
+| `no-constant-binary-expression` | error | | | `checkRelationalComparisons` |
+| `no-constant-condition` | error | | | `checkLoops` |
+| `no-dupe-else-if` | error | | | |
+| `no-duplicate-case` | error | | | |
+| `no-else-return` | off | | yes | `allowElseIf` |
+| `no-empty` | error | | | `allowEmptyCatch` |
+| `no-empty-pattern` | error | | | `allowObjectPatternsAsParameters` |
+| `no-empty-static-block` | error | | | |
+| `no-ex-assign` | error | | | |
+| `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
+| `no-fallthrough` | error | | | `allowEmptyCase` |
+| `no-global-assign` | error | | | `exceptions` |
+| `no-inner-declarations` | off | | | `"functions"` or `"both"`, and `blockScopedFunctions` |
+| `no-irregular-whitespace` | error | | | `skipComments`, `skipJSXText`, `skipRegExps`, `skipStrings`, `skipTemplates` |
+| `no-loss-of-precision` | error | | | |
+| `no-prototype-builtins` | error | | | |
+| `no-self-assign` | error | | | `props` |
+| `no-sequences` | error | | | `allowInParentheses` |
+| `no-shadow-restricted-names` | error | | | `reportGlobalThis` |
+| `no-sparse-arrays` | warn | | | |
+| `no-unassigned-vars` | error | | | |
+| `no-undef-init` | off | | yes | |
+| `no-unexpected-multiline` | error | | | |
+| `no-unsafe-finally` | error | | | |
+| `no-unsafe-optional-chaining` | error | | | `disallowArithmeticOperators` |
+| `no-unused-private-class-members` | error | | | |
+| `no-useless-assignment` | error | | | |
+| `no-useless-catch` | error | | | |
+| `no-useless-escape` | error | | | |
+| `no-var` | error | | yes | |
+| `no-void` | error | | | `allowAsStatement` |
+| `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
+| `prefer-rest-params` | error | | | |
+| `prefer-spread` | error | | | |
+| `preserve-caught-error` | error | | | `errorClassNames`, `requireCatchParameter` |
+| `require-yield` | error | | | |
+| `simple-import-sort/exports` | off | | yes | |
+| `simple-import-sort/imports` | off | | yes | `groups` |
+| `unused-imports/no-unused-imports` | off | | yes | see below |
+| `unused-imports/no-unused-vars` | off | | | see below |
+| `use-isnan` | error | | | `enforceForIndexOf`, `enforceForSwitchCase` |
+
+The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
+`commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of
+`no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
+reached; here the rule does not look at that.
+
+`no-useless-escape` does not look at regular expressions, which the compiler refuses, and its option
+`allowRegexCharacters` is refused with them. For `no-irregular-whitespace` a line ends at a line feed, as for the
+compiler. ESLint also ends one at the characters U+2028 and U+2029, so that behind these it counts other lines.
+
+`checksVoidReturn` of `no-misused-promises` is `false`, or an object that switches off a part of it: `arguments`,
+`attributes`, `inheritedMethods`, `properties`, `returns` or `variables`. The real `checksConditionals` takes an
+object too, with `flagUnions`; here it is only true or false. Nor are the lists of types and functions that are
+fine whatever they do: `allowForKnownSafeCalls` and `allowForKnownSafePromises` of `no-floating-promises`, `allow`
+of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-assertion`, nor
+`checkLiteralConstAssertions` of the last.
+
+`no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
+it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
+
+Where a program has an error of types, such as a name that nobody declares, the real `no-unsafe-…` rules speak of an
+"error typed value" or a "type that cannot be resolved". Here that is an `any` like others. The compiler says what is
+wrong.
+
+`@typescript-eslint/ban-ts-comment` takes `ts-expect-error`, `ts-ignore`, `ts-nocheck` and `ts-check`, each with `true`,
+`false` or `"allow-with-description"`, and `minimumDescriptionLength`. The object `{ "descriptionFormat": "..." }` is
+refused. A character is what Unicode calls one: the real rule counts a flag, or a letter with its accent beside it, as
+one of them, and here it is two. `@typescript-eslint/triple-slash-reference` takes `always` or `never` for its three
+options, and `prefer-import` for `types`.
+
+`allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
+of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
+`preserve-caught-error`, `use-isnan` and `no-prototype-builtins` suggest in an editor is not shown.
+
+The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
+writing of one: `loose.a = 1`.
+Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing here: the compiler refuses it.
+
+Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
+order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
+
+## Where the real rule is wrong for Roblox
+
+These rules do here what the real ones do, which are made for JavaScript in a browser. Switch them off where
+they are in the way.
+
+- `no-dupe-else-if` says that a second `else if (math.random() < 0.3)` can never execute. It can: each call
+  gives another number.
+- `no-self-assign` says that `part.CFrame = part.CFrame` does nothing. Setting a property of an instance may do
+  something, even to what it already is. With `{ "props": false }` the rule leaves properties alone.
+- `no-floating-promises` does not know `andThen`, so that it reports `p.andThen(f, onError)`, which does look after
+  the failure. `p.then(f, onError)` is the same and passes, as does `p.andThen(f).catch(onError)`.
+- `restrict-template-expressions` takes `${part}` and `${position}` for text like `[object Object]`. In Luau it is
+  the name of the instance, and the numbers of the `Vector3`. `${tostring(position)}` passes.
+
+`@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
+refuses the usual name for it, `self`.
+
+`unused-imports/no-unused-imports` says of imports what `@typescript-eslint/no-unused-vars` does, and takes them out.
+`unused-imports/no-unused-vars` says the rest. Who has these two switches the first off. All three take `vars`,
+`varsIgnorePattern`, `args`, `argsIgnorePattern`, `caughtErrors`, `caughtErrorsIgnorePattern`,
+`destructuredArrayIgnorePattern` and `ignoreRestSiblings`, or the word `all` or `local`. They have four more there, which
+are refused here: `enableAutofixRemoval`, `ignoreClassWithStaticInitBlock`, `ignoreUsingDeclarations` and
+`reportUsedIgnorePattern`. Nothing is said here of names that only a comment `/* global name */` declares.
+In `[a as T] = x` the real one takes `T` for something that is written to, and calls it unused when nothing else names
+it. Here that is a use.
+
+`@typescript-eslint/array-type` takes `array`, `array-simple` or `generic` for both options.
+`@typescript-eslint/explicit-member-accessibility` takes `explicit`, `no-public` or `off` as `accessibility`, and an object
+`overrides` with one of these for `accessors`, `constructors`, `methods`, `parameterProperties` and `properties`. Its
+`ignoredMethodNames` is refused here. `@typescript-eslint/explicit-function-return-type` takes
+`allowConciseArrowFunctionExpressionsStartingWithVoid`, `allowDirectConstAssertionInArrowFunctions`, `allowExpressions`,
+`allowFunctionsWithoutTypeParameters`, `allowHigherOrderFunctions`, `allowIIFEs` and `allowTypedFunctionExpressions`. Its
+`allowedNames` is refused here. `@typescript-eslint/consistent-type-imports` takes `separate-type-imports` or
+`inline-type-imports` as `fixStyle`, and only `type-imports` as `prefer`: the other one, `no-type-imports`, is refused.
+
+`simple-import-sort/imports` takes `groups` as there: a list of lists of regular expressions, where `\u0000` stands
+before a module that is imported for its effects and behind one that is imported with `type`. It sorts as English does,
+but puts names with letters that English does not have behind the others, by their bytes. Like the real one it moves
+imports whose modules do something when they load, but for `import "a"`, which keep their order among themselves.
+
+An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
+refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
+
+## Where our fix is not the plugin's
+
+The problem has the same rule, place and text here too. Only the fix is another, where the plugin's would
+break the code or change what it means: ours writes it right, or there is none. Everywhere else it is the
+same, also in its spaces.
+
+- `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
+  `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+- `no-any`: none without `fixToUnknown`, and none where `unknown` does not do for `any`: in the parameters of a
+  function type, as in `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and
+  `any extends T ? A : B`, and for a cast to `any` in a place that asks for a type.
+- `no-for-in`: `for ((k) in (o))` becomes `for ((k) of (o))`, not `for ((k of o))`, and `for (k in a, b)` becomes
+  `for (k of (a, b))`. Comments between the two stay.
+- `no-function-expression-name`: none for a function that uses its own name, such as one that calls itself.
+  `function*name() {}` becomes `function*() {}`, not `function() {}`.
+- `no-implicit-self`: none for `a:(b)()`, `a:new B()` and `a:"b".c()`, where no name follows the colon. A comment
+  beside the colon stays.
+- `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
+  `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
+  `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
+  None for a type of the program's own called `Vector3` or the like, also when `declare global` declares it.
+- `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
+  `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
+  `new` after all, such as `{ new: any }`.
+- `no-private-identifier`: none for a name that an interface called like the class has too, and none for `#new`
+  and `#__index`, which the compiler keeps to itself.
+- `no-user-defined-lua-tuple`: `(a) as LuaTuple<[T]>` becomes `(a)`, not `(a`, and stays where `a` is not known to
+  fit without the cast. `$tuple((a, b))` becomes `[(a, b)]`, and comments in the parentheses stay. None where
+  the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
+  `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
+  interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
+- `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
+- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
+  `declare global` gives other parameters, or where the file has another `task`.
+- `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
+  `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
+- `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
+  `[ReadonlyArray<A>?]` becomes `[(readonly A[])?]`. None where the file has another `Array` or `ReadonlyArray`.
+- `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
+  `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
+- `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
+  in `a = b`, then `public [c] = 1` on the next line.
+- `@typescript-eslint/no-array-constructor`: none for `new Array(5, 0)`, which in Roblox is a list of five 0 and not
+  `[5, 0]`. `new Array()` becomes `[]` only where the place says what the list holds, as in
+  `const a: number[] = new Array()`.
+- `@typescript-eslint/no-explicit-any`: none for `keyof any`, unless the program declares a type `PropertyKey`
+  for all files. The real one writes that name, which the declarations of Roblox do not have.
+- `@typescript-eslint/no-inferrable-types`: none for `a: string = String(b)`, nor with `Number`, `Boolean`, `NaN`
+  and `Infinity`, unless they are the library's. Roblox has none of them, so they are the program's own, and
+  without its type `a` may get another. None for `const a: number = 2` and the like either: without its type
+  `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
+  `any`.
+- `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
+  whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
+  code would do something else. None for a type of the program's own that it declares for all files.
+- `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
+  `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- `prefer-const`: none for `let { a: { b, c } } = o, d = 1` when something writes to `d` later. The rule counts
+  what it reports, and there it comes to as many as it counts parts of the declaration.
+- `simple-import-sort/imports` and `simple-import-sort/exports`: where the last one is not ended with `;` once they are
+  sorted and more code stands on its line, that code goes on a line of its own.
+- `unused-imports/no-unused-imports`: `import a, { b }from "c"` becomes `import a from "c"`, not `import afrom "c"`. None
+  between a statement that ends without a semicolon and a line that would then belong to it, such as `(a as F)()`.
+- `no-extra-boolean-cast`: after a line that ends without a semicolon, `!!(a = b) ? f() : g()` becomes
+  `;(a = b) ? f() : g()`. None for `if (!!f)` where `f` is a function or a promise that is always there and what
+  follows does not use it: the compiler refuses `if (f)`. None for `!!{ a }.a ? f() : g()` where a statement or
+  the body of an arrow function begins, which would be a block.
+- `curly`: none for braces around only a type, an interface or an enum. TypeScript wants the first two in a
+  block, and an enum would be declared for the code around. None for `if (a) { ; }` either: `if (a) ;` is an
+  error.
+- `@typescript-eslint/no-unnecessary-type-assertion`: none for `let a: number | undefined = b!`, nor with `as` or
+  where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
+  is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
+  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None for `({ x } = {} as T) => x`,
+  where `T` says what `x` is, nor for `[a, b] = c as T`, which tells what `a` and `b` are from there on. None where
+  the next line would belong to it, as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
+  `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
+- `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
+  `await` the `return` would be alone, and give nothing.
+- All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`.
-2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in
-   `lint/rules.blood`. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask
-   of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
+   options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
+   Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
+   line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+   `// unused comments: warn` there has comments that silence nothing reported too.
+2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`, `lint/names.blood`, `lint/style.blood`,
+   `lint/conditions.blood`, `lint/statements.blood`, `lint/promises.blood`, `lint/values.blood`, `lint/written.blood`,
+   `lint/own_names.blood`.
+   `lint/rules.blood` lists the groups and says what is known of a rule. Its usual level comes from the
+   presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
+   `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
+   `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
+   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. `lint/flow.blood` says which
+   code can run after which. ESLint's tree
+   has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
+4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
+   `golden/public.json`: rule, place and text of every problem.

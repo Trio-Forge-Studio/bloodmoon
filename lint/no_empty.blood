@@ -1,0 +1,26 @@
+namespace lint
+
+/// `no-empty`: a block or a `switch` with nothing in it, not even a comment. A function may be empty.
+priv fn no_empty(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Block(stmts) => {
+            if stmts.len() > 0 || !is_statement_block(a, id) || has_comments(a, id) { return }
+            if a.nodes[a.parent(id)].data is .Catch { .. } && l.flag("allowEmptyCatch", false) { return }
+            l.report(a, id, "Empty block statement.", .None)
+        }
+        .Switch { expr, cases } => {
+            if cases.len() > 0 { return }
+            // Behind the parenthesis that closes what it looks at.
+            let brace = a.next_from(id, a.next_from(id, a.nodes[expr].end) + 1)
+            let end = a.nodes[id].end
+            if comments_of(a, l.file).any({ one => one.start > brace && one.start < end }) { return }
+            l.report_at(brace, end, "Empty switch statement.", .None)
+        }
+        _ => {}
+    }
+}
+
+/// Whether the block `id` is one of ESLint's `BlockStatement`s and not the body of a function.
+priv fn is_statement_block(a: syntax.Ast, id: u32) -> bool {
+    !(a.nodes[a.parent(id)].data is .Func { .. } | .Namespace { .. } | .Global(_) | .StaticBlock(_))
+}

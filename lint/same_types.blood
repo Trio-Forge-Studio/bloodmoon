@@ -1,0 +1,125 @@
+namespace lint
+
+// Whether two types are the same for who writes one down, as `no-unnecessary-type-assertion` asks. The checker's
+// own answer is no when two objects with the same members were written apart.
+
+/// How deep types are followed: generic ones may go on for ever.
+const DEEPEST: u64 = 50
+
+/// Whether to say that a value of type `from` is a `to` changes nothing. `within` has the pairs that are being
+/// compared already.
+pub fn are_same(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32, within: Vec<(u32, u32)>) -> bool {
+    if within.len() > DEEPEST { return false }
+    if from == to || within.any({ w => w.0 == from && w.1 == to }) { return true }
+    if from == check.NON_PRIMITIVE && to != check.NON_PRIMITIVE { return false }
+    if has_index(mut c, a, from) != has_index(mut c, a, to) || mixes_enums(c, from, to) || mixes_enums(c, to, from) { return false }
+    if holds_any(mut c, a, from) || holds_any(mut c, a, to) { return false }
+    if holds_open(mut c, a, to) && !holds_open(mut c, a, from) { return false }
+    let is_whole = c.t.kinds[to] is .Inter(_)
+    if is_whole && !(c.t.kinds[from] is .Inter(_)) { return is_only_there(mut c, a, from, to) }
+    if is_whole && holds_open(mut c, a, from) { return false }
+    if !have_same_arguments(c, from, to) || !have_same_members(mut c, a, from, to) { return false }
+    let around = within.clone()
+    around.push((from, to))
+    let calls = (c.calls_of(a, from), c.calls_of(a, to))
+    let news = (c.news_of(a, from), c.news_of(a, to))
+    are_same_signatures(mut c, a, calls.0, calls.1, around) && are_same_signatures(mut c, a, news.0, news.1, around) && c.assignable(a, from, to) && c.assignable(a, to, from)
+}
+
+/// Whether `to` is `T & {}` for a `T` that is never `undefined`.
+priv fn is_only_there(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    if !(c.t.kinds[from] is .Param { .. }) { return false }
+    let items = c.t.members_of(to)
+    if items.len() != 2 || !items.contains(from) { return false }
+    let other = if items[0] == from { items[1] } else { items[0] }
+    if other != check.DEFINED && !is_empty_object(mut c, a, other) { return false }
+    c.base_bound(a, from) is .Some(bound) && !may_be_nothing(c, bound)
+}
+
+/// Whether a value of type `ty` may be `undefined` or `null`, as far as is known.
+pub fn may_be_nothing(c: check.Checker, ty: u32) -> bool { c.t.parts(ty).any { p => c.t.kinds[p] is .Any | .Unknown | .Undefined | .Null | .Void } }
+
+priv fn has_index(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for part in c.t.parts(ty) { if c.indexes_of(a, part).len() > 0 { return true } }
+    false
+}
+
+/// Whether `one` has a member of an enum and `other` a plain number, which can stand for each other.
+priv fn mixes_enums(c: check.Checker, one: u32, other: u32) -> bool {
+    c.t.parts(one).any({ p => c.t.kinds[p] is .EnumLit { .. } }) && c.t.parts(other).any({ p => c.t.kinds[p] is .Num | .NumLit { .. } })
+}
+
+/// What the generic type `ty` is given.
+pub fn arguments_of(c: check.Checker, ty: u32) -> Vec<u32> {
+    if c.t.row_of(ty) is .Some(row) { return [row] }
+    match c.t.kinds[ty] {
+        .Ref { args, .. } => args.clone()
+        .Tuple { items, .. } => items.clone()
+        _ => []
+    }
+}
+
+pub fn have_same_arguments(c: check.Checker, one: u32, other: u32) -> bool { arguments_of(c, one) == arguments_of(c, other) }
+
+priv fn have_same_members(mut c: check.Checker, a: syntax.Ast, one: u32, other: u32) -> bool {
+    let mine = c.all_props(a, one)
+    let theirs = c.all_props(a, other)
+    if mine.len() != theirs.len() { return false }
+    for p in mine {
+        let at = theirs.find_index({ t => t.name == p.name && t.readonly == p.readonly })
+        if at is .None { return false }
+    }
+    true
+}
+
+priv fn are_same_signatures(mut c: check.Checker, a: syntax.Ast, one: Vec<u32>, other: Vec<u32>, within: Vec<(u32, u32)>) -> bool {
+    if one.len() != other.len() { return false }
+    for i in 0..one.len() {
+        let mine = c.t.sigs[one[i]].params.clone()
+        let theirs = c.t.sigs[other[i]].params.clone()
+        if mine.len() != theirs.len() || is_generic(c, one[i]) || is_generic(c, other[i]) { return false }
+        for k in 0..mine.len() {
+            if mine[k].opt != theirs[k].opt || !are_same(mut c, a, mine[k].ty, theirs[k].ty, within) { return false }
+        }
+        let rets = (return_of(mut c, a, one[i]), return_of(mut c, a, other[i]))
+        if !are_same(mut c, a, rets.0, rets.1, within) { return false }
+    }
+    true
+}
+
+priv fn is_generic(c: check.Checker, sig: u32) -> bool { c.t.sigs[sig].type_params.len() > 0 }
+
+/// Whether a value of type `ty` can be called with types of its own: `f<T>(…)`.
+pub fn is_generic_function(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for sig in c.calls_of(a, ty) { if is_generic(c, sig) { return true } }
+    false
+}
+
+/// Whether there is an `any` in `ty`: a member, a type argument, or what a function takes or returns.
+pub fn holds_any(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    let seen: Vec<u32> = []
+    reaches(mut c, a, ty, false, mut seen, 0)
+}
+
+/// Whether there is something in `ty` that waits for a type parameter.
+priv fn holds_open(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    let seen: Vec<u32> = []
+    reaches(mut c, a, ty, true, mut seen, 0)
+}
+
+priv fn reaches(mut c: check.Checker, a: syntax.Ast, ty: u32, open: bool, mut seen: Vec<u32>, depth: u64) -> bool {
+    if depth > DEEPEST || seen.contains(ty) { return false }
+    seen.push(ty)
+    if if open { c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Keyof(_) } else { ty == check.ANY } { return true }
+    let inner = arguments_of(c, ty)
+    if c.t.kinds[ty] is .Union(_) | .Inter(_) {
+        inner.append_move(if c.t.is_union(ty) { c.t.parts(ty) } else { c.t.members_of(ty) })
+    } else {
+        for sig in c.calls_of(a, ty) {
+            inner.push(return_of(mut c, a, sig))
+            for p in c.t.sigs[sig].params.clone() { inner.push(p.ty) }
+        }
+    }
+    for one in inner { if reaches(mut c, a, one, open, mut seen, depth + 1) { return true } }
+    false
+}

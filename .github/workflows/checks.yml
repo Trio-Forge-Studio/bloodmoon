@@ -50,6 +50,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # With the commit before, to see what a change touches.
+          fetch-depth: 2
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
@@ -58,7 +60,7 @@ jobs:
       # The tests compile with the declarations of the stock roblox-ts that this installs.
       - run: node oracle/setup.mjs
       - run: blood test
-      # These two come last, so that whatever happens to them, `blood test` has had its say.
+      # The rest comes last, so that whatever happens to it, `blood test` has had its say.
       - name: Install Lune
         run: |
           for wait in 5 15 45 0; do
@@ -72,6 +74,18 @@ jobs:
           echo "LUNE=$RUNNER_TEMP/lune/lune" >> "$GITHUB_ENV"
       # The Luau that stock roblox-ts writes, against the same TypeScript as JavaScript. No build.
       - run: node golden/run.mjs
+      # `bloodmoon-luau` is a program apart, with the Luau of testing/luau in it, so it is only looked at by
+      # a change of its own, and by hand.
+      - id: machine
+        run: git diff --quiet HEAD^1 -- machine testing/luau .github || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: node machine/try.mjs
+        if: ${{ !cancelled() && (steps.machine.outputs.changed || github.event_name == 'workflow_dispatch') }}
+        run: |
+          node machine/try.mjs
+          machine/try/bloodmoon-luau testing/luau/tests/run.luau
+          cd machine
+          blood check
+          blood lint
 
   same:
     name: same as roblox-ts
@@ -103,6 +117,10 @@ jobs:
         run: |
           git add --intent-to-add golden/conformance
           git diff --exit-code --stat -- golden/conformance ':!golden/conformance/inputs.txt'
+      # What Studio is sent by `-w --serve`, also when files are saved at bad moments. It is the one check that sees
+      # the compiler ask for the time of every file because the system does not tell it of changes.
+      - run: node oracle-rojo/live.mjs bloodmoon
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       # Also when a step above is red: it says more of what is wrong. So does the next.
       - run: node benchmark/check.mjs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -153,6 +171,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # With the commit before, to see what a change touches.
+          fetch-depth: 2
       - uses: ./.github/actions/blood
         with:
           version: ${{ env.BLOOD }}
@@ -165,3 +185,13 @@ jobs:
           if-no-files-found: error
       - run: node oracle/setup.mjs
       - run: blood test
+      - id: machine
+        run: git diff --quiet HEAD^1 -- machine testing/luau .github || echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: node machine/try.mjs
+        if: ${{ !cancelled() && (steps.machine.outputs.changed || github.event_name == 'workflow_dispatch') }}
+        run: |
+          node machine/try.mjs
+          machine/try/bloodmoon-luau.exe testing/luau/tests/run.luau
+          cd machine
+          blood check
+          blood lint

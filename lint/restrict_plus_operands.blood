@@ -1,0 +1,93 @@
+namespace lint
+
+/// `@typescript-eslint/restrict-plus-operands`: a `+` that neither adds two numbers nor makes a good text.
+priv fn restrict_plus_operands(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let (left, right) = match a.nodes[id].data {
+        .Binary { op: .Add, left, right } => (bare(a, left), bare(a, right))
+        .Assign { op: .Add, left, right } => {
+            if l.flag("skipCompoundAssignments", false) { return }
+            (bare(a, left), bare(a, right))
+        }
+        _ => { return }
+    }
+    let .Some(one) = type_of(mut c, a, left) else { return }
+    let .Some(other) = type_of(mut c, a, right) else { return }
+    let first = c.base_literal(one)
+    let second = c.base_literal(other)
+    if first == second && c.t.kinds[first] is .Str | .Num | .BigInt { return }
+    let is_said = l.check_operand(a, mut c, left, first)
+    if l.check_operand(a, mut c, right, second) || is_said { return }
+    let kinds = (sorts_in(c, first), sorts_in(c, second))
+    let types = "`${c.shown(a, first)}` + `${c.shown(a, second)}`"
+    if !l.flag("allowNumberAndString", true) && ((kinds.0.text && (kinds.1.number || kinds.1.big)) || (kinds.1.text && (kinds.0.number || kinds.0.big))) {
+        l.report(a, id, "Operands of '+' operations must be a number or ${l.texts_allowed()}. Got $types.", .None)
+    } else if (kinds.0.number && kinds.1.big) || (kinds.1.number && kinds.0.big) {
+        l.report(a, id, "Numeric '+' operations must either be both bigints or both numbers. Got $types.", .None)
+    }
+}
+
+/// What members a type has.
+@derive(Copy)
+priv struct Sorts { text: bool, number: bool, big: bool }
+
+priv fn sorts_in(c: check.Checker, ty: u32) -> Sorts {
+    let out = Sorts { text: false, number: false, big: false }
+    for p in c.t.parts(ty) {
+        if c.t.is_stringy(p) { out.text = true }
+        if c.t.is_numeric(p) { out.number = true }
+        if c.t.kinds[p] is .BigInt | .BigLit { .. } { out.big = true }
+    }
+    out
+}
+
+/// Reports the operand `id` of type `ty` when it is nothing to add. Answers whether it did.
+priv fn Look.check_operand(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, ty: u32) -> bool {
+    let parts = c.t.parts(ty)
+    let is_bad = parts.len() == 0
+    for p in parts {
+        let is_refused = match c.t.kinds[p] {
+            .Never | .Unknown | .Symbol | .UniqueSym { .. } => true
+            .Any => !l.flag("allowAny", true)
+            .BoolLit { .. } => !l.flag("allowBoolean", true)
+            .Undefined | .Null => !l.flag("allowNullish", true)
+            _ => false
+        }
+        if is_refused { is_bad = true }
+    }
+    if is_bad {
+        l.report_operand(a, mut c, id, ty)
+        return true
+    }
+    for p in parts {
+        if !is_table(c, p) { continue }
+        l.report_operand(a, mut c, id, p)
+        is_bad = true
+    }
+    is_bad
+}
+
+priv fn Look.report_operand(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, ty: u32) {
+    l.report(a, id, "Invalid operand for a '+' operation. Operands must each be a number or ${l.texts_allowed()}. Got `${c.shown(a, ty)}`.", .None)
+}
+
+/// Whether `ty` is an object, a list or a function, and nothing else in part. A `LuaTuple` is one.
+priv fn is_table(c: check.Checker, ty: u32) -> bool {
+    match c.t.kinds[ty] {
+        .Inter(items) => items.all({ i => is_table(c, i) })
+        .Ref { .. } | .Tuple { .. } | .Object { .. } | .Space { .. } | .ClassOf { .. } | .Mapped { .. } | .Evolving { .. } => true
+        _ => false
+    }
+}
+
+/// How the text of a problem says what may be added to a string.
+priv fn Look.texts_allowed(l: Look) -> str {
+    let names: Vec<str> = []
+    if l.flag("allowAny", true) { names.push("`any`") }
+    if l.flag("allowBoolean", true) { names.push("`boolean`") }
+    if l.flag("allowNullish", true) { names.push("`null`") }
+    if l.flag("allowRegExp", true) { names.push("`RegExp`") }
+    if l.flag("allowNullish", true) { names.push("`undefined`") }
+    if names.len() == 0 { return "string" }
+    if names.len() == 1 { return "string, allowing a string + ${names[0]}" }
+    "string, allowing a string + any of: ${std.text.join(names, ", ")}"
+}

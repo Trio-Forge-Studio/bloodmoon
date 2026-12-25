@@ -10,8 +10,9 @@ import { isDeepStrictEqual } from "node:util";
 import { decode } from "./msgpack.mjs";
 import { Served, freePort, sleep } from "./served.mjs";
 
-const [program, ...names] = process.argv.slice(2);
-if (!program) throw new Error("usage: node oracle-rojo/live.mjs PROGRAM [NAME...]");
+const [given, ...names] = process.argv.slice(2);
+if (!given) throw new Error("usage: node oracle-rojo/live.mjs PROGRAM [NAME...]");
+const program = path.resolve(given);
 const oracle = path.join(import.meta.dirname, "..", "oracle");
 /** How long after the last message a case is over, and how long it may take to give the first. */
 const QUIET = 500;

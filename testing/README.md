@@ -5,24 +5,28 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | Where | What |
 |---|---|
 | `testing/*.blood` | The command: finds the specs, compiles, starts the Luau machine, says what failed, watches |
+| `testing/tree.blood` | The instances of the game, read from the Rojo project with `place/`: where the Luau of each script is |
 | `testing/watch.blood` | `--watch`: runs again only the specs that loaded what changed |
-| `testing/luau/host.luau` | The only Luau that knows the machine it runs in: reading files, `require`, the clock |
+| `machine/` | The machine, a program of its own: `bloodmoon-luau`, which has all the Luau below in it. The command finds it beside `bloodmoon`, or where `BLOODMOON_LUAU` says |
+| `testing/luau/host.luau` | The only Luau that knows this machine: reading files, loading Luau, stopping what never ends |
+| `testing/luau/spec.luau` | Running one spec file, wherever that is |
 | `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
 | `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails. `jest.mock` and its family |
 | `testing/luau/timers.luau` | `jest.useFakeTimers` and its family |
-| `testing/luau/coroutines.luau` | A `coroutine` that keeps what was thrown, which the machine's own does not |
+| `testing/luau/coroutines.luau` | A `coroutine` that keeps what was thrown, with its trace |
 | `testing/luau/expect.luau` | `expect` with Jest's matchers |
 | `testing/luau/chain.luau` | `expect` as TestEZ has it: `expect(x).to.equal(y)`, `.never` |
 | `testing/luau/mock.luau` | `jest.fn`, `jest.spyOn` and what they remember |
 | `testing/luau/show.luau` | Writes a value for a message |
 | `testing/luau/failure.luau` | Raises a failure |
 | `testing/luau/roblox/` | The stand-ins for Roblox: `game`, `Instance`, `Vector3`, `task`, ... |
-| `testing/luau/tests/` | Tests of the Luau above: `lune run testing/luau/tests/run.luau [TEXT]`. Those of the host start `lune`, or what `LUNE` names |
+| `testing/luau/tests/` | Tests of the Luau above: `bloodmoon-luau testing/luau/tests/run.luau [FILE]`, where FILE holds a text that their names must have |
 
 ## Rules for the Luau
 
-- Only what the Luau language and its standard library have, apart from `host.luau`: the machine may
-  change. No `@lune/...`, no file, no clock.
+- Only what the Luau language and its standard library have, apart from `host.luau`: `spec.luau` and what it needs run in
+  Roblox Studio too. No `host.` of the machine, no file, no clock.
+- After a change, `node machine/build.mjs OUT` puts the Luau into the program again.
 - A module is reached with `require("./name")`, and changes nothing when it is loaded. What it needs from
   outside comes as an argument: `make(host)` gives the module's functions.
 - `host` has `typeof(value): string`, which knows the stand-ins, and `task`, as Roblox's.

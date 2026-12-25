@@ -1,0 +1,72 @@
+namespace lint
+
+/// `roblox-ts/no-any`: the type `any`, but for `keyof any`, the type of all keys. The plugin
+/// writes `unknown` for it unless told not to. Here that has to be asked for, as it is no type to use a value
+/// with.
+priv fn no_any(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .TName { name, .. } = a.nodes[id].data else { return }
+    if name != "any" || is_heritage(a, id) || a.nodes[around(a, id)].data is .TKeyof(_) { return }
+    let fix: Option<Edit> = if l.flag("fixToUnknown", false) && takes_unknown(a, c, id) { instead(a, id, "unknown") } else { .None }
+    l.report(a, id, "Type 'any' is not supported in roblox-ts.", fix)
+}
+
+/// Whether `unknown` says the same as the type `any` at `id` to what is around it.
+priv fn takes_unknown(a: syntax.Ast, c: check.Checker, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            // Neither is a key, nor a part of a text.
+            .TIndex { index, .. } if index == at => { return false }
+            .MIndex { key, .. } if key == at => { return false }
+            .TTpl { .. } => { return false }
+            // `any` takes both ways there.
+            .TCond { check: asked, .. } if asked == at => { return false }
+            .Param { .. } => { return !is_signature(a, a.parent(up)) }
+            .TypeParam { bound, .. } => {
+                if a.nodes[a.parent(up)].data is .TMapped { .. } { return false }
+                return bound == Option<u32>.Some(at) || !(bound is .Some(b) && !is_top(a, b))
+            }
+            .TName { args, .. } => {
+                if is_bounded(a, c, up, args.find_index({ x => x == at }) ?? 0) { return false }
+            }
+            .As { .. } => { return is_free(a, up) }
+            .Func { ret, .. } => {
+                if ret != Option<u32>.Some(at) || !is_signature(a, up) { return true }
+            }
+            .TParen(_) | .TUnion(_) | .TInter(_) | .TArray(_) | .TTuple(_) | .TElem { .. } | .TReadonly(_) | .TObject(_) | .TFunc(_) | .TNew { .. } | .TCond { .. } | .TIndex { .. } | .TMapped { .. } | .TInfer(_) | .TQualified { .. } | .MField { .. } | .MCall(_) | .MNew(_) | .MIndex { .. } => {}
+            _ => { return true }
+        }
+        at = up
+    }
+}
+
+/// Whether `func` is only a type of functions. What takes `unknown` is no place for a function that
+/// takes a `string`.
+priv fn is_signature(a: syntax.Ast, func: u32) -> bool { a.nodes[a.parent(func)].data is .TFunc(_) | .TNew { .. } | .MCall(_) | .MNew(_) }
+
+priv fn is_top(a: syntax.Ast, ty: u32) -> bool { a.nodes[bare(a, ty)].data is .TName { name, .. } && (name == "any" || name == "unknown") }
+
+/// Whether the generic type that `id` names asks something of its argument `i`, as `Record` does.
+priv fn is_bounded(a: syntax.Ast, c: check.Checker, id: u32, i: u64) -> bool {
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM { return false }
+    c.b.syms[sym].decls.any { d =>
+        let params = match a.nodes[d].data {
+            .Interface { type_params, .. } | .Alias { type_params, .. } | .Class { type_params, .. } => a.list(type_params)
+            _ => { return false }
+        }
+        i < params.len() && a.nodes[params[i]].data is .TypeParam { bound: .Some(b), .. } && !is_top(a, b)
+    }
+}
+
+/// Whether nothing asks for a type where the cast `id` stands: another cast, or a variable without one.
+priv fn is_free(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    while a.nodes[up].data is .NonNull(_) { up = around(a, up) }
+    match a.nodes[up].data {
+        .As { .. } | .Satisfies { .. } | .Eval(_) => true
+        .Decl { ty, .. } | .Param { ty, .. } | .CField { ty, .. } => ty is .None
+        _ => false
+    }
+}
