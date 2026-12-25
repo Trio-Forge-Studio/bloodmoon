@@ -380,13 +380,13 @@ const rebuild = (command, dir, config, top, hides, like) => {
 		fs.writeFileSync(path.join(added, "note.txt"), "new\n");
 		steps.push({ how: "built with a new folder", wanted: nothing, given: build() });
 		const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
+		// Only a change to a file of the program starts a build, and tells anything.
+		const own = path.join(dir, config.name || "tsconfig.json");
+		const roots = new Set(ts.parseJsonConfigFileContent(ts.readConfigFile(own, ts.sys.readFile).config ?? {}, ts.sys, dir, undefined, own).fileNames.map(f => path.resolve(f)));
+		const compiled = sources.filter(f => roots.has(path.resolve(dir, f)));
 		let tries = [like?.find(s => s.file)?.file].filter(f => f);
 		if (!like) {
-			// One that is surely compiled: a file of the output is named after it.
-			const stems = [...nothing.files.keys()].filter(f => f.startsWith(`${config.outDir}/`) && /\.luau?$/.test(f)).map(f => f.slice(config.outDir.length + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
-			const fit = sources.filter(f => {
-				const stem = f.replace(/(\.(client|server))?\.tsx?$/, "");
-				if (nothing.ok && !stems.some(s => s && (stem === s || stem.endsWith(`/${s}`)))) return false;
+			const fit = compiled.filter(f => {
 				const text = fs.readFileSync(path.join(dir, f), "utf8");
 				return /^export (const|function|class|interface|type) /m.test(text) && !/^export =/m.test(text);
 			});
@@ -412,7 +412,7 @@ const rebuild = (command, dir, config, top, hides, like) => {
 			if (nothing.ok && ![...wanted.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${f} of ${config.repo} is not in the output`);
 			break;
 		}
-		const types = like ? [like.find(s => s.type)?.type].filter(t => t) : typesOfMany(dir, sources);
+		const types = like ? [like.find(s => s.type)?.type].filter(t => t) : typesOfMany(dir, compiled);
 		for (const [n, type] of types.entries()) {
 			empty(dir, config, top, hides);
 			build();
@@ -504,6 +504,7 @@ const odd = (ours, right) => {
 		// roblox-ts can break off in watch mode, where a transformer fails on a program with errors.
 		const step = right.find(s => s.how === how)?.given;
 		const theirs = step?.broke ? undefined : step;
+		if (given.broke && step?.broke && given.said === step.said) continue;
 		// Who refuses a program writes nothing, and what was there before stays.
 		const left = !theirs && !wanted.ok && !given.ok && !given.broke ? ours[0].wanted : wanted;
 		const short = said => said.split("\n").slice(0, 3).join(" | ");
