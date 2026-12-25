@@ -36,7 +36,7 @@ class C { #f = 1; g(v: any) { for (#f in v) {} for (let d in #f in v) {} } }
 class C { #f = 1; g(v: any) { for (#f of v) {} } }
 declare const u: unknown; declare const s: string | { a: 1 }; declare const n: { a: 1 } | undefined; for (const k in u) {} for (const k in s) {} for (const k in n) {} for (const k in 1) {} for (const k in undefined) {}
 function f<T, U extends string, V extends keyof T>(a: T, b: U, c: T[V]) { for (const k in a) {} for (const k in b) {} for (const k in c) {} }
-declare const x: Promise<string>; async function* t() { class C { [await x] = 1; [yield 1] = yield 2; } } // differs: the second `yield` in one member is not asked for its type
+declare const x: Promise<string>; async function* t() { class C { [await x] = 1; [yield 1] = yield 2; } }
 class C { static { let eval = 1; } static { await; } }
 class A { accessor l?: number; accessor readonly m: number = 1; }
 class A<T extends Missing> { y: T = undefined; z: T = 1; }
