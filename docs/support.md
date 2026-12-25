@@ -51,7 +51,9 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules`, `erasableSyntaxOnly` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
-before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+before ES2022. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
+`emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
+refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
 nothing, and `allowJs` refuses a project that has JavaScript.
 

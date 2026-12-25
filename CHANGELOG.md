@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- It follows `rewriteRelativeImportExtensions` and `allowImportingTsExtensions` in `tsconfig.json`, with which a module can be
+  named as its file: `import { x } from "./x.ts"`. With `declaration`, the names of modules that nobody wrote end as those of the
+  file do, as with roblox-ts: `import("./y.js").Y` in a file that imports from `"./x.js"`.
+
 ## 0.1.0-alpha.3
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
