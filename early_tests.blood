@@ -1,12 +1,14 @@
 namespace bloodmoon
 
-const BARE: str = "$HOME/node_modules/@rbxts/bare/package.json"
-const TYPES: str = "$HOME/node_modules/@rbxts/types/index.d.ts"
+const PACKAGES: str = "$HOME/node_modules/@rbxts"
+/// What a program needs to be right.
+const GLOBALS: str = "interface Array<T> { length: number }\ninterface Boolean {}\ninterface CallableFunction {}\ninterface Function {}\ninterface IArguments {}\ninterface NewableFunction {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ndeclare function print(...params: unknown[]): void;\n"
 
 /// What a build on `cores` cores says and writes, with `changed` files over those of [[lay]].
 priv fn built_on(cores: str, changed: Vec<(str, str)>) -> Vec<(str, str)> needs { std.tasks.Tasks } fails { std.sys.IoError } {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed } {
         lay()?
+        write_at("$PACKAGES/types/index.d.ts", GLOBALS)?
         for f in changed { write_at(f.0, f.1)? }
         let said = project.build_again(["-p", HOME.clone(), "--cores", cores.clone()], "/work", .Plain, .None, .None)
         let out: Vec<(str, str)> = [("said", said.text.clone())]
@@ -17,25 +19,27 @@ priv fn built_on(cores: str, changed: Vec<(str, str)>) -> Vec<(str, str)> needs 
 
 // Several cores read the packages while the project is still looked at.
 test "what is wrong before the packages is told before what is wrong with them" {
-    let starts: [(str, str, str); 5] = [
+    let starts: [(str, str, str); 4] = [
         ("", "", ""),
         ("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS }, \"include\": [\"none\"] }", "TS18003"),
-        ("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"jsx\": \"preserve\" } }", "jsx"),
-        ("$HOME/default.project.json", "{", "Rojo"),
-        ("$HOME/package.json", "{", "")
+        ("$HOME/tsconfig.json", "{ \"compilerOptions\": { ${OPTIONS.replace("commonjs", "es2015")} } }", "must be commonjs"),
+        ("$HOME/default.project.json", "{", "Unable to read Rojo project")
     ]
-    let packages: [(str, str, str); 3] = [("", "", ""), (BARE.clone(), "{}", "TS2688"), (TYPES.clone(), "interface {", "index.d.ts")]
+    let packages: [(str, str, str); 3] = [
+        ("", "", ""),
+        ("$PACKAGES/bare/package.json", "{}", "TS2688"),
+        ("$PACKAGES/broken/index.d.ts", "/// <reference path=\"./gone.d.ts\" />\n", "TS6053")
+    ]
     provide { std.tasks.PoolTasks } {
         for start in starts {
             for package in packages {
                 let changed = [(c.0.clone(), c.1.clone()) for c in [start.clone(), package.clone()] if c.0 != ""]
                 let one = built_on("1", changed)?
-                if start.2 != "" {
-                    assert one[0].1.contains(start.2)
-                    assert package.2 == "" || !one[0].1.contains(package.2)
-                } else {
-                    assert one[0].1.contains(package.2)
-                }
+                // The first of the two that is wrong is told, and nothing is written.
+                let told = if start.2 != "" { start.2.clone() } else { package.2.clone() }
+                assert one[0].1.contains(told)
+                assert (told == "") == (one.len() > 1)
+                assert start.2 == "" || package.2 == "" || !one[0].1.contains(package.2)
                 for cores in ["2", "4"] { assert built_on(cores, changed)? == one }
             }
         }
