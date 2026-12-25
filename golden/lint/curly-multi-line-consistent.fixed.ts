@@ -14,7 +14,7 @@ if (a)
 else
 	{use(2);}
 if (a) /* why */ use(1); // there
-if (a) ;
+while (a) ;
 if (a)
 	// why
 	{use(1);}

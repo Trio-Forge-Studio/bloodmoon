@@ -190,7 +190,8 @@ same, also in its spaces.
   follows does not use it: the compiler refuses `if (f)`. None for `!!{ a }.a ? f() : g()` where a statement or
   the body of an arrow function begins, which would be a block.
 - `curly`: none for braces around only a type, an interface or an enum. TypeScript wants the first two in a
-  block, and an enum would be declared for the code around.
+  block, and an enum would be declared for the code around. None for `if (a) { ; }` either: `if (a) ;` is an
+  error.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
