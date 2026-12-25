@@ -43,7 +43,7 @@ const compiled = file => !/\.d\.[cm]?ts$|\.json$/.test(file) && !file.includes("
 
 /** `{ program, checker }` of TypeScript 5.9.3 or 6.0.3, with the lines of library.mjs or not. */
 function opened(ts, { fileNames, options }, lines) {
-	const settings = { ...options, noEmit: true, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
+	const settings = { ...options, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
 	const host = ts.createCompilerHost(settings, true);
 	const { readFile, getSourceFile } = host;
 	if (lines) {
@@ -133,7 +133,8 @@ function seven(all) {
 			}
 			i = end;
 		}
-		return { types, errors: errors.map(d => ({ file: d.fileName, start: d.pos, code: d.code, text: whole(d) })) };
+		const said = errors.map(d => ({ file: d.fileName, start: d.pos, code: d.code, text: whole(d) }));
+		return { types, errors: said.filter(e => !(e.code === 2441 && e.text.includes("'Object'"))) };
 	} finally {
 		api.close();
 	}
@@ -143,16 +144,40 @@ const own = parsed(five, config);
 const before = opened(five, own, version === "5" && !asIs && !comparing);
 const all = places(before.program);
 
+const interop = own.options.esModuleInterop === true;
+
+/**
+ * What 7 says, `now`, mended with 6.0.3, which still knows what 7 dropped: what `esModuleInterop` changes when it is off, the
+ * helpers that are missing, and all of a file that has TS2497, `import * as f` of `export =` a function or class.
+ */
+function mended(now) {
+	const its = askSix(interop);
+	const on = interop ? its : askSix(true);
+	const key = e => `${slashes(e.file ?? "")} ${e.start} ${e.code}`;
+	const [with_, without] = [on, its].map(a => new Set(a.errors.map(key)));
+	const refused = new Set(its.errors.filter(e => e.code === 2497).map(e => slashes(e.file)));
+	const theirs = e => e.code === 2354 || e.code === 2343 || refused.has(slashes(e.file ?? ""));
+	const kept = now.errors.filter(e => !theirs(e) && (without.has(key(e)) || !with_.has(key(e))));
+	return {
+		types: now.types.map((t, i) => (on.types[i] === its.types[i] && !refused.has(all[i].file.fileName) ? t : its.types[i])),
+		errors: [...kept, ...its.errors.filter(e => theirs(e) || !with_.has(key(e)))],
+	};
+}
+
 const ask = () => {
-	if (version === "7") return seven(all);
+	if (version === "7") return mended(seven(all));
 	if (version === "5") return old(five, comparing ? opened(five, own, !asIs) : before, all);
+	return askSix(interop);
+};
+
+function askSix(esModuleInterop) {
 	const six = require("typescript-6");
 	const { json, notes } = translated(five, config);
-	for (const n of notes) console.error(`settings: ${n}`);
+	if (version === "6") for (const n of notes) console.error(`settings: ${n}`);
 	const told = six.parseJsonConfigFileContent(JSON.parse(json), six.sys, dir);
 	// 6.0.3 orders the members of a union as 7 does when it is told to.
-	return old(six, opened(six, { ...told, options: { ...told.options, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
-};
+	return old(six, opened(six, { ...told, options: { ...told.options, esModuleInterop, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
+}
 
 const where = (file, start) => {
 	const source = before.program.getSourceFile(file);

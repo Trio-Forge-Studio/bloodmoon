@@ -35,5 +35,7 @@ Module._extensions[".js"] = (module, file) => {
 	// Without `types`, 5.9.3 takes every package of the type roots and 6 none; roblox-ts refuses "*" there.
 	change("if (!usesWildcardTypes(options)) {\n    return options.types ?? [];", "if (options.types && !usesWildcardTypes(options)) {\n    return options.types ?? [];");
 	change("deduplicate(flatten(options.types.map(", "deduplicate(flatten((options.types ?? [\"*\"]).map(");
+	// Without `esModuleInterop`, it is off in 5.9.3 and on in 6.
+	change("return compilerOptions.esModuleInterop;\n      }\n      return true;", "return compilerOptions.esModuleInterop;\n      }\n      return false;");
 	module._compile(text, file);
 };
