@@ -44,7 +44,7 @@ declare function plain(f: () => void): { stop(): number };⏎export const c = pl
 declare function plainNum(f: () => number): { stop(): number };⏎export const c = plainNum(() => c.stop());
 declare function plainAny(f: () => any): { stop(): number };⏎export const c = plainAny(() => c.stop());
 declare function gen<T>(f: () => T): { stop(): number; value: T };⏎export const c = gen(() => c.stop());
-declare function genArg<T>(t: T, f: (t: T) => void): { stop(): number; value: T };⏎export const c = genArg(1, (t) => c.stop()); // missed: a call that learns from its other arguments asks what the callback returns
+declare function genArg<T>(t: T, f: (t: T) => void): { stop(): number; value: T };⏎export const c = genArg(1, (t) => c.stop());
 declare function plain(f: () => void): { stop(): number };⏎export const c = plain(() => void c.stop());
 declare function gen<T>(f: () => T): { stop(): number; value: T };⏎export const c = gen(() => void c.stop());
 declare function plain(f: () => void): { stop(): number };⏎export const c = plain(() => plain(() => c.stop()));
