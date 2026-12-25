@@ -1,0 +1,56 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// In the first branch of `T extends string ? X : Y`, `T` is a `string` too where it is given, and any
+// `T` where it is asked for: a callback `(item: T) => void` there takes every `T`. TypeScript has a
+// substitution type for it. Here it is an intersection like any other, of which `known_as` tells what
+// was written.
+
+/// What an intersection made by a condition was written as.
+@derive(Copy)
+pub struct KnownAs {
+    /// The type parameter, or the property of one.
+    pub written: u32
+    /// What the condition says it is besides.
+    pub bound: u32
+    /// Both, as a type that nothing is remembered of.
+    pub whole: u32
+}
+
+/// `written`, which fits `bound` where it stands.
+pub fn Checker.known_there(mut c: Checker, a: syntax.Ast, written: u32, bound: u32) -> u32 {
+    let base = written
+    let limit = bound
+    if c.t.known_as.lookup(written) is .Some(outer) {
+        base = outer.written
+        limit = c.intersect(a, [outer.bound, bound])
+    }
+    let whole = c.intersect(a, [limit, base])
+    if whole == base || !(c.t.kinds[whole] is .Inter(_) | .Union(_)) { return whole }
+    c.t.known_type(KnownAs { written: base, bound: limit, whole })
+}
+
+/// The same once `params` are `args`: what is no type parameter any more needs no bound it fits.
+pub fn Checker.subst_known(mut c: Checker, a: syntax.Ast, known: KnownAs, params: Vec<u32>, args: Vec<u32>) -> u32 {
+    let written = c.subst(a, known.written, params, args)
+    let bound = c.subst(a, known.bound, params, args)
+    if bound == UNKNOWN || c.t.is_any(bound) { return written }
+    if written == known.written && bound == known.bound { return c.t.known_type(known) }
+    if c.t.known_as.contains(written) || c.t.kinds[written] is .Param { .. } | .Access { .. } { return c.known_there(a, written, bound) }
+    c.intersect(a, [bound, written])
+}
+
+priv fn Types.known_type(mut t: Types, known: KnownAs) -> u32 {
+    let key = "known:${known.written}:${known.whole}"
+    if t.interned.lookup(key) is .Some(id) { return id }
+    let kind = t.kinds[known.whole].clone()
+    let id = t.intern(move key, move kind)
+    t.known_as.insert(id, known)
+    id
+}
+
+/// `ty` as something that is given.
+pub fn Types.as_given(t: Types, ty: u32) -> u32 { if t.known_as.get_view(ty) is .Some(known) { known.whole } else { ty } }
+
+/// `ty` as what is asked for.
+pub fn Types.as_wanted(t: Types, ty: u32) -> u32 { if t.known_as.get_view(ty) is .Some(known) { known.written } else { ty } }
