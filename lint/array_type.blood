@@ -1,0 +1,80 @@
+namespace lint
+
+/// `@typescript-eslint/array-type`: whether arrays are `T[]` or `Array<T>`.
+priv fn array_type(mut l: Look, a: syntax.Ast, id: u32) {
+    let usual = l.choice("default", "array")
+    let for_readonly = l.choice("readonly", usual)
+    match a.nodes[id].data {
+        .TArray(elem) => {
+            let up = around(a, id)
+            let is_readonly = a.nodes[up].data is .TReadonly(_)
+            let wanted = if is_readonly { for_readonly.clone() } else { usual.clone() }
+            let of = bare(a, elem)
+            if wanted == "array" || (wanted == "array-simple" && is_simple(a, of)) { return }
+            let whole = if is_readonly { up } else { id }
+            let name = if is_readonly { "ReadonlyArray" } else { "Array" }
+            let kinds = if wanted == "generic" { "" } else { " for non-simple types" }
+            l.learn_names(a)
+            // The program may have another type of that name here.
+            let fix = if l.names.seen_from(l.names.scope_at(a, id), name) is .Some(_) { Option<Edit>.None } else { instead(a, whole, "$name<${a.text(of)}>") }
+            l.report(a, whole, "Array type using '${if is_readonly { "readonly " } else { "" }}${shown_elem(a, of)}[]' is forbidden$kinds. Use '$name<${shown_elem(a, of)}>' instead.", fix)
+        }
+        .TName { name, args } => {
+            if !(name is "Array" | "ReadonlyArray" | "Readonly") || args.len() != 1 { return }
+            // What an interface extends or a class implements is a name for ESLint, and no type.
+            if a.nodes[a.parent(id)].data is .Interface { .. } | .Class { .. } { return }
+            let of = bare(a, args[0])
+            let holds_array = name == "Readonly"
+            if holds_array && !(a.nodes[of].data is .TArray(_)) { return }
+            l.learn_names(a)
+            if l.names.seen_from(l.names.scope_at(a, id), name) is .Some(_) { return }
+            let is_readonly = name != "Array"
+            let wanted = if is_readonly { for_readonly } else { usual }
+            if wanted == "generic" || (wanted == "array-simple" && !is_simple(a, of)) { return }
+            let lead = if is_readonly { "readonly " } else { "" }
+            let mark = if holds_array { "" } else { "[]" }
+            let fix = "$lead${if needs_parens(a, of) { "(${a.text(of)})" } else { a.text(of) }}$mark"
+            let kinds = if wanted == "array" { "" } else { " for simple types" }
+            l.report(
+                a,
+                id,
+                "Array type using '$name<${shown_elem(a, of)}>' is forbidden$kinds. Use '$lead${shown_elem(a, of)}$mark' instead.",
+                instead(a, id, if is_readonly && is_operand(a, id) { "($fix)" } else { fix })
+            )
+        }
+        _ => {}
+    }
+}
+
+priv fn shown_elem(a: syntax.Ast, id: u32) -> str { if is_simple(a, id) { a.text(id).clone() } else { "T" } }
+
+/// Whether the type `id` is a name, a word like `string`, or an array.
+priv fn is_simple(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TArray(_) | .TThis => true
+        .TLit(expr) => a.nodes[expr].data is .Null
+        .TQualified { args, .. } => args.len() == 0
+        .TName { name, args } => args.len() == 0 || (name == "Array" && args.len() == 1 && is_simple(a, bare(a, args[0])))
+        _ => false
+    }
+}
+
+/// Whether `[]` behind the type `id` would belong to a part of it.
+priv fn needs_parens(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TUnion(_) | .TInter(_) | .TFunc(_) | .TNew { .. } | .TKeyof(_) | .TReadonly(_) | .TUnique(_) | .TInfer(_) | .TCond { .. } => true
+        .TName { name, .. } => name == "ReadonlyArray"
+        _ => false
+    }
+}
+
+/// Whether what stands behind the type `id` would take only a part of `readonly T[]`.
+priv fn is_operand(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .TArray(_) => true
+        .TIndex { object, .. } => object == id
+        // `[ReadonlyArray<T>?]`, which the real rule forgets.
+        .TElem { name, opt: true, .. } => name == ""
+        _ => false
+    }
+}

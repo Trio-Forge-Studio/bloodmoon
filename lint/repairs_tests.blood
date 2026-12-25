@@ -426,3 +426,44 @@ test "what the program declares for all files is its own" {
         assert repairs(library, "roblox-ts/prefer-task-library", head, [left("wait(\"a\");"), pair("spawn(use);", "task.spawn(use);")])
     }
 }
+
+test "array types stay types, and mean the array of the library" {
+    provide { std.sys.Host } {
+        let rule = "@typescript-eslint/array-type"
+        assert repairs(bloodmoon.installed()?, rule, "export function all() {", [
+            pair("type A = [ReadonlyArray<number>?, Array<number>?];", "type A = [(readonly number[])?, number[]?];"),
+            pair("type B = [first?: ReadonlyArray<number>, ...rest: Array<number>];", "type B = [first?: readonly number[], ...rest: number[]];")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "interface Array<T> { mine: T; }\nexport function all() {", [
+            left("type A = number[];"),
+            pair("type B = readonly number[];", "type B = ReadonlyArray<number>;")
+        ])
+        assert repairs(bloodmoon.installed()?, "$rule [{ \"default\": \"generic\" }]", "export function all() {", [pair("type A = keyof(string | number)[];", "type A = keyof Array<string | number>;")])
+    }
+}
+
+test "a member that loses its modifier does not go on with the one before" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/explicit-member-accessibility [{ \"accessibility\": \"no-public\" }]", "declare const key: \"k\";\nexport class All {", [
+            pair("a = [1]\npublic b = 2", "a = [1]\nb = 2"),
+            left("c = [1]\npublic [key] = 2"),
+            left("d = 1\npublic *e() {}"),
+            left("f = 1\npublic in = 2"),
+            pair("g = 1;\npublic [\"h\"] = 2", "g = 1;\n[\"h\"] = 2"),
+            pair("i\npublic [\"j\"] = 2\n;", "i\n[\"j\"] = 2\n;"),
+            pair("k = 1\n;\npublic [\"l\"] = 2", "k = 1\n;\n[\"l\"] = 2")
+        ])
+    }
+}
+
+test "imports of types keep their words apart, and no comment takes code with it" {
+    provide { std.sys.Host } {
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/consistent-type-imports", "", [
+            left("import A // of A\n\t, { b } from \"a\";"),
+            pair("import c, { D }from \"b\";", "import type { D } from \"b\";\nimport c from \"b\";"),
+            pair("import E, {}from \"c\";", "import type E from \"c\";"),
+            left("export const all: [A, D, E] = [b, c];"),
+            left("export function end() {")
+        ])
+    }
+}
