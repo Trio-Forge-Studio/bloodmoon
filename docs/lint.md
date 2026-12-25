@@ -374,7 +374,9 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
+  for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
+  `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
 - `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
   `declare global` gives other parameters, or where the file has another `task`.
