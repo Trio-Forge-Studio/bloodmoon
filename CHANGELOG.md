@@ -2,15 +2,9 @@
 
 ## 0.1.0-alpha.4
 
-<<<<<<< 6f7ea83f3273446091e82b061eb6a35fd296fd4d
 - With `declaration`, the declaration files keep comments wherever roblox-ts keeps them, also between the words of a line. Classes
   with members such as `[name] = 1`, whose name is only known when the program runs, get declarations; until now they were
   refused. An object with such a property is written `[name]: number`, as by roblox-ts, and no longer `[x: string]: number`.
-=======
-- It follows `rewriteRelativeImportExtensions` and `allowImportingTsExtensions` in `tsconfig.json`, with which a module can be
-  named as its file: `import { x } from "./x.ts"`. With `declaration`, the names of modules that nobody wrote end as those of the
-  file do, as with roblox-ts: `import("./y.js").Y` in a file that imports from `"./x.js"`.
->>>>>>> e7c538541
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
@@ -24,6 +18,9 @@
   order of a union's members can differ from roblox-ts's in other places. Data in such a layout that a game saved with an
   earlier Bloodmoon may need that one to be read.
 - It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
+- It follows `rewriteRelativeImportExtensions` and `allowImportingTsExtensions` in `tsconfig.json`, with which a module can be
+  named as its file: `import { x } from "./x.ts"`. With `declaration`, the names of modules that nobody wrote end as those of the
+  file do, as with roblox-ts: `import("./y.js").Y` in a file that imports from `"./x.js"`.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
