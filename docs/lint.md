@@ -330,6 +330,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
 | `@typescript-eslint/no-unsafe-call` | off | yes | | |
 | `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
+| `@typescript-eslint/no-unsafe-enum-comparison` | off | yes | | |
 | `@typescript-eslint/no-unsafe-function-type` | error | | | |
 | `@typescript-eslint/no-unsafe-member-access` | off | yes | | `allowOptionalChaining` |
 | `@typescript-eslint/no-unsafe-return` | off | yes | | |
@@ -344,6 +345,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
 | `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
 | `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
+| `@typescript-eslint/switch-exhaustiveness-check` | off | yes | | `allowDefaultCaseForExhaustiveSwitch`, `considerDefaultExhaustiveForUnions`, `defaultCaseCommentPattern`, `requireDefaultForNonUnion` |
 | `@typescript-eslint/triple-slash-reference` | error | | | `lib`, `path`, `types` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `for-direction` | error | | | |
@@ -429,11 +431,15 @@ options, and `prefer-import` for `types`.
 
 `allow` of `@typescript-eslint/no-require-imports` and `@typescript-eslint/no-var-requires` is refused, as it is a list
 of regular expressions. In `errorClassNames` of `preserve-caught-error` only names are taken, not objects. What
-`preserve-caught-error`, `use-isnan` and `no-prototype-builtins` suggest in an editor is not shown.
+`no-prototype-builtins`, `no-unsafe-enum-comparison`, `preserve-caught-error`, `switch-exhaustiveness-check` and `use-isnan`
+suggest in an editor is not shown.
 
 The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
 writing of one: `loose.a = 1`.
 Of `super()` in a class that extends an `any`, `no-unsafe-call` says nothing here: the compiler refuses it.
+
+`no-unsafe-enum-comparison` and `switch-exhaustiveness-check` look at enums that a program declares with `enum`. Those of
+Roblox, such as `Enum.PartType`, are no enums to TypeScript, and neither rule says anything of them.
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
