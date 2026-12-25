@@ -1,0 +1,483 @@
+namespace format
+
+// Statements, blocks and modules.
+
+/// `printWithoutParentheses`: which printer a node goes to.
+pub fn Printer.print_bare(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    if kind.is_literal() { return p.literal(t, id) }
+    match kind {
+        .Identifier => p.identifier(t, id)?
+        .PrivateIdentifier => p.cat([p.s("#"), p.s(plain_name(private_name(t.raw(id).clone())))])
+        .MemberExpression => p.member(t, id)?
+        .CallExpression | .NewExpression | .ImportExpression => p.call(t, id)?
+        .ExpressionStatement => p.expression_statement(t, id)?
+        .Program | .BlockStatement | .StaticBlock | .TSModuleBlock => p.block(t, id)?
+        .AssignmentExpression => {
+            let left = p.print(t, t.kid(id, .Left))?
+            let operator = p.s(" ${t.name(id)}")
+            p.assignment(t, id, left, operator, .Right)?
+        }
+        .VariableDeclarator => {
+            let left = p.print(t, t.kid(id, .Id))?
+            let operator = p.s(" =")
+            p.assignment(t, id, left, operator, .Init)?
+        }
+        .VariableDeclaration => p.variables(t, id)?
+        .ObjectExpression | .ObjectPattern | .TSEnumBody => p.object(t, id)?
+        .ArrayExpression | .ArrayPattern | .TSTupleType => p.array(t, id)?
+        .Property => if t.is_method(id) { p.method(t, id)? } else { p.property(t, id)? }
+        .ArrowFunctionExpression => p.arrow(t, id, args)?
+        .FunctionDeclaration | .FunctionExpression | .TSDeclareFunction => p.function(t, id, args)?
+        .TSEmptyBodyFunctionExpression => p.method_value(t, id)?
+        .BinaryExpression | .LogicalExpression => p.binary(t, id)?
+        .ConditionalExpression | .TSConditionalType => p.ternary(t, id, args)?
+        .TemplateLiteral | .TSTemplateLiteralType => p.template(t, id)?
+        .TaggedTemplateExpression => p.tagged_template(t, id)?
+        .TemplateElement => p.verbatim(t.raw(id))
+        .IfStatement => p.if_statement(t, id)?
+        .ReturnStatement => p.cat([p.s("return"), p.argument(t, id)?, p.semi()])
+        .ThrowStatement => p.cat([p.s("throw"), p.argument(t, id)?, p.semi()])
+        .YieldExpression => p.cat([p.s("yield"), p.word(t, id, GENERATOR, "*"), p.argument(t, id)?])
+        .ChainExpression => p.print(t, t.kid(id, .Expression))?
+        .AssignmentPattern => p.cat([p.print(t, t.kid(id, .Left))?, p.s(" = "), p.print(t, t.kid(id, .Right))?])
+        .MetaProperty => p.cat([p.print(t, t.kid(id, .Meta))?, p.s("."), p.print(t, t.kid(id, .Property))?])
+        .SpreadElement | .RestElement => p.cat([p.s("..."), p.print(t, t.kid(id, .Argument))?, p.typed(t, id, .TypeAnnotation)?])
+        .AwaitExpression => p.await_expression(t, id)?
+        .Decorator => p.cat([p.s("@"), p.print(t, t.kid(id, .Expression))?])
+        .SequenceExpression => p.sequence(t, id)?
+        .ThisExpression => p.s("this")
+        .Super => p.s("super")
+        .UnaryExpression => p.unary(t, id)?
+        .UpdateExpression => {
+            let argument = p.print(t, t.kid(id, .Argument))?
+            let operator = p.s(t.name(id))
+            if t.has(id, PREFIX) { p.cat([operator, argument]) } else { p.cat([argument, operator]) }
+        }
+        .ForStatement => p.for_statement(t, id)?
+        .ForInStatement | .ForOfStatement => p.for_x(t, id)?
+        .WhileStatement => p.group(p.cat([p.s("while ("), p.condition(t, id)?, p.s(")"), p.clause(t, id, .Body)?]))
+        .DoWhileStatement => {
+            let head = p.group(p.cat([p.s("do"), p.clause(t, id, .Body)?]))
+            let gap = if t.kind(t.kid(id, .Body)) == Kind.BlockStatement { p.s(" ") } else { HARDLINE }
+            p.cat([head, gap, p.s("while ("), p.condition(t, id)?, p.s(")"), p.semi()])
+        }
+        .BreakStatement | .ContinueStatement => {
+            let word = p.s(if kind == Kind.BreakStatement { "break" } else { "continue" })
+            let label = t.kid(id, .Label)
+            if label == 0 { return p.cat([word, p.semi()]) }
+            p.cat([word, p.s(" "), p.print(t, label)?, p.semi()])
+        }
+        .LabeledStatement => {
+            let body = t.kid(id, .Body)
+            let colon = p.s(if t.kind(body) == Kind.EmptyStatement && !t.has_comment(body, LEADING) { ":" } else { ": " })
+            p.cat([p.print(t, t.kid(id, .Label))?, colon, p.print(t, body)?])
+        }
+        .TryStatement => p.try_statement(t, id)?
+        .CatchClause => p.catch_clause(t, id)?
+        .SwitchStatement => p.switch_statement(t, id)?
+        .SwitchCase => p.switch_case(t, id)?
+        .DebuggerStatement => p.cat([p.s("debugger"), p.semi()])
+        .EmptyStatement => if t.is_meaningful_empty(id) { p.s(";") } else { EMPTY }
+        .ClassDeclaration | .ClassExpression | .TSInterfaceDeclaration => p.class(t, id)?
+        .ClassBody | .TSInterfaceBody | .TSTypeLiteral => p.class_body(t, id)?
+        .MethodDefinition | .TSAbstractMethodDefinition => p.class_method(t, id)?
+        .PropertyDefinition | .AccessorProperty | .TSAbstractPropertyDefinition | .TSAbstractAccessorProperty => p.class_property(t, id)?
+        .ImportDeclaration => p.import_declaration(t, id)?
+        .ExportAllDeclaration | .ExportDefaultDeclaration | .ExportNamedDeclaration => p.export_declaration(t, id)?
+        .ImportSpecifier | .ExportSpecifier | .ImportNamespaceSpecifier | .ImportDefaultSpecifier => p.specifier(t, id)?
+        _ => if kind.is_jsx() { p.jsx(t, id)? } else { p.ty(t, id, args)? }
+    }
+}
+
+priv fn private_name(raw: str) -> str { if raw.starts_with("#") { raw[1..].clone() } else { raw.clone() } }
+
+priv fn Printer.expression_statement(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let doc = p.print(t, t.kid(id, .Expression))?
+    if p.needs_leading_semicolon(t, id) {
+        if p.statement_prints_own_comments(t, id) {
+            // The `;` goes before the comment that casts the expression.
+            let list = t.get_comments(id, LEADING)
+            let cast = p.leading_of(t, list[list.len() - 1..])
+            let rest = p.leading_of(t, list[0..list.len() - 1])
+            let trailing = p.trailing_comments(t, id)
+            return p.cat([rest, p.s(";"), cast, doc, trailing])
+        }
+        return p.cat([p.s(";"), doc])
+    }
+    p.cat([doc, p.semi()])
+}
+
+/// `printStatementSequence`
+pub fn Printer.statements(mut p: Printer, t: Tree, list: [u32]) -> u32 fails { Stop } {
+    let parts: Vec<u32> = []
+    let last: u32 = 0
+    for id in list {
+        if t.kind(id) != Kind.EmptyStatement { last = id }
+    }
+    for id in list {
+        if t.kind(id) == Kind.EmptyStatement { continue }
+        parts.push(p.print(t, id)?)
+        if id != last {
+            parts.push(HARDLINE)
+            if t.is_next_line_empty(id) { parts.push(HARDLINE) }
+        }
+    }
+    p.cat(parts)
+}
+
+pub fn Printer.block(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let list = t.all(id, .Body)
+    let has_body = false
+    for one in list {
+        if t.kind(one) != Kind.EmptyStatement { has_body = true }
+    }
+    let dangling = p.dangling(t, id)
+    let body = EMPTY
+    if has_body || dangling != EMPTY { body = p.cat([if has_body { p.statements(t, list)? } else { EMPTY }, dangling]) }
+    if kind == Kind.Program { return if body == EMPTY { EMPTY } else { p.cat([body, HARDLINE]) } }
+    let open = p.s(if kind == Kind.StaticBlock { "static {" } else { "{" })
+    if body != EMPTY { return p.cat([open, p.indent(p.cat([HARDLINE, body])), HARDLINE, p.s("}")]) }
+    let up = t.parent(id)
+    let short = kind == Kind.StaticBlock
+    match t.kind(up) {
+        .ArrowFunctionExpression | .FunctionExpression | .FunctionDeclaration | .ForStatement | .WhileStatement | .DoWhileStatement | .TSModuleDeclaration => { short = true }
+        .CatchClause => { if t.kid(t.parent(up), .Finalizer) == 0 { short = true } }
+        _ => {}
+    }
+    p.cat([open, if short { EMPTY } else { HARDLINE }, p.s("}")])
+}
+
+/// `printClause`: the body of `if`, `for` and the like.
+priv fn Printer.clause(mut p: Printer, t: Tree, id: u32, key: Key) -> u32 fails { Stop } {
+    let body = t.kid(id, key)
+    let doc = p.print(t, body)?
+    if t.kind(body) == Kind.EmptyStatement { return if t.has_comment(body, LEADING) { p.cat([p.s(" "), doc]) } else { doc } }
+    let is_block = t.kind(body) == Kind.BlockStatement
+    let comments = t.get_comments(body, LEADING)
+    if comments.len() > 0 {
+        let first = t.notes[comments[0]]
+        if has_newline_in(t.text, first.start, first.end) || has_newline_before(t.text, first.start) {
+            let made = p.cat([HARDLINE, doc])
+            return if is_block { made } else { p.indent(made) }
+        }
+    }
+    if is_block || (t.kind(body) == Kind.IfStatement && key == Key.Alternate) { return p.cat([p.s(" "), doc]) }
+    p.indent(p.cat([LINE, doc]))
+}
+
+/// `printIfOrWhileCondition`
+priv fn Printer.condition(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let test_ = t.kid(id, .Test)
+    let doc = p.print(t, test_)?
+    if !t.has_comment(test_, 0) && t.is_not(test_) {
+        // `!(a || b)` stays at the parenthesis, as it would without the `!`.
+        let inner = t.kid(test_, .Argument)
+        if t.is_not(inner) { inner = t.kid(inner, .Argument) }
+        if t.kind(inner) == Kind.LogicalExpression { return doc }
+    }
+    p.group(p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE]))
+}
+
+priv fn Tree.is_not(t: Tree, id: u32) -> bool { t.kind(id) == Kind.UnaryExpression && t.name(id) == "!" }
+
+priv fn Printer.if_statement(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let opening = p.group(p.cat([p.s("if ("), p.condition(t, id)?, p.s(")"), p.clause(t, id, .Consequent)?]))
+    if t.kid(id, .Alternate) == 0 { return opening }
+    let is_block = t.kind(t.kid(id, .Consequent)) == Kind.BlockStatement
+    let parts: Vec<u32> = [opening]
+    let space = is_block
+    if !is_block { parts.push(HARDLINE) }
+    let comments = t.get_comments(id, DANGLING)
+    if comments.len() > 0 {
+        let first = t.notes[comments[0]]
+        let last = t.notes[comments[comments.len() - 1]]
+        if is_line_before_empty(t.text, first.start) {
+            parts.push(HARDLINE)
+            if is_block { parts.push(HARDLINE) }
+        } else if has_newline_before(t.text, first.start) {
+            if is_block { parts.push(HARDLINE) }
+        } else {
+            parts.push(p.s(" "))
+        }
+        parts.push(p.dangling(t, id))
+        parts.push(if !last.block || has_newline(t.text, last.end) { HARDLINE } else { p.s(" ") })
+        space = false
+    }
+    if space { parts.push(p.s(" ")) }
+    parts.push(p.s("else"))
+    let other = p.clause(t, id, .Alternate)?
+    parts.push(p.group(other))
+    p.cat(parts)
+}
+
+priv fn Printer.for_statement(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let body = p.clause(t, id, .Body)?
+    let dangling = p.dangling(t, id)
+    if dangling != EMPTY { dangling = p.cat([dangling, SOFTLINE]) }
+    let init = t.kid(id, .Init)
+    let test_ = t.kid(id, .Test)
+    let update = t.kid(id, .Update)
+    if init == 0 && test_ == 0 && update == 0 { return p.cat([dangling, p.group(p.cat([p.s("for (;;)"), body]))]) }
+    let last = if update == 0 { EMPTY } else { p.cat([LINE, p.print(t, update)?]) }
+    let head = p.indent(p.cat([SOFTLINE, p.print(t, init)?, p.s(";"), LINE, p.print(t, test_)?, p.s(";"), last]))
+    p.cat([dangling, p.group(p.cat([p.s("for ("), p.group(p.cat([head, SOFTLINE])), p.s(")"), body]))])
+}
+
+priv fn Printer.for_x(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let of = t.kind(id) == Kind.ForOfStatement
+    let open = p.s(if of && t.has(id, AWAIT) { "for await (" } else { "for (" })
+    let left = p.print(t, t.kid(id, .Left))?
+    let boundary = p.d.align(1, LINE_SUFFIX_BOUNDARY)
+    p.group(p.cat([open, left, boundary, p.s(if of { " of " } else { " in " }), p.print(t, t.kid(id, .Right))?, p.s(")"), p.clause(t, id, .Body)?]))
+}
+
+priv fn Printer.try_statement(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let parts: Vec<u32> = [p.s("try "), p.print(t, t.kid(id, .Block))?]
+    let handler = t.kid(id, .Handler)
+    let last = t.kid(id, .Finalizer)
+    if handler != 0 {
+        parts.push(p.s(" "))
+        parts.push(p.print(t, handler)?)
+    }
+    if last != 0 {
+        parts.push(p.s(" finally "))
+        parts.push(p.print(t, last)?)
+    }
+    p.cat(parts)
+}
+
+priv fn Printer.catch_clause(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let param = t.kid(id, .Param)
+    let body = t.kid(id, .Body)
+    if param == 0 { return p.cat([p.s("catch "), p.print(t, body)?]) }
+    let breaks = false
+    for comment in t.comments(param) {
+        let c = t.notes[comment]
+        if !c.block || (c.place == Place.Leading && has_newline(t.text, c.end)) || (c.place == Place.Trailing && has_newline_before(t.text, c.start)) { breaks = true }
+    }
+    let doc = p.print(t, param)?
+    if breaks { doc = p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE]) }
+    p.cat([p.s("catch ("), doc, p.s(") "), p.print(t, body)?])
+}
+
+priv fn Printer.switch_statement(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let head = p.group(p.cat([p.s("switch ("), p.indent(p.cat([SOFTLINE, p.print(t, t.kid(id, .Discriminant))?])), SOFTLINE, p.s(")")]))
+    let cases = t.all(id, .Cases)
+    let body = EMPTY
+    if cases.len() == 0 {
+        body = p.dangling_indented(t, id)
+    } else {
+        let parts: Vec<u32> = [HARDLINE]
+        for i in 0..cases.len() {
+            if i > 0 { parts.push(HARDLINE) }
+            parts.push(p.print(t, cases[i])?)
+            if i + 1 < cases.len() && t.is_next_line_empty(cases[i]) { parts.push(HARDLINE) }
+        }
+        body = p.indent(p.cat(parts))
+    }
+    p.cat([head, p.s(" {"), body, HARDLINE, p.s("}")])
+}
+
+priv fn Printer.switch_case(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let parts: Vec<u32> = []
+    let test_ = t.kid(id, .Test)
+    if test_ == 0 {
+        parts.push(p.s("default:"))
+    } else {
+        parts.push(p.s("case "))
+        parts.push(p.print(t, test_)?)
+        parts.push(p.s(":"))
+    }
+    let dangling = p.dangling(t, id)
+    if dangling != EMPTY {
+        parts.push(p.s(" "))
+        parts.push(dangling)
+    }
+    let list = t.all(id, .Consequent)
+    let count: u32 = 0
+    let first: u32 = 0
+    for one in list {
+        if t.kind(one) == Kind.EmptyStatement { continue }
+        count += 1
+        if count == 1 { first = one }
+    }
+    if count > 0 {
+        let body = p.statements(t, list)?
+        parts.push(if count == 1 && t.kind(first) == Kind.BlockStatement { p.cat([p.s(" "), body]) } else { p.indent(p.cat([HARDLINE, body])) })
+    }
+    p.cat(parts)
+}
+
+/// `printReturnOrThrowArgument`
+priv fn Printer.argument(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let argument = t.kid(id, .Argument)
+    if argument == 0 { return EMPTY }
+    let doc = p.print(t, argument)?
+    let kind = t.kind(argument)
+    let nested = p.o.experimental_ternaries && kind == Kind.ConditionalExpression && (t.kind(t.kid(argument, .Consequent)) == kind || t.kind(t.kid(argument, .Alternate)) == kind)
+    if t.return_argument_has_leading_comment(argument) {
+        doc = p.cat([p.s("("), p.indent(p.cat([HARDLINE, doc])), HARDLINE, p.s(")")])
+    } else if kind.is_binaryish() || nested {
+        doc = p.group(p.in_optional_parentheses(doc))
+    }
+    p.cat([p.s(" "), doc])
+}
+
+/// `(`, the document one step in and `)`, or on one line the document alone.
+pub fn Printer.in_optional_parentheses(mut p: Printer, doc: u32) -> u32 {
+    let open = p.s("(")
+    let close = p.s(")")
+    p.cat([p.d.if_break(open, EMPTY), p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, p.d.if_break(close, EMPTY)])
+}
+
+priv fn Printer.sequence(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let docs = p.print_all(t, t.all(id, .Expressions))?
+    let up = t.kind(t.parent(id))
+    let comma = p.s(",")
+    if up is .ExpressionStatement | .ForStatement {
+        let parts: Vec<u32> = [docs[0]]
+        for i in 1..docs.len() {
+            parts.push(comma)
+            parts.push(p.indent(p.cat([LINE, docs[i]])))
+        }
+        return p.group(p.cat(parts))
+    }
+    let separator = p.cat([comma, LINE])
+    let list = p.d.join(separator, docs)
+    let indented = t.key(id) == Key.Body && up == Kind.ArrowFunctionExpression
+    if t.key(id) == Key.Argument && up is .ReturnStatement | .ThrowStatement | .YieldExpression | .UnaryExpression && p.needs_parentheses(t, id) { indented = true }
+    if indented {
+        let broken = p.cat([p.indent(p.cat([SOFTLINE, list])), SOFTLINE])
+        return p.group(p.d.if_break(broken, list))
+    }
+    p.group(list)
+}
+
+priv fn Printer.unary(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let operator = t.name(id)
+    let last = operator.byte(operator.len() - 1)
+    let word = p.s(if last >= 'a' && last <= 'z' { "$operator " } else { operator.clone() })
+    let argument = t.kid(id, .Argument)
+    let doc = p.print(t, argument)?
+    if t.has_comment(argument, 0) { doc = p.group(p.cat([p.s("("), p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, p.s(")")])) }
+    p.cat([word, doc])
+}
+
+priv fn Printer.await_expression(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let doc = p.cat([p.s("await "), p.print(t, t.kid(id, .Argument))?])
+    let up = t.parent(id)
+    let called = t.key(id) == Key.Callee && t.kind(up) == Kind.CallExpression
+    if !called && !(t.key(id) == Key.Object && t.kind(up) == Kind.MemberExpression) { return doc }
+    doc = p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE])
+    // `await (await` does not go on one line.
+    let around = up
+    while around != 0 && !(t.kind(around) is .AwaitExpression | .BlockStatement) { around = t.parent(around) }
+    if t.kind(around) != Kind.AwaitExpression || t.first_node(t.kid(around, .Argument)) != id { return p.group(doc) }
+    doc
+}
+
+priv fn Printer.variables(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let list = t.all(id, .Declarations)
+    let docs = p.print_all(t, list)?
+    let in_head = t.is_for_initializer(id)
+    let has_value = false
+    for one in list {
+        if t.kid(one, .Init) != 0 { has_value = true }
+    }
+    let first = docs[0]
+    if docs.len() > 1 || t.has_comment(list[0], 0) { first = p.indent(first) }
+    let rest: Vec<u32> = []
+    for i in 1..docs.len() {
+        rest.push(p.s(","))
+        rest.push(if has_value && !in_head { HARDLINE } else { LINE })
+        rest.push(docs[i])
+    }
+    p.group(p.cat([p.word(t, id, DECLARE, "declare "), p.word(t, id, AWAIT, "await "), p.s(t.name(id)), p.s(" "), first, p.indent(p.cat(rest)), if in_head { EMPTY } else { p.semi() }]))
+}
+
+// ---- Modules ----
+
+priv fn Printer.import_declaration(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let named = t.all(id, .Specifiers).len() > 0 || t.has(id, TYPE_ONLY) || t.has_empty_braces(id)
+    let specifiers = if named { p.specifiers(t, id)? } else { EMPTY }
+    p.cat([p.s("import"), p.word(t, id, TYPE_ONLY, " type"), specifiers, p.s(if named { " from " } else { " " }), p.print(t, t.kid(id, .Source))?, p.semi()])
+}
+
+/// Whether `{}` stands before the name of the module.
+priv fn Tree.has_empty_braces(t: Tree, id: u32) -> bool { trim_end(t.bare()[t.start(id)..t.start(t.kid(id, .Source))]).ends_with("from") }
+
+priv fn Printer.export_declaration(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let declaration = t.kid(id, .Declaration)
+    let is_default = kind == Kind.ExportDefaultDeclaration
+    let parts: Vec<u32> = [p.decorators_before_export(t, id)?, p.word(t, id, DECLARE, "declare "), p.s(if is_default { "export default" } else { "export" })]
+    let dangling = p.dangling(t, id)
+    if dangling != EMPTY {
+        parts.push(p.s(" "))
+        parts.push(dangling)
+        if t.needs_hardline_after_dangling(id) { parts.push(HARDLINE) }
+    }
+    if declaration != 0 {
+        parts.push(p.s(" "))
+        parts.push(p.print(t, declaration)?)
+    } else {
+        parts.push(p.word(t, id, TYPE_ONLY, " type"))
+        if kind == Kind.ExportAllDeclaration {
+            parts.push(p.s(" *"))
+            let name = t.kid(id, .Exported)
+            if name != 0 {
+                parts.push(p.s(" as "))
+                parts.push(p.print(t, name)?)
+            }
+        } else {
+            parts.push(p.specifiers(t, id)?)
+        }
+        let source = t.kid(id, .Source)
+        if source != 0 {
+            parts.push(p.s(" from "))
+            parts.push(p.print(t, source)?)
+        }
+    }
+    // `shouldExportDeclarationOmitSemicolon`
+    let omits = declaration != 0 && (!is_default || t.kind(declaration) is .ClassDeclaration | .FunctionDeclaration | .TSDeclareFunction | .TSInterfaceDeclaration | .TSEnumDeclaration)
+    if !omits { parts.push(p.semi()) }
+    p.cat(parts)
+}
+
+priv fn Printer.specifiers(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let list = t.all(id, .Specifiers)
+    if list.len() == 0 { return p.s(" {}") }
+    let alone: Vec<u32> = []
+    let grouped: Vec<u32> = []
+    let has_comments = false
+    for one in list {
+        let doc = p.print(t, one)?
+        if t.kind(one) is .ImportSpecifier | .ExportSpecifier { grouped.push(doc) } else { alone.push(doc) }
+        if t.has_comment(one, 0) { has_comments = true }
+    }
+    let comma = p.s(", ")
+    let parts: Vec<u32> = [p.s(" "), p.d.join(comma, alone)]
+    if grouped.len() > 0 {
+        if alone.len() > 0 { parts.push(comma) }
+        if grouped.len() > 1 || alone.len() > 0 || has_comments {
+            let spacing = if p.o.bracket_spacing { LINE } else { SOFTLINE }
+            let separator = p.cat([p.s(","), LINE])
+            let inner = p.d.join(separator, grouped)
+            parts.push(p.group(p.cat([p.s("{"), p.indent(p.cat([spacing, inner])), p.trailing_comma(false), spacing, p.s("}")])))
+        } else {
+            let spacing = if p.o.bracket_spacing { p.s(" ") } else { EMPTY }
+            parts.push(p.cat([p.s("{"), spacing, grouped[0], spacing, p.s("}")]))
+        }
+    }
+    p.cat(parts)
+}
+
+priv fn Printer.specifier(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let kind = t.kind(id)
+    let is_import = kind != Kind.ExportSpecifier
+    let left = if kind == Kind.ImportNamespaceSpecifier { p.s("*") } else { p.print(t, t.kid(id, if is_import { Key.Imported } else { Key.Local }))? }
+    let right = if t.is_shorthand_specifier(id) { EMPTY } else { p.print(t, t.kid(id, if is_import { Key.Local } else { Key.Exported }))? }
+    p.cat([p.word(t, id, TYPE_ONLY, "type "), left, if left != EMPTY && right != EMPTY { p.s(" as ") } else { EMPTY }, right])
+}

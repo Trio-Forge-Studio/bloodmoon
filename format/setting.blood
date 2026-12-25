@@ -1,0 +1,82 @@
+namespace format
+
+/// A value of a config file, from JSON, JSON5 or YAML.
+pub enum Setting {
+    Null
+    Bool(bool)
+    Number(f64)
+    Text(str)
+    List(Vec<Setting>)
+    Map(Vec<SettingEntry>)
+}
+
+pub struct SettingEntry { pub name: str, pub value: Setting }
+
+/// Sets a name of a map. One that is there already keeps its place, as in JavaScript.
+pub fn set_entry(mut entries: Vec<SettingEntry>, move name: str, move value: Setting) {
+    for i in 0..entries.len() {
+        if entries[i].name == name {
+            entries[i].value = value
+            return
+        }
+    }
+    entries.push(SettingEntry { name, value })
+}
+
+/// What a map has under a name.
+pub fn Setting.at(s: Setting, name: str) -> Option<Setting> {
+    let .Map(entries) = s else { return .None }
+    for e in entries {
+        if e.name == name { return .Some(e.value.clone()) }
+    }
+    .None
+}
+
+/// Whether JavaScript takes the value for true.
+pub fn Setting.is_truthy(s: Setting) -> bool {
+    match s {
+        .Null => false
+        .Bool(b) => b
+        .Number(n) => n != 0.0 && n == n
+        .Text(t) => t != ""
+        .List(_) | .Map(_) => true
+    }
+}
+
+/// The value as it stands in a message.
+pub fn Setting.show(s: Setting) -> str {
+    match s {
+        .Null => "null"
+        .Bool(b) => if b { "true" } else { "false" }
+        .Number(n) => setting_number(n)
+        .Text(t) => std.json.encode(t)
+        .List(items) => {
+            let out: Vec<str> = []
+            for item in items { out.push(item.show()) }
+            "[${std.text.join(out, ", ")}]"
+        }
+        .Map(entries) => {
+            let out: Vec<str> = []
+            for e in entries { out.push("${if is_js_name(e.name) { e.name } else { std.json.encode(e.name) }}: ${e.value.show()}") }
+            if out.len() == 0 { "{}" } else { "{ ${std.text.join(out, ", ")} }" }
+        }
+    }
+}
+
+priv fn setting_number(n: f64) -> str {
+    if n != n { return "NaN" }
+    if n > MOST_NUMBER { return "Infinity" }
+    if n < 0.0 - MOST_NUMBER { return "-Infinity" }
+    if n == n.floor() && n > -1.0e15 && n < 1.0e15 { return std.text.show(n.to_i64()) }
+    std.text.show(n)
+}
+
+const MOST_NUMBER: f64 = 1.7976931348623157e308
+
+priv fn is_js_name(text: str) -> bool {
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !(std.text.is_ascii_alpha(b) || b == '_' || b == '$' || (i > 0 && std.text.is_ascii_digit(b))) { return false }
+    }
+    text != ""
+}

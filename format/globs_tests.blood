@@ -1,0 +1,36 @@
+namespace format
+
+/// Whether a pattern of `overrides` means a path. One that is refused says so.
+priv fn glob_says(glob: str, path: str) -> str {
+    let g = Glob.new(glob, false) catch { BadGlob { .. } => return "refused" }
+    if g.matches(path, !glob.contains("/")) { "yes" } else { "no" }
+}
+
+test "globs of overrides" {
+    assert glob_says("*.ts", "src/deep/a.ts") == "yes"
+    assert glob_says("src/*.ts", "src/deep/a.ts") == "no"
+    assert glob_says("src/**/*.ts", "src/a.ts") == "yes"
+    assert glob_says("src/**/*.ts", "src/deep/a.ts") == "yes"
+    assert glob_says("*.{ts,tsx}", "a.tsx") == "yes"
+    assert glob_says("*.{ts,tsx}", "a.js") == "no"
+    assert glob_says("[ab].ts", "b.ts") == "yes"
+    assert glob_says("[^ab].ts", "b.ts") == "no"
+    // Here `!` is one of the characters.
+    assert glob_says("[!ab].ts", "b.ts") == "yes"
+    assert glob_says("[!ab].ts", "c.ts") == "no"
+    assert glob_says("a?.ts", "ab.ts") == "yes"
+    assert glob_says("@(a|b).ts", "b.ts") == "yes"
+    assert glob_says("*.ts", ".a.ts") == "yes"
+}
+
+test "a glob nobody writes is refused, not guessed" {
+    assert glob_says("!(a).ts", "b.ts") == "refused"
+    assert glob_says("+(a).ts", "aa.ts") == "refused"
+}
+
+test "braces" {
+    assert std.text.join(expand_braces("a{b,c}d", false)?, " ") == "abd acd"
+    assert std.text.join(expand_braces("{1..3}.ts", true)?, " ") == "1.ts 2.ts 3.ts"
+    assert std.text.join(expand_braces("{a,b}{c,d}", true)?, " ") == "ac ad bc bd"
+    assert std.text.join(expand_braces("{ts}", true)?, " ") == "{ts}"
+}

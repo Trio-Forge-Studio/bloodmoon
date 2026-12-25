@@ -1,0 +1,25 @@
+namespace format
+
+/// The options an .editorconfig in `/p` gives a file.
+priv fn from_editor(text: str, path: str) -> str {
+    let c = EditorConfig.new(text, "/p") catch { BadGlob { why } => return why }
+    let all: Vec<EditorProperty> = []
+    c.add_to(path, mut all)
+    std.text.join(["${o.name}=${o.value.show()}" for o in options_of_editor(all)], " ")
+}
+
+test "sections of .editorconfig" {
+    let text = "root = true\n[*]\nindent_style = space\nindent_size = 4\n; no\n[*.{ts,tsx}]\nmax_line_length = 100\n[src/**]\nend_of_line = crlf\n"
+    assert from_editor(text, "/p/a.js") == "useTabs=false tabWidth=4"
+    assert from_editor(text, "/p/b/a.ts") == "useTabs=false tabWidth=4 printWidth=100"
+    assert from_editor(text, "/p/src/a.js").contains("endOfLine=\"crlf\"")
+}
+
+test "tabs and values that take one back" {
+    assert from_editor("[*]\nindent_style=tab\ntab_width=8\n", "/p/a.ts") == "useTabs=true tabWidth=8"
+    assert from_editor("[*]\nindent_style=tab\nindent_size=unset\n", "/p/a.ts").contains("useTabs=true")
+    assert from_editor("[*]\nmax_line_length=off\n", "/p/a.ts").starts_with("printWidth=")
+    // Only a whole line is a comment.
+    assert from_editor("[*]\nmax_line_length = 100 # all\n", "/p/a.ts") == ""
+    assert EditorConfig.new("ROOT = True\n[*]\n", "/p")?.is_root
+}

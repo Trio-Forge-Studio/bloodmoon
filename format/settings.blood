@@ -1,0 +1,518 @@
+namespace format
+
+// The options for a file, as Prettier 3.10.3 finds them: the nearest config file at or above its
+// folder, with the `overrides` in it that match, over what `.editorconfig` says.
+
+/// Why the options of a file cannot be known: a whole line for the reader.
+pub struct BadSettings { pub text: str }
+
+/// An option as a config file gives it.
+priv struct GivenOption {
+    name: str
+    value: Setting
+    /// The file, as it is named in a message.
+    from: str
+}
+
+/// A config file.
+priv struct ConfigFile {
+    folder: str
+    options: Vec<GivenOption>
+    overrides: Vec<ConfigOverride>
+}
+
+priv struct ConfigOverride {
+    /// Those without a slash are for the name of the file alone.
+    names: Vec<Glob>
+    paths: Vec<Glob>
+    excluded: Vec<Glob>
+    options: Vec<GivenOption>
+}
+
+/// Finds options, and reads each config file once.
+pub struct Settings {
+    /// Where paths in messages begin.
+    pub folder: str
+    /// `--config`, a whole path.
+    pub config: str = ""
+    /// `--no-config`: neither config files nor `.editorconfig` count.
+    pub is_off: bool = false
+    /// Not with `--no-editorconfig`.
+    pub has_editorconfig: bool = true
+    /// What to tell apart from errors. Each stands here once.
+    pub warnings: Vec<str> = []
+    priv files: Vec<ConfigFile> = []
+    /// For each config file its place in `files`, and for each folder that of the nearest one.
+    priv by_path: Map<str, u64> = Map.new()
+    priv by_folder: Map<str, Option<u64>> = Map.new()
+    /// For each folder the place of its `.editorconfig` in `editors`, and where the search upwards ends.
+    priv editors: Vec<EditorConfig> = []
+    priv editor_of: Map<str, Option<u64>> = Map.new()
+    priv roots: Map<str, str> = Map.new()
+}
+
+/// The names of config files, in the order they are looked for in a folder. From `.prettierrc.js`
+/// on they cannot be read here.
+const CONFIG_NAMES: [str; 20] = [
+    "package.json", "package.yaml", ".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.json5",
+    ".prettierrc.js", "prettier.config.js", ".prettierrc.ts", "prettier.config.ts", ".prettierrc.mjs", "prettier.config.mjs",
+    ".prettierrc.mts", "prettier.config.mts", ".prettierrc.cjs", "prettier.config.cjs", ".prettierrc.cts", "prettier.config.cts",
+    ".prettierrc.toml",
+]
+
+/// The options for the file at a whole path.
+pub fn Settings.options_for(mut s: Settings, path: str) -> Options needs { std.sys.Fs } fails { BadSettings } {
+    let given: Vec<GivenOption> = []
+    if !s.is_off && s.has_editorconfig { given = s.editor_options(path)? }
+    if !s.is_off {
+        let found: Option<u64> = .None
+        if s.config != "" { found = .Some(s.load(s.config.clone())?) } else { found = s.nearest(rojo.above(path))? }
+        if found is .Some(at) { s.files[at].add_to(path, mut given) }
+    }
+    let options = s.normalized(given)?
+    options.plain_ts = path.ends_with(".ts")
+    options
+}
+
+/// The config file that counts for the files of a folder. The section `format` of
+/// `bloodmoon.json` has its place here, beside the names of Prettier.
+priv fn Settings.nearest(mut s: Settings, folder: str) -> Option<u64> needs { std.sys.Fs } fails { BadSettings } {
+    if s.by_folder.lookup(folder) is .Some(known) { return known }
+    let found: Option<u64> = .None
+    for name in CONFIG_NAMES {
+        let path = rojo.join(folder, name)
+        if !is_regular_file(path) { continue }
+        if name == "package.json" || name == "package.yaml" {
+            let .Some(value) = s.package_config(path)? else { continue }
+            found = .Some(s.keep(path, value)?)
+        } else {
+            found = .Some(s.load(path)?)
+        }
+        break
+    }
+    let above = rojo.above(folder)
+    if found is .None && above != folder { found = s.nearest(above)? }
+    s.by_folder.insert(folder.clone(), found)
+    found
+}
+
+/// What stands under `prettier` in the manifest of a package, when that says something.
+priv fn Settings.package_config(s: Settings, path: str) -> Option<Setting> needs { std.sys.Fs } fails { BadSettings } {
+    let text = s.read_config(path)?
+    // Only what names Prettier can be wrong for it.
+    if !text.contains("prettier") && !text.contains("\\u") { return .None }
+    let whole: Setting = .Null
+    if path.ends_with(".json") {
+        match try read_json(without_mark(text), false) {
+            .Ok(v) => { whole = v.clone() }
+            // Prettier passes over a manifest that is no JSON.
+            .Err(_) => return .None
+        }
+    } else {
+        whole = read_yaml(text) catch { Unsupported { at, text: why } => fail s.wrong_at(path, text, at, why) }
+    }
+    let config = whole.at("prettier") ?? .Null
+    if config.is_truthy() { .Some(config) } else { .None }
+}
+
+priv fn without_mark(text: str) -> str { if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text.clone() } }
+
+/// Whether a file stands at a path, also through a link.
+priv fn is_regular_file(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) {
+        .Ok(stat) => stat.kind is .File
+        .Err(_) => false
+    }
+}
+
+/// A path as a message names it.
+priv fn Settings.shown(s: Settings, path: str) -> str { rojo.relative(s.folder, path) }
+
+priv fn Settings.wrong(s: Settings, path: str, text: str) -> BadSettings { BadSettings { text: "${s.shown(path)}: error: $text" } }
+
+priv fn Settings.wrong_at(s: Settings, path: str, text: str, at: u32, why: str) -> BadSettings {
+    let place = syntax.line_col(text, at)
+    BadSettings { text: "${s.shown(path)}:${place.0}:${place.1}: error: $why" }
+}
+
+priv fn Settings.read_config(s: Settings, path: str) -> str needs { std.sys.Fs } fails { BadSettings } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail s.wrong(path, "cannot be read: ${kind.message()}")
+        std.Malformed { .. } => fail s.wrong(path, "is not UTF-8")
+    }
+}
+
+/// Reads a config file, once.
+priv fn Settings.load(mut s: Settings, path: str) -> u64 needs { std.sys.Fs } fails { BadSettings } {
+    if s.by_path.lookup(path) is .Some(known) { return known }
+    s.keep(path, s.config_value(path)?)?
+}
+
+priv fn Settings.keep(mut s: Settings, path: str, value: Setting) -> u64 fails { BadSettings } {
+    let file = s.config_file(path, value)?
+    s.files.push(file)
+    s.by_path.insert(path.clone(), s.files.len() - 1)
+    s.files.len() - 1
+}
+
+priv fn Settings.config_value(s: Settings, path: str) -> Setting needs { std.sys.Fs } fails { BadSettings } {
+    let name = rojo.base_name(path)
+    if name == "package.json" || name == "package.yaml" { return s.package_config(path)? ?? .Null }
+    let ending = if name.starts_with(".") && !name[1..].contains(".") { "" } else { name[(name.rfind(".") ?? name.len())..].clone() }
+    if ending is ".js" | ".mjs" | ".cjs" | ".ts" | ".mts" | ".cts" | ".toml" {
+        fail s.wrong(path, "Bloodmoon does not read config files that are ${if ending == ".toml" { "TOML" } else { "programs" }}; write it as JSON or YAML, for example as `.prettierrc.json`")
+    }
+    if !(ending is "" | ".json" | ".json5" | ".yaml" | ".yml") { fail s.wrong(path, "No loader specified for extension \"$ending\"") }
+    let text = s.read_config(path)?
+    if ending == ".json" {
+        return read_json(without_mark(text), false) catch { Unsupported { at, text: why } => fail s.wrong_at(path, without_mark(text), at, why) }
+    }
+    if ending == ".json5" { return read_json(text, true) catch { Unsupported { at, text: why } => fail s.wrong_at(path, text, at, why) } }
+    read_yaml(text) catch { Unsupported { at, text: why } => fail s.wrong_at(path, text, at, why) }
+}
+
+/// A config file from what it holds.
+priv fn Settings.config_file(s: Settings, path: str, value: Setting) -> ConfigFile fails { BadSettings } {
+    let out = ConfigFile { folder: rojo.above(path), options: [], overrides: [] }
+    if !value.is_truthy() { return out }
+    match value {
+        .Text(name) => fail s.wrong(path, "Bloodmoon does not read shared configs, like ${std.json.encode(name)}; write its options here")
+        .List(_) => fail s.wrong(path, "Config is only allowed to be an object, but received a list")
+        .Number(_) => fail s.wrong(path, "Config is only allowed to be an object, but received number")
+        .Bool(_) => fail s.wrong(path, "Config is only allowed to be an object, but received boolean")
+        .Map(entries) => {
+            for e in entries {
+                if e.name == "$$schema" { continue }
+                if e.name == "overrides" {
+                    if e.value.is_truthy() { out.overrides = s.overrides(path, e.value)? }
+                } else {
+                    out.options.push(GivenOption { name: e.name.clone(), value: e.value.clone(), from: s.shown(path) })
+                }
+            }
+        }
+        .Null => {}
+    }
+    out
+}
+
+priv fn Settings.overrides(s: Settings, path: str, value: Setting) -> Vec<ConfigOverride> fails { BadSettings } {
+    let .List(items) = value else { fail s.wrong(path, "`overrides` must be a list") }
+    let out: Vec<ConfigOverride> = []
+    for item in items {
+        if !(item is .Map(_)) { fail s.wrong(path, "Each of `overrides` must be an object") }
+        let made = ConfigOverride { names: [], paths: [], excluded: [], options: [] }
+        for text in s.globs_of(path, "files", item.at("files") ?? .Null)? {
+            let glob = s.glob(path, text)?
+            if text.contains("/") { made.paths.push(glob) } else { made.names.push(glob) }
+        }
+        let excluded = item.at("excludeFiles") ?? .Null
+        if excluded.is_truthy() {
+            for text in s.globs_of(path, "excludeFiles", excluded)? { made.excluded.push(s.glob(path, text)?) }
+        }
+        let options = item.at("options") ?? .Null
+        if options is .Map(entries) {
+            for e in entries { made.options.push(GivenOption { name: e.name.clone(), value: e.value.clone(), from: s.shown(path) }) }
+        } else if options.is_truthy() {
+            fail s.wrong(path, "`options` in `overrides` must be an object")
+        }
+        out.push(made)
+    }
+    out
+}
+
+priv fn Settings.globs_of(s: Settings, path: str, name: str, value: Setting) -> Vec<str> fails { BadSettings } {
+    if value is .Text(text) { return [text.clone()] }
+    let out: Vec<str> = []
+    if value is .List(items) {
+        for item in items {
+            let .Text(text) = item else { fail s.wrong(path, "`$name` in `overrides` must be a glob or a list of globs") }
+            out.push(text.clone())
+        }
+        return out
+    }
+    fail s.wrong(path, "`$name` in `overrides` must be a glob or a list of globs")
+}
+
+priv fn Settings.glob(s: Settings, path: str, text: str) -> Glob fails { BadSettings } {
+    Glob.new(text, false) catch { BadGlob { why } => fail s.wrong(path, "The glob ${std.json.encode(text)} in `overrides` cannot be used: $why") }
+}
+
+/// Puts the options for a file over those there are.
+priv fn ConfigFile.add_to(f: ConfigFile, path: str, mut given: Vec<GivenOption>) {
+    for o in f.options { give(mut given, o.clone()) }
+    let name = rojo.relative(f.folder, path)
+    for o in f.overrides {
+        if !o.matches(name) { continue }
+        for option in o.options { give(mut given, option.clone()) }
+    }
+}
+
+priv fn ConfigOverride.matches(o: ConfigOverride, path: str) -> bool { any_match(o.names, o.excluded, path, true) || any_match(o.paths, o.excluded, path, false) }
+
+/// Those excluded are matched as the ones they are excluded from: by name, or by the whole path.
+priv fn any_match(globs: Vec<Glob>, excluded: Vec<Glob>, path: str, by_name: bool) -> bool {
+    let is_match = false
+    for g in globs { is_match = is_match || g.matches(path, by_name) }
+    if !is_match { return false }
+    for g in excluded { if g.matches(path, by_name) { return false } }
+    true
+}
+
+priv fn give(mut given: Vec<GivenOption>, move option: GivenOption) {
+    for i in 0..given.len() {
+        if given[i].name == option.name {
+            given[i] = option
+            return
+        }
+    }
+    given.push(option)
+}
+
+/// What the `.editorconfig` files at and above a file say, as options.
+priv fn Settings.editor_options(mut s: Settings, path: str) -> Vec<GivenOption> needs { std.sys.Fs } fails { BadSettings } {
+    let folder = rojo.above(path)
+    let last = s.project_root(folder)
+    // The nearest first.
+    let found: Vec<u64> = []
+    let nearest = ""
+    while true {
+        if s.editor_config(folder)? is .Some(at) {
+            if found.len() == 0 { nearest = folder.clone() }
+            found.push(at)
+            if s.editors[at].is_root { break }
+        }
+        let above = rojo.above(folder)
+        if folder == last || above == folder { break }
+        folder = above
+    }
+    if found.len() == 0 { return [] }
+    let all: Vec<EditorProperty> = []
+    for i in 0..found.len() { s.editors[found[found.len() - 1 - i]].add_to(path, mut all) }
+    let from = s.shown(rojo.join(nearest, ".editorconfig"))
+    [GivenOption { name: o.name.clone(), value: o.value.clone(), from: from.clone() } for o in options_of_editor(all)]
+}
+
+/// The nearest folder with a repository in it, or the topmost folder.
+priv fn Settings.project_root(mut s: Settings, folder: str) -> str needs { std.sys.Fs } {
+    if s.roots.lookup(folder) is .Some(known) { return known }
+    let git = try std.sys.Fs.stat(rojo.join(folder, ".git"))
+    let hg = try std.sys.Fs.stat(rojo.join(folder, ".hg"))
+    let is_root = false
+    if git is .Ok(stat) { is_root = !(stat.kind is .Symlink) }
+    if hg is .Ok(stat) { is_root = is_root || stat.kind is .Dir }
+    let above = rojo.above(folder)
+    let root = if is_root || above == folder { folder.clone() } else { s.project_root(above) }
+    s.roots.insert(folder.clone(), root.clone())
+    root
+}
+
+/// The `.editorconfig` of a folder, as its place in `editors`.
+priv fn Settings.editor_config(mut s: Settings, folder: str) -> Option<u64> needs { std.sys.Fs } fails { BadSettings } {
+    if s.editor_of.lookup(folder) is .Some(known) { return known }
+    let path = rojo.join(folder, ".editorconfig")
+    let found: Option<u64> = .None
+    // One that cannot be read counts for nothing, and neither does an empty one.
+    if (try std.sys.Fs.read(path)) is .Ok(bytes) {
+        if bytes.len() > 0 {
+            let config = EditorConfig.new(std.text.from_utf8_lossy(bytes), folder) catch { BadGlob { why } => fail s.wrong(path, "A section of it cannot be used: $why") }
+            s.editors.push(config)
+            found = .Some(s.editors.len() - 1)
+        }
+    }
+    s.editor_of.insert(folder.clone(), found)
+    found
+}
+
+/// The options that the properties of an editor stand for.
+pub fn options_of_editor(all: Vec<EditorProperty>) -> Vec<SettingEntry> {
+    let out: Vec<SettingEntry> = []
+    let style = editor_text(all, "indent_style")
+    let size = editor_text(all, "indent_size")
+    let size_number = editor_number(all, "indent_size")
+    let width_number = editor_number(all, "tab_width")
+    let has_size = editor_value(all, "indent_size") is .Some(_)
+    let has_width = editor_value(all, "tab_width") is .Some(_)
+    if style == "tab" && !has_size {
+        size = "tab"
+        has_size = true
+    }
+    if has_size && !has_width && size != "tab" {
+        width_number = size_number
+    } else if size == "tab" && has_width {
+        size = editor_text(all, "tab_width")
+        size_number = width_number
+    }
+    let spaces = style == "space"
+    if spaces || style == "tab" || size == "tab" { out.push(SettingEntry { name: "useTabs", value: .Bool(!spaces) }) }
+    if spaces && size_number > 0.0 {
+        out.push(SettingEntry { name: "tabWidth", value: .Number(size_number) })
+    } else if width_number > 0.0 {
+        out.push(SettingEntry { name: "tabWidth", value: .Number(width_number) })
+    }
+    let length = editor_number(all, "max_line_length")
+    if editor_text(all, "max_line_length") == "off" { length = INFINITY }
+    if length > 0.0 { out.push(SettingEntry { name: "printWidth", value: .Number(length) }) }
+    let quotes = editor_text(all, "quote_type")
+    if quotes == "single" || quotes == "double" { out.push(SettingEntry { name: "singleQuote", value: .Bool(quotes == "single") }) }
+    let end = editor_text(all, "end_of_line")
+    if end == "lf" || end == "crlf" || end == "cr" { out.push(SettingEntry { name: "endOfLine", value: .Text(end) }) }
+    out
+}
+
+/// The text of a property, or nothing.
+priv fn editor_text(all: Vec<EditorProperty>, name: str) -> str {
+    let .Some(p) = editor_value(all, name) else { return "" }
+    if p.number is .Some(_) { "" } else { p.value.clone() }
+}
+
+/// The number of a property when it is whole and more than 0, or 0.
+priv fn editor_number(all: Vec<EditorProperty>, name: str) -> f64 {
+    let .Some(p) = editor_value(all, name) else { return 0.0 }
+    let n = p.number ?? 0.0
+    if n > 0.0 && n <= MOST_WHOLE && n.floor() == n { n } else { 0.0 }
+}
+
+/// `Number.MAX_SAFE_INTEGER`
+const MOST_WHOLE: f64 = 9007199254740991.0
+
+/// What an option takes.
+priv enum OptionKind { Whole, YesNo, Choice(str), Any }
+
+/// The options of Prettier, in its order. The choices are in the order messages have them.
+priv fn option_kind(name: str) -> Option<OptionKind> {
+    match name {
+        "arrowParens" => .Some(.Choice("always avoid"))
+        "objectWrap" => .Some(.Choice("collapse preserve"))
+        "experimentalOperatorPosition" => .Some(.Choice("end start"))
+        "quoteProps" => .Some(.Choice("as-needed consistent preserve"))
+        "trailingComma" => .Some(.Choice("all es5 none"))
+        "htmlWhitespaceSensitivity" => .Some(.Choice("css ignore strict"))
+        "proseWrap" => .Some(.Choice("always never preserve"))
+        "endOfLine" => .Some(.Choice("auto cr crlf lf"))
+        "embeddedLanguageFormatting" => .Some(.Choice("auto off"))
+        "bracketSameLine" | "bracketSpacing" | "jsxBracketSameLine" | "semi" | "experimentalTernaries" | "singleQuote" | "jsxSingleQuote" | "singleAttributePerLine" | "vueIndentScriptAndStyle" | "checkIgnorePragma" | "insertPragma" | "requirePragma" | "useTabs" => .Some(.YesNo)
+        "cursorOffset" | "printWidth" | "rangeEnd" | "rangeStart" | "tabWidth" => .Some(.Whole)
+        "filepath" | "parser" | "plugins" => .Some(.Any)
+        _ => .None
+    }
+}
+
+const OPTION_NAMES: [str; 30] = [
+    "arrowParens", "bracketSameLine", "objectWrap", "bracketSpacing", "jsxBracketSameLine", "semi", "experimentalOperatorPosition",
+    "experimentalTernaries", "singleQuote", "jsxSingleQuote", "quoteProps", "trailingComma", "singleAttributePerLine",
+    "htmlWhitespaceSensitivity", "vueIndentScriptAndStyle", "proseWrap", "checkIgnorePragma", "cursorOffset", "endOfLine", "filepath",
+    "insertPragma", "parser", "plugins", "printWidth", "rangeEnd", "rangeStart", "requirePragma", "tabWidth", "useTabs",
+    "embeddedLanguageFormatting",
+]
+
+/// The options that count, from what files gave. A wrong value is an error, with Prettier's text.
+priv fn Settings.normalized(mut s: Settings, given: Vec<GivenOption>) -> Options fails { BadSettings } {
+    let out = Options {}
+    for g in given {
+        let .Some(kind) = option_kind(g.name) else {
+            s.warn_unknown(g)
+            continue
+        }
+        let expected = match kind {
+            .Whole => if g.value is .Number(n) && (n.floor() == n || n - n != 0.0) && n == n { "" } else { "an integer" }
+            .YesNo => if g.value is .Bool(_) { "" } else { "true or false" }
+            .Choice(all) => if g.value is .Text(t) && all.split(" ").contains(t) { "" } else { one_of(all) }
+            .Any => ""
+        }
+        if expected != "" { fail BadSettings { text: "${g.from}: error: Invalid ${g.name} value. Expected $expected, but received ${g.value.show()}." } }
+        s.apply(g, mut out)?
+    }
+    out
+}
+
+/// `"a", "b" or "c"`
+priv fn one_of(all: str) -> str {
+    let names = [std.json.encode(name) for name in all.split(" ")]
+    let last = names[names.len() - 1].clone()
+    names.truncate(names.len() - 1)
+    "${std.text.join(names, ", ")} or $last"
+}
+
+priv fn Settings.warn(mut s: Settings, text: str) { if !s.warnings.contains(text) { s.warnings.push(text.clone()) } }
+
+priv fn Settings.warn_unknown(mut s: Settings, g: GivenOption) {
+    let pair: Setting = .Map([SettingEntry { name: g.name.clone(), value: g.value.clone() }])
+    let near = ""
+    let least: u64 = 4
+    for name in OPTION_NAMES {
+        let far = letters_apart(g.name, name)
+        if far < least {
+            least = far
+            near = name.clone()
+        }
+    }
+    let hint = if near == "" { "" } else { " Did you mean $near?" }
+    s.warn("${g.from}: warning: Ignored unknown option ${pair.show()}.$hint")
+}
+
+/// How many letters have to be put in, taken out or changed to make one word the other.
+priv fn letters_apart(a: str, b: str) -> u64 {
+    let row: Vec<u64> = [i for i in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let above = row[j + 1]
+            let change = corner + (if a.byte(i) == b.byte(j) { 0 } else { 1 })
+            row[j + 1] = std.num.min(change, std.num.min(above, row[j]) + 1)
+            corner = above
+        }
+    }
+    row[b.len()]
+}
+
+/// Sets an option that has a value it can have.
+priv fn Settings.apply(mut s: Settings, g: GivenOption, mut out: Options) fails { BadSettings } {
+    let yes = g.value is .Bool(true)
+    let text = if g.value is .Text(t) { t.clone() } else { "" }
+    let number = if g.value is .Number(n) { n } else { 0.0 }
+    let is_whole = number >= 0.0 && number <= MOST_WIDTH
+    match g.name {
+        "arrowParens" => { out.avoid_arrow_parens = text == "avoid" }
+        "bracketSameLine" => { out.bracket_same_line = yes }
+        "objectWrap" => { out.collapse_objects = text == "collapse" }
+        "bracketSpacing" => { out.bracket_spacing = yes }
+        "jsxBracketSameLine" => s.warn("${g.from}: warning: jsxBracketSameLine is deprecated.")
+        "semi" => { out.semi = yes }
+        "experimentalOperatorPosition" => { out.operators_first = text == "start" }
+        "experimentalTernaries" => { out.experimental_ternaries = yes }
+        "singleQuote" => { out.single_quote = yes }
+        "jsxSingleQuote" => { out.jsx_single_quote = yes }
+        "quoteProps" => { out.quote_props = if text == "consistent" { .Consistent } else if text == "preserve" { .Preserve } else { .AsNeeded } }
+        "trailingComma" => { out.trailing_comma = if text == "es5" { .Es5 } else if text == "none" { .None } else { .All } }
+        "singleAttributePerLine" => { out.single_attribute_per_line = yes }
+        "checkIgnorePragma" => { out.check_ignore_pragma = yes }
+        "endOfLine" => { out.end_of_line = if text == "crlf" { .Crlf } else if text == "cr" { .Cr } else if text == "auto" { .Auto } else { .Lf } }
+        "insertPragma" => { out.insert_pragma = yes }
+        "requirePragma" => { out.require_pragma = yes }
+        "useTabs" => { out.use_tabs = yes }
+        "embeddedLanguageFormatting" => { out.embedded = text != "off" }
+        "printWidth" => {
+            if number < 0.0 { fail BadSettings { text: "${g.from}: error: A printWidth less than 0 is not supported" } }
+            out.print_width = if is_whole { number.to_u64() } else { MOST_WIDTH.to_u64() }
+        }
+        "tabWidth" => {
+            if !is_whole || number > 1000.0 { fail BadSettings { text: "${g.from}: error: A tabWidth of ${g.value.show()} is not supported" } }
+            out.tab_width = number.to_u64()
+        }
+        "rangeStart" | "rangeEnd" | "cursorOffset" => {
+            let is_default = if g.name == "rangeStart" { number == 0.0 } else if g.name == "rangeEnd" { number == INFINITY } else { number == 0.0 - 1.0 }
+            if !is_default { fail BadSettings { text: "${g.from}: error: Bloodmoon does not support the option ${g.name}" } }
+        }
+        "parser" => if text != "typescript" { fail BadSettings { text: "${g.from}: error: Bloodmoon formats TypeScript with the parser \"typescript\" only, not with ${g.value.show()}" } }
+        "plugins" => {
+            let is_empty = false
+            if g.value is .List(items) { is_empty = items.len() == 0 }
+            if !is_empty { fail BadSettings { text: "${g.from}: error: Bloodmoon does not support plugins of Prettier" } }
+        }
+        _ => {}
+    }
+}
+
+/// As good as no end.
+const MOST_WIDTH: f64 = 1000000000.0
