@@ -27,8 +27,14 @@ pub fn Checker.relate_props(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: 
     let wanted = c.prop_names(a, y)
     // Which are there, before the type of any is read.
     let mine: Vec<Option<Prop>> = []
+    // What `x` has as a function, asked once and only when it lacks one.
+    let called: Option<Option<u32>> = .None
     for p in wanted {
-        let have = c.function_head(a, x, p.name)
+        let have = c.has_prop(a, x, p.name)
+        if have is .None {
+            if called is .None { called = .Some(c.function_of(a, x)) }
+            if called is .Some(.Some(whole)) { have = c.prop(a, whole, p.name) }
+        }
         // Static members `#x` are not asked for.
         if have is .None && !optional && (every || !p.opt) && !(is_static(a, p.decl) && is_private_member(a, p.decl)) { return NO }
         mine.push(move have)
@@ -470,11 +476,6 @@ priv fn least_of(marks: Vec<Elem>) -> u64 {
     least
 }
 
-/// The same as `function_prop`, without the type.
-priv fn Checker.function_head(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
-    if c.has_prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
-}
-
 /// The property `name` of `ty`. What can be called also has those of `Function`.
 pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
     if c.prop(a, ty, name) is .Some(p) { .Some(p) } else { c.member_of_function(a, ty, name) }
@@ -482,13 +483,18 @@ pub fn Checker.function_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) 
 
 /// The property `name` that every function has, or every class, when `ty` is one and not `Function` itself.
 pub fn Checker.member_of_function(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    if c.function_of(a, ty) is .Some(whole) { c.prop(a, whole, name) } else { .None }
+}
+
+/// The interface with what every function has, or every class, when `ty` is one and not that interface itself.
+priv fn Checker.function_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let calls = c.can_call(a, ty)
     if (!calls && c.news_of(a, ty).len() == 0) || c.is_function_type(ty) { return .None }
     let of = if c.loose_calls { "Function" } else if calls { "CallableFunction" } else { "NewableFunction" }
     let sym = c.b.lib_type(of)
     if sym == NO_SYM { return .None }
     let whole = c.t.reference(sym, of, [])
-    if whole == ty { .None } else { c.prop(a, whole, name) }
+    if whole == ty { .None } else { .Some(whole) }
 }
 
 /// Whether `ty` is the library's `Function`.
