@@ -149,12 +149,12 @@ pub fn Checker.is_top_sig(mut c: Checker, a: syntax.Ast, sig: u32) -> bool {
 
 pub fn Checker.relate_sig(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, state: u8) -> u8 {
     let strict_top = rel == Rel.Sub || rel == Rel.StrictSub
-    c.compare_sigs(a, rel, have, want, false, false, rel == Rel.StrictSub, strict_top, state)
+    c.compare_sigs(a, rel, have, want, false, false, rel == Rel.StrictSub, strict_top, false, state)
 }
 
 /// Whether a function `have` can stand for `want`. `callback` is set for the parameters of
-/// parameters, which are compared the lax way when `lax` is too.
-pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, callback: bool, lax: bool, arity: bool, strict_top: bool, state: u8) -> u8 {
+/// parameters, which are compared the lax way when `lax` is too. `no_ret` leaves out what they give.
+pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, want: u32, callback: bool, lax: bool, arity: bool, strict_top: bool, no_ret: bool, state: u8) -> u8 {
     if have == want { return YES }
     if c.is_top_sig(a, want) && !(strict_top && c.is_top_sig(a, have)) { return YES }
     if strict_top && c.is_top_sig(a, have) && !c.is_top_sig(a, want) { return NO }
@@ -196,7 +196,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
         let outer: Option<u32> = if callback || inner is .None { .None } else { c.lone_sig(a, c.non_null(t)) }
         if outer is .Some(_) && (c.was_open(a, mine, i) || c.was_open(a, want, i)) { outer = .None }
         if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
-            one = c.compare_sigs(a, rel, q, p, true, !strict, arity, false, state)
+            one = c.compare_sigs(a, rel, q, p, true, !strict, arity, false, false, state)
         } else {
             if !callback && !strict { one = c.relate(a, rel, s, t, BOTH_SIDES, state) }
             if one == NO { one = c.relate(a, rel, t, s, BOTH_SIDES, state) }
@@ -205,6 +205,7 @@ pub fn Checker.compare_sigs(mut c: Checker, a: syntax.Ast, rel: Rel, have: u32, 
         if one == NO { return NO }
         out = std.num.min(out, one)
     }
+    if no_ret { return out }
     let wanted = c.ret_or_any(a, want)
     if wanted == VOID || c.t.is_any(wanted) { return out }
     if c.guard_of(a, want) is .Some(g) {
