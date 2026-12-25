@@ -9,6 +9,11 @@
   member named by a `unique symbol`. This was refused, and is now written as roblox-ts writes it, or refused where it does. The
   same goes for strings in single quotes and for `import("…")` in such a type. In an inferred type of the file itself, strings
   and numbers were written as in the source, `'x'` or `0x10`; roblox-ts writes `"x"` and `16`, and now so does Bloodmoon.
+- With `declaration`, fields without a type are written as roblox-ts does, from what they start with: in the type of
+  `{ ...new Bag() }` a field `items = {} as Array<string>` is an `Array<string>` and no `string[]`, and a class has
+  `count?: number | undefined` for `count? = 1`. A rest parameter whose type is a tuple becomes one parameter for each
+  element where the type of a function is written nowhere, and a parameter of type `any` or `unknown` with a default,
+  before one that has to be given, gets its `| undefined`.
 
 ## 0.1.0-alpha.3
 

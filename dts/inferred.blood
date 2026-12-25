@@ -25,21 +25,29 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
         }
         .Null => w.put("null")
         .Func { kind: .Arrow | .Expr, .. } => {
+            if w.filled && names_params(w.c, a, id) { return false }
             let outer = w.enter_params(a, id)
+            let plain = w.is_plain
+            if a.file_of(id) != w.file { w.is_plain = true }
             let kept = std.mem.replace(mut w.kept, .Params)
             w.sigs.push(id)
             w.head(a, id)
             w.kept = kept
             w.put(" => ")
             w.answer(a, id)
+            w.is_plain = plain
             w.sigs.truncate(w.sigs.len() - 1)
             w.params.truncate(outer)
         }
         .As { expr, ty } => {
             if a.nodes[ty].data is .TName { name, .. } && name == "const" {
-                if !is_literal(a, expr) { return false }
-                return w.of_expr(a, expr, true)
+                let core = expr
+                while a.nodes[core].data is .Paren(inner) { core = inner }
+                if !is_literal(a, core) { return false }
+                return w.of_expr(a, core, true)
             }
+            // In a signature with something filled in, so has this.
+            if w.filled && names_params(w.c, a, ty) { return false }
             w.written(a, ty)
         }
         .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.negative(a, id, expr) } else { w.put("number") }
@@ -72,11 +80,13 @@ priv fn Writer.remade(mut w: Writer, a: syntax.Ast, id: u32, text: str) {
 /// Writes the negative number `id`, whose digits are `expr`.
 priv fn Writer.negative(mut w: Writer, a: syntax.Ast, id: u32, expr: u32) {
     let own = a.file_of(id) == w.file
+    // TypeScript takes the digits from the file it writes, at the place they have in the other.
+    if !own { w.refuse("a field of another file starts with a negative number") }
     if own { w.before(a.nodes[id].full) }
     w.start(a, id)
     w.put("-")
     if own { w.before(a.nodes[expr].full) }
-    w.literal_node(a, expr)
+    w.echo(a, expr)
     w.stop(a, id)
     if own { w.after(a.nodes[id].end) }
 }
@@ -378,7 +388,7 @@ priv fn Writer.made_tuple(mut w: Writer, a: syntax.Ast, items: Vec<u32>, form: u
 
 /// Writes the type of what may be left out, with the `undefined` that adds. With `wrap`, in
 /// parentheses when a `?` follows it.
-priv fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
+pub fn Writer.optional(mut w: Writer, a: syntax.Ast, ty: u32, wrap: bool) {
     let given = if w.c.t.is_exact() { w.c.t.without_missing(ty) } else { ty }
     if w.c.t.is_exact() || w.c.t.is_any(given) || given == check.UNKNOWN || w.c.t.has_undefined(given) {
         if wrap { w.operand(a, given, true) } else { w.of_type(a, given) }
@@ -615,13 +625,6 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         .Short(_) => {}
         .MethodDef { .. } | .MMethod { .. } => { is_method = !is_made }
         .Accessor { .. } if !(a.nodes[a.parent(p.decl)].data is .Class { .. }) => {}
-        .Param { ty: .Some(t), opt, .. } if mapped => {
-            // TypeScript adds the `undefined` of the parameter, whatever became of it.
-            if opt && !p.opt && w.is_same(a, t, p.ty) {
-                w.put("${if readonly { "readonly " } else { "" }}${w.made_key(a, p)}: ")
-                return w.and_undefined(a, t)
-            }
-        }
         .Param { .. } | .PatItem { .. } => {}
         .MAccessor { .. } => {
             // A field, as one with a getter and a setter of two types is not.
@@ -642,6 +645,12 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
         let maps = std.mem.replace(mut w.maps, false)
         w.lead(a.nodes[p.decl].full, a.nodes[p.decl].start)
         w.maps = maps
+    }
+    if p.typed != 0 {
+        written = match a.nodes[p.typed].data {
+            .MField { ty, .. } | .CField { ty, .. } | .Param { ty, .. } => ty
+            _ => .None
+        }
     }
     let name = w.made_key(a, p)
     let mark = if p.opt { "?" } else { "" }
@@ -671,6 +680,10 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     }
     if readonly { w.put("readonly ") }
     w.put("$name$mark: ")
+    if w.as_started(a, p) || w.as_declared(a, p) {
+        w.put(";")
+        return
+    }
     if written is .Some(t) && mapped && p.opt && is_optional(a, p.decl) {
         let same = w.is_same(a, t, p.ty) && !names_union(mut w.c, a, t) || w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))
         let adds = !w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty))
@@ -735,10 +748,8 @@ pub fn is_word(text: str) -> bool { text != "" && !text.contains("\\") && syntax
 
 /// Writes the text of a type with one more `undefined`, as the last thing of a property.
 priv fn Writer.and_undefined(mut w: Writer, a: syntax.Ast, id: u32) {
-    let wrap = a.nodes[id].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInter(_)
-    if wrap { w.put("(") }
-    w.written(a, id)
-    w.put(if wrap { ") | undefined;" } else { " | undefined;" })
+    w.with_undefined(a, id)
+    w.put(";")
 }
 
 /// Whether the field `decl` was declared with a `?`.
@@ -760,7 +771,7 @@ priv fn names_union(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
 }
 
 /// Whether the type node `id` stands for `ty` without anything filled in.
-priv fn Writer.is_same(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
+pub fn Writer.is_same(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) -> bool {
     if w.c.type_node(a, id) == ty { return true }
     // Types without a name are new each time, unless a type parameter is given there is one.
     let own = w.c.type_node(a, id)
@@ -801,6 +812,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     // What a constructor gives is not in its text.
     let own = w.is_own(sig) && !(a.nodes[func].data is .Func { kind: .Ctor, .. })
     let outer = if own { w.enter_params(a, func) } else { w.params.len() }
+    let filled = w.filled
     if own {
         let plain = w.is_plain
         w.is_plain = true
@@ -809,6 +821,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.kept = kept
         w.is_plain = plain
     } else {
+        if !w.is_own(sig) { w.filled = true }
         w.made_head(a, w.c.t.sigs[sig].clone())
     }
     w.put(mark)
@@ -820,6 +833,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         if own { w.answer(a, func) } else { w.made_answer(a, sig) }
         w.open.truncate(w.open.len() - 1)
     }
+    w.filled = filled
     w.params.truncate(outer)
     w.sigs.truncate(w.sigs.len() - 1)
 }
@@ -871,20 +885,7 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
     }
     for i in 0..made.params.len() {
         let p = made.params[i].clone()
-        if p.rest && w.c.t.kinds[p.ty].clone() is .Tuple { items, form } && w.c.t.ends_open(form, items.len()) {
-            for k in 0..items.len() {
-                if !first { w.put(", ") }
-                first = false
-                let how = w.c.t.elem(form, k)
-                let label = w.c.t.forms[form].names.get_cloned(k) ?? ""
-                if label == "" { label = if how is .Rest | .Variadic { p.name.clone() } else { "${p.name}_$k" } }
-                if how is .Rest | .Variadic { w.put("...") }
-                w.put(if how is .Opt { "$label?: " } else { "$label: " })
-                if how is .Opt { w.optional(a, items[k], false) } else if how is .Rest { w.operand(a, items[k], true) } else { w.of_type(a, items[k]) }
-                if how is .Rest { w.put("[]") }
-            }
-            continue
-        }
+        if w.expanded(a, p, if own.len() == made.params.len() { .Some(own[i]) } else { .None }, mut first) { continue }
         if !first { w.put(", ") }
         first = false
         if p.rest { w.put("...") }
@@ -898,7 +899,8 @@ priv fn Writer.made_head(mut w: Writer, a: syntax.Ast, made: check.Sig) {
         }
         let must = p.filled && i < asked
         w.put(if p.opt && !must { "?: " } else { ": " })
-        if p.opt || must { w.optional(a, p.ty, false) } else { w.of_type(a, p.ty) }
+        if own.len() == made.params.len() && w.param_said(a, own[i], p, must) { continue }
+        if must || p.opt && !p.filled { w.optional(a, p.ty, false) } else { w.of_type(a, p.ty) }
     }
     w.put(")")
 }

@@ -594,15 +594,22 @@ pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<
     let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
     w.type_params(a, a.list(type_params))
     w.put("(")
+    let first = true
     if this_ty is .Some(ty) {
         w.put("this: ")
         w.of_type(a, ty)
-        if params.len() > 0 { w.put(", ") }
+        first = false
     }
     let needs = least(a, params)
     let at: u64 = 0
     for i in 0..params.len() {
-        if !w.is_plain { w.step(a, params, i, ", ") } else if i > 0 { w.put(", ") }
+        if w.kept is .Types && a.nodes[params[i]].data is .Param { rest: true, .. } {
+            let sig = w.c.f.sigs.lookup(func) ?? w.c.signature(a, func)
+            let p = w.c.t.sigs[sig].params[at].clone()
+            if w.expanded(a, p, .Some(params[i]), mut first) { continue }
+        }
+        if !w.is_plain { w.step(a, params, i, ", ") } else if !first { w.put(", ") }
+        first = false
         w.param(a, func, params[i], i, i < needs, at)
         let .Param { name, .. } = a.nodes[params[i]].data else { continue }
         if !(a.nodes[name].data is .This) { at += 1 }
@@ -688,17 +695,11 @@ pub fn Writer.param_type(mut w: Writer, a: syntax.Ast, func: u32, p: u32, name: 
             return
         }
         let given = w.c.type_node(a, t)
-        if w.c.t.has_undefined(given) || w.c.t.is_any(given) || given == check.UNKNOWN {
+        if w.c.t.has_undefined(given) {
             w.written(a, t)
             return
         }
-        let wrap = a.nodes[t].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInfer(_) || (a.nodes[t].data is .TUnion(_) && !takes_undefined(a, t))
-        if wrap { w.put("(") }
-        let outer = w.is_made
-        w.is_made = true
-        w.written(a, t)
-        w.is_made = outer
-        w.put(if wrap { ") | undefined" } else { " | undefined" })
+        w.with_undefined(a, t)
         return
     }
     if init is .Some(e) && a.nodes[name].data is .Ident(_) && !is_contextual(a, p) && w.of_expr(a, e, false) {

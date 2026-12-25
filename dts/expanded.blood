@@ -1,0 +1,60 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// A rest parameter whose type is a tuple. In the type of a function that is written nowhere
+// TypeScript makes a parameter of each element: `(...b: [x: 1, 2?])` is `(x: 1, b_1?: 2 | undefined)`.
+
+/// Writes the elements of the rest parameter `p`, declared at `node`, as parameters. Answers
+/// whether it has such a type. `first` says whether nothing stands before them.
+pub fn Writer.expanded(mut w: Writer, a: syntax.Ast, p: check.SigParam, node: Option<u32>, mut first: bool) -> bool {
+    if !p.rest { return false }
+    let .Tuple { items, form } = w.c.t.kinds[p.ty].clone() else { return false }
+    if !w.c.t.ends_open(form, items.len()) { return false }
+    let labels: Vec<str> = []
+    for k in 0..items.len() {
+        let how = w.c.t.elem(form, k)
+        let label = w.c.t.forms[form].names.get_cloned(k) ?? ""
+        if label == "" { label = if node is .Some(n) { element_label(a, n, k, how) } else if how is .Rest | .Variadic { p.name.clone() } else { "${p.name}_$k" } }
+        labels.push(label)
+    }
+    if (w.c.t.forms[form].names.any { n => n != "" }) { tell_apart(mut labels) }
+    for k in 0..items.len() {
+        if !first { w.put(", ") }
+        first = false
+        let how = w.c.t.elem(form, k)
+        if how is .Rest | .Variadic { w.put("...") }
+        w.put(if how is .Opt { "${labels[k]}?: " } else { "${labels[k]}: " })
+        if how is .Opt { w.optional(a, items[k], false) } else if how is .Rest { w.operand(a, items[k], true) } else { w.of_type(a, items[k]) }
+        if how is .Rest { w.put("[]") }
+    }
+    true
+}
+
+/// Numbers the names that were there before.
+priv fn tell_apart(mut labels: Vec<str>) {
+    for i in 1..labels.len() {
+        if !labels.slice(0, i).contains(labels[i]) { continue }
+        let n: u64 = 1
+        while labels.contains("${labels[i]}_$n") { n += 1 }
+        labels[i] = "${labels[i]}_$n"
+    }
+}
+
+/// What the element `k` is called that has no name, for the parameter or the part of a pattern `node`.
+priv fn element_label(a: syntax.Ast, node: u32, k: u64, how: check.Elem) -> str {
+    let (name, rest) = match a.nodes[node].data {
+        .Param { name, rest, .. } | .PatItem { name, rest, .. } => (name, rest)
+        _ => { return "arg_$k" }
+    }
+    let is_many = how is .Rest | .Variadic
+    match a.nodes[name].data {
+        .Ident(text) => if rest { if is_many { text.clone() } else { "${text}_$k" } } else if is_many { "${text}_n" } else { text.clone() }
+        .ArrPat(items) if rest && items.len() > 0 => {
+            let last = items[items.len() - 1]
+            let open = a.nodes[last].data is .PatItem { rest: true, .. }
+            let count = if open { items.len() - 1 } else { items.len() }
+            if k < count { element_label(a, items[k], k, how) } else if open { element_label(a, last, k - count, how) } else { "arg_$k" }
+        }
+        _ => "arg_$k"
+    }
+}

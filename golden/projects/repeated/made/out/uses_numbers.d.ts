@@ -13,7 +13,7 @@ export declare const m1: {
     k: 0.1;
     l: 10.5;
     m: 9007199254740992;
-    n: -16;
+    n: -18;
     o: 0.5;
     p: 1000n;
 };
@@ -26,7 +26,7 @@ export declare const m4: {
     b: 16;
     c: "\u00E9";
 };
-export declare const m5: (16 | "xA")[];
+export declare const m5: ("xA" | 16)[];
 export declare const m6: {
     q: "xA" | 16;
 };

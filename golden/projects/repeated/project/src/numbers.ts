@@ -1,4 +1,4 @@
-export const n1 = {} as { a: '\0'; b: "\x001"; c: '\x01'; d: 0b11; e: 0o17; f: 1e21; g: 1e-7; h: 10n; i: 0x1Fn; j: -5n; k: 0.10; l: 1_0.5_0; m: 9007199254740993; n: -0x10; o: .5; p: 1_000n };
+export const n1 = {} as { a: '\0'; b: "\x001"; c: '\x01'; d: 0b11; e: 0o17; f: 1e21; g: 1e-7; h: 10n; i: 0x1Fn; j: -5n; k: 0.10; l: 1_0.5_0; m: 9007199254740993; n: -0x12; o: .5; p: 1_000n };
 export const n2 = (a: 'x\x41', b: 0x10 = 0x10): 'é' => 'é';
 export function n3(a: 'x\x41', b: 0x10): 'é' { return 'é'; }
 export type N4 = { a: 'x\x41', b: 0x10, c: 'é' };
