@@ -198,8 +198,8 @@ should be, with 1 when one is not, which it tells at its place in `bloodmoon.jso
 
 - Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
 - Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
-- Functions, arrow functions, and classes with their decorators, what they extend and implement, their methods and fields,
-  which can have decorators too, but not with a `constructor`, `get` or `set`.
+- Functions, arrow functions, and classes with their decorators, what they extend and implement, their `constructor`, and
+  their methods, fields, `get` and `set`, which can have decorators too.
 - `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
 - Names of types, such as `any` in `$X as any`.
 
@@ -308,6 +308,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
+| `@typescript-eslint/no-confusing-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
 | `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
