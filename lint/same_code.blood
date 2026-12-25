@@ -10,6 +10,11 @@ pub fn same_code(a: syntax.Ast, x: u32, y: u32) -> bool {
     // A token is never empty, so the first bytes are of one token each, and so are the last ones.
     if left.len() == 0 || right.len() == 0 { return false }
     if left.byte(0) != right.byte(0) || left.byte(left.len() - 1) != right.byte(right.len() - 1) { return false }
+    same_tokens(left, right)
+}
+
+/// Whether two texts are the same tokens.
+priv fn same_tokens(left: str, right: str) -> bool {
     // What cannot be read apart from the code around it has a regular expression in it.
     let mine = syntax.scan(left) catch { syntax.Syntax { .. } => { return false } }
     let other = syntax.scan(right) catch { syntax.Syntax { .. } => { return false } }
@@ -18,6 +23,47 @@ pub fn same_code(a: syntax.Ast, x: u32, y: u32) -> bool {
         if left[mine[i].start..mine[i].end] != right[other[i].start..other[i].end] { return false }
     }
     true
+}
+
+/// Whether `x` and `y` are the same code but for white space, comments, quotes and the parentheses around
+/// expressions, which [[same_code]] all counts.
+pub fn same_tree(a: syntax.Ast, x: u32, y: u32) -> bool {
+    let left = bare(a, x)
+    let right = bare(a, y)
+    if left == right { return true }
+    if text_value(a, left) is .Some(said) { return text_value(a, right) == .Some(said.clone()) }
+    let mine = a.children(left)
+    let other = a.children(right)
+    if mine.len() != other.len() { return false }
+    if mine.len() == 0 { return same_code(a, left, right) }
+    mine.sort_by { p, q => a.nodes[p].start.cmp(a.nodes[q].start) }
+    other.sort_by { p, q => a.nodes[p].start.cmp(a.nodes[q].start) }
+    let whole = a.files[a.file_of(left)].text
+    let from = a.nodes[left].start
+    let to = a.nodes[right].start
+    for i in 0..mine.len() {
+        if !same_between(whole, from, a.nodes[mine[i]].start, to, a.nodes[other[i]].start) || !same_tree(a, mine[i], other[i]) { return false }
+        from = a.nodes[mine[i]].end
+        to = a.nodes[other[i]].end
+    }
+    same_between(whole, from, a.nodes[left].end, to, a.nodes[right].end)
+}
+
+/// Whether the same tokens stand in two parts of `text`, each between two nodes.
+priv fn same_between(text: str, from: u32, until: u32, other_from: u32, other_until: u32) -> bool {
+    // Nodes of a few kinds share their first bytes.
+    if from >= until || other_from >= other_until { return from >= until && other_from >= other_until }
+    let left = text[from..until].trim()
+    let right = text[other_from..other_until].trim()
+    left == right || same_tokens(left, right)
+}
+
+/// The text that the literal `id` stands for, whatever its quotes are.
+pub fn text_value(a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Str(raw) | .TplText(raw) => .Some(syntax.cooked(raw))
+        _ => .None
+    }
 }
 
 /// Whether `x` and `y` read the same thing, as ESLint's `isSameReference` has it: `a.b`, `a?.b` and

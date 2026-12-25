@@ -25,6 +25,8 @@ either.
    `## VERSION` in `CHANGELOG.md`.
 2. When it is on `main` and the checks of `main` are green:
    `gh workflow run release.yml --ref main -f version=VERSION`.
+3. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
+   describe the version on npm, so it goes online after a release and not after each merge.
 
 `release.yml` looks whether that commit may go out (`release.mjs check`), builds and tries the four
 systems, and publishes the five packages, `bloodmoon` last (`release.mjs publish`). When it stops

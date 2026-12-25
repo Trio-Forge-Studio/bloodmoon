@@ -9,12 +9,14 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
     let is_asked = config.unused != Level.Off && said.names_none()
     let rules = config.rules_for(said, is_asked)
     let checked = a.files[file].origin == syntax.Origin.Module
-    let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) }) || (is_asked && hides_from_compiler(a, file)) }
+    let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) && config.own_index(s.0) is .None }) || (is_asked && hides_from_compiler(a, file)) }
     if !checked {
         reach.skipped = [r.rule.about().name.clone() for r in rules if r.rule.about().typed]
         rules.retain { r => !r.rule.about().typed }
     }
     reach.on = [r.rule.about().name.clone() for r in rules if r.level != Level.Off]
+    let own = config.own_look(a, file, said, checked, mut reach)
+    let has_own = own.by_start.any { some => some.len() > 0 }
     rules.sort_by { x, y => x.rule.about().weight.cmp(y.rule.about().weight) }
     let late = [r.rule.about().late for r in rules]
     let twice = [r.rule.about().twice for r in rules]
@@ -34,6 +36,7 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
             visit(rule, mut l, a, mut c, id)
         }
         if is_done { continue }
+        if has_own { config.see_own(own, a, mut c, id, mut l.found) }
         if some_late { left.push((id, true)) }
         kids.clear()
         a.add_children(id, mut kids)

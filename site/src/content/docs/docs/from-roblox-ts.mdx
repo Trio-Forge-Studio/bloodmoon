@@ -1,72 +1,198 @@
 ---
-title: Moving from roblox-ts
-description: "Switch a roblox-ts game to Bloodmoon: what to change, and how to check the result."
+title: Move an existing game
+description: "Switch a roblox-ts game to Bloodmoon step by step, compare what the two build, and go back to roblox-ts if you want to."
 ---
 
-[Install Bloodmoon](/docs/installation/) in your game, then change `rbxtsc` to `bloodmoon` in the scripts of `package.json`, and wherever else you run it.
+At the end of this page your game builds with Bloodmoon, you have compared the result with what roblox-ts
+builds, and you know how to go back. Your code does not change.
+
+You need a game that builds with roblox-ts today. Nothing on this page touches your published game: only
+Studio and Roblox do that.
+
+## 1. Work on a copy
+
+If the game is in Git, commit what you have, then make a branch:
 
 ```sh
-# before
-npx rbxtsc -p . --type game
-
-# after
-npx bloodmoon -p . --type game
+git switch -c try-bloodmoon
 ```
 
-`rbxtsc -w` becomes `bloodmoon -w`. The options are the same: see
-[Command line](/docs/command-line/).
+If it is not, copy the whole folder and work in the copy.
 
-## What stays
+## 2. Install Bloodmoon beside roblox-ts
 
-| What | With Bloodmoon |
-|---|---|
-| Your code | Same TypeScript, same macros, same `@rbxts` packages |
-| `tsconfig.json`, `package.json`, Rojo | Read as roblox-ts reads them |
-| `out/` and `include/` | The same files as `roblox-ts@next` writes |
-| Flamework | Works, see [Flamework](/docs/flamework/) |
-| Your editor | No change: it agrees with Bloodmoon on errors, with TypeScript 5.9 |
+In the folder with `package.json`:
 
-## If you are on roblox-ts 3.0.0
+```sh
+npm install --save-dev bloodmoon
+```
 
-Bloodmoon does what `roblox-ts@next` does, so the change of version comes with it:
+Keep roblox-ts installed for now. The two do not disturb each other: roblox-ts is the command `rbxtsc`, and
+Bloodmoon is `bloodmoon`.
 
-- `include/Promise.lua` and `include/RuntimeLib.lua` become `.luau`. If `include/` is in git, commit
-  the two new files and delete the old ones.
-- The first line of each file names another version, and some temporary names and comments change.
+## 3. Build with Bloodmoon
 
-## Check it on a copy
+```sh
+npx bloodmoon
+```
 
-Bloodmoon is a prototype. Try it on a copy of your game:
+If your script passes options to `rbxtsc`, pass the same ones: `npx rbxtsc --type game` becomes
+`npx bloodmoon --type game`. [Command line](/docs/command-line/) lists them.
 
-1. Install what Bloodmoon is compared with: `npm install --save-dev roblox-ts@next @rbxts/types@latest`.
-2. Build with `rbxtsc`, then rename `out/` to `out-rbxtsc/`.
-3. Build with `npx bloodmoon`.
-4. Compare, on Windows in Git Bash: `diff -rq out-rbxtsc out`.
+- **Nothing is printed.** It worked, and `out/` holds the new Luau.
+- **There are errors.** See [If Bloodmoon refuses your game](#if-bloodmoon-refuses-your-game) below.
 
-A file that differs is a bug. Please [report it](/docs/contributing/#report-a-difference). Two things
-are not: `tsconfig.tsbuildinfo`, which only `rbxtsc` writes, and what your game takes from the moment
-it is built, such as a build time.
+You can stop here and play the game in Studio. To be sure, compare first.
 
-If `rbxtsc` stops with `could not find method for vector.add`, `@rbxts/types` is too old, whatever the
-message says. With `rbxts-transform-debug`, `roblox-ts@next` itself can crash, and there is nothing to
-compare with.
+## 4. Compare with roblox-ts
 
-## Before you switch a live game
+Bloodmoon writes the Luau that `roblox-ts@next` writes. That is the version of roblox-ts that is being worked
+on, and not the released 3.0.0. So compare with `@next`, or you will see differences that have nothing to do
+with Bloodmoon.
 
-With Flamework, Bloodmoon can list the fields of a type in another order than roblox-ts. A game built
-whole with Bloodmoon is fine. But if one compiler built the server and the other the client, packed
-network messages could be misread without an error, and so could packed data that one saved and the
-other loads.
+1. Install it, with the newest types of Roblox:
 
-- Build the whole game, server and client, with one compiler.
-- If your game saves packed data, compare `out/` as above before you publish.
+   ```sh
+   npm install --save-dev roblox-ts@next @rbxts/types@latest
+   ```
+
+2. Delete `out`, build with roblox-ts, and put the result aside. On Windows, type these commands in Git Bash,
+   which comes with [Git](https://git-scm.com):
+
+   ```sh
+   rm -rf out
+   npx rbxtsc
+   mv out out-rbxtsc
+   ```
+
+   Do not skip the first line. With an old `out`, roblox-ts can believe that there is nothing to do, and you would
+   compare Bloodmoon with itself.
+
+3. Build with Bloodmoon, and compare the two folders:
+
+   ```sh
+   npx bloodmoon
+   diff -rq out-rbxtsc out
+   ```
+
+`diff` names each file that is not the same. When all is well, you see nothing, or only a file or two whose name
+ends in `.tsbuildinfo`:
+
+```txt
+Only in out-rbxtsc: tsconfig.rbxtsc.tsbuildinfo
+```
+
+Those are notes that roblox-ts keeps for itself. Bloodmoon does not write them.
+
+If a `.luau` file differs, look at it with `diff out-rbxtsc/shared/a.luau out/shared/a.luau`. There are three
+usual reasons:
+
+- **The time of the build.** Some games write the date, or the number of the Git commit, into their code.
+  That is no fault.
+- **The order of a list, in a game with Flamework.** This one is known, and it can matter. Read
+  [the section about it](#if-your-game-uses-flamework-and-is-live).
+- **Anything else is a fault of Bloodmoon.** Please [report it](/docs/report/), and keep the game on
+  roblox-ts until it is repaired.
+
+When you are done, delete `out-rbxtsc`.
+
+### When `rbxtsc` itself stops
+
+- **`could not find method for vector.add`.** `@rbxts/types` is too old, even if the message says something
+  else. Run `npm install --save-dev @rbxts/types@latest`.
+- **A crash, in a game with `rbxts-transform-debug`.** `roblox-ts@next` can crash with that package. There is
+  then nothing to compare with.
+
+## 5. Change the scripts
+
+In `package.json`, under `"scripts"`, write `bloodmoon` where it says `rbxtsc`. Change only that word, and leave
+the rest of the file as it is:
+
+```json
+"build": "bloodmoon",
+"watch": "bloodmoon -w"
+```
+
+`npm run build` and `npm run watch` now use Bloodmoon. Look for `rbxtsc` in other places too: a workflow of
+GitHub Actions, a task of your editor, a script of your own.
+
+Then play the game in Studio, and try what matters most in it, before you publish.
+
+## 6. Commit the two renamed files
+
+If `include/` is in Git, you see two files deleted and two new ones:
+
+```txt
+ D include/Promise.lua
+ D include/RuntimeLib.lua
+?? include/Promise.luau
+?? include/RuntimeLib.luau
+```
+
+Only the ending changed, from `.lua` to `.luau`, as it does with `roblox-ts@next`. Commit all four. Rojo gives
+them the same names in Studio, so nothing in your code has to follow.
+
+If `out/` is in Git and you came from roblox-ts 3.0.0, many files in it change a little: their first line names another
+version, and some temporary names and comments are different.
+
+## 7. Remove roblox-ts, if you like
+
+```sh
+npm uninstall roblox-ts
+```
+
+Bloodmoon does not need it. But look into `package.json` first: if `typescript` is not in the list, install it
+with `npm install --save-dev typescript@5.9`. Your editor and ESLint need it, and until now it may have come with
+roblox-ts.
+
+You can also keep roblox-ts, to compare again after an update.
+
+## If your game uses Flamework and is live
+
+Flamework can turn a type into a list, for example to pack a network message into few bytes. Both
+sides then agree on "first the health, then the name", and send no names. For a type with several choices, such as
+`"sword" | "bow"`, they send only the number of the choice. In a game built by Bloodmoon such a
+list can have another order than in the same game built by roblox-ts.
+
+A game that is built as a whole with Bloodmoon is fine, since its server and its players use the same order. Two
+cases are not fine, and **neither gives an error**:
+
+- **A server built by one compiler, and players' code built by the other.** The health of one is the name of
+  the other, or a sword arrives as a bow. So build the whole game with one compiler, always.
+- **Saved data that is packed this way.** What roblox-ts packed yesterday, Bloodmoon could unpack in another
+  order today.
+
+So before you publish a live game that saves packed data, do step 4. If a list has another order there, stay with
+roblox-ts for now. If you do not know whether your game packs its data, search your packages for one that
+serializes, and compare anyway.
+
+## Go back to roblox-ts
+
+Your code never changed, so this is short:
+
+1. Write `rbxtsc` in the scripts of `package.json` again.
+2. Install the roblox-ts you had, for example `npm install --save-dev roblox-ts@3.0.0`.
+3. **Delete the folders `out` and `include`.** roblox-ts keeps notes about what it built last, and would
+   otherwise believe that `out/` is still its own and leave Bloodmoon's files there.
+4. Build: `npm run build`.
+5. Remove Bloodmoon: `npm uninstall bloodmoon`.
+
+With Git, you can also commit what you have on the branch, go back to the branch you came from, often
+with `git switch main` or `git switch master`, then delete `out` and
+`include`, run `npm install` and build.
 
 ## If Bloodmoon refuses your game
 
-It says what, and where. The usual reasons:
+It says what it cannot do, and where. The usual reasons:
 
-- an option of `tsconfig.json` it does not follow yet, see [Configuration](/docs/configuration/#not-followed-yet);
-- a transformer other than [the three built in](/docs/transformers/);
-- a part of the language it cannot build yet, see [Differences and limits](/docs/limits/).
+- **`Bloodmoon does not support the compiler option "…" yet`**: an option of `tsconfig.json`. Often you can
+  take it out. [Configuration](/docs/configuration/#not-followed-yet) lists them.
+- **`Bloodmoon does not support the transformer "…"`**: a package that changes your code while it is built.
+  Three are [built in](/docs/transformers/), others cannot be used.
+- **An error in your code that roblox-ts 3.0.0 did not give.** Install `roblox-ts@next` as in step 4 and run
+  `npx rbxtsc`. If it gives the same error, the newer TypeScript or the newer types found something, and it
+  is worth repairing.
+- **`Bloodmoon does not support … yet`, at a place in your code**: a part of the language it cannot build.
+  [What is different, what is missing](/docs/limits/) has the list, and often another way to write it.
 
-Keep that game on roblox-ts for now.
+If none of this helps, keep the game on roblox-ts for now, and [tell us](/docs/report/).

@@ -41,7 +41,8 @@ file counts. It may hold comments. Without it, the rules below are as their colu
   linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
   that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
-- `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
+- `own`: [rules of the project's own](#rules-of-your-own).
+- `recommended`: with `false`, only the rules that `rules` names run, and those of `own`. Else the others are as in the
   configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
   the plugin's `recommended`, one over the other (`lint/presets.blood`).
 - `reportUnusedDisableDirectives`: `off`, `warn` or `error` for [comments that silence nothing](#comments-that-silence-nothing),
@@ -89,6 +90,52 @@ Only the first and the third hold for `bloodmoon-disable` and its kin: ESLint do
 
 A comment over several lines that stands between code leaves a line break, not a space. Without one,
 `return /* ... */ a` would return something else.
+
+## Rules of your own
+
+A project can forbid what only it forbids, with a piece of code that has holes:
+
+```jsonc
+{
+	"lint": {
+		"own": {
+			"game/no-player-key": {
+				"find": "$MAP.set($KEY, $VALUE)",
+				"types": { "$KEY": "Player" },
+				"message": "$KEY is a Player, and stays in memory after leaving. Use $KEY.UserId."
+			},
+			"game/no-print": { "find": "print($$$)", "message": "Use the logger." }
+		},
+		"rules": { "game/no-print": "warn" }
+	}
+}
+```
+
+- **The name** has two parts, as in `game/no-print`. The first is none that the rules here have, nor `eslint` or
+  `bloodmoon`. A rule is an `error`, also with `"recommended": false`, until `rules` or a comment says otherwise. It has
+  no options. Comments, `--json` and what is said of comments that silence nothing know it by its name.
+- **`find`** is an expression, or with a `;` at its end a statement: `$EVENT.Connect($$$);` finds only a call whose result
+  is dropped. White space, comments, quotes and parentheses around an expression do not count. Type arguments that the
+  pattern does not have are no matter either: `use($X)` finds `use<number>(1)`. `a?.b` is not `a.b`.
+- **Holes** are written in capitals. `$NAME` stands for one expression, or for the name behind a dot. The same one twice
+  must be the same code. `$_` is one that nobody asks about, also when it is there twice. `$$$` stands for any number of
+  arguments, and only as the last one. Other names that begin with `$`, such as `$print`, are names.
+- **`types`** says which type a hole needs, in TypeScript. It fits when its value could be assigned to that type, as it
+  is known at that place: `string | undefined` does not fit `string`, but does inside `if (name)`. `any` never fits, nor
+  does `never`. What `import("...")` names is looked for from the folder of the project. A rule with types does not
+  look at files that have none, such as declaration files.
+- **`message`** is what to say. `$NAME` in it is the code that stands there. Line breaks become spaces, and other control
+  characters are left out.
+
+A pattern can have names, members (`a.b`), calls, `new`, strings and numbers in it. Anything else is not supported yet, and
+the linter says so. A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
+
+```
+bloodmoon.json:6:25: error: game/no-player-key: "types": Cannot find name 'Plyer'. Did you mean 'Player'?
+```
+
+Patterns cannot count, follow a value, or see whether a name is Roblox's or the file's own.
+[The design](lint-custom-rules.md) has what is to come: `inside`, `has`, `text`, `files` and `fix`.
 
 ## Rules of eslint-plugin-roblox-ts
 
