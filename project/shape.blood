@@ -6,8 +6,9 @@ namespace project
 priv struct Piece {
     /// The names it declares.
     names: Vec<str>
-    /// Its text, without what does not show.
-    text: str
+    /// Its statement, and the first node that can be in it.
+    root: u32
+    first: u32
     /// Whether it shows even when nothing names it.
     is_shown: bool
 }
@@ -19,7 +20,11 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
     // An escape can hide a name.
     if text.contains("\\u") { return known_digest(text) }
     let pieces: Vec<Piece> = []
-    for s in a.children(a.files[i].root) { pieces.push(piece(a, text, s)) }
+    let first = a.files[i].first
+    for s in a.children(a.files[i].root) {
+        pieces.push(piece(a, first, s))
+        first = s + 1
+    }
     // By name: the pieces that declare it.
     let by: Map<str, Vec<u64>> = Map.new()
     let next: Vec<u64> = []
@@ -31,25 +36,24 @@ pub fn shape(a: syntax.Ast, i: u64) -> str {
         }
         if pieces[n].is_shown { next.push(n) }
     }
-    let shown: Vec<bool> = [false for _ in pieces]
+    let shown: Vec<Option<str>> = [.None for _ in pieces]
     while next.len() > 0 {
         let n = next.pop() ?? 0
-        if shown[n] { continue }
-        shown[n] = true
-        for w in words(pieces[n].text) {
-            if by.lookup(w) is .Some(more) { next.append_copy(more) }
-        }
+        if shown[n] is .Some(_) { continue }
+        let seen = visible(a, text, pieces[n].first, pieces[n].root)
+        add_named(seen, by, mut next)
+        shown[n] = .Some(move seen)
     }
     let h = std.hash.Xxh64.new(0)
-    for n in 0..pieces.len() {
-        if !shown[n] { continue }
-        h.update(std.bytes.of_str("${pieces[n].text.len()}\n"))
-        h.update(std.bytes.of_str(pieces[n].text))
+    for one in shown {
+        let .Some(seen) = one else { continue }
+        h.update(std.bytes.of_str("${seen.len()}\n"))
+        h.update(std.bytes.of_str(seen))
     }
     "${h.finish()}"
 }
 
-priv fn piece(a: syntax.Ast, text: str, s: u32) -> Piece {
+priv fn piece(a: syntax.Ast, first: u32, s: u32) -> Piece {
     let names: Vec<str> = []
     let is_shown = match a.nodes[s].data {
         .Var { decls, mods, .. } => {
@@ -79,7 +83,7 @@ priv fn piece(a: syntax.Ast, text: str, s: u32) -> Piece {
         _ => true
     }
     // What runs can change the type of a variable that something else shows.
-    Piece { names: move names, text: visible(a, text, s), is_shown: is_shown || changes(a, s) }
+    Piece { names: move names, root: s, first, is_shown: is_shown || changes(a, s) }
 }
 
 /// Every name in a pattern, those of properties too.
@@ -88,14 +92,11 @@ priv fn add_names(a: syntax.Ast, id: u32, mut out: Vec<str>) {
     for k in a.children(id) { add_names(a, k, mut out) }
 }
 
-/// The text of `s` with the comments before it, without the bodies that do not show.
-priv fn visible(a: syntax.Ast, text: str, s: u32) -> str {
-    let cuts: Vec<(u32, u32)> = []
-    add_cuts(a, s, mut cuts)
-    cuts.sort_by { x, y => x.0.cmp(y.0) }
+/// The text of the statement `s` with the comments before it, without the bodies that do not show.
+priv fn visible(a: syntax.Ast, text: str, first: u32, s: u32) -> str {
     let out = ""
     let at = a.nodes[s].full.to_u64()
-    for c in cuts {
+    for c in hidden_in(a, first, s) {
         out.push(text[at..c.0.to_u64()])
         out.push("\n{}")
         at = c.1.to_u64()
@@ -104,13 +105,35 @@ priv fn visible(a: syntax.Ast, text: str, s: u32) -> str {
     out
 }
 
-priv fn add_cuts(a: syntax.Ast, id: u32, mut out: Vec<(u32, u32)>) {
-    let hidden: Option<u32> = .None
-    // A constructor can give the fields their types.
-    if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor { hidden = .Some(body) }
-    for k in a.children(id) {
-        if hidden == .Some(k) { out.push((a.nodes[k].start, a.nodes[k].end)) } else { add_cuts(a, k, mut out) }
+/// Where the bodies in the statement `s` that do not show start and end, in order. None of its nodes
+/// comes before `first`.
+pub fn hidden_in(a: syntax.Ast, first: u32, s: u32) -> Vec<(u32, u32)> {
+    let all: Vec<(u32, u32)> = []
+    // Nodes stand behind their children, so a statement and all in it follow each other.
+    for id in first..=s {
+        // A constructor can give the fields their types.
+        let .Func { kind, ret: .Some(_), body: .Some(body), .. } = a.nodes[id].data else { continue }
+        if kind != syntax.FuncKind.Ctor && stands_in(a, id, s) { all.push((a.nodes[body].start, a.nodes[body].end)) }
     }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    let out: Vec<(u32, u32)> = []
+    for one in all {
+        // One in a body that is left out already.
+        if out.len() > 0 && one.0 < out[out.len() - 1].1 { continue }
+        out.push(one)
+    }
+    out
+}
+
+/// Whether `id` is in the tree of `s`, and nothing the parser gave up on.
+priv fn stands_in(a: syntax.Ast, id: u32, s: u32) -> bool {
+    let at = id
+    while at < s {
+        let up = a.parent(at)
+        if up <= at { return false }
+        at = up
+    }
+    at == s
 }
 
 /// Whether `id` can change what is known of a variable when the module runs: it assigns, or puts
@@ -130,16 +153,14 @@ priv fn changes(a: syntax.Ast, id: u32) -> bool {
     a.children(id).any { k => changes(a, k) }
 }
 
-/// Everything in `text` that could be a name.
-priv fn words(text: str) -> Vec<str> {
-    let out: Vec<str> = []
+/// Adds to `out` what `by` has for everything in `text` that could be a name.
+priv fn add_named(text: str, by: Map<str, Vec<u64>>, mut out: Vec<u64>) {
     let from: u64 = 0
     for i in 0..text.len() + 1 {
         if i < text.len() && in_name(text.byte(i)) { continue }
-        if i > from { out.push(text[from..i].clone()) }
+        if i > from && by.get_view(text[from..i]) is .Some(more) { out.append_copy(more) }
         from = i + 1
     }
-    out
 }
 
 priv fn in_name(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '$' || b >= 128 }
