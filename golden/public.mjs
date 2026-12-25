@@ -1,10 +1,11 @@
-// node golden/public.mjs [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
+// node golden/public.mjs [--fetch] [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
 // the exact commit and the license of each, and which set it came in with: the sets are counted
 // apart, so that the count of the first stays comparable. `--exe` names a Bloodmoon to run
-// without building one, `--set` runs one set alone. `--save` writes the result to `public.txt`, each
+// without building one, `--set` runs one set alone. `--fetch` only gets the projects and their
+// packages, so that a later run needs no network. `--save` writes the result to `public.txt`, each
 // set in a part of its own, and leaves the parts of the sets that did not run. It fails
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
@@ -353,11 +354,25 @@ const judge = p => {
 	return { ...r, is: r.causes.size ? "refused for another reason" : "same refusals" };
 };
 
+const chosen = json(path.join(here, "public.json")).filter(p => (!only || p.repo.toLowerCase().includes(only.toLowerCase())) && (!option("set") || String(p.set ?? 1) === option("set")));
+if (args.includes("--fetch")) {
+	let failed = 0;
+	for (const p of chosen) {
+		try {
+			fetchProject(p);
+		} catch (e) {
+			failed++;
+			console.log(`not fetched: ${p.repo}  ${String(e.message ?? e).split("\n")[0]}`);
+		}
+	}
+	console.log(`${chosen.length - failed} of ${chosen.length} projects are here`);
+	process.exit(failed ? 1 : 0);
+}
 if (!args.includes("--no-build") && !option("exe")) execFileSync("blood", ["build", "-o", exe], { cwd: root, stdio: ["ignore", "ignore", "inherit"] });
 // The words of its failures are in a development build only.
 if (fs.readFileSync(exe).includes("blood failure at: ")) throw new Error(`${exe} is a development build, whose times say nothing: build it without --dev`);
 const results = [];
-for (const p of json(path.join(here, "public.json")).filter(p => (!only || p.repo.toLowerCase().includes(only.toLowerCase())) && (!option("set") || String(p.set ?? 1) === option("set")))) {
+for (const p of chosen) {
 	try {
 		results.push(judge(p));
 	} catch (e) {
