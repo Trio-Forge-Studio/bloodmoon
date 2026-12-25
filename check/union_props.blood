@@ -57,9 +57,11 @@ priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, items: Vec<u32>, na
     // What one class hides is no property of a union, unless all have it from that class.
     let hidden = false
     let apart = false
+    let adds = false
     for i in items {
         c.ops.asked += 1
         let .Some(p) = c.prop_for(a, i, name, i) else {
+            if c.is_nothing(a, i) { continue }
             c.meet_text(name)
             let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
             types.push(ty)
@@ -71,12 +73,18 @@ priv fn Checker.find_in_union(mut c: Checker, a: syntax.Ast, items: Vec<u32>, na
         apart = apart || (some && p.decl != out.decl)
         some = true
         types.push(p.ty)
+        if p.opt && p.undone == 0 { adds = true }
+        if p.undone > 0 {
+            out.undone = p.undone
+            out.copied = true
+        }
         out.opt = out.opt || p.opt
         out.readonly = out.readonly || p.readonly
         if out.decl == 0 { out.decl = p.decl }
         out.key = p.key
     }
     if !some || (hidden && apart) { return .None }
+    if adds { out.undone = 0 }
     out.ty = c.t.union(types)
     .Some(out)
 }
@@ -86,6 +94,7 @@ priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, items: Vec<u32>, name: 
     for i in items {
         c.ops.asked += 1
         let .Some(p) = c.has_prop(a, i, name) else {
+            if c.is_nothing(a, i) { continue }
             c.meet_text(name)
             return .None
         }
@@ -147,6 +156,7 @@ priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, fir
         let shared = for other in items {
             c.ops.asked += 1
             let .Some(q) = c.has_prop(a, other, p.name) else {
+                if c.is_nothing(a, other) { continue }
                 c.meet_text(p.name)
                 break false
             }

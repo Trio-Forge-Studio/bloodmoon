@@ -64,6 +64,15 @@ priv fn Checker.cond_in(mut c: Checker, a: syntax.Ast, node: u32, given: Vec<u32
     let key = if for_bound { "C$node" } else { "$node" }
     for x in args { key.push(",$x") }
     if c.ops.settled.lookup(key) is .Some(known) { return known }
+    // What a method returns may ask whether its own class fits another, and so for what the method
+    // returns. TypeScript takes that for `any`: `isResolvingReturnTypeOfSignature`.
+    let around = c.ops.returning
+    if around > 1 && c.ops.settling.find_index({ s => s.1 > 0 && s.1 < around && s.0 == key }) is .Some(i) {
+        c.ops.looped += 1
+        c.ops.cut = c.ops.settling[i].1
+        return ANY
+    }
+    c.ops.settling.push((key.clone(), around))
     let root = c.cond_root(a, node)
     let out: u32 = NEVER
     if root.spread is .Some(i) { args[i] = c.reduced(a, args[i]) }
@@ -72,6 +81,7 @@ priv fn Checker.cond_in(mut c: Checker, a: syntax.Ast, node: u32, given: Vec<u32
     } else {
         out = c.settle_cond(a, node, args, for_bound)
     }
+    c.ops.settling.truncate(c.ops.settling.len() - 1)
     c.ops.settled.insert(move key, out)
     out
 }
@@ -119,6 +129,14 @@ priv fn Checker.must_wait(mut c: Checker, a: syntax.Ast, ty: u32, tuples: bool) 
     false
 }
 
+/// The conditional type at `node` that waits. Declared by an alias, it goes by the name of that one,
+/// also when a union was spread over it: `Exclude<5, T> | Exclude<T, T>`.
+priv fn Checker.waiting_cond(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -> u32 {
+    let out = c.t.cond(node, args.clone())
+    if !c.t.names.contains(out) && c.first_alias(a, out) is .Some(first) { c.t.names.insert(out, first.0) }
+    out
+}
+
 priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_args: Vec<u32>, for_bound: bool) -> u32 {
     let node = start
     let args = start_args.clone()
@@ -158,7 +176,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
             }
         }
         if waits || c.must_wait(a, bound, root.tuples) {
-            extra.push(c.t.cond(node, args.clone()))
+            extra.push(c.waiting_cond(a, node, args))
             return c.t.union(extra)
         }
         let next: u32 = NEVER
@@ -187,7 +205,7 @@ priv fn Checker.settle_cond(mut c: Checker, a: syntax.Ast, start: u32, start_arg
             next = c.written(a, no)
         } else {
             if !certain {
-                extra.push(c.t.cond(node, args.clone()))
+                extra.push(c.waiting_cond(a, node, args))
                 return c.t.union(extra)
             }
             next = c.written(a, yes)
@@ -227,7 +245,7 @@ pub fn Checker.opened(mut c: Checker, a: syntax.Ast, ty: u32, permissive: bool) 
 }
 
 /// Collects the type parameters in `ty`.
-priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
+pub fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Set<u32>) {
     if ty <= ANY_KEY || !seen.insert(ty) { return }
     let items: Vec<u32> = []
     if c.t.delayed.get_view(ty) is .Some(held) {
@@ -262,7 +280,7 @@ priv fn Checker.free_params(c: Checker, ty: u32, mut out: Vec<u32>, mut seen: Se
 
 /// What each of `infers` stands for when `check` is matched with `bound`.
 priv fn Checker.inferred(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, infers: Vec<u32>, outer: Vec<u32>, args: Vec<u32>) -> Vec<u32> {
-    let found = c.match_types(a, check, bound, infers)
+    let found = c.match_types(a, check, bound, infers, true)
     let out: Vec<u32> = [found.lookup(p) ?? UNKNOWN for p in infers]
     let params = outer.clone()
     params.append_copy(infers)
@@ -468,6 +486,11 @@ pub fn Checker.spread_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u3
     let .Cond { node, args } = kind else { return .None }
     let root = c.cond_root(a, node)
     let .Some(i) = root.spread else { return .None }
+    // One whose bound leads back to it has none.
+    if c.t.kinds[args[i]] is .Access { .. } {
+        if !c.ops.endless.contains(args[i]) { let _ = c.base_bound(a, args[i]) }
+        if c.ops.endless.contains(args[i]) { return .None }
+    }
     let .Some(limit) = c.limit_of(a, args[i]) else { return .None }
     if limit == args[i] { return .None }
     let with_bound = args.clone()
