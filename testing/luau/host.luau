@@ -58,6 +58,11 @@ local function code_of(source: Source): string?
 	return if all then string.sub(all, source.at + 1, source.at + source.size) else nil
 end
 
+-- Long texts of properties are there too.
+local function text_of(source: Source): string
+	return code_of(source) or error(`cannot read {tree.code}`, 0)
+end
+
 -- Compiled when it is first asked for, and once, though every spec file loads its modules anew.
 local compiled: { [Source]: any } = {}
 
@@ -71,6 +76,7 @@ local function place_of(path: string): spec.Place
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
 		end,
+		text_at = text_of,
 	})
 	world.build(tree.root)
 	local env = world.env

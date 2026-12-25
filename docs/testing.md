@@ -98,6 +98,10 @@ The command speaks to the machine through a few functions, so another one could 
 The stand-ins go as far as the tests of real projects need, and no further: of 174 spec files in public projects that could run
 outside Studio, about 158 (91 %) name only parts of Roblox that can be imitated.
 
+Properties, attributes and tags are those of your project: of `$properties`, `.meta.json` and `.txt` files, and models. One of a type
+that is not there, such as `PhysicalProperties`, stops only the test that reads it. So does one that `rojo serve` sets and `rojo build`
+leaves out, such as the `Position` of a part: write its `CFrame`.
+
 What is not there stops the test with a sentence that says so: replace it with a mock, or run that spec in Roblox. The class database from the Rojo work says which
 classes, properties and values exist.
 

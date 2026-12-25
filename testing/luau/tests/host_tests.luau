@@ -10,21 +10,22 @@ local PLACES = { out = "TS", include = "include", node_modules = "packages" }
 
 -- Each file of `files` by its path in the project. What ends in `.text` is a script without a file of its own. Answers the
 -- events of every spec's file, by its name. `options`: `dir` is where the project is, `path` changes what the job says of
--- paths, and the rest goes into the job.
+-- paths, `more` are instances beside those of the files, `code` is what stands first in `tree.code`, and the rest goes into the job.
 local function run(files: { [string]: string }, specs: { string }, options: any?): any
 	local job = if options then table.clone(options) else {}
 	local dir, given = job.dir or "/game", job.path or function(path: string): string
 		return path
 	end
-	job.dir, job.path = nil, nil
+	local more, texts_before = job.more or {}, job.code or ""
+	job.dir, job.path, job.more, job.code = nil, nil, nil, nil
 	job.tree, job.specs = given(`{dir}/tree.json`), {}
 	for i, spec in specs do
 		job.specs[i] = given(`{dir}/{spec}`)
 	end
 
-	local storage: any = { name = "ReplicatedStorage", class = "ReplicatedStorage", children = {} }
+	local storage: any = { name = "ReplicatedStorage", class = "ReplicatedStorage", children = more }
 	local tree: any = { has_around = false, code = `{dir}/tree.code`, root = { name = "g", class = "DataModel", children = { storage } } }
-	local texts = { job = json.encode(job), [tree.code] = "" }
+	local texts = { job = json.encode(job), [tree.code] = texts_before }
 	for path, text in files do
 		local parts = string.split(path, "/")
 		local file = table.remove(parts) :: string
@@ -100,6 +101,39 @@ local JEST = {
 local TOP = "local jest = require(game.ReplicatedStorage.packages['@rbxts']['jest-globals'].src)\n"
 
 local tests = {}
+
+tests["a spec sees what the project says of its instances"] = function()
+	local files = table.clone(JEST)
+	files["out/a.spec.luau"] = TOP .. [[
+jest.it("reads", function()
+	local text, part = game.ReplicatedStorage.text, game.ReplicatedStorage.part
+	jest.expect(text.Value).toBe("a long text")
+	jest.expect(part.Size).toEqual(Vector3.new(4, 1, 2))
+end)
+jest.it("raises", function()
+	print(game.ReplicatedStorage.part.CustomPhysicalProperties)
+end)
+return nil]]
+	local done = run(files, { "out/a.spec.luau" }, {
+		code = "a long text",
+		more = {
+			{ name = "text", class = "StringValue", properties = { Value = { String = { at = 0, size = 11 } } } },
+			{
+				name = "part",
+				class = "Part",
+				properties = {
+					Size = { Vector3 = { 4, 1, 2 } },
+					CustomPhysicalProperties = { PhysicalProperties = "Default" },
+				},
+			},
+		},
+	}).a
+	help.same(message(done), "none")
+	help.same(#done.tests[1].failures, 0)
+	help.raises(function()
+		error(done.tests[2].failures[1].message, 0)
+	end, "The value of Part.CustomPhysicalProperties does not exist in bloodmoon test")
+end
 
 tests["a spec that does not load does not hide the others"] = function()
 	local files = table.clone(JEST)

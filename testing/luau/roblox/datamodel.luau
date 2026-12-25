@@ -21,10 +21,23 @@ local NAMES: { [string]: string } = {
 	RunService = "Run Service",
 }
 
--- For each tree, the way to each source in it.
-local indexes: { [any]: { [any]: { any } } } = setmetatable({}, { __mode = "k" }) :: any
+type Way = { any }
+type Index = { sources: { [any]: Way }, ids: { [number]: Way }, tagged: { Way } }
+-- For each tree, the way to each source in it, to each node with an id, and to those with tags.
+local indexes: { [any]: Index } = setmetatable({}, { __mode = "k" }) :: any
 
-export type Node = { name: string, class: string, children: { Node }?, source: any? }
+-- `properties` has values in full, as the class database: `{ Size = { Vector3 = { 4, 1, 2 } } }`, with `Attributes` and
+-- `Tags` among them, and only what is not the default. A long text is what `text_at` of the world finds for `String`. A
+-- `Ref` is the `id` of another node. `Unstored`, with the name of what it changes or "", and `Follows`
+-- stand for a value that nobody here can know.
+export type Node = {
+	name: string,
+	class: string,
+	children: { Node }?,
+	source: any?,
+	id: number?,
+	properties: { [string]: any }?,
+}
 
 -- parts: classes, instances
 return function(parts: any)
@@ -120,11 +133,14 @@ return function(parts: any)
 
 	-- What `build` was given, from the top down to the node of each source. All worlds of a run have the same tree.
 	local top_node: any, top: any = nil, nil
+	-- Whether all with a tag were made.
+	local has_tagged = false
 
 	-- Adds a tree. One of the DataModel goes into `game`, with its services found and not made again. Instances are made
 	-- when somebody looks at them, and no event tells of them.
 	function datamodel.build(node: Node): any
-		top_node = node
+		top_node, has_tagged = node, false
+		table.clear(instances.by_id)
 		if node.class ~= "DataModel" then
 			top = instances.create(node.class)
 			instances.set_node(top, node)
@@ -147,28 +163,38 @@ return function(parts: any)
 		return game
 	end
 
-	-- The instance of the tree that has this source, without making the others.
-	function datamodel.find_source(source: any): any
-		local index = indexes[top_node]
-		if not index then
-			index = {}
-			local path = {}
-			local function visit(node: Node)
-				table.insert(path, node)
-				if node.source ~= nil and index[node.source] == nil then
-					index[node.source] = table.clone(path)
-				end
-				for _, child in node.children or {} do
-					visit(child)
-				end
-				table.remove(path)
-			end
-			if top_node then
-				visit(top_node)
-				indexes[top_node] = index
-			end
+	local function index_of_tree(): Index
+		local index: Index? = indexes[top_node]
+		if index then
+			return index
 		end
-		local path = index[source]
+		local made: Index = { sources = {}, ids = {}, tagged = {} }
+		local path = {}
+		local function visit(node: Node)
+			table.insert(path, node)
+			if node.source ~= nil and made.sources[node.source] == nil then
+				made.sources[node.source] = table.clone(path)
+			end
+			if node.id then
+				made.ids[node.id] = table.clone(path)
+			end
+			if node.properties and node.properties.Tags then
+				table.insert(made.tagged, table.clone(path))
+			end
+			for _, child in node.children or {} do
+				visit(child)
+			end
+			table.remove(path)
+		end
+		if top_node then
+			visit(top_node)
+			indexes[top_node] = made
+		end
+		return made
+	end
+
+	-- The instance at the end of a way, without making the others.
+	local function reach(path: Way?): any
 		if not path then
 			return nil
 		end
@@ -181,6 +207,24 @@ return function(parts: any)
 			end
 		end
 		return at
+	end
+
+	-- The instance of the tree that has this source.
+	function datamodel.find_source(source: any): any
+		return reach(index_of_tree().sources[source])
+	end
+
+	function datamodel.find_id(id: number): any
+		return reach(index_of_tree().ids[id])
+	end
+
+	function datamodel.find_tagged()
+		if not has_tagged and top_node then
+			has_tagged = true
+			for _, path in index_of_tree().tagged do
+				reach(path)
+			end
+		end
 	end
 
 	function datamodel.source_of(object: any): any

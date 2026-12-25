@@ -38,6 +38,8 @@ export type Options = {
 	-- Seconds since 1970, asked once: the world's time goes on from there by itself.
 	now: () -> number,
 	print: (kind: "print" | "warn" | "error", text: string) -> (),
+	-- The text that a tree has elsewhere: `build` says where in a tree.
+	text_at: ((where: any) -> string)?,
 }
 
 export type World = {
@@ -120,17 +122,32 @@ return function(options: Options): World
 	end
 
 	local collection: any
+	local datamodel: any
 	local instances = make_instances({
 		classes = classes,
 		members = members,
 		clock = clock,
 		is_deferred = is_deferred,
 		warn = warn,
-		tagged = function(object: any, tag: string, is_in: boolean)
-			collection.tagged(object, tag, is_in)
+		tagged = function(object: any, tag: string, is_in: boolean, is_quiet: boolean?)
+			collection.tagged(object, tag, is_in, is_quiet)
+		end,
+		text_at = options.text_at,
+		find_id = function(id: number): any
+			return datamodel.find_id(id)
 		end,
 	})
-	collection = make_collection({ instances = instances, clock = clock, is_deferred = is_deferred })
+	collection = make_collection({
+		instances = instances,
+		clock = clock,
+		is_deferred = is_deferred,
+		find_tagged = function()
+			-- The parts below make a few instances before there is a game.
+			if datamodel then
+				datamodel.find_tagged()
+			end
+		end,
+	})
 	local on_frame = make_runservice({ instances = instances, clock = clock, is_server = is_server, is_client = is_client })
 	local new_random = make_random()
 	-- Its own numbers, so that a GUID more does not change those of a `Random` of the program.
@@ -148,7 +165,7 @@ return function(options: Options): World
 	})
 	make_spatial({ instances = instances })
 	make_reflection({ instances = instances })
-	local datamodel = make_datamodel({ classes = classes, instances = instances })
+	datamodel = make_datamodel({ classes = classes, instances = instances })
 
 	local env: { [string]: any } = {}
 	for _, name in ABSENT do

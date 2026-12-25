@@ -45,7 +45,8 @@ export type Behavior = {
 	callback: { [string]: (any, any) -> () }?,
 }
 
--- parts: classes, members(class, name), clock, is_deferred(), warn(text), tagged(object, tag, is_in)
+-- parts: classes, members(class, name), clock, is_deferred(), warn(text), tagged(object, tag, is_in, is_quiet?),
+-- text_at(source) and find_id(id) for what the values of a tree point at
 return function(parts: any)
 	local classes, members, clock = parts.classes, parts.members, parts.clock
 	local instances = {}
@@ -117,6 +118,7 @@ return function(parts: any)
 	-- The project's tree is large and a spec file sees little of it, so instances are made from it one level at a time, when
 	-- somebody looks at the children of one. Everything reads them through here.
 	local create: (string) -> any
+	local take: (any, any) -> ()
 
 	local function children_of(state: any): { any }
 		local pending = state.pending
@@ -125,12 +127,8 @@ return function(parts: any)
 			for _, node in pending.nodes do
 				local child = create(node.class)
 				local new = state_of(child)
-				new.name = node.name
-				new.node = node
 				new.parent = pending.object
-				if node.source ~= nil then
-					new.kept = { source = node.source }
-				end
+				take(child, node)
 				if node.children and #node.children > 0 then
 					new.pending = { object = child, nodes = node.children }
 				end
@@ -141,24 +139,105 @@ return function(parts: any)
 	end
 
 	-- The default in the database is that of the class itself; one that cannot be created has them of those above it.
-	local function default_of(class: string, found: any): any
+	local function written_default(class: string, name: string): any
 		for _, above in classes.chain(class) do
-			if above.defaults[found.name] then
-				return property.default(found.kind, classes.default(above, found.name))
+			if above.defaults[name] then
+				return classes.default(above, name)
 			end
 		end
 		return nil
 	end
 
+	local function default_of(class: string, found: any): any
+		local given = written_default(class, found.name)
+		return if given then (property.make(found.kind, given)) else nil
+	end
+
+	-- Those of the tree that were made, by their ids: one stays the same when it is moved.
+	local by_id: { [number]: any } = {}
+
+	-- What the tree says of an instance, `told`, becomes values one by one, when somebody asks. nil when that went well, or
+	-- why it did not: then it stays as it is told, and every reading fails.
+	local function settle(state: any, name: string): string?
+		local given = state.told and state.told[name]
+		if not given then
+			return nil
+		end
+		local found = find_property(state.class, name)
+		local value, why = nil, nil
+		if given.Unstored then
+			why = "the project sets it, which rojo serve does in Studio and rojo build does not"
+		elseif given.Follows then
+			why = `it follows from {given.Follows}, which the project or a model sets`
+		elseif not found then
+			why = "the project or a model sets it, and the classes known here do not have it"
+		elseif given.Ref then
+			value = by_id[given.Ref] or parts.find_id(given.Ref)
+			why = if value then nil else "it is an instance that is not there"
+		else
+			if type(given.String) == "table" then
+				given = { String = parts.text_at(given.String) }
+			end
+			value, why = property.told(found.kind, found.stored, given)
+		end
+		if not why then
+			state.told[name] = nil
+			own(state, "values")[name] = value
+		end
+		return why
+	end
+
+	-- For one that gets another value now: what was told of it is of the past, and so are those it was to follow from. What
+	-- follows from it is known again when it follows from no other.
+	local function forget(state: any, name: string)
+		if not state.told or not settle(state, name) then
+			return
+		end
+		local told = state.told
+		local source, changes = told[name].Follows, told[name].Unstored
+		told[name] = nil
+		if source then
+			told[source] = nil
+		end
+		local left: string? = nil
+		for other, given in told do
+			if given.Unstored == name then
+				told[other] = nil
+			elseif given.Unstored and given.Unstored == changes then
+				left = other
+			end
+		end
+		if changes and told[changes] and told[changes].Follows then
+			told[changes] = if left then { Follows = left } else nil
+		end
+	end
+
+	local function check_told(state: any, name: string, level: number)
+		local why = settle(state, name)
+		if why then
+			missing.raise(`The value of {state.class}.{name}`, why, level + 1)
+		end
+	end
+
 	local function read_property(object: any, found: any, level: number): any
 		local state = rawget(object, STATE)
 		local value = state.values[found.name]
+		if value == nil and state.told then
+			check_told(state, found.name, level + 1)
+			value = state.values[found.name]
+		end
 		if value ~= nil then
 			return value
 		elseif found.kind == "Ref" and found.access == "rw" then
 			return nil
 		end
 		value = default_of(state.class, found)
+		if value == nil then
+			local new = property.renewed(found.stored)
+			if new then
+				value = property.address(state.told and state.told[new] or written_default(state.class, new))
+			end
+		end
 		if value == nil then
 			missing.raise(
 				`The value of {found.class}.{found.name}`,
@@ -443,6 +522,45 @@ return function(parts: any)
 		return object
 	end
 
+	-- What a node of the tree says of the instance that is made for it. Nobody is told, and no value is made yet.
+	function take(object: any, node: any)
+		local state = state_of(object)
+		state.name = node.name
+		state.node = node
+		if node.source ~= nil then
+			state.kept = state.kept or {}
+			state.kept.source = node.source
+		end
+		if node.id then
+			by_id[node.id] = object
+		end
+		local told = node.properties
+		if not told then
+			return
+		end
+		-- All worlds have the same tree.
+		told = table.clone(told)
+		if told.Attributes then
+			state.told_attributes = table.clone(told.Attributes.Attributes)
+			told.Attributes = nil
+		end
+		if told.Tags then
+			state.tags = table.clone(told.Tags.Tags)
+			told.Tags = nil
+			if in_game(object) then
+				for _, tag in state.tags do
+					parts.tagged(object, tag, true, true)
+				end
+			end
+		end
+		for name in told do
+			if state.values[name] ~= nil then
+				state.values[name] = nil
+			end
+		end
+		state.told = told
+	end
+
 	local function destroy(object: any)
 		local state = state_of(object)
 		if state.destroyed then
@@ -697,14 +815,42 @@ return function(parts: any)
 		end
 	end
 
+	-- As `settle`, for an attribute.
+	local function settle_attribute(state: any, name: string): string?
+		local given = state.told_attributes and state.told_attributes[name]
+		if not given then
+			return nil
+		elseif type(given.String) == "table" then
+			given = { String = parts.text_at(given.String) }
+		end
+		local value, why = property.make("", given)
+		if not why then
+			state.told_attributes[name] = nil
+			own(state, "attributes")[name] = value
+		end
+		return why
+	end
+
+	local function check_attributes(state: any, name: string)
+		local why = settle_attribute(state, name)
+		if why then
+			missing.raise(`The value of the attribute "{name}" of {state.name}`, why, 3)
+		end
+	end
+
 	function base.GetAttribute(self: any, name: any): any
 		local state = self_of(self, "GetAttribute")
 		kind.argument(name, "string", 1, "GetAttribute")
+		check_attributes(state, name)
 		return state.attributes[name]
 	end
 
 	function base.GetAttributes(self: any): { [string]: any }
-		return table.clone(self_of(self, "GetAttributes").attributes)
+		local state = self_of(self, "GetAttributes")
+		for name in table.clone(state.told_attributes or NOTHING) do
+			check_attributes(state, name)
+		end
+		return table.clone(state.attributes)
 	end
 
 	function base.SetAttribute(self: any, name: any, value: any)
@@ -718,6 +864,9 @@ return function(parts: any)
 				found = "Function"
 			end
 			error(`{found} is not a supported attribute type`, 0)
+		end
+		if settle_attribute(state, name) then
+			state.told_attributes[name] = nil
 		elseif state.attributes[name] == value then
 			return
 		end
@@ -779,15 +928,24 @@ return function(parts: any)
 
 	local function clone(object: any, copies: { [any]: any }): any
 		local state = state_of(object)
+		settle(state, "Archivable")
 		if state.values.Archivable == false then
 			return nil
+		end
+		-- Now, as one that is copied too has to become its copy.
+		for name, given in table.clone(state.told or NOTHING) do
+			if given.Ref then
+				settle(state, name)
+			end
 		end
 		local made = create(state.class)
 		local new = state_of(made)
 		copies[object] = made
 		new.name = state.name
 		new.values = copy_of(state.values)
+		new.told = state.told and table.clone(state.told)
 		new.attributes = copy_of(state.attributes)
+		new.told_attributes = state.told_attributes and table.clone(state.told_attributes)
 		new.tags = copy_of(state.tags)
 		if state.kept then
 			new.kept = { source = state.kept.source }
@@ -845,6 +1003,9 @@ return function(parts: any)
 		local method = find_behavior(state.class, "methods", key)
 		if method then
 			return method
+		end
+		if state.told and state.told[key] then
+			check_told(state, key, 2)
 		end
 		local get = find_behavior(state.class, "get", key)
 		if get then
@@ -910,6 +1071,7 @@ return function(parts: any)
 			)
 		end
 		local name = found.name
+		forget(state, name)
 		if name == "Parent" then
 			set_parent(object, kept)
 		elseif name == "Name" then
@@ -1021,22 +1183,19 @@ return function(parts: any)
 		return nil
 	end
 
-	function instances.set_node(object: any, node: any)
-		local state = state_of(object)
-		state.name = node.name
-		state.node = node
-		if node.source ~= nil then
-			instances.kept(object).source = node.source
-		end
-	end
+	instances.set_node = take
+	instances.by_id = by_id
 
 	-- The value of a property without its hooks, and what a program may not set.
 	function instances.get(object: any, name: string): any
-		return state_of(object).values[name]
+		local state = state_of(object)
+		check_told(state, name, 2)
+		return state.values[name]
 	end
 
 	function instances.set(object: any, name: string, value: any)
 		local state = state_of(object)
+		forget(state, name)
 		if state.values[name] ~= value then
 			own(state, "values")[name] = value
 			changed(object, name)
@@ -1045,6 +1204,7 @@ return function(parts: any)
 
 	-- Without telling anybody: for one that several names stand for.
 	function instances.set_quiet(object: any, name: string, value: any)
+		forget(state_of(object), name)
 		own(state_of(object), "values")[name] = value
 	end
 

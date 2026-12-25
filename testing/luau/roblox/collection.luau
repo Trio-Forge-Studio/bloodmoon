@@ -3,7 +3,7 @@
 local kind = require("./kind")
 local signal = require("./signal")
 
--- parts: instances, clock, is_deferred()
+-- parts: instances, clock, is_deferred(), find_tagged(): makes those of the tree that have a tag and that nobody saw yet
 return function(parts: any)
 	local instances = parts.instances
 	local service: any = nil
@@ -29,11 +29,18 @@ return function(parts: any)
 		end
 	end
 
-	-- Called when a tag comes into the game or leaves it, with the tag or with its instance.
-	function collection.tagged(object: any, tag: string, is_in: boolean)
+	-- Called when a tag comes into the game or leaves it, with the tag or with its instance. `is_quiet` is for one that was
+	-- in the place from the beginning, and of which no event tells.
+	function collection.tagged(object: any, tag: string, is_in: boolean, is_quiet: boolean?)
+		if not is_quiet then
+			parts.find_tagged()
+		end
 		local list = tagged[tag] or {}
 		tagged[tag] = list
-		if is_in then
+		if is_quiet then
+			table.insert(list, object)
+			return
+		elseif is_in then
 			table.insert(list, object)
 			if #list == 1 and service then
 				instances.fire(service, "TagAdded", tag)
@@ -69,9 +76,11 @@ return function(parts: any)
 			GetTags = forward("GetTags"),
 			GetTagged = function(_: any, tag: any): { any }
 				kind.argument(tag, "string", 1, "GetTagged")
+				parts.find_tagged()
 				return table.clone(tagged[tag] or {})
 			end,
 			GetAllTags = function(): { string }
+				parts.find_tagged()
 				local all = {}
 				for tag, list in tagged do
 					if #list > 0 then
