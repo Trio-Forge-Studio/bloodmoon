@@ -47,6 +47,9 @@ priv fn comments(s: str, from: u32, trailing: bool) -> Vec<Comment> {
     out
 }
 
+/// The same, or none where the project asks for no comments.
+priv fn Writer.found(w: Writer, from: u32, trailing: bool) -> Vec<Comment> { if w.silent { [] } else { comments(w.src, from, trailing) } }
+
 /// Whether declarations keep a comment.
 priv fn is_doc(s: str, c: Comment) -> bool {
     let text = s[c.from..c.to]
@@ -59,7 +62,7 @@ priv fn Writer.keeps(w: Writer, c: Comment) -> bool { if w.copies { w.directives
 /// Writes the comments before what starts at `start`, on lines of their own where they were.
 pub fn Writer.lead(mut w: Writer, full: u32, start: u32) {
     if full >= start { return }
-    for c in comments(w.src, full, false) {
+    for c in w.found(full, false) {
         if c.from >= start || !w.keeps(c) { continue }
         w.comment(c)
         if c.ends_line { w.end_line() } else { w.put(" ") }
@@ -115,7 +118,7 @@ pub fn Writer.enter(mut w: Writer, a: syntax.Ast, id: u32) -> (u32, u32) {
 pub fn Writer.before(mut w: Writer, at: u32) {
     if at == w.around.0 { return }
     let first = true
-    for c in comments(w.src, at, false) {
+    for c in w.found(at, false) {
         if !w.keeps(c) { continue }
         if first { w.end_line() }
         first = false
@@ -130,7 +133,7 @@ priv fn Writer.is_line(w: Writer, c: Comment) -> bool { w.src.byte(c.from.to_u64
 /// Writes the comments after a node that ends at `at`.
 pub fn Writer.after(mut w: Writer, at: u32) {
     if at == w.around.1 { return }
-    for c in comments(w.src, at, true) {
+    for c in w.found(at, true) {
         if !w.keeps(c) { continue }
         if !w.fresh { w.put(" ") }
         w.comment(c)
@@ -141,7 +144,7 @@ pub fn Writer.after(mut w: Writer, at: u32) {
 /// Writes the comments after the mark before something in a list. The mark ends at `at`.
 pub fn Writer.between(mut w: Writer, at: u32) {
     if at == w.around.1 { return }
-    for c in comments(w.src, at, true) {
+    for c in w.found(at, true) {
         w.comment(c)
         if w.is_line(c) { w.end_line() } else { w.put(" ") }
     }
@@ -175,7 +178,7 @@ pub fn Writer.close_member(mut w: Writer, a: syntax.Ast, members: Vec<u32>, i: u
         let next = a.nodes[members[i + 1]].full
         w.know(end, next)
         w.put(",")
-        for c in comments(w.src, next, true) { w.comment(c) }
+        for c in w.found(next, true) { w.comment(c) }
     } else {
         w.know(end, w.around.1)
     }
@@ -203,7 +206,7 @@ pub fn Writer.know(mut w: Writer, from: u32, to: u32) {
 
 /// Writes the comments at the end of the file, after its last statement.
 pub fn Writer.last_comments(mut w: Writer, end: u32) {
-    for c in comments(w.src, w.past(end), false) {
+    for c in w.found(w.past(end), false) {
         if !w.keeps(c) { continue }
         w.comment(c)
         w.end_line()
@@ -212,7 +215,7 @@ pub fn Writer.last_comments(mut w: Writer, end: u32) {
 
 /// Whether a comment that declarations keep lies between two places.
 pub fn Writer.has_doc(w: Writer, from: u32, to: u32) -> bool {
-    if from >= to { return false }
+    if from >= to || w.silent { return false }
     let gap = w.src[from..to]
     (w.copies && (gap.contains("//") || gap.contains("/*"))) || gap.contains("/**") || gap.contains("/*!")
 }
@@ -220,6 +223,12 @@ pub fn Writer.has_doc(w: Writer, from: u32, to: u32) -> bool {
 /// The lines of `s` that a comment is on are set in or out as far as its first one is.
 priv fn Writer.comment(mut w: Writer, c: Comment) {
     w.know(c.from, c.to)
+    w.mark(c.from)
+    w.comment_text(c)
+    w.mark(c.to)
+}
+
+priv fn Writer.comment_text(mut w: Writer, c: Comment) {
     let text = w.src[c.from..c.to].clone()
     let lines = text.split("\n")
     w.put(lines[0].trim_end())
@@ -254,6 +263,8 @@ priv fn indent(line: str) -> u64 {
 /// statement, which stay whatever becomes of that. Answers where the others start.
 pub fn Writer.header(mut w: Writer, a: syntax.Ast, stmts: Vec<u32>) -> u32 {
     let all = comments(w.src, 0, false)
+    // `/*! */` stays there even in a project without comments.
+    if w.silent { all = [c for c in all if w.src[c.from..c.to].starts_with("/*!")] }
     if all.len() == 0 { return 0 }
     let count: u64 = 1
     while count < all.len() && w.lines_between(all[count - 1].to, all[count].from) < 2 { count += 1 }

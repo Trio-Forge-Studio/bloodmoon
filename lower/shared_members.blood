@@ -1,0 +1,93 @@
+namespace lower
+
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// Every type that inherits a method has a copy of it for its own `this`, unless TypeScript sees
+// that the method does not depend on `this`. A union whose members have different copies has a
+// union of methods there, which roblox-ts does not know as one of Roblox's.
+
+/// Whether the method `decl`, called `name`, has the same type in all of `parts`.
+pub fn Lower.is_shared(mut l: Lower, a: syntax.Ast, parts: Vec<u32>, decl: u32, name: str) -> bool {
+    if parts.len() < 2 { return true }
+    for part in parts {
+        let .Some(p) = l.c.prop(a, part, name) else { return false }
+        if p.decl != decl { return false }
+    }
+    // Only the name of an interface knows its symbol.
+    let .Interface { name: called, .. } = a.nodes[a.parent(decl)].data else { return true }
+    let sym = l.c.b.of[called]
+    if sym == check.NO_SYM || !l.has_this(a, sym, 0) { return true }
+    let plain = l.c.b.syms[sym].decls.all { d => a.nodes[d].data is .Interface { type_params, .. } && type_params.len() == 0 }
+    if plain && l.is_alone(a, sym, decl, name) && is_thisless(a, decl) { return true }
+    // What is declared twice, as `Instance` is with its constructor, is not looked into.
+    let twice = l.c.b.syms[sym].decls.len() > 1 || (l.c.b.globals.types.lookup(l.c.b.syms[sym].name) == Option<u32>.Some(sym) && l.c.b.globals.values.contains(l.c.b.syms[sym].name))
+    plain && !twice && !names_this(a, decl)
+}
+
+/// Whether `decl` is the only member of `sym` with its name.
+priv fn Lower.is_alone(mut l: Lower, a: syntax.Ast, sym: u32, decl: u32, name: str) -> bool {
+    for d in l.c.b.syms[sym].decls.clone() {
+        let .Interface { members, .. } = a.nodes[d].data else { return false }
+        for m in members {
+            let .MMethod { key, .. } | .MField { key, .. } = a.nodes[m].data else { continue }
+            if m != decl && l.c.key_name(a, key) == Option<str>.Some(name.clone()) { return false }
+        }
+    }
+    true
+}
+
+/// Whether the interface `sym` has a `this` type of its own.
+priv fn Lower.has_this(mut l: Lower, a: syntax.Ast, sym: u32, depth: u32) -> bool {
+    if depth > 50 { return true }
+    for d in l.c.b.syms[sym].decls.clone() {
+        let .Interface { type_params, members, .. } = a.nodes[d].data else { return true }
+        if type_params.len() > 0 { return true }
+        for m in members {
+            if names_this(a, m) { return true }
+        }
+    }
+    if l.c.bases.lookup(sym) is .None { let _ = l.c.bases_of(a, sym, l.c.formal(a, sym)) }
+    for base in l.c.bases.lookup(sym) ?? [] {
+        let .Ref { sym: up, .. } = l.c.t.kinds[base] else { return true }
+        if l.has_this(a, up, depth + 1) { return true }
+    }
+    false
+}
+
+/// Whether the type `this` stands under `id`.
+priv fn names_this(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TThis => { return true }
+        .TPred { name: "this", .. } => { return true }
+        .TAsserts { name: "this", .. } => { return true }
+        _ => {}
+    }
+    for child in a.children(id) {
+        if names_this(a, child) { return true }
+    }
+    false
+}
+
+/// Whether TypeScript sees at once that a method does not depend on `this`: it only looks at
+/// names, their arguments and lists.
+priv fn is_thisless(a: syntax.Ast, decl: u32) -> bool {
+    let .MMethod { func, .. } = a.nodes[decl].data else { return false }
+    let .Func { type_params, params, ret: .Some(ret), .. } = a.nodes[func].data else { return false }
+    if !is_plain_type(a, ret) { return false }
+    for p in params {
+        if !(a.nodes[p].data is .Param { ty: .Some(ty), .. } && is_plain_type(a, ty)) { return false }
+    }
+    for t in a.list(type_params) {
+        if a.nodes[t].data is .TypeParam { bound: .Some(b), .. } && !is_plain_type(a, b) { return false }
+    }
+    true
+}
+
+priv fn is_plain_type(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .TLit(_) => true
+        .TArray(elem) => is_plain_type(a, elem)
+        .TName { args, .. } | .TQualified { args, .. } => args.all { t => is_plain_type(a, t) }
+        _ => false
+    }
+}

@@ -86,6 +86,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
         if is_seen_by_all(p.ast, i) {
             h.update(std.bytes.of_str("$path\n${p.ast.files[i].text.len()}\n"))
             h.update(std.bytes.of_str(p.ast.files[i].text))
+            h.update(std.bytes.of_str(r.told_marks(path)))
             h.update(links)
             place.push(.None)
             continue
@@ -97,6 +98,8 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
             continue
         }
         let text = known_digest(p.ast.files[i].text)
+        // The source can move lines and still become the same text.
+        if r.marks.contains(path) { text = known_digest("$text ${r.told_marks(path)}") }
         let shown = if p.ast.files[i].origin == syntax.Origin.Module { shape(p.ast, i) } else { text.clone() }
         out.files.insert(move path, Known { text: move text, shape: move shown, links: "${std.hash.xxh64(links, 0)}", names: p.ast.spec_names(i), can_be_left: can_be_left(p.ast, i) })
     }
@@ -123,7 +126,7 @@ pub fn past_of(site: Site, r: Router, p: Program) -> Past {
 priv fn Site.tell(s: Site, mut out: std.bytes.Bytes) {
     let o = s.options.clone()
     out.push_str("${s.config.path}\n${s.modules}\n${s.include}\n${s.out}\n${s.is_package}\n")
-    out.push_str("${o.luau} ${o.optimized_loops} ${o.comment_directives} ${o.no_include} ${o.log_truthy}\n")
+    out.push_str("${o.luau} ${o.optimized_loops} ${o.comment_directives} ${o.no_include} ${o.log_truthy} ${o.mark_lines}\n")
     for t in s.config.transformers { out.push_str("transformer ${t.encode()}\n") }
     for name in s.config.options.keys_view() {
         out.push_str("$name ")
@@ -213,7 +216,7 @@ priv fn is_most(a: syntax.Ast, some: Set<u64>, cores: u64) -> bool {
 /// The Luau of every file in the order of `p`, of which only what a change reached is made anew.
 /// Nothing when something is wrong, or an output is not what the last build made: a full build
 /// tells what. Nothing either when a full build is as fast, as it works on several cores.
-pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.tasks.Tasks } {
+pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: Router, options: Options, w: Stopwatch) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } {
     let .Some(old) = held.pasts.get_view(config) else { return .None }
     let .Some(reached) = now.reached(old, p) else { return .None }
     let is_whole = !p.ast.leaves_some()
@@ -239,13 +242,15 @@ pub fn Held.remake(mut held: Held, config: str, now: Past, p: Program, router: R
     let stay = std.tasks.par_map_dynamic(rest, share_of(rest.len(), hands)) { r => text_at(r.0) is .Some(text) && known_digest(text) == r.1 }
     if stay.any({ is_same => !is_same }) { return .None }
     if anew.len() > 0 {
-        let checker = check.check_some(p.ast, anew)
+        let checker = check_timed(p.ast, anew, w)
         if checker.diags.len() > 0 { return .None }
         for n in 0..made.len() {
             let i = made[n].file
             if !reached.contains(i) { continue }
             if report.before_lowering(p.ast, i, [], options.comment_directives).len() > 0 { return .None }
+            let from = w.now()
             let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options))
+            w.stop(i, from)
             if done.diags.len() > 0 { return .None }
             made[n].text = done.code.clone()
             made[n].warnings = done.warnings.clone()
@@ -261,17 +266,19 @@ priv fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
     try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
 }
 
-/// Keeps what a build that was right made of `p`.
-pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<Lowered>) {
+/// What [[Held.note]] keeps of the Luau of file `file`: the digest of what `stays`, or of `text`, or nothing after a warning.
+pub fn note_of(file: u64, text: str, stays: Option<str>, warnings: Vec<check.Diag>) -> (u64, str) { (file, stays.clone() ?? if warnings.len() > 0 { "" } else { known_digest(text) }) }
+
+/// Keeps what a build that was right made of `p`, by file as [[note_of]] gives it.
+pub fn Held.note(mut held: Held, config: str, now: Past, p: Program, made: Vec<(u64, str)>) {
     let kept = now.clone()
     for m in made {
-        let path = p.ast.files[m.file].path.clone()
-        let made = m.stays.clone() ?? if m.warnings.len() > 0 { "" } else { known_digest(m.text) }
+        let path = p.ast.files[m.0].path.clone()
         if !kept.files.contains(path) {
-            kept.shared.insert(move path, Shown { text: known_digest(p.ast.files[m.file].text), made: move made })
+            kept.shared.insert(move path, Shown { text: known_digest(p.ast.files[m.0].text), made: m.1.clone() })
             continue
         }
-        let _ = kept.files.modify(path) { k => k.made = made.clone() }
+        let _ = kept.files.modify(path) { k => k.made = m.1.clone() }
     }
     held.pasts.insert(config.clone(), move kept)
 }

@@ -1,0 +1,104 @@
+namespace settings
+
+/// The file with the settings of Bloodmoon's tools: an object with one section for each, which
+/// may hold comments, as `tsconfig.json` may. Nobody has to have one.
+pub const FILE: str = "bloodmoon.json"
+
+/// The tools that have a section. A tool reads its own; this file knows only the names.
+const SECTIONS: [str; 3] = ["lint", "format", "test"]
+
+pub struct Settings {
+    /// The file they are from, or "" when there is none.
+    pub path: str = ""
+    /// The folder of that file, which the paths and patterns in it start from.
+    pub dir: str = ""
+    priv whole: std.json.Value = .Null
+}
+
+/// Why the file cannot be used: a whole line for the user, with its path.
+pub struct Bad { pub text: str }
+
+/// The settings for the project in the folder `dir`: those of the nearest `bloodmoon.json` in it
+/// or in a folder above it. None at all when there is no such file.
+pub fn find(dir: str) -> Settings needs { std.sys.Fs } fails { Bad } {
+    let at = dir.clone()
+    loop {
+        let path = rojo.join(at, FILE)
+        if rojo.is_file(path) { return read(path)? }
+        let up = rojo.parent(at)
+        if up == at || up == "." || up == "" { return Settings { dir: dir.clone() } }
+        at = move up
+    }
+}
+
+/// The settings in the file at `path`.
+pub fn read(path: str) -> Settings needs { std.sys.Fs } fails { Bad } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => fail Bad { text: "$path: error: cannot read it" }
+        std.Malformed { .. } => fail Bad { text: "$path: error: not UTF-8" }
+    }
+    parse(path, text)?
+}
+
+/// The settings in `text`, which is that of the file at `path`.
+pub fn parse(path: str, text: str) -> Settings fails { Bad } {
+    let plain = project.plain_json(text)
+    if plain.trim() == "" { plain = "{}" }
+    let whole = std.json.Value.parse(plain) catch { std.json.Bad { .. } => fail Bad { text: "$path: error: not a JSON file" } }
+    let .Object { keys, .. } = whole else { fail Bad { text: "$path: error: expected an object with a section for each tool" } }
+    for i in 0..keys.len() {
+        let key = keys[i].clone()
+        // `$schema` tells editors what may stand in the file.
+        if key == "$$schema" || project.one_of(SECTIONS, key) { continue }
+        fail Bad { text: "$path: error: unknown section \"$key\", expected ${std.text.join([name.clone() for name in SECTIONS], ", ")}" }
+    }
+    let s = Settings { path: path.clone(), dir: rojo.parent(path), whole: move whole }
+    for name in SECTIONS {
+        if s.section(name) is .Some(v) && !v.is_object() { fail Bad { text: "$path: error: \"$name\" is not an object" } }
+    }
+    s
+}
+
+/// What the file says to the tool `name`: an object, or nothing.
+pub fn Settings.section(s: Settings, name: str) -> Option<view std.json.Value> { s.whole.get_view(name) }
+
+/// What stands in one section, member by member.
+pub fn entries(v: std.json.Value) -> Vec<(str, std.json.Value)> {
+    let out: Vec<(str, std.json.Value)> = []
+    if v is .Object { keys, values } {
+        for i in 0..keys.len() { out.push((keys[i].clone(), values[i].clone())) }
+    }
+    out
+}
+
+test "a section is found by its name, and comments are read over" {
+    let s = parse("/game/bloodmoon.json", "{\n  // mine\n  \"$$schema\": \"x\", \"lint\": { \"rules\": {}, },\n}")?
+    assert s.dir == "/game" && s.path == "/game/bloodmoon.json"
+    let .Some(own) = s.section("lint") else { fail Bad { text: "no section" } }
+    assert entries(own).len() == 1 && entries(own)[0].0 == "rules"
+    assert s.section("format") is .None
+}
+
+priv fn why(text: str) -> str {
+    let _ = parse("b.json", text) catch { Bad { text: said } => { return said.clone() } }
+    ""
+}
+
+test "what the file cannot hold is said" {
+    assert why("") == "" && why("{}") == ""
+    assert why("[]") == "b.json: error: expected an object with a section for each tool"
+    assert why("{ \"lnt\": {} }") == "b.json: error: unknown section \"lnt\", expected lint, format, test"
+    assert why("{ \"lint\": true }") == "b.json: error: \"lint\" is not an object"
+    assert why("{") == "b.json: error: not a JSON file"
+}
+
+test "the nearest file counts" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/a/b/c")?
+        assert find("/a/b/c")?.path == ""
+        std.sys.write_text("/a/bloodmoon.json", "{ \"test\": {} }")?
+        assert find("/a/b/c")?.dir == "/a"
+        std.sys.write_text("/a/b/bloodmoon.json", "{}")?
+        assert find("/a/b/c")?.path == "/a/b/bloodmoon.json"
+    }
+}

@@ -152,7 +152,10 @@ pub fn trivia_end(s: [u8], from: u64, mut newline: bool, mut wrong: Vec<Wrong>) 
             }
             i = close + 2
         } else {
-            break
+            let end = if c is '<' | '=' | '>' | '|' { conflict_end(s, i) } else { i }
+            if end == i { break }
+            wrong.push(wrong_at(i, i, i + 7, 1185, "Merge conflict marker encountered."))
+            i = end
         }
     }
     i
@@ -242,7 +245,8 @@ priv fn digits_end(s: [u8], from: u64, start: u64, base: u64, mut wrong: Vec<Wro
     (i, any)
 }
 
-priv fn number_end(s: [u8], start: u64, mut wrong: Vec<Wrong>) -> u64 {
+/// The end of the number at `start`. `negated`: a `-` is the token before it.
+priv fn number_end(s: [u8], start: u64, negated: bool, mut wrong: Vec<Wrong>) -> u64 {
     let i = start
     let second = byte_at(s, i + 1)
     if s[i] == '0' && second is 'x' | 'X' | 'b' | 'B' | 'o' | 'O' {
@@ -258,20 +262,23 @@ priv fn number_end(s: [u8], start: u64, mut wrong: Vec<Wrong>) -> u64 {
                 wrong.push(wrong_at(start, i, i, 1178, "Octal digit expected."))
             }
         }
-        return if byte_at(s, i) == 'n' && !is_word_part(byte_at(s, i + 1)) { i + 1 } else { i }
+        return if byte_at(s, i) == 'n' { i + 1 } else { i }
     }
-    if byte_at(s, i) != '.' { i = digits_end(s, i, start, 10, mut wrong).0 }
-    if s[start] == '0' && is_digit(second) {
-        if (s[start..i].any { c => c == '8' || c == '9' }) {
-            wrong.push(wrong_at(start, start, i, 1489, "Decimals with leading zeros are not allowed."))
-        } else {
+    let leading = s[start] == '0' && is_digit(second)
+    if leading {
+        while is_digit(byte_at(s, i)) { i += 1 }
+        if !(s[start..i].any { c => c == '8' || c == '9' }) {
             let from = start
             while from + 1 < i && s[from] == '0' { from += 1 }
             let shown = std.bytes.Bytes.new()
             shown.push_bytes(s[from..i])
-            wrong.push(wrong_at(start, start, i, 1121, "Octal literals are not allowed. Use the syntax '0o${shown.to_str() ?? ""}'."))
+            let sign = if negated { "-" } else { "" }
+            wrong.push(wrong_at(start, if negated { start - 1 } else { start }, i, 1121, "Octal literals are not allowed. Use the syntax '${sign}0o${shown.to_str() ?? ""}'."))
+            return i
         }
-        return i
+    } else {
+        if s[start] == '0' && second == '_' { wrong.push(wrong_at(start, start + 1, start + 2, 6188, "Numeric separators are not allowed here.")) }
+        if byte_at(s, i) != '.' { i = digits_end(s, i, start, 10, mut wrong).0 }
     }
     let whole = true
     if byte_at(s, i) == '.' {
@@ -287,17 +294,20 @@ priv fn number_end(s: [u8], start: u64, mut wrong: Vec<Wrong>) -> u64 {
         i = done.0
         if !done.1 { wrong.push(wrong_at(start, i, i, 1124, "Digit expected.")) }
     }
-    if !is_word_start(byte_at(s, i)) { return i }
+    if leading {
+        wrong.push(wrong_at(start, start, i, 1489, "Decimals with leading zeros are not allowed."))
+        return i
+    }
+    if whole && !scientific && byte_at(s, i) == 'n' { i += 1 }
     let end = name_end(s, i)
     if end == i { return i }
-    if s[i] == 'n' {
-        i += 1
+    if s[i] == 'n' && end == i + 1 {
         if scientific {
-            wrong.push(wrong_at(start, start, i, 1352, "A bigint literal cannot use exponential notation."))
-        } else if !whole {
-            wrong.push(wrong_at(start, start, i, 1353, "A bigint literal must be an integer."))
+            wrong.push(wrong_at(start, start, end, 1352, "A bigint literal cannot use exponential notation."))
+        } else {
+            wrong.push(wrong_at(start, start, end, 1353, "A bigint literal must be an integer."))
         }
-        if end == i { return i }
+        return end
     }
     wrong.push(wrong_at(start, i, end, 1351, "An identifier or keyword cannot immediately follow a numeric literal."))
     i
@@ -438,16 +448,21 @@ pub fn scan_from(text: str, from: u64, open: Vec<bool>, until_closed: bool, tsx:
         }
         let c = s[i]
         let tok: Tok = .Eof
-        if is_word_start(c) {
+        if is_word_start(c) || (c == '\\' && name_end(s, i) > i) {
             i = name_end(s, i)
             tok = .Word
-            if i == start {
+            if i == start && char_at(s, i).0 == 0xFFFD {
+                // Nothing after it is read.
+                tok = .Unknown
+                i = s.len()
+                wrong.push(wrong_at(start, 0, 0, 1490, "File appears to be binary."))
+            } else if i == start {
                 tok = .Unknown
                 i += char_at(s, i).1
                 wrong.push(wrong_at(start, start, i, 1127, "Invalid character."))
             }
         } else if is_digit(c) || (c == '.' && is_digit(byte_at(s, i + 1))) {
-            i = number_end(s, i, mut wrong)
+            i = number_end(s, i, out.len() > 0 && out[out.len() - 1].tok == Tok.Minus, mut wrong)
             tok = .Num
         } else if c == '"' || c == '\'' {
             i = string_end(s, i, mut wrong)
@@ -469,6 +484,10 @@ pub fn scan_from(text: str, from: u64, open: Vec<bool>, until_closed: bool, tsx:
         } else if tsx && c == '<' && byte_at(s, i + 1) == '/' && byte_at(s, i + 2) != '*' {
             i += 2
             tok = .LtSlash
+        } else if c == '#' && i > 0 && byte_at(s, i + 1) == '!' {
+            wrong.push(wrong_at(start, start, i + 2, 18026, "'#!' can only be used at the start of a file."))
+            i += 1
+            tok = .Unknown
         } else if c == '?' && byte_at(s, i + 1) == '.' && !is_digit(byte_at(s, i + 2)) {
             i += 2
             tok = .QuestionDot

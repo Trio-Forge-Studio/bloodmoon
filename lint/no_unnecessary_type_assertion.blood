@@ -1,0 +1,365 @@
+namespace lint
+
+const NO_CHANGE: str = "This assertion is unnecessary since it does not change the type of the expression."
+const ACCEPTED: str = "This assertion is unnecessary since the receiver accepts the original type of the expression."
+
+/// `@typescript-eslint/no-unnecessary-type-assertion`: an `as` or a `!` that says what is known, or what
+/// nobody asks.
+priv fn no_unnecessary_type_assertion(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .As { expr, ty } => l.check_cast(a, mut c, id, bare(a, expr), ty)
+        .NonNull(expr) => l.check_non_null(a, mut c, id, bare(a, expr))
+        _ => {}
+    }
+}
+
+// ---- `as` ----
+
+/// Looks at `id`, which says that `value` is a `ty`.
+priv fn Look.check_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, value: u32, ty: u32) {
+    let to = c.t.regular(c.node_ty[id])
+    let is_const = a.text(ty) == "const"
+    let is_one = is_one_value(c, to)
+    if is_const && is_one { return }
+    let .Some(given) = given_type(mut c, a, value) else { return }
+    let from = c.t.regular(given)
+    if (if is_one { keeps_its_value(a, id, value) } else { !is_const }) && is_unchanged(mut c, a, from, to, value) {
+        if is_inferred(mut c, a, value) {
+            l.report(a, id, "The type arguments for this generic call may be inferred from the assertion. Specify them explicitly instead.", .None)
+            return
+        }
+        // `"a" | "b"` of a `? :` becomes `string` in a variable, unless something says what it is.
+        let widens = c.t.is_union(given) && given != from
+        l.report(a, id, NO_CHANGE, if widens { .None } else { without_type(a, id, value, ty) })
+        return
+    }
+    let is_any = to == check.ANY && !is_passed_on(a, id)
+    let asked: Option<u32> = if is_beyond_asking(mut c, a, id, value, is_any) { .None } else { asked_of(mut c, a, id) }
+    if asked is .Some(wanted) && !is_const && is_accepted(mut c, a, id, value, from, to, wanted, is_any) {
+        // Without it something else may be inferred for the call around, or known of the variable from here on.
+        let is_told = a.nodes[around(a, id)].data is .Param { ty: .None, .. }
+        let counts = is_told || is_inferred_from(mut c, a, id) || narrows_name(c, a, id, wanted)
+        l.report(a, id, ACCEPTED, if counts { .None } else { without_type(a, id, value, ty) })
+        return
+    }
+    l.check_twice(a, mut c, id, value, to, asked)
+}
+
+/// Looks at `x as unknown as T`.
+priv fn Look.check_twice(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, value: u32, to: u32, asked: Option<u32>) {
+    if !(a.nodes[value].data is .As { .. }) { return }
+    let first = first_value(a, value)
+    let .Some(given) = type_at(c, a, first) else { return }
+    let from = c.t.regular(given)
+    if to != check.ANY && is_unchanged(mut c, a, from, to, value) {
+        l.report(a, id, NO_CHANGE, only(a, id, first))
+        return
+    }
+    let .Some(wanted) = asked else { return }
+    let between = c.node_ty[value]
+    if (between == check.ANY || between == check.UNKNOWN) && c.assignable(a, from, wanted) { l.report(a, id, ACCEPTED, if narrows_name(c, a, id, wanted) { .None } else { only(a, id, first) }) }
+}
+
+/// The expression that the assertions `id` begin with.
+priv fn first_value(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[at].data is .As { expr, .. } { at = bare(a, expr) }
+    at
+}
+
+/// The type of `value`. A function that is called where it stands and gives nothing is `void`.
+priv fn given_type(mut c: check.Checker, a: syntax.Ast, value: u32) -> Option<u32> {
+    let .Some(ty) = type_at(c, a, value) else { return .None }
+    if ty != check.UNDEFINED || !is_called_at_once(a, value) { return .Some(ty) }
+    let .Call { callee, .. } = a.nodes[value].data else { return .Some(ty) }
+    .Some(if a.nodes[bare(a, callee)].data is .Func { ret: .None, .. } { check.VOID } else { ty })
+}
+
+/// Whether `ty` is `"a"`, `1`, `true` or a member of an enum.
+priv fn is_one_value(c: check.Checker, ty: u32) -> bool { c.t.kinds[ty] is .StrLit { .. } | .NumLit { .. } | .BigLit { .. } | .BoolLit { .. } | .EnumLit { .. } }
+
+/// Whether what takes the assertion `id` keeps the one value that `value` is: a `const`, or a `readonly` field.
+priv fn keeps_its_value(a: syntax.Ast, id: u32, value: u32) -> bool {
+    if a.nodes[value].data is .Tpl { .. } { return false }
+    let up = around(a, id)
+    a.nodes[around(a, up)].data is .Var { kind: .Const, .. } || a.nodes[up].data is .CField { mods, .. } && mods.readonly
+}
+
+/// Whether `id` is written in full where it stands, so that what is around it decides its type.
+priv fn is_written_out(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[id].data is .Str(_) | .Num(_) | .True | .False | .Null | .Array(_) | .Object(_) | .TplText(_) | .Tpl { .. } | .Class { .. } | .Func { .. } | .Jsx { .. } | .JsxFragment(_)
+}
+
+/// Whether `value`, of type `from`, is a `to` without anybody saying so.
+priv fn is_unchanged(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32, value: u32) -> bool {
+    if from == to { return true }
+    if is_written_out(a, value) {
+        let .Object(props) = a.nodes[value].data else { return false }
+        if props.len() == 0 { return false }
+        for p in c.all_props(a, to) { if is_one_value(c, c.t.regular(p.ty)) { return false } }
+    }
+    are_same(mut c, a, from, to, [])
+}
+
+/// Whether `id` is the call of a generic function that is not told its types.
+priv fn is_inferred(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = bare(a, id)
+    match a.nodes[at].data {
+        .Unary { op: .Await, expr } => is_inferred(mut c, a, expr)
+        .NonNull(expr) => is_inferred(mut c, a, expr)
+        .Binary { op: .Comma, right, .. } => is_inferred(mut c, a, right)
+        .Call { callee, type_args, .. } => {
+            if type_args.len() > 0 { return false }
+            let .Some(ty) = type_at(c, a, bare(a, callee)) else { return false }
+            is_generic_function(mut c, a, ty)
+        }
+        _ => false
+    }
+}
+
+// ---- What the place accepts ----
+
+/// Whether another assertion or a `...` takes what `id` gives.
+priv fn is_passed_on(a: syntax.Ast, id: u32) -> bool { a.nodes[around(a, id)].data is .As { .. } | .Satisfies { .. } | .Spread(_) }
+
+/// Whether what the place of `id` asks for does not tell whether `id` is needed there.
+priv fn is_beyond_asking(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, is_any: bool) -> bool {
+    let up = around(a, id)
+    if is_any { return a.nodes[up].data is .Binary { op, .. } && is_logical(op) || is_inferred_from(mut c, a, id) }
+    if is_passed_on(a, id) || a.nodes[value].data is .Tpl { .. } | .Array(_) { return true }
+    let is_property = false
+    match a.nodes[up].data {
+        .Decl { name, .. } => { if a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { return true } }
+        .Assign { op, right, .. } => { if bare(a, right) == id && (is_logical(op) || !(a.nodes[around(a, up)].data is .Eval(_))) { return true } }
+        .Prop { .. } => {
+            is_property = true
+            if is_unsure_property(mut c, a, up, id, value) { return true }
+        }
+        .Call { callee, args, .. } | .New { callee, args, .. } => { if differs_by_overload(mut c, a, id, value, callee, args) { return true } }
+        _ => {}
+    }
+    is_inferred_from(mut c, a, id) && !is_property && !is_written_out(a, first_value(a, value))
+}
+
+/// Whether the property `prop`, which the assertion `id` gives its value, may tell what its object is.
+priv fn is_unsure_property(mut c: check.Checker, a: syntax.Ast, prop: u32, id: u32, value: u32) -> bool {
+    let whole = a.parent(prop)
+    if asked_of(mut c, a, whole) is .Some(ty) && c.t.is_union(ty) {
+        let .Some(wanted) = asked_of(mut c, a, id) else { return true }
+        let solid = c.non_null(wanted)
+        if c.t.is_union(solid) { return true }
+        let .Some(from) = type_at(c, a, value) else { return true }
+        return !c.assignable(a, from, solid)
+    }
+    let up = around(a, whole)
+    a.nodes[up].data is .Satisfies { .. } || (a.nodes[up].data is .Call { .. } && a.nodes[around(a, up)].data is .Satisfies { .. })
+}
+
+/// Whether the argument `id` may decide which signature of `callee` is called.
+priv fn differs_by_overload(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, callee: u32, args: Vec<u32>) -> bool {
+    let .Some(at) = args.find_index({ x => bare(a, x) == id }) else { return false }
+    let .Some(called) = type_at(c, a, bare(a, callee)) else { return false }
+    let sigs = c.calls_of(a, c.non_null(called))
+    if sigs.len() < 2 { return false }
+    let types: Vec<u32> = []
+    for sig in sigs {
+        if at >= c.t.sigs[sig].params.len() { return true }
+        let p = c.t.sigs[sig].params[at].clone()
+        types.push(if p.rest { c.element_type(a, p.ty) ?? p.ty } else if p.opt && !p.filled { c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+    }
+    if types.all({ t => t == types[0] }) { return false }
+    let .Some(from) = type_at(c, a, value) else { return true }
+    for ty in types { if !c.assignable(a, from, ty) { return true } }
+    false
+}
+
+/// Whether a generic call around `id` is not told its types, so that what `id` is may tell them.
+priv fn is_inferred_from(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let is_returned = false
+    let last = id
+    let at = around(a, id)
+    loop {
+        match a.nodes[at].data {
+            .Return(_) => { is_returned = true }
+            .Func { kind, body, .. } => {
+                if kind == syntax.FuncKind.Decl { return false }
+                if body is .Some(own) && a.nodes[own].data is .Block(_) && !is_returned { return false }
+                is_returned = false
+            }
+            .Call { callee, type_args, .. } | .New { callee, type_args, .. } => {
+                if type_args.len() == 0 && type_at(c, a, bare(a, callee)) is .Some(ty) && is_generic_function(mut c, a, ty) { return true }
+                if bare(a, callee) != last { return false }
+            }
+            _ => {}
+        }
+        let up = around(a, at)
+        if up == at { return false }
+        last = at
+        at = up
+    }
+}
+
+/// Whether the place of `id` takes `value`, of type `from`, as well as what the assertion makes of it.
+priv fn is_accepted(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, from: u32, to: u32, wanted: u32, is_any: bool) -> bool {
+    let is_argument = match a.nodes[around(a, id)].data {
+        .Call { args, .. } | .New { args, .. } => args.any({ x => bare(a, x) == id })
+        _ => false
+    }
+    if holds_any(mut c, a, from) { return false }
+    if wanted == check.ANY {
+        if !is_argument || holds_any(mut c, a, to) { return false }
+    } else if holds_any(mut c, a, wanted) || !c.assignable(a, from, wanted) {
+        return false
+    }
+    if c.t.is_union(to) && is_nothing(a, value) { return false }
+    // TypeScript lets nothing into a pattern that has no name there.
+    if is_object_pattern(a, around(a, id)) {
+        for p in c.all_props(a, from) { if c.prop(a, wanted, p.name) is .None { return false } }
+    }
+    if !have_same_arguments(c, from, wanted) && (is_hollow(mut c, a, from) || is_hollow(mut c, a, wanted)) && is_inferred_from(mut c, a, id) { return false }
+    is_any || !loses_generics(mut c, a, from, wanted)
+}
+
+/// Whether `id` takes an object apart: a parameter without a type, or an assignment.
+priv fn is_object_pattern(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Param { name, ty: .None, .. } => a.nodes[name].data is .ObjPat(_)
+        .Assign { left, .. } => a.nodes[bare(a, left)].data is .Object(_)
+        _ => false
+    }
+}
+
+priv fn is_nothing(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Null || a.nodes[id].data is .Ident(name) && name == "undefined" }
+
+/// Whether nothing in `ty` tells what it was given: `interface Id<T> {}`.
+priv fn is_hollow(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool { arguments_of(c, ty).len() > 0 && is_empty_object(mut c, a, ty) }
+
+/// Whether `wanted` has a generic method that `from` does not have, or has in another way.
+priv fn loses_generics(mut c: check.Checker, a: syntax.Ast, from: u32, wanted: u32) -> bool {
+    for p in c.all_props(a, wanted) {
+        // A type has what it has itself, but the rule finds no method called by a symbol or with `__` in front.
+        let is_lost = p.name.starts_with("@@") || p.name.starts_with("__")
+        if (from == wanted && !is_lost) || !is_generic_function(mut c, a, p.ty) { continue }
+        if is_lost { return true }
+        let .Some(own) = c.prop(a, from, p.name) else { return true }
+        if !is_generic_function(mut c, a, own.ty) { return true }
+    }
+    false
+}
+
+/// Whether `id` is given to a variable whose type has several members. TypeScript then takes it for the one
+/// that it was given: after `let a: number | undefined = b as number`, `a` is a `number`. So it is with each name of
+/// a pattern.
+priv fn narrows_name(c: check.Checker, a: syntax.Ast, id: u32, wanted: u32) -> bool {
+    match a.nodes[around(a, id)].data {
+        .Decl { .. } => c.t.is_union(wanted)
+        .Assign { left, right, .. } => bare(a, right) == id && (c.t.is_union(wanted) || is_in_parts(a, bare(a, left)))
+        _ => false
+    }
+}
+
+// ---- `!` ----
+
+priv fn Look.check_non_null(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, value: u32) {
+    let up = around(a, id)
+    if a.nodes[up].data is .Assign { op: .Set, left, .. } {
+        // Behind the `=` it may count for the code that follows.
+        if bare(a, left) == id { l.report(a, id, ACCEPTED, without_mark(a, id)) }
+        return
+    }
+    let .Some(ty) = type_at(c, a, value) else { return }
+    let known = constrained(mut c, a, ty)
+    if !may_be_nothing(c, known) && !is_open_to_nothing(mut c, a, ty) {
+        if !may_be_unset(mut c, a, value, known) { l.report(a, id, NO_CHANGE, without_mark(a, id)) }
+        return
+    }
+    if known != ty { return }
+    let .Some(wanted) = given_to(mut c, a, id) else { return }
+    if known == check.UNKNOWN && wanted != check.UNKNOWN { return }
+    let taken = c.t.parts(wanted)
+    for p in c.t.parts(known) {
+        let is_taken = match c.t.kinds[p] {
+            .Undefined => taken.any({ t => c.t.kinds[t] is .Undefined })
+            .Null | .Void => taken.contains(p)
+            _ => true
+        }
+        if !is_taken { return }
+    }
+    l.report(a, id, ACCEPTED, if narrows_name(c, a, id, wanted) { .None } else { without_mark(a, id) })
+}
+
+/// Whether some member of `ty` waits for a type parameter that may be `undefined`.
+priv fn is_open_to_nothing(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    for p in c.t.parts(ty) {
+        if !is_waiting(mut c, p) { continue }
+        let .Some(bound) = c.base_bound(a, p) else { return true }
+        if may_be_nothing(c, bound) { return true }
+    }
+    false
+}
+
+/// Whether `id`, of type `ty`, is a variable that nothing was given yet, as far as its declaration tells:
+/// TypeScript refuses to read that without the `!`.
+priv fn may_be_unset(mut c: check.Checker, a: syntax.Ast, id: u32, ty: u32) -> bool {
+    if !(a.nodes[id].data is .Ident(_)) { return false }
+    let sym = c.b.of[id]
+    if sym == check.NO_SYM { return true }
+    let decl = check.root_of(a, c.b.syms[sym].decls[0])
+    let .Decl { ty: .Some(own), init: .None, definite, .. } = a.nodes[decl].data else { return false }
+    let .Var { mods, .. } = a.nodes[a.parent(decl)].data else { return false }
+    !definite && !mods.declared && written(mut c, a, own) == ty
+}
+
+// ---- Fixes ----
+
+/// The fix that takes the `!` away.
+priv fn without_mark(a: syntax.Ast, id: u32) -> Option<Edit> {
+    let end = a.nodes[id].end
+    let whole = a.files[a.file_of(id)].text
+    let is_joined = end.to_u64() < whole.len() && syntax.is_word_part(whole.byte(end.to_u64()))
+    .Some(Edit { start: end - 1, end, text: if is_joined { " " } else { "" } })
+}
+
+/// The fix that takes `as T` or `<T>` away from the assertion `id`. None where what follows would then belong to
+/// `value`: a line that begins with a parenthesis.
+priv fn without_type(a: syntax.Ast, id: u32, value: u32, ty: u32) -> Option<Edit> {
+    let whole = a.files[a.file_of(id)].text
+    let start = a.nodes[id].start
+    let end = a.nodes[id].end
+    if a.nodes[ty].start < a.nodes[value].start {
+        let from = a.next_mark(ty) + 1
+        let first = whole[a.next_from(id, from)..end].clone()
+        if begins_wrong(a, id, first) { return .Some(Edit { start, end, text: "(${whole[from..end]})" }) }
+        let made = up_to(a, id, end, first).text
+        let lead = made[..made.len() - first.len()].clone()
+        if lead == " " && !syntax.is_word_part(whole.byte(from.to_u64())) { lead = "" }
+        return .Some(Edit { start, end: from, text: lead })
+    }
+    let .As { expr, .. } = a.nodes[id].data else { return .None }
+    let behind = a.nodes[expr].end
+    let gap = whole[behind..a.next_mark(expr)].trim_end()
+    if is_called_next(a, id) { return .None }
+    .Some(Edit { start: behind + gap.len().to_u32(), end, text: "" })
+}
+
+/// The fix that leaves only `value` of the assertions `id`, in the parentheses that it needs there.
+priv fn only(a: syntax.Ast, id: u32, value: u32) -> Option<Edit> {
+    if is_called_next(a, id) { return .None }
+    let text = a.text(value)
+    let is_weak = match a.nodes[value].data {
+        .Binary { op, .. } => is_logical(op) || op is .Comma | .BitOr | .BitXor | .BitAnd | .Eq | .Ne | .LooseEq | .LooseNe
+        .Cond { .. } | .Assign { .. } | .Yield { .. } => true
+        .Func { kind, .. } => kind == syntax.FuncKind.Arrow
+        _ => false
+    }
+    let is_inside = a.nodes[a.parent(id)].data is .Binary { .. } | .Cond { .. } | .As { .. } | .Satisfies { .. }
+    let is_list = a.nodes[value].data is .Binary { op: .Comma, .. } && !(a.nodes[a.parent(id)].data is .Paren(_) | .Eval(_))
+    instead(a, id, if (is_weak && is_inside) || is_list || begins_wrong(a, id, text) { "($text)" } else { text })
+}
+
+/// Whether what follows `id` would call it, or take something out of it, if `id` were no assertion.
+priv fn is_called_next(a: syntax.Ast, id: u32) -> bool {
+    let whole = a.files[a.file_of(id)].text
+    let next = a.next_from(id, a.nodes[id].end).to_u64()
+    next < whole.len() && whole.byte(next) is '(' | '[' | '`'
+}

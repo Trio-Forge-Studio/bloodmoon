@@ -1,0 +1,390 @@
+namespace format
+
+// The regular expressions of JavaScript, as far as globs need them: Prettier's dependencies turn
+// every glob into one, and so do we. The only question is whether a text matches, so groups keep
+// nothing and lazy is as good as greedy. A text is read as UTF-16, as JavaScript does.
+
+@derive(Copy, Eq)
+priv enum RegexKind { Nothing, Unit, Any, Set, Start, End, Sequence, Choice, Repeat, Ahead }
+
+priv struct RegexNode {
+    kind: RegexKind
+    kids: Vec<u32> = []
+    /// Of a `Unit`.
+    unit: u32 = 0
+    /// Of a `Set`: the first and the last of each range.
+    ranges: Vec<(u32, u32)> = []
+    /// Of a `Set`, and of an `Ahead`.
+    is_negated: bool = false
+    /// Of a `Repeat`.
+    least: u32 = 0
+    most: u32 = ENDLESS
+}
+
+const ENDLESS: u32 = 4294967295
+
+pub struct Regex {
+    priv nodes: Vec<RegexNode>
+    priv root: u32
+    /// The flag `i`.
+    priv folds: bool
+}
+
+/// The text of an expression that JavaScript refuses.
+pub struct BadRegex { pub source: str }
+
+priv struct RegexReader {
+    source: Vec<u32>
+    at: u64 = 0
+    nodes: Vec<RegexNode> = []
+}
+
+/// The UTF-16 of a text.
+pub fn utf16(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    for c in text.chars() {
+        let code: u32 = c
+        if code < 0x10000 {
+            out.push(code)
+        } else {
+            out.push(0xD800 + ((code - 0x10000) >> 10))
+            out.push(0xDC00 + ((code - 0x10000) & 0x3FF))
+        }
+    }
+    out
+}
+
+/// Reads an expression; with `folds`, `a` and `A` are the same.
+pub fn Regex.new(source: str, folds: bool) -> Regex fails { BadRegex } {
+    let r = RegexReader { source: utf16(source) }
+    let root = r.choice() catch { BadRegex { .. } => fail BadRegex { source: source.clone() } }
+    if r.at < r.source.len() { fail BadRegex { source: source.clone() } }
+    Regex { nodes: std.mem.take(mut r.nodes), root, folds }
+}
+
+priv fn RegexReader.peek(r: RegexReader, ahead: u64) -> u32 { if r.at + ahead < r.source.len() { r.source[r.at + ahead] } else { 0 } }
+
+priv fn RegexReader.is_done(r: RegexReader) -> bool { r.at >= r.source.len() }
+
+priv fn RegexReader.add(mut r: RegexReader, move node: RegexNode) -> u32 {
+    r.nodes.push(move node)
+    (r.nodes.len() - 1).to_u32()
+}
+
+priv fn RegexReader.choice(mut r: RegexReader) -> u32 fails { BadRegex } {
+    let kids: Vec<u32> = [r.sequence()?]
+    while !r.is_done() && r.peek(0) == '|' {
+        r.at += 1
+        kids.push(r.sequence()?)
+    }
+    if kids.len() == 1 { kids[0] } else { r.add(RegexNode { kind: .Choice, kids: move kids }) }
+}
+
+priv fn RegexReader.sequence(mut r: RegexReader) -> u32 fails { BadRegex } {
+    let kids: Vec<u32> = []
+    while !r.is_done() && r.peek(0) != '|' && r.peek(0) != ')' {
+        let atom = r.atom()?
+        kids.push(r.repeated(atom)?)
+    }
+    if kids.len() == 0 { return r.add(RegexNode { kind: .Nothing }) }
+    r.add(RegexNode { kind: .Sequence, kids: move kids })
+}
+
+/// What stands after an atom: `*`, `+`, `?`, `{1,2}`, each also lazy.
+priv fn RegexReader.repeated(mut r: RegexReader, atom: u32) -> u32 fails { BadRegex } {
+    let c = r.peek(0)
+    let least: u32 = 0
+    let most: u32 = ENDLESS
+    if c == '*' {
+        r.at += 1
+    } else if c == '+' {
+        r.at += 1
+        least = 1
+    } else if c == '?' {
+        r.at += 1
+        most = 1
+    } else if c == '{' && r.counts() is .Some(counts) {
+        least = counts.0
+        most = counts.1
+        r.at = counts.2
+    } else {
+        return atom
+    }
+    if r.nodes[atom].kind == .Start || r.nodes[atom].kind == .End || least > most { fail BadRegex { source: "" } }
+    if r.peek(0) == '?' { r.at += 1 }
+    r.add(RegexNode { kind: .Repeat, kids: [atom], least, most })
+}
+
+/// The numbers of `{1}`, `{1,}` or `{1,2}`, and the place after it. Anything else is text.
+priv fn RegexReader.counts(r: RegexReader) -> Option<(u32, u32, u64)> {
+    let at = r.at + 1
+    let numbers: Vec<u32> = [0]
+    let digits: u64 = 0
+    while at < r.source.len() {
+        let c = r.source[at]
+        at += 1
+        if c >= '0' && c <= '9' && digits < 6 {
+            let last = numbers.len() - 1
+            numbers[last] = numbers[last] * 10 + (c - 48)
+            digits += 1
+        } else if c == ',' && numbers.len() == 1 && digits > 0 {
+            numbers.push(0)
+            digits = 0
+        } else if c == '}' && (digits > 0 || numbers.len() == 2) {
+            let most = if numbers.len() == 1 { numbers[0] } else if digits == 0 { ENDLESS } else { numbers[1] }
+            return .Some((numbers[0], most, at))
+        } else {
+            return .None
+        }
+    }
+    .None
+}
+
+priv fn RegexReader.atom(mut r: RegexReader) -> u32 fails { BadRegex } {
+    let c = r.peek(0)
+    r.at += 1
+    match c {
+        '(' => {
+            let kind: RegexKind = .Nothing
+            let is_negated = false
+            if r.peek(0) == '?' {
+                let how = r.peek(1)
+                if how == '=' || how == '!' {
+                    kind = .Ahead
+                    is_negated = how == '!'
+                } else if how != ':' {
+                    fail BadRegex { source: "" }
+                }
+                r.at += 2
+            }
+            let inner = r.choice()?
+            if r.peek(0) != ')' { fail BadRegex { source: "" } }
+            r.at += 1
+            if kind == .Ahead { r.add(RegexNode { kind, kids: [inner], is_negated }) } else { r.add(RegexNode { kind: .Sequence, kids: [inner] }) }
+        }
+        '*' | '+' | '?' | ')' => fail BadRegex { source: "" }
+        '[' => r.set()?
+        '.' => r.add(RegexNode { kind: .Any })
+        '^' => r.add(RegexNode { kind: .Start })
+        '$' => r.add(RegexNode { kind: .End })
+        '\\' => {
+            if r.is_done() { fail BadRegex { source: "" } }
+            let ranges = r.escape()?
+            if ranges.len() == 1 && ranges[0].0 == ranges[0].1 { r.add(RegexNode { kind: .Unit, unit: ranges[0].0 }) } else { r.add(RegexNode { kind: .Set, ranges: move ranges }) }
+        }
+        _ => r.add(RegexNode { kind: .Unit, unit: c })
+    }
+}
+
+/// What stands for the unit after a backslash, which is where `at` is.
+priv fn RegexReader.escape(mut r: RegexReader) -> Vec<(u32, u32)> fails { BadRegex } {
+    let c = r.peek(0)
+    r.at += 1
+    let one: u32 = match c {
+        't' => 9
+        'n' => 10
+        'v' => 11
+        'f' => 12
+        'r' => 13
+        'x' | 'u' => {
+            let size: u64 = if c == 'x' { 2 } else { 4 }
+            let value: u32 = 0
+            for i in 0..size {
+                let .Some(digit) = hex_digit(r.peek(i)) else { fail BadRegex { source: "" } }
+                value = value * 16 + digit
+            }
+            r.at += size
+            value
+        }
+        // The rest of the letters and digits have a meaning no glob asks for.
+        _ => if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { fail BadRegex { source: "" } } else { c }
+    }
+    [(one, one)]
+}
+
+priv fn hex_digit(c: u32) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some(c - 48) }
+    if c >= 'a' && c <= 'f' { return .Some(c - 87) }
+    if c >= 'A' && c <= 'F' { return .Some(c - 55) }
+    .None
+}
+
+priv fn RegexReader.set(mut r: RegexReader) -> u32 fails { BadRegex } {
+    let is_negated = r.peek(0) == '^'
+    if is_negated { r.at += 1 }
+    let ranges: Vec<(u32, u32)> = []
+    while true {
+        if r.is_done() { fail BadRegex { source: "" } }
+        if r.peek(0) == ']' { break }
+        let from = r.member()?
+        if r.peek(0) == '-' && r.peek(1) != ']' && r.at + 1 < r.source.len() {
+            r.at += 1
+            let to = r.member()?
+            if to < from { fail BadRegex { source: "" } }
+            ranges.push((from, to))
+        } else {
+            ranges.push((from, from))
+        }
+    }
+    r.at += 1
+    r.add(RegexNode { kind: .Set, ranges: move ranges, is_negated })
+}
+
+priv fn RegexReader.member(mut r: RegexReader) -> u32 fails { BadRegex } {
+    let c = r.peek(0)
+    r.at += 1
+    if c != '\\' { return c }
+    if r.is_done() { fail BadRegex { source: "" } }
+    r.escape()?[0].0
+}
+
+/// Whether the expression matches somewhere in a text.
+pub fn Regex.test(r: Regex, text: str) -> bool {
+    let units = utf16(text)
+    let from: Vec<u32> = [i.to_u32() for i in 0..units.len() + 1]
+    r.ends(r.root, units, from).len() > 0
+}
+
+/// Where a part of the expression can end when it begins at one of the places of `from`. Both
+/// lists go up. Keeping places together this way, no expression takes long.
+priv fn Regex.ends(r: Regex, id: u32, text: Vec<u32>, from: Vec<u32>) -> Vec<u32> {
+    let node = r.nodes[id]
+    let size = text.len().to_u32()
+    match node.kind {
+        .Nothing => from.clone()
+        .Unit | .Any | .Set => {
+            let out: Vec<u32> = []
+            for at in from {
+                if at < size && r.takes(id, text[at]) { out.push(at + 1) }
+            }
+            out
+        }
+        .Start => if from.len() > 0 && from[0] == 0 { [0] } else { [] }
+        .End => if from.len() > 0 && from[from.len() - 1] == size { [size] } else { [] }
+        .Sequence => {
+            let now = from.clone()
+            for kid in node.kids {
+                if now.len() == 0 { break }
+                now = r.ends(kid, text, now)
+            }
+            now
+        }
+        .Choice => {
+            let out: Vec<u32> = []
+            for kid in node.kids { out = joined(out, r.ends(kid, text, from)) }
+            out
+        }
+        .Repeat => r.repeats(id, text, from)
+        .Ahead => {
+            let out: Vec<u32> = []
+            for at in from {
+                if (r.ends(node.kids[0], text, [at]).len() > 0) != node.is_negated { out.push(at) }
+            }
+            out
+        }
+    }
+}
+
+priv fn Regex.repeats(r: Regex, id: u32, text: Vec<u32>, from: Vec<u32>) -> Vec<u32> {
+    let node = r.nodes[id]
+    let kid = node.kids[0]
+    let now = from.clone()
+    for _ in 0..node.least { now = r.ends(kid, text, now) }
+    let all = now.clone()
+    if node.most == ENDLESS && r.nodes[kid].kind is .Unit | .Any | .Set {
+        // The usual `[^/]*`, in one go.
+        let out: Vec<u32> = []
+        let next: u64 = 0
+        let is_open = false
+        for at in 0..text.len().to_u32() + 1 {
+            is_open = is_open && r.takes(kid, text[at - 1])
+            if next < all.len() && all[next] == at {
+                is_open = true
+                next += 1
+            }
+            if is_open { out.push(at) }
+        }
+        return out
+    }
+    let left = if node.most == ENDLESS { ENDLESS } else { node.most - node.least }
+    while left > 0 && now.len() > 0 {
+        let further = r.ends(kid, text, now)
+        now = [at for at in further if !all.contains(at)]
+        all = joined(all, now)
+        if left != ENDLESS { left -= 1 }
+    }
+    all
+}
+
+/// Two lists that go up as one.
+priv fn joined(a: Vec<u32>, b: Vec<u32>) -> Vec<u32> {
+    if a.len() == 0 { return b.clone() }
+    if b.len() == 0 { return a.clone() }
+    let out: Vec<u32> = Vec.with_capacity(a.len() + b.len())
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < a.len() || j < b.len() {
+        if j >= b.len() || (i < a.len() && a[i] <= b[j]) {
+            if j < b.len() && a[i] == b[j] { j += 1 }
+            out.push(a[i])
+            i += 1
+        } else {
+            out.push(b[j])
+            j += 1
+        }
+    }
+    out
+}
+
+/// Whether a `Unit`, `Any` or `Set` takes a unit.
+priv fn Regex.takes(r: Regex, id: u32, unit: u32) -> bool {
+    let node = r.nodes[id]
+    match node.kind {
+        .Unit => unit == node.unit || (r.folds && raised(unit) == raised(node.unit))
+        .Any => unit != '\n' && unit != '\r' && unit != 0x2028 && unit != 0x2029
+        _ => {
+            let is_in = in_ranges(node.ranges, unit)
+            if !is_in && r.folds { is_in = in_ranges(node.ranges, lowered(unit)) || in_ranges(node.ranges, raised(unit)) }
+            is_in != node.is_negated
+        }
+    }
+}
+
+priv fn in_ranges(ranges: Vec<(u32, u32)>, unit: u32) -> bool {
+    for range in ranges {
+        if unit >= range.0 && unit <= range.1 { return true }
+    }
+    false
+}
+
+/// What JavaScript compares with the flag `i`.
+priv fn raised(unit: u32) -> u32 {
+    if unit < 128 { return if unit >= 'a' && unit <= 'z' { unit - 32 } else { unit } }
+    if unit >= 0xD800 && unit < 0xE000 { return unit }
+    let up: u32 = std.text.upper_char(std.text.Char(unit))
+    if up < 128 || up >= 0x10000 { unit } else { up }
+}
+
+priv fn lowered(unit: u32) -> u32 {
+    if unit < 128 { return if unit >= 'A' && unit <= 'Z' { unit + 32 } else { unit } }
+    if unit >= 0xD800 && unit < 0xE000 { return unit }
+    let low: u32 = std.text.lower_char(std.text.Char(unit))
+    if low < 128 || low >= 0x10000 { unit } else { low }
+}
+
+/// Puts a backslash before every character of `text` that means something in an expression.
+pub fn regex_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 4)
+    for c in std.bytes.of_str(text) {
+        if is_regex_sign(c) { out.push_byte('\\') }
+        out.push_byte(c)
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_regex_sign(c: u8) -> bool {
+    match c {
+        '\\' | '/' | '^' | '$' | '.' | '*' | '+' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '|' | '-' => true
+        _ => false
+    }
+}

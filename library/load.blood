@@ -12,6 +12,8 @@ pub struct Options {
     /// in the project's own `node_modules`, not behind a link or in a folder further up. Without
     /// it, anywhere.
     pub roblox: Option<str> = .None
+    /// `preserveSymlinks`: a file stays at the path it was found at.
+    pub keeps_links: bool = false
 }
 
 /// The options of a project that says nothing of its own.
@@ -183,7 +185,7 @@ priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> ne
         if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
     }
     if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
-    let dir = l.real_dir(from)
+    let dir = if l.options.keeps_links { rojo.normalize(from) } else { l.real_dir(from) }
     loop {
         let modules = std.path.join(dir, "node_modules")
         if file_or_dir(std.path.join(modules, name)) is .Some(found) { return .Some(found) }
@@ -296,8 +298,9 @@ priv fn Loader.real_dir(mut l: Loader, path: str) -> str needs { std.sys.Fs } {
     real
 }
 
-/// `real_path` of a file.
+/// `real_path` of a file, or the path it was found at when links are kept.
 priv fn Loader.real_file(mut l: Loader, path: str) -> str needs { std.sys.Fs } {
+    if l.options.keeps_links { return rojo.normalize(path) }
     let dir = std.path.parent(path) catch { NotFound { .. } => { return real_path(path) } }
     let from = if dir.len() < path.len() { path[dir.len()..].clone() } else { "" }
     let plain = from.len() > 1 && from.byte(0) == '/' && !from.contains("..") && !from.contains("\\") && dir != ""

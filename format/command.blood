@@ -1,0 +1,259 @@
+namespace format
+
+// `bloodmoon fmt`: what it is asked, and what it says. The options of a file are found by
+// `settings.blood`, the files by `files.blood`; `rewrite.blood` formats one and writes it.
+
+const FMT_USAGE: str = "usage: bloodmoon fmt [--check] [FILE|DIR|GLOB...]\n       bloodmoon fmt --stdin-filepath NAME\n\nFormats .ts and .tsx files as Prettier does, those of this folder when nothing is named.\n\n  --check                write nothing, name the files that are not formatted, and exit with 1\n  --stdin-filepath NAME  format what comes in, as the file NAME, and print it\n  --config FILE          use this config file, not the nearest one\n  --no-config            use neither config files nor .editorconfig\n  --no-editorconfig      do not use .editorconfig\n  --ignore-path FILE     read what to leave out here, not in .gitignore and .prettierignore;\n                         may stand several times\n  --cores N              use at most so many cores, not all\n"
+
+/// What the command line asks for.
+priv struct Request {
+    words: Vec<str> = []
+    is_check: bool = false
+    /// The name of what comes in.
+    stdin: Option<str> = .None
+    config: str = ""
+    is_off: bool = false
+    has_editorconfig: bool = true
+    ignore_paths: Vec<str> = []
+    /// How many cores to use, 0 for all.
+    cores: u64 = 0
+    /// Prints the options of the files, for `golden/format-settings.mjs`.
+    shows_settings: bool = false
+}
+
+/// A file to format. Nothing else is needed for it, so that several can be done at once.
+priv struct Job {
+    path: str
+    shown: str
+    options: Options
+}
+
+/// Does what the words after `bloodmoon fmt` ask for, and gives the exit code.
+pub fn format_command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    for a in args {
+        if a == "--" { break }
+        if a == "--help" || a == "-h" {
+            put(FMT_USAGE)
+            return 0
+        }
+    }
+    let request = request_of(args) catch { BadSettings { text } => {
+        std.sys.Stdio.eprintln(text)
+        return 2
+    } }
+    let folder = rojo.clean(std.sys.Fs.resolve(".") ?? ".")
+    let settings = Settings { folder: folder.clone(), is_off: request.is_off, has_editorconfig: request.has_editorconfig }
+    if request.config != "" { settings.config = rojo.join(folder, request.config) }
+    let paths = [rojo.join(folder, path) for path in request.ignore_paths]
+    let ignored = Ignored.read(folder, paths) catch { BadSettings { text } => {
+        std.sys.Stdio.eprintln(text)
+        return 2
+    } }
+    if request.shows_settings { return show_settings(folder, request.words, mut settings, mut ignored) }
+    if request.stdin is .Some(name) { return format_stdin(rojo.join(folder, name), request.is_check, mut settings, mut ignored) }
+    format_files(folder, request, mut settings, mut ignored)
+}
+
+priv fn request_of(args: [str]) -> Request fails { BadSettings } {
+    let out = Request {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if name == "--" {
+            for word in args[i..] { out.words.push(word.clone()) }
+            break
+        }
+        if !name.starts_with("-") || name == "-" {
+            out.words.push(name)
+            continue
+        }
+        let equals = name.find("=") ?? name.len()
+        let value = if equals < name.len() { name[equals + 1..].clone() } else { "" }
+        let has_value = equals < name.len()
+        name = name[..equals].clone()
+        if name is "--stdin-filepath" | "--config" | "--ignore-path" | "--cores" {
+            if !has_value && i < args.len() {
+                value = args[i].clone()
+                i += 1
+            }
+            if value == "" { fail BadSettings { text: "error: `$name` needs a value after it" } }
+            if name == "--cores" {
+                out.cores = std.num.parse_u64(value) catch { _ => fail BadSettings { text: "error: `--cores` needs a number, not `$value`" } }
+            } else if name == "--config" { out.config = value } else if name == "--ignore-path" { out.ignore_paths.push(value) } else { out.stdin = .Some(value) }
+            continue
+        }
+        if has_value { fail BadSettings { text: "error: `$name` takes no value" } }
+        match name {
+            "--check" | "-c" => { out.is_check = true }
+            // What happens anyway, for those who come from Prettier.
+            "--write" | "-w" => {}
+            "--no-config" => { out.is_off = true }
+            "--no-editorconfig" => { out.has_editorconfig = false }
+            "--settings" => { out.shows_settings = true }
+            _ => fail BadSettings { text: "error: `bloodmoon fmt` has no option `$name`" }
+        }
+    }
+    if out.is_off && out.config != "" { fail BadSettings { text: "error: `--config` and `--no-config` cannot stand together" } }
+    if out.ignore_paths.len() == 0 { out.ignore_paths = [".gitignore", ".prettierignore"] }
+    if out.stdin is .Some(_) && out.words.len() > 0 { fail BadSettings { text: "error: With `--stdin-filepath` no other file can be named" } }
+    if out.words.len() == 0 { out.words = ["."] }
+    out
+}
+
+priv fn put(text: str) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    let _ = try std.sys.Stdio.write_out(out)
+}
+
+/// Says the warnings about config files that are new since `from`.
+priv fn say_warnings(settings: Settings) needs { std.sys.Stdio } { for text in settings.warnings { std.sys.Stdio.eprintln(text) } }
+
+priv fn format_files(folder: str, request: Request, mut settings: Settings, mut ignored: Ignored) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let found = find_files(folder, request.words, mut ignored)
+    for text in found.errors { std.sys.Stdio.eprintln(text) }
+    settings.plain = found.plain.clone()
+    // Every option first, so that nothing is written when a config file is wrong.
+    let jobs: Vec<Job> = []
+    for path in found.files {
+        if ignored.has(path, false) { continue }
+        let options = settings.options_for(path) catch { BadSettings { text } => {
+            std.sys.Stdio.eprintln(text)
+            return 2
+        } }
+        jobs.push(Job { path: path.clone(), shown: rojo.relative(folder, path), options })
+    }
+    say_warnings(settings)
+    let changed: u64 = 0
+    let failed: u64 = 0
+    let is_check = request.is_check
+    let hands = if request.cores == 0 { std.tasks.Tasks.width() } else { request.cores }
+    let outcomes = if hands == 1 { [work_on(job, is_check) for job in jobs] } else { std.tasks.par_map_dynamic(jobs, share_of(jobs.len(), request.cores)) { job => work_on(job, is_check) } }
+    for i in 0..jobs.len() {
+        let job = jobs[i]
+        match outcomes[i] {
+            .Same => {}
+            .Changed => {
+                changed += 1
+                put("${job.shown}\n")
+            }
+            .Failed(text) => {
+                failed += 1
+                std.sys.Stdio.eprintln(text)
+            }
+        }
+    }
+    if jobs.len() > 0 || found.errors.len() == 0 { std.sys.Stdio.eprintln(summary(jobs.len(), changed, failed, request.is_check)) }
+    if failed > 0 || found.errors.len() > 0 { 2 } else if request.is_check && changed > 0 { 1 } else { 0 }
+}
+
+/// How many files a core takes at a time: few, so that all end together, but not more shares than
+/// the cores that were asked for.
+priv fn share_of(files: u64, cores: u64) -> u64 { if cores == 0 { 4 } else { std.num.max((files + cores - 1) / cores, 1) } }
+
+priv fn files_text(count: u64) -> str { if count == 1 { "1 file" } else { "$count files" } }
+
+priv fn summary(all: u64, changed: u64, failed: u64, is_check: bool) -> str {
+    let end = if failed > 0 { ", ${files_text(failed)} left alone because of errors" } else { "" }
+    if is_check {
+        if changed == 0 && failed == 0 { return "Checked ${files_text(all)}, all formatted" }
+        return "Checked ${files_text(all)}, $changed not formatted$end"
+    }
+    "Formatted ${files_text(changed)} of $all$end"
+}
+
+priv enum Outcome { Same, Changed, Failed(str) }
+
+/// Formats a file, and writes it when that changes it, but not for `--check`.
+priv fn work_on(job: Job, is_check: bool) -> Outcome needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(job.path) catch {
+        std.sys.IoError { kind, .. } => return .Failed("${job.shown}: error: cannot be read: ${kind.message()}")
+        std.Malformed { .. } => return .Failed("${job.shown}: error: is not UTF-8")
+    }
+    let out = format_as(job.path, text, job.options, !is_check) catch { Trouble { line, column, text: why } => return .Failed("${job.shown}:$line:$column: error: $why") }
+    if out == text { return .Same }
+    if is_check { return .Changed }
+    match try write_back(job.path, out) {
+        .Ok(_) => .Changed
+        .Err(e) => .Failed("${job.shown}: error: cannot be written: ${e.kind.message()}")
+    }
+}
+
+/// More than any source.
+const MOST_INPUT: u64 = 1073741824
+
+priv fn format_stdin(path: str, is_check: bool, mut settings: Settings, mut ignored: Ignored) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let shown = rojo.relative(settings.folder, path)
+    let bytes = std.sys.Stdio.read_all_bytes(MOST_INPUT) catch { _ => {
+        std.sys.Stdio.eprintln("error: What comes in cannot be read")
+        return 2
+    } }
+    if ignored.has(path, false) {
+        if !is_check { let _ = try std.sys.Stdio.write_out(bytes) }
+        return 0
+    }
+    if !is_ours(path) {
+        std.sys.Stdio.eprintln("error: Bloodmoon formats .ts and .tsx files only, not \"$shown\".")
+        return 2
+    }
+    let options = settings.options_for(path) catch { BadSettings { text } => {
+        std.sys.Stdio.eprintln(text)
+        return 2
+    } }
+    say_warnings(settings)
+    let text = std.bytes.to_str(bytes) catch { std.Malformed { .. } => {
+        std.sys.Stdio.eprintln("$shown: error: is not UTF-8")
+        return 2
+    } }
+    let out = format_text(path, text, options) catch { Trouble { line, column, text: why } => {
+        std.sys.Stdio.eprintln("$shown:$line:$column: error: $why")
+        return 2
+    } }
+    if is_check {
+        if out == text { return 0 }
+        put("(stdin)\n")
+        return 1
+    }
+    put(out)
+    0
+}
+
+/// Prints a line of JSON for each file: whether it is ignored, and its options.
+priv fn show_settings(folder: str, words: Vec<str>, mut settings: Settings, mut ignored: Ignored) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    // As they are found for files that are formatted.
+    settings.plain = find_files(folder, ["."], mut ignored).plain.clone()
+    for word in words {
+        let path = rojo.join(folder, word)
+        let is_ignored = ignored.has(path, false)
+        match try settings.options_for(path) {
+            .Ok(o) => put("{\"file\":${std.json.encode(word)},\"ignored\":$is_ignored,\"options\":${o.show()}}\n")
+            .Err(e) => put("{\"file\":${std.json.encode(word)},\"ignored\":$is_ignored,\"error\":${std.json.encode(e.text)}}\n")
+        }
+    }
+    say_warnings(settings)
+    0
+}
+
+/// The options as JSON, with the names of Prettier.
+priv fn Options.show(o: Options) -> str {
+    let quotes = match o.quote_props {
+        .AsNeeded => "as-needed"
+        .Consistent => "consistent"
+        .Preserve => "preserve"
+    }
+    let commas = match o.trailing_comma {
+        .All => "all"
+        .Es5 => "es5"
+        .None => "none"
+    }
+    let end = match o.end_of_line {
+        .Lf => "lf"
+        .Crlf => "crlf"
+        .Cr => "cr"
+        .Auto => "auto"
+    }
+    let texts = "\"quoteProps\":\"$quotes\",\"trailingComma\":\"$commas\",\"endOfLine\":\"$end\",\"arrowParens\":\"${if o.avoid_arrow_parens { "avoid" } else { "always" }}\",\"objectWrap\":\"${if o.collapse_objects { "collapse" } else { "preserve" }}\",\"experimentalOperatorPosition\":\"${if o.operators_first { "start" } else { "end" }}\",\"embeddedLanguageFormatting\":\"${if o.embedded { "auto" } else { "off" }}\""
+    let looks = "\"printWidth\":${o.print_width},\"tabWidth\":${o.tab_width},\"useTabs\":${o.use_tabs},\"semi\":${o.semi},\"singleQuote\":${o.single_quote},\"jsxSingleQuote\":${o.jsx_single_quote},\"bracketSpacing\":${o.bracket_spacing},\"bracketSameLine\":${o.bracket_same_line},\"singleAttributePerLine\":${o.single_attribute_per_line},\"experimentalTernaries\":${o.experimental_ternaries}"
+    "{$looks,$texts,\"insertPragma\":${o.insert_pragma},\"requirePragma\":${o.require_pragma},\"checkIgnorePragma\":${o.check_ignore_pragma}}"
+}

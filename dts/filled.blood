@@ -1,0 +1,202 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Conditional and mapped types nobody wrote as they are now. What a condition goes through member
+// by member, and what a mapped type maps, was a type parameter where they were written. When it
+// is something else now, TypeScript gives that a name first: `X extends infer T ? ... : never`.
+
+/// Writes a conditional type that waits for a type parameter.
+pub fn Writer.made_choice(mut w: Writer, a: syntax.Ast, ty: u32) {
+    let .Cond { node, args } = w.c.t.kinds[ty].clone() else { return }
+    let root = w.c.cond_root(a, node)
+    let sides = w.c.compared(a, ty)
+    w.checked(a, sides.0)
+    let .Some(i) = root.spread else {
+        let ways = w.c.branches(a, ty)
+        return w.choice(a, root.infers, sides.1, ways)
+    }
+    if w.c.t.kinds[sides.0] is .Param { .. } {
+        let ways = w.c.branches(a, ty)
+        return w.choice(a, root.infers, sides.1, ways)
+    }
+    let .TCond { yes, no, .. } = a.nodes[node].data else { return }
+    let new = w.new_param()
+    args[i] = new.0
+    let bound = w.c.subst(a, root.bound, root.outer, args)
+    let first = w.c.subst(a, w.c.written(a, yes), root.outer, args)
+    let second = w.c.subst(a, w.c.written(a, no), root.outer, args)
+    w.put(" extends infer ${new.1} ? ${new.1} extends ")
+    // TypeScript writes this before what comes in front of it, which numbers the names.
+    let before = w.set_aside()
+    w.put(new.1)
+    w.choice(a, root.infers, bound, (first, second))
+    let inner = w.take_back(move before)
+    w.limit(a, sides.0)
+    w.put(" ? $inner : never : never")
+}
+
+/// Writes a condition behind what it asks about.
+priv fn Writer.choice(mut w: Writer, a: syntax.Ast, infers: Vec<u32>, bound: u32, ways: (u32, u32)) {
+    w.put(" extends ")
+    let outer = std.mem.replace(mut w.infers, infers.clone())
+    w.limit(a, bound)
+    w.infers = move outer
+    w.put(" ? ")
+    w.of_type(a, ways.0)
+    w.put(" : ")
+    w.of_type(a, ways.1)
+}
+
+/// How TypeScript writes a mapped type.
+priv enum Wrap {
+    /// As it is.
+    None
+    /// What it maps was a type parameter, and gets a name.
+    Mapped
+    /// Its keys were a type parameter's, and get a name that is still one of `keyof`.
+    Keys(u32)
+}
+
+/// Whether a mapped type is written inside a condition.
+pub fn Writer.is_wrapped(mut w: Writer, a: syntax.Ast, ty: u32) -> bool { !(w.wrap_of(a, ty) is .None) }
+
+priv fn Writer.wrap_of(mut w: Writer, a: syntax.Ast, ty: u32) -> Wrap {
+    let .Mapped { node, args } = w.c.t.kinds[ty].clone() else { return .None }
+    let root = w.c.map_root(a, node)
+    if root.lists {
+        if root.over is .None { return .None }
+        // The keys of a mapped type are those of what it maps in turn.
+        let keys = w.c.map_keys(a, ty)
+        return if w.c.t.kinds[keys] is .Keyof(of) && w.c.t.kinds[of] is .Param { .. } { .None } else { .Mapped }
+    }
+    let .Some(from) = root.from else { return .None }
+    let of = w.c.subst(a, from, root.outer, args)
+    if of == check.UNKNOWN { return .None }
+    let keys = w.c.map_keys(a, ty)
+    if w.c.t.kinds[keys] is .Param { bound: .Some(b), .. } && w.c.t.kinds[b] is .Keyof(_) { return .None }
+    .Keys(of)
+}
+
+/// Writes a mapped type that waits for a type parameter.
+pub fn Writer.made_map(mut w: Writer, a: syntax.Ast, ty: u32) {
+    let .Mapped { node, args } = w.c.t.kinds[ty].clone() else { return }
+    let .TMapped { param, .. } = a.nodes[node].data else { return }
+    let _ = w.c.map_parts(a, ty)
+    let .Some(p) = w.c.t.maps.lookup(ty) else { return }
+    let root = w.c.map_root(a, node)
+    match w.wrap_of(a, ty) {
+        .None => {
+            let before = w.set_aside()
+            if p.lists {
+                w.put("keyof ")
+                w.operand(a, p.keys, false)
+            } else {
+                w.of_type(a, p.keys)
+            }
+            let keys = w.take_back(move before)
+            w.map_body(a, ty, keys, p.value)
+        }
+        .Mapped => {
+            let i = root.over ?? 0
+            let new = w.new_param()
+            // TypeScript fills in nothing else here.
+            let given = root.outer.clone()
+            given[i] = new.0
+            let value = w.c.mapped_value(a, root, given, root.key, false)
+            if root.opt is .Add { value = if w.c.t.is_exact() { w.c.t.without_missing(value) } else { w.c.t.union([value, check.UNDEFINED]) } }
+            let before = w.set_aside()
+            w.map_body(a, ty, "keyof ${new.1}", value)
+            let inner = w.take_back(move before)
+            w.checked(a, args[i])
+            w.put(" extends infer ${new.1}")
+            w.map_limit(a, root, args, root.outer[i])
+            w.put(" ? $inner : never")
+        }
+        .Keys(of) => {
+            // TypeScript itself fails where an alias stands for the `keyof`.
+            if root.over is .Some(_) && !(a.nodes[param].data is .TypeParam { bound: .Some(b), .. } && a.nodes[b].data is .TKeyof(_)) && !(w.c.t.kinds[of] is .Param { .. }) {
+                return w.refuse("its type maps something filled in")
+            }
+            let new = w.new_param()
+            let before = w.set_aside()
+            w.map_body(a, ty, new.1, p.value)
+            let inner = w.take_back(move before)
+            w.checked(a, p.keys)
+            w.put(" extends infer ${new.1} extends keyof ")
+            w.operand(a, of, false)
+            w.put(" ? $inner : never")
+        }
+    }
+}
+
+/// Writes the braces of a mapped type and what is in them.
+priv fn Writer.map_body(mut w: Writer, a: syntax.Ast, ty: u32, keys: str, value: u32) {
+    let .Mapped { node, args } = w.c.t.kinds[ty].clone() else { return }
+    let .Some(p) = w.c.t.maps.lookup(ty) else { return }
+    let root = w.c.map_root(a, node)
+    let .Param { sym, .. } = w.c.t.kinds[root.key] else { return }
+    // The same type names its keys the same again.
+    let at = w.params.len()
+    if (w.params.find_index { s => s.of == ty }) is .Some(i) {
+        w.params.push(Shown { name: w.params[i].name.clone(), sym })
+    } else {
+        w.enter_param(p.name, sym)
+    }
+    w.params[at].of = ty
+    // One with something filled in has a type parameter of its own. The written one takes a name too.
+    if args != root.outer { w.enter_param(p.name, check.NO_SYM) }
+    w.put("{ ${p.readonly}[${w.params[at].name} in $keys")
+    let leaks = w.leaks
+    if p.renamed is .Some(n) {
+        w.put(" as ")
+        w.of_type(a, n)
+    }
+    w.put("]${p.opt}: ")
+    w.leaks = leaks || value != p.value
+    w.of_type(a, value)
+    w.leaks = leaks
+    w.put("; }")
+    w.params.truncate(at + 1)
+    w.params[at].sym = check.NO_SYM
+}
+
+/// Writes what the type parameter a mapped type maps has to be.
+priv fn Writer.map_limit(mut w: Writer, a: syntax.Ast, root: check.MapRoot, args: Vec<u32>, formal: u32) {
+    let .Param { sym, bound: .Some(bound), .. } = w.c.t.kinds[formal] else { return }
+    let given = w.c.subst(a, bound, root.outer, args)
+    if given == check.UNKNOWN { return }
+    w.put(" extends ")
+    let .TypeParam { bound: .Some(at), .. } = a.nodes[w.c.b.syms[sym].decls[0]].data else { return w.refuse("its type maps something filled in") }
+    match a.nodes[at].data {
+        // TypeScript fills in nothing in these.
+        .TObject(_) | .TFunc(_) => {
+            let leaks = std.mem.replace(mut w.leaks, true)
+            w.of_type(a, bound)
+            w.leaks = leaks
+        }
+        _ => {
+            if given != bound && (a.text(at).contains("{") || a.text(at).contains("=>")) { return w.refuse("its type maps something filled in") }
+            w.of_type(a, given)
+        }
+    }
+}
+
+/// Writes what is behind an `extends`.
+priv fn Writer.limit(mut w: Writer, a: syntax.Ast, ty: u32) { w.put_in(a, ty, w.look_of(a, ty) is .Choice) }
+
+/// Makes a type parameter called `T`, or `T_1` and so on where that is taken.
+priv fn Writer.new_param(mut w: Writer) -> (u32, str) {
+    let sym = w.c.b.syms.len().to_u32()
+    w.c.b.syms.push(check.Symbol { name: "T", kind: .TypeParam, decls: [], exported: false, home: check.NO_SYM, assigned: false, lib: false })
+    w.enter_param("T", sym)
+    (w.c.t.param(sym, "T", .None), w.shown_param(sym))
+}
+
+/// Starts to write something that goes elsewhere. Answers what was written so far.
+priv fn Writer.set_aside(mut w: Writer) -> str {
+    w.put("")
+    std.mem.take(mut w.out)
+}
+
+/// Goes on behind `before`. Answers what was written since.
+priv fn Writer.take_back(mut w: Writer, move before: str) -> str { std.mem.replace(mut w.out, move before) }

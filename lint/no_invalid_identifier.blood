@@ -1,0 +1,87 @@
+namespace lint
+
+/// `roblox-ts/no-invalid-identifier`: declared names that Luau does not take, or that the Luau of
+/// roblox-ts keeps for itself. The problem is all of what declares them.
+priv fn no_invalid_identifier(mut l: Look, a: syntax.Ast, id: u32) {
+    let names: Vec<u32> = []
+    let in_method = false
+    match a.nodes[id].data {
+        .Var { decls, .. } => {
+            for d in decls {
+                if a.nodes[d].data is .Decl { name, .. } { names_in_pattern(a, name, mut names) }
+            }
+        }
+        // One without a body is another kind of node, which the plugin does not look at.
+        .Func { kind, name, params, body: .Some(_), .. } => {
+            if name is .Some(n) { names.push(n) }
+            for p in params {
+                if a.nodes[p].data is .Param { name: n, .. } { names_in_pattern(a, n, mut names) }
+            }
+            in_method = kind is .Method | .Ctor
+        }
+        .Class { name: .Some(name), .. } | .Enum { name, .. } => names.push(name)
+        .Namespace { name, body, .. } => {
+            if !(a.nodes[body].data is .Namespace { .. }) && !(a.nodes[a.parent(id)].data is .Namespace { .. }) { names_in_pattern(a, name, mut names) }
+        }
+        .Catch { decl: .Some(decl), .. } => {
+            if a.nodes[decl].data is .Decl { name, .. } { names_in_pattern(a, name, mut names) }
+        }
+        .Import { items, .. } => {
+            if items.any({ i => is_renamed(a, i) }) { names = import_names(a, id) }
+        }
+        _ => { return }
+    }
+    if names.len() == 0 { return }
+    let start = if in_method { parens_start(a, id) } else { own_start(a, id) }
+    let seen: Vec<str> = []
+    for n in names {
+        let .Ident(name) = a.nodes[n].data else { continue }
+        if seen.contains(name) { continue }
+        seen.push(name.clone())
+        if why_not(name) is .Some(text) { l.report_at(start, a.nodes[id].end, text, .None) }
+    }
+}
+
+/// What is wrong with `name`.
+priv fn why_not(name: str) -> Option<str> {
+    if syntax.one_of(luau.KEYWORDS, name) { return .Some("Avoid using '$name' as an identifier, as it is a reserved keyword in Luau.") }
+    if lower.is_taken(name) { return .Some("Avoid using '$name' as an identifier, as it is a reserved for usage by the roblox-ts compiler.") }
+    if !luau.is_name(name) { return .Some("Identifier '$name' contains invalid characters. Only letters, digits, and underscores are allowed.") }
+    .None
+}
+
+/// The names an import declares, in order.
+priv fn import_names(a: syntax.Ast, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Import { name, space, items, .. } = a.nodes[id].data else { return out }
+    if name is .Some(n) { out.push(n) }
+    if space is .Some(n) { out.push(n) }
+    for i in items {
+        if a.nodes[i].data is .Specifier { name: n, .. } { out.push(n) }
+    }
+    out
+}
+
+/// Whether a name in an import list is `a as b`.
+priv fn is_renamed(a: syntax.Ast, id: u32) -> bool {
+    let .Specifier { name, from: .Some(from), .. } = a.nodes[id].data else { return false }
+    let .Ident(own) = a.nodes[name].data else { return false }
+    !is_named(a, from, own)
+}
+
+/// Where ESLint has the function of a method start: at its parameters, or its type parameters.
+priv fn parens_start(a: syntax.Ast, func: u32) -> u32 {
+    let up = a.parent(func)
+    let at = match a.nodes[up].data {
+        .CMethod { key, .. } | .MethodDef { key, .. } | .Accessor { key, .. } => a.nodes[key].end
+        .Refused { .. } => {
+            let .Prop { key, .. } = a.nodes[a.parent(up)].data else { return a.nodes[func].start }
+            a.nodes[key].end
+        }
+        _ => a.nodes[func].start
+    }
+    let text = a.files[a.file_of(func)].text
+    at = a.next_from(func, at)
+    while at < a.nodes[func].end && !(text.byte(at.to_u64()) is '(' | '<') { at = a.next_from(func, at + 1) }
+    at
+}

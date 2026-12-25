@@ -1,0 +1,154 @@
+namespace place.serve
+
+// From the files to the session: what is watched, and when what is written there is believed.
+
+/// How long files have to stay as they are, in milliseconds.
+const QUIET: u64 = 10
+/// The same when something is gone, empty or wrong: an editor may be about to put it back.
+const DOUBT: u64 = 50
+/// So long something may go on being written before what is there is sent.
+const MOST_WAIT: u64 = 500
+/// How often it is asked whether the door still stands.
+const LOOK: u64 = 1000
+/// When nothing has changed for so long everything is read again although the system told of nothing: it cannot tell for all
+/// places, such as network drives.
+const DISTRUST: u64 = 10000
+/// With more changed files than this, everything is read.
+const MOST_PATHS: u64 = 64
+
+/// What came of a change of files.
+pub struct Heard {
+    /// Whether Studio should have something else now.
+    pub is_new: bool = false
+    /// What could not be read. There the tree stays as it was.
+    pub wrong: Vec<place.Problem> = []
+}
+
+/// Takes in that the files at `paths` have changed, been made or gone, or that any may have when there are none, and has the
+/// door tell every listener what is different. `build` is the build of the compiler that wrote them, or 0. **This is the one
+/// way new contents get to Studio.** Everything is read through `std.sys.Fs`: who has contents that are not on the disk yet
+/// gives them with a layer of it.
+pub fn changed(paths: Vec<str>, build: u64, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) -> Heard needs { std.sys.Fs } {
+    let heard = shown.with { mut s => s.take_in(paths, build) }
+    if heard.is_new { door.wake() }
+    heard
+}
+
+priv fn Shown.take_in(mut s: Shown, paths: Vec<str>, build: u64) -> Heard needs { std.sys.Fs } {
+    let heard = Heard {}
+    let ids: Set<u64> = Set.new()
+    for id in std.mem.take(mut s.failed) { ids.insert(id) }
+    let is_whole = s.is_behind || paths.len() == 0 || paths.len() > MOST_PATHS
+    for path in paths {
+        let is_there = (try std.sys.Fs.stat(path)).is_ok()
+        if !touch(s.session.tree, path, is_there, mut ids) { is_whole = true }
+    }
+    if is_whole || ids.contains(s.session.tree.id) {
+        match (try place.files.read(s.project.settings.path, mut s.kit)) {
+            .Ok(now) => {
+                s.is_behind = false
+                let tree = std.mem.replace(mut now.root, s.kit.pool.node("", ""))
+                s.project = move now
+                heard.is_new = s.session.update(move tree, build)
+                return heard
+            }
+            .Err(why) => {
+                // Until that is right, the parts are read that can be.
+                s.is_behind = true
+                heard.wrong.push(why)
+            }
+        }
+    }
+    let spots: Vec<Spot> = []
+    for c in s.session.tree.children { topmost(c, s.session.tree.class, ids, mut spots) }
+    let parts: Vec<Part> = []
+    for spot in spots {
+        match (try place.files.read_again(mut s.project, spot.node, spot.parent, mut s.kit)) {
+            .Ok(node) => parts.push(Part { id: spot.node.id, node: move node })
+            .Err(why) => {
+                s.failed.push(spot.node.id)
+                heard.wrong.push(why)
+            }
+        }
+    }
+    if parts.len() > 0 {
+        let notes = place.files.Notes {}
+        heard.is_new = s.session.swap(move parts, build) { root => place.files.references(root, mut notes) }
+        s.project.warnings.append_move(std.mem.take(mut notes.warnings))
+    }
+    heard
+}
+
+/// Keeps the session up to date with the files until `is_over`.
+pub fn follow(home: str, shown: std.sync.Mutex<Shown>, door: std.sys.Waker, is_over: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.os.Libc } {
+    try {
+        let w = place.open_watch(QUIET)?
+        defer watch.Watch.close(move w)
+        let ears = place.Ears {}
+        let voice = Voice { warnings: Set.new() }
+        let read_at = std.sys.Clock.now() + DISTRUST * 1000000
+        while !is_over.load(.Acquire) {
+            let is_unheard = shown.with { mut s => ears.attach_tree(mut w, home, s.session.tree) }
+            if is_unheard { voice.take_in([], shown, door) }
+            let paths = settled(mut w)?
+            let now = std.sys.Clock.now()
+            if paths is .None && now < read_at { continue }
+            voice.take_in(paths ?? [], shown, door)
+            // Reading all of a large project for nothing should not be felt.
+            let took = std.sys.Clock.now() - now
+            read_at = now + std.num.max(DISTRUST * 1000000, took * 100)
+        }
+    } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("error bloodmoon: cannot watch $home for changes: ${kind.message()}") }
+}
+
+/// What was said of the project, not to say it twice.
+priv struct Voice {
+    wrong: Vec<str> = []
+    warnings: Set<str>
+}
+
+priv fn Voice.take_in(mut v: Voice, paths: Vec<str>, shown: std.sync.Mutex<Shown>, door: std.sys.Waker) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let heard = changed(paths, 0, shown, door)
+    if heard.wrong.len() > 0 {
+        // An editor may be half way.
+        std.sys.Clock.sleep(std.time.millis(DOUBT.to_i64()))
+        heard = changed(paths, 0, shown, door)
+    }
+    let wrong = ["error bloodmoon: ${why.path}: ${why.text}" for why in heard.wrong]
+    for text in wrong {
+        if !v.wrong.contains(text) { std.sys.Stdio.eprintln(text) }
+    }
+    v.wrong = move wrong
+    let warnings = shown.with { mut s => std.mem.take(mut s.project.warnings) }
+    for text in warnings {
+        if v.warnings.insert(text.clone()) { std.sys.Stdio.eprintln("warning bloodmoon: $text") }
+    }
+}
+
+/// The files that changed, once they stay as they are, or an empty list when it may be any. `.None` when nothing
+/// happened for a while.
+priv fn settled(mut w: watch.Watch) -> Option<Vec<str>> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let batch: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    let paths: Vec<str> = []
+    let is_all = false
+    let _ = w.next_batch(mut batch, LOOK)?
+    let until = std.sys.Clock.now() + MOST_WAIT * 1000000
+    loop {
+        for e in batch { paths.push(e.path.replace("\\", "/")) }
+        // With some of them lost, any file may have changed.
+        if w.take_overflow(mut lost) > 0 { is_all = true }
+        if batch.len() == 0 || std.sys.Clock.now() > until { return if is_all { .Some([]) } else if paths.len() == 0 { .None } else { .Some(paths) } }
+        let is_doubtful = batch.any { e => e.kind is .Delete || is_empty(e.path) }
+        batch.clear()
+        let _ = w.next_batch(mut batch, if is_doubtful { DOUBT } else { 0 })?
+    }
+}
+
+/// Whether nothing is in the file at `path`, or no file is there.
+priv fn is_empty(path: str) -> bool needs { std.sys.Fs } {
+    match (try std.sys.Fs.stat(path)) {
+        .Ok(s) => s.len == 0
+        .Err(_) => true
+    }
+}

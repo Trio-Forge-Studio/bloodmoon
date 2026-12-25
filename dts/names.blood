@@ -15,23 +15,18 @@ pub fn Writer.is_needed(w: Writer, a: syntax.Ast, id: u32) -> bool { w.needed.co
 /// Notes that what `sym` names is used. Its declarations have to be there then.
 pub fn Writer.need(mut w: Writer, a: syntax.Ast, sym: u32) {
     if sym == check.NO_SYM || w.copies || w.c.b.syms[sym].kind is .Param { return }
-    if w.is_hidden(a, sym) { w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name") }
+    if w.is_hidden(a, sym) && !w.report_unnamed(a, sym) { w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name") }
     for d in w.c.b.syms[sym].decls {
         if a.file_of(d) != w.file || a.nodes[d].data is .File(_) { continue }
         let _ = w.needed.insert("${home_of(a, d)}:${w.c.b.syms[sym].name}")
     }
 }
 
-/// Whether `sym` is declared in a function, or is an alias another file keeps to itself, so that no
+/// Whether `sym` is declared in a function, or is an alias or a class another file keeps to itself, so that no
 /// declaration can name it.
 pub fn Writer.is_hidden(w: Writer, a: syntax.Ast, sym: u32) -> bool {
     if sym == check.NO_SYM || w.copies || w.c.b.syms[sym].decls.len() == 0 || w.c.b.syms[sym].kind is .TypeParam | .Param { return false }
-    let at = w.c.b.syms[sym].decls[0]
-    while a.parent(at) != at && !(a.nodes[at].data is .File(_)) {
-        at = a.parent(at)
-        if a.nodes[at].data is .Func { .. } { return true }
-    }
-    w.c.b.syms[sym].kind is .Alias && w.is_private(a, sym)
+    w.is_in_function(a, sym) || (w.c.b.syms[sym].kind is .Alias | .Class && w.is_private(a, sym))
 }
 
 /// Whether TypeScript writes the members of `sym` where its name would be. An interface or an enum
@@ -44,20 +39,19 @@ pub fn Writer.is_spelled(w: Writer, a: syntax.Ast, sym: u32) -> bool {
 /// Writes what the name `id` of something hidden stands for.
 pub fn Writer.spelled_out(mut w: Writer, a: syntax.Ast, id: u32, sym: u32) {
     let decl = w.c.b.syms[sym].decls[0]
-    let .Alias { ty: of, .. } = a.nodes[decl].data else {
-        if w.is_spelled(a, sym) {
-            let ty = w.c.type_node(a, id)
-            return w.of_type(a, ty)
-        }
-        w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name")
+    if !(a.nodes[decl].data is .Alias { .. }) && !w.is_spelled(a, sym) {
+        if !w.report_unnamed(a, sym) { w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name") }
         return
     }
     let ty = w.c.type_node(a, id)
-    let is_whole = a.nodes[of].data is .TObject(_) | .TName { .. } | .TLit(_) | .TArray(_) | .TTuple(_) && !w.needs_parens(a, ty)
-    if !is_whole && a.nodes[a.parent(id)].data is .TArray(_) | .TUnion(_) | .TInter(_) | .TIndex { .. } | .TKeyof(_) | .TReadonly(_) | .TCond { .. } {
-        w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name")
+    match a.nodes[a.parent(id)].data {
+        .TArray(_) | .TElem { opt: true, name: "", .. } => w.operand(a, ty, true)
+        .TIndex { object, .. } if object == id => w.operand(a, ty, true)
+        .TKeyof(_) | .TReadonly(_) => w.operand(a, ty, false)
+        .TUnion(_) | .TInter(_) => w.constituent(a, ty)
+        .TCond { check: from, .. } if from == id => w.checked(a, ty)
+        _ => w.of_type(a, ty)
     }
-    w.of_type(a, ty)
 }
 
 /// Notes the use of a name declared beside the statement `s`.

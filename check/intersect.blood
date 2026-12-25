@@ -96,6 +96,9 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             t.crowded = true
             return ANY
         }
+        // TypeScript remembers these too, and a big one is asked for again and again.
+        let asked = (t.cuts_stay, kept.clone())
+        if t.crossings.lookup(asked) is .Some(known) { return known }
         let out: Vec<u32> = []
         // TypeScript made `false` before `true`.
         let parts = t.parts(kept[at])
@@ -103,6 +106,7 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
             parts = [p for p in parts if p != TRUE]
             parts.push(TRUE)
         }
+        t.tried += parts.len()
         for part in parts {
             let whole = kept.clone()
             whole[at] = part
@@ -110,10 +114,22 @@ pub fn Types.intersection(mut t: Types, ids: Vec<u32>) -> u32 {
         }
         let id = t.union(out)
         t.note_crossed(id, kept)
+        if !t.crowded && t.filling == 0 && t.is_settled(asked.1) { t.crossings.insert(move asked, id) }
         return id
     }
     let key = list_key("i:", kept)
     t.intern(move key, .Inter(move kept))
+}
+
+/// Whether nothing in `ids`, or in a union there, will be another type later: one that is not worked out
+/// yet, or an object that is still to get its members and looks empty.
+pub fn Types.is_settled(t: Types, ids: Vec<u32>) -> bool {
+    for id in ids {
+        for p in t.parts(id) {
+            if t.kinds[p] is .Later(_) || (t.kinds[p] is .Object(_) && p != DEFINED && t.is_hollow(p)) { return false }
+        }
+    }
+    true
 }
 
 /// Drops the unions that have the members of one before them under another name, such as the

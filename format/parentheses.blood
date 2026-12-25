@@ -1,0 +1,494 @@
+namespace format
+
+// `language-js/parentheses`: where parentheses are needed, or are written for the reader.
+
+pub fn Printer.needs_parentheses(p: Printer, t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    let up = t.parent(id)
+    let key = t.key(id)
+    let parent = t.kind(up)
+    if parent == Kind.None || kind.is_statement() { return false }
+    if kind == Kind.Identifier { return t.identifier_needs_parentheses(id) }
+    if kind is .ObjectExpression | .FunctionExpression | .ClassExpression {
+        let statement = t.ancestor(id, .ExpressionStatement)
+        if statement != 0 && t.first_node(t.kid(statement, .Expression)) == id { return true }
+    }
+    if kind == Kind.ObjectExpression {
+        let body = t.kid(t.ancestor(id, .ArrowFunctionExpression), .Body)
+        if body != 0 && !(t.kind(body) is .SequenceExpression | .AssignmentExpression) && t.first_node(body) == id { return true }
+    }
+    if p.parent_needs_parentheses(t, id) is .Some(answer) { return answer }
+    match kind {
+        .UpdateExpression => {
+            if parent == Kind.UnaryExpression { return t.has(id, PREFIX) && ((t.name(id) == "++" && t.name(up) == "+") || (t.name(id) == "--" && t.name(up) == "-")) }
+            t.unary_needs_parentheses(id)
+        }
+        .UnaryExpression => t.unary_needs_parentheses(id)
+        .BinaryExpression => {
+            if parent == Kind.UpdateExpression || (t.name(id) == "in" && t.is_in_for_initializer(id)) { return true }
+            t.operand_needs_parentheses(id)
+        }
+        .TSTypeAssertion | .TSAsExpression | .TSSatisfiesExpression | .LogicalExpression => t.operand_needs_parentheses(id)
+        .SequenceExpression => parent != Kind.ForStatement
+        .YieldExpression | .AwaitExpression => {
+            if kind == Kind.YieldExpression && parent is .AwaitExpression | .TSTypeAssertion { return true }
+            match parent {
+                .TaggedTemplateExpression | .UnaryExpression | .LogicalExpression | .SpreadElement | .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .BinaryExpression => true
+                .MemberExpression => key == Key.Object
+                .NewExpression | .CallExpression => key == Key.Callee
+                .ConditionalExpression => key == Key.Test
+                _ => false
+            }
+        }
+        .TSFunctionType | .TSConditionalType | .TSConstructorType | .TSUnionType | .TSIntersectionType | .TSInferType | .TSTypeOperator => t.type_needs_parentheses(id)
+        .TSTypeQuery => (key == Key.ObjectType && parent == Kind.TSIndexedAccessType) || (key == Key.ElementType && parent == Kind.TSArrayType)
+        .StringLiteral => {
+            // Not to become a directive.
+            parent == Kind.ExpressionStatement && !t.has(up, DIRECTIVE) && t.kind(t.parent(up)) is .Program | .BlockStatement
+        }
+        .NumericLiteral => key == Key.Object && parent == Kind.MemberExpression
+        .AssignmentExpression => {
+            if key is .Init | .Update && parent == Kind.ForStatement { return false }
+            if key == Key.Expression && t.kind(t.kid(id, .Left)) != Kind.ObjectPattern && parent == Kind.ExpressionStatement { return false }
+            if key == Key.Key && parent == Kind.TSPropertySignature { return false }
+            if parent == Kind.AssignmentExpression { return false }
+            if key == Key.Expressions && parent == Kind.SequenceExpression && t.key(up) is .Init | .Update && t.kind(t.parent(up)) == Kind.ForStatement { return false }
+            if key == Key.Value && parent == Kind.Property && t.key(up) == Key.Properties && t.kind(t.parent(up)) == Kind.ObjectPattern { return false }
+            true
+        }
+        .ConditionalExpression => match parent {
+            .TaggedTemplateExpression | .UnaryExpression | .SpreadElement | .BinaryExpression | .LogicalExpression | .AwaitExpression | .JSXSpreadAttribute | .TSTypeAssertion | .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .TSInstantiationExpression => true
+            .NewExpression | .CallExpression => key == Key.Callee
+            .ConditionalExpression => !p.o.experimental_ternaries && key == Key.Test
+            .MemberExpression => key == Key.Object
+            _ => false
+        }
+        .FunctionExpression => match parent {
+            // Not always needed, but clearer for a function that is called at once.
+            .NewExpression | .CallExpression => key == Key.Callee
+            .TaggedTemplateExpression => true
+            .ExportDefaultDeclaration => key == Key.Declaration
+            _ => false
+        }
+        .ArrowFunctionExpression => match parent {
+            .NewExpression | .CallExpression => key == Key.Callee
+            .MemberExpression => key == Key.Object
+            .BinaryExpression | .TSAsExpression | .TSSatisfiesExpression | .TSNonNullExpression | .TaggedTemplateExpression | .UnaryExpression | .LogicalExpression | .AwaitExpression | .TSTypeAssertion => true
+            .TSInstantiationExpression => key == Key.Expression
+            .ConditionalExpression => key == Key.Test
+            _ => false
+        }
+        .ClassExpression => match parent {
+            .NewExpression => key == Key.Callee
+            .ExportDefaultDeclaration => key == Key.Declaration
+            _ => false
+        }
+        .ChainExpression | .TSNonNullExpression | .CallExpression | .MemberExpression | .TaggedTemplateExpression | .ImportExpression => {
+            if kind == Kind.ChainExpression && t.chain_needs_parentheses(id) { return true }
+            key == Key.Callee && parent == Kind.NewExpression && t.has_call_inside(id)
+        }
+        .JSXElement | .JSXFragment => t.jsx_needs_parentheses(id)
+        .TSInstantiationExpression => match key {
+            .Object => parent == Kind.MemberExpression
+            .Callee => parent is .CallExpression | .NewExpression
+            .Tag => parent == Kind.TaggedTemplateExpression
+            .Expression => parent is .TSNonNullExpression | .TSInstantiationExpression
+            .SuperClass => parent.is_class()
+            _ => false
+        }
+        _ => false
+    }
+}
+
+priv fn Kind.is_statement(k: Kind) -> bool {
+    match k {
+        .BlockStatement | .BreakStatement | .ClassBody | .ClassDeclaration | .PropertyDefinition | .ContinueStatement | .DebuggerStatement | .DoWhileStatement => true
+        .ExportAllDeclaration | .ExportDefaultDeclaration | .ExportNamedDeclaration | .ExpressionStatement | .ForInStatement | .ForOfStatement | .ForStatement => true
+        .FunctionDeclaration | .IfStatement | .ImportDeclaration | .LabeledStatement | .MethodDefinition | .ReturnStatement | .SwitchStatement | .ThrowStatement => true
+        .TryStatement | .TSDeclareFunction | .TSEnumDeclaration | .TSImportEqualsDeclaration | .TSInterfaceDeclaration | .TSModuleDeclaration => true
+        .TSNamespaceExportDeclaration | .VariableDeclaration | .WhileStatement => true
+        _ => false
+    }
+}
+
+/// The nearest node around `id` that is a `kind`, or 0.
+pub fn Tree.ancestor(t: Tree, id: u32, kind: Kind) -> u32 {
+    let at = t.parent(id)
+    while at != 0 && t.kind(at) != kind { at = t.parent(at) }
+    at
+}
+
+/// The node an expression starts with, when nothing before it tells what it is:
+/// `startsWithNoLookaheadToken`. 0 when that is a function which is called at once.
+pub fn Tree.first_node(t: Tree, id: u32) -> u32 {
+    let at = id
+    loop {
+        match t.kind(at) {
+            .BinaryExpression | .LogicalExpression | .AssignmentExpression => { at = t.kid(at, .Left) }
+            .MemberExpression => { at = t.kid(at, .Object) }
+            .TaggedTemplateExpression => {
+                at = t.kid(at, .Tag)
+                if t.kind(at) == Kind.FunctionExpression { return 0 }
+            }
+            .CallExpression => {
+                at = t.kid(at, .Callee)
+                if t.kind(at) == Kind.FunctionExpression { return 0 }
+            }
+            .ConditionalExpression => { at = t.kid(at, .Test) }
+            .UpdateExpression => {
+                if t.has(at, PREFIX) { return 0 }
+                at = t.kid(at, .Argument)
+            }
+            .SequenceExpression => { at = t.all(at, .Expressions)[0] }
+            .ChainExpression | .TSNonNullExpression | .TSSatisfiesExpression | .TSAsExpression => { at = t.kid(at, .Expression) }
+            _ => { return at }
+        }
+    }
+}
+
+priv fn Tree.identifier_needs_parentheses(t: Tree, id: u32) -> bool {
+    let name = t.name(id)
+    if !(name is "async" | "let" | "await" | "interface" | "module" | "using" | "yield" | "component" | "hook" | "type") { return false }
+    let up = t.parent(id)
+    let parent = t.kind(up)
+    let key = t.key(id)
+    if key == Key.Left && parent == Kind.ForOfStatement && ((name == "async" && !t.has(up, AWAIT)) || name == "let") { return true }
+    if name == "let" {
+        let at = up
+        while at != 0 && !(t.kind(at) is .ForOfStatement | .ForInStatement) { at = t.parent(at) }
+        if at != 0 && t.first_node(t.kid(at, .Left)) == id { return true }
+        if key == Key.Object && parent == Kind.MemberExpression && t.has(up, COMPUTED) && !t.has(up, OPTIONAL) {
+            at = up
+            while at != 0 && !(t.kind(at) is .ExpressionStatement | .ForStatement | .ForInStatement) { at = t.parent(at) }
+            if at != 0 {
+                let from = t.kid(at, match t.kind(at) {
+                    .ExpressionStatement => Key.Expression
+                    .ForStatement => Key.Init
+                    _ => Key.Left
+                })
+                if from != 0 && t.first_node(from) == id { return true }
+            }
+        }
+    }
+    if name == "await" {
+        let statement = t.ancestor(id, .ExpressionStatement)
+        if statement != 0 && t.first_node(t.kid(statement, .Expression)) == id { return true }
+    }
+    if key == Key.Expression && parent.is_binary_cast() && name != "async" {
+        let at = up
+        while t.kind(at).is_binary_cast() { at = t.parent(at) }
+        return t.kind(at) == Kind.ExpressionStatement
+    }
+    false
+}
+
+priv fn Tree.unary_needs_parentheses(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    let key = t.key(id)
+    match t.kind(up) {
+        .UnaryExpression => t.name(id) == t.name(up) && t.name(id) is "+" | "-"
+        .MemberExpression => key == Key.Object
+        .TaggedTemplateExpression | .TSNonNullExpression | .TSInstantiationExpression => true
+        .NewExpression | .CallExpression => key == Key.Callee
+        .BinaryExpression => {
+            if key != Key.Left { return false }
+            // Who writes `!a instanceof B` probably meant another thing; this shows what it is.
+            if t.kind(id) == Kind.UnaryExpression && t.name(up) is "in" | "instanceof" { return true }
+            t.name(up) == "**"
+        }
+        _ => false
+    }
+}
+
+/// `getPrecedence`; 0 for what is no operator.
+pub fn precedence(operator: str) -> u32 {
+    match operator {
+        "??" => 1
+        "||" => 2
+        "&&" => 3
+        "|" => 4
+        "^" => 5
+        "&" => 6
+        "==" | "===" | "!=" | "!==" => 7
+        "<" | ">" | "<=" | ">=" | "in" | "instanceof" => 8
+        ">>" | "<<" | ">>>" => 9
+        "+" | "-" => 10
+        "*" | "/" | "%" => 11
+        "**" => 12
+        _ => 0
+    }
+}
+
+pub fn is_bitwise(operator: str) -> bool { operator is ">>" | ">>>" | "<<" | "|" | "^" | "&" }
+
+/// Whether `a parent (b node c)` is written on one level.
+pub fn should_flatten(parent: str, node: str) -> bool {
+    let level = precedence(parent)
+    if level != precedence(node) || parent == "**" || level == 7 || level == 9 { return false }
+    if level == 11 && (parent != node || parent == "%") { return false }
+    !(parent == ">" && node == "<")
+}
+
+/// For a binary or logical expression or a cast.
+priv fn Tree.operand_needs_parentheses(t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    let up = t.parent(id)
+    let key = t.key(id)
+    let parent = t.kind(up)
+    match parent {
+        .TSAsExpression | .TSSatisfiesExpression => !kind.is_binary_cast()
+        .ConditionalExpression => kind.is_binary_cast() || (kind == Kind.LogicalExpression && t.name(id) == "??")
+        .CallExpression | .NewExpression => key == Key.Callee
+        .ClassExpression | .ClassDeclaration => key == Key.SuperClass
+        .TSTypeAssertion | .TaggedTemplateExpression | .JSXSpreadAttribute | .SpreadElement | .AwaitExpression | .TSNonNullExpression | .TSInstantiationExpression | .UpdateExpression => true
+        // Its printer writes parentheses itself around an argument with comments.
+        .UnaryExpression => !t.has_comment(id, 0)
+        .MemberExpression => key == Key.Object
+        .AssignmentExpression | .AssignmentPattern => key == Key.Left && (kind == Kind.TSTypeAssertion || kind.is_binary_cast())
+        .LogicalExpression | .BinaryExpression => {
+            if parent == Kind.LogicalExpression && kind == Kind.LogicalExpression { return t.name(id) != t.name(up) }
+            if kind.is_binary_cast() { return true }
+            let outer = t.name(up)
+            if kind == Kind.TSTypeAssertion { return is_bitwise(outer) }
+            let operator = t.name(id)
+            let own = precedence(operator)
+            let other = precedence(outer)
+            if other > own || (key == Key.Right && other == own) { return true }
+            if other == own && !should_flatten(outer, operator) { return true }
+            if other < own && operator == "%" && outer is "+" | "-" { return true }
+            is_bitwise(outer)
+        }
+        _ => false
+    }
+}
+
+priv fn Tree.type_needs_parentheses(t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    let up = t.parent(id)
+    let key = t.key(id)
+    let parent = t.kind(up)
+    if kind == Kind.TSFunctionType && key == Key.TypeAnnotation && parent == Kind.TSTypeAnnotation && t.key(up) == Key.ReturnType && t.kind(t.parent(up)) == Kind.ArrowFunctionExpression { return true }
+    if kind is .TSFunctionType | .TSConditionalType | .TSConstructorType {
+        if key == Key.ExtendsType && kind == Kind.TSConditionalType && parent == kind { return true }
+        if key == Key.Constraint && kind == Kind.TSConditionalType && parent == Kind.TSTypeParameter { return true }
+        if key == Key.CheckType && parent == Kind.TSConditionalType { return true }
+        if key == Key.ExtendsType && parent == Kind.TSConditionalType {
+            let ty = t.kid(t.kid(id, .ReturnType), .TypeAnnotation)
+            if t.kind(ty) == Kind.TSTypePredicate && t.kid(ty, .TypeAnnotation) != 0 { ty = t.kid(t.kid(ty, .TypeAnnotation), .TypeAnnotation) }
+            if t.kind(ty) == Kind.TSInferType && t.kid(t.kid(ty, .TypeParameter), .Constraint) != 0 { return true }
+        }
+    }
+    if kind != Kind.TSInferType && kind != Kind.TSTypeOperator && parent is .TSUnionType | .TSIntersectionType { return true }
+    if kind == Kind.TSInferType {
+        if parent == Kind.TSRestType { return false }
+        if key == Key.Types && parent is .TSUnionType | .TSIntersectionType && t.kid(t.kid(id, .TypeParameter), .Constraint) != 0 { return true }
+    }
+    parent is .TSArrayType | .TSOptionalType | .TSRestType | .TSTypeOperator || (key == Key.ObjectType && parent == Kind.TSIndexedAccessType)
+}
+
+priv fn Tree.is_in_for_initializer(t: Tree, id: u32) -> bool {
+    let at = id
+    while at != 0 {
+        if t.key(at) == Key.Init && t.kind(t.parent(at)) == Kind.ForStatement { return true }
+        at = t.parent(at)
+    }
+    false
+}
+
+/// `shouldAddParenthesesToChainExpression`
+priv fn Tree.chain_needs_parentheses(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    match t.kind(up) {
+        .MemberExpression => t.key(id) == Key.Object && !t.has(up, OPTIONAL)
+        .CallExpression => t.key(id) == Key.Callee && !t.has(up, OPTIONAL)
+        .NewExpression => t.key(id) == Key.Callee
+        .TaggedTemplateExpression => t.key(id) == Key.Tag
+        .TSNonNullExpression => t.key(id) == Key.Expression
+        _ => false
+    }
+}
+
+/// Whether there is a call in what `new` makes one of.
+priv fn Tree.has_call_inside(t: Tree, id: u32) -> bool {
+    let at = id
+    loop {
+        match t.kind(at) {
+            .CallExpression | .ImportExpression => { return true }
+            .MemberExpression => { at = t.kid(at, .Object) }
+            .TaggedTemplateExpression => { at = t.kid(at, .Tag) }
+            .TSNonNullExpression => { at = t.kid(at, .Expression) }
+            _ => { return false }
+        }
+    }
+}
+
+priv fn Tree.jsx_needs_parentheses(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    let key = t.key(id)
+    if key == Key.Callee || (key == Key.Left && t.kind(up) == Kind.BinaryExpression && t.name(up) == "<") { return true }
+    match t.kind(up) {
+        .ArrayExpression | .ArrowFunctionExpression | .AssignmentExpression | .AssignmentPattern | .BinaryExpression | .ConditionalExpression | .ExpressionStatement | .JSXAttribute | .JSXElement | .JSXExpressionContainer | .JSXFragment | .LogicalExpression => false
+        .CallExpression | .NewExpression | .ReturnStatement | .ThrowStatement | .VariableDeclarator | .YieldExpression => false
+        .Property => t.is_method(up)
+        .ExportDefaultDeclaration => key != Key.Declaration
+        _ => true
+    }
+}
+
+// ---- What the parent asks for: `parent-needs-parentheses.js` ----
+
+priv fn Printer.parent_needs_parentheses(p: Printer, t: Tree, id: u32) -> Option<bool> {
+    let up = t.parent(id)
+    let key = t.key(id)
+    match t.kind(up) {
+        .ReturnStatement | .ThrowStatement | .YieldExpression => {
+            // Its printer writes them.
+            if key == Key.Argument && t.kind(id) is .SequenceExpression | .AssignmentExpression && t.return_argument_has_leading_comment(id) { return .Some(false) }
+        }
+        .ClassDeclaration | .ClassExpression => {
+            if key == Key.SuperClass {
+                let base = t.strip_chain(id)
+                match t.kind(base) {
+                    .ArrowFunctionExpression | .AssignmentExpression | .AwaitExpression | .BinaryExpression | .ConditionalExpression | .LogicalExpression | .NewExpression | .ObjectExpression | .SequenceExpression | .TaggedTemplateExpression | .UnaryExpression | .UpdateExpression | .YieldExpression => { return .Some(true) }
+                    .ClassExpression => { if t.all(base, .Decorators).len() > 0 { return .Some(true) } }
+                    _ => {}
+                }
+            }
+        }
+        .ExportDefaultDeclaration => { if p.starts_with_function(t, id, up) { return .Some(true) } }
+        .Decorator => { if key == Key.Expression && !t.is_plain_decorator(id) { return .Some(true) } }
+        .VariableDeclarator => {
+            let list = t.parent(up)
+            if key == Key.Init && t.key(up) == Key.Declarations && t.key(list) == Key.Left && t.kind(t.parent(list)) == Kind.ForInStatement { return .Some(true) }
+        }
+        .BinaryExpression => {
+            if key == Key.Right && t.kind(id) == Kind.TSInstantiationExpression && t.name(up) is "instanceof" | "in" { return .None }
+            let at = id
+            loop {
+                match t.kind(at) {
+                    .UnaryExpression | .AwaitExpression | .YieldExpression => { at = t.kid(at, .Argument) }
+                    .TSTypeAssertion => { at = t.kid(at, .Expression) }
+                    _ => { break }
+                }
+            }
+            if t.kind(at) == Kind.TSInstantiationExpression { return .Some(true) }
+        }
+        .TSInstantiationExpression => { if key == Key.Expression && t.kind(id) is .AwaitExpression | .YieldExpression { return .Some(true) } }
+        _ => {}
+    }
+    .None
+}
+
+/// `shouldWrapFunctionForExportDefault`
+priv fn Printer.starts_with_function(p: Printer, t: Tree, id: u32, export: u32) -> bool {
+    let direct = t.parent(id) == export
+    if t.kind(id) is .FunctionExpression | .ClassExpression { return direct || !p.needs_parentheses(t, id) }
+    if !t.has_naked_left_side(id) || (!direct && p.needs_parentheses(t, id)) { return false }
+    p.starts_with_function(t, t.left_side(id), export)
+}
+
+priv fn Tree.is_plain_decorator(t: Tree, id: u32) -> bool {
+    let at = if t.kind(id) == Kind.ChainExpression { t.kid(id, .Expression) } else { id }
+    if t.is_dotted_name(at) { return true }
+    t.kind(at) == Kind.CallExpression && !t.has(at, OPTIONAL) && t.is_dotted_name(t.kid(at, .Callee))
+}
+
+/// `a`, or `a.b.c` without `?.`.
+priv fn Tree.is_dotted_name(t: Tree, id: u32) -> bool {
+    let at = id
+    while t.kind(at) == Kind.MemberExpression {
+        if t.has(at, COMPUTED) || t.has(at, OPTIONAL) || t.kind(t.kid(at, .Property)) != Kind.Identifier { return false }
+        at = t.kid(at, .Object)
+    }
+    t.kind(at) == Kind.Identifier
+}
+
+// ---- The left side of an expression: `utilities/left-side.js` ----
+
+pub fn Tree.has_naked_left_side(t: Tree, id: u32) -> bool {
+    match t.kind(id) {
+        .AssignmentExpression | .BinaryExpression | .LogicalExpression | .ConditionalExpression | .CallExpression | .MemberExpression | .SequenceExpression | .TaggedTemplateExpression => true
+        .TSAsExpression | .TSSatisfiesExpression | .ChainExpression | .TSNonNullExpression | .TSInstantiationExpression => true
+        .UpdateExpression => !t.has(id, PREFIX)
+        _ => false
+    }
+}
+
+/// `getLeftSide`: the first thing in a node, or 0.
+pub fn Tree.left_side(t: Tree, id: u32) -> u32 {
+    if t.kind(id) is .SequenceExpression | .TemplateLiteral {
+        let list = t.all(id, .Expressions)
+        return if list.len() > 0 { list[0] } else { 0 }
+    }
+    for kid in t.children(id) {
+        if t.key(kid) is .Left | .Test | .Callee | .Object | .Tag | .Argument | .Expression { return kid }
+    }
+    0
+}
+
+/// `returnArgumentHasLeadingComment`: whether a comment stands on a line before the expression,
+/// so that `return` needs a parenthesis.
+pub fn Tree.return_argument_has_leading_comment(t: Tree, id: u32) -> bool {
+    if t.has_leading_own_line_comment(id) { return true }
+    if !t.kind(id).is_jsx_element() {
+        for c in t.get_comments(id, LEADING) {
+            if has_newline_in(t.text, t.notes[c].start, t.notes[c].end) { return true }
+        }
+    }
+    if !t.has_naked_left_side(id) { return false }
+    let at = t.left_side(id)
+    while at != 0 {
+        if t.has_leading_own_line_comment(at) { return true }
+        at = t.left_side(at)
+    }
+    false
+}
+
+// ---- Statements without semicolons: `semicolon/semicolon.js` ----
+
+/// `isEligibleForLeadingSemicolon`, but for the option.
+pub fn Tree.can_start_with_semicolon(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.ExpressionStatement { return false }
+    let parent = t.kind(t.parent(id))
+    match t.key(id) {
+        .Body => parent is .Program | .BlockStatement | .StaticBlock | .TSModuleBlock
+        .Consequent => parent == Kind.SwitchCase
+        _ => false
+    }
+}
+
+/// Whether a statement gets a `;` before it, so that it does not go on the one before.
+pub fn Printer.needs_leading_semicolon(p: Printer, t: Tree, id: u32) -> bool { !p.o.semi && t.can_start_with_semicolon(id) && p.needs_asi_protection(t, t.kid(id, .Expression)) }
+
+priv fn Printer.needs_asi_protection(p: Printer, t: Tree, id: u32) -> bool {
+    match t.kind(id) {
+        .TSTypeAssertion | .ArrayExpression | .ArrayPattern | .TemplateLiteral | .RegExpLiteral | .JSXElement | .JSXFragment => { return true }
+        .ArrowFunctionExpression => { if !p.omits_parentheses(t, id) { return true } }
+        .UnaryExpression => { if t.name(id) is "+" | "-" { return true } }
+        _ => {}
+    }
+    if p.needs_parentheses(t, id) { return true }
+    t.has_naked_left_side(id) && p.needs_asi_protection(t, t.left_side(id))
+}
+
+/// `shouldExpressionStatementPrintOwnComments`: the last leading comment is a cast of JSDoc, before
+/// which the `;` goes.
+pub fn Printer.statement_prints_own_comments(p: Printer, t: Tree, id: u32) -> bool {
+    if p.o.semi || !p.needs_leading_semicolon(t, id) { return false }
+    let list = t.get_comments(id, LEADING)
+    if list.len() == 0 { return false }
+    t.is_type_cast_comment(list[list.len() - 1])
+}
+
+/// Whether `word` is in `text` and ends there.
+pub fn has_word(text: str, word: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = std.bytes.find(text, from, text.len(), word)
+        if at >= text.len() { return false }
+        from = at + word.len()
+        if from == text.len() { return true }
+        let c = text.byte(from)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return true }
+    }
+}

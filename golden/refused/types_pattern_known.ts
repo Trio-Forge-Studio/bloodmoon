@@ -18,4 +18,4 @@ const { a } = o; if (o.a) a.size();
 const { a } = o; if (a) o.a.size();
 if (o.a) { const { a } = { ...o }; a.size(); }
 if (o.a) { const { a } = o; print(a.size()); const f = ({ a }: O) => a.size(); }
-if (o.t[0]) { let z: string; [z] = o.t; z.size(); } // missed: an array that is assigned to does not see what is known
+if (o.t[0]) { let z: string; [z] = o.t; z.size(); }

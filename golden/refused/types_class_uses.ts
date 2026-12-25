@@ -25,7 +25,7 @@ if (new Lib("a") instanceof 1) {} if (1 instanceof Lib) {} if ("a" in new Lib("a
 class X { m(): void; } class Y { m(): void; n() {} } class Z { m(): void; m(a: number) {} } class W { constructor(); }
 class X { f(a: number): string; f(a: string): number; f(a: boolean) { return 1; } }
 class X { async f(): number { return 1; } *g(): number { yield 1; } async *h() {} constructor(): X {} }
-class X { static x = this; static y = () => this.z; static z = 1; [this.x] = 1; } class Y { a = super.b; static { super.c; } } // differs: what `this` is in a name is not looked at
+class X { static x = this; static y = () => this.z; static z = 1; [this.x] = 1; } class Y { a = super.b; static { super.c; } }
 class X extends (Lib as any) {} class Y extends (class { p = 1; }) { q = this.p + this.r; } class Z extends Lib<number> {}
 class X { a = 1 b = 2 } 
 class X { "a"; 1; [2]; get; set; static; async; readonly; declare; abstract; }

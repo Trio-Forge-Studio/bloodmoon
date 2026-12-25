@@ -1,0 +1,28 @@
+namespace lint
+
+/// `@typescript-eslint/no-require-imports`: a call of `require`, which in Roblox loads a `ModuleScript`, and
+/// `import a = require("b")`.
+priv fn no_require_imports(mut l: Look, a: syntax.Ast, id: u32) {
+    if a.nodes[id].data is .ImportRequire { name, spec, .. } {
+        if l.flag("allowAsImport", false) { return }
+        // Behind the name there is the `=`, and behind the module the `)`.
+        l.report_at(a.next_from(id, a.next_mark(name) + 1), a.next_mark(spec) + 1, "A `require()` style import is forbidden.", .None)
+        return
+    }
+    if l.is_require(a, id) { l.report(a, id, "A `require()` style import is forbidden.", .None) }
+}
+
+/// `@typescript-eslint/no-var-requires`: a call of `require` whose value goes on. It is the older one of the two.
+priv fn no_var_requires(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .Call { .. }) { return }
+    if !(a.nodes[around(a, id)].data is .Call { .. } | .Member { .. } | .Index { .. } | .New { .. } | .As { .. } | .Decl { .. }) { return }
+    if l.is_require(a, id) { l.report(a, id, "Require statement not part of import statement.", .None) }
+}
+
+/// Whether `id` calls a `require` that the file does not declare.
+priv fn Look.is_require(mut l: Look, a: syntax.Ast, id: u32) -> bool {
+    let .Call { callee, .. } = a.nodes[id].data else { return false }
+    if !is_named(a, bare(a, callee), "require") { return false }
+    l.learn_names(a)
+    l.names.seen_from(l.names.scope_at(a, id), "require") is .None
+}

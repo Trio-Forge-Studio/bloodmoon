@@ -1,0 +1,23 @@
+namespace lint
+
+/// `@typescript-eslint/no-unsafe-call`: a call of an `any`, or of a `Function` that does not say what it takes.
+priv fn no_unsafe_call(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let (called, what, is_new) = match a.nodes[id].data {
+        .Call { callee, .. } => (bare(a, callee), "call of WHAT typed value", false)
+        .New { callee, .. } => (bare(a, callee), "construction of WHAT typed value", true)
+        .Tagged { tag, .. } => (bare(a, tag), "use of WHAT typed template tag", false)
+        _ => { return }
+    }
+    if a.nodes[called].data is .Super { return }
+    let .Some(ty) = type_of(mut c, a, called) else { return }
+    let kind = "an `any`"
+    if ty != check.ANY {
+        if !is_builtin(mut c, a, ty, ["Function"]) || c.news_of(a, ty).len() > 0 { return }
+        for sig in c.calls_of(a, ty) {
+            // `new` is fine with one that returns something.
+            if !is_new || return_of(mut c, a, sig) != check.VOID { return }
+        }
+        kind = "a `Function`"
+    }
+    l.report(a, if is_new { id } else { called }, "Unsafe ${what.replace("WHAT", kind)}.", .None)
+}

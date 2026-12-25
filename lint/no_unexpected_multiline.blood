@@ -1,0 +1,49 @@
+namespace lint
+
+/// `no-unexpected-multiline`: a line that goes on with the one above, and looks as if it did not.
+priv fn no_unexpected_multiline(mut l: Look, a: syntax.Ast, id: u32) {
+    match a.nodes[id].data {
+        .Index { object, opt, .. } => { if !opt { l.break_behind(a, object, "between object and [ of property access") } }
+        .Call { callee, args, opt, .. } => { if !opt && args.len() > 0 { l.break_behind(a, callee, "between function and ( of function call") } }
+        .Tagged { tpl, .. } => {
+            let start = a.nodes[tpl].start
+            if is_line_between(a, tpl, a.nodes[tpl].full, start) { l.report_at(start, start + 1, "Unexpected newline between template tag and template literal.", .None) }
+        }
+        .Binary { op: .Div, left, .. } => {
+            let up = around(a, id)
+            let .Binary { op: .Div, left: outer, .. } = a.nodes[up].data else { return }
+            if bare(a, outer) == id && looks_like_flags(a, id) { l.break_behind(a, left, "between numerator and division operator") }
+        }
+        _ => {}
+    }
+}
+
+/// Reports what goes on behind the expression `id` and the parentheses around it, when it is on another line.
+priv fn Look.break_behind(mut l: Look, a: syntax.Ast, id: u32, what: str) {
+    let (end, next) = past_parens(a, id)
+    if is_line_between(a, id, end, next) { l.report_at(next, next + 1, "Unexpected newline $what.", .None) }
+}
+
+/// Where the expression `id` ends with the parentheses around it, and where the next mark is.
+priv fn past_parens(a: syntax.Ast, id: u32) -> (u32, u32) {
+    let text = a.files[a.file_of(id)].text
+    let end = a.nodes[id].end
+    let next = a.next_from(id, end)
+    while syntax.byte_at(text, next.to_u64()) == ')' {
+        end = next + 1
+        next = a.next_from(id, end)
+    }
+    (end, next)
+}
+
+/// Whether a line ends in the bytes `from..to` of the file of `id`.
+priv fn is_line_between(a: syntax.Ast, id: u32, from: u32, to: u32) -> bool { a.files[a.file_of(id)].text[from..to].contains("\n") }
+
+/// Whether what stands behind the `/` behind `id` could be the flags of a regular expression.
+priv fn looks_like_flags(a: syntax.Ast, id: u32) -> bool {
+    let text = a.files[a.file_of(id)].text
+    let from = past_parens(a, id).1.to_u64() + 1
+    let at = from
+    while syntax.byte_at(text, at) is 'd' | 'g' | 'i' | 'm' | 's' | 'u' | 'v' | 'y' { at += 1 }
+    at > from && !syntax.is_word_part(syntax.byte_at(text, at)) && syntax.byte_at(text, at) != '\\'
+}

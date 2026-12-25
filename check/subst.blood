@@ -22,6 +22,8 @@ pub struct Ops {
     pub outer: Map<u32, Vec<u32>> = Map.new()
     /// By alias: its type, before its arguments are known.
     pub bodies: Map<u32, u32> = Map.new()
+    /// The aliases that lead to themselves, which take no arguments for that.
+    pub circles: Set<u32> = Set.new()
     /// By type node of an operator: its type, before anything is put in.
     pub written: Map<u32, u32> = Map.new()
     pub conds: Map<u32, CondRoot> = Map.new()
@@ -104,18 +106,28 @@ pub struct Ops {
     /// By class or interface with its arguments: its properties, with their types and without.
     pub props: Map<u32, Vec<Prop>> = Map.new()
     pub names: Map<u32, Vec<Prop>> = Map.new()
+    /// By intersection: what it is once its members are what they are bound to.
+    pub apparents: Map<u32, u32> = Map.new()
     /// By the type of a `typeof f<string>`: where that is written.
     pub queries: Map<u32, u32> = Map.new()
     /// By what an element named in `JSX.IntrinsicElements` takes and is: the type of what makes it.
     pub makers: Map<(u32, u32), u32> = Map.new()
     /// By symbol: whether it is a class or an interface that is read only once.
     pub once: Map<u32, bool> = Map.new()
+    /// The mapped types whose keys are being worked out, and whether those lead back to them.
+    pub rooting: Vec<(u32, bool)> = []
+    /// How often an evaluation went on forever.
+    pub too_deep: u64 = 0
     /// How many members of mapped types are being worked out.
     pub mapping: u64 = 0
     /// By the type of a method: the symbol of the type that puts off its signatures.
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// How many members of mapped types needed their own type.
+    pub selves: u64 = 0
+    /// Whether such a member is being told of.
+    pub telling: bool = false
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -129,6 +141,7 @@ const MAX_FILLED: u64 = 5000
 
 /// Reports the evaluation that goes on forever.
 pub fn Checker.too_deep(mut c: Checker) -> u32 {
+    c.ops.too_deep += 1
     c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
     ANY
 }
@@ -266,6 +279,8 @@ priv fn Checker.look_ahead(mut c: Checker, a: syntax.Ast, own: Vec<u32>, mut fro
         let .Param { sym, name, .. } = c.t.kinds[news[i]].clone() else { continue }
         let limit = c.subst(a, c.limit_of(a, news[i]) ?? UNKNOWN, full, twins)
         c.t.kinds[twin] = .Param { sym, name, bound: .Some(limit) }
+        c.ops.apparents = Map.new()
+        c.t.crossings = Map.new()
     }
     for t in twins.slice(to.len(), twins.len()) { let _ = c.ops.bounds.remove(t) }
     from = full
@@ -359,7 +374,7 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
 
 /// Collects what `id` refers to: type parameters by symbol, and whether it says `this` or
 /// `typeof`, which may use any of them.
-priv fn Checker.uses(c: Checker, a: syntax.Ast, id: u32, mut syms: Set<u32>, mut this: bool, mut all: bool) {
+pub fn Checker.uses(c: Checker, a: syntax.Ast, id: u32, mut syms: Set<u32>, mut this: bool, mut all: bool) {
     match a.nodes[id].data {
         .TName { .. } | .TQualified { .. } => {
             let sym = c.b.of[id]
@@ -493,8 +508,8 @@ priv fn Checker.may_be_alias(c: Checker, a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-/// Whether the arguments of the array, tuple or interface at `id` must wait, because the
-/// alias being worked out may be among them.
+/// Whether the arguments of the array, tuple or interface at `id` must wait: an alias is declared
+/// as it, or the one being worked out may be among them.
 pub fn Checker.must_delay(c: Checker, a: syntax.Ast, id: u32) -> bool {
     let at = a.parent(id)
     loop {
@@ -506,10 +521,23 @@ pub fn Checker.must_delay(c: Checker, a: syntax.Ast, id: u32) -> bool {
         at = a.parent(at)
     }
     if spreads_type(a, id) { return false }
+    if c.is_aliased(a, id) { return true }
     for child in a.children(id) {
         if c.may_be_alias(a, child) { return true }
     }
     false
+}
+
+/// Whether an alias is declared as the array, tuple or interface at `id`, which it then names.
+pub fn Checker.is_aliased(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = a.parent(id)
+    while a.nodes[at].data is .TParen(_) | .TReadonly(_) { at = a.parent(at) }
+    if !(a.nodes[at].data is .Alias { .. }) { return false }
+    match a.nodes[id].data {
+        .TArray(_) | .TTuple(_) | .TReadonly(_) => true
+        .TName { .. } | .TQualified { .. } => c.names_members(a, id) || names_function(a, c.b, id)
+        _ => false
+    }
 }
 
 /// Whether a tuple type spreads something that is not written as an array: its elements are
@@ -545,6 +573,8 @@ pub fn Checker.delay(mut c: Checker, a: syntax.Ast, node: u32, args: Vec<u32>) -
         // It leads back to itself, so it stays a type of its own.
         let _ = c.ops.again.insert(made.0)
     }
+    // What an alias is declared as is a type of its own, which has the name.
+    if c.is_aliased(a, node) { return made.0 }
     let .Some(known) = c.ops.known.lookup(made.0) else { return made.0 }
     // `keyof A | keyof B` reaches a conditional type inside it as one union once both are
     // known, and not one after the other, which would order its types otherwise.
@@ -586,7 +616,8 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     c.ops.nested -= 1
     c.ops.depth = depth
     c.t.kinds[id] = c.t.kinds[ty].clone()
-    if c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
+    // One that an alias is declared as gets the name of that alias.
+    if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
     if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
     c.ops.written_as.insert(ty, held.0)
 }
@@ -650,12 +681,16 @@ pub fn Checker.end_compare(mut c: Checker, aside: SetAside) {
 pub fn Checker.alias_body(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, ty: u32) -> u32 {
     if c.ops.bodies.lookup(sym) is .Some(body) { return body }
     let decl = c.b.syms[sym].decls[0]
-    if !c.ask(decl) { return ANY }
+    if !c.ask(decl) {
+        let _ = c.ops.circles.insert(sym)
+        return ANY
+    }
     c.ops.open += 1
     let body = c.type_node(a, ty)
     c.ops.open -= 1
     if !c.answered() {
         if !c.is_lib(decl) { c.circle(decl, 2456, "Type alias '${c.b.syms[sym].name}' circularly references itself.") }
+        let _ = c.ops.circles.insert(sym)
         body = ANY
     }
     let formal = c.formal(a, sym)
@@ -687,12 +722,30 @@ pub fn Checker.written(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
 /// Whether the name at `id` stands for a type with members, whose arguments may wait.
 pub fn Checker.names_members(c: Checker, a: syntax.Ast, id: u32) -> bool {
     let sym = c.b.of[id]
-    if sym == NO_SYM || a.children(id).len() == 0 { return false }
+    if sym == NO_SYM { return false }
+    match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } if args.len() > 0 => {}
+        _ => { return false }
+    }
     match a.nodes[c.b.syms[sym].decls[0]].data {
         .Interface { .. } | .Class { .. } => true
         .Alias { ty, .. } => a.nodes[ty].data is .TObject(_)
         _ => false
     }
+}
+
+/// Whether the name at `id` stands for a function type, with arguments.
+pub fn names_function(a: syntax.Ast, b: Bound, id: u32) -> bool {
+    let sym = b.of[id]
+    let is_given = match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } => args.len() > 0
+        _ => false
+    }
+    if sym == NO_SYM || !is_given { return false }
+    let .Alias { ty, .. } = a.nodes[b.syms[sym].decls[0]].data else { return false }
+    let at = ty
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    a.nodes[at].data is .TFunc(_) | .TNew { .. }
 }
 
 /// Delays the type at `id`, for the type parameters around it as they stand.

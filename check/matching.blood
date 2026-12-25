@@ -171,8 +171,9 @@ priv fn Checker.tells_some(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 }
 
 /// Whether the two are the same type, or a literal and its primitive.
-priv fn Checker.same_or_base(c: Checker, s: u32, t: u32) -> bool {
-    s == t || (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
+priv fn Checker.same_or_base(mut c: Checker, s: u32, t: u32) -> bool {
+    // A callback that returns `"none"` has just written it.
+    c.t.regular(s) == c.t.regular(t) || (t == STR && c.t.kinds[s] is .StrLit { .. }) || (t == NUM && c.t.kinds[s] is .NumLit { .. }) || (t == BIGINT && c.t.kinds[s] is .BigLit { .. })
 }
 
 /// Whether the two are written as the same generic type.
@@ -309,7 +310,10 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         } else if source == STR || c.t.parts(source).all({ p => c.t.is_unit(p) }) {
             let empty = Shape {}
             for p in c.t.parts(source) {
-                if c.key_from(p) is .Some(k) { empty.props.push(Prop { name: k.0, ty: ANY, opt: false, decl: 0, key: k.1 }) }
+                // TypeScript only looks at strings, and goes by the name of an enum's member.
+                let .StrLit { value, .. } = c.t.plain(p) else { continue }
+                let key: u32 = if c.name_in_enum(a, p) is .Some(own) { c.t.str_lit(own, false) } else { 0 }
+                empty.props.push(Prop { name: value, ty: ANY, opt: false, decl: 0, key })
             }
             if source == STR { empty.str_index = .Some(DEFINED) }
             let held = c.t.object(move empty)
@@ -684,7 +688,7 @@ priv fn Checker.match_mapped(mut c: Checker, a: syntax.Ast, source: u32, target:
         }
         .Param { bound, .. } => {
             // The `...rest` of a pattern gives no key.
-            let is_pattern = c.t.kinds[source] is .Object(shape) && c.t.shapes[shape].pattern
+            let is_pattern = c.t.kinds[source] is .Object(shape) && (c.t.shapes[shape].pattern || c.t.shapes[shape].was_pattern)
             let named = if is_pattern { c.t.union([c.key_type(p) for p in c.key_names(a, source)]) } else { c.keyof(a, source) }
             c.match_with(a, named, keys, KEYS, mut m)
             if bound is .Some(b) && c.match_mapped(a, source, target, b, mut m) { return true }
@@ -946,8 +950,11 @@ priv fn Checker.match_sig(mut c: Checker, a: syntax.Ast, mine: u32, wanted: u32,
         c.match_in(a, h.ty, g.ty, mut m)
         return
     }
-    let mine_ret = c.ret_of(a, mine)
     let wanted_ret = c.ret_of(a, wanted)
+    // Nothing asks what a callback returns where that tells nothing. Its body may use what the
+    // call gives: `const c = event.Connect((n: number) => c.Disconnect())`.
+    if !c.t.mentions(wanted_ret, m.params) { return }
+    let mine_ret = c.ret_of(a, mine)
     c.match_in(a, mine_ret, wanted_ret, mut m)
 }
 
@@ -1039,7 +1046,8 @@ pub fn Checker.rest_from(mut c: Checker, a: syntax.Ast, list: Vec<SigParam>, fro
     for i in from..n {
         types.push(if list[i].opt && i < least { c.t.union([list[i].ty, UNDEFINED]) } else { list[i].ty })
         form.flags.push(if list[i].rest { Elem.Variadic } else if i < least { Elem.Req } else { Elem.Opt })
-        form.names.push(list[i].name.clone())
+        // A pattern gives its place no name.
+        form.names.push(if list[i].name.starts_with("{") || list[i].name.starts_with("[") { "" } else { list[i].name.clone() })
     }
     c.tuple_type(a, types, form)
 }

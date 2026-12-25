@@ -1,0 +1,124 @@
+namespace place.files
+
+// The `.csv` of a `LocalizationTable`. Its columns are `Key`, `Source`, `Context` and `Example`, and
+// every other one is a language.
+
+struct Entry {
+    key: str = ""
+    source: str = ""
+    context: str = ""
+    example: str = ""
+    /// Languages with their texts.
+    values: Vec<(str, str)> = []
+}
+
+/// The `Contents` of the `LocalizationTable` that a `.csv` becomes.
+pub fn table_of(text: str) -> str fails { place.Wrong } {
+    let bytes: [u8] = text
+    let at: u64 = if bytes.starts_with("\u{feff}") { 3 } else { 0 }
+    let columns = read_row(bytes, mut at)
+    let entries: Vec<Entry> = []
+    while at < bytes.len {
+        let from = at
+        let row = read_row(bytes, mut at)
+        if row.len() == 0 { break }
+        if row.len() != columns.len() {
+            fail place.Wrong { text: "line ${line_at(bytes, from)}: there are ${row.len()} fields, and ${columns.len()} columns" }
+        }
+        let e = Entry {}
+        for i in 0..row.len() { e.take(columns[i], row[i]) }
+        if e.key != "" || e.source != "" { entries.push(move e) }
+    }
+    entries.sort_by { a, b => a.key.cmp(b.key).then(a.source.cmp(b.source)) }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    for i in 0..entries.len() {
+        if i > 0 { out.push_str(",") }
+        entries[i].put(mut out)
+    }
+    out.push_byte(']')
+    out.into_str() ?? ""
+}
+
+priv fn Entry.take(mut e: Entry, column: str, field: str) {
+    if column == "" || field == "" { return }
+    match column {
+        "Key" => e.key = field.clone()
+        "Source" => e.source = field.clone()
+        "Context" => e.context = field.clone()
+        "Example" => e.example = field.clone()
+        _ => {
+            for v in mut e.values {
+                if v.0 == column {
+                    v.1 = field.clone()
+                    return
+                }
+            }
+            e.values.push((column.clone(), field.clone()))
+        }
+    }
+}
+
+priv fn Entry.put(e: Entry, mut out: std.bytes.Bytes) {
+    out.push_str("{")
+    put_field(mut out, "context", e.context)
+    put_field(mut out, "example", e.example)
+    put_field(mut out, "key", e.key)
+    put_field(mut out, "source", e.source)
+    out.push_str("\"values\":{")
+    let order: Vec<u64> = [i for i in 0..e.values.len()]
+    order.sort_by { a, b => e.values[a].0.cmp(e.values[b].0) }
+    for i in 0..order.len() {
+        if i > 0 { out.push_str(",") }
+        std.json.push_str(mut out, e.values[order[i]].0)
+        out.push_str(":")
+        std.json.push_str(mut out, e.values[order[i]].1)
+    }
+    out.push_str("}}")
+}
+
+priv fn put_field(mut out: std.bytes.Bytes, name: str, text: str) {
+    if text == "" { return }
+    std.json.push_str(mut out, name)
+    out.push_str(":")
+    std.json.push_str(mut out, text)
+    out.push_str(",")
+}
+
+priv fn line_at(bytes: [u8], at: u64) -> u64 {
+    let line: u64 = 1
+    for b in bytes[..at] {
+        if b == '\n' { line += 1 }
+    }
+    line
+}
+
+/// The fields of the next row that has any. Quotes count at the beginning of a field only, and what stands
+/// after their end belongs to the field.
+priv fn read_row(bytes: [u8], mut at: u64) -> Vec<str> {
+    let fields: Vec<str> = []
+    while at < bytes.len && (bytes[at] == '\n' || bytes[at] == '\r') { at += 1 }
+    if at == bytes.len { return fields }
+    loop {
+        let field = std.bytes.Bytes.new()
+        if at < bytes.len && bytes[at] == '"' {
+            at += 1
+            loop {
+                let to = std.bytes.find_byte(bytes, at, bytes.len, '"')
+                field.push_bytes(bytes[at..to])
+                at = std.num.min(to + 1, bytes.len)
+                if at == bytes.len || bytes[at] != '"' { break }
+                field.push_byte('"')
+                at += 1
+            }
+        }
+        let to = std.bytes.find_byte3(bytes, at, bytes.len, ',', '\n', '\r')
+        field.push_bytes(bytes[at..to])
+        at = to
+        fields.push(field.into_str() ?? "")
+        if to == bytes.len || bytes[to] != ',' { break }
+        at += 1
+    }
+    if at < bytes.len { at += 1 }
+    fields
+}

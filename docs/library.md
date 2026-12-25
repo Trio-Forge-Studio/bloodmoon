@@ -1,0 +1,462 @@
+# The library: design
+
+Status: a design. Nothing here is built and nothing is released. The names and paths, and what is said under
+[Only what is used](#only-what-is-used), are decided; the rest can still change.
+
+The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
+straight from `bloodmoon`, and each larger subject has a path. A game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
+
+```ts
+import { is, match } from "bloodmoon";
+import { stream } from "bloodmoon/maths/random";
+import { catmullRom } from "bloodmoon/maths/spline/catmull-rom";
+import { toServer } from "bloodmoon/networking";
+```
+
+## Names and paths
+
+We tried such paths on a small project:
+
+| With | Result |
+|---|---|
+| TypeScript 5.9.3 | Finds them. The setting roblox-ts requires, `"moduleResolution": "Node"`, ignores `exports`, so each path is a real file of the package |
+| VS Code, by asking its TypeScript server | Offers the import while you type. While nothing imports `bloodmoon` yet, only if the package is in `dependencies` rather than `devDependencies` |
+| Rojo 7.8.1 | Builds the place, both for `bloodmoon` itself and for the paths under it, with no change to the project file. Its script found both when run in Lune |
+
+The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`. 100 of 110 public games already have
+`include` in their Rojo project.
+
+**Where a new thing goes:**
+
+- **Straight from `bloodmoon`** when code of any subject may need it, and its name alone says what it does. It costs nothing to
+  have it there, as only what is used gets into the game.
+- **Under a path** when it belongs to a subject that somebody goes looking for, and that has several functions which belong together:
+  `bloodmoon/maths/…`, `bloodmoon/networking`.
+- There is no `bloodmoon/std` or `utils`. So there is one place to look.
+- A name in the root must be free: one that roblox-ts accepts, and that public projects do not give to functions of their own.
+
+Still open: a project built as a package has no `include`, so its library code needs another place.
+
+## The map
+
+We searched 151 public projects for what they write themselves. These are text searches, so approximate.
+
+| Path | What is in it | What we found |
+|---|---|---|
+| `bloodmoon/maths/random` | Streams that replay, picks, weights, shuffles, distributions, noise | 58 projects draw random numbers; 22 write `list[random index]` by hand |
+| `bloodmoon/maths/spline/<kind>` | One path for each kind of curve: `catmull-rom`, `bezier`, `rounded` | 7 projects: few |
+| `bloodmoon/maths` | `roundTo`, `moveTowards`, and `damp`, a smoothing that does not depend on the frame rate | 27 round by hand, 14 write the smoothing |
+| `bloodmoon/networking` | Messages, requests, limits | 80 use remotes |
+
+And straight from `bloodmoon`:
+
+| Name | What it does | What we found |
+|---|---|---|
+| `is<Save>(value)` | Says whether a value has a type, and narrows it | 91 check types by hand or with `t` |
+| `match(value, cases)` | Gives one value for each case, and wants every case | 38 compare a tag with `===` |
+| `toBuffer<Save>(value)` | Packs a value into a `buffer` | 26 pack data |
+| `fromBuffer<Save>(data)` | Reads it back, or gives `undefined` | |
+| `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32` | Types: numbers that take fewer bytes when packed | |
+| `Between<u8, 0, 100>`, `Max<Array<T>, 20>`, `AnyNumber` | Types: limits that `is`, `fromBuffer` and networking check | |
+
+**Are these names free?** In the 151 projects:
+
+- `is`, `toBuffer`, `fromBuffer` and the limits: nobody has a function, variable or type of these names. One project imports number types such as `u8`, from a serializer.
+- `match`: 8 have a local variable of that name, mostly for a text search, which does no harm. 2 import a `match` from a pattern package, and
+  would keep that one or rename one of the two.
+- **Not `pack` and `unpack`:** roblox-ts refuses any variable or import named `unpack`, because its own Luau needs that name. `toBuffer` and
+  `fromBuffer` also say what comes out.
+
+Later perhaps `compactNumber` (`1.2K`) and `clockTime` (`03:25`), which 20 projects write themselves. Not `formatNumber` and `formatTime`, which
+are the names projects give to their own.
+
+`math.lerp` and `math.map` are in Luau already, so we add neither, though about 40 projects still write a lerp out.
+
+Left out, because good packages exist and are widely used: signals, cleaning up, springs, interfaces and their state, saved
+data, entity systems.
+
+## `bloodmoon/maths/random`
+
+Every draw comes from a stream. The same seed and names give the same draws, on every machine and after every update of
+Roblox.
+
+```ts
+import { pity, restore, stream } from "bloodmoon/maths/random";
+
+const loot = stream(worldSeed, "loot");
+const trees = stream(worldSeed, "trees", x, z);        // one for each square of a map
+
+loot.integer(1, 6);
+loot.chance(0.25);
+loot.pick(names);
+loot.sample(names, 3);                                 // three different ones
+loot.shuffle(deck);
+const prize = loot.weighted({ common: 70, rare: 25, legendary: 5 });
+const enemy = loot.weighted(enemies, e => e.weight);
+const nextPiece = loot.bag(["I", "O", "T", "S", "Z"]); // each once, in a new order, then again
+trees.normal(12, 2);                                   // a height around 12
+trees.inDisk(50);                                      // also onSphere() and inCone(direction, angle)
+
+const state = loot.save();                             // four numbers, which a DataStore can keep
+const again = restore(state);                          // goes on where it stopped
+```
+
+Weights written in place cost no table. The compiler writes them out:
+
+```lua
+local n = random.integer(loot, 1, 100)
+local prize = if n <= 70 then "common" elseif n <= 95 then "rare" else "legendary"
+```
+
+### Bad luck protection
+
+```ts
+const legendary = pity({ chance: 0.01, sureOn: 100 });
+legendary.odds;                                        // 0.0158
+const won = legendary.roll(loot, data.misses);
+data.misses = won ? 0 : data.misses + 1;
+```
+
+A chance of 1 % with a sure hit on the 100th try is really 1.58 %, and 5 % with a sure hit on the 20th is 7.8 %. Roblox
+wants the real odds shown for random items that are paid for, so `odds` gives them.
+
+### Noise
+
+`noise(trees, x, z)` builds on Roblox's `math.noise`, which has no seed, and takes its offsets from the stream. `octaves` adds
+finer layers. Our own noise with a seed was 1.5 to 15 times slower, so it waits. `math.noise` repeats every 256 units, and all
+seeds look at the same field in different places.
+
+### Why not Roblox's own
+
+| | `Random`, `math.random` | Ours |
+|---|---|---|
+| Save where a stream stands | No | Yes |
+| Several streams from one seed | You choose the seeds | By name |
+| Neighbouring seeds | With `math.randomseed`, the first dice of seeds `n` and `n + 3` are related | No relation found |
+| Large ranges | `math.random(3 * 2^29) % 3` gives 25, 37.5 and 37.5 % | Even |
+| The same draws after an update | Not promised | Kept: a better method gets a new name |
+| Speed of one number | 1 | 0.9 in native code, 4.9 otherwise |
+
+The `math.random` figures come from Luau in Lune 0.11.2. In Roblox itself we measured nothing yet, `Random` included.
+
+- **The generator is sfc32,** which is public domain. What our Luau code makes of it passed 16 GB of the PractRand tests. Streams
+  from neighbouring seeds passed 4 GB, and from similar names 512 MB. That
+  is because seed and names are mixed well before the first draw: two other good generators, given neighbouring numbers without
+  that, failed at 16 MB.
+- **What that speed means:** without native code, one number took 0.3 microseconds here, and shuffling 52 cards 24.
+- **A table walked with `pairs` has no fixed order,** so `weighted` takes a list or weights written in place, never a table made
+  at run time.
+- **`normal` must not lean on `math.log`,** whose last digit can differ between machines. We would bring our own, which costs 27 % more.
+
+### What a client must not guess
+
+None of this is made for secrets. From enough draws, somebody can work out the next ones, and a small seed can be found by
+trying them all.
+
+- Draw what matters on the server, and never send its seed or its state.
+- Give what players can see another seed, not only another name.
+
+Later, if asked for: a secure stream, at about four times the cost, and more distributions.
+
+## `bloodmoon/maths/spline`
+
+A curve is made once from its points. After that, everything is said in studs along it, so speed is constant in the bends too.
+
+```ts
+import { catmullRom } from "bloodmoon/maths/spline/catmull-rom";
+
+// a cart on a track
+const track = catmullRom([a, b, c, d]);
+RunService.Heartbeat.Connect(dt => {
+	travelled += 30 * dt;
+	cart.CFrame = track.cframeAt(travelled);
+});
+
+// a closed race track, with cars that lean into the bends
+const circuit = catmullRom(corners, { closed: true });
+const bank = circuit.bank({ speed: 100, most: math.rad(30), over: 20 });
+car.CFrame = circuit.cframeAt(travelled, bank.at(travelled));
+const lap = circuit.nearestAround(car.Position, travelled) / circuit.length;
+
+// a rope whose points move every frame
+rope.move(knots);
+parts.forEach((part, i) => (part.Position = rope.positionAt(i * gap)));
+```
+```lua
+cart.CFrame = spline.cframeAt(track, travelled)
+```
+
+| Path | Goes through its points | For | When |
+|---|---|---|---|
+| `…/spline/catmull-rom` | Yes | Tracks, patrols, cameras | First |
+| `…/spline/bezier` | The ends of each piece, with handles between | Paths drawn by hand, throws | First |
+| `…/spline/rounded` | No, it rounds the corners | Roads, tower defence | First |
+| `…/spline/hermite` | Yes, with a speed at each | One move from here to there | Next |
+| `…/spline/b-spline` | No, it passes near | Very smooth cameras | Next |
+
+Inside, all of them are the same kind of piece. So a new kind is only a few lines, and all have the same functions:
+
+| Function | What it gives |
+|---|---|
+| `length`, `positionAt(studs)`, `directionAt(studs)` | |
+| `cframeAt(studs, roll?)` | Looks ahead and stays level, as `CFrame.lookAt` does |
+| `carriedCFrameAt(studs, roll?)` | Turns with the curve, for loops and vertical stretches, where a level one jumps by up to half a turn |
+| `nearest(point)` | The nearest place on the curve, in studs |
+| `nearestAround(point, studs)` | The same, but only around a known place. For laps: where a track crosses itself, `nearest` jumped to the other branch in 10 of 317 frames, this one never. In very sharp hairpins it lost the car once in 214 |
+| `bank({ speed, most, over })` | How far to lean at each place |
+| `move(points)` | New points in the same curve |
+
+Past its end an open curve stops, and a closed one goes round. Fewer than two points, or a point that is not a number, is an error at
+the start that names it.
+
+**How exact:** against a slow and very fine sum, the place was wrong by less than 0.00001 studs on ordinary tracks, and by at most
+0.04 on tracks with hairpins. `nearest` was right for all 600 points we tried on each of three curves, within 0.01 studs.
+
+**What it costs,** in Lune with Luau's own `vector`, which is nearest to Roblox. Making the `CFrame` and setting it on a part come on top, and we could
+not measure them:
+
+| Each frame | Microseconds | Of a frame at 60 a second |
+|---|---|---|
+| 1 follower | 0.8 | 0.005 % |
+| 100 followers | 82 | 0.5 % |
+| 1,000 followers | 837 | 5 % |
+| One `nearest` on 64 pieces | 7 | 0.04 % |
+| A rope of 16 moving points, with lengths and frames | 50 | 0.3 % |
+
+## `bloodmoon/networking`
+
+A message is a type. Both sides import it from a shared file.
+
+```ts
+// shared/net.ts
+import type { u16, u8 } from "bloodmoon";
+import { request, toClient, toServer } from "bloodmoon/networking";
+
+export const shoot = toServer<{ target: u16; aim: Vector3 }>({ perSecond: 20 });
+export const enemies = toClient<Array<{ id: u16; position: Vector3; health: u8 }>>({ unreliable: true });
+export const buy = request<{ item: "sword" | "bow" | "shield" }, { bought: boolean; coins: number }>();
+```
+```ts
+// client
+shoot.send({ target: npc.id, aim });
+const { bought } = await buy.ask({ item: "sword" });
+enemies.on(list => list.forEach(draw));
+
+// server
+shoot.on((player, { target, aim }) => …);
+buy.answer((player, { item }) => sell(player, item));
+enemies.sendAll(list);     // also send(player, list)
+```
+
+The compiler writes how each message is packed, and how it is read and checked. For `shoot`, shortened:
+
+```lua
+local function write(value)
+	local target, aim = value.target, value.aim
+	if target % 1 ~= 0 or target < 0 or target > 65535 then
+		error(`target: {target} does not fit in u16`, 2)
+	end
+	local at = room(15)
+	buffer.writeu8(out, at, 1)                 -- which message it is
+	buffer.writeu16(out, at + 1, target)
+	buffer.writef32(out, at + 3, aim.X)        -- then aim.Y and aim.Z
+end
+
+local function read(b, at, len)
+	if at + 14 > len then bad("too short") end
+	local x, y, z = buffer.readf32(b, at + 2), …
+	if x - x ~= 0 or … then bad("not a finite number") end
+	return { target = buffer.readu16(b, at), aim = Vector3.new(x, y, z) }, at + 14
+end
+```
+
+### What it does
+
+- **One call for each frame.** All messages of a frame travel in one buffer, in the order they were sent. Roblox
+  limits how often a client may call, so ten calls for ten messages would soon be too many.
+- **The size is in the type.** `number` takes 8 bytes, `u8` one, `u16` two, `f32` four. To TypeScript they are all
+  ordinary numbers. `Between<u8, 0, 100>` also checks the range.
+- **A value that does not fit is an error where it is sent,** and nothing of that message goes out.
+- **Requests** have a time limit, 10 seconds if you say nothing. The promise is rejected with the reason: no answer in
+  time, too many, or an error on the server. Only clients ask: a cheater need never answer a server.
+- **Unreliable messages** are kept under the 1,000 bytes above which Roblox drops them. One that cannot fit is an error.
+- **Instances** go beside the buffer, as Roblox requires, and their class is checked.
+- **Something that cannot be sent,** such as a function, is a compile error.
+
+### Against a cheater
+
+| What arrives | What happens |
+|---|---|
+| Not a buffer, cut short, unknown message or unknown choice | Dropped |
+| `NaN` or infinity, also inside a `Vector3` | Dropped, unless the type is `AnyNumber` |
+| A list that claims more entries than there are bytes | Dropped before a table is made for it |
+| A text or list longer than 1,000, or than `Max<Array<T>, 20>` says | Dropped |
+| More than `perSecond` | Dropped. Each player is counted alone |
+
+One bad message drops all that came in the same call. Nobody is kicked: `onRefused((player, reason) => …)` tells the game,
+and the game decides.
+
+No library can check the rules of the game. `{ damage: 255 }` is a good `u8`, so let the client say where it aimed,
+and work out the damage on the server.
+
+### Compared with others
+
+Bytes of content, and calls of a remote in brackets. We ran each library in Lune 0.11.2 with stand-ins for Roblox, not in Roblox
+itself. Ours is a trial written by hand, as the compiler would write it.
+
+| Message | RemoteEvent, Flamework 1.3.2 | Tether 1.4.21 | ByteNet 0.4.3 | Zap 0.6.29, Blink 0.18.9 | Ours |
+|---|---|---|---|---|---|
+| `shoot` | tables (1) | 15 (1) | 15 (1) | 15 (1) | 15 (1) |
+| `item`, one of three | tables (1) | 2 (1) | 6 (1) | 2 (1) | 2 (1) |
+| 20 `enemies` to everyone | tables (1) | 305 (1) | 303 (1) | 303 (1 for each player) | 303 (1) |
+| An 8-letter name with the note "hey" | tables (1) | 21 (1) | 17 (1) | 17 (1) | 17 (1) |
+| Ten `shoot` in one frame | tables (10) | 150 (1) | 150 (1) | 150 (1) | 150 (1) |
+
+- **Ours is not smaller than the best of them.** Zap, Blink and ByteNet reach the same sizes. What we would add is that
+  a message is a plain TypeScript type. Zap and Blink have a language of their own for messages, and a generator to run.
+- **Flamework** has the requests that ours follow. It sends whole tables, one call for each message.
+- **Tether** is the closest in how it reads. It sends one or two buffers for each message, with some text beside them.
+- We could not measure what Roblox itself adds or compresses, nor the speed in Roblox.
+
+### Different versions of client and server
+
+A client gets its code from the server it joins, so both normally have the same messages. They can differ in Studio, when only a part
+was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
+says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
+
+## `is`, `toBuffer` and `fromBuffer`
+
+They check and pack from a type. Networking uses the same packing and the same checks underneath; there is no second one.
+
+```ts
+import { fromBuffer, is, toBuffer, type u16, type u8 } from "bloodmoon";
+
+interface Save { coins: u16; level: u8; items: Array<string> }
+
+const data: unknown = HttpService.JSONDecode(answer);
+if (is<Save>(data)) print(data.coins);           // data is a Save here
+
+const packed = toBuffer<Save>(save);
+const again = fromBuffer<Save>(packed);          // Save, or undefined
+```
+
+A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `fromBuffer` gives `undefined` when it is another
+one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
+We have not tried keeping such a buffer in a DataStore yet.
+
+## `match`, and the other macros
+
+`match` gives one value for each case. The compiler turns it into a plain `if`, and nothing is left to load.
+
+```ts
+import { match } from "bloodmoon";
+
+const speed = match(state, { idle: 0, walk: 16, run: 24 });
+const area = match(shape, "kind", {
+	circle: s => math.pi * s.r ** 2,
+	box: s => s.w * s.h,
+});
+```
+```lua
+local speed = if state == "idle" then 0 elseif state == "walk" then 16 elseif state == "run" then 24 else error(`match: no case for {state}`)
+local area = if shape.kind == "circle" then math.pi * shape.r ^ 2 elseif shape.kind == "box" then shape.w * shape.h else error(`match: no case for {shape.kind}`)
+```
+
+A missing case is a type error, so the editor shows it. `_` gives a default. The `error` at the end stays, for values
+that come from outside.
+
+This comes from the older design of a package named `sugar` (#104), which this one replaces. Its rules now hold for the
+whole library:
+
+1. It is valid TypeScript, and the types carry the rules.
+2. A program that does not use it compiles as before, byte for byte.
+3. What the compiler writes in place reads like what a person would write.
+4. A macro has a plain twin: the same program in ordinary TypeScript, which compiles to the same Luau. That
+   defines the macro and tests it. What TypeScript cannot say, such as the packing of a message, is tested by running it.
+5. What it does not support is an error at its place, never a guess.
+
+| From the older design | Now | Why |
+|---|---|---|
+| `$match` | `match`, straight from `bloodmoon` | An import from `bloodmoon` already says that the compiler handles it, so the `$` can go |
+| `$native`, `$defer`, `$dbg` | Not in the first version | 2 of 151 projects ask for native code; 24 use `finally`, which does what `$defer` would |
+| `sum`, `groupBy`, `partition`, `minBy`, `maxBy` on arrays | Not in the first version | 20 projects add up with `reduce`; 2 call one of the others |
+| `--strict`, two errors for traps of Luau | Belongs to `bloodmoon lint` | They are rules about code, and need no library |
+
+## Only what is used
+
+### In our library: function by function
+
+Decided: a game holds only the functions of our library that it uses. A game that calls `stream` and `shuffle` gets a file with those two functions, and what they need themselves:
+
+```ts
+import { stream } from "bloodmoon/maths/random";
+
+const deck = stream(seed, "deck");
+deck.shuffle(cards);
+```
+```lua
+-- include/bloodmoon/maths/random.luau, written by the compiler
+local function stream(seed, name) … end
+local function shuffle(rng, list) … end
+return { stream = stream, shuffle = shuffle }
+```
+
+This is safe for our library because we write it, under three rules:
+
+- A module only declares functions. It does nothing when it is loaded.
+- A method such as `deck.shuffle(cards)` becomes a call of a function, `random.shuffle(deck, cards)`, as
+  roblox-ts does for the methods of arrays. So the compiler sees every use. `deck[name]()` is an error.
+- The client and the server share one file, which holds what either of them uses.
+
+### In the whole game: a report, never a removal
+
+Decided: Bloodmoon removes nothing from a game. A command names the installed packages that nothing uses, much as
+[knip](https://knip.dev) does for JavaScript, and the author decides:
+
+```
+$ bloodmoon unused
+Packages in the game that nothing imports (1)
+  @rbxts/react-vendor   package.json:14   2.0 MB   only stories lead to it
+
+Modules loaded by a path that is worked out at run time, look there first (3)
+  src/shared/util/loader-utils/index.ts:4
+  @rbxts/cmdr
+  @rbxts/lunit
+```
+
+The files a build writes stay those of roblox-ts.
+
+**Why packages.** We followed our benchmark game and five public games from the scripts that Roblox starts, through every import. This is
+what nothing reaches, in KB of Luau:
+
+| Game | Its own code | not reached | Packages | not reached |
+|---|---|---|---|---|
+| benchmark, plain | 476 | 2 | 1,909 | 90 |
+| benchmark, Flamework | 488 | 2 | 2,049 | 142 |
+| lost-media/residential | 206 | 23 | 2,402 | 2,129 |
+| Mirnu/last-roblox-project | 163 | 0.1 | 336 | 124 |
+| Mirnu/Ultra-Horror | 83 | 0.5 | 2,099 | 121 |
+| MianReplicate/Blink-Athena | 260 | 1 | 2,834 | 2,154 |
+| FloofyPlasma-Studios/plant-ts, unfinished | 64 | 53 | 2,258 | 2,144 |
+
+In three of the five public games it is mostly React, installed and not used by the game itself: 2 MB of Luau, 0.75 MB as
+the packed file in the package. We did not measure what that costs a player.
+
+**Why no removal.** Some modules are loaded in ways that no compiler can follow, and a game without them can break
+with no error. 28 of 157 public projects `require` something worked out at run time. Residential loads its roads and
+houses that way: without those files it would start, and have none.
+
+**Set aside:** removing a game's own modules, which would save next to nothing in a finished game, and leaving out Flamework
+services. `Flamework.ignite()` starts every service whose file was loaded, and in these games all of them were.
+
+## Questions for the owner
+
+Decided: the name `bloodmoon`; what is general straight from it, without a `std`; `maths`, with an s; only the functions a game uses; a
+report on unused packages, and no removal.
+
+1. **Should the same seed give the same draws for good?** We recommend yes. A better method later gets a new name, and worlds made from a
+   seed stay as they are.
+2. **A random stream that nobody can guess ahead, now or later?** We recommend later. It costs about four times as much, and drawing on
+   the server is enough for most games.
+3. **What to build first,** once compatibility and speed allow it? We recommend random: it is the smallest, and it proves that
+   only the used functions end up in a game. Then networking with `is`, `toBuffer` and `fromBuffer`, then splines, then `match`.

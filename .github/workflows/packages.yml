@@ -1,5 +1,6 @@
 # Builds Bloodmoon for the four systems and makes its npm packages. It publishes nothing: the
-# packages are artifacts of the run, and are gone after three days. Only a person starts it.
+# packages are artifacts of the run, and are gone after three days, those of a release after thirty.
+# A person starts it, or release.yml does.
 name: Packages
 
 on:
@@ -9,13 +10,25 @@ on:
         description: "Version of Blood to build with: the one package.lock is made with. There is none for Windows before 0.0.21."
         default: "0.0.22"
         required: true
+      release:
+        description: "Make packages that npm accepts for publishing."
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      blood:
+        type: string
+        default: "0.0.22"
+      release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: packages
-  cancel-in-progress: true
+  group: packages-${{ inputs.release }}-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.release }}
 
 defaults:
   run:
@@ -34,11 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { system: win32-x64, on: windows-2025, file: bloodmoon.exe }
+          - { system: win32-x64, on: windows-2025, file: bloodmoon.exe, luau: bloodmoon-luau.exe }
           # The program asks for the glibc of the system that builds it, or a newer one.
-          - { system: linux-x64, on: ubuntu-22.04, file: bloodmoon }
-          - { system: linux-arm64, on: ubuntu-22.04-arm, file: bloodmoon }
-          - { system: darwin-arm64, on: macos-15, file: bloodmoon }
+          - { system: linux-x64, on: ubuntu-22.04, file: bloodmoon, luau: bloodmoon-luau }
+          - { system: linux-arm64, on: ubuntu-22.04-arm, file: bloodmoon, luau: bloodmoon-luau }
+          - { system: darwin-arm64, on: macos-15, file: bloodmoon, luau: bloodmoon-luau }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,6 +59,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install Blood
         if: runner.os != 'Windows'
         env:
@@ -82,6 +96,7 @@ jobs:
         run: |
           blood pkg fetch
           node npm/build.mjs "${{ matrix.file }}"
+          node machine/build.mjs "${{ matrix.luau }}"
       # Installs it with npm, from this machine only, and builds a project with it.
       - name: Try
         run: |
@@ -90,11 +105,13 @@ jobs:
           node npm/try.mjs
       - name: What glibc it needs
         if: runner.os == 'Linux'
-        run: objdump -T bloodmoon | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+        run: objdump -T bloodmoon bloodmoon-luau | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: program-${{ matrix.system }}
-          path: ${{ matrix.file }}
+          path: |
+            ${{ matrix.file }}
+            ${{ matrix.luau }}
           retention-days: 3
           if-no-files-found: error
 
@@ -109,11 +126,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: programs
       - run: >
-          node npm/pack.mjs
+          node npm/pack.mjs ${{ inputs.release && '--release' || '' }}
           win32-x64=programs/program-win32-x64/bloodmoon.exe
           linux-x64=programs/program-linux-x64/bloodmoon
           linux-arm64=programs/program-linux-arm64/bloodmoon
@@ -122,5 +140,5 @@ jobs:
         with:
           name: packages
           path: npm/out/*.tgz
-          retention-days: 3
+          retention-days: ${{ inputs.release && 30 || 3 }}
           if-no-files-found: error

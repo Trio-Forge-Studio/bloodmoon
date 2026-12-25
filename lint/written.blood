@@ -1,0 +1,81 @@
+namespace lint
+
+/// General rules on how code is written out: blanks, line breaks, numbers, escapes and comments for TypeScript. To add one: a line in
+/// each of the four lists below.
+@derive(Copy, Eq)
+pub enum WrittenRule {
+    BanTsComment
+    NoIrregularWhitespace
+    NoLossOfPrecision
+    NoUnexpectedMultiline
+    NoUselessEscape
+    TripleSlashReference
+}
+
+priv fn written_rules() -> Vec<Rule> {
+    [
+        .Written(.BanTsComment),
+        .Written(.NoIrregularWhitespace),
+        .Written(.NoLossOfPrecision),
+        .Written(.NoUnexpectedMultiline),
+        .Written(.NoUselessEscape),
+        .Written(.TripleSlashReference)
+    ]
+}
+
+pub fn WrittenRule.about(r: WrittenRule) -> About {
+    match r {
+        .BanTsComment => About {
+            name: "@typescript-eslint/ban-ts-comment"
+            options: ["minimumDescriptionLength", "ts-check", "ts-expect-error", "ts-ignore", "ts-nocheck"]
+            texts: [("ts-check", ["allow-with-description"]), ("ts-expect-error", ["allow-with-description"]), ("ts-ignore", ["allow-with-description"]), ("ts-nocheck", ["allow-with-description"])]
+            or_flags: ["ts-check", "ts-expect-error", "ts-ignore", "ts-nocheck"]
+            numbers: ["minimumDescriptionLength"]
+        }
+        .NoIrregularWhitespace => About { name: "no-irregular-whitespace", options: ["skipComments", "skipJSXText", "skipRegExps", "skipStrings", "skipTemplates"], late: true }
+        .NoLossOfPrecision => About { name: "no-loss-of-precision" }
+        .NoUnexpectedMultiline => About { name: "no-unexpected-multiline" }
+        .NoUselessEscape => About { name: "no-useless-escape" }
+        .TripleSlashReference => About {
+            name: "@typescript-eslint/triple-slash-reference"
+            options: ["lib", "path", "types"]
+            texts: [("lib", ["always", "never"]), ("path", ["always", "never"]), ("types", ["always", "never", "prefer-import"])]
+        }
+    }
+}
+
+pub fn WrittenRule.visit(r: WrittenRule, mut l: Look, a: syntax.Ast, id: u32) {
+    match r {
+        .BanTsComment => ban_ts_comment(mut l, a, id)
+        .NoIrregularWhitespace => no_irregular_whitespace(mut l, a, id)
+        .NoLossOfPrecision => no_loss_of_precision(mut l, a, id)
+        .NoUnexpectedMultiline => no_unexpected_multiline(mut l, a, id)
+        .NoUselessEscape => no_useless_escape(mut l, a, id)
+        .TripleSlashReference => triple_slash_reference(mut l, a, id)
+    }
+}
+
+/// Where the texts of the template `id` stand, in code or in a type, without the marks around them.
+pub fn template_texts(a: syntax.Ast, id: u32) -> Vec<(u32, u32)> {
+    let start = a.nodes[id].start + 1
+    let end = a.nodes[id].end - 1
+    match a.nodes[id].data {
+        .TplText(_) => [(start, end)]
+        .Tpl { texts, exprs } => around_holes(a, start, end, texts, exprs)
+        .TTpl { texts, items } => around_holes(a, start, end, texts, items)
+        _ => []
+    }
+}
+
+/// `holes` are what stands between `${` and `}`.
+priv fn around_holes(a: syntax.Ast, start: u32, end: u32, texts: Vec<str>, holes: Vec<u32>) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let from = start
+    for i in 0..holes.len() {
+        // The two bytes of the `${` end where the blanks before the expression begin.
+        out.push((from, from + texts[i].len().to_u32()))
+        from = a.next_mark(holes[i]) + 1
+    }
+    out.push((from, end))
+    out
+}

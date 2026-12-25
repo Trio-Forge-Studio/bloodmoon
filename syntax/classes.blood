@@ -5,9 +5,37 @@ pub fn Parser.decorators(mut p: Parser) -> Vec<u32> fails { Syntax } {
     let out: Vec<u32> = []
     let outer = p.decorator
     p.decorator = .Some(p.depth)
-    while p.eat(.At) { out.push(p.postfix()?) }
+    while p.eat(.At) { out.push(if p.lost_await() { p.after_await()? } else { p.postfix()? }) }
     p.decorator = outer
     out
+}
+
+/// Whether the decorator here opens with an `await`, which is none.
+priv fn Parser.lost_await(p: Parser) -> bool {
+    if !p.words.params { return p.keeps_await() }
+    p.at_word("await") && (p.words.outer_awaits || (p.words.outer_top && !p.words.ambient && p.in_module()))
+}
+
+/// Whether the word here is an `await` that cannot be a name.
+pub fn Parser.keeps_await(p: Parser) -> bool { p.at_word("await") && (p.words.awaits || (!p.words.nested && !p.words.ambient && p.in_module())) }
+
+/// Steps over what comes before the class behind `extends await`. At the top of a file TypeScript
+/// reads the statement again and ends no list then.
+priv fn Parser.skip_await(mut p: Parser) {
+    if p.words.awaits || !p.keeps_await() { return }
+    while !(p.at(.Eof) || p.at(.LBrace) || p.at(.Comma)) {
+        p.error(1109, "Expression expected.")
+        p.pos += 1
+        if p.starts_operand(0) && !p.at(.Lt) { return }
+    }
+}
+
+/// What goes on behind that `await`.
+priv fn Parser.after_await(mut p: Parser) -> u32 fails { Syntax } {
+    p.error(1109, "Expression expected.")
+    p.pos += 1
+    let none = p.missing()
+    p.postfix_of(none)?
 }
 
 /// A statement that opens with `@`.
@@ -62,6 +90,7 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
         let named = p.behind()
         let count: u64 = 0
         let clause = p.open_list(.Bases)
+        if is_base { p.skip_await() }
         while p.more() {
             let at = p.pos
             if is_base {
@@ -75,7 +104,7 @@ pub fn Parser.class_like(mut p: Parser, from: u64, move decorators: Vec<u32>, gi
                 if first && count == 0 { base = .Some(id) }
                 if count == 1 && first && !implemented { p.late(p.ast.nodes[id].start, p.ast.nodes[id].end, 1174, "Classes can only extend a single class.") }
             } else {
-                let ty = p.type_primary()?
+                let ty = p.heritage_type()?
                 if first { implements.push(ty) }
             }
             count += 1
@@ -173,6 +202,8 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         if made.is_gen { p.late(p.toks[p.pos].start, p.toks[p.pos].end, 1368, "Class constructor may not be a generator.") }
         p.pos += 1
         let named = p.behind()
+        // Nothing is left of this in the tree.
+        if p.at(.Lt) && p.peek(1) == Tok.Gt { p.late(p.toks[p.pos].end, p.toks[p.pos].end, 1092, "Type parameters cannot appear on a constructor declaration.") }
         let func = p.function_rest(from, .Ctor, .None, Mods {})?
         p.check_marks(marks, .Ctor, (named, named), open)
         if p.ast.nodes[func].data is .Func { ret: .Some(ret), .. } { p.late(p.ast.nodes[ret].start, p.ast.nodes[ret].end, 1093, "Type annotation cannot appear on a constructor declaration.") }
@@ -184,9 +215,9 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         let key = p.prop_key()?
         let func = p.function_rest(from, .Method, .None, Mods {})?
         let known = p.later.len()
-        p.check_marks(marks, .Accessor, (p.ast.nodes[key].start, p.ast.nodes[key].end), open)
+        if !(decorators.len() > 0 && p.ast.is_private_name(key)) { p.check_marks(marks, .Accessor, (p.ast.nodes[key].start, p.ast.nodes[key].end), open) }
         if p.later.len() == known { p.check_accessor(key, func, is_get, mods.is_abstract) }
-        return p.finish(from, .Accessor { key, func, is_get, mods })
+        return p.finish(from, .Accessor { key, func, is_get, decorators: move decorators, mods })
     }
     let key: u32 = 0
     if p.tok() is .Word | .Str | .Num | .LBracket | .Hash {
@@ -198,22 +229,37 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
         key = p.missing()
     }
     let place = (p.ast.nodes[key].start, p.ast.nodes[key].end)
+    // Decorators before `#x` are an error, and TypeScript looks at the first one only.
+    let unmarked = decorators.len() > 0 && p.ast.is_private_name(key)
+    let asked = p.toks[p.pos]
     let opt = p.eat(.Question)
     if made.is_gen || p.at(.LParen) || p.at(.Lt) {
         let func = p.function_rest(from, .Method, .None, made)?
-        p.check_marks(marks, .Method, place, open)
+        if !unmarked { p.check_marks(marks, .Method, place, open) }
         return p.finish(from, .CMethod { key, opt, func, decorators: move decorators, mods })
     }
-    p.check_marks(marks, .Field, place, open)
+    let known = p.later.len()
+    if !unmarked { p.check_marks(marks, .Field, place, open) }
+    if opt && mods.accessor && !unmarked && p.later.len() == known { p.late(asked.start, asked.end, 1276, "An 'accessor' property cannot be declared optional.") }
     let mark = p.toks[p.pos]
     let definite = !opt && !p.newline() && p.eat(.Bang)
     let ty: Option<u32> = if p.eat(.Colon) { .Some(p.type_expr()?) } else { .None }
     let outer = p.enter_property()
-    let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+    let init: Option<u32> = if p.eat(.Eq) { .Some(p.whole_assign()?) } else { .None }
     p.words = outer
     if definite { p.check_definite(mark, ty is .Some(_), init is .Some(_), mods.is_static || mods.is_abstract || mods.declared || p.words.ambient) }
     p.end_field(key, ty is .Some(_), init is .Some(_))
     p.finish(from, .CField { key, opt, ty, init, decorators: move decorators, mods, definite })
+}
+
+/// What an interface extends or a class implements: the name of a type. TypeScript reads any
+/// expression, and refuses it afterwards.
+pub fn Parser.heritage_type(mut p: Parser) -> u32 fails { Syntax } {
+    let start = p.mark()
+    let ty = p.type_primary()?
+    if !(p.at(.QuestionDot) || p.at(.LParen)) || p.newline() { return ty }
+    p.go_back(start)
+    p.postfix()?
 }
 
 /// The end of the field `key`, which may have a type and a first value.
@@ -238,6 +284,10 @@ pub fn Parser.super_word(mut p: Parser) -> u32 fails { Syntax } {
     let from = p.pos
     p.pos += 1
     let id = p.finish(from, .Super)
+    if p.at(.Lt) {
+        let open = p.toks[p.pos].start
+        if p.value_type_args() is .Some(_) { p.error_at(open, p.behind(), 2754, "'super' may not use type arguments.") }
+    }
     if p.tok() is .LParen | .Dot | .LBracket { return id }
     p.error(1034, "'super' must be followed by an argument list or member access.")
     let name = p.member_name()
@@ -263,6 +313,7 @@ pub fn Parser.new_callee(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
     loop {
         if p.eat(.Dot) {
+            p.no_member(left)
             let name = p.member_name()
             left = p.extend(left, .Member { object: left, name: move name, opt: false })
         } else if p.eat(.LBracket) {
@@ -272,6 +323,12 @@ pub fn Parser.new_callee(mut p: Parser) -> u32 fails { Syntax } {
         } else if p.at(.Bang) && !p.newline() {
             p.pos += 1
             left = p.extend(left, .NonNull(left))
+        } else if p.tok() is .TplWhole | .TplHead {
+            if p.ast.nodes[left].data is .Applied { expr, type_args } { left = p.tagged(expr, type_args.clone())? } else { left = p.tagged(left, [])? }
+        } else if p.at(.Lt) {
+            let given = p.value_type_args()
+            let .Some(type_args) = given else { return left }
+            left = p.extend(left, .Applied { expr: left, type_args })
         } else {
             return left
         }

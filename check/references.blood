@@ -26,6 +26,18 @@ pub fn Checker.is_variable(c: Checker, id: u32) -> bool {
     !c.b.uses.contains(id) && c.b.syms[sym].kind is .Let | .Param | .Caught
 }
 
+/// Whether the loop `id` is what stands in for a `for...in`.
+priv fn goes_over_keys(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .ForOf { .. } && a.nodes[a.parent(id)].data is .Refused { why, .. } && why == rbxts.NO_FOR_IN_STATEMENT }
+
+/// Reports a pattern that the loop `id` declares for keys.
+pub fn Checker.no_key_pattern(mut c: Checker, a: syntax.Ast, id: u32) {
+    if !goes_over_keys(a, id) { return }
+    let .ForOf { init, .. } = a.nodes[id].data else { return }
+    let .Var { decls, .. } = a.nodes[init].data else { return }
+    if decls.len() == 0 { return }
+    if a.nodes[decls[0]].data is .Decl { name, .. } && a.nodes[name].data is .ObjPat(_) | .ArrPat(_) { c.report(name, 2491, "The left-hand side of a 'for...in' statement cannot be a destructuring pattern.") }
+}
+
 /// Checks `target` when a `for...in` writes its keys there, and answers whether one does.
 pub fn Checker.takes_keys(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
     let up = a.parent(target)
@@ -36,13 +48,18 @@ pub fn Checker.takes_keys(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
         c.report(target, 2491, "The left-hand side of a 'for...in' statement cannot be a destructuring pattern.")
         return true
     }
+    if a.nodes[target].data is .Ident(name) && name.starts_with("#") {
+        c.report(target, 2406, "The left-hand side of a 'for...in' statement must be a variable or a property access.")
+        return true
+    }
     let slot = c.slot_type(a, target)
     c.node_ty[target] = slot
     let all = c.keyof(a, c.node_ty[kids[0]])
     let keys = [k for k in c.t.parts(all) if c.t.is_stringy(k)]
-    if !c.assignable(a, if keys.len() > 0 { c.t.union(keys) } else { STR }, slot) {
+    let given = if c.is_generic_index(a, all) { c.text_keys(a, all) } else if keys.len() > 0 { c.t.union(keys) } else { STR }
+    if !c.assignable(a, given, slot) {
         c.report(target, 2405, "The left-hand side of a 'for...in' statement must be of type 'string' or 'any'.")
-    } else if !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+    } else if !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) || a.is_private_name(target) {
         c.report(target, 2406, "The left-hand side of a 'for...in' statement must be a variable or a property access.")
     } else {
         let _ = c.writes_chain(a, target, 2780)
@@ -56,7 +73,8 @@ pub fn Checker.is_target(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
     let up = a.parent(target)
     let loops = a.nodes[up].data is .ForOf { .. }
     let rest = a.nodes[up].data is .Spread(_) && a.nodes[a.parent(up)].data is .Object(_)
-    if !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) {
+    let alone = a.nodes[target].data is .Ident(name) && name.starts_with("#")
+    if alone || !(a.nodes[a.skip_down(target)].data is .Ident(_) | .Member { .. } | .Index { .. }) {
         if rest {
             c.report(target, 2701, "The target of an object rest assignment must be a variable or a property access.")
         } else if loops {
@@ -64,6 +82,8 @@ pub fn Checker.is_target(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
         } else {
             c.report(target, 2364, "The left-hand side of an assignment expression must be a variable or a property access.")
         }
+        // What it is made of is read all the same.
+        if !loops && !(a.nodes[a.skip_down(target)].data is .Array(_) | .Object(_)) { let _ = c.expr(a, target, .None) }
         return false
     }
     let code: u32 = if rest { 2778 } else if loops { 2781 } else { 2779 }

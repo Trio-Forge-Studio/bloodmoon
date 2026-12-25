@@ -137,24 +137,35 @@ pub fn Bound.no_space(mut b: Bound, a: syntax.Ast, id: u32, name: str) {
     }
     if after is .Some(wanted) {
         for d in b.syms[sym].decls {
-            let members: Vec<u32> = match a.nodes[d].data {
-                .Interface { members: list, .. } | .Class { members: list, .. } => list.clone()
-                .Alias { ty, .. } => if a.nodes[ty].data is .TObject(list) { list.clone() } else { [] }
-                _ => []
-            }
-            for m in members {
-                if is_static(a, m) { continue }
-                let key = match a.nodes[m].data {
-                    .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
-                    _ => { continue }
-                }
-                if member_name(a, key) == Option<str>.Some(wanted.clone()) {
-                    return b.report(up, 2713, "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?")
-                }
+            if writes_member(a, d, wanted) {
+                return b.report(up, 2713, "Cannot access '$name.$wanted' because '$name' is a type, but not a namespace. Did you mean to retrieve the type of the property '$wanted' in '$name' with '$name[\"$wanted\"]'?")
             }
         }
     }
+    b.typed_spaces.insert(id, sym)
     b.report(id, 2702, "'$name' only refers to a type, but is being used as a namespace here.")
+}
+
+/// Whether the type `id`, or what it declares, has a member called `wanted` where it is written.
+priv fn writes_member(a: syntax.Ast, id: u32, wanted: str) -> bool {
+    match a.nodes[id].data {
+        .Alias { ty, .. } => writes_member(a, ty, wanted)
+        .TParen(ty) => writes_member(a, ty, wanted)
+        .TInter(items) => items.any { i => writes_member(a, i, wanted) }
+        .TUnion(items) => !items.any({ i => !writes_member(a, i, wanted) })
+        .Interface { members, .. } | .Class { members, .. } | .TObject(members) => {
+            for m in members {
+                if is_static(a, m) { continue }
+                let key = match a.nodes[m].data {
+                    .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
+                    _ => { continue }
+                }
+                if member_name(a, key) == Option<str>.Some(wanted.clone()) { return true }
+            }
+            false
+        }
+        _ => false
+    }
 }
 
 /// Reports a namespace without the export `name`, written after `left`.

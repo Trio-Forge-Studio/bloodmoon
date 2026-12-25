@@ -1,0 +1,188 @@
+namespace format
+
+// The two sides of an assignment, a declaration, a property and a type alias: `print/assignment.js`.
+
+/// `left`, `operator` and the child `right` of `id`, which may be missing.
+pub fn Printer.assignment(mut p: Printer, t: Tree, id: u32, left: u32, operator: u32, right: Key) -> u32 fails { Stop } {
+    let layout = p.choose_layout(t, id, left, right)?
+    if layout == ValueLayout.OnlyLeft { return left }
+    let value = p.print_with(t, t.kid(id, right), Args { layout })?
+    match layout {
+        .BreakAfterOperator => p.group(p.cat([p.group(left), operator, p.group(p.indent(p.cat([LINE, value])))]))
+        .NeverBreakAfterOperator => p.group(p.cat([p.group(left), operator, p.s(" "), value]))
+        .BreakLeft => p.group(p.cat([left, operator, p.s(" "), p.group(value)]))
+        .Chain => p.cat([p.group(left), operator, LINE, value])
+        .ChainTail => p.cat([p.group(left), operator, p.indent(p.cat([LINE, value]))])
+        .ChainTailArrowChain => p.cat([p.group(left), operator, value])
+        _ => {
+            let name = p.d.new_group_id()
+            let gap = p.d.group_with(p.indent(LINE), false, name)
+            p.group(p.cat([p.group(left), operator, gap, LINE_SUFFIX_BOUNDARY, p.d.indent_if_break(value, name, false)]))
+        }
+    }
+}
+
+priv fn Printer.choose_layout(mut p: Printer, t: Tree, id: u32, left: u32, key: Key) -> ValueLayout fails { Stop } {
+    let right = t.kid(id, key)
+    if right == 0 { return .OnlyLeft }
+    let kind = t.kind(id)
+    let right_kind = t.kind(right)
+    let is_tail = right_kind != Kind.AssignmentExpression
+    let up = t.parent(id)
+    if kind == Kind.AssignmentExpression && t.kind(up) is .AssignmentExpression | .VariableDeclarator {
+        if !is_tail { return .Chain }
+        if !(t.kind(t.parent(up)) is .ExpressionStatement | .VariableDeclaration) {
+            let is_arrow_chain = right_kind == Kind.ArrowFunctionExpression && t.kind(t.kid(right, .Body)) == Kind.ArrowFunctionExpression
+            return if is_arrow_chain { .ChainTailArrowChain } else { .ChainTail }
+        }
+    }
+    if !is_tail && t.kind(t.kid(right, .Right)) == Kind.AssignmentExpression { return .BreakAfterOperator }
+    if (right_kind == Kind.TSUnionType && !t.hugs_union(right)) || t.has_leading_own_line_comment(right) { return .BreakAfterOperator }
+    for c in t.get_comments(right, LEADING) {
+        if is_indentable(t.text, t.notes[c]) { return .BreakAfterOperator }
+    }
+    if right_kind == Kind.CallExpression && t.is_path(t.kid(right, .Callee), "require") { return .NeverBreakAfterOperator }
+    let can_break_left = p.d.can_break(left)
+    if t.is_complex_destructuring(id) || t.has_complex_annotation(id) || (t.is_arrow_declarator(id) && can_break_left) { return .BreakLeft }
+    let short_key = false
+    if t.is_object_property(id) {
+        if p.d.only_text(left) is .Some(text) { short_key = width(text) < p.o.tab_width + 3 }
+    }
+    if p.breaks_after_operator(t, right, short_key)? { return .BreakAfterOperator }
+    if kind == Kind.TSTypeAliasDeclaration && t.has_complex_parameters(id) { return .BreakLeft }
+    if !can_break_left && (short_key || right_kind is .TemplateLiteral | .TaggedTemplateExpression | .BooleanLiteral | .NumericLiteral | .ClassExpression) { return .NeverBreakAfterOperator }
+    .Fluid
+}
+
+/// `shouldBreakAfterOperator`
+priv fn Printer.breaks_after_operator(mut p: Printer, t: Tree, id: u32, short_key: bool) -> bool fails { Stop } {
+    let kind = t.kind(id)
+    if kind.is_binaryish() && !t.is_inline_logical(id) { return true }
+    match kind {
+        .SequenceExpression => { return true }
+        .TSConditionalType => { if p.o.experimental_ternaries || t.is_generic(t.kid(id, .CheckType)) || t.is_generic(t.kid(id, .ExtendsType)) { return true } }
+        .ConditionalExpression => {
+            if p.o.experimental_ternaries { return t.kind(t.kid(id, .Consequent)) == kind || t.kind(t.kid(id, .Alternate)) == kind }
+            let test_ = t.kid(id, .Test)
+            return t.kind(test_).is_binaryish() && !t.is_inline_logical(test_)
+        }
+        .ClassExpression => { return t.all(id, .Decorators).len() > 0 }
+        _ => {}
+    }
+    if short_key { return false }
+    let at = id
+    loop {
+        match t.kind(at) {
+            .UnaryExpression | .AwaitExpression => { at = t.kid(at, .Argument) }
+            .YieldExpression => {
+                if t.kid(at, .Argument) == 0 { break }
+                at = t.kid(at, .Argument)
+            }
+            .TSNonNullExpression => { at = t.kid(at, .Expression) }
+            _ => { break }
+        }
+    }
+    t.kind(at) == Kind.StringLiteral || p.is_poorly_breakable(t, at, false)?
+}
+
+/// More than two properties, one of them with a default or another name.
+priv fn Tree.is_complex_destructuring(t: Tree, id: u32) -> bool {
+    let left: u32 = match t.kind(id) {
+        .AssignmentExpression => t.kid(id, .Left)
+        .VariableDeclarator => t.kid(id, .Id)
+        _ => 0
+    }
+    if t.kind(left) != Kind.ObjectPattern { return false }
+    let list = t.all(left, .Properties)
+    if list.len() <= 2 { return false }
+    for one in list {
+        if t.is_object_property(one) && (!t.has(one, SHORTHAND) || t.kind(t.kid(one, .Value)) == Kind.AssignmentPattern) { return true }
+    }
+    false
+}
+
+priv fn Tree.has_complex_parameters(t: Tree, id: u32) -> bool {
+    let list = t.all(t.kid(id, .TypeParameters), .Params)
+    if list.len() <= 1 { return false }
+    for one in list {
+        if t.kid(one, .Constraint) != 0 || t.kid(one, .Default) != 0 { return true }
+    }
+    false
+}
+
+/// `hasComplexTypeAnnotation`: `Map<A, B<C>>`.
+priv fn Tree.has_complex_annotation(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.VariableDeclarator { return false }
+    let list = t.reference_arguments(t.kid(t.kid(t.kid(id, .Id), .TypeAnnotation), .TypeAnnotation))
+    if list.len() <= 1 { return false }
+    for one in list {
+        if t.kind(one) == Kind.TSConditionalType || t.reference_arguments(one).len() > 0 { return true }
+    }
+    false
+}
+
+priv fn Tree.reference_arguments(t: Tree, id: u32) -> [u32] { t.all(if t.kind(id) == Kind.TSTypeReference { t.kid(id, .TypeArguments) } else { 0 }, .Params) }
+
+/// `const f = () => {}`
+pub fn Tree.is_arrow_declarator(t: Tree, id: u32) -> bool { t.kind(id) == Kind.VariableDeclarator && t.kind(t.kid(id, .Init)) == Kind.ArrowFunctionExpression }
+
+priv fn Tree.is_generic(t: Tree, id: u32) -> bool {
+    match t.kind(id) {
+        .TSFunctionType | .TSConstructorType => t.kid(id, .TypeParameters) != 0
+        .TSTypeReference => t.kid(id, .TypeArguments) != 0
+        _ => false
+    }
+}
+
+/// `isPoorlyBreakableMemberOrCallChain`: a short chain of names, with calls that have next to no
+/// arguments.
+priv fn Printer.is_poorly_breakable(mut p: Printer, t: Tree, id: u32, deep: bool) -> bool fails { Stop } {
+    match t.kind(id) {
+        .ChainExpression | .TSNonNullExpression => p.is_poorly_breakable(t, t.kid(id, .Expression), true)?
+        .MemberExpression => p.is_poorly_breakable(t, t.kid(id, .Object), true)?
+        .CallExpression => {
+            let list = t.all(id, .Arguments)
+            if list.len() > 1 || (list.len() == 1 && !p.is_lone_short_argument(t, list[0])) { return false }
+            let doc = p.call(t, id)?
+            if p.d.label_of(doc).is_some() || p.has_complex_type_arguments(t, id)? { return false }
+            p.is_poorly_breakable(t, t.kid(id, .Callee), true)?
+        }
+        .Identifier | .ThisExpression => deep
+        _ => false
+    }
+}
+
+/// `isCallExpressionWithComplexTypeArguments`
+priv fn Printer.has_complex_type_arguments(mut p: Printer, t: Tree, id: u32) -> bool fails { Stop } {
+    let types = t.kid(id, .TypeArguments)
+    let list = t.all(types, .Params)
+    if list.len() == 0 { return false }
+    if list.len() > 1 || t.kind(list[0]) is .TSUnionType | .TSIntersectionType | .TSTypeLiteral { return true }
+    let doc = p.print(t, types)?
+    p.d.will_break(doc)
+}
+
+/// `isLoneShortArgument`
+pub fn Printer.is_lone_short_argument(p: Printer, t: Tree, id: u32) -> bool {
+    if t.has_comment(id, 0) { return false }
+    let limit = p.o.print_width / 4
+    match t.kind(id) {
+        .ThisExpression => true
+        .Identifier => js_len(t.name(id)) <= limit
+        .RegExpLiteral => js_len(t.regex_pattern(id)) <= limit
+        .StringLiteral => js_len(string_text(t.raw(id).clone(), p.o.single_quote)) <= limit
+        .TemplateLiteral => {
+            let quasis = t.all(id, .Quasis)
+            quasis.len() == 1 && js_len(t.raw(quasis[0])) <= limit && !t.raw(quasis[0]).contains("\n")
+        }
+        .UnaryExpression => {
+            let argument = t.kid(id, .Argument)
+            (t.is_signed_number(id) && !t.has_comment(argument, 0)) || p.is_lone_short_argument(t, argument)
+        }
+        .CallExpression => {
+            let callee = t.kid(id, .Callee)
+            t.all(id, .Arguments).len() == 0 && t.kind(callee) == Kind.Identifier && js_len(t.name(callee)) + 2 <= limit
+        }
+        _ => t.kind(id).is_literal()
+    }
+}

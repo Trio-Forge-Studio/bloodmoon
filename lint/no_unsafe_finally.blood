@@ -1,0 +1,26 @@
+namespace lint
+
+/// `no-unsafe-finally`: a `finally` that leaves on its own, and so drops what the `try` gave or threw.
+priv fn no_unsafe_finally(mut l: Look, a: syntax.Ast, id: u32) {
+    let shown = match a.nodes[id].data {
+        .Return { .. } => "ReturnStatement"
+        .Throw(_) => "ThrowStatement"
+        .Break => "BreakStatement"
+        .Continue => "ContinueStatement"
+        _ => { return }
+    }
+    let at = id
+    loop {
+        let stays = match a.nodes[at].data {
+            .Func { .. } | .Class { .. } | .File(_) => true
+            .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } => shown == "BreakStatement" || shown == "ContinueStatement"
+            .Switch { .. } => shown == "BreakStatement"
+            _ => false
+        }
+        if stays { return }
+        let up = a.parent(at)
+        if a.nodes[up].data is .Try { last: .Some(last), .. } && last == at { break }
+        at = up
+    }
+    l.report(a, id, "Unsafe usage of $shown.", .None)
+}

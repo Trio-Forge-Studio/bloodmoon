@@ -8,6 +8,8 @@ pub struct Edit {
     pub text: str
     /// The macro of another transformer that it is for, or 0.
     pub owner: u32 = 0
+    /// Whether it belongs to the statement that comes after it, and not to where it is put.
+    pub is_ahead: bool = false
 }
 
 /// A name brought in for Flamework's own code.
@@ -34,6 +36,8 @@ pub struct Pass {
     /// The modules imported for Flamework's code, in order. One can end up with no names.
     paths: Vec<str> = []
     names: Set<str>
+    /// The type arguments written in the macro call that is being filled in.
+    written: Vec<u32> = []
     /// The node a problem is with, when it is not the whole of what was being read.
     blame: u32 = 0
     /// The files the checker is done with.
@@ -45,6 +49,8 @@ pub struct Rewritten {
     pub project: Project
     /// By file: its new text, when it changed.
     pub texts: Vec<Option<str>>
+    /// By file: what was changed to make that text, where [[Project.keeps_edits]] asks for it.
+    pub edits: Map<u64, Vec<Edit>>
     pub diags: Vec<check.Diag>
 }
 
@@ -58,6 +64,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
     let w = Pass { c: check.start(a), p: move p, order: Order.new(), busy: Set.new(), names: Set.new() }
     let texts: Vec<Option<str>> = []
     for _ in a.files { texts.push(.None) }
+    let edits: Map<u64, Vec<Edit>> = Map.new()
     let sound = stubborn || (a.problems.len() == 0 && !(w.c.b.diags.any { d => !w.c.is_lib(d.node) }))
     let viewed = false
     for i in turns {
@@ -71,6 +78,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         }
         viewed = true
         texts[i] = w.file(a, i)
+        if w.p.keeps_edits && texts[i] is .Some(_) { edits.insert(i, w.all_edits(a, i)) }
         w.forget(a, before)
     }
     for i in 0..a.files.len() {
@@ -86,7 +94,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         }
         if !known { diags.push(d.clone()) }
     }
-    Rewritten { checker: move w.c, project: move w.p, texts: move texts, diags: move diags }
+    Rewritten { checker: move w.c, project: move w.p, texts: move texts, edits: move edits, diags: move diags }
 }
 
 /// Takes back what the checker said of files it is done with, when only Flamework asked. In the
@@ -268,11 +276,4 @@ pub fn Pass.declarations(w: Pass, a: syntax.Ast, callee: u32) -> Vec<u32> {
         .Member { .. } => if w.c.node_prop.lookup(at) is .Some(decl) { [decl] } else { [] }
         _ => []
     }
-}
-
-pub fn Pass.is_macro(w: Pass, a: syntax.Ast, id: u32, callee: u32) -> bool {
-    for d in w.declarations(a, callee) {
-        if doc_of(a, d).asks("macro") { return true }
-    }
-    if w.c.node_sig.lookup(id) is .Some(sig) { doc_of(a, w.c.t.sigs[sig].node).asks("macro") } else { false }
 }

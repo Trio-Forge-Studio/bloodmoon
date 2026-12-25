@@ -1,0 +1,47 @@
+namespace lint
+
+/// `@typescript-eslint/no-wrapper-object-types`: `String` for `string`, and the like.
+priv fn no_wrapper_object_types(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
+    let .TName { name, .. } = a.nodes[id].data else { return }
+    let small = match name {
+        "BigInt" => "bigint"
+        "Boolean" => "boolean"
+        "Number" => "number"
+        "Object" => "object"
+        "String" => "string"
+        "Symbol" => "symbol"
+        _ => { return }
+    }
+    if !l.is_everybodys(a, id) { return }
+    let place = name_of_type(a, id, name)
+    // ESLint has no type for what a class implements or an interface extends.
+    let is_base = a.nodes[a.parent(id)].data is .Interface { .. } | .Class { .. }
+    // A condition on a `string` asks whether it is empty, and one on a `String` does not: with the
+    // other name the code would do something else. That goes for `Number` and 0 too.
+    let is_safe = !is_base && !(name is "String" | "Number") && !is_the_programs(c, name)
+    let fix: Option<Edit> = if is_safe { .Some(Edit { start: place.0, end: place.1, text: small.clone() }) } else { .None }
+    l.report_at(place.0, place.1, "Prefer using the primitive `$small` as a type name, rather than the upper-cased `$name`.", fix)
+}
+
+/// `@typescript-eslint/no-unsafe-function-type`: the type `Function`.
+priv fn no_unsafe_function_type(mut l: Look, a: syntax.Ast, id: u32) {
+    let .TName { name, .. } = a.nodes[id].data else { return }
+    if name != "Function" || !l.is_everybodys(a, id) { return }
+    let place = name_of_type(a, id, name)
+    l.report_at(place.0, place.1, "The `Function` type accepts any function-like value.\nPrefer explicitly defining any function parameters and return type.", .None)
+}
+
+/// Where the name stands in the type `id`, which may have arguments.
+priv fn name_of_type(a: syntax.Ast, id: u32, name: str) -> (u32, u32) { (a.nodes[id].start, a.nodes[id].start + name.len().to_u32()) }
+
+/// Whether nothing in the file declares what the type `id` names.
+priv fn Look.is_everybodys(mut l: Look, a: syntax.Ast, id: u32) -> bool {
+    l.learn_names(a)
+    !l.names.uses.any({ u => u.id == id && u.name is .Some(_) })
+}
+
+/// Whether the program declares the type `name` for all files.
+priv fn is_the_programs(c: check.Checker, name: str) -> bool {
+    let .Some(sym) = c.b.globals.look(name, .Type) else { return false }
+    has_own_part(c, sym)
+}

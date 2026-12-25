@@ -29,6 +29,9 @@ pub fn Bound.clash(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) 
         }
         return
     }
+    // Beside a parameter of that name `clash_params` says it of all of them.
+    let top = b.scopes.len() - 1
+    if kind is .Const | .Let && top > 0 && b.scopes[top - 1].values.lookup(text) is .Some(param) && b.syms[param].kind is .Param { return }
     for d in made {
         let at = if d == decl { name } else { declared_as(a, d, text) }
         if kind is .Enum | .ConstEnum {
@@ -38,6 +41,19 @@ pub fn Bound.clash(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32) 
         } else {
             b.report_once(at, 2300, "Duplicate identifier '$text'.")
         }
+    }
+}
+
+/// The same for a type, a class or an interface. One that is exported does not stand in the way of
+/// one that is not, but they should be alike in that.
+pub fn Bound.clash_type(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, old: u32, exported: bool) {
+    // What a declared namespace or module holds is exported without a word.
+    let top = b.scopes.len() - 1
+    let unsaid = b.scopes[top].ambient && !b.scopes[top].lists
+    if exported || unsaid || !b.syms[old].exported { return b.clash(a, name, decl, old) }
+    let text = b.syms[old].name.clone()
+    for at in [declared_as(a, b.syms[old].decls[0], text), name] {
+        b.report(at, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
     }
 }
 
@@ -93,6 +109,21 @@ pub fn Bound.clash_params(mut b: Bound, a: syntax.Ast) {
         for sym in [old, own] {
             for d in b.syms[sym].decls.clone() { b.report_once(declared_as(a, d, name), 2300, "Duplicate identifier '$name'.") }
         }
+    }
+    let names: Vec<str> = [name.clone() for name in b.scopes[top].types.keys_view()]
+    for name in names {
+        let .Some(own) = b.scopes[top + 1].types.lookup(name) else { continue }
+        let .Some(old) = b.scopes[top].types.lookup(name) else { continue }
+        if !(b.syms[old].kind is .TypeParam) { continue }
+        let is_enum = b.syms[own].kind is .Enum | .ConstEnum
+        for sym in [old, own] {
+            for d in b.syms[sym].decls.clone() {
+                if is_enum { b.report_once(declared_as(a, d, name), 2567, CONST_ENUM_MERGES.clone()) } else { b.report_once(declared_as(a, d, name), 2300, "Duplicate identifier '$name'.") }
+            }
+        }
+        // The name goes on meaning the type parameter.
+        let _ = b.scopes[top + 1].types.remove(name)
+        if b.scopes[top + 1].values.lookup(name) == .Some(own) { let _ = b.scopes[top + 1].values.remove(name) }
     }
 }
 

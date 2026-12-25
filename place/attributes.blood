@@ -1,0 +1,224 @@
+namespace place
+
+// Attributes, tags and the colors of terrain, as the bytes that both formats keep them in. The attributes
+// follow https://github.com/RobloxAPI/rbxattr, as rbx_types does.
+
+/// The attributes in these bytes, by name.
+pub fn read_attributes(bytes: [u8]) -> Vec<Property> fails { Wrong } {
+    if bytes.len == 0 { return [] }
+    let c = Cursor.new(bytes)
+    let all: Vec<Property> = []
+    let is_sorted = true
+    for _ in 0..c.u32()? {
+        let name = c.text()?
+        let value = read_attribute(c.u8()?, mut c)?
+        if all.len() > 0 && !(all[all.len() - 1].name < name) { is_sorted = false }
+        all.push(Property { name, value: move value })
+    }
+    if is_sorted { return all }
+    // Of two with one name, the later counts.
+    all.reverse()
+    all.sort_by { x, y => x.name.cmp(y.name) }
+    let out: Vec<Property> = []
+    for p in move all {
+        if out.len() == 0 || out[out.len() - 1].name != p.name { out.push(p) }
+    }
+    out
+}
+
+/// Writes the bytes that `read_attributes` reads. No attributes are no bytes.
+pub fn put_attributes(mut out: Vec<u8>, all: [Property]) fails { Wrong } {
+    if all.len == 0 { return }
+    let order: Vec<u64> = [i for i in 0..all.len]
+    order.sort_by { x, y => all[x].name.cmp(all[y].name) }
+    out.push_u32_le(all.len.to_u32())
+    for i in order {
+        put_blob(mut out, all[i].name)
+        put_attribute(mut out, all[i].value) catch { Wrong { text } => fail Wrong { text: "the attribute ${all[i].name}: $text" } }
+    }
+}
+
+priv fn read_attribute(kind: u8, mut c: Cursor) -> Value fails { Wrong } {
+    match kind {
+        0x02 => .BinaryString(c.blob()?.to_vec())
+        0x03 => .Bool(c.u8()? != 0)
+        0x04 => .Int32(c.u32()?.to_i32())
+        0x05 => .Float32(c.f32()?)
+        0x06 => .Float64(std.f64.from_bits(c.u64()?))
+        0x09 => .UDim(read_udim(mut c)?)
+        0x0a => .UDim2(UDim2 { x: read_udim(mut c)?, y: read_udim(mut c)? })
+        0x0e => {
+            let n = c.u32()?.to_u16()
+            if brick_color(n) is .None { fail Wrong { text: "there is no BrickColor $n" } }
+            .BrickColor(n)
+        }
+        0x0f => .Color3(c.vector3()?)
+        0x10 => .Vector2(c.vector2()?)
+        0x11 => .Vector3(c.vector3()?)
+        0x14 => {
+            let at = c.vector3()?
+            .CFrame(CFrame { at, ..c.rotation()? })
+        }
+        0x15 => .EnumItem(EnumItem { kind: c.text()?, value: c.u32()? })
+        0x17 => {
+            let points: Vec<NumberPoint> = []
+            for _ in 0..c.u32()? {
+                let envelope = c.f32()?
+                points.push(NumberPoint { envelope, time: c.f32()?, value: c.f32()? })
+            }
+            .NumberSequence(points)
+        }
+        0x19 => {
+            let points: Vec<ColorPoint> = []
+            for _ in 0..c.u32()? {
+                // An envelope, which nothing uses.
+                let _ = c.u32()?
+                points.push(ColorPoint { time: c.f32()?, color: c.vector3()? })
+            }
+            .ColorSequence(points)
+        }
+        0x1b => .NumberRange(c.vector2()?)
+        0x1c => .Rect(Rect { min: c.vector2()?, max: c.vector2()? })
+        0x21 => {
+            let weight = c.u16()?
+            let style = c.u8()?
+            let family = c.text()?
+            .Font(font_of(family, weight, style, c.text()?))
+        }
+        _ => fail Wrong { text: "an attribute of an unknown kind, $kind" }
+    }
+}
+
+priv fn put_attribute(mut out: Vec<u8>, v: Value) fails { Wrong } {
+    out.push(attribute_kind(v))
+    match v {
+        .String(text) => put_blob(mut out, text)
+        .BinaryString(bytes) => put_blob(mut out, bytes)
+        .Bool(b) => out.push(if b { 1 } else { 0 })
+        .Int32(n) => out.push_u32_le(n.to_u32())
+        .Float32(x) => put_f32(mut out, x)
+        .Float64(x) => out.push_u64_le(std.f64.to_bits(x))
+        .UDim(d) => put_udim(mut out, d)
+        .UDim2(d) => {
+            put_udim(mut out, d.x)
+            put_udim(mut out, d.y)
+        }
+        .BrickColor(n) => out.push_u32_le(n.to_u32())
+        .Color3(p) | .Vector3(p) => put_vector3(mut out, p)
+        .Vector2(p) | .NumberRange(p) => put_vector2(mut out, p)
+        .CFrame(c) => {
+            put_vector3(mut out, c.at)
+            put_rotation(mut out, c)
+        }
+        .EnumItem(e) => {
+            put_blob(mut out, e.kind)
+            out.push_u32_le(e.value)
+        }
+        .NumberSequence(points) => {
+            out.push_u32_le(points.len().to_u32())
+            for p in points { put_vector3(mut out, Vector3 { x: p.envelope, y: p.time, z: p.value }) }
+        }
+        .ColorSequence(points) => {
+            out.push_u32_le(points.len().to_u32())
+            for p in points {
+                put_vector2(mut out, Vector2 { x: 0.0, y: p.time })
+                put_vector3(mut out, p.color)
+            }
+        }
+        .Rect(r) => {
+            put_vector2(mut out, r.min)
+            put_vector2(mut out, r.max)
+        }
+        .Font(f) => {
+            out.push_u16_le(f.weight)
+            out.push(if f.is_italic { 1 } else { 0 })
+            put_blob(mut out, f.family)
+            put_blob(mut out, f.cached_face ?? "")
+        }
+        _ => fail Wrong { text: "an attribute cannot be a ${kind_of(v)}" }
+    }
+}
+
+/// The number that says what kind an attribute is, 0 when it cannot be one.
+priv fn attribute_kind(v: Value) -> u8 {
+    match v {
+        .String(_) | .BinaryString(_) => 0x02
+        .Bool(_) => 0x03
+        .Int32(_) => 0x04
+        .Float32(_) => 0x05
+        .Float64(_) => 0x06
+        .UDim(_) => 0x09
+        .UDim2(_) => 0x0a
+        .BrickColor(_) => 0x0e
+        .Color3(_) => 0x0f
+        .Vector2(_) => 0x10
+        .Vector3(_) => 0x11
+        .CFrame(_) => 0x14
+        .EnumItem(_) => 0x15
+        .NumberSequence(_) => 0x17
+        .ColorSequence(_) => 0x19
+        .NumberRange(_) => 0x1b
+        .Rect(_) => 0x1c
+        .Font(_) => 0x21
+        _ => 0
+    }
+}
+
+priv fn read_udim(mut c: Cursor) -> UDim fails { Wrong } { UDim { scale: c.f32()?, offset: c.u32()?.to_i32() } }
+
+priv fn put_udim(mut out: Vec<u8>, d: UDim) {
+    put_f32(mut out, d.scale)
+    out.push_u32_le(d.offset.to_u32())
+}
+
+/// A font of what a file says: a weight or a style that Roblox does not have is the usual one.
+pub fn font_of(move family: str, weight: u16, style: u8, move face: str) -> Font {
+    Font {
+        family
+        weight: if weight % 100 == 0 && weight >= 100 && weight <= 900 { weight } else { 400 }
+        is_italic: style == 1
+        cached_face: if face == "" { .None } else { .Some(face) }
+    }
+}
+
+/// The names between the zeros, but for the empty ones.
+pub fn read_tags(bytes: [u8]) -> Vec<str> fails { Wrong } {
+    let text = std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => fail Wrong { text: "tags that are not UTF-8" } }
+    let all: Vec<str> = []
+    for name in text.split("\0") {
+        if name != "" { all.push(name.clone()) }
+    }
+    all
+}
+
+pub fn put_tags(mut out: Vec<u8>, tags: [str]) {
+    for i in 0..tags.len {
+        if i > 0 { out.push(0) }
+        out.push_bytes(tags[i])
+    }
+}
+
+/// The colors that `Terrain.MaterialColors` has when nothing says others, in the order of `MATERIALS`.
+pub const MATERIAL_COLORS: [Rgb; 21] = [
+    Rgb { r: 106, g: 127, b: 63 }, Rgb { r: 63, g: 127, b: 107 }, Rgb { r: 127, g: 102, b: 63 }, Rgb { r: 138, g: 86, b: 62 },
+    Rgb { r: 143, g: 126, b: 95 }, Rgb { r: 139, g: 109, b: 79 }, Rgb { r: 102, g: 108, b: 111 }, Rgb { r: 101, g: 176, b: 234 },
+    Rgb { r: 195, g: 199, b: 218 }, Rgb { r: 137, g: 90, b: 71 }, Rgb { r: 58, g: 46, b: 36 }, Rgb { r: 30, g: 30, b: 37 },
+    Rgb { r: 102, g: 92, b: 59 }, Rgb { r: 232, g: 156, b: 74 }, Rgb { r: 115, g: 123, b: 107 }, Rgb { r: 132, g: 123, b: 90 },
+    Rgb { r: 129, g: 194, b: 224 }, Rgb { r: 115, g: 132, b: 74 }, Rgb { r: 198, g: 189, b: 181 }, Rgb { r: 206, g: 173, b: 148 },
+    Rgb { r: 148, g: 148, b: 140 }
+]
+
+/// Six bytes that say nothing, and the colors in the order of `MATERIALS`.
+pub fn read_material_colors(bytes: [u8]) -> Vec<Rgb> fails { Wrong } {
+    if bytes.len != 69 { fail Wrong { text: "the colors of terrain are 69 bytes, not ${bytes.len}" } }
+    [Rgb { r: bytes[3 * i + 6], g: bytes[3 * i + 7], b: bytes[3 * i + 8] } for i in 0..MATERIALS.len()]
+}
+
+pub fn put_material_colors(mut out: Vec<u8>, colors: [Rgb]) {
+    out.push_bytes(b"\0\0\0\0\0\0")
+    for c in colors {
+        out.push(c.r)
+        out.push(c.g)
+        out.push(c.b)
+    }
+}

@@ -1,0 +1,43 @@
+namespace lint
+
+/// `no-unused-private-class-members`: a `#name` that its class never reads.
+priv fn no_unused_private_class_members(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Class { members, .. } = a.nodes[id].data else { return }
+    // Of a getter and a setter ESLint knows the last one.
+    let own: Vec<(str, u32)> = []
+    for m in members {
+        let .Some(name) = private_key(a, m) else { continue }
+        if a.nodes[m].data is .CField { mods, .. } && mods.accessor { continue }
+        own.retain { o => o.0 != name }
+        own.push((name, m))
+    }
+    if own.len() == 0 { return }
+    let read: Vec<str> = []
+    let left = members.clone()
+    while (try left.pop()).ok() is .Some(at) {
+        a.add_children(at, mut left)
+        let .Some(p) = private_at(a, at) else { continue }
+        if member_key(a, a.parent(at)) is .Some(key) && key.0 == at { continue }
+        if read.contains(p.name) || owner(a, at, p.name) != Option<u32>.Some(id) { continue }
+        let is_accessor = own.any { o => o.0 == p.name && a.nodes[o.1].data is .Accessor { .. } }
+        if is_accessor || p.tested || !is_only_written(a, at) { read.push(p.name.clone()) }
+    }
+    for (name, m) in own {
+        if read.contains(name) { continue }
+        let .Some(key) = member_key(a, m) else { continue }
+        l.report(a, key.0, "'$name' is defined but never used.", .None)
+    }
+}
+
+/// Whether the member access `id` gives something to what it names, and nobody sees what that was.
+priv fn is_only_written(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .Assign { op, left, .. } => bare(a, left) == id && (op == syntax.Op.Set || a.nodes[around(a, up)].data is .Eval(_))
+        .ForOf { init, .. } => bare(a, init) == id
+        .Step { .. } => a.nodes[around(a, up)].data is .Eval(_)
+        .Prop { value, .. } => bare(a, value) == id && is_pattern(a, a.parent(up))
+        .Spread(_) | .Array(_) => is_pattern(a, up)
+        _ => false
+    }
+}

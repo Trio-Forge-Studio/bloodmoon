@@ -81,10 +81,11 @@ pub fn Checker.no_overload(mut c: Checker, a: syntax.Ast, id: u32, failed: Vec<T
     if together { c.report_over(at, place, 2769, move text) } else { c.report_over(id, if a.nodes[id].data is .New { callee, .. } { .Some(name_or_whole(a, callee)) } else { call_place(a, id) }, 2769, move text) }
 }
 
-/// Whether the arguments of the call `id` lack their `)`.
+/// Whether the arguments of the call `id` lack their end.
 priv fn is_cut_short(a: syntax.Ast, id: u32) -> bool {
     match a.nodes[id].data {
         .Call { .. } => !a.text(id).ends_with(")")
+        .Tagged { tpl, .. } => a.text(tpl).len() < 2 || !a.text(tpl).ends_with("`")
         // `new A` has none, which is as good as `new A()`.
         .New { callee, .. } => a.text(id).ends_with("(") || (a.text(id).len() > (a.nodes[callee].end - a.nodes[id].start).to_u64() && !a.text(id).ends_with(")") && !a.text(id).ends_with(">"))
         _ => false
@@ -170,7 +171,9 @@ pub fn Checker.wrong_type_count(mut c: Checker, a: syntax.Ast, id: u32, sigs: Ve
 /// Whether every member of a union can be called.
 pub fn Checker.all_callable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     for p in c.t.parts(ty) {
-        if p != ANY && c.calls_of(a, p).len() == 0 { return false }
+        // `Function` is called as what stands beside it.
+        if p == ANY || (p != ty && c.is_function_type(p)) { continue }
+        if c.calls_of(a, p).len() == 0 { return false }
     }
     true
 }
@@ -246,7 +249,11 @@ pub fn Checker.not_callable(mut c: Checker, a: syntax.Ast, id: u32, callee: u32,
         }
     }
     let code: u32 = if built { 2351 } else { 2349 }
-    c.report_over(callee, if built || a.nodes[id].data is .Tagged { .. } { .None } else { call_place(a, id) }, code, "This expression is not $able.\n  $why")
+    let over: Option<(u32, u32)> = if built || a.nodes[id].data is .Tagged { .. } { .None } else { call_place(a, id) }
+    if a.nodes[id].data is .Call { args, .. } && args.len() == 0 && c.node_prop.lookup(callee) is .Some(decl) && is_got(a, decl) {
+        return c.report_over(callee, over, 6234, "This expression is not callable because it is a 'get' accessor. Did you mean to use it without '()'?\n  $why")
+    }
+    c.report_over(callee, over, code, "This expression is not $able.\n  $why")
 }
 
 /// A type as it is looked at for its members: `Number` for a number.
@@ -254,9 +261,28 @@ pub fn Checker.shown_apparent(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     if c.t.is_stringy(ty) { return "String" }
     if c.t.is_numeric(ty) { return "Number" }
     if ty == BOOL || c.t.kinds[ty] is .BoolLit { .. } { return "Boolean" }
-    if c.t.kinds[ty] is .BigInt | .BigLit { .. } { return "{}" }
+    if c.t.kinds[ty] is .BigInt | .BigLit { .. } | .NonPrimitive { return "{}" }
+    if c.t.kinds[ty].clone() is .Inter { items: parts } {
+        let open = parts.any({ p => c.t.is_primitive(p) || c.t.kinds[p] is .NonPrimitive | .Param { .. } })
+        if !open { return c.shown(a, ty) }
+        let all = [c.shown_apparent(a, p) for p in parts]
+        let some = [t.clone() for t in all if t != "{}" && t != "unknown"]
+        return if some.len() == 0 { "{}" } else { std.text.join(some, " & ") }
+    }
     if c.t.kinds[ty] is .Param { bound, .. } { return if bound is .Some(b) && b != ty { c.shown_apparent(a, b) } else { "unknown" } }
     c.shown(a, ty)
+}
+
+/// Whether something takes its type from the call `id`. TypeScript looks at its function once more
+/// for that, as at any other expression.
+priv fn gives_type(a: syntax.Ast, id: u32) -> bool {
+    if is_chain(a, id) { return false }
+    let at = id
+    while a.nodes[a.parent(at)].data is .Paren(_) | .Unary { op: .Await, .. } { at = a.parent(at) }
+    match a.nodes[a.parent(at)].data {
+        .Decl { ty: .None, init: .Some(e), .. } | .Param { ty: .None, init: .Some(e), .. } | .CField { ty: .None, init: .Some(e), .. } | .PatItem { init: .Some(e), .. } => e == at
+        _ => false
+    }
 }
 
 /// Reports something that may be `null` or `undefined` where neither will do, or whose type is
@@ -270,7 +296,10 @@ pub fn Checker.not_solid(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
     let has_null = c.has_fact(a, ty, ONLY_NULL)
     let step: u32 = if has_null && has_undefined { 2 } else if has_undefined { 1 } else { 0 }
     let what = if step == 2 { "'null' or 'undefined'" } else if step == 1 { "'undefined'" } else { "'null'" }
-    if a.nodes[a.parent(id)].data is .Call { callee, .. } && callee == id { return c.report(id, 2721 + step, "Cannot invoke an object which is possibly $what.") }
+    if a.nodes[a.parent(id)].data is .Call { callee, .. } && callee == id {
+        c.report(id, 2721 + step, "Cannot invoke an object which is possibly $what.")
+        if !gives_type(a, a.parent(id)) { return }
+    }
     if name == "undefined" { return c.report(id, 18050, "The value 'undefined' cannot be used here.") }
     if a.nodes[id].data is .Null { return c.report(id, 18050, "The value 'null' cannot be used here.") }
     if name != "" { return c.report(id, 18047 + step, "'$name' is possibly $what.") }

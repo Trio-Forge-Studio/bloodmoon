@@ -1,0 +1,124 @@
+namespace place.binary
+
+// A file has a class at a time: its instances, then a property at a time, with the value of every one of them.
+
+/// An instance, and the number of its parent, -1 for a root.
+@derive(Copy)
+priv struct Placed {
+    node: view place.Node
+    parent: i32
+}
+
+/// The instances of one class, and their properties.
+priv struct Table {
+    class: str
+    is_service: bool
+    /// The numbers of its instances.
+    rows: Vec<i32>
+    columns: Vec<Column>
+    /// The names of properties that were met, in the order they came, and what becomes of each.
+    met: Vec<str>
+    goes: Vec<Goes>
+    place_of: Map<str, u64>
+}
+
+/// A property of a class that some instance has.
+priv struct Column {
+    /// Its proper name, which orders the columns.
+    name: str
+    written: str
+    kind: u8
+    /// The value of those that have none.
+    default: place.Value
+    /// Which property of the first instances has their value, from 1. 0 for one that has none, or whose value
+    /// is in `moved`.
+    cells: Vec<u32>
+    /// Values that came from an older property, with the row of each.
+    moved: Map<u64, place.Value>
+}
+
+/// What an instance has, held here because it is asked for once for each column.
+@derive(Copy)
+priv struct Row { properties: [place.Property] }
+
+/// The columns that the values of a property go to, by the operation `by` when it is an older one.
+priv struct Goes { to: Vec<u64>, by: str }
+
+priv fn new_table(class: str, mut data: place.Database) -> Table {
+    let is_service = false
+    if data.class(class) is .Some(c) { is_service = c.is_service }
+    Table { class: class.clone(), is_service, rows: [], columns: [], met: [], goes: [], place_of: Map.new() }
+}
+
+/// Which of `met` this property is. Mostly the instances of a class have the same ones in the same order, so
+/// that it is the one at `guess`.
+priv fn met_at(t: Table, name: str, guess: u64) -> Option<u64> {
+    if guess < t.met.len() && t.met[guess] == name { .Some(guess) } else { t.place_of.lookup(name) }
+}
+
+/// Learns what becomes of a property that this class had not had yet, of which `sample` is a value.
+priv fn meet(mut t: Table, name: str, sample: place.Value, mut kit: place.Kit, mut shared: Set<u32>) fails { place.Wrong } {
+    let goes = Goes { to: [], by: "" }
+    match kit.data.known(t.class, name) {
+        .None => goes.to.push(t.column(name, name, place.kind_of(sample), mut kit, mut shared)?)
+        .Some(known) => {
+            if known.moved is .Some(how) {
+                goes.by = how.by.clone()
+                for to in how.to {
+                    if kit.data.known(t.class, to) is .Some(now) { goes.to.push(t.column(now.name, now.written, now.written_kind.name(), mut kit, mut shared)?) }
+                }
+            } else if known.written != "" {
+                goes.to.push(t.column(known.name, known.written, known.written_kind.name(), mut kit, mut shared)?)
+            }
+        }
+    }
+    t.place_of.insert(name.clone(), t.met.len())
+    t.met.push(name.clone())
+    t.goes.push(goes)
+}
+
+/// The place in `columns` of the property `name`, which is made when it is not there.
+priv fn Table.column(mut t: Table, name: str, written: str, kind: str, mut kit: place.Kit, mut shared: Set<u32>) -> u64 fails { place.Wrong } {
+    for i in 0..t.columns.len() {
+        if t.columns[i].name == name { return i }
+    }
+    let id = kind_id(kind)
+    if id == 0 { fail place.Wrong { text: "${t.class}.$name: a file cannot have a $kind" } }
+    let known = kit.data.default_of(t.class, name, mut kit.pool)
+    let default = known ?? nothing(kind, mut kit.pool) ?? fail place.Wrong { text: "${t.class}.$name: a $kind has no default" }
+    if blob_of(default) is .Some(blob) { let _ = shared.insert(blob) }
+    t.columns.push(Column { name: name.clone(), written: written.clone(), kind: id, default, cells: [], moved: Map.new() })
+    t.columns.len() - 1
+}
+
+/// The number of the blob that a value is.
+priv fn blob_of(v: place.Value) -> Option<u32> {
+    match v {
+        .SharedString(blob) | .NetAssetRef(blob) => .Some(blob)
+        _ => .None
+    }
+}
+
+/// Whether the instance in the row `i` has a value of its own.
+priv fn has_cell(c: Column, i: u64) -> bool {
+    (i < c.cells.len() && c.cells[i] > 0) || (c.moved.len() > 0 && c.moved.contains(i))
+}
+
+/// The values of a column, one for every instance of the class.
+@derive(Copy)
+priv struct Cells {
+    kind: u8
+    column: view Column
+    rows: [Row]
+}
+
+/// The value of the instance in the row `i`.
+priv fn cell(c: Cells, i: u64) -> view place.Value {
+    if i < c.column.cells.len() && c.column.cells[i] > 0 { return value_of(c.rows[i], c.column.cells[i].to_u64() - 1) }
+    if c.column.moved.len() > 0 && c.column.moved.get_view(i) is .Some(v) { return v }
+    c.column.default
+}
+
+priv fn value_of(row: Row, i: u64) -> view place.Value { row.properties[i].value }
+
+priv fn row_of(p: Placed) -> Row { Row { properties: p.node.properties.view_of() } }

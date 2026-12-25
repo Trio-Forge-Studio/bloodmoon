@@ -1,0 +1,62 @@
+namespace lint
+
+/// `no-irregular-whitespace`: a blank that is neither a space nor a tab, and that nobody sees.
+priv fn no_irregular_whitespace(mut l: Look, a: syntax.Ast, id: u32) {
+    if !(a.nodes[id].data is .File(_)) { return }
+    let f = a.files[l.file]
+    let found = strange_blanks(f.text)
+    if found.len() == 0 { return }
+    let left_alone: Vec<(u32, u32)> = []
+    let strings = l.flag("skipStrings", true)
+    let templates = l.flag("skipTemplates", false)
+    let elements = l.flag("skipJSXText", false)
+    let patterns = l.flag("skipRegExps", false)
+    for at in f.first..f.root + 1 {
+        let is_skipped = match a.nodes[at].data {
+            .Str(_) => strings
+            .JsxText { .. } => elements
+            .Refused { .. } => patterns && is_regex(a, at)
+            _ => false
+        }
+        if is_skipped { left_alone.push((a.nodes[at].start, a.nodes[at].end)) }
+        if templates { left_alone.append_move(template_texts(a, at)) }
+    }
+    if l.flag("skipComments", false) {
+        for c in comments_of(a, l.file) { left_alone.push((c.start, comment_end(c))) }
+    }
+    for (start, end) in found {
+        if !left_alone.any({ s => s.0 <= start && start < s.1 }) { l.report_at(start, end, "Irregular whitespace not allowed.", .None) }
+    }
+}
+
+/// The runs of such blanks in `text`. Each of the two line breaks that only JavaScript knows is one of its own.
+priv fn strange_blanks(text: str) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let i: u64 = 0
+    let from: Option<u64> = .None
+    while i < text.len() {
+        let (code, size) = syntax.char_at(text, i)
+        // The mark at the start of a file is no part of its text.
+        let is_strange = is_strange_blank(code) && !(i == 0 && code == 0xFEFF)
+        if from is .Some(start) && !is_strange {
+            out.push((start.to_u32(), i.to_u32()))
+            from = .None
+        }
+        if from is .None && is_strange { from = .Some(i) }
+        if code == 0x2028 || code == 0x2029 { out.push((i.to_u32(), (i + size).to_u32())) }
+        i += size
+    }
+    if from is .Some(start) { out.push((start.to_u32(), text.len().to_u32())) }
+    out
+}
+
+priv fn is_strange_blank(c: u32) -> bool {
+    if c < 0x85 { return c == 0x0B || c == 0x0C }
+    c == 0x85 || c == 0xA0 || c == 0x1680 || c == 0x180E || (c >= 0x2000 && c <= 0x200B) || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+test "blanks that nobody sees are found in runs, and line breaks one by one" {
+    assert strange_blanks("a b\tc\r\ndÅà").len() == 0
+    assert strange_blanks("\u{FEFF}a\u{A0}\u{2003}b\u{B}") == [(4, 9), (10, 11)]
+    assert strange_blanks("a\u{A0}\u{2028}\u{2029}\u{200B}é—") == [(1, 3), (3, 6), (6, 9), (9, 12)]
+}

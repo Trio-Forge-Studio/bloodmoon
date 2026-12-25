@@ -1,0 +1,31 @@
+// rules: no-cond-assign
+declare let a: number;
+declare let b: number;
+declare let list: Array<number>;
+declare function next(): number | undefined;
+declare function use(...args: Array<unknown>): void;
+let found: number | undefined;
+
+if (a = b) use(1);
+if ((a = b)) use(2);
+if (((a = b))) use(3);
+if (a = b, a > 1) use(4);
+if ((a = b) > 1) use(5);
+if (a += b) use(6); else if (a = 2) use(7);
+while (found = next()) use(8);
+while ((found = next())) use(9);
+while ((found = next()) !== undefined) use(10);
+do { use(11); } while (found = next());
+do { use(12); } while ((found = next()));
+for (; a = b;) use(13);
+for (; (a = b);) use(14);
+for (a = 1; a < 3; a = 5) use(15);
+for (;;) break;
+use(a = b, (a = b) ? 1 : 2, ((a = b)) ? 1 : 2, (((a = b))) ? 1 : 2);
+use(a = b ? 1 : 2);
+if (a === (b = 3)) use(16);
+if (!(a = b)) use(17);
+if (found ??= next()) use(18);
+if ([list[0]] = list) use(19);
+if (use((): void => { a = b; }) === undefined) use(20);
+export {};

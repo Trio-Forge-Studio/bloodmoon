@@ -1,0 +1,68 @@
+namespace lint
+
+/// `@typescript-eslint/adjacent-overload-signatures`: signatures of one name with others between them.
+priv fn adjacent_overload_signatures(mut l: Look, a: syntax.Ast, id: u32) {
+    let members: Vec<u32> = match a.nodes[id].data {
+        .File(stmts) | .Block(stmts) => stmts.clone()
+        .Class { members, .. } | .Interface { members, .. } | .TObject(members) => members.clone()
+        _ => { return }
+    }
+    if a.nodes[a.parent(id)].data is .StaticBlock(_) { return }
+    let seen: Vec<str> = []
+    let last = ""
+    for m in members {
+        let .Some(own) = l.signature(a, m) else {
+            last = ""
+            continue
+        }
+        let key = "${own.kind} ${own.name}"
+        if key == last { continue }
+        last = key.clone()
+        if !seen.contains(key) {
+            seen.push(key.clone())
+            continue
+        }
+        l.report(a, m, "All ${if own.kind == "static" { "static " } else { "" }}${own.name} signatures should be adjacent.", .None)
+    }
+}
+
+/// What a signature is compared by.
+priv struct Signature {
+    /// Only those of one kind can overload each other.
+    kind: str
+    name: str
+}
+
+/// The signature that the statement or member `id` is, or nothing when it is none. ESLint calls those
+/// without a name `new` and `call`.
+priv fn Look.signature(l: Look, a: syntax.Ast, id: u32) -> Option<Signature> {
+    match a.nodes[id].data {
+        .Func { name: .Some(name), .. } => .Some(Signature { kind: "function", name: a.text(name).clone() })
+        .Ctor { .. } => .Some(Signature { kind: "method", name: "constructor" })
+        .CMethod { key, mods, .. } => if mods.is_abstract { .None } else { method(a, key, mods.is_static) }
+        .Accessor { key, mods, .. } => if mods.is_abstract || l.flag("ignoreAccessors", false) { .None } else { method(a, key, mods.is_static) }
+        .MMethod { key, .. } => method(a, key, false)
+        .MAccessor { key, .. } => if l.flag("ignoreAccessors", false) { .None } else { method(a, key, false) }
+        .MCall(_) => .Some(Signature { kind: "call", name: "call" })
+        .MNew(_) => .Some(Signature { kind: "new", name: "new" })
+        _ => .None
+    }
+}
+
+priv fn method(a: syntax.Ast, key: u32, is_static: bool) -> Option<Signature> {
+    .Some(Signature { kind: if is_static { "static" } else { "method" }, name: shown_key(a, key) })
+}
+
+/// How ESLint shows the key of a member: in quotes when it is no word.
+priv fn shown_key(a: syntax.Ast, key: u32) -> str {
+    let at = key_of(a, key)
+    let given: str = match a.nodes[at].data {
+        .Str(raw) => syntax.cooked(raw)
+        .Num(text) => syntax.number_text(syntax.number_value(text) ?? 0.0)
+        .Ident(name) => { return name.clone() }
+        _ => { return a.text(at).clone() }
+    }
+    let is_word = given != "" && syntax.is_word_start(given.byte(0))
+    for i in 0..given.len() { is_word = is_word && syntax.is_word_part(given.byte(i)) }
+    if is_word { given } else { "\"$given\"" }
+}

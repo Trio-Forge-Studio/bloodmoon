@@ -1,0 +1,200 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What a class makes of the members it inherits: whether each is overridden by one of its kind, and
+// whether a concrete class has all that is abstract.
+
+/// The declarations behind the property `name` of `ty`: one of each member of an intersection.
+pub fn Checker.sources(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Vec<Prop> {
+    let out: Vec<Prop> = []
+    c.add_sources(a, ty, name, mut out, 0)
+    out
+}
+
+priv fn Checker.add_sources(mut c: Checker, a: syntax.Ast, ty: u32, name: str, mut out: Vec<Prop>, depth: u32) {
+    let whole = c.apparent(a, ty)
+    match c.t.kinds[whole].clone() {
+        .Inter(items) if depth < 50 => {
+            for i in items { c.add_sources(a, i, name, mut out, depth + 1) }
+            return
+        }
+        .Ref { sym, args, .. } if depth < 50 && c.b.syms[sym].kind is .Class => {
+            let .Some(p) = c.prop(a, whole, name) else { return }
+            if c.home_of(a, p.decl) != sym {
+                for base in c.bases_of(a, sym, args) {
+                    if c.prop(a, base, name) is .Some(_) { return c.add_sources(a, base, name, mut out, depth + 1) }
+                }
+            }
+        }
+        .ClassOf { sym, .. } if depth < 50 && name != "prototype" => {
+            let .Some(p) = c.prop(a, whole, name) else { return }
+            if c.home_of(a, p.decl) != sym && c.base_ctor(a, sym) is .Some(ctor) && c.prop(a, ctor, name) is .Some(from) && from.decl == p.decl {
+                return c.add_sources(a, ctor, name, mut out, depth + 1)
+            }
+        }
+        _ => {}
+    }
+    let .Some(p) = c.prop(a, whole, name) else { return }
+    if !out.any({ q => q.decl == p.decl }) { out.push(p.clone()) }
+}
+
+/// Whether `ty` is an instance of the class `other`, or of one that extends it.
+pub fn Checker.is_made_by(mut c: Checker, a: syntax.Ast, ty: u32, other: u32) -> bool { c.derives(a, ty, other, 0) }
+
+priv fn Checker.derives(mut c: Checker, a: syntax.Ast, ty: u32, other: u32, depth: u32) -> bool {
+    if depth > 50 { return false }
+    match c.t.kinds[ty].clone() {
+        .Inter(items) => {
+            for i in items {
+                if c.derives(a, i, other, depth + 1) { return true }
+            }
+            false
+        }
+        .Ref { sym, args, .. } => {
+            if sym == other { return true }
+            if c.b.syms[sym].kind is .Class {
+                let .Some(base) = c.class_base(a, sym) else { return false }
+                return c.derives(a, base.instance, other, depth + 1)
+            }
+            for base in c.bases_of(a, sym, args) {
+                if c.derives(a, base, other, depth + 1) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether the base has the member `decl` only as a promise: an interface has it, or it is abstract and
+/// without a value.
+priv fn is_promise(a: syntax.Ast, decl: u32) -> bool {
+    if a.nodes[a.parent(decl)].data is .Interface { .. } { return true }
+    is_abstract(a, decl) && !(a.nodes[decl].data is .CField { init: .Some(_), .. })
+}
+
+/// Whether `decl` is a getter, a setter or a field `accessor x`.
+priv fn is_accessor(a: syntax.Ast, decl: u32) -> bool {
+    match a.nodes[decl].data {
+        .Accessor { .. } | .MAccessor { .. } => true
+        .CField { mods, .. } => mods.accessor
+        _ => false
+    }
+}
+
+/// Whether the property `name` of `base` is none of its own, or of a mapped type.
+priv fn Checker.is_promised(mut c: Checker, a: syntax.Ast, base: u32, name: str, decl: u32) -> bool {
+    match c.t.kinds[base].clone() {
+        .Mapped { .. } => true
+        .Inter(items) => {
+            let homes: Vec<u32> = []
+            for i in items {
+                if c.prop(a, i, name) is .Some(_) { homes.push(i) }
+            }
+            for i in homes {
+                let .Some(p) = c.prop(a, i, name) else { continue }
+                if homes.len() == 1 { return c.is_promised(a, i, name, p.decl) }
+                if is_promise(a, p.decl) { return true }
+            }
+            false
+        }
+        _ => is_promise(a, decl)
+    }
+}
+
+/// Reports members that are not the kind of member they override.
+pub fn Checker.kinds_match(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
+    let .Class { members, .. } = a.nodes[id].data else { return }
+    let mine = c.class_name(a, sym)
+    let theirs = c.shown(a, base.instance)
+    // A getter and its setter are one.
+    let seen: Set<str> = Set.new()
+    let all: Vec<(u32, u32)> = []
+    for m in members {
+        if a.nodes[m].data is .Ctor { func, .. } && a.nodes[func].data is .Func { params, .. } {
+            for p in params {
+                if a.nodes[p].data is .Param { name: held, is_prop: true, .. } { all.push((p, held)) }
+            }
+        }
+        if !is_static(a, m) && !is_private_member(a, m) && key_of(a, m) is .Some(key) { all.push((m, key)) }
+    }
+    for at in all {
+        let (m, key) = at
+        if access_of(a, m) is .Private { continue }
+        let named: Option<str> = c.key_name(a, key)
+        if a.nodes[m].data is .Param { .. } { named = .Some(a.text(key).clone()) }
+        let .Some(name) = named else { continue }
+        if a.nodes[m].data is .Accessor { .. } && !seen.insert(name.clone()) { continue }
+        let .Some(old) = c.prop(a, base.instance, name) else { continue }
+        if access_of(a, old.decl) is .Private { continue }
+        let was_method = a.nodes[old.decl].data is .CMethod { .. } | .MMethod { .. }
+        let was_accessor = is_accessor(a, old.decl)
+        let label = c.t.prop_name(old)
+        if a.nodes[m].data is .CMethod { .. } {
+            if was_accessor {
+                c.report(key, 2426, "Class '$theirs' defines instance member accessor '$label', but extended class '$mine' defines it as instance member function.")
+            } else if !was_method {
+                c.report(key, 2425, "Class '$theirs' defines instance member property '$label', but extended class '$mine' defines it as instance member function.")
+            }
+            continue
+        }
+        let now_accessor = is_accessor(a, m)
+        if was_method {
+            if now_accessor { c.report(key, 2423, "Class '$theirs' defines instance member function '$label', but extended class '$mine' defines it as instance member accessor.") }
+            continue
+        }
+        if c.is_promised(a, base.instance, name, old.decl) { continue }
+        if now_accessor && !was_accessor {
+            c.report(key, 2611, "'$label' is defined as a property in class '$theirs', but is overridden here in '$mine' as an accessor.")
+        } else if was_accessor && !now_accessor {
+            c.report(key, 2610, "'$label' is defined as an accessor in class '$theirs', but is overridden here in '$mine' as an instance property.")
+        } else if a.nodes[m].data is .CField { init: .None, mods, .. } && !keeps_fields(a, m) && !mods.declared && !mods.is_abstract && !is_abstract(a, old.decl) && !is_ambient(a, m) && c.overwrites(a, members, m) {
+            c.report(key, 2612, "Property '$label' will overwrite the base property in '$theirs'. If this is intentional, add an initializer. Otherwise, add a 'declare' modifier or remove the redundant declaration.")
+        }
+    }
+}
+
+/// Whether redeclaring the field `m` loses the value its base gave it.
+priv fn Checker.overwrites(mut c: Checker, a: syntax.Ast, members: Vec<u32>, m: u32) -> bool {
+    if a.nodes[m].data is .CField { definite: true, .. } { return true }
+    for other in members {
+        if a.nodes[other].data is .Ctor { func, .. } && a.nodes[func].data is .Func { body: .Some(_), .. } { return c.is_left_out(a, func, m) }
+    }
+    true
+}
+
+/// Reports the abstract members a concrete class leaves out.
+pub fn Checker.missing_members(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, base: Base) {
+    let own = c.instance_of(a, sym)
+    let missing: Vec<str> = []
+    let others = [b for b in c.bases_of(a, sym, c.formal(a, sym)) if b != base.instance]
+    for p in c.all_props(a, own) {
+        if !is_abstract(a, p.decl) || a.parent(p.decl) == id { continue }
+        // An interface of the same name may declare it.
+        let elsewhere = false
+        for b in others {
+            if c.prop(a, b, p.name) is .Some(q) && q.decl != p.decl { elsewhere = true }
+        }
+        if !elsewhere { missing.push(p.name.clone()) }
+    }
+    if missing.len() == 0 { return }
+    let theirs = c.shown(a, base.instance)
+    let label = class_label(a, id)
+    let unnamed = a.nodes[id].data is .Class { is_expr: true, .. }
+    let name = c.class_name(a, sym)
+    if missing.len() == 1 {
+        if unnamed {
+            c.report(label, 2653, "Non-abstract class expression does not implement inherited abstract member '${missing[0]}' from class '$theirs'.")
+        } else {
+            c.report(label, 2515, "Non-abstract class '$name' does not implement inherited abstract member ${missing[0]} from class '$theirs'.")
+        }
+        return
+    }
+    let more = if missing.len() > 5 { missing.len() - 4 } else { 0 }
+    let list = std.text.join([("'$x'") for x in missing.slice(0, missing.len() - more)], ", ")
+    let rest = if more > 0 { " and $more more" } else { "" }
+    if unnamed {
+        c.report(label, if more > 0 { 2650 } else { 2656 }, "Non-abstract class expression is missing implementations for the following members of '$theirs': $list$rest.")
+    } else {
+        c.report(label, if more > 0 { 2655 } else { 2654 }, "Non-abstract class '$name' is missing implementations for the following members of '$theirs': $list$rest.")
+    }
+}

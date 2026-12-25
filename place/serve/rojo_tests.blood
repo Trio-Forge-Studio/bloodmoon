@@ -1,0 +1,115 @@
+namespace place.serve
+
+priv fn some() -> Shown fails { std.os.Errno } {
+    provide { std.sys.Random.Fixed } {
+        let kit = place.Kit.new()
+        let root = kit.pool.node("game", "DataModel")
+        let part = kit.pool.node("a", "Part")
+        part.set("Anchored", .Bool(true))
+        let blob = kit.pool.blob([1])
+        part.set("Blob", .SharedString(blob))
+        let link = kit.pool.node("b", "ObjectValue")
+        link.set("Value", .Ref(part.id))
+        root.children.push(move part)
+        root.children.push(move link)
+        let settings = place.files.Settings { path: "", home: "", place_ids: .Some([1]), game_id: .Some(5) }
+        Shown.new(move kit, place.files.Project { settings: move settings, root: move root })?
+    }
+}
+
+priv fn ask(mut s: Shown, method: str, target: str, body: [u8]) -> Answer {
+    let q = Request { method: method.clone(), target: target.clone(), headers: [], body: std.bytes.Bytes.new(), is_last: false }
+    q.body.push_bytes(body)
+    provide { std.sys.Stdio.Null } { if s.reply(q) is .Say(a) { a.clone() } else { Answer { status: 101 } } }
+}
+
+/// A value of MessagePack as text, with maps as `{k: v}`.
+priv fn told(d: msgpack.Doc, n: msgpack.Node) -> str {
+    match d.kind(n) {
+        .Nil => "nil"
+        .Bool => "${d.as_bool(n) ?? false}"
+        .Int | .Uint => "${d.as_int64(n) ?? 0}"
+        .F32 | .F64 => "${d.as_f64(n) ?? 0.0}"
+        .Str => d.as_str(n) ?? "?"
+        .Bin => "${(d.as_bin(n) ?? []).len} bytes"
+        .Array => {
+            let parts: Vec<str> = []
+            let it = d.array_iter(n)
+            while it.next() is .Some(x) { parts.push(told(d, x)) }
+            "[${std.text.join(parts, ", ")}]"
+        }
+        .Map => {
+            let parts: Vec<str> = []
+            let it = d.map_iter(n)
+            while it.next() is .Some(x) { parts.push("${told(d, x.0)}: ${told(d, x.1)}") }
+            "{${std.text.join(parts, ", ")}}"
+        }
+        _ => "?"
+    }
+}
+
+/// An answer as text, with the zeros of ids and the session left out.
+priv fn shown(s: Shown, a: Answer) -> str {
+    let got = try msgpack.decode_doc(a.body)
+    let .Ok(d) = got else { return "${a.status} ${a.body.to_str() ?? "?"}" }
+    "${a.status} ${told(d, d.root())}".replace(s.id, "S").replace("0000000000000000000000000000000", "#")
+}
+
+priv fn body_with(session: str, ids: Vec<str>) -> Vec<u8> {
+    let w = msgpack.Writer.new()
+    w.write_map_len(2)
+    put_text(mut w, "sessionId")
+    put_text(mut w, session)
+    put_text(mut w, "ids")
+    w.write_array_len(ids.len().to_u32())
+    for id in ids { put_text(mut w, id) }
+    w.finish()
+}
+
+test "a plugin asks" {
+    let s = some()?
+    assert shown(s, ask(mut s, "GET", "/api/rojo", [])) == "200 {sessionId: S, serverVersion: 7.8.1, protocolVersion: 5, projectName: game, expectedPlaceIds: [1], unexpectedPlaceIds: nil, gameId: 5, placeId: nil, rootInstanceId: #1}"
+    let part = "#2: {Id: #2, Parent: #1, Name: a, ClassName: Part, Properties: {Anchored: {Bool: true}}, Children: [], Metadata: {ignoreUnknownInstances: false}}"
+    assert shown(s, ask(mut s, "GET", "/api/read/2,2", [])) == "200 {sessionId: S, messageCursor: 0, instances: {$part}}"
+    assert shown(s, ask(mut s, "GET", "/api/read/1", [])).contains("Children: [#2, #3], Metadata: {ignoreUnknownInstances: false}}, $part, #3: ")
+    assert shown(s, ask(mut s, "GET", "/api/read/ffffffffffffffffffffffffffffffff", [])).ends_with("instances: {}}")
+    for list in ["", "x", "1,", "1 2"] { assert shown(s, ask(mut s, "GET", "/api/read/$list", [])) == "400 {kind: BadRequest, details: Malformed ID list}" }
+    assert shown(s, ask(mut s, "GET", "/a\"", [])) == "404 {\"kind\":\"NotFound\",\"details\":\"Route not found: /a\\\"\"}"
+    assert ask(mut s, "GET", "/", []).kind == "text/html"
+    assert ask(mut s, "HEAD", "/api/rojo", []).status == 404
+}
+
+test "a plugin asks where Refs lead" {
+    let s = some()?
+    let id = s.id.clone()
+    let update = "{id: #3, changedName: nil, changedClassName: nil, changedProperties: {Value: {Ref: #2}}, changedMetadata: nil}"
+    assert shown(s, ask(mut s, "POST", "/api/ref-patch", body_with(id, ["2"]))) == "200 {sessionId: S, patch: {removed: [], added: {}, updated: [$update]}}"
+    assert shown(s, ask(mut s, "POST", "/api/ref-patch", body_with(id, ["3", "0"]))) == "200 {sessionId: S, patch: {removed: [], added: {}, updated: []}}"
+    assert shown(s, ask(mut s, "POST", "/api/ref-patch", body_with("a55ee720-d3b6-4725-82de-c5d91f5bb6a0", ["2"]))) == "400 {kind: BadRequest, details: Wrong session ID}"
+    let wrong: Vec<Vec<u8>> = [[], [5], [128], [193], [220, 255, 255]]
+    for body in wrong { assert ask(mut s, "POST", "/api/ref-patch", body).status == 400 }
+}
+
+test "a change as a message" {
+    let s = some()?
+    let now = s.kit.pool.node("game", "DataModel")
+    let part = s.kit.pool.node("a", "Part")
+    let other = s.kit.pool.blob([2])
+    part.set("Blob", .SharedString(other))
+    now.children.push(move part)
+    now.children.push(s.kit.pool.node("c", "Folder"))
+    assert s.session.update(move now, 0)
+    let .Some(changes) = s.session.since(0) else { assert false; return }
+    let text = shown(s, Answer { body: s.message(changes) })
+    let added = "#7: {Id: #7, Parent: #1, Name: c, ClassName: Folder, Properties: {}, Children: [], Metadata: {ignoreUnknownInstances: false}}"
+    let updated = "{id: #2, changedName: nil, changedClassName: nil, changedProperties: {Anchored: nil}, changedMetadata: nil}"
+    assert text == "200 {sessionId: S, packetType: messages, body: {messageCursor: 1, messages: [{removed: [#3], added: {$added}, updated: [$updated]}]}}"
+}
+
+test "ids" {
+    assert id_text(255) == "000000000000000000000000000000ff"
+    assert read_id("00FF") == .Some(255)
+    assert read_id("") == .None && read_id("+1") == .None
+    // One that is not ours is nobody's, not somebody else's.
+    assert read_id("10000000000000001") == .Some(std.u64.MAX)
+}

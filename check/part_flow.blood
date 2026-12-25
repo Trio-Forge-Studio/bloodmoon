@@ -15,8 +15,10 @@ pub fn taken_from(a: syntax.Ast, id: u32) -> Option<u32> {
             .Decl { init, .. } => init
             _ => .None
         }
+        .Array(_) | .Object(_) | .Assign { .. } => item_from(a, id)
         .Prop { .. } | .Short(_) | .ShortInit { .. } => match a.nodes[holder].data {
             .Prop { .. } => .Some(holder)
+            .Array(_) => if is_filled(a, holder) { .Some(held) } else { .None }
             .Assign { op: .Set, left, right } => if left == held { .Some(right) } else { .None }
             _ => .None
         }
@@ -24,12 +26,71 @@ pub fn taken_from(a: syntax.Ast, id: u32) -> Option<u32> {
     }
 }
 
+/// What the item `id` of a list that is assigned to is taken from. A name or a property stands
+/// for the place that is written everywhere else, so only `known_item` asks for it.
+priv fn item_from(a: syntax.Ast, id: u32) -> Option<u32> {
+    let list = a.parent(id)
+    if !(a.nodes[list].data is .Array(_)) || !is_filled(a, list) { return .None }
+    let holder = a.parent(list)
+    match a.nodes[holder].data {
+        .Prop { .. } => .Some(holder)
+        .Array(_) => .Some(list)
+        .Assign { op: .Set, left, right } => if left == list { .Some(right) } else { .None }
+        _ => .None
+    }
+}
+
+/// Whether the literal `id` is a pattern that an assignment or a loop fills.
+priv fn is_filled(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .Assign { op: .Set, left, .. } => { return left == at }
+            .ForOf { init, .. } => { return init == at }
+            .Array(_) | .Spread(_) => { at = up }
+            .Prop { value, .. } => {
+                if value != at { return false }
+                at = a.parent(up)
+            }
+            .Object(_) => { at = up }
+            _ => { return false }
+        }
+    }
+}
+
+/// The place of the item `id` in its list.
+pub fn place_in_list(a: syntax.Ast, id: u32) -> Option<str> {
+    if item_from(a, id) is .None { return .None }
+    let .Array(items) = a.nodes[a.parent(id)].data else { return .None }
+    for i in 0..items.len() {
+        if items[i] == id { return .Some("$i") }
+    }
+    .None
+}
+
+/// What the reference `id` reads something of: `chain_object`, also for the item that
+/// `known_item` asks about.
+pub fn Checker.read_off(c: Checker, a: syntax.Ast, id: u32) -> u32 { if id == c.fl.item { item_from(a, id) ?? id } else { chain_object(a, id) } }
+
+/// The type of the item `id` of a list that is assigned to, where the list alone gives `held`.
+pub fn Checker.known_item(mut c: Checker, a: syntax.Ast, id: u32, held: u32) -> u32 {
+    let .Some(from) = item_from(a, id) else { return held }
+    let before = std.mem.replace(mut c.fl.item, id)
+    let out = c.known_from(a, id, from, held)
+    c.fl.item = before
+    out
+}
+
 /// Whether the reference `id` reads something of another one.
 pub fn reads_from(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Member { .. } | .Index { .. } || taken_from(a, id) is .Some(_) }
 
 /// The type of the item `id`, where its pattern alone gives `held`.
-pub fn Checker.known_part(mut c: Checker, a: syntax.Ast, id: u32, held: u32) -> u32 {
-    let at = id
+pub fn Checker.known_part(mut c: Checker, a: syntax.Ast, id: u32, held: u32) -> u32 { c.known_from(a, id, id, held) }
+
+/// The same for an item that is taken from `start`, or is that itself.
+priv fn Checker.known_from(mut c: Checker, a: syntax.Ast, id: u32, start: u32, held: u32) -> u32 {
+    let at = start
     while taken_from(a, at) is .Some(from) { at = from }
     if at == id || held == ANY || !(a.nodes[at].data is .Ident(_) | .This | .Member { .. } | .Index { .. }) || !is_reference(a, at) { return held }
     c.flow_type(a, id, held, held, NO_NODE, c.fl.g.at[at])

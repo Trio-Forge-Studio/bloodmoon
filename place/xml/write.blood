@@ -1,0 +1,68 @@
+namespace place.xml
+
+/// A `.rbxmx` with `roots`, or a `.rbxlx` when they are what is in a `DataModel`.
+pub fn write(roots: [place.Node], mut kit: place.Kit) -> Vec<u8> fails { place.Wrong } {
+    let size: u64 = 1000
+    for node in roots { size += size_of(node) }
+    let w = Writer.new(size)
+    let seen = Seen.new()
+    w.out.open_with("roblox", "version", "4")
+    for node in roots { write_node(mut w, mut seen, node, mut kit)? }
+    let shared = w.take_shared()
+    if !shared.is_empty() {
+        w.out.open("SharedStrings")
+        for s in shared {
+            w.out.open_with("SharedString", "md5", s.key)
+            w.out.base64(kit.pool.blobs[s.blob.to_u64()])
+            w.out.close_text("SharedString")
+        }
+        w.out.close("SharedStrings")
+    }
+    w.out.close("roblox")
+    w.out.into_bytes()
+}
+
+/// About how long a node and all below it become, rather too much than too little.
+priv fn size_of(node: place.Node) -> u64 {
+    let size: u64 = 200
+    for p in node.properties {
+        size += match p.value {
+            .String(text) => 100 + text.len() + text.len() / 8
+            .BinaryString(bytes) => 100 + bytes.len() / 3 * 4
+            .CFrame(_) | .OptionalCFrame(_) => 600
+            _ => 200
+        }
+    }
+    for child in node.children { size += size_of(child) }
+    size
+}
+
+priv fn write_node(mut w: Writer, mut seen: Seen, node: place.Node, mut kit: place.Kit) fails { place.Wrong } {
+    w.out.open_item(node.class, w.referent(node.id))
+    w.out.open("Properties")
+    w.property("Name", .String(node.name.clone()), kit.pool)?
+    let order: Vec<u64> = [i for i in 0..node.properties.len()]
+    order.sort_by { i, j => node.properties[i].name.cmp(node.properties[j].name) }
+    for i in order {
+        let p = node.properties[i]
+        write_property(mut w, mut seen, node.class, p.name, p.value, mut kit) catch {
+            place.Wrong { text } => fail place.Wrong { text: "${node.class}.${p.name}: $text" }
+        }
+    }
+    w.out.close("Properties")
+    for child in node.children { write_node(mut w, mut seen, child, mut kit)? }
+    w.out.close("Item")
+}
+
+priv fn write_property(mut w: Writer, mut seen: Seen, class: str, name: str, v: place.Value, mut kit: place.Kit) fails { place.Wrong } {
+    let .Some(p) = seen.known(mut kit.data, class, name) else { return w.property(name, v, kit.pool)? }
+    if converted(v, p.written_kind.name(), kit.pool)? is .Some(other) { write_known(mut w, p, other, kit.pool)? } else { write_known(mut w, p, v, kit.pool)? }
+}
+
+priv fn write_known(mut w: Writer, p: place.Known, v: place.Value, pool: place.Pool) fails { place.Wrong } {
+    if p.moved is .Some(past) && place.migrated(past.by, v) is .Some(new) {
+        for name in past.to { w.property(name, new, pool)? }
+        return
+    }
+    w.property(p.written, v, pool)?
+}

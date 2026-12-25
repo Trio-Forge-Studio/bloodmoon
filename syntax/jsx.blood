@@ -24,44 +24,68 @@ pub fn Parser.rescan(mut p: Parser, at: u32) {
     close_brackets(p.toks, p.pos, mut p.closes)
 }
 
-/// Reads the `@jsx` and `@jsxFrag` comments a file opens with, which name its own factories.
-pub fn jsx_pragmas(mut file: SourceFile) fails { Syntax } {
+/// Reads the comments a file opens with that say how its elements are made: `@jsx`, `@jsxFrag`,
+/// `@jsxRuntime` and `@jsxImportSource`.
+pub fn jsx_pragmas(mut file: SourceFile) {
     for comment in leading_comments(file.text, 0) {
         if !comment.block { continue }
-        for line in comment.text.lines() {
-            // TypeScript takes one pragma from a line, up to the end of the line.
-            let words = line.replace("\t", " ").split(" ")
-            let name = ""
-            let value = ""
-            for w in words {
-                let at = w.find("@") ?? w.len()
-                if name == "" {
-                    if at + 1 < w.len() { name = w[at + 1..].clone() }
-                } else if value == "" {
-                    value = w.clone()
-                }
-            }
-            let is_factory = name == "jsx" && !file.jsx_own
-            let is_fragment = same_letters(name, "jsxfrag") && !file.jsx_group_own
-            if same_letters(name, "jsximportsource") || same_letters(name, "jsxruntime") || (name != "jsx" && same_letters(name, "jsx")) {
-                fail Syntax { at: 0, text: "Bloodmoon does not support the `@$name` comment" }
-            }
-            if !is_factory && !is_fragment { continue }
-            for part in value.split(".") {
-                if part == "" || !is_word_start(part.byte(0)) { fail Syntax { at: 0, text: "`@$name` needs a dotted name" } }
-                for i in 0..part.len() {
-                    if !is_word_part(part.byte(i)) { fail Syntax { at: 0, text: "`@$name` needs a dotted name" } }
-                }
-            }
-            if is_factory {
+        for said in pragmas(comment.text) {
+            let name = said.0.clone()
+            let value = said.1.clone()
+            // The first of these counts, and the last of the others. One that names nothing
+            // readable still counts as being there.
+            if same_letters(name, "jsx") && !file.jsx_own {
                 file.jsx_own = true
-                file.jsx_factory = value.clone()
-            } else {
+                if is_dotted(value) { file.jsx_factory = move value } else { file.jsx_unread = true }
+            } else if same_letters(name, "jsxfrag") && !file.jsx_group_own {
                 file.jsx_group_own = true
-                file.jsx_fragment = value.clone()
+                file.jsx_fragment = if is_dotted(value) { move value } else { "" }
+            } else if same_letters(name, "jsxruntime") {
+                file.jsx_runtime = move value
+            } else if same_letters(name, "jsximportsource") {
+                file.jsx_source = move value
             }
         }
     }
+}
+
+/// What `@name value` a comment has. TypeScript looks for them with
+/// `/@(\S+)(\s+(?:\S.*)?)?$/gm`, so that the value may stand on the next line, and what is left
+/// of the value's line is read with it.
+priv fn pragmas(text: str) -> Vec<(str, str)> {
+    // The end of the comment is part of what it reads.
+    let whole = "$text*/"
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0
+    while i < whole.len() {
+        if whole.byte(i) != '@' || i + 1 == whole.len() || is_gap(whole.byte(i + 1)) {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < whole.len() && !is_gap(whole.byte(end)) { end += 1 }
+        let at = end
+        while at < whole.len() && is_gap(whole.byte(at)) { at += 1 }
+        let last = at
+        while last < whole.len() && !is_gap(whole.byte(last)) { last += 1 }
+        out.push((whole[i + 1..end].clone(), whole[at..last].clone()))
+        i = last
+        while i < whole.len() && whole.byte(i) != '\n' && whole.byte(i) != '\r' { i += 1 }
+    }
+    out
+}
+
+priv fn is_gap(c: u8) -> bool { c == ' ' || (c >= '\t' && c <= '\r') }
+
+/// Whether `text` is names with dots between them.
+priv fn is_dotted(text: str) -> bool {
+    for part in text.split(".") {
+        if part == "" || !is_word_start(part.byte(0)) { return false }
+        for i in 0..part.len() {
+            if !is_word_part(part.byte(i)) { return false }
+        }
+    }
+    true
 }
 
 /// Whether `text` is `lower` whatever its case.
@@ -549,4 +573,11 @@ test "tags that do not match, and braces in text, are errors" {
 test "a file can name its own factories" {
     let a = parse_file(Ast.new(), "t.tsx", "/** @jsx h.make */\n/* @jsxFrag h.All */\n// @jsx no\nx;")?
     assert a.files[0].jsx_factory == "h.make" && a.files[0].jsx_fragment == "h.All"
+}
+
+test "the comments of a file are read as TypeScript's expression reads them" {
+    assert pragmas("* @jsx h.make now") == [("jsx", "h.make")]
+    assert pragmas("*\n * @file\n * @jsx h.make\n ") == [("file", "*")]
+    assert pragmas("* @jsx\n h.make\n @JSXFRAG x") == [("jsx", "h.make"), ("JSXFRAG", "x*/")]
+    assert pragmas("* @ @jsx@jsx a") == [("jsx@jsx", "a*/")]
 }

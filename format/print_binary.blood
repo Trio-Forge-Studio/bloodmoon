@@ -1,0 +1,224 @@
+namespace format
+
+// Operators with two sides, casts, and `a ? b : c`.
+
+/// `shouldInlineLogicalExpression`: `a && {}`, whose object goes on the line of the operator.
+pub fn Tree.is_inline_logical(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.LogicalExpression { return false }
+    let right = t.kid(id, .Right)
+    match t.kind(right) {
+        .ObjectExpression => t.all(right, .Properties).len() > 0
+        .ArrayExpression => t.all(right, .Elements).len() > 0
+        .JSXElement | .JSXFragment => true
+        _ => false
+    }
+}
+
+/// `isInlineLogicalExpression`: such ones all the way down.
+priv fn Tree.is_all_inline_logical(t: Tree, id: u32) -> bool {
+    if !t.is_inline_logical(id) { return false }
+    let left = t.kid(id, .Left)
+    !(t.kind(left).is_binaryish() && should_flatten(t.name(id), t.name(left))) || t.is_all_inline_logical(left)
+}
+
+pub fn Printer.binary(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let up = t.parent(id)
+    let parent = t.kind(up)
+    let key = t.key(id)
+    let in_head = key != Key.Body && parent is .IfStatement | .WhileStatement | .SwitchStatement | .DoWhileStatement
+    let parts = p.binary_parts(t, id, in_head)?
+    if in_head { return p.cat(parts) }
+    if (key == Key.Callee && parent is .CallExpression | .NewExpression) || (parent == Kind.UnaryExpression && !t.has_comment(id, 0)) || (parent == Kind.MemberExpression && !t.has(up, COMPUTED)) {
+        return p.group(p.cat([p.indent(p.cat([SOFTLINE, p.cat(parts)])), SOFTLINE]))
+    }
+    let around = t.kind(t.parent(up))
+    let is_flat = match parent {
+        .ReturnStatement | .ThrowStatement | .YieldExpression | .UnaryExpression => key == Key.Argument
+        .JSXExpressionContainer => around == Kind.JSXAttribute
+        .ArrowFunctionExpression => key == Key.Body
+        .ForStatement => key != Key.Body
+        .ConditionalExpression => !(around is .ReturnStatement | .ThrowStatement | .CallExpression | .NewExpression)
+        .TemplateLiteral => true
+        // `Boolean(a && b)`
+        .CallExpression => key == Key.Arguments && !t.has(up, OPTIONAL) && t.all(up, .Arguments).len() == 1 && t.is_path(t.kid(up, .Callee), "Boolean")
+        _ => false
+    }
+    let is_value = parent is .AssignmentExpression | .VariableDeclarator | .PropertyDefinition | .TSAbstractPropertyDefinition || t.is_object_property(up)
+    if is_flat || t.is_all_inline_logical(id) || (!t.is_inline_logical(id) && is_value) { return p.group(p.cat(parts)) }
+    // The first operand stands before the others; an element at the end has a group of its own.
+    let has_jsx = t.kind(t.kid(id, .Right)).is_jsx_element()
+    let head: u64 = 0
+    while head < parts.len() && !p.d.is_group(parts[head]) { head += 1 }
+    head = if head == parts.len() { 1 } else { head + 1 }
+    let end = if has_jsx { parts.len() - 1 } else { parts.len() }
+    let name = p.d.new_group_id()
+    let chain = p.d.group_with(p.cat([p.cat(parts[0..head]), p.indent(p.cat(parts[head..end]))]), false, name)
+    if !has_jsx { return chain }
+    p.group(p.cat([chain, p.d.indent_if_break(parts[parts.len() - 1], name, false)]))
+}
+
+/// `printBinaryishExpressions`: the operands of one level with the operators between.
+priv fn Printer.binary_parts(mut p: Printer, t: Tree, id: u32, in_head: bool) -> Vec<u32> fails { Stop } {
+    let levels: Vec<u32> = [id]
+    let at = id
+    loop {
+        let left = t.kid(at, .Left)
+        if !t.kind(left).is_binaryish() || !should_flatten(t.name(at), t.name(left)) { break }
+        levels.push(left)
+        at = left
+    }
+    let first = p.print(t, t.kid(at, .Left))?
+    let parts: Vec<u32> = [p.group(first)]
+    let i = levels.len()
+    while i > 0 {
+        i -= 1
+        parts = p.binary_step(t, levels[i], move parts, i > 0, in_head)?
+    }
+    parts
+}
+
+priv fn Printer.binary_step(mut p: Printer, t: Tree, id: u32, move before: Vec<u32>, nested: bool, in_head: bool) -> Vec<u32> fails { Stop } {
+    let parts: Vec<u32> = move before
+    let kind = t.kind(id)
+    let left = t.kid(id, .Left)
+    let right = t.kid(id, .Right)
+    let inline = t.is_inline_logical(id)
+    let commented_node = if t.kind(right) == Kind.ChainExpression { t.kid(right, .Expression) } else { right }
+    let commented = t.has_leading_own_line_comment(commented_node)
+    let operator = p.s(t.name(id))
+    let doc = p.print(t, right)?
+    let made = EMPTY
+    if inline {
+        made = p.cat([operator, if commented { p.indent(p.cat([LINE, doc])) } else { p.cat([p.s(" "), doc]) }])
+    } else if p.o.operators_first {
+        for c in t.get_comments(commented_node, LEADING) {
+            if t.is_type_cast_comment(c) { commented = false }
+        }
+        let comment = EMPTY
+        if commented {
+            // Its first part is the comments, which go before the operator.
+            let split = p.d.split_first(doc)
+            comment = split[0]
+            doc = split[1]
+        }
+        made = p.cat([LINE, comment, operator, p.s(" "), doc])
+    } else {
+        made = p.cat([operator, LINE, doc])
+    }
+    let breaks = t.has_comment(left, TRAILING | LINES)
+    if breaks || (!(in_head && kind == Kind.LogicalExpression) && t.kind(t.parent(id)) != kind && t.kind(left) != kind && t.kind(right) != kind) { made = p.d.group_with(made, breaks, 0) }
+    if !p.o.operators_first || inline || commented { parts.push(p.s(" ")) }
+    parts.push(made)
+    if nested && t.has_comment(id, 0) {
+        let all = p.cat(parts)
+        all = p.with_comments(t, id, all)
+        let flat: Vec<u32> = []
+        p.d.flatten_into(all, mut flat)
+        return flat
+    }
+    parts
+}
+
+pub fn Printer.cast(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let ty = t.kid(id, .TypeAnnotation)
+    let doc = p.print(t, ty)?
+    let word = p.s(if t.kind(id) == Kind.TSSatisfiesExpression { " satisfies" } else { " as" })
+    let type_doc = if t.kind(ty) != Kind.TSUnionType && t.has_leading_own_line_comment(ty) { p.indent(p.cat([HARDLINE, doc])) } else { p.cat([p.s(" "), doc]) }
+    let made = p.cat([p.print(t, t.kid(id, .Expression))?, word, type_doc])
+    let up = t.kind(t.parent(id))
+    if (t.key(id) == Key.Callee && up is .CallExpression | .NewExpression) || (t.key(id) == Key.Object && up == Kind.MemberExpression) { return p.group(p.cat([p.indent(p.cat([SOFTLINE, made])), SOFTLINE])) }
+    made
+}
+
+// ---- `a ? b : c`, of values and of types: `print/ternary-old.js` ----
+
+/// `conditionalExpressionChainContainsJsx`
+priv fn Tree.has_jsx_in_ternaries(t: Tree, id: u32) -> bool {
+    for kid in t.children(id) {
+        if t.kind(kid).is_jsx_element() { return true }
+        if t.kind(kid) == Kind.ConditionalExpression && t.has_jsx_in_ternaries(kid) { return true }
+    }
+    false
+}
+
+/// `shouldExtraIndentForConditionalExpression`: a chain that begins with it, and is a value.
+pub fn Tree.is_head_of_value(t: Tree, id: u32) -> bool {
+    if t.kind(id) != Kind.ConditionalExpression { return false }
+    let child = id
+    let up = t.parent(id)
+    loop {
+        let goes_on = match t.kind(up) {
+            .ChainExpression | .TSNonNullExpression => true
+            .CallExpression => t.key(child) == Key.Callee
+            .MemberExpression => t.key(child) == Key.Object
+            _ => false
+        }
+        if !goes_on { break }
+        child = up
+        up = t.parent(up)
+    }
+    if (t.kind(up) == Kind.NewExpression && t.key(child) == Key.Callee) || (t.kind(up).is_binary_cast() && t.key(child) == Key.Expression) {
+        child = up
+        up = t.parent(up)
+    }
+    if child == id { return false }
+    match t.kind(up) {
+        .AssignmentExpression => t.key(child) == Key.Right
+        .VariableDeclarator => t.key(child) == Key.Init
+        .ReturnStatement | .ThrowStatement | .UnaryExpression | .YieldExpression | .AwaitExpression => t.key(child) == Key.Argument
+        _ => false
+    }
+}
+
+/// `null` or `undefined`
+priv fn Tree.is_nil(t: Tree, id: u32) -> bool { t.kind(id) == Kind.NullLiteral || (t.kind(id) == Kind.Identifier && t.name(id) == "undefined") }
+
+pub fn Printer.ternary(mut p: Printer, t: Tree, id: u32, args: Args) -> u32 fails { Stop } {
+    if p.o.experimental_ternaries { return p.new_ternary(t, id, args)? }
+    let kind = t.kind(id)
+    let is_value = kind == Kind.ConditionalExpression
+    let yes = t.kid(id, if is_value { Key.Consequent } else { Key.TrueType })
+    let no = t.kid(id, if is_value { Key.Alternate } else { Key.FalseType })
+    let up = t.parent(id)
+    let same_parent = t.kind(up) == kind
+    let is_test = same_parent && t.key(id) is .Test | .CheckType | .ExtendsType
+    let is_alternate = same_parent && t.key(id) is .Alternate | .FalseType
+    // The outermost of the chain, and what it is in.
+    let outermost = id
+    while t.kind(t.parent(outermost)) == kind && !(t.key(outermost) is .Test | .CheckType | .ExtendsType) { outermost = t.parent(outermost) }
+    let around = t.parent(outermost)
+    let jsx_mode = is_value && (t.kind(t.kid(id, .Test)).is_jsx_element() || t.kind(yes).is_jsx_element() || t.kind(no).is_jsx_element() || t.has_jsx_in_ternaries(outermost))
+    let flat = jsx_mode || (same_parent && !is_test)
+    let body = EMPTY
+    if jsx_mode {
+        let yes_doc = p.print(t, yes)?
+        if !t.is_nil(yes) { yes_doc = p.in_optional_parentheses(yes_doc) }
+        let no_doc = p.print(t, no)?
+        if t.kind(no) != kind && !t.is_nil(no) { no_doc = p.in_optional_parentheses(no_doc) }
+        body = p.cat([p.s(" ? "), yes_doc, p.s(" : "), no_doc])
+    } else {
+        let nested = t.kind(yes) == kind
+        let open = EMPTY
+        let close = EMPTY
+        if nested {
+            open = p.d.if_break(EMPTY, p.s("("))
+            close = p.d.if_break(EMPTY, p.s(")"))
+        }
+        body = p.cat([LINE, p.s("? "), open, p.ternary_branch(t, yes)?, close, LINE, p.s(": "), p.ternary_branch(t, no)?])
+        if same_parent && !is_alternate && !is_test {
+            if p.o.use_tabs { body = p.d.dedent(p.indent(body)) } else { body = p.d.align(if p.o.tab_width > 2 { p.o.tab_width - 2 } else { 0 }, body) }
+        }
+    }
+    let extra = t.is_head_of_value(id)
+    let break_closing = !jsx_mode && t.kind(up) == Kind.MemberExpression && !t.has(up, COMPUTED)
+    let test_ = if is_value { p.print(t, t.kid(id, .Test))? } else { p.cat([p.print(t, t.kid(id, .CheckType))?, p.s(" extends "), p.print(t, t.kid(id, .ExtendsType))?]) }
+    if is_alternate { test_ = p.d.align(2, test_) }
+    let made = p.cat([test_, if flat { body } else { p.indent(body) }, if is_value && break_closing && !extra { SOFTLINE } else { EMPTY }])
+    if up == around { made = p.group(made) }
+    if is_test || extra { p.group(p.cat([p.indent(p.cat([SOFTLINE, made])), SOFTLINE])) } else { made }
+}
+
+priv fn Printer.ternary_branch(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let doc = p.print(t, id)?
+    if p.o.use_tabs { p.indent(doc) } else { p.d.align(2, doc) }
+}

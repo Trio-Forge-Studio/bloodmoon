@@ -75,17 +75,17 @@ or `3.0.0-dev` (both allowed only in `contributing`).
 ## Speed
 
 Right after the hero, the landing page shows a full build of the benchmark's medium game,
-without and with Flamework: time and peak memory, roblox-ts against Bloodmoon, and the time of
-a build again with nothing changed (the `noop` scenario), when every variant shown has it. Watch
-mode's figures are not shown. `Speed.astro`
-reads every `benchmark/results/*.json` while building, and takes each variant from the newest
-run that has it. A variant shows only when both builds finished and Bloodmoon wrote the same
-Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
-the smallest of the variants shown, rounded down.
+without and with Flamework: time and peak memory of roblox-ts, rbxts-rs and Bloodmoon, and the time
+of a build again with nothing changed (the `noop` scenario), when every variant shown has it.
+`Speed.astro` reads every `benchmark/results/*.json` while building, and takes each variant from the
+newest run that has all three. A variant shows only when every build finished and Bloodmoon wrote the
+same Luau as roblox-ts for every file; with none, the section is not there. The headline ratios are
+against roblox-ts, the smallest of the variants shown, rounded down. The text below the bars says where
+rbxts-rs is ahead, what differs in its Luau, and how far its times ranged; it follows the figures too.
 
 ## Deploying
 
-Not yet: the owner decides when, and on which domain. `wrangler.jsonc` describes a Worker with
-static assets and no script. When the time comes, set `SITE_URL` to the address while building
-(it makes the social preview's link absolute), add a `routes` entry for the domain, and run
-`npx wrangler deploy`.
+The site is a Worker with static assets and no script, `bloodmoon`, at https://bloodmoon-rbx.dev:
+`wrangler.jsonc` says so. Whoever has the account builds it and runs `npx wrangler deploy` in `site/`.
+A build for another address sets `SITE_URL`, which makes the absolute links, such as that of the
+social preview.
