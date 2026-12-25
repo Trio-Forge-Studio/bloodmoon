@@ -298,6 +298,8 @@ const compare = (a, b, isLate, full, n = 0, isNew = false) => {
 };
 
 for (let n = 0; n < 9; n++) mods.push(module());
+// Something has to have an identifier, or no wrong one can show.
+if (!mods.some(m => m.isService)) mods[0].isService = true;
 addition.to = mods[2].id;
 let now = source();
 const sides = [new Side("ours", ours, now), new Side("stock", stock, now)];
