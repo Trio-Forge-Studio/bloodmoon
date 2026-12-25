@@ -87,13 +87,53 @@ On 24 December 2026, on Windows, with `studio/try.ps1`. What it said is in `stud
 
 - **It works without a plugin.** A `Script` in the place gets its result out with `EndTest`: a table with a text, numbers and a
   list. Physics runs. So does Play mode, with one player.
-- **The known fault is real.** Of 15 trials in Run mode, 4 came back `nil`; of 3 in Play mode, 1. A lost one is back after 5.3 to 6.6 s,
+- **The known fault is real** (its cause is below). Of 15 trials in Run mode, 4 came back `nil`; of 3 in Play mode, 1. A lost one is back after 5.3 to 6.6 s,
   a good one after 8 to 18 s. In one lost trial the script still ran to its end and its prints were in the output, after the
   `nil`. So a `nil` can be told from a result, and the runner prints its results too and reads them there, or tries again.
 - **Time:** 20 to 29 s for one trial, Studio's start included, against the 7 to 10 s that others report. So one start for all specs, and
   with `--watch` a Studio of our own that stays open.
 - The output begins with the source of the script, so a mark that ends the run must not stand in the source as it is printed.
 - Studio takes up to 20 s to close by itself.
+
+### The runner, tried
+
+On 24 December 2026, on Windows, Studio 0.751, on a computer that others kept busy. `testing/luau/studio.luau` with
+`studio_start.luau`, started by a script: 8 spec files in Run mode and 2 in Play mode, in one start.
+
+- **Why results are lost.** Studio does a last piece of work once a place is open and all plugins have run, and it then takes
+  a session that was asked for before that for ended. Its own log shows the order: "Handling request to start test", then
+  "PlaceIdle", then "Handling test has ended". The session itself runs on, to its end. So `studio_start.luau` waits until 30
+  frames in a row were quick, 3 s at least.
+
+| Ten runs of the 10 files | With the wait | Without |
+|---|---|---|
+| All as expected | 10 | 7 |
+| Results lost (`nil`) | 0 of 20 sessions | 6 of 20: 6 of the 15 that were the first of their start |
+| Starts of Studio | 10 | 15 |
+| From start to end | 41 to 54 s, 46 on average | 40 to 93 s |
+
+- Every one of those lost sessions had said all its results in the output. So results are only read there. A new start is needed
+  for the specs of the second session, which is not asked for after a `nil`, and when nothing comes at all.
+- The three wrong runs without the wait are one test, which wants a part to have come to rest after 1.5 s. It failed in 1 of 6
+  more such runs too, and never with the wait. We do not know why.
+- **Where the time goes:** 17 to 25 s until the session is asked for, 3 to 12 of them the wait; 1 s until it begins; 2 to 6 s until its
+  frames are quick; 3 s between Run and Play mode; 1 to 12 s to end Studio. A spec file costs about 30 ms beside its tests,
+  with a small place. With 20,000 more parts it is 1.4 s, most of it to put the tree back.
+- **The output file** is written 4096 bytes at a time, so blanks are printed after what has to come out. A line is cut at
+  100,000 bytes, so long ones are said in pieces.
+- **Modules** come from `loadstring`, which works when `ServerScriptService.LoadStringEnabled` is set in the place. With `"=NAME"` as
+  its second argument errors and tracebacks name the module as they do for a real one. So each file has fresh modules, and
+  `jest.mock`, fake timers and TestEZ's globals work as in the ordinary tests. A running script cannot read `Source`, so
+  `studio_start.luau` copies it to an attribute (3 MB went well; a `StringValue` takes less than 300,000).
+- **What a file leaves behind** ends with it: each runs in a script of its own, and when that is destroyed its threads and
+  connections end. The tree of the place is put back before each file. What a spec changes in a service itself, like
+  `Workspace.Gravity`, stays.
+- **Errors in a connection** to a signal arrive in `ScriptContext.Error`, as a text. For a thrown table Roblox only says "Error
+  occurred, no output from Luau.", so the last failure is kept, and taken when its place is the same.
+- **A loop that never waits** is ended by Roblox after 10 s (a setting of Studio), with every thread that would run later in the
+  same moment. The test fails, and the next ones run. Should Roblox not end it, the missing pulse shows it after 30 s: that file fails,
+  and Studio is started again for the rest.
+- The first frames of a session take up to 2 s each.
 
 ## What React asks of Roblox
 

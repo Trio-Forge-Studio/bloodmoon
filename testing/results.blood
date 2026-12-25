@@ -69,14 +69,17 @@ pub fn source_of(path: str) -> str needs { std.sys.Fs } {
     if origin_in(luau, luau.lines().len()) is .Some(o) { o.path.clone() } else { path.clone() }
 }
 
-/// Whether the comments a spec begins with ask for the real Roblox: `// @test-environment roblox`.
-pub fn asks_for_roblox(text: str) -> bool {
+/// What the comments a spec begins with ask for: `// @test-environment roblox`, or `roblox-player`. Nothing for an ordinary spec.
+pub fn environment_of(text: str) -> str {
     for l in text.lines() {
         let line = l.trim()
-        if line.contains("@test-environment roblox") { return line.starts_with("/") || line.starts_with("*") }
-        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return false }
+        if line != "" && !line.starts_with("/") && !line.starts_with("*") { return "" }
+        let at = line.find("@test-environment ") ?? line.len()
+        if at == line.len() { continue }
+        let word = line[at + 18..].trim().split(" ")[0].clone()
+        if word.starts_with("roblox") { return word }
     }
-    false
+    ""
 }
 
 /// Reads what a run printed. A line that is no JSON is what the machine itself had to say.
@@ -127,6 +130,7 @@ pub fn read_results(text: str, mut stray: str) -> Vec<FileDone> needs { std.sys.
 }
 
 test "a spec asks for Roblox in the comments at its top" {
-    assert asks_for_roblox("// @test-environment roblox\nimport x;\n") && asks_for_roblox("/**\n * Falls.\n *\n * @test-environment roblox-player\n */\n")
-    assert !asks_for_roblox("import x;\n// @test-environment roblox\n") && !asks_for_roblox("const a = \"@test-environment roblox\";\n") && !asks_for_roblox("")
+    assert environment_of("// @test-environment roblox\nimport x;\n") == "roblox"
+    assert environment_of("/**\n * Falls.\n *\n * @test-environment roblox-player\n */\n") == "roblox-player" && environment_of("/* @test-environment roblox */\n") == "roblox"
+    assert environment_of("import x;\n// @test-environment roblox\n") == "" && environment_of("const a = \"@test-environment roblox\";\n") == "" && environment_of("") == ""
 }

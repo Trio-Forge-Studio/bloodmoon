@@ -1,0 +1,189 @@
+namespace testing
+
+// What Roblox Studio says in its output file while specs run in it, and when to stop listening. `luau/studio.luau` says it, a
+// line of JSON after a mark each, among all that Studio itself writes there. Times are of `std.sys.Clock.now`.
+
+/// Begins each line of ours: ` ` follows, or `+` when the rest of the text comes in the next one.
+const SAID: str = "@bloodmoon"
+
+const SECOND: u64 = 1000000000
+
+/// How long to wait: until Studio has opened the place, until a session begins that was asked for, and until one begins whose
+/// result was lost.
+const OPENS: u64 = 120 * SECOND
+const STARTS: u64 = 60 * SECOND
+const LOST: u64 = 15 * SECOND
+/// A session says something each second. Without that for so long, something in it never waits, and nothing else can run.
+const PULSE: u64 = 30 * SECOND
+/// And for anything but that. A test of TestEZ may take 300 seconds.
+const SILENT: u64 = 330 * SECOND
+
+/// Why listening ends.
+@derive(Copy, Eq)
+pub enum Ending {
+    /// All sessions have said their end.
+    Done
+    /// Studio has forgotten a session: it will not ask for the next one.
+    Lost
+    /// Nothing has begun.
+    Late
+    /// The file that runs has stopped everything.
+    Hung
+    /// Studio is not there any more.
+    Gone
+}
+
+/// Listens to one start of Studio.
+pub struct Listener {
+    /// How many sessions have not said their end.
+    pub left: u64
+    /// The lines of JSON about the files that are done, as `read_results` takes them.
+    pub said: str = ""
+    /// The spec files that are done.
+    pub done: Vec<str> = []
+    /// Whether Studio got as far as to ask for a session.
+    pub has_opened: bool = false
+    /// The same of the file that runs, which file that is, and the test in it.
+    priv running: str = ""
+    priv file: str = ""
+    priv name: str = ""
+    /// The first pieces of a line that is not whole yet.
+    priv cut: str = ""
+    priv is_open: bool = false
+    priv is_lost: bool = false
+    /// How long to wait for the next line, when the last one came, and the last one that was no pulse.
+    priv limit: u64 = OPENS
+    priv heard_at: u64
+    priv news_at: u64
+}
+
+pub fn Listener.new(sessions: u64, now: u64) -> Listener { Listener { left: sessions, heard_at: now, news_at: now } }
+
+/// Takes a line of the output file. Answers when it is the last one of interest.
+pub fn Listener.hear(mut l: Listener, line: str, now: u64) -> Option<Ending> {
+    if !line.starts_with(SAID) || line.len() == SAID.len() { return .None }
+    let rest = line[SAID.len() + 1..].trim_end()
+    l.cut.push(rest)
+    if line.byte(SAID.len()) == '+' { return .None }
+    let text = std.mem.take(mut l.cut)
+    let event = std.json.Value.parse(text) catch { std.json.Bad { .. } => { return .None } }
+    l.heard_at = now
+    let kind = field(event, "kind")
+    if kind != "pulse" { l.news_at = now }
+    match kind {
+        "starts" => {
+            l.has_opened = true
+            l.limit = STARTS
+        }
+        "session" => {
+            l.is_open = true
+            l.limit = PULSE
+        }
+        "begins" => {
+            let file = field(event, "file")
+            if file != l.file { l.running.clear() }
+            l.file = move file
+            l.name = field(event, "name")
+        }
+        "test" => l.running.push("$text\n")
+        "file" => {
+            l.said.push("${l.running}$text\n")
+            l.running.clear()
+            l.done.push(field(event, "file"))
+            l.file = ""
+        }
+        "came back" => {
+            if event.get_view("is_lost") is .Some(lost) && (lost.as_bool() ?? false) {
+                l.is_lost = true
+                if !l.is_open { l.limit = LOST }
+            }
+        }
+        "end" => {
+            l.is_open = false
+            l.limit = STARTS
+            if l.left > 0 { l.left -= 1 }
+            if l.left == 0 { return .Some(Ending.Done) }
+            if l.is_lost { return .Some(Ending.Lost) }
+        }
+        "done" => { return .Some(Ending.Done) }
+        _ => {}
+    }
+    .None
+}
+
+/// Whether nothing was said for too long.
+pub fn Listener.overdue(l: Listener, now: u64) -> Option<Ending> {
+    if now - l.heard_at <= l.limit && now - l.news_at <= SILENT { return .None }
+    .Some(if l.is_open { Ending.Hung } else if l.is_lost { Ending.Lost } else { Ending.Late })
+}
+
+/// Says of the file that runs that it has failed: what stopped everything is the test it was at. `names` is the object with
+/// the file of each script, which the run itself says only at the end of a file.
+pub fn Listener.blame(mut l: Listener, names: str) {
+    if l.file == "" { return }
+    let what = if l.name == "" { "the file" } else { "the test \"${l.name}\"" }
+    let seconds = PULSE / SECOND
+    let why = object([("message", text("$what never waits and never ends: nothing else could run for $seconds seconds")), ("trace", text(""))])
+    l.said.push("${l.running}${object([("kind", text("file")), ("file", text(l.file)), ("seconds", "$seconds"), ("failures", "[$why]"), ("output", "[]"), ("names", names.clone())])}\n")
+    l.running.clear()
+    l.done.push(std.mem.take(mut l.file))
+}
+
+/// What one line after the other makes of a run, at the second each has before it.
+priv fn heard(sessions: u64, lines: Vec<(u64, str)>) -> (Listener, Option<Ending>) {
+    let l = Listener.new(sessions, 0)
+    for line in lines {
+        if l.overdue(line.0 * SECOND) is .Some(end) { return (move l, .Some(end)) }
+        if l.hear(line.1, line.0 * SECOND) is .Some(end) { return (move l, .Some(end)) }
+    }
+    (move l, .None)
+}
+
+test "the results are found between what Studio writes" {
+    let (l, end) = heard(1, [
+        (9, "\tsay({ kind = \"starts\" }) -- @bloodmoon in the source"),
+        (10, "@bloodmoon {\"kind\":\"starts\",\"mode\":\"run\"}"),
+        (11, "@bloodmoon {\"kind\":\"session\",\"mode\":\"run\"}"),
+        (11, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\"}"),
+        (12, "@bloodmoon+{\"kind\":\"test\",\"file\":\"/a\","),
+        (12, "Something of Studio's own"),
+        (12, "@bloodmoon \"status\":\"passed\"}\r"),
+        (13, "@bloodmoon {\"kind\":\"file\",\"file\":\"/a\"}"),
+        (13, "@bloodmoon {\"kind\":\"end\",\"mode\":\"run\"}")
+    ])
+    assert end == .Some(Ending.Done) && l.done == ["/a"]
+    assert l.said == "{\"kind\":\"test\",\"file\":\"/a\",\"status\":\"passed\"}\n{\"kind\":\"file\",\"file\":\"/a\"}\n"
+}
+
+test "a lost session still says its results, but the next one never comes" {
+    let lost = "@bloodmoon {\"kind\":\"came back\",\"is_lost\":true}"
+    let session = "@bloodmoon {\"kind\":\"session\"}"
+    let file = "@bloodmoon {\"kind\":\"file\",\"file\":\"/a\"}"
+    let (l, end) = heard(2, [(10, lost.clone()), (11, session), (12, file), (40, "@bloodmoon {\"kind\":\"end\"}")])
+    assert end == .Some(Ending.Lost) && l.done == ["/a"]
+    assert heard(2, [(10, lost), (26, "")]).1 == .Some(Ending.Lost)
+    // One that is good has twice that time, and more, to begin.
+    assert heard(1, [(10, "@bloodmoon {\"kind\":\"starts\"}"), (26, "")]).1 == .None
+    assert heard(1, [(121, "")]).1 == .Some(Ending.Late)
+}
+
+test "the test that stops everything is named" {
+    let (l, end) = heard(1, [
+        (1, "@bloodmoon {\"kind\":\"session\"}"),
+        (2, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\"}"),
+        (3, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\",\"name\":\"one\"}"),
+        (3, "@bloodmoon {\"kind\":\"test\",\"file\":\"/a\",\"path\":[\"one\"],\"status\":\"passed\"}"),
+        (4, "@bloodmoon {\"kind\":\"begins\",\"file\":\"/a\",\"name\":\"loops\"}"),
+        (20, "@bloodmoon {\"kind\":\"pulse\"}"),
+        (51, "")
+    ])
+    assert end == .Some(Ending.Hung)
+    l.blame("{}")
+    assert l.done == ["/a"]
+    provide { std.sys.MemFs } {
+        let stray = ""
+        let found = read_results(l.said, mut stray)
+        assert stray == "" && found.len() == 1 && found[0].tests.len() == 1 && !found[0].is_ok()
+        assert found[0].failures[0].message == "the test \"loops\" never waits and never ends: nothing else could run for 30 seconds"
+    }
+}

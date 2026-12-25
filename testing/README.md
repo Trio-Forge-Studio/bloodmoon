@@ -11,6 +11,9 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | `machine/` | The machine, a program of its own: `bloodmoon-luau`, which has all the Luau below in it. The command finds it beside `bloodmoon`, or where `BLOODMOON_LUAU` says |
 | `testing/luau/host.luau` | The only Luau that knows this machine: reading files, loading Luau, stopping what never ends |
 | `testing/luau/spec.luau` | Running one spec file, wherever that is |
+| `testing/studio.blood` | Finds Roblox Studio, starts it for the specs that ask for it, and ends it again |
+| `testing/session.blood` | What Studio says while they run, and when nothing more is to come |
+| `testing/studio_place.blood` | Makes the place that it opens |
 | `testing/luau/core.luau` | `describe`, `it`, the hooks, and running them in order |
 | `testing/luau/modules.luau` | `require`: each module once, and the first error of one that fails. `jest.mock` and its family |
 | `testing/luau/timers.luau` | `jest.useFakeTimers` and its family |
@@ -21,12 +24,15 @@ For those who work on it. The design, for those who use it, is `docs/testing.md`
 | `testing/luau/show.luau` | Writes a value for a message |
 | `testing/luau/failure.luau` | Raises a failure |
 | `testing/luau/roblox/` | The stand-ins for Roblox: `game`, `Instance`, `Vector3`, `task`, ... |
+| `testing/luau/studio.luau` | The counterpart of `host.luau` in Roblox Studio: its head says what the place needs. `studio_start.luau` starts the sessions, `studio_run.server.luau` is the script in the place |
+| `testing/luau/for_studio.luau` | Hands these to the command, out of `bloodmoon-luau`, for the place |
+| `testing/example/` | A project whose specs run in Studio, to try the runner by hand: its `README.md` says how |
 | `testing/luau/tests/` | Tests of the Luau above: `bloodmoon-luau testing/luau/tests/run.luau [FILE]`, where FILE holds a text that their names must have |
 
 ## Rules for the Luau
 
-- Only what the Luau language and its standard library have, apart from `host.luau`: `spec.luau` and what it needs run in
-  Roblox Studio too. No `host.` of the machine, no file, no clock.
+- Only what the Luau language and its standard library have, apart from `host.luau`, `studio.luau` and
+  `for_studio.luau`: `spec.luau` and what it needs run in Roblox Studio too. No `host.` of the machine, no file, no clock.
 - After a change, `node machine/build.mjs OUT` puts the Luau into the program again.
 - A module is reached with `require("./name")`, and changes nothing when it is loaded. What it needs from
   outside comes as an argument: `make(host)` gives the module's functions.
