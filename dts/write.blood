@@ -149,7 +149,7 @@ pub fn Writer.echo(mut w: Writer, a: syntax.Ast, id: u32) {
 pub fn Writer.has_other_name(w: Writer, a: syntax.Ast, id: u32) -> bool { w.inside == 0 && w.naming.modules.contains(a.spec_text(id)) }
 
 /// Writes a module name, which is a string.
-pub fn Writer.spec(mut w: Writer, a: syntax.Ast, id: u32) { if w.inside == 0 && w.naming.modules.lookup(a.spec_text(id)) is .Some(other) { w.put(quoted(other, true)) } else { w.echo(a, id) } }
+pub fn Writer.spec(mut w: Writer, a: syntax.Ast, id: u32) { if w.inside == 0 && w.naming.modules.lookup(a.spec_text(id)) is .Some(other) { w.put(quoted(other, true)) } else { w.literal_node(a, id) } }
 
 // ---- Statements ----
 
@@ -613,7 +613,12 @@ pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32, from: u32, whole: u
 /// A string as TypeScript writes one it made. `ascii` escapes all that is not ASCII.
 pub fn quoted(text: str, ascii: bool) -> str {
     let out = "\""
+    // Before a digit, the short way would mean something else.
+    let nil = false
     for c in text.chars() {
+        if nil { out.push(if c >= 48 && c <= 57 { "\\x00" } else { "\\0" }) }
+        nil = c == 0
+        if nil { continue }
         if c == 34 { out.push("\\\"") } else if c == 92 { out.push("\\\\") } else if c == 10 { out.push("\\n") } else if c == 13 { out.push("\\r") } else if c == 9 { out.push("\\t") } else if c == 8 { out.push("\\b") } else if c == 11 { out.push("\\v") } else if c == 12 { out.push("\\f") } else if c < 32 || c == 133 || c == 8232 || c == 8233 || (ascii && c > 127) {
             if c > 65535 {
                 out.push("\\u${hex4(55296 + (c - 65536) / 1024)}\\u${hex4(56320 + (c - 65536) % 1024)}")
@@ -624,6 +629,7 @@ pub fn quoted(text: str, ascii: bool) -> str {
             std.text.push_char(mut out, c)
         }
     }
+    if nil { out.push("\\0") }
     out.push("\"")
     out
 }

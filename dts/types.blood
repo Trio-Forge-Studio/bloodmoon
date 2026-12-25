@@ -88,14 +88,12 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
         }
         .TLit(expr) => {
-            // TypeScript writes the text of another file's strings its own way.
-            if a.file_of(id) != w.file && a.text(expr).starts_with("'") { w.refuse("a type of another file has a string in single quotes") }
             if a.nodes[expr].data is .Unary { expr: number, .. } && a.file_of(id) == w.file {
                 w.put_at(true, a.nodes[id].start, "-")
                 w.before(a.nodes[number].full)
-                w.echo(a, number)
+                w.literal_node(a, number)
             } else {
-                w.echo(a, expr)
+                w.literal_node(a, expr)
             }
         }
         .TKeyof(ty) => {
@@ -178,18 +176,21 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.put("`")
         }
         .TImport { path, names, args, is_typeof } => {
-            if a.file_of(id) != w.file { w.refuse("a type of another file has an `import()`") }
-            if is_typeof { w.put("typeof ") }
-            w.put("import(")
-            w.before(a.nodes[path].full)
-            w.start(a, path)
-            w.spec(a, path)
-            w.stop(a, path)
-            w.after(a.nodes[path].end)
-            w.put(")")
-            for name in names {
-                w.put(".")
-                let _ = w.whole_node(a, name)
+            if !w.copies && a.file_of(id) != w.file {
+                w.repeated_import(a, id)
+            } else {
+                if is_typeof { w.put("typeof ") }
+                w.put("import(")
+                w.before(a.nodes[path].full)
+                w.start(a, path)
+                w.spec(a, path)
+                w.stop(a, path)
+                w.after(a.nodes[path].end)
+                w.put(")")
+                for name in names {
+                    w.put(".")
+                    let _ = w.whole_node(a, name)
+                }
             }
             let again = !w.copies || w.has_other_name(a, path)
             w.inside += 1
@@ -471,13 +472,15 @@ pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
             return
         }
     }
-    if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_)) { w.refuse("the name of a member has to be worked out") }
+    if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_) | .Unary { .. }) { w.refuse("the name of a member has to be worked out") }
     if a.nodes[key].data is .Computed(expr) && a.file_of(key) == w.file {
         w.start(a, key)
         w.computed(a, expr)
         w.stop(a, key)
+    } else if a.nodes[key].data is .Computed(expr) {
+        w.computed(a, expr)
     } else {
-        w.echo(a, key)
+        w.literal_node(a, key)
     }
 }
 
