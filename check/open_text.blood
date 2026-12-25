@@ -8,18 +8,25 @@ namespace check
 /// intersection the `{}` goes, also when a type parameter that stands beside it becomes a `string`.
 pub fn Checker.kept_open(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>, types: Vec<u32>) -> Option<u32> {
     if types.len() != 2 { return .None }
-    let at: u64 = if is_bare(a, nodes[0]) { 0 } else { 1 }
-    if !is_bare(a, nodes[at]) { return .None }
+    let at: u64 = if types[0] == DEFINED { 0 } else { 1 }
+    if types[at] != DEFINED || c.is_named_empty(a, nodes[at], 0) { return .None }
     let other = types[1 - at]
     if !(other is STR | NUM | BIGINT) && !(c.t.kinds[other] is .Tpl { .. } && c.t.is_pattern(other)) { return .None }
     .Some(c.t.intern(list_key("i:", types), .Inter(types.clone())))
 }
 
-/// Whether `node` is `{}` itself, not the name of an alias for it.
-priv fn is_bare(a: syntax.Ast, node: u32) -> bool {
+/// Whether the `{}` that `node` stands for is written in an alias, as `defined` is. To TypeScript that is a
+/// type of its own, which goes. `NonNullable<unknown>` gives the same `{}` as one in place.
+priv fn Checker.is_named_empty(c: Checker, a: syntax.Ast, node: u32, depth: u64) -> bool {
     match a.nodes[node].data {
-        .TParen(inner) => is_bare(a, inner)
-        .TObject(members) => members.len() == 0
+        .TParen(inner) => c.is_named_empty(a, inner, depth)
+        .TObject(_) => depth > 0
+        .TName { args, .. } if args.len() == 0 => {
+            let sym = c.b.of[node]
+            if sym == NO_SYM || depth > 50 { return true }
+            let .Alias { ty, .. } = a.nodes[c.b.syms[sym].decls[0]].data else { return true }
+            c.is_named_empty(a, ty, depth + 1)
+        }
         _ => false
     }
 }
