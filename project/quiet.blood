@@ -1,0 +1,89 @@
+namespace project
+
+// Every package in `typeRoots` is in the program with all it leads to. A module of one that nobody imports shows
+// there only if it says something to files that do not import it. The others are read for that, and for what
+// they lead to, but need no tree. They keep their place among the files: what they lead to first comes there.
+
+/// The modules that `text`, the declaration file of a module, asks for, in the order [[syntax.Ast.spec_names]] has
+/// them. None when it says something to all, or when that is not sure.
+priv fn quiet_names(text: str) -> Option<Vec<str>> {
+    let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return .None } }
+    let out: Vec<str> = []
+    // Those of `import("x")` come after those of statements.
+    let inside: Vec<str> = []
+    let depth: u64 = 0
+    for i in 0..toks.len() {
+        match toks[i].tok {
+            .LBrace => {
+                if i > 0 && is_token(text, toks[i - 1], "global") { return .None }
+                depth += 1
+            }
+            .RBrace => {
+                if depth > 0 { depth -= 1 }
+            }
+            .Word => {
+                if i > 0 && is_token(text, toks[i], "namespace") && is_token(text, toks[i - 1], "as") { return .None }
+            }
+            .Str if i > 0 => {
+                let before = toks[i - 1]
+                if is_token(text, before, "module") { return .None }
+                let name = text[toks[i].start.to_u64() + 1..toks[i].end.to_u64() - 1].clone()
+                let is_called = before.tok is .LParen && i > 1
+                let is_import = is_called && is_token(text, toks[i - 2], "import")
+                let is_required = is_called && i > 2 && is_token(text, toks[i - 2], "require") && toks[i - 3].tok is .Eq
+                let is_named = depth == 0 && (is_token(text, before, "from") || is_token(text, before, "import"))
+                if !is_import && !is_required && !is_named { continue }
+                if name.contains("\\") { return .None }
+                if is_import { inside.push(move name) } else { out.push(move name) }
+            }
+            _ => {}
+        }
+    }
+    out.append_move(move inside)
+    .Some(out)
+}
+
+priv fn is_token(text: str, t: syntax.Token, word: str) -> bool { t.tok is .Word && text[t.start.to_u64()..t.end.to_u64()] == word }
+
+/// Reads the quiet modules that are asked for after all, or added to. Answers whether there were any.
+priv fn Reader.wake(mut r: Reader) -> bool needs { std.sys.Fs } fails { Refused } {
+    for one in r.additions.clone() {
+        let to = r.names.known(r.copies.one_of(one.to.real, one.to.shown))
+        let _ = r.wanted.insert(move to)
+    }
+    let some = [p.clone() for p in r.quiet.keys_view() if r.wanted.contains(p)]
+    for path in some {
+        let _ = r.quiet.shift_remove(path)
+        r.is_spare = true
+        r.open(path, r.held.lookup(path) ?? "", true)?
+    }
+    some.len() > 0
+}
+
+/// Adds the modules that stayed quiet, without their trees.
+priv fn Reader.add_quiet(mut r: Reader) fails { Refused } {
+    for path in [p.clone() for p in r.quiet.keys_view()] {
+        let at = r.leave(path, r.held.lookup(path) ?? "", .Package, r.quiet.lookup(path) ?? [])?
+        r.ast.files[at].is_quiet = true
+    }
+}
+
+test "a quiet module says what it asks for as its tree does" {
+    let texts = [
+        "import { a } from './a';\nimport type B from \"./b\";\nimport './c';\nimport d = require('./d');\nexport * from './e';\nexport * as f from './f';\nexport { g } from './g';\n",
+        "export declare const a: import('./a').A<typeof import(\"./b\")>;\nexport { c } from './c';\nexport declare const from: 'x', module: { import: 'y'; from: 'z' };\n",
+        "// from './a'\nexport interface A {\n\tglobal: 1;\n\tnamespace: 'n';\n\tmodule(from: 'x'): 'y';\n}\nexport declare namespace N {\n\tconst as: 1;\n}\nexport default A;\n",
+        "export {};\n"
+    ]
+    for text in texts {
+        let tree = syntax.parse_as(syntax.Ast.new(), "/a.d.ts", text, .Package)?
+        assert quiet_names(text) == .Some(tree.spec_names(0))
+    }
+}
+
+test "a module that says something to all is not quiet" {
+    for text in [
+        "export {};\ndeclare global {\n\tconst a: 1;\n}\n", "export {};\ndeclare  /* x */ global\n{\n}\n", "export {};\nglobal {}\n", "export {};\ndeclare module './b' {}\n",
+        "export {};\ndeclare module\n\"b\";\n", "export const a: 1;\nexport as namespace A;\n", "export * from './\\x61';\n", "export const a = 'x;\n"
+    ] { assert quiet_names(text) is .None }
+}
