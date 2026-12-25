@@ -137,11 +137,10 @@ build, then memory.
 - Unions deduped by sorting (#257), a7b8174, Blood 0.0.22, full builds, one core, CPU medians in turns: Velover/input-actions
   8423 → 4154 ms (−50.7 %, 5 pairs), medium plain 1693 → 1707 ms (+0.8 %, 15 pairs, faster in 8), large plain 5747 → 5749 ms
   (9 pairs, faster in 5). `Direction1D` there is an intersection of unions multiplied out into thousands of parts, and each part was
-  looked for in all those before it. Measured before #248 and #264, and the two figures
-  of input-actions do not hold after them: 95d67bb4, with #257, takes 59 s for it (one run, wall time), 376b37d3, without, did not
-  end one of its calls in 12 s, and 31457f56, with #248 alone, took 6 s for that call. The time is in `literal_target`:
-  `members_wanted` multiplies out `B & CheckBindings<B, T>`, then `is_discriminant` asks each part for each name. To be timed
-  again after the repair. Left: such an intersection is multiplied out again each time it is asked for, where
+  looked for in all those before it. Measured before #264 (df313c32), and the two figures
+  of input-actions do not hold after it: right before it one of its calls took 2.5 s, right after it 39.2 s. The 277 members wanted
+  there were multiplied out into 168,416, and `is_discriminant` asked each of them for each property. Repaired by #403.
+  **With #403, with and without #257: not measured, stopped before it started.** Left: such an intersection is multiplied out again each time it is asked for, where
   TypeScript keeps the result. Not taken: the result depends on the names known at that moment.
 - Classes that extend and override: 10 to 40 copies of the 77 biome brains cost about 0.9 ms a class, tsc about 1.1 ms. The cost
   grows with their number, not faster, and nothing in it is over 1 % of a medium build. Left as it is.
@@ -156,6 +155,15 @@ build, then memory.
 - The bar for the real version, set before it is written: at least 8 % on the medium leaf and 3 % on the large one, 21 rounds
   each. If one misses, it is closed.
 - Those bodies hold 143,000 of the 248,000 nodes of `@rbxts/types` and `@rbxts/compiler-types`.
+- The one copy of the library's nodes in an edit that reads many trees (18.7 MiB, about 11 ms of a leaf on large, 1.4 %), read in
+  the code, 2026-12-25. `Loader.parse` reserves the text of the declarations / 24: 4,892,457 bytes, 203,852 nodes, 18.7 MiB at
+  96 bytes a node. The program's nodes go behind them in the same table. When it is full it doubles, which copies it: once for
+  that leaf, twice for a full build of large (573,000 nodes, a last block of 74.7 MiB, four times the first).
+  A table of its own for the program is not cheap, since every node is found by one number. Room for the program is: add so many
+  nodes for each file of the project to what `Loader.parse` reserves (large has at least 154 a file). Room that is not used is not
+  resident. By itself it is under the 2 % that a change must bring. If the bodies of enums are left out and the room stays as it
+  is, the leaf should fit by a small margin, by reckoning and not measured. So: look again after that, and add the room then
+  if the copy is still there.
 
 ## The checker
 
