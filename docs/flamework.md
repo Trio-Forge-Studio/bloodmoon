@@ -195,7 +195,12 @@ Guards list the members of a union in the order TypeScript made their types, ove
 and transforms them one by one in it. After the first file Flamework looks at the classes of all
 files, which makes the types in their decorators. The game `order` shows both. Some types are still
 made at another moment than in TypeScript, so a member can stand elsewhere in a list than it does
-there; `node oracle/order.mjs --compare` counts them. The guard takes the same values.
+there; `node oracle/order.mjs --compare` counts them. The guard takes the same values. One cause is known:
+what a name in an alias leaves to its defaults, as `BrickColor` in the type of an attribute, is worked out
+as soon as the alias is, and by TypeScript when something asks. A union of numbers that are also those of
+colours can stand in another order for it: three in `golden/roblox_systems.ts`, one in `golden/roblox_routers.ts`.
+What reads a type would have to expect one that is not worked out yet, and where that is forgotten the Luau
+would be wrong, so it stays.
 
 UUIDs, shuffled orders and the default salt are random in the original. Fixtures fix the
 salt and avoid the rest.

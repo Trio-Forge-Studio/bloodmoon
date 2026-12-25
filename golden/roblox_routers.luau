@@ -1,5 +1,5 @@
 -- Compiled with roblox-ts v3.0.0-dev-d850993
--- Remotes by name, animations, enums in switches, stats, overlaps and paths.
+-- Remotes by name, animations, enums in switches, stats, overlaps and paths. One of its unions of numbers stands in another order than TypeScript's: `docs/flamework.md` says why at BrickColor.
 local Router
 do
 	Router = setmetatable({}, {

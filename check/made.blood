@@ -90,7 +90,7 @@ priv fn Checker.dump_unions(mut c: Checker, a: syntax.Ast, id: u32, last: u32, m
     let ty = ANY
     if a.is_type(id) {
         kind = "written"
-        ty = c.type_node(a, id)
+        ty = c.known_body(a, id) ?? c.type_node(a, id)
     } else if a.nodes[id].data is .Func { body: .Some(_), .. } {
         if c.f.sigs.lookup(id) is .Some(sig) && !c.t.sigs[sig].pending {
             kind = "returned"
@@ -98,7 +98,9 @@ priv fn Checker.dump_unions(mut c: Checker, a: syntax.Ast, id: u32, last: u32, m
         }
     } else {
         kind = "expression"
-        ty = c.t.regular(c.node_ty[id])
+        // Of a name that is declared TypeScript tells the type of the variable, whose literals are fresh.
+        let declares = a.nodes[a.parent(id)].data is .Decl { name, .. } && name == id
+        ty = if declares { c.node_ty[id] } else { c.t.regular(c.node_ty[id]) }
     }
     if c.t.kinds[ty] is .Union(items) && ty != BOOL {
         let members = items.clone()
@@ -117,6 +119,14 @@ priv fn Checker.dump_unions(mut c: Checker, a: syntax.Ast, id: u32, last: u32, m
         }
     }
     for child in a.children(id) { c.dump_unions(a, child, last, mut labels, mut text) }
+}
+
+/// What the alias that is declared as the type node `id` was found to stand for. Read again, one that
+/// holds itself is put together from what is known by now, in another order.
+priv fn Checker.known_body(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Alias { name, ty, .. } = a.nodes[a.parent(id)].data else { return .None }
+    if ty != id { return .None }
+    c.ops.bodies.lookup(c.b.of[name])
 }
 
 /// The return type of the function `name` in `src`.

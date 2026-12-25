@@ -535,8 +535,8 @@ pub fn Checker.must_delay(c: Checker, a: syntax.Ast, id: u32) -> bool {
         }
         at = a.parent(at)
     }
-    if spreads_type(a, id) { return false }
-    if c.is_aliased(a, id) { return true }
+    if spreads_type(a, id) || is_no_elements(a, id) { return false }
+    if c.is_aliased(a, id) || c.leaves_defaults(a, id) { return true }
     for child in a.children(id) {
         if c.may_be_alias(a, child) { return true }
     }
@@ -566,6 +566,9 @@ priv fn spreads_type(a: syntax.Ast, id: u32) -> bool {
     }
     false
 }
+
+/// Whether the type node is `[]`, which is one type however often it is written, and takes no name.
+pub fn is_no_elements(a: syntax.Ast, id: u32) -> bool { a.nodes[bare_list(a, id)].data is .TTuple(items) && items.len() == 0 }
 
 /// What a type node holds inside parentheses and `readonly`.
 priv fn bare_list(a: syntax.Ast, id: u32) -> u32 {
@@ -740,13 +743,31 @@ pub fn Checker.names_members(c: Checker, a: syntax.Ast, id: u32) -> bool {
     if sym == NO_SYM { return false }
     match a.nodes[id].data {
         .TName { args, .. } | .TQualified { args, .. } if args.len() > 0 => {}
-        _ => { return false }
+        _ => { return c.leaves_defaults(a, id) }
     }
     match a.nodes[c.b.syms[sym].decls[0]].data {
         .Interface { .. } | .Class { .. } => true
         .Alias { ty, .. } => a.nodes[ty].data is .TObject(_)
         _ => false
     }
+}
+
+/// Whether the name at `id` stands for a class or interface and leaves type arguments to their
+/// defaults, which wait too: `BrickColor` in an alias does not make its two hundred numbers.
+priv fn Checker.leaves_defaults(c: Checker, a: syntax.Ast, id: u32) -> bool {
+    let sym = c.b.of[id]
+    if sym == NO_SYM { return false }
+    let given = match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } => args.len()
+        _ => { return false }
+    }
+    if !(a.nodes[c.b.syms[sym].decls[0]].data is .Interface { .. } | .Class { .. }) { return false }
+    let params = c.params_of(a, sym)
+    if given >= params.len() { return false }
+    for i in given..params.len() {
+        if c.fallback_of(a, params[i]) is .None { return false }
+    }
+    true
 }
 
 /// Whether the name at `id` stands for a function type, with arguments.
