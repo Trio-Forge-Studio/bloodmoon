@@ -14,6 +14,7 @@
 //   copy    a second copy of one version of a package, in place of which TypeScript takes the first as well
 //   cased   a file whose name is that of another but for the case of its letters, on Linux: an error
 //   script  JavaScript, with `allowJs`: roblox-ts makes nothing of it
+//   broken  JSON that is none, behind a package that nobody imports: TypeScript keeps it, and Bloodmoon leaves it out
 // It runs ../bloodmoon.exe, or $BLOODMOON.
 import fs from "node:fs";
 import os from "node:os";
@@ -63,6 +64,16 @@ function ours(config) {
 	return { files: run.stdout.split("\n").filter(line => line !== "") };
 }
 
+/** Whether `text` is JSON. */
+function isJson(text) {
+	try {
+		JSON.parse(text);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** What differs, a line each, and what is only told with `-v`. */
 function compare(config, base) {
 	let want;
@@ -95,6 +106,7 @@ function compare(config, base) {
 		if (f.redirectInfo) known.push(`copy    ${short(f.fileName)}`);
 		else if (!mayDiffer && cased.has(f.fileName.toLowerCase())) known.push(`cased   ${short(f.fileName)}`);
 		else if (/\.[cm]?jsx?$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
+		else if (f.fileName.includes("/node_modules/") && f.fileName.endsWith(".json") && !isJson(f.text)) known.push(`broken  ${short(f.fileName)}`);
 		else wrong.push(`only TypeScript has ${short(f.fileName)}`);
 	}
 	for (const f of have.files) if (!names.has(f)) wrong.push(`only Bloodmoon has ${short(f)}`);
