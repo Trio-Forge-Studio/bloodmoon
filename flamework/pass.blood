@@ -42,6 +42,10 @@ pub struct Pass {
     blame: u32 = 0
     /// The files the checker is done with.
     checked: Set<u64> = Set.new()
+    /// The macros called in the file being read.
+    listed: Vec<Listed> = []
+    /// Whether what a macro asks for held the members of a union, since that was last forgotten.
+    met_list: bool = false
 }
 
 pub struct Rewritten {
@@ -51,6 +55,8 @@ pub struct Rewritten {
     pub texts: Vec<Option<str>>
     /// By file: what was changed to make that text, where [[Project.keeps_edits]] asks for it.
     pub edits: Map<u64, Vec<Edit>>
+    /// By file: the macros it calls, where one of them is given the members of a union in a list.
+    pub listed: Map<u64, Vec<Listed>>
     pub diags: Vec<check.Diag>
 }
 
@@ -66,6 +72,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
     let texts: Vec<Option<str>> = []
     for _ in a.files { texts.push(.None) }
     let edits: Map<u64, Vec<Edit>> = Map.new()
+    let listed: Map<u64, Vec<Listed>> = Map.new()
     let sound = stubborn || (a.problems.len() == 0 && !(w.c.b.diags.any { d => !w.c.is_lib(d.node) }))
     let viewed = false
     for i in turns {
@@ -80,6 +87,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         viewed = true
         texts[i] = w.file(a, i)
         if w.p.keeps_edits && texts[i] is .Some(_) { edits.insert(i, w.all_edits(a, i)) }
+        if w.listed.any({ l => l.args.len() > 0 }) { listed.insert(i, w.listed.clone()) }
         w.forget(a, before)
     }
     if !is_part {
@@ -97,7 +105,7 @@ pub fn rewrite(a: syntax.Ast, move p: Project, modules: Vec<u64>, turns: Vec<u64
         }
         if !known { diags.push(d.clone()) }
     }
-    Rewritten { checker: move w.c, project: move w.p, texts: move texts, edits: move edits, diags: move diags }
+    Rewritten { checker: move w.c, project: move w.p, texts: move texts, edits: move edits, listed: move listed, diags: move diags }
 }
 
 /// Takes back what the checker said of files it is done with, when only Flamework asked. In the
@@ -113,6 +121,7 @@ priv fn Pass.forget(mut w: Pass, a: syntax.Ast, before: check.Said) {
 pub fn Pass.file(mut w: Pass, a: syntax.Ast, at: u64) -> Option<str> {
     let root = a.files[at].root
     w.edits = []
+    w.listed = []
     w.imports = []
     w.paths = []
     w.given = given_in(a, root)

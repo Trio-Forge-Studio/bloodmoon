@@ -192,11 +192,22 @@ priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) 
     let infos = build_infos(site.config, site.out)
     if infos.len() > 1 { forget(infos[1], made.files, o.loses())? }
     remove_stale(made.stale)?
+    tell_moved(site, made, mut notes)
     let from = held.steps.now()
     put_files(made.files, site.options.hands())?
     if made.files.len() > 0 { held.steps.done(notes, "writing compiled files", from) }
     o.sync()?
     o.list_new(made.files)
+}
+
+/// Says which lists of macros have members in other places than in the output that `made` takes the place of.
+priv fn tell_moved(site: Site, made: Made, mut notes: Problems) needs { std.sys.Fs } {
+    if made.listed.len() == 0 { return }
+    for f in made.files {
+        let .Some(from) = made.listed.lookup(f.0) else { continue }
+        let .Some(before) = text_at(f.0) else { continue }
+        for line in moved_lists(rojo.relative(site.here, from.0), from.1, from.2, before, f.1) { notes.say(line) }
+    }
 }
 
 /// Where each source goes.
@@ -274,6 +285,8 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
 priv struct Made {
     files: Vec<(str, str)> = []
     stale: Vec<str> = []
+    /// As [[Transformed.listed]], by the output of the file, with the path of the file itself.
+    listed: Map<str, (str, str, Vec<flamework.Listed>)> = Map.new()
 }
 
 /// [[past_of]], beside [[in_groups]].
@@ -444,6 +457,9 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         }
         made.files = done.artifacts.clone()
         made.stale = done.stale.clone()
+        for path in done.listed.keys_view().to_vec() {
+            if done.listed.lookup(path) is .Some(held) { made.listed.insert(translator.output(path), (path.clone(), held.0.clone(), held.1.clone())) }
+        }
         router.marks = std.mem.replace(mut done.marks, Map.new())
         seen = seen_by_all(p.ast)
         if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && (if onward.is_on { onward.some is .None } else { !held.may_keep(c, o, p, translator) }) {

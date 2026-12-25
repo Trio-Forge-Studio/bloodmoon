@@ -428,6 +428,31 @@ test "of what Flamework wrote, only what a change reaches is made anew" {
     }
 }
 
+test "a build says when the members of a type have moved in what a macro is given" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
+        write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
+        let head = "type Many<T> = T & { _flamework_macro_many: T };\n/** @metadata macro */\nexport function pack<T>(names?: Many<(keyof T)[]>) { return names; }\n"
+        let source = "${head}interface Save { gold: number; level: number }\nexport const a = pack<Save>();\n"
+        write_at("$HOME/src/a.ts", source)?
+        assert again(shared).text == ""
+        let made = std.sys.Fs.read_text("$HOME/out/a.luau")?
+        assert made.contains("pack({ \"gold\", \"level\" })")
+        // What an earlier version, or roblox-ts, may have left.
+        write_at("$HOME/out/a.luau", made.replace("\"gold\", \"level\"", "\"level\", \"gold\""))?
+        write_at("$HOME/src/a.ts", "$source\nprint(a);\n")?
+        let said = again(shared).text
+        assert said.contains("src/a.ts:5:18: `pack<Save>` is given")
+        assert said.contains("It was { \"level\", \"gold\" } and is { \"gold\", \"level\" }.")
+        // One more at the end moves nothing.
+        write_at("$HOME/src/a.ts", "${head}interface Save { gold: number; level: number; name: string }\nexport const a = pack<Save>();\n")?
+        assert again(shared).text == ""
+        assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("{ \"gold\", \"level\", \"name\" }")
+    }
+}
+
 test "guards that differ only in the order of a union are alike" {
     let a = "f(t.union(t.literalList({ \"b)\", \"a\" }), t.number), t.interface({ x: t.literal(\"zebra\", \"apple\") }))"
     let b = "f(t.union(t.number, t.literalList({ \"a\", \"b)\" })), t.interface({ x: t.literal(\"apple\", \"zebra\") }))"

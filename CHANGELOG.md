@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
+- With Flamework, a build warns when a macro is given the members of a type in another order than in the output it writes over, as
+  `createBinarySerializer<Save>()` of a serializer that numbers its fields. Data that a game saved by the old numbers would be
+  read wrongly without a word. It compares with whatever is in the output folder, so also with what roblox-ts wrote there.
+
 ## 0.1.0-alpha.5
 
 - With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
