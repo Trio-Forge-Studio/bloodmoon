@@ -49,8 +49,9 @@
   `players-already-there`.
 - It follows `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn` and `forceConsistentCasingInFileNames` in
   `tsconfig.json` also when they are off. Of the options of `strict`, only `strictNullChecks` must stay on.
-- Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
-  component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- Patterns of a project's own lint rules can say what a class `extends` and `implements`. One more rule to copy uses it,
+  `component-outlived`: a component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`.
 
 ## 0.1.0-alpha.3
 
