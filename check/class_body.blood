@@ -225,8 +225,7 @@ priv fn in_ctor_default(a: syntax.Ast, id: u32) -> bool {
 pub fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base> {
     let home = this_home(a, id)
     let class_node = a.parent(home)
-    // In a method of an object literal it is `any`, which roblox-ts refuses.
-    if a.nodes[class_node].data is .MethodDef { .. } | .Refused { .. } | .Object(_) { return .None }
+    if is_in_object(a, id) { return .None }
     if !(a.nodes[class_node].data is .Class { .. }) {
         if in_member_name(a, id, home) {
             c.report(id, 2466, "'super' cannot be referenced in a computed property name.")
@@ -242,6 +241,11 @@ pub fn Checker.super_base(mut c: Checker, a: syntax.Ast, id: u32) -> Option<Base
     c.class_base(a, c.b.of[class_node])
 }
 
+/// Whether `super` stands in a method of an object literal, where it is `any`, which roblox-ts refuses.
+priv fn is_in_object(a: syntax.Ast, id: u32) -> bool {
+    a.nodes[a.parent(this_home(a, id))].data is .MethodDef { .. } | .Refused { .. } | .Object(_)
+}
+
 /// The type of `super` before `.` or `[`.
 pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
     c.check_super_ran(a, id)
@@ -249,7 +253,7 @@ pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
         c.report(id, 2336, "'super' cannot be referenced in constructor arguments.")
         return ERROR
     }
-    let .Some(base) = c.super_base(a, id) else { return ERROR }
+    let .Some(base) = c.super_base(a, id) else { return if is_in_object(a, id) { ANY } else { ERROR } }
     if is_static(a, this_home(a, id)) { base.ctor } else { base.instance }
 }
 
