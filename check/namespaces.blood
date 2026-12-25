@@ -43,14 +43,19 @@ pub fn Bound.home(b: Bound, exported: bool) -> u32 {
 pub fn Bound.held(b: Bound, name: str, what: Meaning) -> Option<u32> {
     let top = b.scopes.len() - 1
     if b.scopes[top].look(name, what) is .Some(sym) { return .Some(sym) }
+    if b.scopes[top].own.contains(name) { return .None }
     let hit = b.member_of(b.scopes[top].owner, name, what)
     if hit is .Some(sym) && b.is_listed_only(sym) { .None } else { hit }
 }
 
+/// What the namespace, enum or file `owner` holds. Nothing else reads `members`, as nothing but
+/// `space_body` reads the statements of a namespace the library declares.
+pub fn Bound.contents_of(b: Bound, owner: u32) -> Option<view Scope> { b.members.get_view(owner) }
+
 /// The export `name` of a namespace, or the member of an enum.
 pub fn Bound.member_of(b: Bound, owner: u32, name: str, what: Meaning) -> Option<u32> {
     if owner == NO_SYM { return .None }
-    let .Some(held) = b.members.get_view(owner) else { return .None }
+    let .Some(held) = b.contents_of(owner) else { return .None }
     held.look(name, what)
 }
 
@@ -146,6 +151,7 @@ pub fn Bound.declare_namespace(mut b: Bound, a: syntax.Ast, id: u32) {
     }
     b.scopes.push(Scope { values: Map.new(), types: Map.new(), spaces: Map.new(), owner: sym, ambient, lists: has_list(a, space_body(a, body)) })
     b.hoist(a, space_body(a, body))
+    if !ambient || has_list(a, space_body(a, body)) { b.check_half_exported(a, space_body(a, body)) }
     b.locals.insert(id, b.close())
 }
 
@@ -402,7 +408,7 @@ pub fn Bound.entity(b: Bound, a: syntax.Ast, id: u32) -> u32 {
 
 /// Gives a function's type what the namespace merged with it holds.
 pub fn Checker.merge_space(mut c: Checker, a: syntax.Ast, sym: u32) {
-    if !c.b.members.contains(sym) { return }
+    if c.b.contents_of(sym) is .None { return }
     let props = c.space_props(a, sym)
     let ty = c.sym_ty.lookup(sym) ?? ANY
     let .Object(at) = c.t.kinds[ty] else { return }
