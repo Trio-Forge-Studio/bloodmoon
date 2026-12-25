@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 /// The properties written since the last spread of an object literal.
@@ -10,6 +11,9 @@ priv struct Run {
     by_num: bool = false
     /// What the properties whose name is some symbol hold.
     symbols: Vec<u32> = []
+    by_symbol: bool = false
+    /// Those with names in brackets.
+    named: Vec<RunName> = []
 }
 
 /// Whether TypeScript takes a property's name for a number: `"1.50"` is not one.
@@ -110,8 +114,11 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
             let numeric = c.assignable(a, by, NUM)
             if !numeric && c.assignable(a, by, SYMBOL) {
                 run.symbols.push(ty)
+                run.by_symbol = true
+                run.named.push(RunName { member: p, ty, by: SYMBOL })
                 continue
             }
+            run.named.push(RunName { member: p, ty, by: if numeric { NUM } else { STR } })
             if numeric { run.by_num = true } else { run.by_str = true }
             run.held.push((ty, numeric))
             continue
@@ -119,7 +126,8 @@ pub fn Checker.object_literal(mut c: Checker, a: syntax.Ast, id: u32, props: Vec
         if named.lookup(n) is .Some(before) { c.named_twice(a, before, p) }
         if target is .Some(w) { c.unasked(a, p, .Some(n.clone()), w) }
         named.insert(n.clone(), p)
-        run.held.push((ty, is_numeric(n)))
+        if n.starts_with("@@") { run.symbols.push(ty) } else { run.held.push((ty, is_numeric(n))) }
+        if is_bracketed(a, p) { run.named.push(RunName { member: p, ty, by: kind_of_name(n), is_known: true }) }
         put_prop(mut run.shape, Prop { name: n, ty, opt: target is .Some(w) && c.may_lack(a, w, n), decl: p, key: c.written_key(a, p) })
     }
     c.join_run(a, mut forms, run)
@@ -185,7 +193,9 @@ priv fn Checker.join_run(mut c: Checker, a: syntax.Ast, mut forms: Vec<Shape>, r
     let next = run.shape.clone()
     if run.by_str { next.str_index = .Some(c.t.union([h.0 for h in run.held])) }
     if run.by_num { next.num_index = .Some(c.t.union([h.0 for h in run.held if h.1])) }
-    if run.symbols.len() > 0 { add_index(mut next, Index { key: SYMBOL, ty: c.t.union(run.symbols), readonly: false }) }
+    if run.by_symbol { add_index(mut next, Index { key: SYMBOL, ty: c.t.union(run.symbols), readonly: false, named: c.t.names_behind(run.named, SYMBOL) }) }
+    if run.by_str { next.str_named = c.t.names_behind(run.named, STR) }
+    if run.by_num { next.num_named = c.t.names_behind(run.named, NUM) }
     for f in mut forms { c.join_shape(a, mut f, next) }
 }
 
@@ -193,6 +203,8 @@ priv fn Checker.join_shape(mut c: Checker, a: syntax.Ast, mut shape: Shape, over
     let empty = shape.props.len() == 0 && shape.num_index is .None && shape.str_index is .None && shape.more_index.len() == 0
     shape.more_index = if empty { over.more_index.clone() } else { [] }
     // Only an index both sides have is still sure.
+    shape.num_named = if empty { over.num_named } else { 0 }
+    shape.str_named = if empty { over.str_named } else { 0 }
     shape.num_index = if empty { over.num_index } else { c.both_ways(shape.num_index, over.num_index) }
     shape.str_index = if empty { over.str_index } else { c.both_ways(shape.str_index, over.str_index) }
     c.lay_over(a, mut shape, over.props)

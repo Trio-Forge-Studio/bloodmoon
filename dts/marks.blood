@@ -15,6 +15,7 @@ pub struct Mark {
 }
 
 /// How much of a function's head TypeScript keeps as it is in the source.
+@derive(Copy)
 pub enum Kept {
     /// The parameters, and all that is in them.
     All
@@ -39,13 +40,6 @@ pub fn Writer.put_at(mut w: Writer, own: bool, from: u32, text: str) {
     if own { w.mark(from) }
     w.put(text)
     if own { w.mark(from + text.len().to_u32()) }
-}
-
-/// Writes `text`, which is the next thing in the source after the node `id`.
-pub fn Writer.put_after(mut w: Writer, a: syntax.Ast, id: u32, text: str) {
-    let own = w.maps && a.file_of(id) == w.file
-    let from = if own { after_space(w.src, a.nodes[id].end).to_u32() } else { 0 }
-    w.put_at(own, from, text)
 }
 
 /// Writes the text of a node of the file, and notes where its parts are.
@@ -97,7 +91,7 @@ pub fn Writer.stop_whole(mut w: Writer, a: syntax.Ast, id: u32) {
 const WORDS: [str; 14] = ["export", "default", "declare", "abstract", "const", "async", "public", "protected", "private", "static", "override", "readonly", "accessor", "in"]
 
 /// The words before the declaration `id`, up to `limit`, and where each is.
-priv fn Writer.words_of(w: Writer, a: syntax.Ast, id: u32, limit: u32) -> Vec<(u32, str)> {
+pub fn Writer.words_of(w: Writer, a: syntax.Ast, id: u32, limit: u32) -> Vec<(u32, str)> {
     let out: Vec<(u32, str)> = []
     let at = a.nodes[id].start
     while at < limit {
@@ -121,7 +115,7 @@ priv fn holds(words: Vec<(u32, str)>, word: str) -> bool { words.any { x => x.1 
 /// Writes the words before a statement as they are, when TypeScript does and that shows in the
 /// source map. When it takes one away or adds one, it makes them all anew.
 pub fn Writer.keeps_words(mut w: Writer, a: syntax.Ast, limit: u32, exports: bool, is_type: bool) -> bool {
-    if !w.maps { return false }
+    if !w.maps && !w.has_doc(a.nodes[w.at].start, limit) { return false }
     let words = w.words_of(a, w.at, limit)
     if !holds(words, "default") {
         if !exports || holds(words, "declare") != (w.bodies.len() == 0 && (!is_type || holds(words, "declare"))) { return false }
@@ -131,28 +125,52 @@ pub fn Writer.keeps_words(mut w: Writer, a: syntax.Ast, limit: u32, exports: boo
     true
 }
 
+/// Whether a member loses one of the words before it, so that TypeScript makes them anew.
+priv fn loses_word(words: Vec<(u32, str)>) -> bool { words.any { x => x.1 == "public" || x.1 == "override" || x.1 == "async" || x.1 == "declare" } }
+
+/// Writes `get ` or `set `, which stands before the name `key` of the member `m`.
+pub fn Writer.accessor_word(mut w: Writer, a: syntax.Ast, m: u32, key: u32, is_get: bool) {
+    let word = if is_get { "get" } else { "set" }
+    if a.file_of(key) != w.file { return w.put("$word ") }
+    let end = a.nodes[key].full
+    let words = w.words_of(a, m, end - 3)
+    if !w.copies && loses_word(words) { return w.put("$word ") }
+    if words.len() > 0 {
+        let last = words[words.len() - 1].clone()
+        w.before(last.0 + last.1.len().to_u32())
+    }
+    w.put(word)
+    w.after(end)
+    w.put(" ")
+}
+
 /// The same for the member or the parameter `id`.
 pub fn Writer.keeps_member_words(mut w: Writer, a: syntax.Ast, id: u32, limit: u32) -> bool {
-    if !w.maps { return false }
+    if !w.maps && !w.has_doc(a.nodes[id].start, limit) { return false }
     let words = w.words_of(a, id, limit)
-    for gone in ["public", "override", "async", "declare"] {
-        if holds(words, gone) { return false }
-    }
+    if loses_word(words) { return false }
     w.put_words(words)
     true
 }
 
-priv fn Writer.put_words(mut w: Writer, words: Vec<(u32, str)>) {
+/// Writes words as they are in the source, with the comments between them.
+pub fn Writer.put_words(mut w: Writer, words: Vec<(u32, str)>) {
+    let last: u32 = 0
     for x in words {
+        if last > 0 {
+            w.before(last)
+        }
         w.put_at(true, x.0, x.1)
+        last = x.0 + x.1.len().to_u32()
+        w.after(last)
         w.put(" ")
     }
 }
 
 /// Where the list of a variable statement starts, that of its `const`, `let` or `var`.
 pub fn Writer.list_start(w: Writer, a: syntax.Ast, decls: Vec<u32>) -> u32 {
-    if !w.maps { return 0 }
     let s = a.parent(decls[0])
+    if !w.maps && !w.copies && !w.has_doc(a.nodes[s].start, a.nodes[decls[0]].start) { return 0 }
     let at = a.nodes[s].start
     for x in w.words_of(a, s, a.nodes[decls[0]].start) {
         at = x.0
@@ -168,24 +186,19 @@ pub fn Writer.mark_clause(mut w: Writer, a: syntax.Ast, ids: [u32], size: u32) {
 
 // ---- Types ----
 
-/// Writes the name of `space.name`.
-pub fn Writer.put_dotted(mut w: Writer, a: syntax.Ast, space: u32, name: str) {
-    let own = w.maps && a.file_of(space) == w.file
-    let from = if own { after_space(w.src, after_space(w.src, a.nodes[space].end).to_u32() + 1).to_u32() } else { 0 }
-    w.put_at(own, from, name)
-}
-
-/// Writes `...name?: ` of the element `id` of a tuple.
-pub fn Writer.elem_name(mut w: Writer, a: syntax.Ast, id: u32, name: str, rest: bool, opt: bool) {
-    let own = w.maps && a.file_of(id) == w.file
-    let from = a.nodes[id].start
-    if rest {
-        w.put_at(own, from, "...")
-        if own { from = after_space(w.src, from + 3).to_u32() }
-    }
-    w.put_at(own, from, name)
-    if opt { w.put_at(own, if own { after_space(w.src, from + name.len().to_u32()).to_u32() } else { 0 }, "?") }
-    w.put(": ")
+/// Writes `...name?: ` of the element `id` of a tuple, whose type starts at `past`.
+pub fn Writer.elem_name(mut w: Writer, a: syntax.Ast, id: u32, name: str, rest: bool, opt: bool, past: u32) {
+    let own = a.file_of(id) == w.file
+    let from = a.nodes[id].full
+    if rest { from = w.piece(own, from, "...") }
+    let end = w.piece(own, from, name)
+    if opt { let _ = w.piece(own, end, "?") }
+    if !own { return w.put(": ") }
+    w.before(end)
+    w.put(":")
+    // TypeScript looks behind the first mark after the name, which may be the `?`.
+    w.after(after_space(w.src, end).to_u32() + 1)
+    w.put(" ")
 }
 
 // ---- Imports and exports ----
@@ -202,38 +215,13 @@ pub fn Writer.spec_in(mut w: Writer, a: syntax.Ast, s: u32, id: u32) {
 /// Notes what is next in the source after `from`.
 pub fn Writer.mark_next(mut w: Writer, from: u32) { if w.maps { w.mark(after_space(w.src, from).to_u32()) } }
 
-/// Writes `declare global `.
+/// Writes `declare global`.
 pub fn Writer.put_global(mut w: Writer, a: syntax.Ast, s: u32) {
-    let text = a.text(s)
-    if !w.maps || !text.starts_with("declare") { return w.put("declare global ") }
-    w.put_at(true, a.nodes[s].start, "declare")
-    w.put(" ")
-    w.put_at(true, after_space(w.src, a.nodes[s].start + 7).to_u32(), "global")
-    w.put(" ")
-}
-
-/// Where the first `count` words of the statement `s` have ended, and what is next starts.
-pub fn Writer.after_words(w: Writer, a: syntax.Ast, s: u32, count: u64) -> u32 {
-    if !w.maps { return 0 }
-    let at = a.nodes[s].start
-    for _ in 0..count {
-        while syntax.is_word_part(w.src.byte(at.to_u64())) { at += 1 }
-        at = after_space(w.src, at).to_u32()
-    }
-    at
-}
-
-/// Where the names an import takes start, after `import`, `type` and what comes first.
-pub fn Writer.names_start(w: Writer, a: syntax.Ast, s: u32) -> u32 {
-    if !w.maps { return 0 }
-    let .Import { name, type_only, .. } = a.nodes[s].data else { return 0 }
-    let at = after_space(w.src, a.nodes[s].start + 6).to_u32()
-    if type_only { at = after_space(w.src, at + 4).to_u32() }
-    if name is .Some(n) {
-        at = after_space(w.src, a.nodes[n].end).to_u32()
-        if w.src.byte(at.to_u64()) == ',' { at = after_space(w.src, at + 1).to_u32() }
-    }
-    at
+    let words = w.words_of(a, s, a.nodes[s].end)
+    if words.len() == 0 { return w.put("declare global") }
+    let last = words[words.len() - 1].clone()
+    w.put_words(words)
+    let _ = w.piece(true, last.0 + last.1.len().to_u32(), "global")
 }
 
 /// Notes the end of all that the import `s` takes, whose names start at `open`: also of what is left out.

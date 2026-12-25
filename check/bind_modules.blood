@@ -1,3 +1,4 @@
+// Translated from TypeScript's binder.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 /// Something a file takes from another: one of its names, `EVERYTHING` or `EQUALS`.
@@ -166,6 +167,7 @@ pub fn lists_exports(a: syntax.Ast, stmts: Vec<u32>) -> bool { stmts.any({ s => 
 /// Lists what a module of `stmts` exports: all it declares when `implicit`. Its scope is the innermost.
 pub fn Bound.list_exports(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>, implicit: bool) -> Exports {
     let out = Exports {}
+    if !implicit { b.check_half_exported(a, stmts) }
     for functions in [true, false] {
         for s in stmts {
             if (a.nodes[s].data is .Func { .. }) != functions { continue }
@@ -225,35 +227,14 @@ priv fn Bound.list_export(mut b: Bound, a: syntax.Ast, s: u32, implicit: bool, m
                 e.ty = b.scopes[top].types.lookup(text) ?? NO_SYM
                 e.space = b.scopes[top].spaces.lookup(text) ?? NO_SYM
                 // What has the name in another space is not exported with it.
-                let of_types = a.nodes[s].data is .Interface { .. } | .Alias { .. }
-                let of_values = a.nodes[s].data is .Var { .. } | .Func { .. }
+                let of_types = a.nodes[s].data is .Interface { .. } | .Alias { .. } | .Namespace { .. }
+                let of_values = a.nodes[s].data is .Var { .. } | .Func { .. } | .Namespace { .. }
                 if !implicit && of_types && e.value != NO_SYM && !b.syms[e.value].exported && e.value != e.ty { e.value = NO_SYM }
                 if !implicit && of_values && e.ty != NO_SYM && !b.syms[e.ty].exported && e.ty != e.value { e.ty = NO_SYM }
-                // One whose name is taken is reported for that, and is no part of what has it.
-                let apart = a.nodes[s].data is .Class { .. } | .Interface { .. } | .Alias { .. } && b.of[n] != e.ty
-                let half = !implicit && !apart && b.half_exported(a, s, e.ty, text)
-                for sym in [e.value, e.ty] {
-                    if !half && !apart && sym != NO_SYM && !implicit && !b.syms[sym].exported && !(b.syms[sym].kind is .Import) {
-                        b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.")
-                    }
-                }
                 b.add_export(a, mut out, move e)
             }
         }
     }
-}
-
-/// Whether only some declarations of the interface or class `sym` are exported. Reports each of
-/// them, at `s`, the first that is.
-priv fn Bound.half_exported(mut b: Bound, a: syntax.Ast, s: u32, sym: u32, text: str) -> bool {
-    if sym == NO_SYM || !(b.syms[sym].kind is .Interface | .Class) { return false }
-    let decls = b.syms[sym].decls.clone()
-    if decls.all({ d => declares(a, d).1.exported }) { return false }
-    if (decls.find_index({ d => declares(a, d).1.exported }) ?? 0) != (decls.find_index({ d => d == s }) ?? 0) { return true }
-    for d in decls {
-        for n in declares(a, d).0 { b.report(n, 2395, "Individual declarations in merged declaration '$text' must be all exported or all local.") }
-    }
-    true
 }
 
 /// A symbol for what `export default` gives without naming it.
@@ -539,7 +520,7 @@ pub fn Bound.remote(b: Bound, from: Remote, mut seen: Vec<(u32, str)>) -> Meant 
         if from.name == EQUALS || from.name == EVERYTHING || from.name == "default" { return whole }
         // A member of what the file is.
         let t = Meant {}
-        if whole.space != NO_SYM && b.members.get_view(whole.space) is .Some(held) {
+        if whole.space != NO_SYM && b.contents_of(whole.space) is .Some(held) {
             t.value = held.values.lookup(from.name) ?? NO_SYM
             t.ty = held.types.lookup(from.name) ?? NO_SYM
             t.space = held.spaces.lookup(from.name) ?? NO_SYM
@@ -695,6 +676,7 @@ pub fn Bound.visit_module(mut b: Bound, a: syntax.Ast, id: u32) -> bool {
             if bare {
                 // Nothing tells whether its module is there, unless the project asks for that.
                 if in_namespace(a, id) || (a.files[a.file_of(id)].rules.side_effects && linked(a, spec) == NO_SYM) { let _ = b.has_module(a, spec) }
+                if a.files[a.file_of(id)].rules.rewrites_names && linked(a, spec) != NO_SYM && linked(a, spec).to_u64() < a.files.len() { b.check_extension(a, spec, linked(a, spec)) }
                 return true
             }
             if has_wrong_clause(a, id) { return true }
