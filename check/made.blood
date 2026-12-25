@@ -15,33 +15,46 @@ pub fn Checker.note_place(mut c: Checker, node: u32) {
     if c.making.on { c.making.at.push((c.t.kinds.len().to_u32(), node)) }
 }
 
-/// Checks `a` and keeps where its types were made.
-pub fn check_noting(a: syntax.Ast) -> Checker {
+/// Checks `a`, beginning with `first`, and keeps where its types were made.
+pub fn check_noting(a: syntax.Ast, first: Vec<u64>) -> Checker {
     let c = start(a)
     c.making.on = true
-    for i in 0..a.files.len() { c.check_file(a, i) }
-    c.complete(a, [i for i in 0..a.files.len()])
+    let files = first.clone()
+    for i in 0..a.files.len() {
+        if !first.contains(i) { files.push(i) }
+    }
+    for i in files { c.check_file(a, i) }
+    c.complete(a, files)
+    // The last note says where the types end that checking made.
+    c.making.at.push((c.t.kinds.len().to_u32(), NO_NODE))
     c.making.on = false
     c
 }
 
 /// The unions of file `file`, one line each: `U`, what it is the type of (an expression, a
 /// written type, what a function returns), its place, and its members in order, each after its
-/// number. Then a line for each of these members: `M`, its number, the place and text of what was being
-/// checked when it was made. Last the same for every literal, enum member, class and interface
-/// there is, after a `T` and with its name. Fields have tabs between them.
-pub fn Checker.dump_order(mut c: Checker, a: syntax.Ast, file: u64) -> str {
+/// number. Then a line for each of these members that is not among `shown` yet: `M`, its number, the
+/// place and text of what was being checked when it was made. Fields have tabs between them.
+/// `whole` has every place with the path of its file.
+pub fn Checker.dump_order(mut c: Checker, a: syntax.Ast, file: u64, whole: bool, mut shown: Map<u32, str>) -> str {
     c.t.plain = true
-    let last = c.t.kinds.len().to_u32()
-    let labels: Map<u32, str> = Map.new()
+    let known = shown.len()
     let text = ""
-    c.dump_unions(a, a.files[file].root, last, mut labels, mut text)
-    let members: Vec<u32> = [m for m in labels.keys_view()]
+    c.dump_unions(a, a.files[file].root, c.made_last(), mut shown, mut text)
+    let members: Vec<u32> = [m for m in shown.keys_view()[known..]]
     members.sort()
     let i: u64 = 0
-    for m in members { text.push("M\t$m\t${c.origin_of(a, file, m, mut i)}\n") }
-    i = 0
-    for ty in 0..last {
+    for m in members { text.push("M\t$m\t${c.origin_of(a, if whole { a.files.len() } else { file }, m, mut i)}\n") }
+    text
+}
+
+/// A line for every literal, enum member, class and interface there is: `T`, its number, where it
+/// was made as in `dump_order`, and its name. Places in `file` have no path.
+pub fn Checker.dump_named(mut c: Checker, a: syntax.Ast, file: u64) -> str {
+    c.t.plain = true
+    let text = ""
+    let i: u64 = 0
+    for ty in 0..c.made_last() {
         let name = match c.t.kinds[ty].clone() {
             .StrLit { fresh, .. } | .NumLit { fresh, .. } | .BigLit { fresh, .. } | .EnumLit { fresh, .. } => "${if fresh { "fresh " } else { "" }}${same_type(mut c, a, ty, 0)}"
             .Ref { name, args, .. } if args.len() == 0 => name.clone()
@@ -50,6 +63,12 @@ pub fn Checker.dump_order(mut c: Checker, a: syntax.Ast, file: u64) -> str {
         if name != "" { text.push("T\t$ty\t${c.origin_of(a, file, ty, mut i)}\t$name\n") }
     }
     text
+}
+
+/// How many types checking made: what is made to write them down has no place in the order.
+priv fn Checker.made_last(c: Checker) -> u32 {
+    if c.making.at.len() == 0 { return c.t.kinds.len().to_u32() }
+    c.making.at[c.making.at.len() - 1].0
 }
 
 /// Where the type `ty` was made. `i` is the note to begin at, for types asked for in order.
