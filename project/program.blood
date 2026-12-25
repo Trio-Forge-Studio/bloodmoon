@@ -45,6 +45,8 @@ priv struct Reader {
     held: Map<str, str> = Map.new()
     /// By file read: its place among `ast.files`.
     index: Map<str, u32> = Map.new()
+    /// The same of the files that were there before.
+    given: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
     /// The same of every `declare module` that adds to a module. It brings no file in.
@@ -79,6 +81,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let r = Reader { ast: move shared, options: c.clone(), finder: std.mem.replace(mut finder, Finder {}), loader: move loader, changed: move changed, lenient, ahead: move ahead, leaving: move leaving }
     let given = r.loader.files.len()
     let shared_files = r.ast.files.len()
+    for at in 0..shared_files { r.given.insert(r.ast.files[at].path.clone(), at.to_u32()) }
     for f in c.files {
         let path = r.names.admit(f, .None)
         r.visit(path)?
@@ -98,7 +101,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
             let f = r.loader.files[n].clone()
             n += 1
             // It is there already when it is also a file of the project.
-            if r.ast.files.any({ known => known.path == f.path }) { continue }
+            if r.index.contains(f.path) || r.given.contains(f.path) { continue }
             let at = r.parse(f.path, f.text, f.origin)?
             r.follow_declared(at)?
             continue
@@ -139,12 +142,19 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     let shown: Map<str, str> = Map.new()
     let asked: Map<str, u32> = Map.new()
+    // The links of a file mostly follow each other.
+    let from = std.u32.MAX
+    let specs: Vec<u32> = []
     for l in r.links {
         let at = r.index.lookup(l.from) ?? 0
         if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
         shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
         if asked.contains(l.to.real) { continue }
-        for s in r.ast.specs(at.to_u64()) {
+        if at != from {
+            specs = r.ast.specs(at.to_u64())
+            from = at
+        }
+        for s in specs {
             if r.ast.spec_text(s) != l.name { continue }
             asked.insert(l.to.real.clone(), s)
             break
@@ -320,17 +330,21 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
     let text = r.held.lookup(path) ?? ""
     let own = library.is_module(text)
     // The library's own files may be there already.
-    for i in 0..r.ast.files.len() {
-        if r.ast.files[i].path == path {
-            r.index.insert(path.clone(), i.to_u32())
-            return
-        }
+    if r.index.contains(path) { return }
+    if r.given.lookup(path) is .Some(at) {
+        r.index.insert(path.clone(), at)
+        return
     }
     r.is_spare = r.spare.contains(path)
     // Nothing that the project uses leads to it, and it says nothing to all: what cannot be read of it is left out.
-    if r.is_spare && own && !says_to_all(text) && (try syntax.parse_as(syntax.Ast.new(), path, text, .Package)) is .Err(_) {
-        r.is_spare = false
-        return
+    if r.is_spare && own && !says_to_all(text) && r.leaving.is_for(path, text) is .None {
+        let alone = try syntax.parse_as(syntax.Ast.new(), path, text, .Package)
+        if move alone is .Ok(tree) {
+            r.ahead.read.insert(path.clone(), move tree)
+        } else {
+            r.is_spare = false
+            return
+        }
     }
     let at = r.parse(path, text, if own { .Package } else { .Global })?
     if may_import(text) { r.follow(path, imports(r.ast, at))? }

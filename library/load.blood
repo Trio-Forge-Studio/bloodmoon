@@ -61,6 +61,8 @@ pub struct Loader {
     real_dirs: Map<str, str>
     /// Where each package begins that is included without being asked for, once known.
     begins: Option<Vec<str>> = .None
+    /// By name: the types that `type_roots` have for it. Most files refer to the same.
+    rooted: Map<str, str> = Map.new()
 }
 
 pub fn Loader.new(move options: Options) -> Loader { Loader { files: [], options: move options, seen: Set.new(), real_dirs: Map.new() } }
@@ -199,8 +201,12 @@ pub struct Broken {
 
 /// The declaration file `/// <reference types="name" />` means in a file of `from`.
 priv fn Loader.find_types(mut l: Loader, name: str, from: str) -> Option<str> needs { std.sys.Fs } {
+    if l.rooted.lookup(name) is .Some(known) { return .Some(known) }
     for root in l.options.type_roots {
-        if file_or_dir(std.path.join(root, name)) is .Some(found) { return .Some(found) }
+        if file_or_dir(std.path.join(root, name)) is .Some(found) {
+            l.rooted.insert(name.clone(), found.clone())
+            return .Some(found)
+        }
     }
     if name.starts_with("./") || name.starts_with("../") { return file_or_dir(std.path.join(from, name)) }
     let dir = if l.options.keeps_links { rojo.normalize(from) } else { l.real_dir(from) }
