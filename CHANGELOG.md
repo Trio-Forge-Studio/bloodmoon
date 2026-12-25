@@ -5,12 +5,15 @@
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
+- Namespaces, enums and variables of one name of which only some declarations are exported are refused, as by roblox-ts. A
+  namespace of types that is exported beside a function that is not compiles now.
 - `bloodmoon lint --fix` also takes back what would bring something that roblox-ts refuses, or that Bloodmoon does not support
   yet, in any file of a project without type errors. What Flamework and other transformers refuse it does not see.
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
   Bloodmoon may need that one to be read.
+- It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
@@ -28,11 +31,23 @@
   ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
+- What several files declare together, as an interface of `@rbxts/types` that a `.d.ts` file of the project adds to, is in the
+  order roblox-ts has it: that of `include` or `files`, with what a file imports or references before it, and the packages of
+  `typeRoots` last. The order decides which overload a call takes. Until now the project's own always won, also where
+  roblox-ts takes the package's, and then a method that gives a `LuaTuple` in one of them came out as other Luau.
+  This is the known fault of 0.1.0-alpha.3.
+- A `declare module "./x"` that adds to a module no longer brings that module into the program: where nothing else does, it is the
+  error TS2664, as with roblox-ts.
+- What an installed package declares for every file, with `declare global`, counts also where only a module that nobody imports
+  leads to it.
+- `declare var` may name a variable that is declared already, with the same type.
 - `typeof Narrow` is taken where `typeof Wide` is wanted when what their constructors take fits either way, as for methods.
   With Bloodmoon this was a type error.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
   `players-already-there`.
+- It follows `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn` and `forceConsistentCasingInFileNames` in
+  `tsconfig.json` also when they are off. Of the options of `strict`, only `strictNullChecks` must stay on.
 - Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
   component of Flamework that listens to a service and may go on doing so when it is destroyed.
 
