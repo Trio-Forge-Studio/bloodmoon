@@ -187,14 +187,28 @@ return function(parts: any)
 		return why
 	end
 
-	-- For one that gets another value now: what was told of it is of the past.
+	-- For one that gets another value now: what was told of it is of the past, and so are those it was to follow from. What
+	-- follows from it is known again when it follows from no other.
 	local function forget(state: any, name: string)
-		if state.told and settle(state, name) then
-			local source = state.told[name].Follows
-			state.told[name] = nil
-			if source then
-				state.told[source] = nil
+		if not state.told or not settle(state, name) then
+			return
+		end
+		local told = state.told
+		local source, changes = told[name].Follows, told[name].Unstored
+		told[name] = nil
+		if source then
+			told[source] = nil
+		end
+		local left: string? = nil
+		for other, given in told do
+			if given.Unstored == name then
+				told[other] = nil
+			elseif given.Unstored and given.Unstored == changes then
+				left = other
 			end
+		end
+		if changes and told[changes] and told[changes].Follows then
+			told[changes] = if left then { Follows = left } else nil
 		end
 	end
 

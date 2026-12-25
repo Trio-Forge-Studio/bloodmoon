@@ -91,7 +91,7 @@ tests["what a place file does not hold, and what follows from it, raises until i
 		{
 			name = "part",
 			class = "Part",
-			properties = { Position = { Unstored = true }, CFrame = { Follows = "Position" } },
+			properties = { Position = { Unstored = "CFrame" }, CFrame = { Follows = "Position" } },
 		},
 	})
 	local part = from.part
@@ -103,6 +103,29 @@ tests["what a place file does not hold, and what follows from it, raises until i
 	end, "it follows from Position")
 	part.CFrame = w.env.CFrame.new(1, 2, 3)
 	same(part.Position, w.env.Vector3.new(1, 2, 3))
+end
+
+tests["setting one of what no place file holds makes known what it can"] = function()
+	local function part(properties: any): (any, any)
+		local from, w = storage({ { name = "part", class = "Part", properties = properties } })
+		return from.part, w.env
+	end
+	local unstored = { Unstored = "CFrame" }
+	local one, env = part({ Position = unstored, CFrame = { Follows = "Position" } })
+	one.Position = env.Vector3.new(1, 2, 3)
+	same(one.CFrame, env.CFrame.new(1, 2, 3))
+
+	local function both(): (any, any)
+		return part({ Position = unstored, Orientation = unstored, CFrame = { Follows = "Position" } })
+	end
+	one, env = both()
+	one.CFrame = env.CFrame.new(1, 2, 3)
+	same(one.Position, env.Vector3.new(1, 2, 3))
+	same(one.Orientation, env.Vector3.zero)
+	one, env = both()
+	raises(function()
+		one.Position = env.Vector3.new(1, 2, 3)
+	end, "it follows from Orientation")
 end
 
 tests["a value of the file is changed as any other"] = function()

@@ -28,7 +28,8 @@ local indexes: { [any]: Index } = setmetatable({}, { __mode = "k" }) :: any
 
 -- `properties` has values in full, as the class database: `{ Size = { Vector3 = { 4, 1, 2 } } }`, with `Attributes` and
 -- `Tags` among them, and only what is not the default. A long text is what `text_at` of the world finds for `String`. A
--- `Ref` is the `id` of another node. `Unstored` and `Follows` stand for a value that nobody here can know.
+-- `Ref` is the `id` of another node. `Unstored`, with the name of what it changes or "", and `Follows`
+-- stand for a value that nobody here can know.
 export type Node = {
 	name: string,
 	class: string,

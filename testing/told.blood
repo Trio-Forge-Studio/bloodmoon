@@ -7,8 +7,9 @@ namespace testing
 // - A property has the name that scripts know. One that others took the place of is told as those.
 // - A text that is long, or not plain, is `{"String":{"at":..,"size":..}}`, a part of the file `code`.
 // - A `Ref` is the `id` that the tree gives the other instance.
-// - `{"Unstored":true}` is one that a project sets and no file can hold: `rojo build` leaves it out, and
-//   `rojo serve` sets it in Studio. `{"Follows":NAME}` is one that Roblox works out from `NAME`.
+// - `{"Unstored":OTHER}` is one that a project sets and no file can hold: `rojo build` leaves it out, and
+//   `rojo serve` sets it in Studio, which changes `OTHER` too, if that is not "". `{"Follows":NAME}` is such an
+//   `OTHER`, which Roblox works out from `NAME`.
 //   `{"Unknown":true}` is one that Bloodmoon's classes do not have.
 
 /// What to do with a property of a class.
@@ -107,6 +108,7 @@ priv fn Teller.plan(mut t: Teller, class: str, name: str, mut kit: place.Kit) ->
 priv fn push_told(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, mut t: Teller, n: place.Node, mut kit: place.Kit) {
     if t.ids.lookup(n.id) is .Some(id) { out.push_str(",\"id\":$id") }
     let count: u64 = 0
+    let followed: Vec<str> = []
     for p in n.properties {
         // The host has it already.
         if p.name == "Source" { continue }
@@ -120,15 +122,15 @@ priv fn push_told(mut out: std.bytes.Bytes, mut code: std.bytes.Bytes, mut t: Te
             }
             .Unstored => {
                 open_value(mut out, mut count, name)
-                out.push_str("{\"Unstored\":true}")
-                push_follows(mut out, mut count, n, name, mut kit)
+                out.push_str("{\"Unstored\":\"${changed_by(name)}\"}")
+                push_follows(mut out, mut count, mut followed, n, name, mut kit)
             }
             .Shown => {
                 if t.plans[i].default is .Some(usual) && place.same(p.value, usual) { continue }
                 if p.value is .Ref(0) | .OptionalCFrame(.None) { continue }
                 open_value(mut out, mut count, name)
                 push_value(mut out, mut code, t.ids, p.value, kit.pool)
-                if name == "ClockTime" { push_follows(mut out, mut count, n, name, mut kit) }
+                if name == "ClockTime" { push_follows(mut out, mut count, mut followed, n, name, mut kit) }
             }
             .Moved { by, to } => {
                 let now = place.migrated(by, p.value) ?? p.value.clone()
@@ -155,9 +157,12 @@ priv fn open_value(mut out: std.bytes.Bytes, mut count: u64, name: str) {
 }
 
 /// Says of what Roblox works out from `name` that nobody here can know it. Else it would be the default.
-priv fn push_follows(mut out: std.bytes.Bytes, mut count: u64, n: place.Node, name: str, mut kit: place.Kit) {
+priv fn push_follows(mut out: std.bytes.Bytes, mut count: u64, mut followed: Vec<str>, n: place.Node, name: str, mut kit: place.Kit) {
     let other = changed_by(name)
     if other == "" || n.property(other) is .Some(_) || kit.data.described(n.class, other) is .None { return }
+    // `Position` and `Orientation` change the same one.
+    if followed.contains(other) { return }
+    followed.push(other.clone())
     open_value(mut out, mut count, other)
     out.push_str("{\"Follows\":\"$name\"}")
 }
@@ -232,7 +237,9 @@ test "a tree tells what no file holds, and what follows from it" {
     let kit = place.Kit.new()
     let n = kit.pool.node("p", "Part")
     n.set("Position", .Vector3(place.Vector3 { x: 1.0, y: 2.0, z: 3.0 }))
-    assert told_of(n, mut kit).0 == ",\"properties\":{\"Position\":{\"Unstored\":true},\"CFrame\":{\"Follows\":\"Position\"}}"
+    assert told_of(n, mut kit).0 == ",\"properties\":{\"Position\":{\"Unstored\":\"CFrame\"},\"CFrame\":{\"Follows\":\"Position\"}}"
+    n.set("Orientation", .Vector3(place.Vector3 { x: 0.0, y: 90.0, z: 0.0 }))
+    assert told_of(n, mut kit).0 == ",\"properties\":{\"Position\":{\"Unstored\":\"CFrame\"},\"CFrame\":{\"Follows\":\"Position\"},\"Orientation\":{\"Unstored\":\"CFrame\"}}"
     let light = kit.pool.node("l", "Lighting")
     light.set("ClockTime", .Float32(3.0))
     assert told_of(light, mut kit).0 == ",\"properties\":{\"ClockTime\":{\"Float32\":3},\"TimeOfDay\":{\"Follows\":\"ClockTime\"}}"
