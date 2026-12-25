@@ -13,6 +13,7 @@
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
 //   copy    a second copy of one version of a package, in place of which TypeScript takes the first as well
 //   unused  a module of declarations that nobody imports and that declares nothing outside of itself
+//   cased   a file whose name is that of another but for the case of its letters, on Linux: an error
 //   script  JavaScript, with `allowJs`: roblox-ts makes nothing of it
 // It runs ../bloodmoon.exe, or $BLOODMOON.
 import fs from "node:fs";
@@ -40,7 +41,7 @@ const reason = e => (e?.message || e?.diagnostics?.map(d => ts.flattenDiagnostic
 // The declarations of the library are the same for every project.
 const parsed = new Map();
 
-/** The program roblox-ts makes of the project file `config`. */
+/** The files of the program roblox-ts makes of the project file `config`, and whether names may differ in case. */
 function theirs(config) {
 	const { fileNames, options, projectReferences } = new ProjectGraph(config, {}).root.config;
 	const host = ts.createIncrementalCompilerHost(options);
@@ -51,7 +52,8 @@ function theirs(config) {
 		if (!parsed.has(key)) parsed.set(key, getSourceFile(name, version, ...rest));
 		return parsed.get(key);
 	};
-	return ts.createProgram({ rootNames: fileNames, options, host, projectReferences }).getSourceFiles();
+	const program = ts.createProgram({ rootNames: fileNames, options, host, projectReferences });
+	return { want: program.getSourceFiles(), mayDiffer: options.forceConsistentCasingInFileNames === false };
 }
 
 /** Bloodmoon's: the files of its program in order. */
@@ -70,13 +72,16 @@ function keepsToItself(file) {
 /** What differs, a line each, and what is only told with `-v`. */
 function compare(config, base) {
 	let want;
+	let mayDiffer;
 	try {
-		want = theirs(config);
+		({ want, mayDiffer } = theirs(config));
 	} catch (e) {
 		return { refused: reason(e) };
 	}
 	const have = ours(config);
 	if (have.error) return { failed: have.error };
+	// Without a file of its own a program has not even its packages, and nothing is compiled.
+	if (want.length === 0) return { count: 0, wrong: [], known: [] };
 	const short = f => (f.startsWith(`${base}/`) ? f.slice(base.length + 1) : f);
 	const mine = new Set(have.files);
 	// Which copy of a package gives its name to both does not matter, only where it comes.
@@ -88,11 +93,13 @@ function compare(config, base) {
 		mine.add(first);
 	}
 	const names = new Set(want.map(f => f.fileName));
+	const cased = new Set(have.files.map(f => f.toLowerCase()));
 	const wrong = [];
 	const known = [];
 	for (const f of want) {
 		if (mine.has(f.fileName)) continue;
 		if (f.redirectInfo) known.push(`copy    ${short(f.fileName)}`);
+		else if (!mayDiffer && cased.has(f.fileName.toLowerCase())) known.push(`cased   ${short(f.fileName)}`);
 		else if (/\.[cm]?jsx?$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
 		else if (keepsToItself(f)) known.push(`unused  ${short(f.fileName)}`);
 		else wrong.push(`only TypeScript has ${short(f.fileName)}`);
