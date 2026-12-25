@@ -21,7 +21,8 @@ act as an index signature. A declared class can be a function as well. A functio
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
-`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps), Rojo project
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps) and by the
+bare name of a folder of `typeRoots` (`"react"` for `"@rbxts/react"`), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
