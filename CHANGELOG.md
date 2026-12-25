@@ -2,6 +2,18 @@
 
 ## 0.1.0-alpha.4
 
+- With `declaration`, the declaration files keep comments wherever roblox-ts keeps them, also between the words of a line. Classes
+  with members such as `[name] = 1`, whose name is only known when the program runs, get declarations; until now they were
+  refused. An object with such a property is written `[name]: number`, as by roblox-ts, and no longer `[x: string]: number`.
+- With `declaration`, an inferred type may come from another file whose names the file does not import, such as `typeof x` or a
+  member named by a `unique symbol`. This was refused, and is now written as roblox-ts writes it, or refused where it does. The
+  same goes for strings in single quotes and for `import("…")` in such a type. In an inferred type of the file itself, strings
+  and numbers were written as in the source, `'x'` or `0x10`; roblox-ts writes `"x"` and `16`, and now so does Bloodmoon.
+- With `declaration`, fields without a type are written as roblox-ts does, from what they start with: in the type of
+  `{ ...new Bag() }` a field `items = {} as Array<string>` is an `Array<string>` and no `string[]`, and a class has
+  `count?: number | undefined` for `count? = 1`. A rest parameter whose type is a tuple becomes one parameter for each
+  element where the type of a function is written nowhere, and a parameter of type `any` or `unknown` with a default,
+  before one that has to be given, gets its `| undefined`.
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
@@ -9,14 +21,20 @@
   namespace of types that is exported beside a function that is not compiles now.
 - `bloodmoon lint --fix` also takes back what would bring something that roblox-ts refuses, or that Bloodmoon does not support
   yet, in any file of a project without type errors. What Flamework and other transformers refuse it does not see.
-- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in the same order as
-  with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
-  side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
-  Bloodmoon may need that one to be read.
+- With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
+  order in the cases we know, among them types made of unions, `Omit` or `Pick`. Until now some fields of one kind could change
+  places there, and a side built by roblox-ts misread them. Build both sides again, and still both with the same compiler: the
+  order of a union's members can differ from roblox-ts's in other places. Data in such a layout that a game saved with an
+  earlier Bloodmoon may need that one to be read.
 - It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
+- It follows `rewriteRelativeImportExtensions` and `allowImportingTsExtensions` in `tsconfig.json`, with which a module can be
+  named as its file: `import { x } from "./x.ts"`. With `declaration`, the names of modules that nobody wrote end as those of the
+  file do, as with roblox-ts: `import("./y.js").Y` in a file that imports from `"./x.js"`.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
+- `bloodmoon lint` has `no-confusing-non-null-assertion` of typescript-eslint, off until you name it: it finds `a! = b` and
+  `a! === b`, which look like `a != b` and `a !== b`, and also `a! in b` and `a! instanceof b`.
 - A type found through a mapped type such as `{ [K in keyof T]?: Box<T[K]> }` gets no `undefined` added to its members that
   may be left out, as with roblox-ts. Some correct uses were refused, and setting such a member to `undefined` was taken.
 - `bloodmoon lint --fix` leaves the code alone in five more places where its fix brought a type error: `no-undef-init` on a variable
@@ -49,8 +67,12 @@
   `players-already-there`.
 - It follows `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn` and `forceConsistentCasingInFileNames` in
   `tsconfig.json` also when they are off. Of the options of `strict`, only `strictNullChecks` must stay on.
-- Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
-  component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- Patterns of a project's own lint rules can say what a class `extends` and `implements`. One more rule to copy uses it,
+  `component-outlived`: a component of Flamework that listens to a service and may go on doing so when it is destroyed.
+- They can also say which decorators a class, a method or a field has, as in `@Component($$$) class $_ { }`, and have a
+  `constructor`, `get` and `set` in a class.
+- A pattern such as `class $_ { $M() { } destroy() { } }` also fits a class that has `destroy` first. Until now `$M` took its
+  place, and the rule said nothing. The same goes for the members of an object.
 
 ## 0.1.0-alpha.3
 

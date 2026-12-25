@@ -478,12 +478,14 @@ pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/plac
 **The second step** is in `lint/shape_parts.blood`, which says what each kind of node is made of, `lint/own_fixes.blood`
 and `lint/own_examples.blood`. What was settled there:
 
-- 42 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
+- 44 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
 - Where the code has more than the pattern says, such as `export`, a type or another member of a class, the pattern fits,
   but there is no fix, as it would drop that.
 - A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
   that it is known where a hole needs parentheses.
-- `$$$` stands once in each list, not only at its end, so comparing never goes back.
+- `$$$` stands once in each list, not only at its end, so comparing never goes back there.
+- Where the order does not matter, as with the members of a class, a hole could take what another item needs. Each takes
+  the first that leaves one for all others (`lint/shape_some.blood`). Only items that share a hole are tried in turn.
 - Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
 
 ### Elsewhere
@@ -494,8 +496,9 @@ Three rules that Roblox projects want could not be written, as what makes the co
 - The same hole is the same text, as in `inside` and `has`. "The same variable" would say nothing of `this.map`, which most
   of the maps in question are.
 - It is always the whole file. No rule needed "only this class".
-- The file is searched once for each rule, and only when a finding passed all else. The places are kept, and each finding is
-  compared with them. Without such a rule there is nothing to search or keep.
+- The file is searched once for each rule, and only when a finding passed all else. The places are kept by the names
+  that their holes stand for, and each finding is compared with those that have its names. Without such a rule there is
+  nothing to search or keep.
 - A list for each condition comes with it, as `const a = …` and `this.a = …` are two patterns. A list for `find` is another
   matter: `fix`, `types` and where the search begins hang on it.
 - A map with players as keys is still no rule to copy: whether it lives longer than a call cannot be said.

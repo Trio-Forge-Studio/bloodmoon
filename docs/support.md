@@ -52,7 +52,9 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
 `allowUnusedLabels`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn`,
 `forceConsistentCasingInFileNames` and `useDefineForClassFields` when they are off, the last also where `target` is
-before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
+before ES2022. With `rewriteRelativeImportExtensions`, or with `allowImportingTsExtensions` beside `noEmit` or
+`emitDeclarationOnly`, a module can be named as its file, `./a.ts`. Not yet: `verbatimModuleSyntax`, with which roblox-ts
+refuses every `import … from` and every `export` of a value. An option that is not followed is an error, never ignored.
 As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
 nothing, and `allowJs` refuses a project that has JavaScript.
 
@@ -190,10 +192,7 @@ Bloodmoon refuses those.
 
 ## What does not yet
 
-- In declarations: names in brackets that are not a constant or a symbol, and comments between the
-  words of a type. Write the type out.
-- In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
-  output, `import *` and `import()` of an `export =` that can be called with
+- In projects: `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
