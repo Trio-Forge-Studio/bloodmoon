@@ -1,0 +1,68 @@
+namespace project
+
+// Which file this program is. A build is kept for the Bloodmoon that made it, and for no other.
+
+/// What tells this Bloodmoon from any other. When its file cannot be found it says so, as no build is kept then.
+pub fn own_stamp() -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    let why = match own_file() {
+        .Ok(file) => {
+            if stamp_of(file, std.i64.MAX) is .Some(stamp) { return .Some("$file\t$stamp") }
+            "$file cannot be looked at"
+        }
+        .Err(why) => why.clone()
+    }
+    std.sys.Stdio.eprintln(untold(why))
+    .None
+}
+
+priv fn untold(why: str) -> str { "warning bloodmoon: every build is a full one, as nothing can be kept of the last: $why" }
+
+/// The file of this program, or why it is not known.
+priv fn own_file() -> Result<str, str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let told = std.os.self_path() catch { std.os.Errno { .. } => "" }
+    if told != "" && rojo.is_file(told) { return .Ok(real_path(told)) }
+    let raw = std.os.argv0_bytes() ?? std.bytes.Bytes.new()
+    let name = raw.to_str() catch { std.Malformed { .. } => "" }
+    file_by_name(name, std.sys.Env.var("PATH") ?? "")
+}
+
+/// The file of a program that was started as `name`, by a system that looks for it in the folders of `path`.
+priv fn file_by_name(name: str, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let places: Vec<str> = []
+    if name.contains("/") || name.contains("\\") {
+        places.push(name.clone())
+    } else if name != "" {
+        places.push("./$name")
+        for dir in path.split(if path.contains(";") { ";" } else { ":" }) {
+            if dir != "" { places.push("$dir/$name") }
+        }
+    }
+    let found: Set<str> = Set.new()
+    for p in places {
+        for at in [p.clone(), "$p.exe"] {
+            if rojo.is_file(at) { found.insert(real_path(at)) }
+        }
+    }
+    if found.len() == 0 { return .Err("the file of this Bloodmoon was not found") }
+    // Which of several was started cannot be told.
+    if found.len() > 1 { return .Err("PATH leads to ${found.len()} programs called $name, and which of them runs cannot be told") }
+    .Ok(found.items_view()[0].clone())
+}
+
+test "this program is known by its file, whatever name it was started with" {
+    provide { std.sys.Host, std.os.Libc } {
+        assert rojo.is_file(std.os.self_path()?)
+        assert own_file() == .Ok(real_path(std.os.self_path()?))
+    }
+}
+
+test "a program is found by its name when only one file has it" {
+    provide { std.sys.MemFs } {
+        for path in ["/one/bloodmoon", "/two/bloodmoon"] { std.sys.write_text(path, "")? }
+        assert file_by_name("bloodmoon", "/none:/one:/one") == .Ok("/one/bloodmoon")
+        assert file_by_name("/two/bloodmoon", "/one") == .Ok("/two/bloodmoon")
+        assert file_by_name("bloodmoon", "/one:/two") == .Err("PATH leads to 2 programs called bloodmoon, and which of them runs cannot be told")
+        assert file_by_name("bloodmoon", "/none") == .Err("the file of this Bloodmoon was not found")
+        assert file_by_name("", "/one") == .Err("the file of this Bloodmoon was not found")
+    }
+}
