@@ -20,6 +20,13 @@
   is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+- More of Flamework's guards are as with roblox-ts now:
+  - The guard for a branded enum, as `Rank & { readonly brand: 1 }`, refused every value. It checks the enum.
+  - The guard for a type that is made with `new`, as `new () => Shape`, took anything. It is roblox-ts's `t.interface({})`, and so is the
+    one for `thread`, which asks for a table.
+  - A type with a field whose key is a unique symbol, also `Symbol.iterator` of an interface that extends an array, is an error.
+    Its guard asked for a field with a number for a name.
+  - `createGuard<DataModel>()`, and the same for `ServiceProvider`, `GenericSettings` and `UserSettings`, no longer crashes.
 
 ## 0.1.0-alpha.4
 
