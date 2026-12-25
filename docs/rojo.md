@@ -46,6 +46,22 @@ Two parts, in `place/serve/`, that know little of each other:
 A plugin that answers "build 42 is applied" needs a second door, and nothing else. Rojo's plugin says
 nothing of the kind: with it, a session knows what was sent, not what was applied.
 
+**New contents come in by one function**, `place.serve.changed(paths, build, shown, door)` in `feed.blood`: these files have
+changed, been made or gone. It reads the smallest parts of the tree that can tell (`spot.blood`), puts them in,
+and wakes the door. Without paths it reads the whole project. It reads through `std.sys.Fs` alone, so the
+compiler can give contents that are not on the disk yet with a layer of it. `serve` calls it when the system tells
+of a change and files have stayed as they are for 10 ms, 50 ms when something is gone or empty; and every 10 seconds
+without one, for places the system cannot tell of.
+
+What ours does otherwise than Rojo, on purpose:
+
+- Where a file has a mistake, that part stays as it was and all others go on, also when the project file
+  is wrong or a folder it names is gone. Rojo takes the folder out of Studio, and does not hear of it when it is back.
+- An optional `$path` that comes later is seen, and a `Ref` by attributes follows its target when that comes or goes.
+- Of several children that are called alike, the same ones keep their ids, not the first ones.
+- `/api/open` opens nothing and says 403. `/api/write` changes no file and answers what Rojo answers when it
+  cannot write something. The change stays in Studio alone, and the terminal says once to turn two-way sync off.
+
 ### Connecting without a click
 
 What Rojo's plugin 7.8.1 offers, by its release notes and pull requests; none of it needs anything from the server:
@@ -60,6 +76,63 @@ What Rojo's plugin 7.8.1 offers, by its release notes and pull requests; none of
 The plugin looks on the address and port it was last given, `localhost:34872` at first. So whoever wants this
 keeps to one port for each project: `servePort` in the project file. The settings are Studio's, on the machine of
 the person: Bloodmoon does not write them.
+
+## Rojo's protocol, as seen
+
+What `rojo serve` 7.8.1 says, found by talking to it. `node oracle-rojo/protocol.mjs PROGRAM` holds a program to it, and
+with `rojo` as the program it prints Rojo's side.
+
+Everything under `/api` is MessagePack, with maps for structs. An id is 32 hexadecimal digits, and 32 zeros are
+no instance. The session is a UUID, a new one for each run. No answer is compressed or cached.
+
+| Request | Answer |
+|---|---|
+| `GET /api/rojo` | `sessionId`, `serverVersion`, `protocolVersion` 5, `projectName`, `expectedPlaceIds`, `unexpectedPlaceIds`, `gameId`, `placeId` (nil where the project says none), `rootInstanceId`. It stays as it was at the start when the project file changes |
+| `GET /api/read/ID,ID` | `sessionId`, `messageCursor`, `instances`: a map by id of these and everything below them. An id that nobody has is left out |
+| `GET /api/socket/CURSOR` | A WebSocket. The cursor is a `u32` |
+| `POST /api/serialize` `{ sessionId, ids }` | `sessionId`, `modelContents`: a binary model, a `Folder` with an `ObjectValue` for each id, in order, repeated ones too. The id is its `Name`, and its `Value` is its one child: the instance, without its own children. For what a plugin cannot make by itself |
+| `POST /api/ref-patch` `{ sessionId, ids }` | `sessionId`, `patch`: an update for every instance with a `Ref` to one of the ids, with those properties alone |
+| `POST /api/write` `{ sessionId, removed, added, updated }` | `sessionId`. Two-way sync. Rojo answers this also for what it cannot write, and says so only in its own terminal |
+| `POST /api/open/ID` | Opens the file in the editor of the person. Only for who comes from the machine itself: 403 `Forbidden` for all others |
+| `GET /`, `GET /show-instances` | HTML for a person |
+
+An instance is `{ Id, Parent, Name, ClassName, Properties, Children, Metadata: { ignoreUnknownInstances } }`, `Children` a list of ids.
+
+A message on the socket is binary: `{ sessionId, packetType: "messages", body: { messageCursor, messages } }`. The cursor
+is the number of the last of the messages, and the first message after the start has 1. A message is
+`{ removed: [ID], added: { ID: instance }, updated: [{ id, changedName, changedClassName, changedProperties, changedMetadata }] }`.
+Nil means as before; a property that is nil goes back to its default. What is added comes with everything below it, each
+in the map. What is removed may name a folder alone, or first what is in it.
+
+**Cursors.** A socket gets at once, in one packet, every message after its cursor, and then each new one. With a cursor
+that is not reached yet it hears nothing until it is passed. Each socket has its own, and many can listen.
+A plugin reads the tree, and opens the socket with the `messageCursor` it was given.
+
+**Values.** A property is a map with one entry, the kind and the value: the shape of a project file in full, `{ "Vector3": [0, 1, 2] }`.
+Numbers of 32 and 64 bits are floats of that size, never whole numbers, and infinite ones and NaN are floats like the others.
+Whole numbers are as short as they can be. An enum is its number, a `UniqueId` 32 digits, `BinaryString` and `NetAssetRef`
+base64 text (not binary), a `Ref` the id. `Content` is `"None"`, `{ Uri }` or `{ Object }`. Sets of axes and faces are lists of names.
+**A `SharedString` is left out**, in a tree and in a message, where a change of one gives an update that changes nothing; when
+the property goes away, that is told. No other kind and no property is left out by its name, `UniqueId` and `HistoryId` included.
+
+**When files change.** Each event of the file system makes a message of its own, so a file that is renamed is one removed and
+then one added, with a new id. An instance keeps its id while its file stays, also when its class changes: a folder that gets an
+`init` file is updated. Inside a model, children are matched by name and class. A `Ref` to an instance that comes
+later is set only when the file with the `Ref` is read again. A project file with a mistake changes nothing.
+
+**Errors** are `{ kind, details }`: 400 `BadRequest` for ids, bodies, cursors and another session, 404 `NotFound` for a route it does not
+have or another method, `HEAD` included, 404 with `BadRequest` for `/api/open` of what has no file, 500 `InternalError` for a WebSocket without
+key or version 13. Outside `/api` the same comes as JSON. A path is compared as it is written, without `%` and without what follows `?`.
+
+**HTTP and frames.** 1.1 with `keep-alive`, chunked bodies and `Expect: 100-continue`; more than 100 headers is 431, what is no HTTP is 400 without
+a body. Rojo sends no pings and answers those it gets. What a client sends is ignored. It leaves without a close frame of its own when one comes, or a frame that is wrong.
+
+**Who may ask.** `Host` has to be `localhost`, `127.*`, `[::1]`, the address that is served on when it is one of a private network, or one of the
+allowed hosts; with the port or without one. `Origin` is checked the same way when it is there, whatever its scheme. A user name
+in front, a wrong port, no `Host` at all, or `Origin: null` are refused with a 404 that says `Not Found` in plain text and nothing of Rojo.
+Capitals do not matter, a zone after `%` is dropped, and `::ffff:127.0.0.1` is `127.0.0.1`. On `0.0.0.0`, `::` or a public address nobody is
+checked, unless hosts are listed. A listed host has no port and no scheme. `--allowed-hosts` replaces `serveAllowedHosts`.
+Every address but the machine's own gives a warning at the start.
 
 ## Speed
 
@@ -95,7 +168,8 @@ file formats and the database, is under MIT: it may be translated, and is in `TH
 ## How far it is
 
 Instances, values and the database are there. `pack` and `sourcemap` read a project with everything in it, with `--watch`
-too, and give what Rojo gives for the projects of `golden/place`. `serve` is not there.
+too, and give what Rojo gives for the projects of `golden/place`. `serve` answers and tells what Rojo does for the cases of `oracle-rojo/protocol-cases.mjs`; it has not met
+Studio yet.
 
 `node oracle-rojo/compare.mjs PROGRAM FOLDER...` holds a program to Rojo over all the projects in some folders, and
 `node oracle-rojo/models.mjs --tool PROGRAM` over models and places in both formats.
