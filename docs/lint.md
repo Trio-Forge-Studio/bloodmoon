@@ -198,8 +198,8 @@ should be, with 1 when one is not, which it tells at its place in `bloodmoon.jso
 
 - Names, `this`, `super`, strings, numbers, `true`, `false`, `null`, templates, arrays and objects.
 - Members, `a[b]`, calls, `new`, operators, assignments, `a ? b : c`, `as` and `!`.
-- Functions, arrow functions, and classes with what they extend and implement, their methods and fields, but not with a
-  `constructor`, `get` or `set`.
+- Functions, arrow functions, and classes with their decorators, what they extend and implement, their methods and fields,
+  which can have decorators too, but not with a `constructor`, `get` or `set`.
 - `const`, `let`, `if`, `while`, `for (… of …)`, `return`, `throw` and blocks.
 - Names of types, such as `any` in `$X as any`.
 
@@ -207,7 +207,9 @@ Anything else is not supported yet, and the linter says so. `$$$` can also stand
 members of an object, once in each list, and others can follow it. The members of an object can be in any order, and so
 can those of a class, which may have more than the pattern says: `class $_ { }` fits each class, and
 `class $_ extends BaseComponent { }` also one that extends `BaseComponent<Attributes, Part>`. Only the class that is named
-there counts: one that extends a class of yours, which extends `BaseComponent`, is not found.
+there counts: one that extends a class of yours, which extends `BaseComponent`, is not found. In the same way,
+`@Component($$$) class $_ { }` fits a class with that decorator, whatever others it has, but not one with `@Component`
+alone, which is other code.
 
 A mistake in a rule ends the run with 2 before any file is looked at, and is told at its place:
 

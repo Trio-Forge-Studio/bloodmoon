@@ -23,9 +23,10 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
 /// Writes a type that stands before brackets. In a type TypeScript makes, a `typeof x` gets the
 /// parentheses there that it was written without.
 priv fn Writer.indexed(mut w: Writer, a: syntax.Ast, id: u32) {
-    let from = w.out.len()
+    let wrap = w.is_made && a.nodes[id].data is .TTypeof { .. }
+    if wrap { w.put("(") }
     w.written(a, id)
-    if w.is_made && !w.copies && a.nodes[id].data is .TTypeof { .. } | .TKeyof(_) && !w.out[from..].starts_with("typeof import(") { w.wrap(from) }
+    if wrap { w.put(")") }
 }
 
 pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
@@ -34,7 +35,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         .TName { name, args } => {
             let sym = w.used_by(id)
             let shown = w.shown_param(sym)
-            if shown != "" { return w.named_param(a, sym, name) }
+            if shown != "" { return w.put(shown) }
             if w.leaks && sym != check.NO_SYM && w.c.b.syms[sym].kind is .TypeParam { return w.named_param(a, sym, name) }
             if w.is_hidden(a, sym) { return w.spelled_out(a, id, sym) }
             let own = a.file_of(id) == w.file
@@ -96,18 +97,19 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
         }
         .TLit(expr) => {
+            // TypeScript writes the text of another file's strings its own way.
+            if a.file_of(id) != w.file && a.text(expr).starts_with("'") { w.refuse("a type of another file has a string in single quotes") }
             if a.nodes[expr].data is .Unary { expr: number, .. } && a.file_of(id) == w.file {
                 w.put_at(true, a.nodes[id].start, "-")
                 w.before(a.nodes[number].full)
-                w.literal_node(a, number)
+                w.echo(a, number)
             } else {
-                w.literal_node(a, expr)
+                w.echo(a, expr)
             }
         }
         .TKeyof(ty) => {
-            if w.is_unnamed_query(a, ty) { return w.said_at(a, id, w.c.type_node(a, id)) }
             w.put("keyof ")
-            w.written(a, w.bare_operand(a, ty))
+            w.written(a, ty)
         }
         .TReadonly(ty) => {
             w.put("readonly ")
@@ -125,7 +127,6 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
-            if w.is_foreign_query(a, id) { return w.foreign_query(a, id, expr, args) }
             w.put("typeof ")
             w.need_entity(a, expr)
             if a.file_of(id) == w.file { w.before(a.nodes[expr].full) }
@@ -135,13 +136,12 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TThis => w.put("this")
         .TIndex { object, index } => {
-            let of = w.bare_operand(a, object)
             // What a part of something hidden is, TypeScript works out.
-            if a.nodes[of].data is .TName { .. } && w.is_hidden(a, w.used_by(of)) || w.is_unnamed_query(a, of) {
+            if a.nodes[object].data is .TName { .. } && w.is_hidden(a, w.used_by(object)) {
                 let ty = w.c.type_node(a, id)
                 return w.of_type(a, ty)
             }
-            w.indexed(a, of)
+            w.indexed(a, object)
             w.put("[")
             w.written(a, index)
             w.put("]")
@@ -182,21 +182,18 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.put("`")
         }
         .TImport { path, names, args, is_typeof } => {
-            if !w.copies && a.file_of(id) != w.file {
-                w.repeated_import(a, id)
-            } else {
-                if is_typeof { w.put("typeof ") }
-                w.put("import(")
-                w.before(a.nodes[path].full)
-                w.start(a, path)
-                w.spec(a, path)
-                w.stop(a, path)
-                w.after(a.nodes[path].end)
-                w.put(")")
-                for name in names {
-                    w.put(".")
-                    let _ = w.whole_node(a, name)
-                }
+            if a.file_of(id) != w.file { w.refuse("a type of another file has an `import()`") }
+            if is_typeof { w.put("typeof ") }
+            w.put("import(")
+            w.before(a.nodes[path].full)
+            w.start(a, path)
+            w.spec(a, path)
+            w.stop(a, path)
+            w.after(a.nodes[path].end)
+            w.put(")")
+            for name in names {
+                w.put(".")
+                let _ = w.whole_node(a, name)
             }
             let again = !w.copies || w.has_other_name(a, path)
             w.inside += 1
@@ -478,15 +475,13 @@ pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
             return
         }
     }
-    if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_) | .Unary { .. }) { w.refuse("the name of a member has to be worked out") }
+    if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_)) { w.refuse("the name of a member has to be worked out") }
     if a.nodes[key].data is .Computed(expr) && a.file_of(key) == w.file {
         w.start(a, key)
         w.computed(a, expr)
         w.stop(a, key)
-    } else if a.nodes[key].data is .Computed(expr) {
-        w.computed(a, expr)
     } else {
-        w.literal_node(a, key)
+        w.echo(a, key)
     }
 }
 
@@ -574,8 +569,6 @@ priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_ge
     w.accessor_word(a, a.parent(key), key, is_get)
     w.member_key(a, key, false)
     if is_get { w.signature(a, func) } else { w.head(a, func) }
-    // TypeScript works out what a setter that it repeats gives.
-    if !is_get && w.is_made && !w.copies { w.put(": any") }
     w.put(";")
 }
 
@@ -600,31 +593,15 @@ pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<
     let .Func { type_params, params, ret, .. } = a.nodes[func].data else { return }
     w.type_params(a, a.list(type_params))
     w.put("(")
-    let first = true
     if this_ty is .Some(ty) {
         w.put("this: ")
         w.of_type(a, ty)
-        first = false
+        if params.len() > 0 { w.put(", ") }
     }
     let needs = least(a, params)
-    if params.len() > needs + 1 && !w.copies && a.nodes[params[params.len() - 1]].data is .Param { rest: true, .. } {
-        let sig = w.c.f.sigs.lookup(func) ?? w.c.signature(a, func)
-        let n = w.c.t.sigs[sig].params.len()
-        if n > 0 && w.c.t.sigs[sig].params[n - 1].rest {
-            let _ = w.c.param_ty(a, sig, n - 1)
-            if w.starts_asked(w.c.t.sigs[sig].params[n - 1]) { needs = params.len() - 1 }
-        }
-    }
     let at: u64 = 0
     for i in 0..params.len() {
-        if w.kept is .Types && a.nodes[params[i]].data is .Param { rest: true, .. } {
-            let sig = w.c.f.sigs.lookup(func) ?? w.c.signature(a, func)
-            let _ = w.c.param_ty(a, sig, at)
-            let p = w.c.t.sigs[sig].params[at].clone()
-            if w.expanded(a, p, .Some(params[i]), mut first) { continue }
-        }
-        if !w.is_plain { w.step(a, params, i, ", ") } else if !first { w.put(", ") }
-        first = false
+        if !w.is_plain { w.step(a, params, i, ", ") } else if i > 0 { w.put(", ") }
         w.param(a, func, params[i], i, i < needs, at)
         let .Param { name, .. } = a.nodes[params[i]].data else { continue }
         if !(a.nodes[name].data is .This) { at += 1 }
@@ -710,11 +687,17 @@ pub fn Writer.param_type(mut w: Writer, a: syntax.Ast, func: u32, p: u32, name: 
             return
         }
         let given = w.c.type_node(a, t)
-        if w.c.t.has_undefined(given) {
+        if w.c.t.has_undefined(given) || w.c.t.is_any(given) || given == check.UNKNOWN {
             w.written(a, t)
             return
         }
-        w.with_undefined(a, t)
+        let wrap = a.nodes[t].data is .TFunc(_) | .TNew { .. } | .TCond { .. } | .TInfer(_) || (a.nodes[t].data is .TUnion(_) && !takes_undefined(a, t))
+        if wrap { w.put("(") }
+        let outer = w.is_made
+        w.is_made = true
+        w.written(a, t)
+        w.is_made = outer
+        w.put(if wrap { ") | undefined" } else { " | undefined" })
         return
     }
     if init is .Some(e) && a.nodes[name].data is .Ident(_) && !is_contextual(a, p) && w.of_expr(a, e, false) {
