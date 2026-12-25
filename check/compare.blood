@@ -210,19 +210,36 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     }
     let at = compare_places(c.object_place(a, x, o), c.object_place(a, y, o))
     if at != .Equal { return at }
-    c.compare_objects(a, one, other, mut o)
+    c.compare_objects(a, x, y, mut o)
 }
 
 /// Compares two object types with one symbol, or none.
-priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, one: Kind, other: Kind, mut o: Orders) -> Ordering {
+priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
+    let one = c.t.kinds[x].clone()
+    let other = c.t.kinds[y].clone()
     if one is .Tuple { items, form } && other is .Tuple { items: held, form: way } {
         let by = compare_forms(c.t.forms[form], c.t.forms[way], items.len(), held.len())
+        if by != .Equal { return by }
+        by = c.compare_delayed(a, x, y, mut o)
         return if by == .Equal { c.compare_lists(a, items, held, mut o) } else { by }
     }
-    if one is .Ref { args, .. } && other is .Ref { args: held, .. } { return c.compare_lists(a, args, held, mut o) }
+    if one is .Ref { args, .. } && other is .Ref { args: held, .. } {
+        let by = c.compare_delayed(a, x, y, mut o)
+        return if by == .Equal { c.compare_lists(a, args, held, mut o) } else { by }
+    }
     if one is .Mapped { args, .. } && other is .Mapped { args: held, .. } { return c.compare_lists(a, args, held, mut o) }
     // References come before the others.
     kind_rank(one).cmp(kind_rank(other))
+}
+
+/// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.
+priv fn Checker.compare_delayed(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
+    let one = c.t.delayed.lookup(x)
+    let other = c.t.delayed.lookup(y)
+    let .Some(p) = one else { return if other is .None { .Equal } else { .Greater } }
+    let .Some(q) = other else { return .Less }
+    let by = compare_places(c.place_of(a, p.0, o), c.place_of(a, q.0, o))
+    if by == .Equal { c.compare_lists(a, p.1, q.1, mut o) } else { by }
 }
 
 /// `ObjectFlags`, for the kinds two types of one symbol can have.
@@ -294,7 +311,8 @@ priv fn as_sorted(src: str) -> str fails { syntax.Syntax } {
         if a.text(name) != "x" { continue }
         let ty = c.node_ty[name]
         let words: Vec<str> = []
-        for m in c.as_seven(a, c.t.parts(ty)) { words.push(c.t.show(m)) }
+        let members = c.as_seven(a, c.t.parts(ty))
+        for m in members { words.push(same_type(mut c, a, m, 0)) }
         return std.text.join(words, " ")
     }
     "no x"
@@ -304,11 +322,13 @@ test "types stand in the order of TypeScript 7, whatever was made first" {
     // Literals by value, and kinds by their number.
     assert as_sorted("const x = 7 as 10 | 7 | 'b' | 'a' | -1 | undefined | null | true;")? == "undefined null \"a\" \"b\" -1 7 10 true"
     // Interfaces by name, and before what has none.
-    assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const x: { q: 1 } | Zed | Bee;")? == "Bee Zed { q: 1; }"
+    assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const x: { q: 1 } | Zed | Bee;")? == "Bee Zed { q: 1 }"
     // Members of an enum as they are declared.
     assert as_sorted("enum E { Z, A }\ndeclare const x: E.A | 'a' | E.Z;")? == "\"a\" E.Z E.A"
     // Objects where they are written.
-    assert as_sorted("type A = [{ second: 1 }];\ndeclare const x: { third: 1 } | A[0];")? == "{ second: 1; } { third: 1; }"
+    assert as_sorted("type A = [{ second: 1 }];\ndeclare const x: { third: 1 } | A[0];")? == "{ second: 1 } { third: 1 }"
     // Tuples by their length, then by what they hold.
     assert as_sorted("declare const x: ['b', 'a'] | ['b'] | ['a'];")? == "[\"a\"] [\"b\"] [\"b\", \"a\"]"
+    // One that leads back to itself before the others.
+    assert as_sorted("type Deep = [1, Deep] | ['a', 'a'];\ndeclare const x: Deep;")?.starts_with("[1, ")
 }
