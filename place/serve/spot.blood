@@ -1,0 +1,69 @@
+namespace place.serve
+
+// Which nodes to read again when a file changes: as little as will do, and more in doubt.
+
+/// A node to read again: without what is below it, and the class of its parent.
+pub struct Spot { pub node: place.Node, pub parent: str }
+
+/// Adds to `ids` the nodes of `tree` that a change at `path` touches. Answers whether there are any. `is_there` says
+/// whether anything is at `path` now.
+pub fn touch(tree: place.Node, path: str, is_there: bool, mut ids: Set<u64>) -> bool {
+    if is_there {
+        // A folder may be in the tree twice, and only one of the two have it yet.
+        let is_known = mark_made_of(tree, path, mut ids)
+        if is_known {
+            mark_holding(tree, rojo.parent(path), path, mut ids)
+            return true
+        }
+    }
+    // Something new, or gone, or a file that says more of another: that is a matter of its folder.
+    let at = path.clone()
+    loop {
+        let dir = rojo.parent(at)
+        if dir == at || dir == "." { return false }
+        if mark_holding(tree, dir, "", mut ids) { return true }
+        at = move dir
+    }
+}
+
+/// Marks the nodes that were read from the file or folder at `path`.
+priv fn mark_made_of(n: place.Node, path: str, mut ids: Set<u64>) -> bool {
+    let is_marked = is_read_from(n, path) || n.origin.files.contains(path)
+    if is_marked { ids.insert(n.id) }
+    for c in n.children {
+        if mark_made_of(c, path, mut ids) { is_marked = true }
+    }
+    is_marked
+}
+
+/// Marks the nodes that have below them what is in the folder `dir`, but for those that have `path` already.
+priv fn mark_holding(n: place.Node, dir: str, path: str, mut ids: Set<u64>) -> bool {
+    // A project file may give another name to a folder: then only what is in it tells.
+    let has_it = n.origin.files.contains(path) || n.children.any { c => is_read_from(c, path) || c.origin.files.contains(path) }
+    let is_marked = !has_it && (is_read_from(n, dir) || n.children.any({ c => is_in(c, dir) }))
+    if is_marked { ids.insert(n.id) }
+    for c in n.children {
+        if mark_holding(c, dir, path, mut ids) { is_marked = true }
+    }
+    is_marked
+}
+
+priv fn is_read_from(n: place.Node, path: str) -> bool { n.origin.source is .Some(s) && s.way is .None && s.path == path }
+
+/// Whether `n` was read from something in the folder `dir`, and not because a project file names it.
+priv fn is_in(n: place.Node, dir: str) -> bool {
+    let .Some(s) = n.origin.source else { return false }
+    if s.way is .Some(_) { return false }
+    if rojo.parent(s.path) == dir { return true }
+    // Behind a link the file has another folder. That of an `init` file is `n` itself.
+    n.origin.files.len() > 0 && rojo.parent(n.origin.files[0]) == dir && rojo.base_name(n.origin.files[0]) == rojo.base_name(s.path)
+}
+
+/// The nodes with these ids that are not below another of them.
+pub fn topmost(n: place.Node, parent: str, ids: Set<u64>, mut out: Vec<Spot>) {
+    if ids.contains(n.id) {
+        out.push(Spot { node: place.Node { id: n.id, name: n.name.clone(), class: n.class.clone(), origin: n.origin.clone() }, parent: parent.clone() })
+        return
+    }
+    for c in n.children { topmost(c, n.class, ids, mut out) }
+}
