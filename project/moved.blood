@@ -1,0 +1,197 @@
+namespace project
+
+// Some macros of Flamework write the members of a union down in a list, and a serializer numbers them by it. What was saved with
+// one order is read wrongly with another, and nothing else says so. The output of the last build has the list as it was.
+
+/// Says of each call in `listed` whose lists in `now` have members in other places than in `before`, both Luau. `source` is the
+/// text of the file at `path` that they come from.
+pub fn moved_lists(path: str, source: str, listed: Vec<flamework.Listed>, before: str, now: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if before == now { return out }
+    let names: Vec<str> = []
+    for l in listed { if l.args.len() > 0 && !names.contains(l.name) { names.push(l.name.clone()) } }
+    for name in names {
+        let mine = [l.clone() for l in listed if l.name == name]
+        mine.sort_by { x, y => x.start.cmp(y.start) }
+        let old = calls_in(before, name)
+        let new = calls_in(now, name)
+        // With another number of calls, nobody can say which is which.
+        if old.len() != new.len() || new.len() != mine.len() { continue }
+        for i in 0..mine.len() {
+            for at in mine[i].args {
+                if at >= old[i].len() || at >= new[i].len() { continue }
+                let .Some(found) = moved(old[i][at], new[i][at]) else { continue }
+                let place = syntax.line_col(source, mine[i].start)
+                out.push("warning bloodmoon: $path:${place.0}:${place.1}: `$name${mine[i].types}` is given a list whose members have moved. It was ${shortened(found.0)} and is ${shortened(found.1)}. If data is saved by their places, what was saved before is read wrongly now.")
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn shortened(list: str) -> str {
+    let flat = std.text.join([w.clone() for w in list.replace("\n", " ").replace("\t", " ").split(" ") if w != ""], " ")
+    if flat.len() <= 100 { flat } else { "${flat[0..flat.floor_char_boundary(100)]}…" }
+}
+
+/// The first list in `was` that has members in other places in `now`, as both have it. Members added after the others, or put in
+/// place of one that is gone, move nothing.
+priv fn moved(was: str, now: str) -> Option<(str, str)> {
+    if was == now { return .None }
+    let .Some(old) = members_of(was) else { return .None }
+    let .Some(new) = members_of(now) else { return .None }
+    if (old.any { m => m.key != "" }) || (new.any { m => m.key != "" }) {
+        for m in old {
+            for n in new {
+                if m.key == n.key && moved(m.value, n.value) is .Some(found) { return .Some(found) }
+            }
+        }
+        return .None
+    }
+    let one = [settled_list(m.value) for m in old]
+    let other = [settled_list(m.value) for m in new]
+    let both = std.num.min(one.len(), other.len())
+    for i in 0..both {
+        if one[i] != other[i] && (other.contains(one[i]) || one.contains(other[i])) { return .Some((was.clone(), now.clone())) }
+    }
+    if both > 0 && both < one.len() && one.slice(0, both) == other { return .Some((was.clone(), now.clone())) }
+    for i in 0..both {
+        if moved(old[i].value, new[i].value) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// A table with each list in it in an order of its own, so that two that hold the same are the same.
+priv fn settled_list(text: str) -> str {
+    let .Some(members) = members_of(text) else { return settled_guards(text) }
+    let out = ["${m.key}=${settled_list(m.value)}" for m in members]
+    out.sort()
+    "{${std.text.join(out, ",")}}"
+}
+
+priv struct Member {
+    /// What stands before its `=`, or "".
+    key: str
+    value: str
+}
+
+/// What the table `text` holds. Nothing when it is no table.
+priv fn members_of(text: str) -> Option<Vec<Member>> {
+    if !text.starts_with("{") { return .None }
+    let out: Vec<Member> = []
+    for item in parted(text, 1).0 {
+        let at = sign_in(item)
+        out.push(if at == 0 { Member { key: "", value: item.clone() } } else { Member { key: item[0..at].trim().clone(), value: item[at + 1..item.len()].trim().clone() } })
+    }
+    .Some(out)
+}
+
+/// Where the `=` after the key of a table's member is, or 0.
+priv fn sign_in(item: str) -> u64 {
+    let s: [u8] = item
+    let at: u64 = 0
+    let depth: u64 = 0
+    while at < s.len() {
+        let next = past_text(s, at)
+        if next > at {
+            at = next
+            continue
+        }
+        if s[at] == '=' && depth == 0 { return if at + 1 < s.len() && s[at + 1] == '=' { 0 } else { at } }
+        if s[at] == '(' || s[at] == '{' { return 0 }
+        if s[at] == '[' { depth += 1 }
+        if s[at] == ']' && depth > 0 { depth -= 1 }
+        at += 1
+    }
+    0
+}
+
+/// The arguments of every call of `name` in `text`, in the order they begin.
+priv fn calls_in(text: str, name: str) -> Vec<Vec<str>> {
+    let s: [u8] = text
+    let head: [u8] = name
+    let out: Vec<Vec<str>> = []
+    let at: u64 = 0
+    while at < s.len() {
+        let next = past_text(s, at)
+        if next > at {
+            at = next
+            continue
+        }
+        let end = at + head.len()
+        if end < s.len() && s[end] == '(' && s[at..end] == head && (at == 0 || !is_word(s[at - 1])) && !is_declared(s, at) { out.push(parted(text, end + 1).0) }
+        at += 1
+    }
+    out
+}
+
+/// Whether a function is given the name at `at` there.
+priv fn is_declared(s: [u8], at: u64) -> bool {
+    let head: [u8] = "function "
+    at >= head.len() && s[at - head.len()..at] == head
+}
+
+/// What stands between the commas from `from` to the bracket that closes, and where that is.
+priv fn parted(text: str, from: u64) -> (Vec<str>, u64) {
+    let s: [u8] = text
+    let out: Vec<str> = []
+    let begin = from
+    let at = from
+    let depth: u64 = 0
+    while at < s.len() {
+        let next = past_text(s, at)
+        if next > at {
+            at = next
+            continue
+        }
+        let c = s[at]
+        let closes = c == ')' || c == '}' || c == ']'
+        if depth == 0 && (closes || c == ',') {
+            let item = text[begin..at].trim()
+            if item != "" { out.push(item.clone()) }
+            if closes { return (out, at) }
+            begin = at + 1
+        }
+        if closes { depth -= 1 }
+        if c == '(' || c == '{' || c == '[' { depth += 1 }
+        at += 1
+    }
+    (out, at)
+}
+
+/// Where the string or the comment that begins at `at` ends, or `at` when none does.
+priv fn past_text(s: [u8], at: u64) -> u64 {
+    let c = s[at]
+    if c == '-' && at + 1 < s.len() && s[at + 1] == '-' {
+        let end = past_long(s, at + 2)
+        if end > at + 2 { return end }
+        while end < s.len() && s[end] != '\n' { end += 1 }
+        return end
+    }
+    if c == '[' { return past_long(s, at) }
+    if c != '"' && c != '\'' && c != '`' { return at }
+    let end = at + 1
+    while end < s.len() && s[end] != c { end += if s[end] == '\\' { 2 } else { 1 } }
+    std.num.min(end + 1, s.len())
+}
+
+/// The same of a string such as `[==[…]==]`.
+priv fn past_long(s: [u8], at: u64) -> u64 {
+    if at >= s.len() || s[at] != '[' { return at }
+    let level: u64 = 0
+    while at + 1 + level < s.len() && s[at + 1 + level] == '=' { level += 1 }
+    if at + 1 + level >= s.len() || s[at + 1 + level] != '[' { return at }
+    let end = at + 2 + level
+    while end < s.len() {
+        if s[end] == ']' {
+            let count: u64 = 0
+            while end + 1 + count < s.len() && s[end + 1 + count] == '=' { count += 1 }
+            if count == level && end + 1 + count < s.len() && s[end + 1 + count] == ']' { return end + 2 + count }
+        }
+        end += 1
+    }
+    s.len()
+}
+
+priv fn is_word(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
