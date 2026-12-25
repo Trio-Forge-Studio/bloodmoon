@@ -145,14 +145,22 @@ priv fn Lower.factory_changes(mut l: Lower, a: syntax.Ast, id: u32, factory: lua
     !l.commute(whole, done)
 }
 
+/// Whether a name begins with a letter that has a lower case, among those JavaScript holds in one
+/// unit.
+priv fn begins_upper(name: str) -> bool {
+    if name.byte(0) >= 0xF0 { return false }
+    let end: u64 = 1
+    while !name.is_char_boundary(end) { end += 1 }
+    std.text.lower(name[0..end]) != name[0..end]
+}
+
 priv fn Lower.jsx_tag(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, tag: u32) -> luau.Expr {
     match a.nodes[tag].data {
         .JsxName(name) => luau.string(name)
         .Ident(name) => {
             // roblox-ts takes whatever is not upper case for a host element, `_Name` too.
             let c = name.byte(0)
-            if c >= 128 { l.report(tag, "Bloodmoon does not support this tag name") }
-            if c >= 'A' && c <= 'Z' { l.expr(a, mut out, tag) } else { luau.string(name) }
+            if (c >= 'A' && c <= 'Z') || (c >= 128 && begins_upper(name)) { l.expr(a, mut out, tag) } else { luau.string(name) }
         }
         .Member { object, name, .. } => luau.prop(l.expr(a, mut out, object), name)
         _ => l.expr(a, mut out, tag)
