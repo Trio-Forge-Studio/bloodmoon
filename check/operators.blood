@@ -344,8 +344,12 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
 pub fn Checker.simpler(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
     let .Access { object, index } = c.t.kinds[ty] else { return .None }
     if c.ops.simpler.lookup(ty) is .Some(known) { return known }
+    // One that leads back to itself stays as it is there, and is no member of what it comes to.
+    if !c.ops.simplifying.insert(ty) { return .None }
     let before = c.stir()
     let out = c.find_simpler(a, ty, object, index)
+    let _ = c.ops.simplifying.remove(ty)
+    if out is .Some(whole) && whole != ty && c.t.parts(whole).contains(ty) { out = .Some(c.t.without(whole, ty)) }
     if c.is_calm(before) && c.t.reading == 0 { c.ops.simpler.insert(ty, out) }
     out
 }
@@ -458,6 +462,12 @@ priv fn Checker.is_plain(c: Checker, ty: u32) -> bool {
 
 // ---- Text ----
 
+/// How long the text of a template can be, and how many holes it can have. One that doubles each
+/// time it asks for itself is at these long before evaluation stops it.
+const MAX_TEXT: u64 = 50000000
+const MAX_HOLES: u64 = 100000
+const TOO_LARGE: u64 = 0xFFFFFFFFFFFFFFFF
+
 /// A template literal type, with what is known already written into its text.
 pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -> u32 {
     for i in 0..types.len() {
@@ -476,7 +486,8 @@ pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -
     let new_texts: Vec<str> = []
     let new_types: Vec<u32> = []
     let text = texts[0].clone()
-    if !c.add_spans(texts, types, mut text, mut new_texts, mut new_types) { return STR }
+    let moved: u64 = 0
+    if !c.add_spans(texts, types, mut text, mut new_texts, mut new_types, mut moved) { return if moved == TOO_LARGE { c.too_deep() } else { STR } }
     text = syntax.with_pairs(text)
     if new_types.len() == 0 { return c.t.str_lit(text, false) }
     new_texts.push(move text)
@@ -487,8 +498,9 @@ pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -
     c.t.template(move new_texts, move new_types)
 }
 
-/// Joins the parts of a template; answers whether all of them can stand in one.
-priv fn Checker.add_spans(mut c: Checker, texts: Vec<str>, types: Vec<u32>, mut text: str, mut new_texts: Vec<str>, mut new_types: Vec<u32>) -> bool {
+/// Joins the parts of a template; answers whether all of them can stand in one. `moved` is how much
+/// text is in `new_texts`, or `TOO_LARGE` when that was why they cannot.
+priv fn Checker.add_spans(mut c: Checker, texts: Vec<str>, types: Vec<u32>, mut text: str, mut new_texts: Vec<str>, mut new_types: Vec<u32>, mut moved: u64) -> bool {
     for i in 0..types.len() {
         let kind = c.t.plain(types[i])
         let shown: Option<str> = match kind {
@@ -504,13 +516,18 @@ priv fn Checker.add_spans(mut c: Checker, texts: Vec<str>, types: Vec<u32>, mut 
             text.push(texts[i + 1])
         } else if kind is .Tpl { texts: inner, types: held } {
             text.push(inner[0])
-            if !c.add_spans(inner, held, mut text, mut new_texts, mut new_types) { return false }
+            if !c.add_spans(inner, held, mut text, mut new_texts, mut new_types, mut moved) { return false }
             text.push(texts[i + 1])
         } else if kind is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Any | .Str | .Num | .BigInt | .Casing { .. } | .Inter(_) {
             new_types.push(types[i])
             new_texts.push(syntax.with_pairs(text))
+            moved += text.len()
             text = texts[i + 1].clone()
         } else {
+            return false
+        }
+        if moved + text.len() > MAX_TEXT || new_types.len() > MAX_HOLES {
+            moved = TOO_LARGE
             return false
         }
     }
