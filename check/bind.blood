@@ -47,7 +47,8 @@ pub struct Bound {
     /// By node id: what an identifier or a type name refers to.
     pub of: Vec<u32>
     pub diags: Vec<Diag>
-    /// By file: the names a module declares. Those of a global file are in `globals`.
+    /// By file: the names a module declares. Those of a global file are in `globals`. Several checkers
+    /// at once go without them (`project/groups.blood`), so only what binds and `dts/` may ask here.
     pub files: Vec<Scope>
     pub globals: Scope
     /// The symbol of the value `undefined`.
@@ -124,6 +125,8 @@ pub struct Bound {
     pub expando_of: Map<u32, u32> = Map.new()
     /// By namespace: the statement that TypeScript takes for its declaration in place of its own.
     pub moved_spaces: Map<u32, u32> = Map.new()
+    /// The interfaces of modules that a value or a namespace of the same file shares its name with.
+    pub twofold: Set<u32> = Set.new()
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
@@ -221,7 +224,21 @@ pub fn bind(a: syntax.Ast) -> Bound {
     }
     b.report_adrift(a)
     b.use_roots(a)
+    b.note_twofold(a)
     b
+}
+
+/// Notes the interfaces that share their name, now that every file has declared its own.
+priv fn Bound.note_twofold(mut b: Bound, a: syntax.Ast) {
+    let out: Set<u32> = Set.new()
+    for i in 0..a.files.len() {
+        for name in b.files[i].types.keys_view() {
+            let .Some(sym) = b.files[i].types.lookup(name) else { continue }
+            if !(b.syms[sym].kind is .Interface) || b.syms[sym].name != name || a.file_of(b.syms[sym].decls[0]) != i { continue }
+            if b.files[i].values.contains(name) || b.files[i].spaces.contains(name) { let _ = out.insert(sym) }
+        }
+    }
+    b.twofold = move out
 }
 
 /// Opens the scope of file `i`, with what it declared the last time.
