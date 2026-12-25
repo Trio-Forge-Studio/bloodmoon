@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-alpha.5
+
+- Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
+  looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+
 ## 0.1.0-alpha.4
 
 - With Flamework, a message that a package lays out from its type, as `@rbxts/serio` does, now has its fields in roblox-ts's
