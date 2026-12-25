@@ -346,33 +346,8 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
             w.put_global(a, s)
             w.space(a, body, check.NO_SYM, true, true)
         }
-        .ImportAlias { name, target, mods } => {
-            if mods.exported {
-                w.put_at(true, a.nodes[s].start, "export")
-                w.put(" ")
-            }
-            w.put("import ")
-            w.echo(a, name)
-            w.put(" = ")
-            w.need_entity(a, target)
-            w.echo(a, target)
-            w.put(";")
-        }
-        .ImportRequire { name, spec, type_only, mods } => {
-            if mods.exported {
-                w.put_at(true, a.nodes[s].start, "export")
-                w.put(" ")
-            }
-            w.put(if type_only { "import type " } else { "import " })
-            w.echo(a, name)
-            w.put(" = ")
-            if w.maps { w.mark_next(after_space(w.src, a.nodes[name].end).to_u32() + 1) }
-            w.put("require(")
-            w.spec(a, spec)
-            w.put(")")
-            if w.maps { w.mark(after_space(w.src, a.nodes[spec].end).to_u32() + 1) }
-            w.put(";")
-        }
+        .ImportAlias { name, target, .. } => w.import_alias(a, s, name, target)
+        .ImportRequire { name, spec, type_only, .. } => w.import_require(a, s, name, spec, type_only)
         .Import { .. } => w.import(a, s)
         .ExportList { items, spec, type_only } => {
             if spec is .None {
@@ -380,32 +355,11 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
                     if a.nodes[i].data is .Specifier { name, from, .. } { w.need_name(a, s, a.text(from ?? name)) }
                 }
             }
-            w.put(if type_only { "export type " } else { "export " })
-            let open = w.after_words(a, s, if type_only { 2 } else { 1 })
-            w.mark(open)
-            w.specifiers(a, items, true)
-            w.stop_names(a, items, open)
-            if spec is .Some(from) {
-                w.put(" from ")
-                w.spec_in(a, s, from)
-            }
-            w.put(";")
+            w.export_list(a, s, items, spec, type_only)
         }
-        .ExportAll { spec, name, type_only } => {
-            w.put(if type_only { "export type " } else { "export " })
-            if name is .Some(n) {
-                w.mark(w.after_words(a, s, if type_only { 2 } else { 1 }))
-                w.put("* as ")
-                w.echo(a, n)
-            } else {
-                w.put("*")
-            }
-            w.put(" from ")
-            w.spec_in(a, s, spec)
-            w.put(";")
-        }
-        .ExportDefault(expr) => w.export_value(a, s, expr, "export default ")
-        .ExportEquals(expr) => w.export_value(a, s, expr, "export = ")
+        .ExportAll { spec, name, type_only } => w.export_all(a, s, spec, name, type_only)
+        .ExportDefault(expr) => w.export_value(a, s, expr, "default")
+        .ExportEquals(expr) => w.export_value(a, s, expr, "=")
         _ => {}
     }
 }
@@ -422,8 +376,11 @@ priv fn is_unnamed(a: syntax.Ast, s: u32) -> bool {
 priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how: str) {
     if a.nodes[expr].data is .Ident(name) {
         w.need_name(a, s, name)
-        w.put(how)
-        w.echo(a, expr)
+        let at = w.token(a.nodes[s].full, "export")
+        w.put(" ")
+        let _ = w.token(at, how)
+        w.put(" ")
+        let _ = w.whole_node(a, expr)
         w.put(";")
         return
     }
@@ -436,7 +393,7 @@ priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how
     w.put(";")
     w.end_line()
     w.start(a, s)
-    w.put("${how}_default;")
+    w.put("export $how _default;")
 }
 
 /// Whether `id` or anything it is under names a value by names and dots alone.
@@ -446,60 +403,6 @@ pub fn is_entity(a: syntax.Ast, id: u32) -> bool {
         .Member { object, opt: false, .. } => is_entity(a, object)
         _ => false
     }
-}
-
-priv fn Writer.import(mut w: Writer, a: syntax.Ast, s: u32) {
-    let .Import { spec, name, space, items, type_only, bare } = a.nodes[s].data else { return }
-    w.put("import ")
-    if !bare { w.mark_next(a.nodes[s].start + 6) }
-    if type_only { w.put("type ") }
-    if !bare {
-        let open = w.names_start(a, s)
-        let first = true
-        if name is .Some(n) && w.is_needed(a, n) {
-            w.echo(a, n)
-            first = false
-        }
-        if space is .Some(n) && w.is_needed(a, n) {
-            if !first { w.put(", ") }
-            w.mark(open)
-            w.put("* as ")
-            w.echo(a, n)
-        }
-        let kept = items.filter { i => a.nodes[i].data is .Specifier { name: n, .. } && w.is_needed(a, n) }
-        if kept.len() > 0 {
-            if !first { w.put(", ") }
-            w.mark(open)
-            w.specifiers(a, kept, false)
-        }
-        w.stop_clause(a, s, open)
-        w.put(" from ")
-    }
-    w.spec_in(a, s, spec)
-    w.put(";")
-}
-
-/// A list of names in braces. `whole` when it is all of what the source has there.
-pub fn Writer.specifiers(mut w: Writer, a: syntax.Ast, items: Vec<u32>, whole: bool) {
-    if items.len() == 0 {
-        w.put("{}")
-        return
-    }
-    w.put("{ ")
-    for i in 0..items.len() {
-        let .Specifier { name, from, type_only } = a.nodes[items[i]].data else { continue }
-        if i > 0 { w.put(", ") }
-        w.start(a, items[i])
-        if type_only { w.put("type ") }
-        if from is .Some(f) {
-            w.echo(a, f)
-            w.put(" as ")
-        }
-        w.echo(a, name)
-        w.stop(a, items[i])
-    }
-    if whole { w.last_comma(a, items) }
-    w.put(" }")
 }
 
 /// TypeScript keeps the comma after the last thing in some lists.
@@ -540,11 +443,17 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
     let any = for s in stmts { if w.is_kept(a, s, ambient && !lists) { break true } } else { false }
     if !any {
         // TypeScript keeps an empty one on one line only when it was written on one.
+        let from = a.nodes[body].start + 1
+        w.put("{")
+        if stmts.len() == 0 { w.after(from) }
         if a.text(body).contains("\n") {
-            w.open_block()
-            w.close_block()
+            w.end_line()
+            w.depth += 1
+            if stmts.len() == 0 { w.before(from) }
+            w.depth -= 1
+            w.put("}")
         } else {
-            w.put("{ }")
+            w.put(" }")
         }
     } else {
         w.open_statements(a, body)

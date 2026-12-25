@@ -1,0 +1,214 @@
+// Translated from TypeScript's emitter.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Imports and exports of other files' names. TypeScript looks for comments around every word and
+// every mark of these.
+
+/// Whether a name that is imported stays.
+priv fn Writer.takes(w: Writer, a: syntax.Ast, name: u32) -> bool { w.copies || w.is_needed(a, name) }
+
+pub fn Writer.import(mut w: Writer, a: syntax.Ast, s: u32) {
+    let .Import { spec, name, space, items, type_only, bare } = a.nodes[s].data else { return }
+    let at = w.token(a.nodes[s].full, "import")
+    w.put(" ")
+    if !bare {
+        w.mark_next(a.nodes[s].start + 6)
+        if type_only {
+            at = w.token(at, "type")
+            w.put(" ")
+        }
+        w.before(at)
+        let first = true
+        if name is .Some(n) {
+            let end = a.nodes[n].end
+            let more = w.src.byte(after_space(w.src, end)) == ','
+            if w.takes(a, n) {
+                w.echo(a, n)
+                w.after(end)
+                first = false
+            }
+            at = if more { after_space(w.src, end).to_u32() + 1 } else { end }
+            let has_more = more && (if space is .Some(x) { w.takes(a, x) } else { w.copies || items.any { i => a.nodes[i].data is .Specifier { name: x, .. } && w.is_needed(a, x) } })
+            if has_more {
+                if !first {
+                    let _ = w.token(end, ",")
+                    w.put(" ")
+                }
+                w.before(at)
+            }
+        }
+        let open = after_space(w.src, at).to_u32()
+        let shut = at
+        if space is .Some(n) {
+            let to = a.nodes[n].end
+            if w.takes(a, n) {
+                w.mark(open)
+                w.put("*")
+                w.after(open + 1)
+                w.put(" ")
+                let _ = w.token(open + 1, "as")
+                w.put(" ")
+                let _ = w.whole_node(a, n)
+            }
+            shut = to
+        } else if w.src.byte(open.to_u64()) == '{' {
+            let kept = items.filter { i => a.nodes[i].data is .Specifier { name: n, .. } && w.takes(a, n) }
+            shut = w.past_names(a, items, open)
+            if kept.len() > 0 || w.copies {
+                w.mark(open)
+                w.specifiers(a, kept, w.copies)
+                w.after(shut)
+            }
+        }
+        w.stop_clause(a, s, open)
+        w.put(" ")
+        let _ = w.token(shut, "from")
+        w.put(" ")
+    }
+    w.module_name(a, s, spec)
+    w.put(";")
+}
+
+/// Writes the module that the import or the export `s` names, and the comments around it.
+priv fn Writer.module_name(mut w: Writer, a: syntax.Ast, s: u32, spec: u32) {
+    w.before(a.nodes[spec].full)
+    w.know(a.nodes[spec].full, a.nodes[spec].start)
+    w.spec_in(a, s, spec)
+    w.after(a.nodes[spec].end)
+}
+
+/// Where a list of names in braces that starts at `open` has ended.
+priv fn Writer.past_names(w: Writer, a: syntax.Ast, items: Vec<u32>, open: u32) -> u32 {
+    let last = if items.len() > 0 { w.past(a.nodes[items[items.len() - 1]].end) } else { open + 1 }
+    after_space(w.src, last).to_u32() + 1
+}
+
+/// A list of names in braces. `whole` when it is all of what the source has there.
+pub fn Writer.specifiers(mut w: Writer, a: syntax.Ast, items: Vec<u32>, whole: bool) {
+    if items.len() == 0 {
+        w.put("{}")
+        return
+    }
+    w.put("{ ")
+    for i in 0..items.len() {
+        let .Specifier { name, from, type_only } = a.nodes[items[i]].data else { continue }
+        let full = a.nodes[items[i]].full
+        w.step(a, items, i, ", ")
+        w.before(full)
+        let outer = w.around
+        w.around = (full, a.nodes[items[i]].end)
+        w.start(a, items[i])
+        if type_only { w.put("type ") }
+        if from is .Some(f) {
+            let end = w.whole_node(a, f)
+            w.put(" ")
+            let _ = w.token(end, "as")
+            w.put(" ")
+        }
+        let _ = w.whole_node(a, name)
+        w.stop(a, items[i])
+        w.around = outer
+        w.after(a.nodes[items[i]].end)
+    }
+    w.finish(a, items)
+    if whole { w.last_comma(a, items) }
+    w.put(" }")
+}
+
+/// `export { a };` and `export { a } from "b";`
+pub fn Writer.export_list(mut w: Writer, a: syntax.Ast, s: u32, items: Vec<u32>, spec: Option<u32>, type_only: bool) {
+    let at = w.export_word(a, s, type_only)
+    w.before(at)
+    let open = after_space(w.src, at).to_u32()
+    w.mark(open)
+    w.specifiers(a, items, true)
+    w.stop_names(a, items, open)
+    let shut = w.past_names(a, items, open)
+    w.after(shut)
+    if spec is .Some(from) {
+        w.put(" ")
+        let _ = w.token(shut, "from")
+        w.put(" ")
+        w.module_name(a, s, from)
+    }
+    w.put(";")
+}
+
+/// `export * from "a";` and `export * as b from "a";`
+pub fn Writer.export_all(mut w: Writer, a: syntax.Ast, s: u32, spec: u32, name: Option<u32>, type_only: bool) {
+    let at = w.export_word(a, s, type_only)
+    if name is .Some(_) { w.mark(after_space(w.src, at).to_u32()) }
+    at = w.token(at, "*")
+    w.put(" ")
+    if name is .Some(n) {
+        let _ = w.token(at, "as")
+        w.put(" ")
+        at = w.whole_node(a, n)
+        w.put(" ")
+    }
+    let _ = w.token(at, "from")
+    w.put(" ")
+    w.module_name(a, s, spec)
+    w.put(";")
+}
+
+priv fn Writer.export_word(mut w: Writer, a: syntax.Ast, s: u32, type_only: bool) -> u32 {
+    let at = w.token(a.nodes[s].full, "export")
+    w.put(" ")
+    if type_only {
+        at = w.token(at, "type")
+        w.put(" ")
+    }
+    at
+}
+
+/// `import a = `, with what is before it. Answers where that ends.
+pub fn Writer.import_equals(mut w: Writer, a: syntax.Ast, s: u32, name: u32, type_only: bool) -> u32 {
+    let words = w.words_of(a, s, a.nodes[name].start)
+    let at = a.nodes[s].full
+    if words.len() > 0 {
+        let last = words[words.len() - 1].clone()
+        at = last.0 + last.1.len().to_u32()
+        w.put_words(words)
+    }
+    at = w.token(at, "import")
+    w.put(" ")
+    if type_only {
+        at = w.token(at, "type")
+        w.put(" ")
+    }
+    at = w.whole_node(a, name)
+    w.put(" ")
+    at = w.token(at, "=")
+    w.put(" ")
+    at
+}
+
+/// `import a = b.c;`
+pub fn Writer.import_alias(mut w: Writer, a: syntax.Ast, s: u32, name: u32, target: u32) {
+    let at = w.import_equals(a, s, name, false)
+    w.need_entity(a, target)
+    w.before(at)
+    w.know(at, a.nodes[target].start)
+    w.dotted(a, target)
+    w.after(a.nodes[target].end)
+    w.put(";")
+}
+
+/// `import a = require("b");`
+pub fn Writer.import_require(mut w: Writer, a: syntax.Ast, s: u32, name: u32, spec: u32, type_only: bool) {
+    let at = w.import_equals(a, s, name, type_only)
+    w.before(at)
+    w.know(at, after_space(w.src, at).to_u32())
+    w.mark_next(at)
+    w.put("require(")
+    w.before(a.nodes[spec].full)
+    w.know(a.nodes[spec].full, a.nodes[spec].start)
+    w.spec(a, spec)
+    w.after(a.nodes[spec].end)
+    w.put(")")
+    let end = after_space(w.src, a.nodes[spec].end).to_u32() + 1
+    w.mark(end)
+    w.after(end)
+    w.put(";")
+}
