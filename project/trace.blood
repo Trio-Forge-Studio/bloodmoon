@@ -157,6 +157,18 @@ priv fn Trace.touches(t: Trace, around: Set<str>, path: str) -> bool {
     }
 }
 
+/// Whether `at` or a folder around it was written or removed. `known` has it of folders, as many
+/// questions are about the same ones.
+priv fn Trace.is_under(t: Trace, at: str, mut known: Map<str, bool>) -> bool {
+    if t.wrote.contains(at) { return true }
+    let up = rojo.parent(at)
+    if up == at || up == "." { return false }
+    if known.lookup(up) is .Some(yes) { return yes }
+    let inside = t.is_under(up, mut known)
+    known.insert(move up, inside)
+    inside
+}
+
 /// Every path written or removed, with the folders around it.
 priv fn Trace.around(t: Trace) -> Set<str> {
     let out: Set<str> = Set.new()
@@ -241,12 +253,25 @@ priv fn answers_now(asked: Vec<(Ask, str)>, cores: u64) -> Vec<(str, Vec<str>)> 
 }
 
 /// Brings the answers up to date with what the build itself wrote. Answers whether they hold
-/// for the next one: not when anyone else has written in the same places. Asks on `cores` cores.
+/// for the next one: not when anyone else has put files in the same places. Asks on `cores` cores.
+///
+/// A file that was written is not read back. Its answer is what was written, and when that is no
+/// longer what it holds, the next build finds out, as it asks again.
 pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.tasks.Tasks } {
     if t.is_torn || t.open != "" { return false }
     if t.wrote.len() == 0 { return true }
     let around = t.around()
-    let near = [i for i in 0..t.asked.len() if t.touches(around, t.asked[i].path)]
+    let near: Vec<u64> = []
+    let known: Map<str, bool> = Map.new()
+    for i in 0..t.asked.len() {
+        let at = rojo.key(rojo.clean(t.asked[i].path))
+        if t.asked[i].ask == Ask.Text && t.wrote.lookup(at) is .Some(holds) && holds != "" {
+            if holds != t.asked[i].answer { t.asked[i].stamp = "" }
+            t.asked[i].answer = holds
+        } else if around.contains(at) || t.is_under(at, mut known) {
+            near.push(i)
+        }
+    }
     let answers = answers_now([(t.asked[i].ask, t.asked[i].path.clone()) for i in near], cores)
     for k in 0..near.len() {
         let i = near[k]
@@ -264,17 +289,12 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
         if now.0 != q.answer { t.asked[i].stamp = "" }
         t.asked[i].answer = now.0.clone()
     }
-    let written: Vec<(Ask, str)> = []
-    for p in t.wrote.keys_view() { written.push((if (t.wrote.lookup(p) ?? "") == "" { Ask.There } else { Ask.Text }, p.clone())) }
-    let there = answers_now(written, cores)
-    for k in 0..written.len() {
-        let ask = written[k].0
-        let p = written[k].1.clone()
+    for p in [p.clone() for p in t.wrote.keys_view()] {
         let holds = t.wrote.lookup(p) ?? ""
-        let now = there[k].clone()
-        if now.0 != (if holds == "" { "n" } else { holds.clone() }) { return false }
-        // Reading it is what tells that it is still there, even when the build did not ask.
-        if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
+        let ask = if holds == "" { Ask.There } else { Ask.Text }
+        if ask == Ask.There && answer_now(ask, p).0 != "n" { return false }
+        // The next build has to find it as this one left it, even when this one did not ask.
+        if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: if ask == Ask.There { "n" } else { holds } }) }
     }
     true
 }
