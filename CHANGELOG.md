@@ -2,22 +2,22 @@
 
 ## 0.1.0-alpha.5
 
-- With Flamework, the guards for some records took too much. Both alpha.3 and alpha.4 have this fault, so update if your code has such a type:
+- With Flamework, the guards for some records took too much. All versions before have this fault, so update if your code has such a type:
   - A record or an index signature whose keys are branded, as `Record<UserId, number>` or `[id: UserId]: number` with
     `type UserId = string & { readonly brand: 1 }`, or a branded number. Its guard asked only that there is a value. In an interface
     with other fields, those were checked and the signature was not.
   - `Record<"a" | "b" | (string & {}), number>`. Its guard did not ask for `a` and `b`.
 
   Look for them in the types you give to `createGuard`, and in the arguments and results of Flamework's events and functions.
-  **There a server took any value but `nil` for such an argument from a client**, so code behind it could meet data it does not
-  expect. The guards are now the same as roblox-ts's. If you cannot update, write the key as plain text or a plain number,
+  **There a server took any value but `nil` from a client for a record with branded keys**, so code behind it could meet data it
+  does not expect. The guards are now the same as roblox-ts's. If you cannot update, write the key as plain text or a plain number,
   `Record<string, number>` or `Record<number, number>`: that gives the guard roblox-ts writes for the brand. For the second
   case, write `{ a: number; b: number } & Record<string, number>`.
-- A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
-  is an error now, as with roblox-ts: Flamework cannot make one. alpha.4 made a guard that did not check them.
 - `string & {}` and `number & {}` are types of their own, as in TypeScript. An object that lacks `a` is no longer taken for
   `Record<"a" | (string & {}), number>`, and a Flamework macro that asks for the text of such a type gets its name.
-  This repairs the known fault of 0.1.0-alpha.4.
+  These two repair the known faults of 0.1.0-alpha.4.
+- A guard for a type with two index signatures of which one has branded keys, as `Record<UserId | ItemId, number>` with two brands,
+  is an error now, as with roblox-ts: Flamework cannot make one. Until now the guard did not check them.
 - A `declare class` or `declare function` may stand after the namespace of its name.
 - `this.item = make()` is taken for a generic `make` where `item?: Item` is written with a question mark. Such assignments could be
   refused, because we asked `make` for `Item | undefined`; roblox-ts asks for `Item`.
