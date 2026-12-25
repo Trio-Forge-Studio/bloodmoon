@@ -82,8 +82,8 @@ export function nightAfter(seconds: number, reason: string) {
 
 The third is for you to decide: use `reason`, or take it out.
 
-Look at the changes before you keep them, and run `npm run build` again. Not every kind of project was tried with `--fix` yet, and
-some repairs still need your eye.
+It takes back a repair that would bring a type error. Still, look at the changes before you keep them, and run `npm run build`
+again: it does not see yet what only roblox-ts refuses.
 
 ## Mistakes it finds in Roblox code
 
@@ -133,6 +133,62 @@ What follows `--` is the reason, for whoever reads the code later. `// eslint-di
 `/* eslint-disable */` at the top of a file is for all of it. When a comment allows something that does not happen, you get a
 warning, and `--fix` takes the comment out.
 
+## Write a rule of your own
+
+Some mistakes only your game knows. You describe one with a piece of code that has holes in it.
+
+Here is one that costs time in a game with many players. `guests.size()` of a `Set` or a `Map` counts every entry, only to find
+out whether there is one. `isEmpty()` looks at the first and is done:
+
+```ts title="src/shared/guests.ts"
+export function nobodyHere(guests: Set<Player>) {
+	return guests.size() === 0;
+}
+```
+
+The rule goes into `bloodmoon.json`:
+
+```json title="bloodmoon.json"
+{
+	"lint": {
+		"own": {
+			"moon/is-empty": {
+				"find": "$X.size() === 0",
+				"types": { "$X": "ReadonlySet<unknown> | ReadonlyMap<unknown, unknown>" },
+				"message": "size() counts every entry of $X. Use $X.isEmpty().",
+				"fix": "$X.isEmpty()"
+			}
+		}
+	}
+}
+```
+
+- **The name** has two parts. Take a first part that is yours, such as the name of the game.
+- **`find`** is the code to look for. `$X` is a hole: any code fits there. `$$$` stands for any number of arguments, as in `print($$$)`.
+- **`types`** says which type a hole must have. An array knows its size, so the rule leaves arrays alone.
+- **`message`** is what to say. `$X` in it becomes the code that was found.
+- **`fix`** is what `--fix` writes instead. Leave it out when the right code depends on the place.
+
+```txt
+src/shared/guests.ts:2:9: error moon/is-empty: size() counts every entry of guests. Use guests.isEmpty().
+```
+
+To be sure that a rule finds what you mean, give it examples, beside `"fix"`:
+
+```json
+"valid": ["declare const list: number[]; print(list.size() === 0);"],
+"invalid": ["declare const names: Set<string>; print(names.size() === 0);"]
+```
+
+```sh
+npx bloodmoon lint --test-rules
+```
+
+It says whether the rule leaves the first alone and finds the second.
+
+<p>There are <a href={`${repo}/blob/main/docs/lint-examples.md`}>rules to copy</a> for what Roblox games often want, and{" "}
+<a href={`${repo}/blob/main/docs/lint.md#rules-of-your-own`}>everything that a rule can ask for</a>.</p>
+
 ## Only some files
 
 ```sh
@@ -146,7 +202,8 @@ npx bloodmoon lint src/shared/night.ts src/client
 
 - **The names of the rules, their texts and the comments are the same.** What you know still holds.
 - **Your ESLint configuration is not read.** Write what differs from the usual into `bloodmoon.json`.
-- **Plugins of ESLint cannot be loaded.** If you need one, or a rule that is not here, run ESLint beside `bloodmoon lint`.
+- **Plugins of ESLint cannot be loaded.** For a rule that is not here, [write your own](#write-a-rule-of-your-own), or run ESLint
+  beside `bloodmoon lint`.
 - **ESLint complains of a rule it does not know** in its own comments. Write `bloodmoon-disable-next-line` for those that are only
   for Bloodmoon: ESLint does not look at them.
 
@@ -154,6 +211,8 @@ npx bloodmoon lint src/shared/night.ts src/client
 
 **`there is no rule "…"`.** The name in `bloodmoon.json` is misspelled, or it is a rule that Bloodmoon does not have. The others
 run all the same.
+
+**`Cannot find global type 'Array'`.** The packages of the project are not installed. Run `npm install`.
 
 **`unknown section "…", expected lint, format, test`.** The rules are not inside `"lint"`, or it is misspelled.
 
