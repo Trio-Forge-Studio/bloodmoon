@@ -33,3 +33,38 @@ test "what importers may see is in the shape" {
     ]
     for p in pairs { assert !is_same(p.0, p.1)? }
 }
+
+/// The bodies that do not show, found from each node to its children.
+priv fn walked(a: syntax.Ast, id: u32, mut out: Vec<(u32, u32)>) {
+    let hidden: Option<u32> = .None
+    if a.nodes[id].data is .Func { kind, ret: .Some(_), body: .Some(body), .. } && kind != syntax.FuncKind.Ctor { hidden = .Some(body) }
+    for k in a.children(id) {
+        if hidden == .Some(k) { out.push((a.nodes[k].start, a.nodes[k].end)) } else { walked(a, k, mut out) }
+    }
+}
+
+test "the bodies left out are those a walk through the tree finds" {
+    provide { std.sys.Host } {
+        let a = syntax.Ast.new()
+        for dir in ["golden", "golden/conformance"] {
+            for e in std.sys.Fs.list(dir)? {
+                if !e.name.ends_with(".ts") && !e.name.ends_with(".tsx") { continue }
+                a = syntax.parse_file(move a, "$dir/${e.name}", std.sys.Fs.read_text("$dir/${e.name}")?)?
+            }
+        }
+        assert a.files.len() > 100
+        let count: u64 = 0
+        for f in a.files {
+            let first = f.first
+            for s in a.children(f.root) {
+                let cuts: Vec<(u32, u32)> = []
+                walked(a, s, mut cuts)
+                cuts.sort_by { x, y => x.0.cmp(y.0) }
+                assert hidden_in(a, first, s) == cuts
+                count += cuts.len()
+                first = s + 1
+            }
+        }
+        assert count > 100
+    }
+}
