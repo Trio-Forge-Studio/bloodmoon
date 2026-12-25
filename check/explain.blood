@@ -37,6 +37,7 @@ pub fn Checker.explain(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: 
 /// The same for a cast (2352) or a case (2678), where either may be a part of the other.
 pub fn Checker.explain_compared(mut c: Checker, a: syntax.Ast, from: u32, to: u32, code: u32) -> (u32, str) {
     c.r.told = .Compare
+    c.r.told_at = 0
     let out = c.explain(a, from, to, code)
     c.r.told = .Assign
     out
@@ -194,7 +195,15 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
     say.depth += 1
     if say.depth < 12 {
         // A literal says something that no member of the union takes.
-        if !part && c.is_fresh(from) && c.excess_in(a, .Assign, from, to) is .Some((p, .Some(wanted))) {
+        let rel = c.r.told
+        if c.r.told == Rel.Compare && c.is_fresh(from) && c.excess_in(a, .Compare, from, to) is .Some((p, .None)) {
+            say.depth -= 1
+            if say.hide > 0 { say.hide -= 1 }
+            c.r.told_at = unknown_key(a, p)
+            let why = c.why_unknown(a, p, c.discriminated_or_all(a, from, to))
+            return c.add_line(a, mut say, why.0, why.1.clone())
+        }
+        if !part && c.is_fresh(from) && c.excess_in(a, rel, from, to) is .Some((p, .Some(wanted))) {
             c.tell(a, mut say, c.read_type(p), wanted, 2322)
             say.step(.Field(c.said_name(a, p)))
             // The pair has its own message all the same.

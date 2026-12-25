@@ -333,13 +333,25 @@ pub fn Checker.discriminated_or_all(mut c: Checker, a: syntax.Ast, given: u32, w
 
 /// Reports a property of a literal that `known` has no place for.
 priv fn Checker.report_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u32) {
-    let parts: Vec<u32> = [x for x in c.t.parts(known) if c.wants_known(x)]
-    let to = c.t.union(parts)
-    let key = match a.nodes[p.decl].data {
+    let key = unknown_key(a, p)
+    let why = c.why_unknown(a, p, known)
+    c.report(key, why.0, why.1.clone())
+}
+
+/// Where an error about the property `p` of a literal points.
+pub fn unknown_key(a: syntax.Ast, p: Prop) -> u32 {
+    match a.nodes[p.decl].data {
         .Prop { key, .. } | .MethodDef { key, .. } => key
         .Short(name) => name
         _ => p.decl
     }
+}
+
+/// The code and the words for a property of a literal that `known` has no place for.
+pub fn Checker.why_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u32) -> (u32, str) {
+    let parts: Vec<u32> = [x for x in c.t.parts(known) if c.wants_known(x)]
+    let to = c.t.union(parts)
+    let key = unknown_key(a, p)
     // A name that is no plain word is shown as it is written.
     let named = if a.nodes[key].data is .Computed(_) | .Str(_) { a.text(key) } else { p.name.clone() }
     let names: Vec<str> = []
@@ -347,8 +359,8 @@ priv fn Checker.report_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u3
         for q in c.prop_names(a, to) { names.push(q.name.clone()) }
     }
     if nearest(p.name, names) is .Some(word) {
-        c.report(key, 2561, "Object literal may only specify known properties, but '${p.name}' does not exist in type '${c.shown(a, to)}'. Did you mean to write '$word'?")
+        (2561, "Object literal may only specify known properties, but '${p.name}' does not exist in type '${c.shown(a, to)}'. Did you mean to write '$word'?")
     } else {
-        c.report(key, 2353, "Object literal may only specify known properties, and '$named' does not exist in type '${c.shown(a, to)}'.")
+        (2353, "Object literal may only specify known properties, and '$named' does not exist in type '${c.shown(a, to)}'.")
     }
 }
