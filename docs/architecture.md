@@ -190,7 +190,7 @@ numbers and what stops each other file, case and snippet.
 A TEXT argument shows the first difference of those whose path has it.
 
 `node golden/public.mjs` does the same for public projects: it fetches those of `golden/public.json` at
-their exact commits into `oracle/public/`, about 1.2 GB, and runs both compilers on each. `golden/public.txt`
+their exact commits into `oracle/.public/`, about 1.2 GB, and runs both compilers on each. `golden/public.txt`
 says which come out the same, and what stops the others, by how many projects. `node golden/public.mjs NAME`
 shows everything that differs in one.
 
