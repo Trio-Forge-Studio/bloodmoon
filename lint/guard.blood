@@ -1,0 +1,124 @@
+namespace lint
+
+// `--fix` brings no error of types that was not there before. What a fix breaks may show in a file that it did
+// not change, so the errors of the whole project count, not only those of the files that the command line asks for.
+
+/// An error of the compiler, without its place, which fixes move.
+pub struct Fault {
+    pub path: str
+    pub code: u32
+    pub text: str
+}
+
+/// What `--fix` has done so far. Nothing of it is written yet.
+pub struct Fixing {
+    /// By path: what the fixes have made of a file.
+    pub texts: Map<str, str> = Map.new()
+    /// By path: the rules that had something to fix there.
+    pub rules: Map<str, Vec<str>> = Map.new()
+    /// The errors that were there before.
+    pub before: Vec<Fault> = []
+    /// Whether nothing more is fixed: it is only seen what has to go again.
+    pub is_over: bool = false
+}
+
+/// Remembers that `rules` had something to fix in the file at `path`, which made `text` of it.
+pub fn Fixing.note(mut f: Fixing, path: str, move text: str, found: Vec<Finding>) {
+    let rules = f.rules.remove(path) ?? []
+    for one in found {
+        if one.fix is .Some(_) && !rules.contains(one.name) { rules.push(one.name.clone()) }
+    }
+    rules.sort()
+    f.rules.insert(path.clone(), move rules)
+    f.texts.insert(path.clone(), move text)
+}
+
+/// The errors of `files`, whose places in `a` these are, by file. `diags` has what was found in them.
+pub fn faults_of(a: syntax.Ast, files: Vec<u64>, diags: Vec<check.Diag>) -> Vec<Fault> {
+    let out: Vec<Fault> = []
+    for i in files {
+        for p in report.before_lowering(a, i, diags, true) { out.push(Fault { path: a.files[i].path.clone(), code: p.code, text: p.text.clone() }) }
+    }
+    out
+}
+
+/// Those of `now` that `before` does not have, or has less often.
+priv fn new_faults(before: Vec<Fault>, now: Vec<Fault>) -> Vec<Fault> {
+    let known: Map<str, u64> = Map.new()
+    for f in before {
+        let key = f.key()
+        let count = known.lookup(key) ?? 0
+        known.insert(move key, count + 1)
+    }
+    let out: Vec<Fault> = []
+    for f in now {
+        let key = f.key()
+        let left = known.lookup(key) ?? 0
+        if left == 0 { out.push(f.clone()) } else { known.insert(move key, left - 1) }
+    }
+    out
+}
+
+priv fn Fault.key(f: Fault) -> str { "${f.path}\n${f.code}\n${f.text}" }
+
+/// Takes back the changes behind the errors of `now` that are new, and says so in `notes`, with paths as `here` has
+/// them. Whether there were any: then the project has to be looked at again, and has fewer changes each time.
+pub fn Fixing.take_back(mut f: Fixing, a: syntax.Ast, now: Vec<Fault>, here: str, mut notes: Vec<str>) -> bool {
+    let faults = new_faults(f.before, now)
+    let gone: Map<str, Fault> = Map.new()
+    for one in faults {
+        let near = nearest_changed(a, one.path, f.texts)
+        // No import leads from the error to a change: it may come from any of them.
+        let blamed: Vec<str> = if near is .Some(path) { [path] } else { [p.clone() for p in f.texts.keys_view()] }
+        for path in blamed {
+            if !gone.contains(path) { gone.insert(path.clone(), one.clone()) }
+        }
+    }
+    let paths = [p.clone() for p in gone.keys_view()]
+    paths.sort()
+    for path in paths {
+        let _ = f.texts.remove(path)
+        if gone.lookup(path) is .Some(why) { notes.push(taken_back(path, why, f.rules.lookup(path) ?? [], here)) }
+    }
+    faults.len() > 0
+}
+
+/// The changed file that is nearest to the file at `path` by what is imported: itself, or one that it or
+/// another in between imports.
+priv fn nearest_changed(a: syntax.Ast, path: str, changed: Map<str, str>) -> Option<str> {
+    let .Some(start) = a.files.find_index({ f => f.path == path }) else { return .None }
+    let queue: Vec<u64> = [start]
+    let seen: Set<u64> = Set.new()
+    let _ = seen.insert(start)
+    let next: u64 = 0
+    while next < queue.len() {
+        let at = queue[next]
+        next += 1
+        if changed.contains(a.files[at].path) { return .Some(a.files[at].path.clone()) }
+        for name in a.files[at].links.keys_view() {
+            let .Some(to) = a.files[at].links.lookup(name) else { continue }
+            if to.to_u64() < a.files.len() && seen.insert(to.to_u64()) { queue.push(to.to_u64()) }
+        }
+    }
+    .None
+}
+
+priv fn taken_back(path: str, why: Fault, rules: Vec<str>, here: str) -> str {
+    let end = why.text.find("\n") ?? why.text.len()
+    let place = if why.path == path { "" } else { " in ${shown_from(here, why.path)}" }
+    let names = std.text.join(rules, ", ")
+    "${shown_from(here, path)}: the fixes in this file were taken back, since they would bring an error of types$place: ${report.code_name(why.code)}: ${why.text[..end]} They came from: $names. With the right one of these off, --fix makes the others."
+}
+
+/// `path` as the problems show it, seen from the folder `here`.
+pub fn shown_from(here: str, path: str) -> str { if rojo.is_under(path, here) { rojo.relative(here, path) } else { path.clone() } }
+
+test "an error is new when there are more of it than before" {
+    let a = Fault { path: "a.ts", code: 2322, text: "one" }
+    let b = Fault { path: "b.ts", code: 2322, text: "one" }
+    assert new_faults([], []).len() == 0
+    assert new_faults([a.clone()], [a.clone()]).len() == 0
+    assert new_faults([a.clone(), b.clone()], [b.clone()]).len() == 0
+    let more = new_faults([a.clone()], [a.clone(), b.clone(), a.clone()])
+    assert [f.path.clone() for f in more] == ["b.ts", "a.ts"]
+}

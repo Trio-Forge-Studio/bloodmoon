@@ -98,6 +98,8 @@ pub struct Transformed {
     pub stale: Vec<str>
     /// The lines of the changed files in the source, for `--markLines`.
     pub marks: Map<str, Vec<lower.Mark>> = Map.new()
+    /// By file: where its text comes from, for the maps of declarations.
+    pub origins: Map<str, Origin> = Map.new()
     /// The checker that read the source for Flamework.
     pub first: Option<check.Checker> = .None
 }
@@ -118,6 +120,7 @@ priv fn transform(site: Site, routes: rojo.Resolver, here: str, p: Program, mut 
         if i >= done.edits.len() || done.edits[i].len() == 0 { continue }
         let text = p.ast.files[i].text.clone()
         if site.options.mark_lines { out.marks.insert(p.ast.files[i].path.clone(), marks_after(text, done.edits[i].clone())) }
+        if c.is_on("declarationMap") { out.origins.insert(p.ast.files[i].path.clone(), origin_of(text, done.edits[i].clone())) }
         out.changed.insert(p.ast.files[i].path.clone(), flamework.apply(text, 0, text.len().to_u32(), done.edits[i].clone()))
     }
     out
@@ -202,7 +205,7 @@ priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.
         given.layout = .Some(flamework.Layout { here: site.here.clone(), root: home.root.clone(), translator: translator.clone(), resolver: move resolver })
         given.beside = move before
         given.is_after = c.is_before(ENV, FLAMEWORK)
-        given.keeps_edits = site.options.mark_lines
+        given.keeps_edits = site.options.mark_lines || c.is_on("declarationMap")
         given.guard_library = guard_library(mut finder, c.root_dirs()[0])
         given
     } catch {
@@ -226,7 +229,9 @@ priv fn run_flamework(site: Site, routes: rojo.Resolver, p: Program, entry: std.
     let out = Transformed { changed: Map.new(), artifacts: [], stale: [] }
     for i in p.order {
         if done.texts[i] is .Some(new) { out.changed.insert(p.ast.files[i].path.clone(), new.clone()) }
-        if done.edits.lookup(i) is .Some(edits) { out.marks.insert(p.ast.files[i].path.clone(), marks_after(p.ast.files[i].text, edits.clone())) }
+        let .Some(edits) = done.edits.lookup(i) else { continue }
+        if site.options.mark_lines { out.marks.insert(p.ast.files[i].path.clone(), marks_after(p.ast.files[i].text, edits.clone())) }
+        if c.is_on("declarationMap") { out.origins.insert(p.ast.files[i].path.clone(), origin_of(p.ast.files[i].text, edits.clone())) }
     }
     try { done.project.find_globs()? } catch { flamework.Refused { text } => fail stop("error: $text") }
     // This can still name what is hidden, which the next build must know.

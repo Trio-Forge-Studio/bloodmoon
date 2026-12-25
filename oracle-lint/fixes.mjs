@@ -2,6 +2,7 @@
 // Does `bloodmoon lint --fix` ever break code? Builds the public projects of `golden/public.json`, lets
 // `--fix` repair them with every rule on, and builds them again. For each project it says
 //   - which errors the second build has that the first had not: always a mistake of ours,
+//   - in which files `--fix` took its fixes back because they would have brought an error: a mistake as well,
 //   - which Luau files are another, comments and blank lines aside: some rules mean to change it,
 //   - whether a second `--fix` still changes something: it never should.
 // Where one of these is so, it asks each rule that repaired something alone, and names those that did it.
@@ -11,7 +12,7 @@
 // The projects are those that `node golden/public.mjs` has fetched into `oracle/public`. It works on copies in
 // `oracle/fixed`, which git ignores, and takes each away again. What stays there is `REPOSITORY.diff`: the
 // new errors, and what changed in the TypeScript and in the Luau, rule by rule.
-// It ends with 1 when there is a new error, or when a second `--fix` changed something.
+// It ends with 1 when there is a new error, when fixes were taken back, or when a second `--fix` changed something.
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -141,17 +142,19 @@ const judge = p => {
 			if (done.status !== 0 && done.status !== 1) throw new Error(`bloodmoon lint ended with ${done.status ?? done.signal}: ${`${done.stderr}`.trim().split("\n")[0]}`);
 			const times = new Map();
 			for (const f of JSON.parse(done.stdout)) times.set(f.code, (times.get(f.code) ?? 0) + 1);
-			return times;
+			// `--fix` takes back what would bring an error of types. That is a mistake of a rule too, only a hidden one.
+			const back = done.stderr.split("\n").filter(l => l.includes("the fixes in this file were taken back"));
+			return { times, back };
 		};
 		for (const o of [out, path.join(dir, "include")]) fs.rmSync(o, { recursive: true, force: true });
 		const source = texts(top, /\.[cm]?tsx?$/);
 		const first = build();
 		// Some transformers make up names at random. Then its Luau says nothing.
 		const steady = !first.ok || changed(first.luau, build().luau).length === 0;
-		const found = lint([...chosen, "eslint"]);
+		const found = lint([...chosen, "eslint"]).times;
 		/** What `--fix` with `rules` does to the project, which is as it was before and after this. */
 		const repair = rules => {
-			const left = lint(rules, "--fix");
+			const { times: left, back } = lint(rules, "--fix");
 			const now = texts(top, /\.[cm]?tsx?$/);
 			for (const f of texts(out, /\.d\.ts$/).keys()) { now.delete(f); source.delete(f); }
 			lint(rules, "--fix");
@@ -159,25 +162,27 @@ const judge = p => {
 			const last = build();
 			const luau = first.ok && last.ok && steady ? changed(first.luau, last.luau) : [];
 			put(source);
-			return { rules, left, now, files: changed(source, now).length, errors: added(first.errors, last.errors), last, luau, again };
+			return { rules, left, now, files: changed(source, now).length, errors: added(first.errors, last.errors), back, last, luau, again };
 		};
 		const all = repair([...chosen, "eslint"]);
 		const gone = [...found].map(([rule, times]) => [rule, times - (all.left.get(rule) ?? 0)]).filter(([, times]) => times > 0).sort((a, b) => b[1] - a[1]);
-		const r = { ok: first.ok, before: first.errors.length, steady, files: all.files, gone, errors: all.errors, luau: all.luau, again: all.again, each: [], text: "" };
+		const r = { ok: first.ok, before: first.errors.length, steady, files: all.files, gone, errors: all.errors, back: all.back, luau: all.luau, again: all.again, each: [], text: "" };
 		const say = one => {
 			const what = one.rules.length === 1 ? one.rules[0] : "every rule";
 			let text = `######## ${what}\n`;
 			if (one.errors.length) text += `== new errors\n${one.errors.map(e => e.shown).join("\n")}\n`;
+			if (one.back.length) text += `== taken back\n${one.back.join("\n")}\n`;
 			if (one.again.length) text += `== a second --fix changes ${one.again.map(f => slashes(path.relative(top, f))).join(", ")}\n`;
 			if (one.luau.length) text += `== Luau\n${difference(out, first.luau, one.last.luau)}\n`;
 			return `${text}== TypeScript\n${difference(top, source, one.now)}\n`;
 		};
 		r.text = say(all);
-		if (r.errors.length || r.luau.length || r.again.length) {
-			for (const [rule] of gone) {
+		if (r.errors.length || r.back.length || r.luau.length || r.again.length) {
+			// Where fixes were taken back the problems are still there, so every rule that found something is tried.
+			for (const rule of r.back.length ? [...found.keys()].filter(f => chosen.includes(f)) : gone.map(([rule]) => rule)) {
 				const one = repair([rule]);
-				if (!one.errors.length && !one.luau.length && !one.again.length) continue;
-				r.each.push({ rule, errors: one.errors.length, luau: one.luau.length, again: one.again.length });
+				if (!one.errors.length && !one.back.length && !one.luau.length && !one.again.length) continue;
+				r.each.push({ rule, errors: one.errors.length, back: one.back.length, luau: one.luau.length, again: one.again.length });
 				r.text += say(one);
 			}
 		}
@@ -187,7 +192,7 @@ const judge = p => {
 	}
 };
 
-const total = { projects: 0, builds: 0, files: 0, errors: 0, luau: 0, again: 0 };
+const total = { projects: 0, builds: 0, files: 0, errors: 0, back: 0, luau: 0, again: 0 };
 const gone = new Map();
 const guilty = new Map();
 for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json"), "utf8"))) {
@@ -201,15 +206,16 @@ for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json")
 		total.projects++;
 		if (r.ok) total.builds++;
 		total.files += r.files;
-		for (const what of ["errors", "luau", "again"]) if (r[what].length) total[what]++;
+		for (const what of ["errors", "back", "luau", "again"]) if (r[what].length) total[what]++;
 		for (const [rule, times] of r.gone) gone.set(rule, (gone.get(rule) ?? 0) + times);
-		const is = r.errors.length ? "BROKEN" : r.again.length ? "NOT DONE" : r.luau.length ? "other Luau" : "fine";
-		console.log(`${is.padEnd(12)} ${p.repo}: ${r.ok ? "it builds" : `${r.before} errors before`}${r.steady ? "" : ", its Luau is another each time"}, ${r.files} files changed, ${r.errors.length} new errors, ${r.luau.length} other Luau files`);
+		const is = r.errors.length || r.back.length ? "BROKEN" : r.again.length ? "NOT DONE" : r.luau.length ? "other Luau" : "fine";
+		console.log(`${is.padEnd(12)} ${p.repo}: ${r.ok ? "it builds" : `${r.before} errors before`}${r.steady ? "" : ", its Luau is another each time"}, ${r.files} files changed, ${r.errors.length} new errors, ${r.back.length} files taken back, ${r.luau.length} other Luau files`);
 		for (const e of r.errors) console.log(`  ${e.shown}`);
+		for (const note of r.back) console.log(`  ${note}`);
 		for (const e of r.each) {
-			console.log(`  ${e.rule} alone: ${e.errors} new errors, ${e.luau} other Luau files${e.again ? `, and a second --fix changes ${e.again} files` : ""}`);
-			const sum = guilty.get(e.rule) ?? { errors: 0, luau: 0, again: 0 };
-			for (const what of ["errors", "luau", "again"]) if (e[what]) sum[what]++;
+			console.log(`  ${e.rule} alone: ${e.errors} new errors, ${e.back} files taken back, ${e.luau} other Luau files${e.again ? `, and a second --fix changes ${e.again} files` : ""}`);
+			const sum = guilty.get(e.rule) ?? { errors: 0, back: 0, luau: 0, again: 0 };
+			for (const what of ["errors", "back", "luau", "again"]) if (e[what]) sum[what]++;
 			guilty.set(e.rule, sum);
 		}
 		fs.writeFileSync(path.join(shelf, `${p.repo.replace("/", ".")}.diff`), r.text);
@@ -217,10 +223,10 @@ for (const p of JSON.parse(fs.readFileSync(path.join(root, "golden/public.json")
 		console.log(`not run      ${p.repo}: ${String(e.message ?? e).split("\n")[0]}`);
 	}
 }
-console.log(`\n${total.projects} projects, of which ${total.builds} build: ${total.files} files changed. New errors in ${total.errors}, other Luau in ${total.luau}, a second --fix changes something in ${total.again}`);
+console.log(`\n${total.projects} projects, of which ${total.builds} build: ${total.files} files changed. New errors in ${total.errors}, fixes taken back in ${total.back}, other Luau in ${total.luau}, a second --fix changes something in ${total.again}`);
 console.log("\nProblems that --fix took away:");
 for (const [rule, times] of [...gone].sort((a, b) => b[1] - a[1])) {
 	const g = guilty.get(rule);
-	console.log(`${String(times).padStart(7)}  ${rule}${g ? `: alone, new errors in ${g.errors} projects, other Luau in ${g.luau}, not done in ${g.again}` : ""}`);
+	console.log(`${String(times).padStart(7)}  ${rule}${g ? `: alone, new errors in ${g.errors} projects, fixes taken back in ${g.back}, other Luau in ${g.luau}, not done in ${g.again}` : ""}`);
 }
-process.exitCode = total.errors || total.again ? 1 : 0;
+process.exitCode = total.errors || total.back || total.again ? 1 : 0;

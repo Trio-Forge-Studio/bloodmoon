@@ -143,6 +143,13 @@ Bloodmoon refuses those.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
+- On purpose: with `incremental` or `composite`, Bloodmoon does not write the `.rbxtsc.tsbuildinfo` file in
+  which roblox-ts keeps what it knows of its last build. When there is one and Bloodmoon changes the
+  output, it puts something in it that makes roblox-ts build everything once and write it again:
+  otherwise roblox-ts could leave Luau of a text that is no longer there. You can go back and forth.
+- On purpose: with `declarationMap` and a transformer such as Flamework, the `.d.ts.map` files lead to the
+  lines of your source. Those of roblox-ts lead to lines of the text it has after the transformer, which
+  is in no file. Without a transformer the maps are the same.
 - Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
   `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 - On purpose: with Flamework, roblox-ts makes only the edited files and those that import them, in watch

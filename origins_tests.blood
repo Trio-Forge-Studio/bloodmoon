@@ -1,0 +1,73 @@
+namespace bloodmoon
+
+/// The next number of a source map, from `at` on.
+priv fn number(text: str, mut at: u64) -> i64 {
+    let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let value: i64 = 0
+    let by: i64 = 1
+    loop {
+        let digit = (digits.find(text[at..at + 1]) ?? 0).to_i64()
+        at += 1
+        value += digit % 32 * by
+        by *= 32
+        if digit < 32 { break }
+    }
+    if value % 2 == 1 { -(value / 2) } else { value / 2 }
+}
+
+/// The word at a place of `lines`, or "".
+priv fn word_at(lines: Vec<str>, line: i64, column: i64) -> str {
+    let text = lines.get_cloned(line.to_u64()) ?? ""
+    let at = column.to_u64()
+    let to = at
+    while to < text.len() && syntax.is_word_part(text.byte(to)) { to += 1 }
+    if at < to { text[at..to].clone() } else { "" }
+}
+
+/// What the map `map` of the declarations `made` leads to in `source` that is another word there.
+priv fn astray(map: str, made: str, source: str) -> Vec<str> {
+    let start = (map.find("\"mappings\":\"") ?? 0) + 12
+    let mappings = map[start..map.find_from("\"", start) ?? map.len()].clone()
+    let there = source.split("\n")
+    let out: Vec<str> = []
+    let line: i64 = 0
+    let column: i64 = 0
+    let lines = mappings.split(";")
+    for i in 0..lines.len() {
+        let here: i64 = 0
+        for part in lines[i].split(",") {
+            if part == "" { continue }
+            let at: u64 = 0
+            here += number(part, mut at)
+            let _ = number(part, mut at)
+            line += number(part, mut at)
+            column += number(part, mut at)
+            let word = word_at(made.split("\n"), i.to_i64(), here)
+            let from = word_at(there, line, column)
+            if word != "" && word != from { out.push("$word is $from at ${line + 1}:$column") }
+        }
+    }
+    out
+}
+
+test "the maps of declarations lead to what the user wrote, not to what a transformer made of it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fixture = Fixture { files: listing("golden/projects/flamework/project")?, args: "", shared: installed()? }
+        let config = "{ \"extends\": \"./tsconfig.base.json\", \"compilerOptions\": { \"rootDir\": \"src\", \"outDir\": \"out\", \"declaration\": true, \"declarationMap\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"bloodmoon\" }] } }"
+        let done = fixture.build([("tsconfig.json", config)])?
+        assert done.wrong == ""
+        let looked: u64 = 0
+        for f in done.made {
+            if !f.0.ends_with(".d.ts.map") { continue }
+            let stem = f.0["out/".len()..f.0.len() - ".d.ts.map".len()].clone()
+            let made = for g in done.made { if g.0 == "out/$stem.d.ts" { break g.1.clone() } } else { "" }
+            let source = for g in fixture.files { if g.0 == "src/$stem.ts" { break g.1.clone() } } else { "" }
+            assert made != "" && source != ""
+            let wrong = astray(f.1, made, source)
+            if wrong.len() > 0 { std.sys.Stdio.eprintln("$stem: ${std.text.join(wrong, ", ")}") }
+            assert wrong.len() == 0
+            looked += 1
+        }
+        assert looked == 7
+    }
+}
