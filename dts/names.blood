@@ -44,7 +44,11 @@ pub fn Writer.spelled_out(mut w: Writer, a: syntax.Ast, id: u32, sym: u32) {
         if !w.report_unnamed(a, sym) { w.refuse("it names `${w.c.b.syms[sym].name}`, which nothing else can name") }
         return
     }
-    let ty = w.c.type_node(a, id)
+    w.said_at(a, id, w.c.type_node(a, id))
+}
+
+/// Writes the type `ty` in the place of the node `id`, in parentheses where that asks for them.
+pub fn Writer.said_at(mut w: Writer, a: syntax.Ast, id: u32, ty: u32) {
     match a.nodes[a.parent(id)].data {
         .TArray(_) | .TElem { opt: true, name: "", .. } => w.operand(a, ty, true)
         .TIndex { object, .. } if object == id => w.operand(a, ty, true)
@@ -59,7 +63,7 @@ pub fn Writer.spelled_out(mut w: Writer, a: syntax.Ast, id: u32, sym: u32) {
 pub fn Writer.need_name(mut w: Writer, a: syntax.Ast, s: u32, name: str) { let _ = w.needed.insert("${home_of(a, s)}:$name") }
 
 /// The symbol a name in the source uses: the import, for one that is imported.
-pub fn Writer.used_by(w: Writer, id: u32) -> u32 { if w.copies { check.NO_SYM } else { w.c.b.uses.lookup(id) ?? w.c.b.of[id] } }
+pub fn Writer.used_by(w: Writer, id: u32) -> u32 { if w.copies { check.NO_SYM } else { w.c.b.uses.lookup(id) ?? w.c.b.ways.lookup(id) ?? w.c.b.of[id] } }
 
 /// The first name of `A.B.C`.
 pub fn first_name(a: syntax.Ast, id: u32) -> u32 {
@@ -123,7 +127,10 @@ pub fn Writer.name_of(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meanin
 
 /// TypeScript looks from the inside out, and in the file prefers any import that leads to the
 /// name, the first one first.
-priv fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> {
+pub fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning) -> Option<str> { w.find_path(a, sym, what, false) }
+
+/// The same, for a namespace on the way to something that it `holds`.
+priv fn Writer.find_path(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Meaning, holds: bool) -> Option<str> {
     let name = w.c.b.syms[sym].name.clone()
     let decl = w.c.b.syms[sym].decls[0]
     let home = w.c.b.syms[sym].home
@@ -148,9 +155,8 @@ priv fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
         .Type => w.c.b.files[w.file].types.clone()
         .Space => w.c.b.files[w.file].spaces.clone()
     }
-    for other in scope.keys_view() {
+    for other in w.imports_in(a, scope) {
         let near = scope.lookup(other) ?? check.NO_SYM
-        if !(w.c.b.syms[near].kind is .Import | .ImportAlias) { continue }
         if w.meant(near, what) == sym {
             w.need(a, near)
             return .Some(other.clone())
@@ -161,18 +167,18 @@ priv fn Writer.find_name(mut w: Writer, a: syntax.Ast, sym: u32, what: check.Mea
         }
         let whole = w.meant(near, .Space)
         if whole == check.NO_SYM { continue }
+        // Its file may export it by another name.
+        if home == check.NO_SYM && w.renamed(a, whole, sym, holds) is .Some(there) {
+            w.need(a, near)
+            return .Some("$other.$there")
+        }
         if w.c.b.member_of(whole, name, what) == .Some(sym) {
             w.need(a, near)
             return .Some("$other.$name")
         }
-        // Its file may export it by another name.
-        if home == check.NO_SYM && w.renamed(a, whole, sym) is .Some(there) {
-            w.need(a, near)
-            return .Some("$other.$there")
-        }
     }
     if home != check.NO_SYM {
-        let .Some(outer) = w.find_name(a, home, .Space) else { return .None }
+        let .Some(outer) = w.find_path(a, home, .Space, true) else { return .None }
         return .Some("$outer.$name")
     }
     if !scope.contains(name) && w.c.b.globals.look(name, what) == .Some(sym) { .Some(name) } else { .None }

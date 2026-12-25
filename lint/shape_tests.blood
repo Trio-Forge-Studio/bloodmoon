@@ -135,6 +135,43 @@ test "a class can say what it implements, in any order" {
     assert found_by("class $$N implements B, E { }", code) == "class C extends D implements E, B {} N=C loose"
 }
 
+test "a class and its members can say their decorators, in any order" {
+    let code = "@A({ b: 1 }) class C {}\n@D @A() class E {}\n@A class F {}\nclass G {}\n@H.A() export class I {}"
+    assert found_by("@A($$$$$$) class $$_ { }", code) == "@A({ b: 1 }) class C {}\n@D @A() class E {} loose"
+    assert found_by("@A() @D class $$_ { }", code) == "@D @A() class E {}"
+    assert found_by("@A class $$N { }", code) == "@A class F {} N=F"
+    assert found_by("@$$D() class $$_ { }", code) == "@D @A() class E {} D=A loose\n@H.A() export class I {} D=H.A loose"
+    assert found_by("class G { }", code) == "class G {}" && found_by("class F { }", code) == "@A class F {} loose"
+    let members = "class A { @b() @c() d() {} @e f = 1; }\nclass G { d() {} f = 1; }\nclass H { @c() private i() {} }"
+    assert found_by("class $$_ { @c() $$M() { } }", members) == "class A { @b() @c() d() {} @e f = 1; } M=d loose\nclass H { @c() private i() {} } M=i loose"
+    assert found_by("class $$_ { @e $$F; }", members) == "class A { @b() @c() d() {} @e f = 1; } F=f loose"
+    assert found_by("class $$_ { d() { } }", members) == "class A { @b() @c() d() {} @e f = 1; } loose\nclass G { d() {} f = 1; } loose"
+}
+
+test "a hole leaves an item to the one that needs it" {
+    assert found_by("class $$_ { $$M() { } destroy() { } }", "class A { destroy() {} b() {} }\nclass B { b() {} destroy() {} }\nclass C { destroy() {} }") == "class A { destroy() {} b() {} } M=b\nclass B { b() {} destroy() {} } M=b"
+    assert found_by("{ $$K: $$X, b: 2 }", "f({ b: 2, a: 1 }); f({ a: 1, b: 2 }); f({ b: 2, a: 1, c: 1 });") == "{ b: 2, a: 1 } K=a X=1\n{ a: 1, b: 2 } K=a X=1"
+    assert found_by("class $$_ implements $$I, B { }", "class A implements B, C {}\nclass D implements C, B {}\nclass E implements B {}") == "class A implements B, C {} I=C\nclass D implements C, B {} I=C"
+    assert found_by("@$$D() @Component() class $$_ { }", "@Component() @Tag() class A {}\n@Tag() @Component() class B {}") == "@Component() @Tag() class A {} D=Tag\n@Tag() @Component() class B {} D=Tag"
+    // The first in the order of the code that leaves one for all others.
+    assert found_by("class $$_ { $$M() { } $$N() { } z() { } }", "class A { z() {} y() {} x() {} w() {} }") == "class A { z() {} y() {} x() {} w() {} } M=y N=x loose"
+    // What stands for a hole in one has to be in the other as well.
+    assert found_by("class $$_ { $$A() { $$X(); } $$B() { $$X(1); } }", "class C { a() { p(); } b() { q(); } c() { q(1); } }") == "class C { a() { p(); } b() { q(); } c() { q(1); } } A=b X=q B=c loose"
+    assert found_by("class $$_ { $$A() { $$X(); } $$B() { $$X(1); } }", "class C { a() { p(); } b() { q(); } c() { r(1); } }") == ""
+}
+
+test "many holes in a large class that does not fit" {
+    let code = std.text.join(["m$i() { m${i + 1}(); }" for i in 0..200], " ")
+    let one = "class A { $code }"
+    for members in [
+        "$$A() { $$X(); } $$B() { $$X(); } $$C() { $$X(); } $$D() { $$X(); } $$E() { $$X(); } $$F() { $$X(); }",
+        "$$A() { $$_(); } $$B() { $$_(); } $$C() { $$_(); } $$D() { $$_(); } $$E() { $$X(); } $$F() { $$X(); }",
+        "$$A() { $$X(); } $$X() { $$Y(); } $$Y() { $$Z(); } $$Z() { $$A(); }",
+        "$$A() { $$_(); } $$B() { $$_(); } $$C() { $$_(); } $$D() { $$_(); } $$E() { $$_(); } $$F() { }",
+        "$$A() { $$_(); } $$B() { $$_(); } $$C() { $$_(); } $$D() { $$_(); } $$E() { m7(); } $$F() { m7(); }"
+    ] { assert found_by("class $$_ { $members }", one) == "" }
+}
+
 test "literals of a type are no expressions" {
     assert found_by("true", "let a: true = true; f(true);") == "true\ntrue"
     assert found_by("this", "function f(this: void) { return this; }") == "this"

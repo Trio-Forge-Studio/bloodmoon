@@ -194,7 +194,8 @@ pub fn tells_apart(a: syntax.Ast, expr: u32) -> bool {
 /// `as_sig` when a function among them looks for its parameters.
 pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: Option<u32>, as_sig: bool) -> Option<u32> {
     let .Some(w) = wanted else { return .None }
-    let whole = c.literal_wants(a, props, w, as_sig)
+    let found = c.literal_wants(a, props, w, as_sig)
+    let whole = found.ty
     if c.t.is_any(whole) { return .None }
     if !c.t.is_union(whole) {
         // To TypeScript, `T | undefined` is a union some member of which has none of them.
@@ -226,7 +227,7 @@ pub fn Checker.literal_target(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wa
         names.push(move name)
     }
     // What it leaves out must be optional.
-    for name in c.optional_names(a, whole) {
+    for name in found.lacking ?? c.optional_names(a, whole) {
         if !there.contains(name) && c.is_discriminant(a, whole, name) {
             names.push(name.clone())
             types.push(UNDEFINED)
@@ -321,19 +322,28 @@ priv fn Checker.leaves_out(mut c: Checker, a: syntax.Ast, keys: u32, key: u32) -
     }
 }
 
-/// The properties that every object in the union `ty` has, and one of them as optional.
+/// The properties that every object in the union `ty` has, and one of them as optional. One that nothing can
+/// be does not count; that is only asked where it matters, as there may be very many.
 priv fn Checker.optional_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<str> {
     let out: Vec<str> = []
     let parts = [p for p in c.t.parts(ty) if !c.t.is_primitive(p)]
-    if parts.len() == 0 { return out }
-    for p in c.all_props(a, parts[0]) {
+    let start: u64 = 0
+    while start < parts.len() && c.clash_of(a, parts[start]) is .Some(_) { start += 1 }
+    if start == parts.len() { return out }
+    // What is no intersection is surely something, and the quickest to tell.
+    let order = [i for i in start + 1..parts.len() if !(c.t.kinds[parts[i]] is .Inter(_))]
+    for i in start + 1..parts.len() {
+        if c.t.kinds[parts[i]] is .Inter(_) { order.push(i) }
+    }
+    for p in c.all_props(a, parts[start]) {
         let opt = p.opt
-        let every = for i in 1..parts.len() {
+        let every = for i in order {
             let .Some(q) = c.prop(a, parts[i], p.name) else {
+                if c.clash_of(a, parts[i]) is .Some(_) { continue }
                 c.meet_text(p.name)
                 break false
             }
-            opt = opt || q.opt
+            if q.opt && !opt { opt = c.clash_of(a, parts[i]) is .None }
         } else {
             true
         }

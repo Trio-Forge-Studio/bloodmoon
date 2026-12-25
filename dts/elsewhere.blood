@@ -1,0 +1,163 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Types that were written in another file and use names this one does not have: `typeof x`, and
+// the names of members that are symbols, as in `[key]: number`.
+
+/// Whether the `typeof` at `id`, maybe in parentheses, uses a name that means something else here.
+pub fn Writer.is_foreign_query(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    let .TTypeof { expr, .. } = a.nodes[at].data else { return false }
+    if w.copies { return false }
+    let first = first_name(a, expr)
+    if !(a.nodes[first].data is .Ident(_)) { return false }
+    if a.file_of(at) == w.file {
+        // What a namespace of this file declares has no name outside it.
+        let sym = w.c.b.of[first]
+        if !w.is_made || sym == check.NO_SYM || w.c.b.syms[sym].decls.len() == 0 { return false }
+        let body = home_of(a, w.c.b.syms[sym].decls[0])
+        if !(a.nodes[a.parent(body)].data is .Namespace { .. }) { return false }
+        if w.c.b.syms[sym].home == check.NO_SYM { return !w.bodies.contains(body) }
+    }
+    !w.means_same(a, first, .Value)
+}
+
+/// The same, where it has no other name here either.
+pub fn Writer.is_unnamed_query(mut w: Writer, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    let .TTypeof { expr, .. } = a.nodes[at].data else { return false }
+    w.is_foreign_query(a, at) && w.other_name(a, expr) is .None
+}
+
+/// Writes the `typeof` at `id`, whose name means something else here: by another name, or as the
+/// type it comes to.
+pub fn Writer.foreign_query(mut w: Writer, a: syntax.Ast, id: u32, expr: u32, args: Vec<u32>) {
+    if w.other_name(a, expr) is .Some(name) {
+        w.put("typeof $name")
+        w.type_args(a, args)
+        return
+    }
+    let ty = w.c.type_node(a, id)
+    w.said_at(a, id, ty)
+}
+
+/// What this file can call the value that `expr` names in another file.
+priv fn Writer.other_name(mut w: Writer, a: syntax.Ast, expr: u32) -> Option<str> {
+    let sym = w.entity_sym(a, expr)
+    if sym == check.NO_SYM { return .None }
+    let s = w.c.b.syms[sym].clone()
+    if s.kind is .EnumMember {
+        let .Member { object, name, .. } = a.nodes[expr].data else { return .None }
+        let .Some(outer) = w.other_name(a, object) else { return .None }
+        return .Some("$outer.$name")
+    }
+    if w.find_name(a, sym, .Value) is .Some(name) { return .Some(name) }
+    // A variable that only a list exports is none that TypeScript looks for in its file.
+    if s.kind is .Const | .Let && !s.exported { return .None }
+    w.reach(a, sym, .Value)
+}
+
+/// What `keyof` or an index in brackets is about. In a type it repeats, TypeScript leaves out
+/// parentheses around what is only a name or such a type itself.
+pub fn Writer.bare_operand(w: Writer, a: syntax.Ast, id: u32) -> u32 {
+    if !w.is_made || w.copies { return id }
+    let at = id
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    if a.nodes[at].data is .TName { .. } | .TQualified { .. } | .TTypeof { .. } | .TIndex { .. } | .TKeyof(_) { at } else { id }
+}
+
+/// What `A.B.c` names, when all before the last name is a namespace or an enum.
+priv fn Writer.entity_sym(w: Writer, a: syntax.Ast, id: u32) -> u32 {
+    let .Member { object, name, .. } = a.nodes[id].data else {
+        let sym = w.c.b.of[id]
+        if sym == check.NO_SYM || !(w.c.b.syms[sym].kind is .Import | .ImportAlias) { return sym }
+        return w.meant(sym, .Value)
+    }
+    let first = a.nodes[object].data is .Ident(_)
+    let outer = if first && w.c.b.of[object] != check.NO_SYM && w.c.b.syms[w.c.b.of[object]].kind is .Import | .ImportAlias { w.meant(w.c.b.of[object], .Space) } else { w.entity_sym(a, object) }
+    w.c.b.member_of(outer, name, .Value) ?? check.NO_SYM
+}
+
+/// The name in brackets of a property that the symbol of its own `ty` names, where the property is
+/// declared with the name `expr`. TypeScript looks from there for what the symbol is called, but
+/// asks that the first name in `expr` means something here, whatever that is.
+pub fn Writer.symbol_key(mut w: Writer, a: syntax.Ast, expr: u32, ty: u32) -> str {
+    let first = first_name(a, expr)
+    if a.nodes[first].data is .Ident(_) {
+        if w.seen(a, first) is .Some(near) { w.need(a, near) } else { w.report_absent(a, first) }
+    }
+    let .UniqueSym { decl, .. } = w.c.t.kinds[ty].clone() else { return "[${a.text(expr)}]" }
+    if a.nodes[decl].data is .Decl { name, .. } && w.c.b.of[name] != check.NO_SYM {
+        let sym = w.c.b.of[name]
+        return "[${w.name_there(a, expr, sym) ?? w.c.b.syms[sym].name.clone()}]"
+    }
+    "[${plain_access(a, expr)}]"
+}
+
+/// What `sym` is called where `at` stands, which may be in another file.
+priv fn Writer.name_there(mut w: Writer, a: syntax.Ast, at: u32, sym: u32) -> Option<str> {
+    let file = w.file
+    let spaces: Vec<u32> = []
+    let bodies: Vec<u32> = []
+    let up = a.parent(at)
+    let body = up
+    while !(a.nodes[up].data is .File(_)) && a.parent(up) != up {
+        if a.nodes[up].data is .Block(_) { body = up }
+        if a.nodes[up].data is .Namespace { name, .. } {
+            spaces.push(w.c.b.of[name])
+            bodies.push(body)
+        }
+        up = a.parent(up)
+    }
+    spaces.reverse()
+    bodies.reverse()
+    w.file = a.file_of(at)
+    let outer_spaces = std.mem.replace(mut w.spaces, spaces)
+    let outer_bodies = std.mem.replace(mut w.bodies, bodies)
+    let found = w.find_name(a, sym, .Value)
+    w.spaces = outer_spaces
+    w.bodies = outer_bodies
+    w.file = file
+    found
+}
+
+/// `a.b.c` without what stands between its names.
+priv fn plain_access(a: syntax.Ast, id: u32) -> str {
+    let .Member { object, name, .. } = a.nodes[id].data else { return a.text(id).clone() }
+    "${plain_access(a, object)}.$name"
+}
+
+/// The name for the function declared at `func`, whose type is `shape`. None when nothing here can
+/// name it, and it is written as what it takes and gives.
+pub fn Writer.name_of_function(mut w: Writer, a: syntax.Ast, func: u32, shape: check.Shape) -> Option<str> {
+    if w.c.b.of.len().to_u32() <= func { return .None }
+    let .Func { name, .. } = a.nodes[func].data else { return .None }
+    // One that its file gives as the default may have none.
+    let sym = w.c.b.of[name ?? func]
+    if sym == check.NO_SYM { return .None }
+    if w.find_name(a, sym, .Value) is .Some(name) { return .Some(name) }
+    if w.reach(a, sym, .Value) is .Some(name) { return .Some(name) }
+    // One with members is a namespace too, which only has its name.
+    if shape.props.len() == 0 && w.is_never_named(a, sym) { return .None }
+    .Some(w.name_of(a, sym, .Value))
+}
+
+/// Whether `sym` is of a file or a namespace that keeps it, or the namespace around it, to itself.
+priv fn Writer.is_never_named(w: Writer, a: syntax.Ast, sym: u32) -> bool {
+    let s = w.c.b.syms[sym].clone()
+    if s.decls.len() == 0 { return false }
+    for d in s.decls {
+        if s.home == check.NO_SYM && a.nodes[d].data is .Namespace { .. } && a.nodes[s.decls[0]].data is .Func { .. } { return false }
+    }
+    if s.home != check.NO_SYM { return w.is_never_named(a, s.home) }
+    home_of(a, s.decls[0]) != a.files[a.file_of(s.decls[0])].root || w.is_private(a, sym)
+}
+
+/// Whether the accessor `decl` of a type nobody named takes what it gives.
+pub fn Writer.is_even(mut w: Writer, a: syntax.Ast, decl: u32) -> bool {
+    let .Some(taken) = w.c.setter_type(a, decl) else { return true }
+    let .Some(given) = w.c.read_node(a, decl) else { return false }
+    given == taken || w.c.type_node(a, given) == w.c.type_node(a, taken)
+}

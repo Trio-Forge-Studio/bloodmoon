@@ -10,8 +10,14 @@ pub fn Bound.check_extension(mut b: Bound, a: syntax.Ast, spec: u32, file: u32) 
     } else {
         return
     }
+    let rules = a.files[a.file_of(spec)].rules
+    if a.files[a.file_of(spec)].path.ends_with(".d.ts") { return }
     // The name of a folder or of a package can end so too.
-    if !(stem(a.files[file].path) == stem(name)) || a.files[a.file_of(spec)].path.ends_with(".d.ts") { return }
+    if !(stem(a.files[file].path) == stem(name)) {
+        if rules.rewrites_names && ext != ".d.ts" { b.check_rewritten(a, spec, file, false) }
+        return
+    }
+    if rules.rewrites_names && ext != ".d.ts" { return b.check_rewritten(a, spec, file, true) }
     let only_types = match a.nodes[a.parent(spec)].data {
         .Import { type_only, .. } | .ImportRequire { type_only, .. } | .ExportList { type_only, .. } | .ExportAll { type_only, .. } => type_only
         .TImport { .. } => true
@@ -21,7 +27,29 @@ pub fn Bound.check_extension(mut b: Bound, a: syntax.Ast, spec: u32, file: u32) 
     if ext == ".d.ts" {
         b.report(spec, 2846, "A declaration file cannot be imported without 'import type'. Did you mean to import an implementation file '${name[0..name.len() - 5]}' instead?")
     } else {
+        if rules.ts_names { return }
         b.report(spec, 5097, "An import path can only end with a '$ext' extension when 'allowImportingTsExtensions' is enabled.")
+    }
+}
+
+/// Checks a name such as `./a.ts` under `rewriteRelativeImportExtensions`, which makes `./a.js` of
+/// it. `is_exact` says that it names the file `file` with its extension.
+priv fn Bound.check_rewritten(mut b: Bound, a: syntax.Ast, spec: u32, file: u32, is_exact: bool) {
+    // TypeScript passes over these two alone.
+    if a.nodes[a.parent(spec)].data is .ImportRequire { type_only: true, .. } | .ExportAll { type_only: true, name: .None, .. } { return }
+    let name = a.spec_text(spec)
+    let from = a.files[a.file_of(spec)].path.clone()
+    let path = a.files[file].path.clone()
+    let is_near = name.starts_with("./") || name.starts_with("../")
+    if is_near && !is_exact {
+        let near = rojo.relative(rojo.parent(from), path)
+        if !near.starts_with(".") { near = "./$near" }
+        b.report(spec, 2876, "This relative import path is unsafe to rewrite because it looks like a file name, but actually resolves to \"$near\".")
+    } else if is_near && path.ends_with(".d.ts") && rojo.parent(path) != rojo.parent(rojo.join(rojo.parent(from), name)) {
+        b.report(spec, 0, "Bloodmoon does not support `rewriteRelativeImportExtensions` for a file of another project yet")
+    } else if !is_near && is_exact && !path.ends_with(".d.ts") && !(a.files[file].origin is .Package) {
+        let ext = if name.ends_with(".tsx") { ".tsx" } else { ".ts" }
+        b.report(spec, 2877, "This import uses a '$ext' extension to resolve to an input TypeScript file, but will not be rewritten during emit because it is not a relative path.")
     }
 }
 

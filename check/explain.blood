@@ -577,9 +577,10 @@ priv fn Checker.tell_calls(mut c: Checker, a: syntax.Ast, mut say: Say, from: u3
     if built && haves.len() > 0 && !c.ctor_fits(a, haves[0], wants[0]) { return c.tell_ctor(a, mut say, haves[0], wants[0]) }
     // One against one is compared with its type parameters, several without them.
     let lone = haves.len() == 1 && wants.len() == 1
-    let given: Vec<u32> = [if lone { have } else { c.erased(a, have) } for have in haves]
+    let bare = !lone || c.are_makes(a, from, to, haves, wants)
+    let given: Vec<u32> = [if bare { c.erased(a, have) } else { have } for have in haves]
     for want in wants {
-        let target = if lone { want } else { c.erased(a, want) }
+        let target = if bare { c.erased(a, want) } else { c.other_make(a, given[0], want) }
         let met = for have in given {
             if c.sig_fits(a, have, target, false, false) { break true }
         } else {
@@ -642,7 +643,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     let least = c.min_args(a, have)
     if !c.has_rest(want) && least > count { return c.add_line(a, mut say, 2849, "Target signature provides too few arguments. Expected $least or more, but got $count.") }
     let mine = have
-    if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params { mine = c.sig_for(a, mine, want, .None) }
+    if c.is_fitted(mine, want) { mine = c.sig_for(a, mine, want, .None) }
     let strict = !callback && !c.loose_params && !c.is_method_sig(a, want)
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
         if !c.fits_told(a, other, this) && (strict || !c.fits_told(a, this, other)) {
@@ -662,6 +663,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         if s == t { continue }
         let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
         let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
+        if outer is .Some(_) && (c.was_open(a, mine, i) || c.was_open(a, want, i)) { outer = .None }
         if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
