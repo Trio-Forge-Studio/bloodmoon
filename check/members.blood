@@ -450,6 +450,12 @@ priv fn Checker.stands_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } { c.base_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
 }
 
+/// Whether the part `ty` of a union waits for a type parameter and can be nothing at all, as
+/// `Extract<5, T>` where `T` is text: a member of the union is not asked of it.
+priv fn Checker.is_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } && c.base_bound(a, ty) is .Some(b) && b == NEVER
+}
+
 /// The property `name` of `ty`, which is not nullish.
 pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.prop_for(a, ty, name, ty) }
 
@@ -515,6 +521,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
             let apart = false
             for i in items {
                 let .Some(p) = c.prop_for(a, i, name, i) else {
+                    if c.is_nothing(a, i) { continue }
                     c.meet_text(name)
                     let .Some(ty) = c.missing_prop(a, i, name) else { return .None }
                     types.push(ty)
@@ -621,6 +628,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
                 let whole = p.clone()
                 let shared = for other in items {
                     let .Some(q) = c.has_prop(a, other, p.name) else {
+                        if c.is_nothing(a, other) { continue }
                         c.meet_text(p.name)
                         break false
                     }
@@ -673,6 +681,7 @@ priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, 
             let whole: Option<Prop> = .None
             for i in items {
                 let .Some(p) = c.has_prop(a, i, name) else {
+                    if c.is_nothing(a, i) { continue }
                     c.meet_text(name)
                     return .None
                 }
