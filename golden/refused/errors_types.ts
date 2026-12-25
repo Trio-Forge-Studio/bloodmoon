@@ -63,7 +63,7 @@ declare const v: void; v.x; v + 1; export {};
 declare const o: { a: number, b?: string }; assert(o.b).foo; export {};
 declare const nums: Array<number>; nums.clear().foo; export {};
 const x = (function* () { yield 1; })().next().value.foo; export {};
-export {}; class C { [this.x] = 1; } // differs: the member of `this`, whose class waits for the name
+export {}; class C { [this.x] = 1; }
 export {}; class C extends null {}
 export {}; class C extends null { constructor() { super(); } }
 export {}; class C implements "a" {}

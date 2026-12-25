@@ -62,6 +62,27 @@ pub fn Checker.no_overload_decorator(mut c: Checker, a: syntax.Ast, node: u32) {
     c.report_over(node, .Some((at, at + 1)), 1249, "A decorator can only decorate a method implementation, not an overload.")
 }
 
+/// Reports `this` in the value of a static field of a decorated class, where it is not the class yet.
+pub fn Checker.in_decorated(mut c: Checker, a: syntax.Ast, id: u32) {
+    let at = id
+    loop {
+        let from = at
+        at = a.parent(at)
+        if at == from { return }
+        match a.nodes[at].data {
+            .Func { kind: .Arrow, .. } => {}
+            .CField { init: .Some(e), mods, .. } => {
+                if !mods.is_static || e != from || has_newer(a, at) { return }
+                let .Class { decorators, .. } = a.nodes[a.parent(at)].data else { return }
+                if a.list(decorators).len() > 0 { c.report(id, 2816, "Cannot use 'this' in a static property initializer of a decorated class.") }
+                return
+            }
+            .Func { .. } | .StaticBlock(_) | .CField { .. } | .CMethod { .. } | .Namespace { .. } | .Enum { .. } => { return }
+            _ => {}
+        }
+    }
+}
+
 /// Checks the decorators of a field, a method or an accessor.
 pub fn Checker.member_decorators(mut c: Checker, a: syntax.Ast, m: u32) {
     if has_newer(a, m) { return c.newer_decorators(a, m) }

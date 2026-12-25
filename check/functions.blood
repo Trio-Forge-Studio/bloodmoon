@@ -1050,7 +1050,7 @@ priv fn Checker.body(mut c: Checker, a: syntax.Ast, sig: u32) {
     let _ = c.done.insert(func)
     c.f.running.push(sig)
     c.bind_params(a, sig)
-    let whole: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { .None }
+    let whole: Option<u32> = if ret is .Some(_) { .Some(c.t.sigs[sig].ret) } else { c.setter_takes(a, func) }
     if ret is .Some(r) { c.check_return_type(a, func, r, c.t.sigs[sig].ret) } else { let _ = c.outer_return(a, func, VOID) }
     let declared = c.inner_return(a, func, whole)
     let wanted = c.wanted_return(a, sig)
@@ -1200,12 +1200,6 @@ pub fn Checker.return_statement(mut c: Checker, a: syntax.Ast, id: u32, expr: Op
     }
     let declared = c.funcs[top - 1].declared
     if c.f.sigs.lookup(c.funcs[top - 1].func) is .Some(sig) { let _ = c.ret_of(a, sig) }
-    // A getter that does not say what it gives gives what its setter takes.
-    let running = c.funcs[top - 1].func
-    if declared is .None && c.is_getter(a, running) && a.nodes[running].data is .Func { ret: .None, .. } {
-        let member = if a.nodes[a.parent(running)].data is .Accessor { .. } { a.parent(running) } else { a.parent(a.parent(running)) }
-        if c.setter_type(a, member) is .Some(ty) { declared = .Some(c.type_node(a, ty)) }
-    }
     if expr is .Some(e) {
         let func = c.funcs[top - 1].func
         if is_setter(a, func) {
@@ -1298,6 +1292,8 @@ pub fn Checker.this_type(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 /// property of, or the object it is assigned to a property of.
 priv fn Checker.written_this(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
     let up = a.parent(func)
+    // roblox-ts refuses a getter or setter of an object, whatever it does.
+    if a.nodes[up].data is .Refused { .. } && a.is_getter(a.parent(up)) is .Some(_) { return .Some(c.f.literal_ty.lookup(a.parent(a.parent(up))) ?? ANY) }
     if a.nodes[up].data is .Prop { .. } | .MethodDef { .. } {
         let literal = a.parent(up)
         // `ThisType<T>`, here or around.

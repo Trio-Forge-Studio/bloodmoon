@@ -48,6 +48,6 @@ class C extends B { constructor() { const x = { [super()]: 1 }; } }
 class C extends B { constructor() { super(); const x = { [super.m()]: 1 }; print(x); } }
 class C extends B { foo = { [super.m()]: 1 }; }
 class C { m() { const x = { [sc("a")]: this }; print(x); } }
-class C { [this.x] = 1; x = "a"; } // differs: a second problem of the name
+class C { [this.x] = 1; x = "a"; }
 class C { m() { const x = { [this.n()]: 1 }; print(x); } n() { return "a"; } }
-class C { m() { class D { [this.n()] = 1; } } n() { return "a"; } } // differs: a second problem of the name
+class C { m() { class D { [this.n()] = 1; } } n() { return "a"; } }

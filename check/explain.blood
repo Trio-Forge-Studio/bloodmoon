@@ -224,7 +224,10 @@ priv fn Checker.tell_pair(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32
         let fits = if bound is .Some(b) { c.assignable(a, source, b) || c.assignable(a, from, b) } else { false }
         if fits && bound is .Some(b) {
             let own = if c.assignable(a, source, b) { given.clone() } else { shown.0.clone() }
-            c.add_line(a, mut say, 5075, "'$own' is assignable to the constraint of type '$wanted', but '$wanted' could be instantiated with a different subtype of constraint '${c.shown_near(a, b)}'.")
+            // The name of a type that does not exist is said as it is written.
+            let limit = c.shown_near(a, b)
+            if b == ANY && c.t.kinds[to] is .Param { sym, .. } && a.nodes[c.b.syms[sym].decls[0]].data is .TypeParam { bound: .Some(written), .. } { limit = a.text(written) }
+            c.add_line(a, mut say, 5075, "'$own' is assignable to the constraint of type '$wanted', but '$wanted' could be instantiated with a different subtype of constraint '$limit'.")
         } else {
             say.lines = []
             c.add_line(a, mut say, 5082, "'$wanted' could be instantiated with an arbitrary type which could be unrelated to '$given'.")
@@ -456,6 +459,7 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     let is_class = c.t.kinds[from] is .ClassOf { .. }
     if c.t.kinds[to] is .ClassOf { .. } && !is_class && c.function_prop(a, from, "prototype") is .None { missing.push("prototype") }
     for p in c.all_props(a, to) {
+        if is_static(a, p.decl) && is_private_member(a, p.decl) { continue }
         if !p.opt && c.function_prop(a, from, p.name) is .None { missing.push(c.said_name(a, p)) }
     }
     if missing.len() == 0 { return false }
