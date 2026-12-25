@@ -1,0 +1,63 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// What the place of an assignment asks of the value it is given.
+
+/// What the assignment to `left`, which takes `slot`, asks of its value. A property asks for the type
+/// written for it, which has no `undefined` for its `?`; one without a type and a value asks for nothing.
+/// `known` is `left`, or another way to it whose types are known already.
+pub fn Checker.place_want(mut c: Checker, a: syntax.Ast, left: u32, known: u32, slot: u32) -> Option<u32> {
+    let .Assign { op, .. } = a.nodes[a.parent(left)].data else { return .Some(slot) }
+    if op == syntax.Op.Set && is_static_place(a, left) { return .Some(slot) }
+    let object = match a.nodes[known].data {
+        .Member { object, .. } | .Index { object, .. } => object
+        _ => return .Some(slot)
+    }
+    let .Some(name) = c.accessed_name(a, known) else { return .Some(slot) }
+    let .Some(p) = c.lone_prop(a, c.non_null(c.node_ty[object]), name) else { return .Some(slot) }
+    if p.mapped || p.copied || p.undone != 0 { return .Some(slot) }
+    match a.nodes[p.decl].data {
+        .CField { ty: .None, init, .. } => if init is .Some(_) { .Some(slot) } else { .None }
+        .MField { ty: .None, .. } => .None
+        .CField { .. } | .MField { .. } => .Some(if p.opt { p.ty } else { slot })
+        _ => .Some(slot)
+    }
+}
+
+/// The property `name` of `owner`, where all that `owner` is made of have the same one.
+priv fn Checker.lone_prop(mut c: Checker, a: syntax.Ast, owner: u32, name: str) -> Option<Prop> {
+    let items = match c.t.kinds[owner].clone() {
+        .Union(items) | .Inter(items) => items
+        _ => return c.prop(a, owner, name)
+    }
+    let out: Option<Prop> = .None
+    for i in items {
+        let .Some(p) = c.prop(a, i, name) else { continue }
+        if out is .Some(old) && (old.decl != p.decl || old.ty != p.ty) { return .None }
+        out = .Some(p)
+    }
+    out
+}
+
+/// Whether `left` is written as `a.b.c`, `a["b"]` or `a[key]`, from a name on: TypeScript takes the
+/// assignment for a declaration then, and asks for what the place takes.
+priv fn is_static_place(a: syntax.Ast, left: u32) -> bool {
+    match a.nodes[left].data {
+        .Index { object, index, .. } => {
+            // `a[-1]` names a property, but no declaration can.
+            if a.nodes[index].data is .Unary { expr, .. } && a.nodes[expr].data is .Num(_) { return false }
+            is_static_name(a, object)
+        }
+        .Member { .. } => is_static_name(a, left)
+        _ => false
+    }
+}
+
+priv fn is_static_name(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(_) => true
+        .Member { object, name, .. } => !name.starts_with("#") && is_static_name(a, object)
+        .Index { object, index, .. } => a.nodes[index].data is .Str(_) | .TplText(_) | .Num(_) && is_static_name(a, object)
+        _ => false
+    }
+}
