@@ -59,6 +59,27 @@ test "a trace says nothing once someone else writes" {
     assert w.is_torn
 }
 
+test "a trace can go back to what files with code held before the build wrote them" {
+    let state = std.sync.Shared.new_mutex<Trace>(Trace {})
+    defer std.sync.Shared.release_mutex(move state)
+    provide { std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/out")?
+        for name in ["n.json", "n.luau"] {
+            std.sys.write_text("/out/$name", "old")?
+            provide { Traced(state.share()) } {
+                assert std.sys.Fs.read_text("/out/$name")? == "old"
+                put_file("/out/$name", std.bytes.of_str("new"))?
+            }
+            let t = std.sync.Shared.with_mutex(state) { mut t => std.mem.replace(mut t, Trace {}) }
+            assert t.settle(4)
+            assert t.asked.all({ q => q.stands() })
+            t.doubt_own_code()
+            // Luau is no code to the next build.
+            assert t.asked.all({ q => q.stands() }) == (name == "n.luau")
+        }
+    }
+}
+
 test "a way to write that is not followed tears the trace" {
     let state = std.sync.Shared.new_mutex<Trace>(Trace {})
     defer std.sync.Shared.release_mutex(move state)

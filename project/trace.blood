@@ -269,8 +269,7 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
     for i in 0..t.asked.len() {
         let at = rojo.key(rojo.clean(t.asked[i].path))
         if t.asked[i].ask == Ask.Text && t.wrote.lookup(at) is .Some(holds) && holds != "" {
-            if holds != t.asked[i].answer { t.asked[i].stamp = "" }
-            t.asked[i].answer = holds
+            t.now_holds(i, holds)
         } else if around.contains(at) || t.is_under(at, mut known) {
             near.push(i)
         }
@@ -288,12 +287,7 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
                 if !now.1.contains(n) && !around.contains(rojo.key(rojo.join(q.path, n[1..].clone()))) { return false }
             }
         }
-        // What the file showed was of what it held before.
-        if now.0 != q.answer {
-            t.asked[i].stamp = ""
-            if q.ask == Ask.Text && may_be_code(q.path) { t.before.push((i, q.answer.clone())) }
-        }
-        t.asked[i].answer = now.0.clone()
+        t.now_holds(i, now.0)
     }
     for p in [p.clone() for p in t.wrote.keys_view()] {
         let holds = t.wrote.lookup(p) ?? ""
@@ -303,6 +297,16 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
         if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: if ask == Ask.There { "n" } else { holds } }) }
     }
     true
+}
+
+/// Notes `answer` for the question at `i`, once the build has written or removed what it asks about.
+priv fn Trace.now_holds(mut t: Trace, i: u64, answer: str) {
+    let q = t.asked[i].clone()
+    if answer == q.answer { return }
+    // What the file showed was of what it held before.
+    t.asked[i].stamp = ""
+    if q.ask == Ask.Text && may_be_code(q.path) { t.before.push((i, q.answer)) }
+    t.asked[i].answer = answer.clone()
 }
 
 /// Whether a project can read the file at `path` as a part of it.
