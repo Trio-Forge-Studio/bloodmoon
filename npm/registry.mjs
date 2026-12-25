@@ -1,7 +1,8 @@
 // A registry of npm on this machine, which holds only the packages in a folder and asks no other:
 // `const at = await serve("npm/out")`, then `npm install --registry ${at.url}`. It also takes what
 // `npm publish` sends, into its memory: `at.packages` is what it has, `at.trusted` what `npm trust`
-// set, and `at.refuse(name)` says no to a package until `at.allow(name)`.
+// set, and `at.refuse(name)` says no to a package until `at.allow(name)`. After `at.hold(name)` it takes the
+// package, but does not serve what it took until `at.show(name)`, as npm does for some minutes.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -14,6 +15,7 @@ export async function serve(dir) {
 	const sent = new Map();
 	const trusted = new Map();
 	const refused = new Set();
+	const held = new Set();
 	const take = (name, { versions, "dist-tags": tags, _attachments }) => {
 		const has = packages.get(name) ?? { name, "dist-tags": {}, versions: {} };
 		const [version] = Object.keys(versions);
@@ -26,6 +28,7 @@ export async function serve(dir) {
 		packages.set(name, has);
 		return 201;
 	};
+	const shown = name => (held.has(name) ? undefined : packages.get(name));
 	/** Whom a package trusts to publish it: one, as with npm. */
 	const trust = (name, [config]) => {
 		if (!packages.has(name) || trusted.has(name)) return packages.has(name) ? 409 : 404;
@@ -50,7 +53,7 @@ export async function serve(dir) {
 		const file = path.join(dir ?? "", path.basename(wanted));
 		if (dir && wanted.endsWith(".tgz") && fs.existsSync(file)) return answer.end(fs.readFileSync(file));
 		const cut = wanted.lastIndexOf("/");
-		const found = account[wanted] ?? (about && trusted.has(about) ? [trusted.get(about)] : undefined) ?? packages.get(wanted) ?? packages.get(wanted.slice(0, cut))?.versions[wanted.slice(cut + 1)];
+		const found = account[wanted] ?? (about && trusted.has(about) ? [trusted.get(about)] : undefined) ?? shown(wanted) ?? shown(wanted.slice(0, cut))?.versions[wanted.slice(cut + 1)];
 		answer.statusCode = found === undefined ? 404 : 200;
 		answer.setHeader("content-type", "application/json");
 		answer.end(JSON.stringify(found ?? { error: "not found" }));
@@ -65,5 +68,5 @@ export async function serve(dir) {
 		const version = { ...manifest, dist: { tarball: `${url}${file}`, integrity, shasum } };
 		packages.set(manifest.name, { name: manifest.name, "dist-tags": { latest: manifest.version }, versions: { [manifest.version]: version } });
 	}
-	return { url, packages, trusted, refuse: name => refused.add(name), allow: name => refused.delete(name), close: () => server.close() };
+	return { url, packages, trusted, refuse: name => refused.add(name), allow: name => refused.delete(name), hold: name => held.add(name), show: name => held.delete(name), close: () => server.close() };
 }

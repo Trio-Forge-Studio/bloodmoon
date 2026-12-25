@@ -17,6 +17,11 @@ pub struct Held {
     ongoing: Map<str, Ongoing> = Map.new()
     /// What is known of files without reading them.
     pub unread: Unread = Unread {}
+    /// What the last build of a watch asked.
+    pub last: Vec<Asked> = []
+    /// A file to write to when a build of a watch begins, for the clock of the file system. Without
+    /// one, every build reads every file.
+    pub clock: str = ""
     /// How many files the last build made anew, for tests.
     pub anew: u64 = 0
     /// What the build under way has to say of its steps.
@@ -47,7 +52,7 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
     // One that did not come back is lost.
     if h.libraries.any({ l => l.is_out }) { h.libraries = [l.clone() for l in h.libraries if !l.is_out] }
     for i in 0..h.libraries.len() {
-        if h.libraries[i].key != key || !h.libraries[i].asked.all({ q => q.stands() }) { continue }
+        if h.libraries[i].key != key || !h.still(i) { continue }
         h.libraries[i].is_out = true
         return (std.mem.replace(mut h.libraries[i].ast, syntax.Ast.new()), h.libraries[i].loader.clone())
     }
@@ -63,6 +68,17 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
         h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: syntax.Ast.new(), loader: loader.clone(), is_out: true })
     }
     (move ast, move loader)
+}
+
+/// Whether the answers that the library at `at` was read with are still the same.
+pub fn Held.still(mut h: Held, at: u64) -> bool needs { std.sys.Fs } {
+    for q in h.libraries[at].asked {
+        if q.ask == Ask.Text && q.answer.starts_with("=") && h.unread.holds(q.path, q.answer[1..].clone()) { continue }
+        if !q.stands() { return false }
+    }
+    let paths = [q.path.clone() for q in h.libraries[at].asked if q.ask == Ask.Text]
+    for path in paths { h.unread.use(path) }
+    true
 }
 
 /// Takes back the program of the project file at `config`, for the next build. Its first `count`

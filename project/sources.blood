@@ -14,8 +14,9 @@ pub struct Sources {
 }
 
 /// Reads the project in `dir`, a folder or a project file, and all it imports. No transformer
-/// changes it. `changed` has what stands for the text of some files, by path. Nothing is written.
-pub fn read_sources(dir: str, move changed: Map<str, str>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+/// changes it. `changed` has what stands for the text of some files, by path. `aside` is a file that is
+/// nowhere on the disk, its path and its text, which the program has behind its own. Nothing is written.
+pub fn read_sources(dir: str, move changed: Map<str, str>, aside: Option<(str, str)>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let cmd = Command { dir: dir.clone(), is_survey: true }
     let notes = Problems {}
     try {
@@ -37,11 +38,19 @@ pub fn read_sources(dir: str, move changed: Map<str, str>) -> Sources needs { st
         finder.others = behind.others.clone()
         finder.made = move made
         let aliases = [p.pattern.clone() for p in finder.paths]
+        let files = site.config.files.clone()
+        if aside is .Some(one) {
+            site.config.files.push(one.0.clone())
+            changed.insert(one.0.clone(), one.1.clone())
+        }
         let program = read_program(site.config, mut finder, move known.0, move known.1, move changed, false, Trees {}, Leaving {})?
-        Sources { program: move program, dir: site.config.dir.clone(), files: site.config.files.clone(), type_roots: site.config.list("typeRoots"), aliases: move aliases }
+        Sources { program: move program, dir: site.config.dir.clone(), files: move files, type_roots: site.config.list("typeRoots"), aliases: move aliases }
     } catch {
         std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
         std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
         _ => ?
     }
 }
+
+/// The project file that `dir`, a folder or such a file, stands for.
+pub fn project_file(dir: str) -> str needs { std.sys.Fs } fails { Refused } { find_config(Command { dir: dir.clone(), is_survey: true })? }

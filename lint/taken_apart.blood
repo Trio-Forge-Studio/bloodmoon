@@ -1,0 +1,77 @@
+namespace lint
+
+// When a variable that holds a whole `LuaTuple` can take its first value instead. Whoever reads the variable
+// gets another value then. So this is only for names that nothing reads but to ask whether there is something,
+// where the first value was meant.
+
+/// Whether `[name] = ...` can stand for the variable `name`, a declared name without a pattern.
+pub fn Look.takes_first(mut l: Look, a: syntax.Ast, mut c: check.Checker, name: u32) -> bool {
+    l.learn_names(a)
+    for one in l.names.names {
+        if !one.defs.any({ d => d.name == name }) { continue }
+        return one.defs.len() == 1 && l.holds_a_first(a, mut c, one)
+    }
+    false
+}
+
+/// Whether the expression `id` is a variable that gets its first value where it is declared, so that a `[0]` here
+/// would take that apart once more.
+pub fn Look.is_taken_apart(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) -> bool {
+    if !(a.nodes[id].data is .Ident(_)) { return false }
+    l.learn_names(a)
+    let .Some(at) = l.names.uses.find_index({ u => u.id == id }) else { return false }
+    let .Some(name) = l.names.uses[at].name else { return false }
+    let own = l.names.names[name]
+    own.defs.len() == 1 && l.holds_a_first(a, mut c, own)
+}
+
+/// Whether `name` is declared with a `LuaTuple`, and only ever asked whether there is something.
+priv fn Look.holds_a_first(l: Look, a: syntax.Ast, mut c: check.Checker, name: Name) -> bool {
+    let def = name.defs[0]
+    if def.kind != DefKind.Variable { return false }
+    let .Decl { name: whole, init, .. } = a.nodes[def.node].data else { return false }
+    let list = a.parent(def.node)
+    let .Var { mods, .. } = a.nodes[list].data else { return false }
+    if whole != def.name || mods.exported { return false }
+    let held: Option<u32> = match init {
+        .Some(value) => if gives_tuple(mut c, a, value) { loose_type_of(mut c, a, value) } else { .None }
+        .None => match a.nodes[a.parent(list)].data {
+            .ForOf { init: first, expr, .. } if first == list => each_tuple(mut c, a, expr)
+            _ => .None
+        }
+    }
+    let .Some(tuple) = held else { return false }
+    // A condition on a function that is always there is an error.
+    let .Some(first) = first_of_tuple(mut c, a, tuple) else { return false }
+    if c.calls_of(a, first).len() > 0 { return false }
+    name.uses.all { i => l.names.uses[i].how == How.Write { first: true } || l.names.uses[i].how == How.Read && is_just_tested(a, l.names.uses[i].id) }
+}
+
+/// Whether the variable `place`, which gets the `LuaTuple` `tuple`, takes only the first value of it.
+priv fn asks_first(mut c: check.Checker, a: syntax.Ast, place: u32, tuple: u32) -> bool {
+    let wanted = loosely_constrained(mut c, a, c.node_ty[place])
+    let .Some(first) = first_of_tuple(mut c, a, tuple) else { return false }
+    !c.assignable(a, tuple, wanted) && c.assignable(a, first, wanted)
+}
+
+/// The type of the first value of `tuple`. None when that is no list, as the program may call anything `LuaTuple`.
+priv fn first_of_tuple(mut c: check.Checker, a: syntax.Ast, tuple: u32) -> Option<u32> {
+    let whole = c.base_bound(a, tuple) ?? tuple
+    if !is_array_like(mut c, a, whole) { return .None }
+    if c.prop(a, whole, "0") is .Some(p) { return .Some(p.ty) }
+    c.element_type(a, whole)
+}
+
+/// Whether the expression `id` only tells whether there is something.
+priv fn is_just_tested(a: syntax.Ast, id: u32) -> bool {
+    let up = around(a, id)
+    match a.nodes[up].data {
+        .If { cond, .. } | .While { cond, .. } | .Do { cond, .. } | .Cond { cond, .. } | .For { cond: .Some(cond), .. } => bare(a, cond) == id
+        .Unary { op: .Not, .. } | .Eval(_) => true
+        .Binary { op: .Eq | .Ne, left, right } => is_undefined(a, bare(a, if bare(a, left) == id { right } else { left }))
+        .Binary { op: .And | .Or, .. } => is_just_tested(a, up)
+        _ => false
+    }
+}
+
+priv fn is_undefined(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Ident("undefined") }
