@@ -43,6 +43,8 @@ priv struct Orders {
     files: Vec<u64>
     /// By union: its members in order.
     lists: Map<u32, Vec<u32>> = Map.new()
+    /// How many functions are being compared: one can give itself back.
+    deep: u64 = 0
 }
 
 /// `ids` in the order of TypeScript 7.
@@ -228,8 +230,39 @@ priv fn Checker.compare_objects(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o
         return if by == .Equal { c.compare_lists(a, args, held, mut o) } else { by }
     }
     if one is .Mapped { args, .. } && other is .Mapped { args: held, .. } { return c.compare_lists(a, args, held, mut o) }
+    if one is .Object(at) && other is .Object(from) && c.t.shapes[at].decl == 0 && c.t.shapes[from].decl == 0 {
+        let by = c.compare_sigs(a, c.t.shapes[at].calls, c.t.shapes[from].calls, mut o)
+        if by != .Equal { return by }
+    }
     // References come before the others.
     kind_rank(one).cmp(kind_rank(other))
+}
+
+/// Two functions with one declaration, such as the `filter` of two arrays. TypeScript compares what the type parameters around it
+/// stand for. A signature has them in its parts, so the first part that differs says the same.
+priv fn Checker.compare_sigs(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32>, mut o: Orders) -> Ordering {
+    if o.deep > 10 { return .Equal }
+    o.deep += 1
+    let out = c.compare_each_sig(a, x, y, mut o)
+    o.deep -= 1
+    out
+}
+
+priv fn Checker.compare_each_sig(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32>, mut o: Orders) -> Ordering {
+    for i in 0..std.num.min(x.len(), y.len()) {
+        let one = c.t.sigs[x[i]].clone()
+        let other = c.t.sigs[y[i]].clone()
+        if one.node != other.node { continue }
+        for k in 0..std.num.min(one.params.len(), other.params.len()) {
+            if one.params[k].held == LATE || other.params[k].held == LATE { continue }
+            let by = c.sort_two(a, one.params[k].held, other.params[k].held, mut o)
+            if by != .Equal { return by }
+        }
+        if one.pending || other.pending { continue }
+        let by = c.sort_two(a, one.ret, other.ret, mut o)
+        if by != .Equal { return by }
+    }
+    .Equal
 }
 
 /// Arrays and tuples written in an alias that leads back to itself go by where they are written, before all others.
@@ -329,6 +362,9 @@ test "types stand in the order of TypeScript 7, whatever was made first" {
     assert as_sorted("type A = [{ second: 1 }];\ndeclare const x: { third: 1 } | A[0];")? == "{ second: 1 } { third: 1 }"
     // Tuples by their length, then by what they hold.
     assert as_sorted("declare const x: ['b', 'a'] | ['b'] | ['a'];")? == "[\"a\"] [\"b\"] [\"b\", \"a\"]"
+    // The methods of two arrays by what these hold.
+    assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const from: { do: (x: Zed) => void }['do'] | { do: (x: Bee) => void }['do'];\nconst x = from;")? == "(x: Zed) => void (x: Bee) => void"
+    assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ninterface Has<T> { do(x: T): void }\ndeclare const from: Has<Zed> | Has<Bee>;\nconst x = from.do;")? == "(x: Bee) => void (x: Zed) => void"
     // One that leads back to itself before the others.
     assert as_sorted("type Deep = [1, Deep] | ['a', 'a'];\ndeclare const x: Deep;")?.starts_with("[1, ")
 }
