@@ -52,3 +52,9 @@ function f<T extends object>(t: T & { a: string }) { const x: object = t; const 
 function f<T extends Instance>(t: T & { a: Part }) { const x: Instance = t; const y: { a: Part; Name: string } = t; const z: { a: Part; Name: number } = t; const w: Part = t; take(t); }
 declare function vals<V>(r: { [k: string]: V }): V; function f(t: string & { a: 1 }) { const x: 1 = vals(t); }
 declare function keyed<V>(r: { a: V }): V; function f<T extends { a: string }>(t: T & { b: 1 }) { const x: 1 = keyed(t); }
+function f(t: string & {}) { take(t); const x: { b: 1 } = t; const y: { size(): number } = t; const z: {} = t; const w: object = t; const v: string = t; }
+function f(t: number & {}) { take(t); const x: { b: 1 } = t; const y: { b?: 1 } = t; const z: {} = t; const v: 1 = t; }
+function f<T extends string & {}>(t: T & { a: string }) { take(t); const x: { b: 1 } = t; const y: string & {} = t; const z: "a" = t; }
+function f(t: "a" | (string & {})) { take(t); const x: { b: 1 } = t; const y: string = t; const z = t as { b: 1 }; }
+function f(t: (string & {}) & { a: string }) { take(t); const x: { b: 1 } = t; const y: string & {} = t; const z: { a: 1 } = t; }
+function f(v: unknown, s: string & {}) { const x: { b: 1 } = v || s; if (v) { const y: string & {} = v; const z: 1 & {} = v; } }
