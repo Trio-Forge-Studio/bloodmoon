@@ -1,45 +1,48 @@
 namespace check
 
 const NOTHING: u32 = 4294967295
+/// How many nodes share a page.
+const PAGE: u32 = 256
 
-/// A number for some of the nodes of a program, which nearly every expression is asked for. The
-/// program's own nodes have a place each: neighbours in the code are neighbours here, unlike in a
-/// map. The library before them has few such nodes, and those are in a map.
+/// A number for some of the nodes of a program, which nearly every expression is asked for.
+/// Neighbours in the code are neighbours here, unlike in a map. A page takes room once something is
+/// put in it, so a checker that sees some of the files holds little for the others.
 pub struct Row {
-    priv first: u32
-    priv held: Vec<u32>
-    priv others: Map<u32, u32> = Map.new()
+    priv pages: Vec<Vec<u32>> = []
 }
 
-/// For a program of `count` nodes, whose own begin at `first`. None has a number yet.
-pub fn Row.new(first: u32, count: u64) -> Row { Row { first, held: Vec.filled(count - first.to_u64(), NOTHING) } }
-
 pub fn Row.lookup(r: Row, id: u32) -> Option<u32> {
-    if id < r.first { return r.others.lookup(id) }
-    let held = r.held[id - r.first]
+    let at = id / PAGE
+    if at.to_u64() >= r.pages.len() || r.pages[at].len() == 0 { return .None }
+    let held = r.pages[at][id % PAGE]
     if held == NOTHING { .None } else { .Some(held) }
 }
 
 pub fn Row.contains(r: Row, id: u32) -> bool { r.lookup(id) is .Some(_) }
 
 pub fn Row.insert(mut r: Row, id: u32, value: u32) {
-    if id < r.first { r.others.insert(id, value) } else { r.held[id - r.first] = value }
+    let at = id / PAGE
+    while r.pages.len() <= at.to_u64() { r.pages.push([]) }
+    if r.pages[at].len() == 0 { r.pages[at] = Vec.filled(PAGE.to_u64(), NOTHING) }
+    r.pages[at][id % PAGE] = value
 }
 
 pub fn Row.remove(mut r: Row, id: u32) {
-    if id < r.first { let _ = r.others.remove(id) } else { r.held[id - r.first] = NOTHING }
+    if r.contains(id) { r.pages[id / PAGE][id % PAGE] = NOTHING }
 }
 
 test "a row has a number only where one was put" {
-    let r = Row.new(2, 5)
-    for id in [0u32, 1, 2, 4] {
+    let r = Row {}
+    // Two in one page, the ends of two that touch, and one with empty pages before it.
+    for id in [0u32, 1, 255, 256, 5000] {
         assert r.lookup(id) == .None && !r.contains(id)
+        r.remove(id)
         r.insert(id, 0)
-        assert r.lookup(id) == .Some(0) && r.contains(id) && r.lookup(3) == .None
+        assert r.lookup(id) == .Some(0) && r.contains(id) && r.lookup(3) == .None && r.lookup(900) == .None
         r.insert(id, 7 + id)
         assert r.lookup(id) == .Some(7 + id)
     }
     r.remove(1)
-    r.remove(4)
-    assert r.lookup(0) == .Some(7) && r.lookup(1) == .None && r.lookup(2) == .Some(9) && r.lookup(4) == .None
+    r.remove(256)
+    assert r.lookup(0) == .Some(7) && r.lookup(1) == .None && r.lookup(255) == .Some(262) && r.lookup(256) == .None && r.lookup(5000) == .Some(5007)
 }
