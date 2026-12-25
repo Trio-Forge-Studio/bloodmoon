@@ -4,6 +4,8 @@
 
 - Bloodmoon itself runs faster: builds of our benchmark games took 12 to 21 % less processor time on Linux. In watch mode,
   the build after a save looks at far fewer files: 0.68 s instead of 0.82 s for a game of 2,401 files on Windows.
+- On Linux, a build started with `npm run` or `npx` leans on the last one also where `bloodmoon` is installed twice, in the
+  project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
@@ -15,7 +17,8 @@
 - A file that somebody put into a folder the last build made is removed by the next build, as by roblox-ts.
 - `bloodmoon fmt` formats import attributes, `with { … }`, as Prettier does.
 - `bloodmoon lint` takes rules of a project's own, in `lint.own` of `bloodmoon.json`: a piece of code with holes, the types that
-  the holes need, and what to say.
+  the holes need, and what to say. A rule can also ask for what stands around the code or in it, name the files it is for, and
+  bring a fix. `bloodmoon lint --test-rules` tries each rule on the examples you give it.
 - `bloodmoon lint --fix` checks the whole project before it writes, and takes back what would bring a new type error. The fixes
   that broke code in public projects are repaired (`no-inferrable-types`, `no-user-defined-lua-tuple`) or still held back
   (`misleading-lua-tuple-checks`, `no-unnecessary-type-assertion`). Build again after it all the same: it does not see yet what

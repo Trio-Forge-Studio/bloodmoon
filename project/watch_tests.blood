@@ -8,32 +8,38 @@ priv fn write_at(name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoEr
     std.sys.write_text(path, text)?
 }
 
+/// A small game that needs no packages.
+priv fn lay_game() needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_at("package.json", "{ \"name\": \"game\" }")?
+    write_at("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
+    write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
+    for p in ["types", "compiler-types"] { write_at("node_modules/@rbxts/$p/index.d.ts", "")? }
+    write_at("src/globals.d.ts", "interface Array<T> {} interface Boolean {} interface Function {} interface CallableFunction {} interface NewableFunction {} interface IArguments {} interface Number {} interface Object {} interface RegExp {} interface String {}")?
+    write_at("src/a.ts", "export const a = 1;\n")?
+    write_at("src/deep/b.txt", "copied")?
+}
+
 test "a change to what a build read is seen, and none to what it wrote or to packages" {
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
-        write_at("package.json", "{ \"name\": \"game\" }")?
-        write_at("tsconfig.json", "{ \"compilerOptions\": { \"allowSyntheticDefaultImports\": true, \"module\": \"commonjs\", \"moduleResolution\": \"Node\", \"noLib\": true, \"moduleDetection\": \"force\", \"strict\": true, \"target\": \"ESNext\", \"typeRoots\": [\"node_modules/@rbxts\"], \"rootDir\": \"src\", \"outDir\": \"out\" } }")?
-        write_at("default.project.json", "{ \"name\": \"game\", \"tree\": { \"$$className\": \"DataModel\", \"ReplicatedStorage\": { \"rbxts_include\": { \"$$path\": \"include\" }, \"TS\": { \"$$path\": \"out\" } } } }")?
-        for p in ["types", "compiler-types"] { write_at("node_modules/@rbxts/$p/index.d.ts", "")? }
-        write_at("src/globals.d.ts", "interface Array<T> {} interface Boolean {} interface Function {} interface CallableFunction {} interface NewableFunction {} interface IArguments {} interface Number {} interface Object {} interface RegExp {} interface String {}")?
-        write_at("src/a.ts", "export const a = 1;\n")?
-        write_at("src/deep/b.txt", "copied")?
+        lay_game()?
         let held = Held { given: .Some(syntax.Ast.new()), is_kept: true }
         let args: Vec<str> = ["-p", HOME.clone()]
         let built = watched_build(args, "/work", .Plain, mut held)
         assert built.1 == 0
         assert std.sys.Fs.exists("$HOME/out/a.luau")?
-        assert !look(mut built.0, true)
+        let news = News {}
+        assert !look(mut built.0, true, mut news)
         for name in ["out/a.luau", "out/old.luau", "include/Promise.lua", "node_modules/@rbxts/types/index.d.ts", "node_modules/added/index.d.ts"] {
             write_at(name, "changed")?
-            assert !look(mut built.0, true)
+            assert !look(mut built.0, true, mut news)
         }
         for name in ["src/a.ts", "src/new.ts", "src/deep/new.txt", "src/deep/b.txt", "tsconfig.json", "default.project.json", "package.json"] {
             write_at(name, "{ }")?
-            assert look(mut built.0, true)
-            assert !look(mut built.0, true)
+            assert look(mut built.0, true, mut news)
+            assert !look(mut built.0, true, mut news)
         }
         std.sys.Fs.remove("$HOME/src/new.ts")?
-        assert look(mut built.0, true)
+        assert look(mut built.0, true, mut news)
         // A project that cannot be read is watched too.
         let broken = provide { std.sys.Stdio.Capture } {
             let last = watched_build(args, "/work", .Plain, mut held)
@@ -43,7 +49,7 @@ test "a change to what a build read is seen, and none to what it wrote or to pac
         }
         assert broken.1 > 0
         write_at("tsconfig.json", "{ \"compilerOptions\": { } }")?
-        assert look(mut broken.0, true)
+        assert look(mut broken.0, true, mut news)
     }
 }
 
@@ -55,4 +61,81 @@ test "the words for watching" {
         ""
     } catch { Refused { text, .. } => text }
     assert why.contains("usePolling -> watch")
+}
+
+test "only one file written whole makes the wait before a build short" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        for name in ["src/a.ts", "src/b.ts"] { write_at(name, "export {};\n")? }
+        let eyes: Vec<Asked> = []
+        for q in [(Ask.Text, "$HOME/src/a.ts"), (Ask.Text, "$HOME/src/b.ts"), (Ask.Names, "$HOME/src")] {
+            let now = answer_now(q.0, q.1)
+            eyes.push(Asked { ask: q.0, path: q.1.clone(), answer: now.0.clone(), names: now.1.clone() })
+        }
+        let one = News {}
+        assert one.quiet() == QUIET
+        write_at("src/a.ts", "let a")?
+        assert look(mut eyes, true, mut one) && one.quiet() == SHORT
+        // Again, while waiting.
+        write_at("src/a.ts", "let a = 1")?
+        assert look(mut eyes, true, mut one) && one.quiet() == SHORT
+        // Cut to nothing, then written.
+        let cut = News {}
+        write_at("src/a.ts", "")?
+        assert look(mut eyes, true, mut cut) && cut.quiet() == QUIET
+        write_at("src/a.ts", "let a = 2")?
+        assert look(mut eyes, true, mut cut) && cut.quiet() == SHORT
+        // Another comes late, and the first is not forgotten.
+        write_at("src/b.ts", "let b = 1")?
+        assert look(mut eyes, true, mut cut) && cut.quiet() == QUIET
+        write_at("src/b.ts", "let b = 2")?
+        assert look(mut eyes, true, mut cut) && cut.quiet() == QUIET
+        // Gone, and there again.
+        let gone = News {}
+        std.sys.Fs.remove("$HOME/src/a.ts")?
+        assert look(mut eyes, true, mut gone) && gone.quiet() == QUIET
+        write_at("src/a.ts", "let a = 3")?
+        assert look(mut eyes, true, mut gone) && gone.quiet() == QUIET
+        let added = News {}
+        write_at("src/c.ts", "let c")?
+        assert look(mut eyes, true, mut added) && added.quiet() == QUIET
+    }
+}
+
+/// Once `path` is read, the rest of it is written.
+priv struct Half { path: str, whole: str }
+
+priv layer Slow(move half: std.sync.Shared<std.sync.Mutex<Half>>): std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        let held = std.sys.Fs.read(path)?
+        let whole = std.sync.Shared.with_mutex(half) { mut h => if h.path == path { std.mem.take(mut h.whole) } else { "" } }
+        if whole != "" { std.sys.write_text(path, whole)? }
+        held
+    }
+    ..
+}
+
+test "a build begun on half a file is followed by one of the whole" {
+    let half = std.sync.Shared.new_mutex<Half>(Half { path: "$HOME/src/a.ts", whole: "" })
+    defer std.sync.Shared.release_mutex(move half)
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.sys.Stdio.Null, std.tasks.PoolTasks } {
+        provide { Slow(half.share()) } {
+            lay_game()?
+            let held = Held { given: .Some(syntax.Ast.new()), is_kept: true, is_partial: true }
+            let args: Vec<str> = ["-p", HOME.clone()]
+            assert watched_build(args, "/work", .Plain, mut held).1 == 0
+            // The first half compiles, does not, or is nothing.
+            for first in ["export const a = 2;\n", "export const a = ", ""] {
+                let whole = "export const a = 2;\nexport const whole = ${first.len()};\n"
+                write_at("src/a.ts", first)?
+                std.sync.Shared.with_mutex(half) { mut h => { h.whole = whole.clone() } }
+                let begun = watched_build(args, "/work", .Plain, mut held)
+                assert std.sys.Fs.read_text("$HOME/src/a.ts")? == whole
+                let news = News {}
+                assert look(mut begun.0, true, mut news)
+                let last = watched_build(args, "/work", .Plain, mut held)
+                assert last.1 == 0 && !look(mut last.0, true, mut news)
+                assert std.sys.Fs.read_text("$HOME/out/a.luau")?.contains("whole = ${first.len()}")
+            }
+        }
+    }
 }
