@@ -522,7 +522,7 @@ function tests.to_throw_leaves_out_the_place()
 	end)
 	assert(not ok)
 	assert(
-		string.match(message.message, '^expect%(received%)%.never%.toThrow%(%)\n\nThrown value: "boom"\n\n      at .*expect_tests:%d+$'),
+		string.match(message.message, '^expect%(received%)%.never%.toThrow%(%)\n\nThrown value: "boom"\n\n      at .*expect_tests%.luau:%d+$'),
 		message.message
 	)
 	local parted = require("../thrown").parted

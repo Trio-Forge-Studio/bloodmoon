@@ -1,13 +1,10 @@
 -- Asks the stand-ins what Studio was asked, and holds the answers against Studio's own: `questions.luau` and `more.luau` in
 -- `testing/notes/studio/`, and their files in `results/`. A new answer there is tested here without a word more.
 
-local fs = require("@lune/fs")
-local luau = require("@lune/luau")
-
 local classes = require("../roblox/classes")
 local help = require("./roblox_world")
 
-local own = string.match(string.gsub(debug.info(1, "s"), '^%[string "(.*)"%]$', "%1"), "^(.*)[/\\]") or "."
+local own = string.match(host.read("script"), "^(.*)/") or "."
 local NOTES = own .. "/../../notes/studio/"
 local tests = {}
 
@@ -48,7 +45,7 @@ local OTHER: { [string]: { [string]: string } } = {
 
 local function answers(name: string): { string }
 	local lines = {}
-	for _, line in string.split((string.gsub(fs.readFile(`{NOTES}results/{name}.txt`), "\r", "")), "\n") do
+	for _, line in string.split((string.gsub(host.read(`{NOTES}results/{name}.txt`), "\r", "")), "\n") do
 		local text = string.gsub(line, "%s+$", "")
 		if text ~= "" and string.sub(text, 1, 1) ~= "#" then
 			table.insert(lines, text)
@@ -79,8 +76,7 @@ local function ask(name: string): { string }
 	for global, value in language do
 		env[global] = env[global] or value
 	end
-	local code = luau.compile(fs.readFile(`{NOTES}{name}.luau`), { debugLevel = 1 })
-	local work = luau.load(code, { debugName = "=RunScript", environment = env, injectGlobals = false })
+	local work = assert(host.load(host.compile(host.read(`{NOTES}{name}.luau`)), "=RunScript", env))
 	world.on_error = function(thrown)
 		table.insert(said, `threw {tostring(thrown)}`)
 	end
@@ -180,7 +176,7 @@ tests["the events of a character come as in Play mode"] = function()
 	table.insert(seen, "was destroyed")
 
 	local wanted = {}
-	for _, line in string.split((string.gsub(fs.readFile(NOTES .. "results/play-mode.txt"), "\r", "")), "\n") do
+	for _, line in string.split((string.gsub(host.read(NOTES .. "results/play-mode.txt"), "\r", "")), "\n") do
 		if string.match(line, "^health") then
 			break
 		elseif #wanted > 0 or string.match(line, "^set ") then

@@ -35,14 +35,16 @@ step("node", [path.join(here, "build.mjs"), program]);
 step("blood", ["test"]);
 
 fs.writeFileSync(path.join(dir, "job"), "é");
+fs.writeFileSync(path.join(dir, "folder/sub/name.luau"), 'return { read = function() return host.read("job") end }');
 fs.writeFileSync(path.join(dir, "folder/host.luau"), `
+local folder = string.match(host.read("script"), "^(.*)/")
 host.vector({ __index = function(v, k) return if k == "Magnitude" then vector.magnitude(v) else nil end })
 local ok, why = pcall(function() local t = nil :: any; return t.x end)
-host.tell(\`{host.read("job")} {table.concat(host.list(host.read("folder")) :: any, " ")} {vector.create(1, 2, 2).Magnitude} {ok}\`)
+host.tell(\`{require("./sub/name").read()} {table.concat(host.list(folder) :: any, " ")} {vector.create(1, 2, 2).Magnitude} {ok}\`)
 `);
-const first = step(program, [path.join(dir, "folder"), path.join(dir, "job")]);
+const first = step(program, [path.join(dir, "folder/host.luau"), path.join(dir, "job")]);
 if (first.out !== "é host.luau sub/ 3 false") wrong("the program does not say what it should");
-const times = Array.from({ length: 15 }, () => run(program, [path.join(dir, "folder"), path.join(dir, "job")]).ms).sort((a, b) => a - b);
+const times = Array.from({ length: 15 }, () => run(program, [path.join(dir, "folder/host.luau"), path.join(dir, "job")]).ms).sort((a, b) => a - b);
 console.log(`15 runs: ${times[0]} to ${times[14]} ms, the middle one ${times[7]} ms`);
 
 // What it asks for of the system.

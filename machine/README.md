@@ -10,7 +10,8 @@ node machine/try.mjs              # all of it, with times, and which libraries t
 ```
 
 It needs what Bloodmoon needs: Blood, and Clang 16 or newer, named in `BLOOD_CC` or found as `clang`; on Linux also the package
-`libstdc++-dev`. `bloodmoon-luau FOLDER JOB` runs `FOLDER/host.luau`.
+`libstdc++-dev`. `bloodmoon-luau SCRIPT [FILE]` runs a Luau file, which finds what the
+other file says with `host.read("job")`. `require` takes a path from the file that asks: `"./name"`, `"../name"`, and `"@self/name"` in an `init.luau`.
 
 | Where | What |
 |---|---|
