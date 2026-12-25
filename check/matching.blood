@@ -211,16 +211,12 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         m.open.insert(wanted, true)
     }
     if c.is_no_infer(wanted) { return }
+    c.ops.matched += 1
     // It is no `never` that anything could be.
     if given == SILENT { return }
     if c.ops.held.len() > 0 {
         c.fill_early(a, given)
         c.fill_early(a, wanted)
-    }
-    if c.t.kinds[given] is .StrLit { .. } | .NumLit { .. } && c.is_plain_access(a, wanted) {
-        // Each of two hundred names may meet each of two hundred of these.
-        c.match_parts(a, c.apparent(a, given), wanted, mut m)
-        return
     }
     // Two uses of one alias are told apart by their arguments, however deep the types go.
     if c.alias_pair(a, given, wanted) is .Some(pair) {
@@ -356,7 +352,7 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if have is .Union(items) {
-        for s in items { c.match_in(a, s, target, mut m) }
+        for s in c.told_apart(a, items, target) { c.match_in(a, s, target, mut m) }
         return
     }
     if want is .Tpl { texts, types } {
@@ -370,30 +366,13 @@ pub fn Checker.match_in(mut c: Checker, a: syntax.Ast, given: u32, wanted: u32, 
         return
     }
     if !(have is .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. }) {
-        c.match_parts(a, c.apparent(a, source), target, mut m)
-        return
+        source = c.apparent(a, source)
+        if !(c.t.kinds[source] is .Ref { .. }) { return }
     }
     if enter(source, target, mut m) is .Some(outer) {
         c.match_objects(a, source, target, mut m)
         leave(source, target, outer, mut m)
     }
-}
-
-/// Matches what `source`, the interface of a primitive, has with `target`.
-priv fn Checker.match_parts(mut c: Checker, a: syntax.Ast, source: u32, target: u32, mut m: Matching) {
-    if !(c.t.kinds[source] is .Ref { .. }) { return }
-    if enter(source, target, mut m) is .Some(outer) {
-        c.match_objects(a, source, target, mut m)
-        leave(source, target, outer, mut m)
-    }
-}
-
-/// Whether `ty` is a `T[K]` of which no more is known while `T` and `K` are open.
-priv fn Checker.is_plain_access(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
-    let .Access { object, .. } = c.t.kinds[ty] else { return false }
-    if c.t.kinds[object] is .Inter(_) | .Union(_) { return false }
-    let known = c.simpler(a, ty)
-    known is .None || known == .Some(ty)
 }
 
 /// Starts on a pair, unless it was matched before. Answers what `leave` needs.
@@ -421,6 +400,40 @@ priv fn leave(source: u32, target: u32, outer: i64, mut m: Matching) {
     m.depth -= 1
 }
 
+/// Those of `sources` that `target` can tell apart. Nothing is inferred for a `T[K]`, which is only compared
+/// with the properties of each, and all strings have those of `String`. Each of the two hundred names of
+/// a `BrickColor` would meet each of two hundred conditions.
+priv fn Checker.told_apart(mut c: Checker, a: syntax.Ast, sources: Vec<u32>, target: u32) -> Vec<u32> {
+    if sources.len() == 1 || !c.is_only_compared(a, target) { return sources.clone() }
+    let out: Vec<u32> = []
+    let text = false
+    let number = false
+    for s in sources {
+        if c.t.kinds[s] is .StrLit { .. } {
+            if !text { out.push(s) }
+            text = true
+        } else if c.t.kinds[s] is .NumLit { .. } {
+            if !number { out.push(s) }
+            number = true
+        } else {
+            out.push(s)
+        }
+    }
+    out
+}
+
+/// Whether `ty` is a `T[K]`, or a union of such once more is known of it.
+priv fn Checker.is_only_compared(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let .Access { object, .. } = c.t.kinds[ty] else { return false }
+    let known = c.simpler(a, ty) ?? ty
+    if known == ty { return !(c.t.kinds[object] is .Inter(_) | .Union(_)) }
+    for part in c.t.parts(known) {
+        if c.t.kinds[part] is .Access { .. } && part != ty && c.is_only_compared(a, part) { continue }
+        return false
+    }
+    true
+}
+
 priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets: Vec<u32>, mut m: Matching) {
     let bare = [t for t in targets if m.params.contains(t)]
     let sources = c.t.parts(source)
@@ -429,7 +442,7 @@ priv fn Checker.match_union(mut c: Checker, a: syntax.Ast, source: u32, targets:
     let circular = false
     for t in targets {
         if bare.contains(t) { continue }
-        for s in sources {
+        for s in c.told_apart(a, sources, t) {
             let outer = m.best
             m.best = NONE
             c.match_in(a, s, t, mut m)
