@@ -39,6 +39,9 @@ pub fn Checker.spread_into(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32, na
                 continue
             }
             let both = f.clone()
+            both.num_named = if empty { s.shape.num_named } else { 0 }
+            both.str_named = if empty { s.shape.str_named } else { 0 }
+            both.more_index = if empty { s.shape.more_index.clone() } else { [] }
             both.num_index = if empty { s.shape.num_index } else { c.both_ways(f.num_index, s.shape.num_index) }
             both.str_index = if empty { s.shape.str_index } else { c.both_ways(f.str_index, s.shape.str_index) }
             // What only the class sees takes away what was there under its name.
@@ -109,6 +112,11 @@ priv fn Checker.spread_forms(mut c: Checker, a: syntax.Ast, expr: u32, ty: u32) 
             .Ref { .. } | .Object(_) | .Tuple { .. } | .Mapped { .. } | .Inter(_) | .Space { .. } | .ClassOf { .. } => {
                 let own = c.spread_props(a, part)
                 let shape = Shape { props: own.0.clone(), num_index: c.element_type(a, part), str_index: c.string_index(a, part) }
+                for i in c.indexes_of(a, part) {
+                    let kept = i
+                    kept.readonly = false
+                    if i.key == STR { shape.str_named = i.named } else if i.key == NUM { shape.num_named = i.named } else { shape.more_index.push(kept) }
+                }
                 let waits = (kind is .Mapped { .. } | .Inter(_)) && c.is_generic_object(a, part)
                 out.push(Brought { waits: if waits { part } else { 0 }, shape: move shape, left: own.1.clone() })
             }
@@ -173,7 +181,9 @@ priv fn Checker.spread_props(mut c: Checker, a: syntax.Ast, ty: u32) -> (Vec<Pro
     // TypeScript also sees the `prototype` of a class that is spread itself.
     if c.t.kinds[ty] is .ClassOf { sym, .. } && c.prototype_of(a, sym, "prototype") is .Some(p) { out.push(p) }
     for p in c.all_props(a, ty) {
-        if own || spreads(a, p.decl) { out.push(p.clone()) } else { left.push(p.clone()) }
+        // There is nothing to read behind a setter alone.
+        let is_blind = !own && accessor_parts(a, p.decl) is .Some(_) && !is_got(a, p.decl)
+        if own || spreads(a, p.decl) { out.push(if is_blind { Prop { ty: UNDEFINED, lazy: false, readonly: false, copied: true, ..p.clone() } } else { p.clone() }) } else { left.push(p.clone()) }
     }
     (move out, move left)
 }

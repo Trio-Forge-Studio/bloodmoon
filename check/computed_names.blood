@@ -15,6 +15,39 @@ priv struct Named {
     held: Vec<(u32, bool)> = []
     /// The types of those named by a symbol.
     symbols: Vec<u32> = []
+    /// Those with names in brackets.
+    names: Vec<RunName> = []
+}
+
+/// A member whose name stands in brackets, `[name]`.
+@derive(Copy)
+pub struct RunName {
+    pub member: u32
+    pub ty: u32
+    /// `STR`, `NUM` or `SYMBOL`: what its name is.
+    pub by: u32
+    /// Its name is known before the program runs, so that it is a property too.
+    pub is_known: bool = false
+}
+
+/// Whether the member `m` of an object literal or a class has its name in brackets.
+pub fn is_bracketed(a: syntax.Ast, m: u32) -> bool {
+    let key = match a.nodes[m].data {
+        .Prop { key, .. } | .MethodDef { key, .. } => key
+        _ => key_of(a, m) ?? m
+    }
+    a.nodes[key].data is .Computed(_)
+}
+
+/// What the known name `name` counts as beside names that are not known.
+pub fn kind_of_name(name: str) -> u32 { if name.starts_with("@@") { SYMBOL } else if is_numeric(name) { NUM } else { STR } }
+
+/// Keeps those of `names` that an index signature by `key` stands for. Answers where.
+pub fn Types.names_behind(mut t: Types, names: Vec<RunName>, key: u32) -> u32 {
+    let own = [n for n in names if if key == STR { n.by != SYMBOL } else { n.by == key }]
+    if own.len() == 0 { return 0 }
+    t.run_names.push(own)
+    (t.run_names.len() - 1).to_u32()
 }
 
 /// Notes a member named by a value of type `by`.
@@ -40,13 +73,13 @@ priv fn Checker.name_member(mut c: Checker, a: syntax.Ast, mut n: Named, by: u32
 priv fn Checker.add_named(mut c: Checker, a: syntax.Ast, n: Named, any: bool, mut out: Vec<Index>) {
     if n.by_str && !out.any({ i => i.key == STR }) {
         let ty = if any { ANY } else { c.narrow_union(a, [h.0 for h in n.held]) }
-        out.push(Index { key: STR, ty, readonly: n.readonly_str })
+        out.push(Index { key: STR, ty, readonly: n.readonly_str, named: c.t.names_behind(n.names, STR) })
     }
     if n.by_num && !out.any({ i => i.key == NUM }) {
-        out.push(Index { key: NUM, ty: c.narrow_union(a, [h.0 for h in n.held if h.1]), readonly: n.readonly_num })
+        out.push(Index { key: NUM, ty: c.narrow_union(a, [h.0 for h in n.held if h.1]), readonly: n.readonly_num, named: c.t.names_behind(n.names, NUM) })
     }
     if n.by_symbol && !out.any({ i => i.key == SYMBOL }) {
-        out.push(Index { key: SYMBOL, ty: c.narrow_union(a, n.symbols), readonly: n.readonly_symbol })
+        out.push(Index { key: SYMBOL, ty: c.narrow_union(a, n.symbols), readonly: n.readonly_symbol, named: c.t.names_behind(n.names, SYMBOL) })
     }
 }
 
@@ -77,6 +110,7 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
         let by = c.node_ty[a.children(key)[0]]
         let ty = c.computed_type(a, m)
         let readonly = a.nodes[m].data is .CField { mods, .. } && mods.readonly
+        named.names.push(RunName { member: m, ty, by: if c.t.is_symbol(by) { SYMBOL } else if c.assignable(a, by, NUM) { NUM } else { STR } })
         c.name_member(a, mut named, by, ty, readonly)
     }
     let others: Vec<Prop> = []
@@ -88,6 +122,7 @@ pub fn Checker.class_indexes(mut c: Checker, a: syntax.Ast, sym: u32, statics: b
     }
     for p in others {
         if p.name.starts_with("@@") { named.symbols.push(c.read_type(p)) } else { named.held.push((c.read_type(p), is_numeric(p.name))) }
+        if is_bracketed(a, p.decl) { named.names.push(RunName { member: p.decl, ty: c.read_type(p), by: kind_of_name(p.name), is_known: true }) }
     }
     c.add_named(a, named, any, mut out)
     // What still waits for a function is worked out again later.

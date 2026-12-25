@@ -46,7 +46,7 @@ pub fn Parser.decorated_class(mut p: Parser) -> u32 fails { Syntax } {
 }
 
 /// Whether a class starts here.
-pub fn Parser.at_class(p: Parser) -> bool { p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) }
+pub fn Parser.at_class(p: Parser) -> bool { p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class") && !p.toks[p.pos + 1].newline) }
 
 /// Adds the decorators after `export` or `export default` to those before it.
 pub fn Parser.late_decorators(mut p: Parser, mut decorators: Vec<u32>) fails { Syntax } {
@@ -257,9 +257,27 @@ pub fn Parser.class_member(mut p: Parser, open: bool) -> u32 fails { Syntax } {
 pub fn Parser.heritage_type(mut p: Parser) -> u32 fails { Syntax } {
     let start = p.mark()
     let ty = p.type_primary()?
+    if p.at(.Lt) { p.later_args(ty)? }
     if !(p.at(.QuestionDot) || p.at(.LParen)) || p.newline() { return ty }
     p.go_back(start)
     p.postfix()?
+}
+
+/// Reads the type arguments of the name `ty`, which are on the next line here.
+priv fn Parser.later_args(mut p: Parser, ty: u32) fails { Syntax } {
+    let read = p.ast.nodes[ty].data.clone()
+    match read {
+        .TName { name, args } if args.len() == 0 => {
+            let found = p.type_args()?
+            p.ast.nodes[ty].data = .TName { name, args: move found }
+        }
+        .TQualified { space, name, args } if args.len() == 0 => {
+            let found = p.type_args()?
+            p.ast.nodes[ty].data = .TQualified { space, name, args: move found }
+        }
+        _ => { return }
+    }
+    p.ast.nodes[ty].end = p.behind()
 }
 
 /// The end of the field `key`, which may have a type and a first value.

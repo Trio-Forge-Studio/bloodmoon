@@ -29,6 +29,10 @@ pub struct Writer {
     pub inside: u64 = 0
     /// Object types and signatures being written, to notice one that holds itself.
     pub open: Vec<u32> = []
+    /// It writes the field that a parameter declares, which stands outside the constructor.
+    pub is_field: bool = false
+    /// The functions whose types are around what is being written.
+    pub sigs: Vec<u32> = []
     /// The members that mapped types were undone to, among those.
     pub undone: Vec<check.Undone> = []
     /// The type parameters of the functions around what is being written, by name.
@@ -52,10 +56,12 @@ pub struct Writer {
     /// It writes types from elsewhere in a type nobody wrote, where TypeScript keeps mapped types
     /// and tuples on one line.
     pub is_made: bool = false
+    /// The names it made up, by the statement each is for.
+    pub made: Map<u32, str> = Map.new()
+    /// What it writes next names something as an expression does, which can take more than a line.
+    pub is_value: bool = false
     /// It writes a signature from what the checker has, not from its text.
     pub is_plain: bool = false
-    /// Of a file it writes again, where it knows what becomes of the comments.
-    pub known: Vec<(u32, u32)> = []
     /// It notes where in the source things are, for `declarationMap`.
     pub maps: bool = false
     pub marks: Vec<Mark> = []
@@ -91,6 +97,7 @@ pub fn file(move c: check.Checker, a: syntax.Ast, at: u64, move naming: Naming, 
         w.fresh = true
         w.diags.clear()
         w.marks.clear()
+        w.made = Map.new()
         w.whole(a)
         if w.needed.len() == before { break }
     }
@@ -309,7 +316,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Func { name, mods, .. } => {
             if w.is_split(a, s) { w.put("declare ") } else { let _ = w.modifiers(a, mods, if name is .Some(n) { a.nodes[n].start } else { a.nodes[s].end }, exports, false) }
             w.put("function ")
-            if name is .Some(n) { w.name(a, n) }
+            if name is .Some(n) { w.named(a, n) }
             w.signature(a, s)
             w.put(";")
             w.props_behind(a, s, exports)
@@ -318,17 +325,16 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Interface { name, type_params, bases, members, mods } => {
             let _ = w.modifiers(a, mods, a.nodes[name].start, exports, true)
             w.put("interface ")
-            w.echo(a, name)
+            w.named(a, name)
             w.type_params(a, a.list(type_params))
-            w.mark_clause(a, a.list(bases), 7)
-            w.type_list(a, " extends ", a.list(bases))
+            w.clause(a, "extends", a.list(bases), w.past_params(a, a.list(type_params), a.nodes[name].end))
             w.put(" ")
             w.members(a, members)
         }
         .Alias { name, type_params, ty, mods } => {
             let _ = w.modifiers(a, mods, a.nodes[name].start, exports, true)
             w.put("type ")
-            w.name(a, name)
+            w.named(a, name)
             w.type_params(a, a.list(type_params))
             w.put(" = ")
             w.written(a, ty)
@@ -337,7 +343,7 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         .Enum { name, members, is_const, mods } => {
             let kept = w.modifiers(a, mods, a.nodes[name].start, exports, false)
             w.put(if is_const && !kept { "const enum " } else { "enum " })
-            w.echo(a, name)
+            w.named(a, name)
             w.put(" ")
             w.enum_members(a, members)
         }
@@ -347,35 +353,12 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
         }
         .Global(body) => {
             w.put_global(a, s)
+            w.put(" ")
+            w.before(a.nodes[body].full)
             w.space(a, body, check.NO_SYM, true, true)
         }
-        .ImportAlias { name, target, mods } => {
-            if mods.exported {
-                w.put_at(true, a.nodes[s].start, "export")
-                w.put(" ")
-            }
-            w.put("import ")
-            w.echo(a, name)
-            w.put(" = ")
-            w.need_entity(a, target)
-            w.echo(a, target)
-            w.put(";")
-        }
-        .ImportRequire { name, spec, type_only, mods } => {
-            if mods.exported {
-                w.put_at(true, a.nodes[s].start, "export")
-                w.put(" ")
-            }
-            w.put(if type_only { "import type " } else { "import " })
-            w.echo(a, name)
-            w.put(" = ")
-            if w.maps { w.mark_next(after_space(w.src, a.nodes[name].end).to_u32() + 1) }
-            w.put("require(")
-            w.spec(a, spec)
-            w.put(")")
-            if w.maps { w.mark(after_space(w.src, a.nodes[spec].end).to_u32() + 1) }
-            w.put(";")
-        }
+        .ImportAlias { name, target, .. } => w.import_alias(a, s, name, target)
+        .ImportRequire { name, spec, type_only, .. } => w.import_require(a, s, name, spec, type_only)
         .Import { .. } => w.import(a, s)
         .ExportList { items, spec, type_only } => {
             if spec is .None {
@@ -383,32 +366,11 @@ pub fn Writer.statement(mut w: Writer, a: syntax.Ast, s: u32, exports: bool) {
                     if a.nodes[i].data is .Specifier { name, from, .. } { w.need_name(a, s, a.text(from ?? name)) }
                 }
             }
-            w.put(if type_only { "export type " } else { "export " })
-            let open = w.after_words(a, s, if type_only { 2 } else { 1 })
-            w.mark(open)
-            w.specifiers(a, items, true)
-            w.stop_names(a, items, open)
-            if spec is .Some(from) {
-                w.put(" from ")
-                w.spec_in(a, s, from)
-            }
-            w.put(";")
+            w.export_list(a, s, items, spec, type_only)
         }
-        .ExportAll { spec, name, type_only } => {
-            w.put(if type_only { "export type " } else { "export " })
-            if name is .Some(n) {
-                w.mark(w.after_words(a, s, if type_only { 2 } else { 1 }))
-                w.put("* as ")
-                w.echo(a, n)
-            } else {
-                w.put("*")
-            }
-            w.put(" from ")
-            w.spec_in(a, s, spec)
-            w.put(";")
-        }
-        .ExportDefault(expr) => w.export_value(a, s, expr, "export default ")
-        .ExportEquals(expr) => w.export_value(a, s, expr, "export = ")
+        .ExportAll { spec, name, type_only } => w.export_all(a, s, spec, name, type_only)
+        .ExportDefault(expr) => w.export_value(a, s, expr, "default")
+        .ExportEquals(expr) => w.export_value(a, s, expr, "=")
         _ => {}
     }
 }
@@ -423,23 +385,29 @@ priv fn is_unnamed(a: syntax.Ast, s: u32) -> bool {
 
 /// `export default expr`: a value that has no name gets one.
 priv fn Writer.export_value(mut w: Writer, a: syntax.Ast, s: u32, expr: u32, how: str) {
+    let made: Option<str> = .None
     if a.nodes[expr].data is .Ident(name) {
         w.need_name(a, s, name)
-        w.put(how)
-        w.echo(a, expr)
+    } else {
+        let name = w.fresh_name(a, s, "_default")
+        w.put("declare const $name: ")
+        let outer = std.mem.replace(mut w.around, NOWHERE)
+        if !w.of_expr(a, expr, true) {
+            let ty = w.c.t.regular(w.c.node_ty[expr])
+            w.of_type(a, ty)
+        }
+        w.around = outer
         w.put(";")
-        return
+        w.end_line()
+        w.start(a, s)
+        made = .Some(move name)
     }
-    if w.src.contains("_default") { w.refuse("it needs the name `_default`, which the file has already") }
-    w.put("declare const _default: ")
-    if !w.of_expr(a, expr, true) {
-        let ty = w.c.t.regular(w.c.node_ty[expr])
-        w.of_type(a, ty)
-    }
+    let at = w.token(a.nodes[s].full, "export")
+    w.put(" ")
+    let _ = w.token(at, how)
+    w.put(" ")
+    if made is .Some(name) { w.put(name) } else { let _ = w.whole_node(a, expr) }
     w.put(";")
-    w.end_line()
-    w.start(a, s)
-    w.put("${how}_default;")
 }
 
 /// Whether `id` or anything it is under names a value by names and dots alone.
@@ -451,79 +419,21 @@ pub fn is_entity(a: syntax.Ast, id: u32) -> bool {
     }
 }
 
-priv fn Writer.import(mut w: Writer, a: syntax.Ast, s: u32) {
-    let .Import { spec, name, space, items, type_only, bare } = a.nodes[s].data else { return }
-    w.put("import ")
-    if !bare { w.mark_next(a.nodes[s].start + 6) }
-    if type_only { w.put("type ") }
-    if !bare {
-        let open = w.names_start(a, s)
-        let first = true
-        if name is .Some(n) && w.is_needed(a, n) {
-            w.echo(a, n)
-            first = false
-        }
-        if space is .Some(n) && w.is_needed(a, n) {
-            if !first { w.put(", ") }
-            w.mark(open)
-            w.put("* as ")
-            w.echo(a, n)
-        }
-        let kept = items.filter { i => a.nodes[i].data is .Specifier { name: n, .. } && w.is_needed(a, n) }
-        if kept.len() > 0 {
-            if !first { w.put(", ") }
-            w.mark(open)
-            w.specifiers(a, kept, false)
-        }
-        w.stop_clause(a, s, open)
-        w.put(" from ")
-    }
-    w.spec_in(a, s, spec)
-    w.put(";")
-}
-
-/// A list of names in braces. `whole` when it is all of what the source has there.
-pub fn Writer.specifiers(mut w: Writer, a: syntax.Ast, items: Vec<u32>, whole: bool) {
-    if items.len() == 0 {
-        w.put("{}")
-        return
-    }
-    w.put("{ ")
-    for i in 0..items.len() {
-        let .Specifier { name, from, type_only } = a.nodes[items[i]].data else { continue }
-        if i > 0 { w.put(", ") }
-        w.start(a, items[i])
-        if type_only { w.put("type ") }
-        if from is .Some(f) {
-            w.echo(a, f)
-            w.put(" as ")
-        }
-        w.echo(a, name)
-        w.stop(a, items[i])
-    }
-    if whole { w.last_comma(a, items) }
-    w.put(" }")
-}
-
-/// TypeScript keeps the comma after the last thing in some lists.
-pub fn Writer.last_comma(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
-    if ends_in_comma(a, items[items.len() - 1]) { w.put(",") }
-}
-
 priv fn Writer.namespace(mut w: Writer, a: syntax.Ast, s: u32) {
     let .Namespace { name, body } = a.nodes[s].data else { return }
     let is_module = a.nodes[name].data is .Str(_)
     w.put(if is_module { "module " } else { "namespace " })
-    w.echo(a, name)
+    w.named(a, name)
     let at = body
     let spaces: Vec<u32> = [w.c.b.of[name]]
     while a.nodes[at].data is .Namespace { name: inner, body: next, .. } {
         w.put(".")
-        w.echo(a, inner)
+        w.named(a, inner)
         spaces.push(w.c.b.of[inner])
         at = next
     }
     w.put(" ")
+    w.before(a.nodes[at].full)
     let count = w.spaces.len()
     for i in 0..spaces.len() - 1 { w.spaces.push(spaces[i]) }
     w.space(a, at, spaces[spaces.len() - 1], check.is_ambient(a, s), false)
@@ -541,19 +451,12 @@ priv fn Writer.space(mut w: Writer, a: syntax.Ast, body: u32, sym: u32, ambient:
     w.start(a, body)
     let any = for s in stmts { if w.is_kept(a, s, ambient && !lists) { break true } } else { false }
     if !any {
-        // TypeScript keeps an empty one on one line only when it was written on one.
-        if a.text(body).contains("\n") {
-            w.open_block()
-            w.close_block()
-        } else {
-            w.put("{ }")
-        }
+        w.empty_block(a, body)
     } else {
         w.open_statements(a, body)
         w.statements(a, stmts, 0, is_global || shape.lists || hides, ambient && !lists)
         if hides && !shape.lists { w.put("export {};") }
-        w.before(w.past(a.nodes[stmts[stmts.len() - 1]].end))
-        w.close_block()
+        w.close_statements(a, stmts)
     }
     w.stop(a, body)
     w.bodies.truncate(w.bodies.len() - 1)
@@ -569,11 +472,16 @@ priv fn Writer.enum_members(mut w: Writer, a: syntax.Ast, all: Vec<u32>) {
         w.lead(a.nodes[members[i]].full, a.nodes[members[i]].start)
         w.start(a, members[i])
         w.echo(a, key)
-        if a.nodes[key].end != a.nodes[members[i]].end { w.after(a.nodes[key].end) }
-        match w.c.enum_value(a, members[i]) {
-            .Text(text) => w.put(" = ${quoted(text, true)}")
-            .Number(n) => w.put(" = ${check.js_number(n)}")
-            .Unknown => {}
+        let end = a.nodes[key].end
+        if end != a.nodes[members[i]].end { w.after(end) }
+        let value = match w.c.enum_value(a, members[i]) {
+            .Text(text) => quoted(text, true)
+            .Number(n) => check.js_number(n)
+            .Unknown => ""
+        }
+        if value != "" {
+            w.equals(true, end, a.nodes[members[i]].end)
+            w.put(value)
         }
         w.stop(a, members[i])
         w.close_member(a, members, i)
@@ -606,6 +514,10 @@ priv fn Writer.variables(mut w: Writer, a: syntax.Ast, kind: syntax.VarKind, dec
             w.between(a.nodes[d].full)
             w.before(a.nodes[d].full)
         }
+        if first {
+            w.between(a.nodes[d].full)
+            w.before(a.nodes[d].full)
+        }
         first = false
         let outer = w.around
         w.around = (a.nodes[d].full, a.nodes[d].end)
@@ -615,6 +527,7 @@ priv fn Writer.variables(mut w: Writer, a: syntax.Ast, kind: syntax.VarKind, dec
         w.stop(a, d)
         w.around = outer
         w.after(a.nodes[d].end)
+        if d != decls[decls.len() - 1] { w.before(a.nodes[d].end) }
     }
     w.stop(a, decls[decls.len() - 1])
 }
@@ -646,13 +559,13 @@ priv fn Writer.pattern(mut w: Writer, a: syntax.Ast, name: u32, exported: bool, 
 /// What follows the name of a variable.
 priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>, init: Option<u32>, is_const: bool) {
     if ty is .Some(t) {
-        if is_const && w.imports_literal(a, t) { return }
+        if is_const && w.imports_literal(a, t, a.nodes[t].end, a.nodes[a.parent(name)].end) { return }
         w.put(": ")
         w.written(a, t)
         return
     }
     let given = w.c.symbol_type(a, w.c.b.of[name])
-    if is_const && w.literal(a, given) { return }
+    if is_const && w.literal(a, given, a.nodes[name].end, a.nodes[a.parent(name)].end) { return }
     if is_const && init is .Some(e) {
         w.check_widened(a, e, given)
         if a.nodes[e].data is .Unary { op: .Plus, expr } {
@@ -670,16 +583,17 @@ priv fn Writer.variable(mut w: Writer, a: syntax.Ast, name: u32, ty: Option<u32>
 
 /// As `literal`, for the type written as `typeof import("x").v`. Every other type someone writes
 /// is for good what it says.
-pub fn Writer.imports_literal(mut w: Writer, a: syntax.Ast, node: u32) -> bool {
+pub fn Writer.imports_literal(mut w: Writer, a: syntax.Ast, node: u32, from: u32, whole: u32) -> bool {
     let at = node
     while a.nodes[at].data is .TParen(inner) { at = inner }
     if !(a.nodes[at].data is .TImport { is_typeof: true, .. }) { return false }
     let ty = w.c.type_node(a, at)
-    w.literal(a, ty)
+    w.literal(a, ty, from, whole)
 }
 
 /// Writes ` = value` for what holds one literal for good, and says whether it did.
-pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
+/// It follows what ends at `from`, in a declaration that ends at `whole`.
+pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32, from: u32, whole: u32) -> bool {
     let text = match w.c.t.kinds[ty] {
         .StrLit { value, fresh: true } => quoted(value, true)
         .NumLit { text, fresh: true } => text.clone()
@@ -693,7 +607,8 @@ pub fn Writer.literal(mut w: Writer, a: syntax.Ast, ty: u32) -> bool {
         _ => ""
     }
     if text == "" { return false }
-    w.put(" = $text")
+    w.equals(from > 0, from, whole)
+    w.put(text)
     true
 }
 

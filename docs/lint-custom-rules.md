@@ -483,7 +483,9 @@ and `lint/own_examples.blood`. What was settled there:
   but there is no fix, as it would drop that.
 - A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
   that it is known where a hole needs parentheses.
-- `$$$` stands once in each list, not only at its end, so comparing never goes back.
+- `$$$` stands once in each list, not only at its end, so comparing never goes back there.
+- Where the order does not matter, as with the members of a class, a hole could take what another item needs. Each takes
+  the first that leaves one for all others (`lint/shape_some.blood`). Only items that share a hole are tried in turn.
 - Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
 
 ### Elsewhere
