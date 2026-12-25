@@ -1,0 +1,209 @@
+// node oracle-7/types.mjs CONFIG [FILE.ts...]             what TypeScript 7.1.2 makes of a project
+// node oracle-7/types.mjs --compare CONFIG [FILE.ts...]   where that is another than of 5.9.3
+//   --with 5|6|7       another compiler than 7.1.2
+//   --library-as-is    without the lines of library.mjs, which 6.0.3 and 7.1.2 get otherwise
+//
+// CONFIG is the project's tsconfig.json, FILE.ts files of it; without any, all it compiles. A line is
+// `FILE:LINE:COLUMN NAME: TYPE` for every variable, parameter and name in a pattern, as `typeToString` writes
+// it without cutting, and `FILE:LINE:COLUMN error TSCODE: TEXT` for every error. `declarations` stands for the
+// errors of `.d.ts` files, of which there are only counts by code. 5.9.3 reads the project as it
+// is; what 6.0.3 and 7.1.2 are told is in settings.mjs and library.mjs. Nothing is written, nothing emitted.
+//
+// `--compare` ends with 1 when a type or an error in a compiled file differs. 5.9.3 and 7.1.2 order the
+// members of a union in their own ways: `[order]` marks a type that has the same words in another
+// order, and `[text]` an error of the same code in the same place that says something else.
+import path from "node:path";
+import { createRequire } from "node:module";
+import { API } from "typescript-7/sync";
+import { serverFS } from "typescript-7/fs";
+import { isIterable, iterable } from "./library.mjs";
+import { parsed, translated } from "./settings.mjs";
+
+const args = process.argv.slice(2);
+const flag = name => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0;
+const comparing = flag("--compare");
+const asIs = flag("--library-as-is");
+const at = args.indexOf("--with");
+const version = at < 0 ? "7" : args.splice(at, 2)[1];
+if (args.length === 0 || !["5", "6", "7"].includes(version)) {
+	console.error("node oracle-7/types.mjs [--compare] [--with 5|6|7] [--library-as-is] CONFIG [FILE.ts...]");
+	process.exit(2);
+}
+const slashes = file => file.replaceAll("\\", "/");
+const require = createRequire(import.meta.url);
+const five = require("typescript-5");
+const config = slashes(path.resolve(args[0]));
+const dir = path.posix.dirname(config);
+const only = args.slice(1).map(f => slashes(path.resolve(f)));
+const flat = text => text.replace(/\s+/g, " ");
+const NO_TRUNCATION = five.TypeFormatFlags.NoTruncation;
+
+/** Whether `file` is compiled, and asked for. */
+const compiled = file => !/\.d\.[cm]?ts$|\.json$/.test(file) && !file.includes("/node_modules/") && (only.length === 0 || only.includes(file));
+
+/** `{ program, checker }` of TypeScript 5.9.3 or 6.0.3, with the lines of library.mjs or not. */
+function opened(ts, { fileNames, options }, lines) {
+	const settings = { ...options, noEmit: true, incremental: undefined, tsBuildInfoFile: undefined, composite: undefined };
+	const host = ts.createCompilerHost(settings, true);
+	const { readFile, getSourceFile } = host;
+	if (lines) {
+		host.readFile = file => (isIterable(file) ? iterable(file) : readFile.call(host, file));
+		host.getSourceFile = (file, target, ...more) =>
+			isIterable(file) ? ts.createSourceFile(file, iterable(file), target, true) : getSourceFile.call(host, file, target, ...more);
+	}
+	const program = ts.createProgram({ rootNames: fileNames, options: settings, host });
+	return { program, checker: program.getTypeChecker() };
+}
+
+/** `[FILE, START, NAME]` of every variable, parameter and name in a pattern, in the order of the text. */
+function places(program) {
+	const found = [];
+	for (const file of program.getSourceFiles().filter(f => compiled(f.fileName))) {
+		const visit = node => {
+			const named = five.isVariableDeclaration(node) || five.isParameter(node) || five.isBindingElement(node);
+			if (named && five.isIdentifier(node.name) && node.name.text) found.push({ file, node: node.name, start: node.name.getStart(file) });
+			five.forEachChild(node, visit);
+		};
+		visit(file);
+	}
+	return found;
+}
+
+/** What a compiler says: `types`, one for each place, and `errors`. */
+const old = (ts, { program, checker }, all) => {
+	// The errors first: some types are only known, or endless, where TypeScript met them first.
+	const errors = [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics()];
+	for (const file of program.getSourceFiles()) errors.push(...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file));
+	const nodes = new Map();
+	const same = ({ file, start }) => {
+		if (!nodes.has(file.fileName)) {
+			const byStart = new Map();
+			const source = program.getSourceFile(file.fileName);
+			const visit = node => {
+				if (ts.isIdentifier(node)) byStart.set(node.getStart(source), node);
+				ts.forEachChild(node, visit);
+			};
+			visit(source);
+			nodes.set(file.fileName, byStart);
+		}
+		return nodes.get(file.fileName).get(start);
+	};
+	return {
+		types: all.map(p => flat(checker.typeToString(checker.getTypeAtLocation(same(p)), undefined, NO_TRUNCATION))),
+		errors: errors.map(d => ({ file: d.file?.fileName, start: d.start, code: d.code, text: ts.flattenDiagnosticMessageText(d.messageText, " ") })),
+	};
+};
+
+/** The text of an error of 7 with what explains it, in one line. */
+const whole = d => [d.text, ...(d.messageChain ?? []).map(whole)].join(" ");
+
+function seven(all) {
+	const { json, notes } = translated(five, config);
+	for (const n of notes) console.error(`settings: ${n}`);
+	// The settings are a file that is only told, beside the project's own.
+	const told = path.posix.join(dir, "tsconfig.oracle-7.json");
+	const api = new API({
+		cwd: dir,
+		fs: {
+			directoryExists: serverFS.useOS,
+			fileExists: file => (slashes(file) === told ? true : serverFS.useOS),
+			getAccessibleEntries: serverFS.useOS,
+			readFile: file => (slashes(file) === told ? json : !asIs && isIterable(file) ? iterable(file) : serverFS.useOS),
+			realpath: serverFS.useOS,
+			stat: serverFS.useOS,
+			writeFile: serverFS.noop,
+			removeFile: serverFS.noop,
+		},
+	});
+	try {
+		const project = api.createSnapshot({ openProjects: [told] }).getProjects()[0];
+		const { program, checker } = project;
+		const errors = [
+			...program.getProgramDiagnostics(),
+			...program.getGlobalDiagnostics(),
+			...program.getSyntacticDiagnostics(),
+			...program.getSemanticDiagnostics(),
+		];
+		const types = [];
+		for (let i = 0; i < all.length; ) {
+			let end = i;
+			while (end < all.length && all[end].file === all[i].file) end++;
+			for (const t of checker.getTypeAtPosition(all[i].file.fileName, all.slice(i, end).map(p => p.start))) {
+				types.push(t ? flat(checker.typeToString(t, undefined, NO_TRUNCATION)) : "no type");
+			}
+			i = end;
+		}
+		return { types, errors: errors.map(d => ({ file: d.fileName, start: d.pos, code: d.code, text: whole(d) })) };
+	} finally {
+		api.close();
+	}
+}
+
+const own = parsed(five, config);
+const before = opened(five, own, version === "5" && !asIs && !comparing);
+const all = places(before.program);
+
+const ask = () => {
+	if (version === "7") return seven(all);
+	if (version === "5") return old(five, comparing ? opened(five, own, !asIs) : before, all);
+	const six = require("typescript-6");
+	const { json, notes } = translated(five, config);
+	for (const n of notes) console.error(`settings: ${n}`);
+	const told = six.parseJsonConfigFileContent(JSON.parse(json), six.sys, dir);
+	// 6.0.3 orders the members of a union as 7 does when it is told to.
+	return old(six, opened(six, { ...told, options: { ...told.options, ignoreDeprecations: "6.0", stableTypeOrdering: true } }, !asIs), all);
+};
+
+const where = (file, start) => {
+	const source = before.program.getSourceFile(file);
+	const { line, character } = source.getLineAndCharacterOfPosition(start);
+	return `${path.posix.relative(dir, file)}:${line + 1}:${character + 1}`;
+};
+/** The lines of the errors in compiled files, and the others counted by code. */
+const errorsOf = errors => {
+	const lines = [];
+	const others = new Map();
+	for (const e of errors) {
+		if (e.file && compiled(slashes(e.file))) lines.push(`${where(slashes(e.file), e.start)} error TS${e.code}: ${flat(e.text)}`);
+		else if (!e.file || /\.d\.[cm]?ts$/.test(e.file)) others.set(`TS${e.code}`, (others.get(`TS${e.code}`) ?? 0) + 1);
+	}
+	return { lines: [...new Set(lines)], others: [...others].sort().map(([code, n]) => `${code} ${n}`).join(", ") || "none" };
+};
+const place = ({ file, start, node }) => `${where(file.fileName, start)} ${node.text}`;
+
+const now = ask();
+const errors = errorsOf(now.errors);
+if (!comparing) {
+	all.forEach((p, i) => console.log(`${place(p)}: ${now.types[i]}`));
+	for (const l of errors.lines) console.log(l);
+	console.log(`declarations and settings: ${errors.others}`);
+} else {
+	const was = old(five, before, all);
+	const wasErrors = errorsOf(was.errors);
+	const words = type => (type.match(/"(?:[^"\\]|\\.)*"|[\w$]+|[^\s\w]/g) ?? []).sort().join(" ");
+	let types = 0;
+	let orders = 0;
+	all.forEach((p, i) => {
+		if (was.types[i] === now.types[i]) return;
+		const order = words(was.types[i]) === words(now.types[i]);
+		if (order) orders++;
+		else types++;
+		console.log(`${order ? "[order] " : ""}${place(p)}\n  5: ${was.types[i]}\n  ${version}: ${now.types[i]}`);
+	});
+	const only = (lines, others) => lines.filter(l => !others.includes(l));
+	const head = line => line.slice(0, line.indexOf(": "));
+	const other5 = only(wasErrors.lines, errors.lines);
+	const otherNow = only(errors.lines, wasErrors.lines);
+	const only5 = other5.filter(l => !otherNow.some(o => head(o) === head(l)));
+	const onlyNow = otherNow.filter(l => !other5.some(o => head(o) === head(l)));
+	const texts = other5.filter(l => !only5.includes(l));
+	for (const l of texts) {
+		const text = line => line.slice(head(line).length + 2);
+		console.log(`[text] ${head(l)}\n  5: ${text(l)}\n  ${version}: ${text(otherNow.find(o => head(o) === head(l)))}`);
+	}
+	for (const l of only5) console.log(`only 5: ${l}`);
+	for (const l of onlyNow) console.log(`only ${version}: ${l}`);
+	console.log(`declarations and settings: 5 ${wasErrors.others}; ${version} ${errors.others}`);
+	console.log(`${all.length} types: ${types} differ, ${orders} only in the order; errors: ${only5.length} only of 5, ${onlyNow.length} only of ${version}, ${texts.length} with another text`);
+	process.exitCode = types + only5.length + onlyNow.length > 0 ? 1 : 0;
+}
