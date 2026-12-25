@@ -42,6 +42,13 @@ pub fn Checker.lose_alias(mut c: Checker, ty: u32) -> Option<AliasName> {
     if c.t.kinds[ty] is .Ref { name, .. } && name != "" { c.t.names.remove(ty) } else { .None }
 }
 
+/// The same for what lacks a member or hides one: a class, an interface or a list shows as itself
+/// there, and not by the name of an alias for it.
+pub fn Checker.shown_bare(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
+    let named = c.t.kinds[ty] is .Ref { name, .. } && name != ""
+    if named || c.t.kinds[ty] is .Tuple { .. } { c.shown_open(a, ty) } else { c.shown_near(a, ty) }
+}
+
 /// The same, by what an alias of it stands for. The types in it keep their aliases.
 pub fn Checker.shown_open(mut c: Checker, a: syntax.Ast, ty: u32) -> str {
     let own = c.t.names.remove(ty)
@@ -130,11 +137,18 @@ priv fn Checker.settle_shown(mut c: Checker, a: syntax.Ast, ty: u32, mut seen: S
             return
         }
         .Cond { node, .. } => {
-            if c.cond_root(a, node).infers.len() > 0 { return }
+            let infers: Vec<(u32, Option<u32>)> = []
+            for p in c.cond_root(a, node).infers.clone() {
+                let limit: Option<u32> = .None
+                if c.t.kinds[p] is .Param { sym, .. } && c.param_decl(a, sym) is .Some(decl) && c.bound_of(a, decl) is .Some(written) {
+                    limit = .Some(c.type_node(a, written))
+                }
+                infers.push((p, limit))
+            }
             let sides = c.compared(a, ty)
             let ways = c.branches(a, ty)
             for i in [sides.0, sides.1, ways.0, ways.1] { c.settle_shown(a, i, mut seen) }
-            c.t.split.insert(ty, CondParts { check: sides.0, bound: sides.1, yes: ways.0, no: ways.1 })
+            c.t.split.insert(ty, CondParts { check: sides.0, bound: sides.1, yes: ways.0, no: ways.1, infers: move infers })
             return
         }
         _ => { return }
