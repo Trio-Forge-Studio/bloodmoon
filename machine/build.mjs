@@ -36,7 +36,8 @@ const flags = [
 if (process.arch === "x64") flags.push("-march=x86-64");
 // The C++ library and Microsoft's part of the C library come along; the rest is in Windows since 10. Blood
 // links the program, so the objects name no library themselves: `package.blood` and `LINK` below do.
-if (isWindows) flags.push("-fms-runtime-lib=static", "-D_CRT_SECURE_NO_WARNINGS", "-Xclang", "-fno-autolink");
+// Microsoft's C++ library refuses a Clang that is a little older than itself, and GitHub's machines have such a pair.
+if (isWindows) flags.push("-fms-runtime-lib=static", "-D_CRT_SECURE_NO_WARNINGS", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH", "-Xclang", "-fno-autolink");
 else flags.push("-fPIC", "-fvisibility=hidden");
 
 const files = dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name)).sort();
