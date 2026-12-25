@@ -55,6 +55,8 @@ pub struct Functions {
     pub lists: Map<u32, u32> = Map.new()
     /// Functions whose bodies are still to be checked, in the order they came up.
     pub waiting: Vec<u32> = []
+    /// By file that is not being checked: those of its functions that were met already.
+    pub elsewhere: Map<u64, Vec<u32>> = Map.new()
     /// What was found inside the arguments of a call that is being explained.
     pub in_args: Vec<Diag> = []
     pub asks: Vec<Ask> = []
@@ -769,8 +771,15 @@ pub fn Checker.body_here(mut c: Checker, a: syntax.Ast, sig: u32) {
     c.i.mode = mode
 }
 
-/// Checks the bodies that wait, and those inside them.
-pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
+/// Lets the bodies wait again that another file met in the file `i`, before anything in it.
+pub fn Checker.recall_bodies(mut c: Checker, i: u64) {
+    let .Some(met) = c.f.elsewhere.remove(i) else { return }
+    for func in met { c.wait(func) }
+}
+
+/// Checks the bodies of the file `file` that wait, and those inside them. Those of another file, met when
+/// something asked for a type of it, wait for that file, as in TypeScript: it may come much later.
+pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast, file: u64) {
     while c.f.waiting.len() > 0 {
         let later: Vec<u32> = []
         let progress = false
@@ -778,6 +787,13 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
         while i < c.f.waiting.len() {
             let func = c.f.waiting[i]
             i += 1
+            let home = a.file_of(func)
+            if home != file {
+                let met = c.f.elsewhere.remove(home) ?? []
+                if !met.contains(func) { met.push(func) }
+                c.f.elsewhere.insert(home, met)
+                continue
+            }
             // The function around it settles what is known inside.
             let outer = whole_func(a, func)
             if a.nodes[outer].data is .Func { .. } && !c.done.contains(outer) {
