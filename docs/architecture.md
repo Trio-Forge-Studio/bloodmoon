@@ -68,8 +68,9 @@ rule, the same on every system: two for a program from a certain size on, in nod
 one below. `--cores N` makes N groups of any program. A change that reaches less than nine tenths of a
 program is checked by one checker, which only reads those files (`Options.takes_all`).
 `node golden/cores.mjs EXE PROJECT...` holds that a project comes out the same with 1 to 4, also
-with random mistakes in it. Run it when you make the lowering or the checker remember something new
-from one file to the next.
+with random mistakes in it. `node golden/cores-refused.mjs EXE` holds that the refused cases are
+told the same way. Run both when you make the lowering or the checker remember something new from
+one file to the next.
 
 ### The order of evaluation
 
