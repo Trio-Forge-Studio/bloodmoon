@@ -119,7 +119,10 @@ const isWritten = f => isMade(f) && /\.(luau|lua|d\.ts|d\.ts\.map)$/.test(f);
  * is not written again comes back when something is wrong, or when this one is not to write.
  */
 function runClean(dir, words) {
-	const before = [...files(dir)].filter(([f]) => isWritten(f) && !(words.includes("--noInclude") && f.startsWith("include/")));
+	const all = files(dir);
+	// `noEmit` is for TypeScript alone, whose files stay as they were.
+	const keeps = [...all].some(([f, text]) => /^tsconfig[^/]*\.json$/.test(f) && /"noEmit"\s*:\s*true/.test(text));
+	const before = [...all].filter(([f]) => isWritten(f) && !(keeps && /\.d\.ts(\.map)?$/.test(f)) && !(words.includes("--noInclude") && /\/(Promise|RuntimeLib)\.luau?$/.test(f)));
 	for (const [f] of before) fs.rmSync(path.join(dir, f));
 	const said = run(dir, words);
 	const after = files(dir);
