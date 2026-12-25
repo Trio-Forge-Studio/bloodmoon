@@ -102,7 +102,7 @@ priv fn Checker.class_member(mut c: Checker, a: syntax.Ast, m: u32, shape: u32) 
 }
 
 /// Checks the body of a method, a constructor or an accessor.
-priv fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
+pub fn Checker.member_body(mut c: Checker, a: syntax.Ast, func: u32) {
     c.meet_params(a, func)
     let sig = c.signature(a, func)
     c.node_ty[func] = c.t.callable([sig])
@@ -251,7 +251,8 @@ pub fn Checker.super_value(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 
 /// `super.name`, whose methods see the `this` of the deriving class.
 pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, name: str) -> u32 {
-    if base == ANY { return ANY }
+    // The parser has reported a name that is missing.
+    if base == ANY || name == "" { return ANY }
     let kind = c.t.kinds[base].clone()
     let found = if kind is .Ref { sym, args, .. } {
         let own = c.class_this(a, id) ?? c.this_type(a, id)
@@ -260,6 +261,10 @@ pub fn Checker.super_member(mut c: Checker, a: syntax.Ast, id: u32, base: u32, n
         c.prop(a, base, name)
     }
     let .Some(p) = found else {
+        if c.static_owner(a, base, name) is .Some(owner) {
+            c.report_name(a, id, 2576, "Property '$name' does not exist on type '${c.shown(a, base)}'. Did you mean to access the static member '$owner.$name' instead?")
+            return ANY
+        }
         c.report_name(a, id, 2339, "Property '$name' does not exist on type '${c.shown(a, base)}'.")
         return ANY
     }

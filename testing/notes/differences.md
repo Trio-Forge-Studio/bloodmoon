@@ -1,0 +1,50 @@
+# What can pass here and fail on Roblox, and the other way round
+
+For the documentation. `bloodmoon test` does what Jest on Roblox (`@rbxts/jest-globals`) and TestEZ do. These are the
+places where it does not, that we know of. What the stand-ins for Roblox itself have is in `standins.md`.
+
+## Passes here, can fail on Roblox
+
+- `expect(promise).rejects.toThrow("text")` takes any value a promise is rejected with. Jest on Roblox only looks at
+  errors of its own `Error` class: with a plain text it fails.
+- `mockResolvedValue`, `mockRejectedValue` and their `Once` forms are declared, but Jest on Roblox does not have them. Here
+  they give a promise of the program's own library.
+- A method can be spied on again after `mockRestore`.
+- An argument that is `undefined` is `nil` in `mock.calls`. Jest on Roblox puts a value of its own there.
+- `expect.extend` of TestEZ works from TypeScript. On Roblox the call that roblox-ts writes adds nothing.
+- The hooks of a TestEZ block in which every test is skipped do not run, so they cannot fail.
+- A module that fails to load gives its own error to all who require it. Roblox says "Requested module experienced an
+  error while loading" to them, which matters to a test that looks at that text.
+- With fake timers, a thread given to `task.delay` runs, `runAllTimers` runs in order what timers add before others, and stops
+  after 100000 timers. On Roblox the first fails, the second can skip or repeat a timer, and the third never ends.
+- `Humanoid.Died` fires in the usual world of a spec, where `RunService:IsRunning()` is false. A place that is open in
+  Studio but not playing has no physics, so there it most likely never fires: run such a spec in Run or Play mode.
+
+## Fails here, can pass on Roblox
+
+- An error in a thread that nobody waits for (`task.spawn`, a connection to a signal) fails the test that runs at that
+  moment. Roblox only writes it to the output.
+- A TestEZ test that gives a promise, as an `async` function does, is waited for, and fails when the promise is rejected.
+  TestEZ does not look at it, and the test passes before it has ended.
+- A test that nothing can wake any more fails at once, with what it waits for, instead of after its timeout.
+- A TestEZ test may take 300 seconds of the test's time. TestEZ has no limit.
+- A spec that declares no tests at all is an error, when it is not a TestEZ spec.
+
+## The same on both, and surprising
+
+- A spy on a method gets the object as its first argument: `expect(spy).toHaveBeenCalledWith(object, 1)`.
+- In Jest on Roblox a test gets the context first and `done` second: `it("name", (context, done) => ...)`. A test of `each`
+  gets its values, then the context, and never `done`.
+- `jest.mock` needs the function that gives the mock, and only changes what is required after it: an `import` at the top of
+  the spec has already run. `jest.requireMock`, `jest.runAllTicks`, `jest.setTimeout` and `jest.retryTimes` do not exist.
+- `jest.globalEnv` has `print`, `warn` and `math.random`, and nothing else can be mocked with it.
+- With fake timers `task.spawn`, `task.defer`, the old `wait` and `spawn`, and the events of `RunService` stay real, and
+  `task.cancel` only cancels what fake timers have set.
+- `%#` in the title of an `each` counts from 1.
+- One error inside a `describe` of Jest, and no test of the file runs. In TestEZ those declared before it do.
+
+## Time
+
+The time of a test is not real: `task.wait(5)` takes none. `os.clock()` moves only a little while code runs, so a test
+of how fast something is says nothing here. A loop that never waits and never ends cannot be stopped by a timeout,
+here or on Roblox.

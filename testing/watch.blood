@@ -1,0 +1,153 @@
+namespace testing
+
+// `--watch`: after each change, only the specs that it reaches run again. A run says which files each
+// spec has loaded, so that is known and not guessed: a spec runs again when the Luau of one of them is
+// another one. Of the rest, what failed before is shown again.
+
+priv struct Known {
+    done: FileDone
+    /// What its files held, all of them together.
+    held: str
+}
+
+priv struct Watched {
+    wish: Wish
+    style: report.Style
+    held: project.Held
+    /// Where to keep what a build knows of its files, and for which Bloodmoon.
+    keeps: Option<(str, str)> = .None
+    /// By the Luau of a spec, what came of it.
+    known: Map<str, Known> = Map.new()
+    /// The files there are besides specs, and where they are in Roblox.
+    shape: str = ""
+    /// What to look at.
+    eyes: Vec<project.Asked> = []
+}
+
+/// Runs the specs now and after each change. Returns only when there is nothing to watch, or nobody to tell.
+pub fn keep_testing(wish: Wish, style: report.Style) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc } {
+    let w = Watched { wish: wish.clone(), style, held: project.Held { is_kept: true, is_partial: true } }
+    let home = try {
+        let d = derive(wish.words, ".")?
+        if project.pasts_path(d.words(), ".") is .Some(path) && project.own_stamp() is .Some(me) {
+            w.held.load(path, me)
+            w.keeps = .Some((path.clone(), me.clone()))
+        }
+        d.home.clone()
+    } catch {
+        project.Refused { text, files, problems, notes } => {
+            std.sys.Stdio.eprintln(project.Refused { text, files, problems, notes }.show(style))
+            return 1
+        }
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("error bloodmoon: cannot read or write $path")
+            return 1
+        }
+    }
+    project.in_rounds(home, false, { => w.next() })
+    1
+}
+
+/// One round: what to look at after it. Nothing once nobody can hear what it says.
+priv fn Watched.next(mut w: Watched) -> Option<Vec<project.Asked>> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } {
+    // An empty screen, so that what is on it is true.
+    if w.style == report.Style.Color { let _ = project.tell("\x1b[2J\x1b[3J\x1b[H") }
+    let wrong = try {
+        w.round()?
+        ""
+    } catch {
+        project.Refused { text, files, problems, notes } => project.Refused { text, files, problems, notes }.show(w.style)
+        std.sys.IoError { path, .. } => "error bloodmoon: cannot read or write $path"
+    }
+    if wrong != "" && !project.tell(wrong) { return .None }
+    if !project.tell("\nWaiting for changes.") { return .None }
+    .Some(w.eyes.clone())
+}
+
+priv fn Watched.round(mut w: Watched) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } fails { project.Refused, std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    // When this is refused, what was looked at before still has what is wrong.
+    let d = derive(w.wish.words, ".")?
+    let (eyes, wrong) = project.watched_build(d.words(), ".", w.style, mut w.held)
+    w.eyes = move eyes
+    if d.routes is .Some(path) { w.eyes.push(project.asked_text(path)) }
+    if wrong > 0 { return }
+    if w.keeps is .Some(to) { let _ = w.held.save(to.0, to.1) }
+    let out = rojo.join(d.dir, "out")
+    let all: Vec<str> = []
+    specs_in(out, "", w.wish.texts, mut all)?
+    if all.is_empty() { fail project.Refused { text: none_found(w.wish.texts) } }
+    // A file that came or went can be found by any spec.
+    let shape = "${std.hash.xxh64(std.sys.Fs.read(d.rojo)?, 0)}\n"
+    list_modules(out, mut shape)?
+    if shape != w.shape { w.known.clear() }
+    w.shape = move shape
+    let digests: Map<str, str> = Map.new()
+    let due: Vec<str> = []
+    for spec in all {
+        if w.known.get_view(spec) is .Some(k) && k.held == held_by(k.done, mut digests) { continue }
+        due.push(spec.clone())
+    }
+    for spec in due { let _ = w.known.remove(spec) }
+    // What stays as it was comes first, so that the news is at the end.
+    for spec in all {
+        if w.known.get_view(spec) is .Some(k) && !k.done.is_ok() { std.sys.Stdio.write_out(file_text(k.done, d.home, w.style == report.Style.Color))? }
+    }
+    if due.len() > 0 {
+        for f in run_specs(d, due, w.wish.name, w.style)? { w.known.insert(f.luau.clone(), Known { held: held_by(f, mut digests), done: f.clone() }) }
+    }
+    let results: Vec<FileDone> = []
+    for spec in all {
+        if w.known.get_view(spec) is .Some(k) { results.push(k.done.clone()) }
+    }
+    std.sys.Stdio.write_out("\n${summary(results, (std.sys.Clock.now() - began).to_f64() / 1e9, w.style == report.Style.Color)}")?
+    if due.len() < all.len() {
+        std.sys.Stdio.write_out(if due.is_empty() { "Nothing ran again: no spec uses what has changed.\n" } else { "Ran ${due.len()} of ${all.len()} spec files: the change does not reach the others.\n" })?
+    }
+}
+
+/// What the files that a spec loaded hold now. `digests` has those that were read already.
+priv fn held_by(f: FileDone, mut digests: Map<str, str>) -> str needs { std.sys.Fs } {
+    let parts: Vec<str> = []
+    let files = f.loaded.clone()
+    if !files.contains(f.luau) { files.push(f.luau.clone()) }
+    files.sort()
+    for path in files {
+        if !digests.contains(path) {
+            let now = try { "${std.hash.xxh64(std.sys.Fs.read(path)?, 0)}" } catch { std.sys.IoError { .. } => "-" }
+            digests.insert(path.clone(), move now)
+        }
+        parts.push("$path ${digests.lookup(path) ?? ""}")
+    }
+    std.text.join(parts, "\n")
+}
+
+/// The files in `dir` that are no specs, in order.
+priv fn list_modules(dir: str, mut into: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = std.sys.Fs.list(dir)?
+    found.sort_by({ x, y => x.name.cmp(y.name) })
+    for e in found {
+        if e.kind == std.sys.FileKind.Dir { list_modules("$dir/${e.name}", mut into)? } else if !is_spec(e.name) { into.push("$dir/${e.name}\n") }
+    }
+}
+
+test "what a spec loaded says whether it runs again" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/o")?
+        std.sys.write_text("/o/a.spec.luau", "a")?
+        std.sys.write_text("/o/b.luau", "b")?
+        std.sys.write_text("/o/c.luau", "c")?
+        let f = FileDone { path: "/s/a.spec.ts", luau: "/o/a.spec.luau", loaded: ["/o/b.luau"] }
+        let before: Map<str, str> = Map.new()
+        let was = held_by(f, mut before)
+        std.sys.write_text("/o/c.luau", "other")?
+        let same: Map<str, str> = Map.new()
+        assert held_by(f, mut same) == was
+        std.sys.write_text("/o/b.luau", "other")?
+        let after: Map<str, str> = Map.new()
+        assert held_by(f, mut after) != was
+        let modules = ""
+        list_modules("/o", mut modules)?
+        assert modules == "/o/b.luau\n/o/c.luau\n"
+    }
+}

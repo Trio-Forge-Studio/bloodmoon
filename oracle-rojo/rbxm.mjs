@@ -122,3 +122,28 @@ export function wrapped(file, called) {
 	}
 	return pack({ classes: all.classes + 1, instances: all.instances + 1, chunks });
 }
+
+/** The first difference between two unpacked files, or nothing. Ours may lack the properties that `mayLack` says yes to. */
+export function difference(rojos, ours, mayLack = () => false) {
+	const list = file => {
+		const classes = new Map();
+		return new Map(file.chunks.map(chunk => [title(chunk, classes), chunk.data]));
+	};
+	const [theirs, mine] = [list(rojos), list(ours)];
+	const missing = [...theirs.keys()].filter(name => !mine.has(name) && !mayLack(name));
+	const extra = [...mine.keys()].filter(name => !theirs.has(name));
+	if (missing.length + extra.length > 0) return `missing: ${missing.join(", ") || "none"}; too many: ${extra.join(", ") || "none"}`;
+	for (const name of theirs.keys()) if (!mine.has(name)) theirs.delete(name);
+	for (const [name, data] of theirs) {
+		const other = mine.get(name);
+		if (data.equals(other)) continue;
+		let i = 0;
+		while (i < data.length && data[i] === other[i]) i++;
+		const near = bytes => bytes.subarray(Math.max(0, i - 8), i + 24).toString("hex");
+		return `${name}, byte ${i} of ${data.length} and ${other.length}:\n    Rojo ${near(data)}\n    ours ${near(other)}`;
+	}
+	const [x, y] = [[...theirs.keys()], [...mine.keys()]];
+	const i = x.findIndex((name, i) => name !== y[i]);
+	if (i >= 0) return `chunk ${i} is ${x[i]} for Rojo and ${y[i]} for us`;
+	if (rojos.classes !== ours.classes || rojos.instances !== ours.instances) return "the counts in the header";
+}

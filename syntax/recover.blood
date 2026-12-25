@@ -28,6 +28,7 @@ pub enum List {
     Specifiers
     JsxAttrs
     JsxChildren
+    Attributes
 }
 
 /// Where to go back to when a guess turns out wrong.
@@ -352,7 +353,7 @@ pub fn Parser.word_in(p: Parser, n: u64, words: [str]) -> bool { p.peek(n) == To
 priv fn Parser.plain_key(p: Parser, n: u64) -> bool { p.peek(n) is .Word | .Str | .Num | .Hash }
 
 /// Whether the operand of a call or of a dot is `n` tokens ahead.
-priv fn Parser.starts_operand(p: Parser, n: u64) -> bool {
+pub fn Parser.starts_operand(p: Parser, n: u64) -> bool {
     match p.peek(n) {
         .Num | .Str | .TplWhole | .TplHead | .LParen | .LBracket | .LBrace | .Slash | .SlashEq => true
         .Word => p.can_name(n) || p.word_in(n, ["this", "super", "null", "true", "false", "function", "class", "new"]) ||
@@ -493,7 +494,7 @@ priv fn Parser.item_here(p: Parser, list: List, lost: bool) -> bool {
         .Bases => {
             if p.at(.LBrace) { return p.peek(1) != Tok.RBrace || p.peek(2) is .Comma | .LBrace || p.peek_word(2, "extends") || p.peek_word(2, "implements") }
             if p.opens_clause() { return false }
-            if lost { p.is_name(0) } else { p.starts_operand(0) }
+            if lost { p.is_name(0) } else { p.starts_operand(0) && !p.keeps_await() }
         }
         .Vars => p.tok() is .LBrace | .LBracket | .Hash || p.can_name(0)
         .ArrPat => p.tok() is .Comma | .Ellipsis | .LBrace | .LBracket | .Hash || p.can_name(0)
@@ -506,6 +507,7 @@ priv fn Parser.item_here(p: Parser, list: List, lost: bool) -> bool {
         .Specifiers => p.at(.Str) || (p.at(.Word) && !(p.at_word("from") && p.peek(1) == Tok.Str))
         .JsxAttrs => p.at(.Word) || p.at(.LBrace)
         .JsxChildren => true
+        .Attributes => p.tok() is .Word | .Str
     }
 }
 
@@ -514,7 +516,7 @@ priv fn Parser.ends_here(p: Parser, list: List) -> bool {
     if p.at(.Eof) { return true }
     match list {
         .File => false
-        .Block | .Clauses | .TypeMembers | .ClassMembers | .EnumMembers | .Props | .ObjPat | .Specifiers => p.at(.RBrace)
+        .Block | .Clauses | .TypeMembers | .ClassMembers | .EnumMembers | .Props | .ObjPat | .Specifiers | .Attributes => p.at(.RBrace)
         .ClauseBody => p.at(.RBrace) || p.at_word("case") || p.at_word("default")
         .Bases => p.at(.LBrace) || p.at_word("extends") || p.at_word("implements")
         .Vars => p.can_end() || p.at_word("in") || p.at_word("of") || p.at(.Arrow)
@@ -562,6 +564,7 @@ priv fn Parser.no_item(mut p: Parser, list: List) {
         .Heritage => p.error(1179, "Unexpected token. '{' expected.")
         .Specifiers => if p.at_word("from") { p.lacks("}") } else { p.error(1003, "Identifier expected.") }
         .JsxAttrs | .JsxChildren => p.error(1003, "Identifier expected.")
+        .Attributes => p.error(1478, "Identifier or string literal expected.")
     }
 }
 
@@ -606,7 +609,7 @@ pub fn Parser.comma(mut p: Parser, from: u64) -> bool {
     let list = p.lists[p.lists.len() - 1]
     if p.ends_here(list) { return false }
     if list == List.EnumMembers { p.error(1357, "An enum member name must be followed by a ',', '=', or '}'.") } else { p.lacks(",") }
-    if list == List.Props && p.at(.Semi) && !p.newline() { p.pos += 1 }
+    if list is .Props | .Attributes && p.at(.Semi) && !p.newline() { p.pos += 1 }
     if p.pos == from { p.pos += 1 }
     true
 }

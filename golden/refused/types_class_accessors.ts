@@ -32,7 +32,7 @@ if (true) interface I {} else type T = 1; for (const x of [1]) interface J {} le
 if (true) enum E { A } print(E.A); if (true) function ff() {} ff(); print(new B2()); while (false) class B2 {}
 interface I { get x(v: number): number; set y(); set z(v?: number); set w(v: number): void; get t<T>(): T; }
 class A { get x() { if (os.clock() > 1) return; } get y() { while (true) {} } get z(): number { while (true) {} } }
-class A { get x() { return 1; } set x(v: string) {} get y(): number { return 1; } set y(v: string) {} } const a = new A(); const q: boolean = a.x; const r: boolean = a.y; a.x = 1; a.y = 1; // differs: a getter is not held against what its setter takes
+class A { get x() { return 1; } set x(v: string) {} get y(): number { return 1; } set y(v: string) {} } const a = new A(); const q: boolean = a.x; const r: boolean = a.y; a.x = 1; a.y = 1;
 abstract class A { abstract get x(): number; set x(v: number) {} abstract get y() { return 1; } abstract set z(v: number); }
 class A { protected get x() { return 1; } set x(v: number) {} private get y() { return 1; } protected set y(v: number) {} get z() { return 1; } private set z(v: number) {} }
 class A { get x(): number; set y(v: number); }

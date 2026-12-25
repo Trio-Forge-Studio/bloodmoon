@@ -209,6 +209,22 @@ bloodmoon src/shared/module.ts               # print the Luau
 bloodmoon src/shared/module.ts -o out.luau   # or write it to a file
 ```
 
+## Places, models and sourcemaps
+
+`pack` and `sourcemap` do what `rojo build` and `rojo sourcemap` do, for any Rojo project, with or without TypeScript:
+
+```sh
+bloodmoon pack -o game.rbxl                 # a place or a model: .rbxl, .rbxm, .rbxlx or .rbxmx
+bloodmoon pack path/to/project -o lib.rbxm  # of another folder or project file
+bloodmoon pack --plugin my-plugin.rbxm      # into Studio's folder of plugins
+bloodmoon sourcemap -o sourcemap.json       # also --include-non-scripts and --absolute
+```
+
+Both go on after each change with `--watch`. They read all that Rojo 7.8.1 reads: scripts and `init` files, `emitLegacyScripts`,
+`.meta.json`, `.model.json`, `.rbxm` and `.rbxmx`, `.json`, `.toml`, `.yaml`, `.csv` and `.txt`, projects within projects,
+`syncRules`, `globIgnorePaths`, `$attributes`, `$id` and the attributes that link instances.
+Not yet: `serve`. [`rojo.md`](rojo.md#how-far-it-is) says where they differ from Rojo on purpose.
+
 ## Problems
 
 As in roblox-ts, a project's problems go to stdout; those of a single file go to stderr, since its
@@ -223,8 +239,8 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
-What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
-say less than TypeScript does: roblox-ts takes none of them.
+What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
+are refused, as roblox-ts has no types for them.
 A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.

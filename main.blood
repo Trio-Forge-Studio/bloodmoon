@@ -11,7 +11,7 @@ pub fn real_library(dir: str) -> Result<syntax.Ast, str> needs { std.sys.Fs } {
 const USAGE: str = "usage: bloodmoon [-p DIR] [--type game|model|package] [-i DIR] [--rojo FILE] [--noInclude] [--luau] [--cores N] [--json] [-w]\n       bloodmoon FILE.ts [-o FILE.luau] [--json]\n       bloodmoon --types FILE.ts\n       bloodmoon --order FILE.ts\n       bloodmoon --tree FILE.ts\n       bloodmoon --declarations FILE.ts\n       bloodmoon --batch DIR\n\n  -w, --watch    go on, and build again after each change\n  --cores N      check and compile on N cores, instead of what suits the project\n  --json         print the problems as a JSON array\n  -v, --version  print the version, and that of the roblox-ts it matches\n  --types        print the type of everything in the file\n  --order        print the unions of the file, and where their members came from\n  --tree         print the tree of the file\n  --declarations print the declarations of the file, as a .d.ts file has them\n  --project DIR  with one file: use the packages in DIR/node_modules, not those of the\n                 nearest folder that has @rbxts/compiler-types\n"
 
 /// Bloodmoon's own version, that of `package.blood`, and the roblox-ts it matches.
-const VERSION: str = "0.1.0 (roblox-ts 3.0.0-dev-d850993)"
+const VERSION: str = "0.1.0-alpha.1 (roblox-ts 3.0.0-dev-d850993)"
 
 /// What a command line asks to be told instead of a build. As with `rbxtsc`, whatever else it says
 /// does not matter then, and help goes first.
@@ -47,14 +47,20 @@ priv fn compile_project(args: Vec<str>, move style: report.Style) -> u8 needs { 
 /// Compiles a project, or one TypeScript file, printing the Luau or writing it to `-o`.
 pub fn main() -> u8 { provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc } { run_main() } }
 
-priv fn run_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
+/// How to write to the stream `fd`.
+priv fn style_for(fd: i32) -> report.Style needs { std.sys.Stdio, std.sys.Env } {
+    if !std.sys.Stdio.is_tty(fd) { .Plain } else if std.sys.Env.var("NO_COLOR") is .Some(_) { .Pretty } else { .Color }
+}
+
+priv fn run_main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Net, std.sys.Poll, std.tasks.Tasks, std.os.Libc } {
     let args = std.os.args()
     if args.len() > 0 && args[0] == "--each" { return compile_each(args.slice(1, args.len())) }
     if args.len() > 0 && place.is_command(args[0]) && asked(args) is .None { return place.run(args) }
     if asked(args) is .Some(said) { return show(.Ok(said)) }
+    if args.len() > 0 && args[0] == "test" { return testing.run(args.slice(1, args.len()), style_for(1)) }
     let is_whole = wants_project(args)
     // What is wrong with a project goes to stdout, as with `rbxtsc`. The Luau of one file goes there.
-    let style: report.Style = if !std.sys.Stdio.is_tty(if is_whole { 1 } else { 2 }) { .Plain } else if std.sys.Env.var("NO_COLOR") is .Some(_) { .Pretty } else { .Color }
+    let style = style_for(if is_whole { 1 } else { 2 })
     if is_whole { return compile_project(args, style) }
     let path = ""
     let to = ""

@@ -33,12 +33,40 @@ pub fn Bound.resolve_list(mut b: Bound, a: syntax.Ast, id: u32) {
         let sym = b.of[i]
         if sym == NO_SYM || !(b.aliases.get_view(sym) is .Some(_)) { continue }
         if b.aliases.get_view(sym) is .Some(to) && to.done { continue }
-        if b.alias_target(a, from ?? name) is .Some(to) {
+        if b.listed_target(a.outer_name(from ?? name)) is .Some(to) {
             let next = to.clone()
             next.listed = true
             b.aliases.insert(sym, move next)
         }
     }
+}
+
+/// What a name in such a list stands for: all it means where it is declared nearest, unless that
+/// goes through an alias not known yet. What has the name further out has no part in it.
+priv fn Bound.listed_target(b: Bound, name: str) -> Option<Target> {
+    let meanings: Vec<Meaning> = [.Value, .Type, .Space]
+    let i = b.scopes.len()
+    while i > 0 {
+        i -= 1
+        let hits: Vec<Option<u32>> = []
+        for what in meanings {
+            let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
+            if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) {
+                hits.push(.None)
+                continue
+            }
+            if b.aliases.get_view(hit) is .Some(next) && !next.done { return .None }
+            hits.push(.Some(hit))
+        }
+        if hits.all({ h => h.is_none() }) { continue }
+        let to = Target { done: true }
+        if hits[0] is .Some(s) { to.value = if b.targets.lookup(s) is .Some(t) { known(t.value) } else { b.through(s, .Value) } }
+        if hits[1] is .Some(s) { to.ty = if b.targets.lookup(s) is .Some(t) { known(t.ty) } else { b.through(s, .Type) } }
+        if hits[2] is .Some(s) { to.space = if b.targets.lookup(s) is .Some(t) { known(t.space) } else { b.through(s, .Space) } }
+        if to.value is .None && to.ty is .None && to.space is .None { return .None }
+        return .Some(to)
+    }
+    .None
 }
 
 /// Resolves the names of a list in a namespace. Answers whether `id` is one.

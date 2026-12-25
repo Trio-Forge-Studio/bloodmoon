@@ -18,7 +18,7 @@ export {}; class C { static { let arguments = 1; let eval = 1; const x = argumen
 declare module `M1` { 1; }⏎declare module `M${2}` { let x: 1; }⏎export {};
 export {}; class A { m() { this **= 1; this *= 2; this += 1; this = 1; this ||= 1; this -= "a"; } }
 export {}; class A extends await<string> {} class B extends yield<string> {} class C extends await {} // differs: `await` where a class is extended
-export {}; import<T> const a = import<string, number>; const b = import<string>("./x"); const c = import; // differs: names in the type arguments of `import`
+export {}; import<T> const a = import<string, number>; const b = import<string>("./x"); const c = import;
 export {}; declare global { export { globalThis as global } export default 1; export = 2; } // differs: names that are not of this module
 export {}; let v: yield; let w: await; let u: static; type X<yield> = yield; function f(this: yield) {} async function g() { let x: await; }
 export {}; class C { @dec accessor a = 1; accessor b?: 1; accessor ["c"] = 1; static accessor d; declare accessor e; readonly accessor f = 1; accessor() {} accessor⏎g = 1; } accessor export { }; accessor const h = 1; // differs: a property named `accessor`
