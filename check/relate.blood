@@ -128,6 +128,13 @@ pub fn Checker.fits_from(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> b
 
 pub fn Checker.fits_to(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool { c.fits_by(a, from, to, TO_SIDE, 0) }
 
+/// The same, where a pair that is only assumed does not count: `S extends { [K in keyof S]: X }`
+/// says nothing of the keys of `S`.
+pub fn Checker.surely_fits_to(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    let rel = c.r.now.rel
+    c.relate(a, rel, from, to, TO_SIDE, 0) == YES
+}
+
 /// The same, where `state` says whether `to` is a part of an intersection.
 pub fn Checker.fits_by(mut c: Checker, a: syntax.Ast, from: u32, to: u32, sides: u8, state: u8) -> bool {
     let rel = c.r.now.rel
@@ -142,6 +149,8 @@ pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32, st
     let found = c.op_fits(a, x, y, state)
     let sure = std.mem.replace(mut c.r.now.partial, before)
     if c.t.kinds[x] is .Cond { .. } | .Mapped { .. } || c.t.kinds[y] is .Cond { .. } | .Mapped { .. } { c.r.unreliable = true }
+    // `a${string}` takes `a${number}`, so what is in them does not tell.
+    if !c.r.unreliable && c.t.kinds[x] is .Tpl { .. } && c.t.kinds[y] is .Tpl { .. } && c.t.mentions(x, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.unreliable = true }
     let .Some(fits) = found else { return .None }
     .Some(if fits { sure } else { NO })
 }
@@ -251,9 +260,18 @@ pub fn Checker.is_solid(c: Checker, id: u32) -> bool {
     !(c.t.kinds[id] is .Any | .Unknown | .Never | .Undefined | .Null | .Void | .Union(_) | .Inter(_) | .Param { .. } | .Access { .. } | .Cond { .. } | .Later(_))
 }
 
+/// Whether `from` is, or may be, an array or an object that an open alias set aside, and `to` a
+/// primitive: no need to know more of it, and `P extends void` with an `Alias[]` for `P` is no circle.
+priv fn Checker.is_unlike(c: Checker, rel: Rel, from: u32, to: u32) -> bool {
+    if rel == Rel.Compare || !(c.t.is_primitive(to) || to == BOOL) { return false }
+    if c.t.kinds[from] is .Union(items) { return items.any { i => c.ops.held.contains(i) } }
+    c.ops.held.contains(from)
+}
+
 /// Compares two types on the way through a bigger comparison.
 pub fn Checker.relate(mut c: Checker, a: syntax.Ast, rel: Rel, from: u32, to: u32, sides: u8, state: u8) -> u8 {
     if from == to { return YES }
+    if c.ops.held.len() > 0 && c.is_unlike(rel, from, to) { return NO }
     let x = c.normal(a, from)
     let y = c.normal(a, to)
     if c.t.kinds[x] is .Later(_) || c.t.kinds[y] is .Later(_) {
@@ -524,7 +542,11 @@ pub fn Checker.inter_bound(mut c: Checker, a: syntax.Ast, x: u32, for_union: boo
     }
     if limits.len() == 0 || !(for_union || apart.len() > 0) { return .None }
     limits.append_copy(apart)
-    .Some(c.t.intersection(limits))
+    // `K & "a" | K & "b"` stays apart here, which tells what each of them is.
+    c.t.cuts_stay = true
+    let limit = c.t.intersection(limits)
+    c.t.cuts_stay = false
+    .Some(limit)
 }
 
 pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> u8 {

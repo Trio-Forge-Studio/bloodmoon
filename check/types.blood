@@ -249,6 +249,8 @@ pub const WILD: u32 = 27
 pub struct Types {
     /// Whether an intersection of unions came to more types than TypeScript holds.
     pub crowded: bool
+    /// Set while `K & "a" | K & "b"` is not to be put together to `K` again.
+    pub cuts_stay: bool = false
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
@@ -608,7 +610,7 @@ pub fn Types.is_numeric(t: Types, id: u32) -> bool {
 pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .. } }
 
 pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
-    if ids.len() != 2 { return t.union_of(ids) }
+    if ids.len() != 2 || t.cuts_stay { return t.union_of(ids) }
     let pair = (ids[0], ids[1])
     if t.pairs.lookup(pair) is .Some(known) { return known }
     let whole = t.union_of(ids)
@@ -669,7 +671,7 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
         }
         if !drop { kept.push(p) }
     }
-    t.join_covered(mut kept)
+    if !t.cuts_stay { t.join_covered(mut kept) }
     if kept.len() == 0 { return NEVER }
     if kept.len() == 1 { return kept[0] }
     // Fresh or not, both booleans together are `boolean`.
