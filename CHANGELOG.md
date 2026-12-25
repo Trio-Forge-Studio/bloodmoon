@@ -20,8 +20,8 @@
   the holes need, and what to say. A rule can also ask for what stands around the code or in it, name the files it is for, and
   bring a fix. `bloodmoon lint --test-rules` tries each rule on the examples you give it.
 - `bloodmoon lint --fix` checks the whole project before it writes, and takes back what would bring a new type error. The fixes
-  that broke code in public projects are repaired (`no-inferrable-types`, `no-user-defined-lua-tuple`) or still held back
-  (`misleading-lua-tuple-checks`, `no-unnecessary-type-assertion`). Build again after it all the same: it does not see yet what
+  that broke code in public projects are repaired: those of `misleading-lua-tuple-checks`, `no-inferrable-types`,
+  `no-unnecessary-type-assertion` and `no-user-defined-lua-tuple`. Build again after it all the same: it does not see yet what
   roblox-ts refuses in code without a type error.
 
 ## 0.1.0-alpha.2

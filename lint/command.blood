@@ -87,7 +87,7 @@ priv struct Done {
 }
 
 priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
-    run_with(want, { path, text, found => repaired(path, text, without_held(found)) })?
+    run_with(want, { path, text, found => repaired(path, text, found) })?
 }
 
 /// [[run]], where `mend` makes the fixes of what was found in the file at a path with a text.
@@ -134,11 +134,11 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
             }
             let seen = file(a, mut c, i, config)
             if want.fix && !fixing.is_over && round < ROUNDS && mend(a.files[i].path, a.files[i].text, seen) is .Some(text) {
-                fixing.note(a.files[i].path, text.clone(), without_held(seen))
+                fixing.note(a.files[i].path, text.clone(), seen)
                 is_fixed = true
             }
             if want.fix && !fixing.is_over && round < ROUNDS && config.own.any({ r => r.fix is .Some(_) }) {
-                for name in breaking(a.files[i].path, a.files[i].text, without_held(seen)) {
+                for name in breaking(a.files[i].path, a.files[i].text, seen) {
                     let note = "${shown_from(here, a.files[i].path)}: the fix of $name leaves code that does not parse, so it was not made"
                     if config.own_index(name) is .Some(_) && !notes.contains(note) { notes.push(note) }
                 }
@@ -168,13 +168,6 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
 priv fn faults_in(a: syntax.Ast, own: Vec<u64>, places: Vec<u64>, said: Vec<check.Diag>) -> Vec<Fault> {
     if places.len() == own.len() { faults_of(a, own, said) } else { faults_of(a, own, check.check_some(a, own).diags) }
 }
-
-/// Rules whose fixes `--fix` does not write for now: in real projects they left code that no longer compiles.
-/// The rules still have them, and are held to ESLint's with them.
-const HELD_BACK: [str; 2] = ["roblox-ts/misleading-lua-tuple-checks", "@typescript-eslint/no-unnecessary-type-assertion"]
-
-/// `found` without what the rules of [[HELD_BACK]] say.
-priv fn without_held(found: Vec<Finding>) -> Vec<Finding> { [f.clone() for f in found if !syntax.one_of(HELD_BACK, f.name)] }
 
 /// Whether the file at `path` is one of the project's own.
 priv fn is_own(path: str, dir: str, named: Vec<str>) -> bool {
