@@ -3,6 +3,9 @@
 // roblox-ts does not write the Luau of a source again that it has seen as it is, and would not see
 // that Bloodmoon wrote another in between. So: stock builds, there is an edit, EXE builds, the edit is
 // undone, and stock builds. What is there then has to be what it makes from nothing.
+//
+// Also holds that both say the same of a project whose `exclude` does not name its output, so that the
+// `.d.ts` files of one build are in the program of the next (`built_tests.blood` has the answers).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -53,7 +56,7 @@ const put = (dir, files) => {
 	for (const [f, text] of Object.entries(files)) {
 		const at = path.join(dir, f);
 		fs.mkdirSync(path.dirname(at), { recursive: true });
-		text === null ? fs.rmSync(at) : fs.writeFileSync(at, text);
+		text === null ? fs.rmSync(at, { recursive: true }) : fs.writeFileSync(at, text);
 	}
 };
 function lay(dir, p) {
@@ -116,6 +119,52 @@ for (const [i, p] of projects.entries()) {
 	if (notes(back)[0]?.[1] !== first?.[1]) say(p.name, "roblox-ts has not made the same notes again");
 	if ([...b].every(([f, text]) => between.get(f) === text)) say(p.name, "the edit changed nothing, so this says nothing");
 	console.log(`${p.name}: ${b.size} files`);
+}
+/** What happens to such a project after a good build: files to write, or `null` for what goes. */
+const changes = {
+	"a note": { "NOTES.txt": "a note" },
+	"other options": config({ incremental: true, declaration: true, noUnusedLocals: true }),
+	"a source gone that nothing imports": { "src/lone.ts": null },
+	"another global declaration": { "src/shared.d.ts": "interface Known { a: string }\n" },
+	"the output gone": { out: null },
+	"a global declaration gone": { "src/shared.d.ts": null },
+	"Luau gone": { "out/lone.luau": null },
+	"a new source": { "src/new.ts": "export const n = 1;\n" },
+	"an edit": edited,
+};
+const inside = files => ({ ...files, "tsconfig.json": files["tsconfig.json"]?.replace(/}$/, ', "exclude": ["pages"] }').replace('"include":["src/**/*"], ', "") });
+const own = inside({
+	...small,
+	...config({ incremental: true, declaration: true }),
+	"src/lone.ts": "const unused = 1;\nexport const c = 2;\n",
+	"src/shared.d.ts": "interface Known { a: number }\n",
+	"src/uses.ts": "export const u: Known = { a: 1 };\n",
+});
+const status = (who, dir) => {
+	const args = [...asPackage, "--noInclude"];
+	const done = who === "stock" ? spawnSync(process.execPath, [cli, ...args], { cwd: dir, encoding: "utf8" }) : spawnSync(exe, args, { cwd: dir, encoding: "utf8" });
+	return `${done.status} ${/TS5055/.test(done.stdout + done.stderr) ? "TS5055" : ""}`;
+};
+if (only === undefined || only === "own output") {
+	const sides = ["stock", "ours"];
+	for (const side of sides) lay(path.join(temp, side), { files: {} });
+	for (const [what, change] of Object.entries(changes)) {
+		const said = sides.map(side => {
+			const dir = path.join(temp, side);
+			for (const f of fs.readdirSync(dir)) if (f !== "node_modules") fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+			fs.rmSync(path.join(dir, "node_modules/.cache"), { recursive: true, force: true });
+			put(dir, own);
+			const first = status(side, dir);
+			put(dir, "tsconfig.json" in change ? inside(change) : change);
+			return [first, status(side, dir)].join(", then ");
+		});
+		if (!said[0].startsWith("0 ,")) say("own output", `the first build is wrong, so ${what} says nothing: ${said[0]}`);
+		if (said[0] !== said[1]) say("own output", `after ${what}, roblox-ts ends with ${said[0]}, and Bloodmoon with ${said[1]}`);
+		const [a, b] = sides.map(side => files(path.join(temp, side)));
+		const differs = [...new Set([...a.keys(), ...b.keys()])].filter(f => a.get(f) !== b.get(f));
+		if (differs.length > 0) say("own output", `after ${what}, other files: ${differs.join(", ")}`);
+	}
+	console.log(`own output: ${Object.keys(changes).length} changes`);
 }
 fs.rmSync(temp, { recursive: true, force: true });
 process.exitCode = wrong === 0 ? 0 : 1;

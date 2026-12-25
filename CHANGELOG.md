@@ -8,6 +8,10 @@
   project and globally. Until now each of them was a full build there, without a word. macOS probably has this fault still.
 - After a Bloodmoon build, roblox-ts with `incremental` or `composite` builds everything once instead of leaving old Luau
   in place. So you can go back to roblox-ts in the same folder without deleting anything.
+- With `declaration` and `incremental`, and an `exclude` that does not name the output folder, a second build ended with
+  `error TS5055: Cannot write file … because it would overwrite input file`, although no source had changed: another new file in
+  the project was enough. It ends well now, as with roblox-ts. After an edit both refuse such a project. 0.1.0-alpha.2 has this
+  fault; name the folder of `outDir` in `exclude`, and it is gone there too, also after an edit.
 - It follows `erasableSyntaxOnly` in `tsconfig.json`.
 - Optional chains over unions that have a name, and fields named by a `unique symbol`, no longer give errors that roblox-ts does
   not have. Some wrong programs that 0.1.0-alpha.2 let through are refused, as by roblox-ts: an abstract field read in a
