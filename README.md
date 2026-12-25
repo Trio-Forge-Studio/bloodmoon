@@ -77,17 +77,35 @@ build, then memory.
 - Looking at a file on Windows costs nearly as much as reading a small one. Asking by name (`GetFileInformationByName`) instead of
   opening it: 79 against 95 ms for 1188 files, not worth a foreign call. Folder listings have the times for much less, but
   can be out of date for a file with several hard links, as package managers make them. Not taken.
-- `project/trace.blood`: a build within a build gets no stamps (`Traced` hides times), so watch mode reads all 5.3 MB of
-  declarations at each rebuild to see they are the same. Not done yet.
+- Watch mode read all 5.3 MB of declarations at each rebuild to see they are the same. With the stamps of #276 it does not.
 - Profiles taken on wall time: a single stall at opening a file once showed as a 17 % line. Drop outlier runs first.
 - A saved leaf in watch mode, one core, Windows. Medium: 2640 file reads and 24,300 other file operations (open, look, list, close)
   before `watch-unread`; 448 and 24,270 with it. Large: 11,130 and 93,650 before; 1,528 and 81,390 with it (one pass; the
   counts repeat). A look at one file costs about 0.08 ms on Windows (1188 files, 95 ms).
-- Where the other operations come from (medium, counted): 1992 questions of the build, 971 different; every output folder is
-  listed four times, some missing paths are looked up 12 times (`ask-once` asks each once until the build writes). And the
-  watcher looks at every source twice: after each build, and again while it waits for quiet after a change, which the person
-  waits for (`watch-told`, written, not compiled yet: only what the system told of, and everything every 10 s as before).
-- Left then for files nobody touched: one look at each source and output per build. That look is what makes it right to leave them alone.
+- Where the other operations came from (medium, counted): 1992 questions of the build, 971 different; every output folder was
+  listed four times, some missing paths were looked up 12 times (#275 asks each once until the build writes). And the
+  watcher looked at every source twice. #278 looks only at what the system told of, and at everything after lost events, for a
+  folder new to the watch, and every 10 s.
+- #275, #276 and #278 together, one core, Windows, medians: a save 309 to 278 ms on medium, 822 to 676 on large, CPU 312 to 219
+  and 1062 to 688 ms. Leaf in a new process 0.28 to 0.25 s and 0.81 to 0.72 s. Peak memory the same.
+- The wait before a build (#421): 5 ms to join what the system tells of one save, then 10 ms of quiet when one whole file changed, 50 ms
+  otherwise. A save 272 to 208 ms on medium, 651 to 596 on large, one core. 1 ms of quiet or 2 ms to join gave nothing more; 0 ms to
+  join built twice for a file written twice.
+- Default cores against `--cores 1` and 2, a save on large with all of the above but the shorter wait: default 461 ms, CPU 672, peak
+  291 MB; two cores 518 ms, 641, 258 MB. Left at the default.
+- Profile of a save on large after #278, one core, share of CPU: `read_program` 35 %, `vouched` 14 %, `read_graph` 12 %, `wait_told` 11 %, writing
+  down what is known of the files (`Past.leave`) 1 %.
+- `wait_told` was mostly asking where each folder really is. #435 asks once until something happens there: CPU of a save 688 to 641 ms on one core, 742 to
+  672 on the default. The output comes no sooner, as this is after it.
+- `read_graph` is listing and asking what stands at a path: about 850 folders and 1000 paths on large. #444 asks them on all cores ahead of
+  the build, together with `vouched`: a save on the default cores 5 to 8 % faster (large 463 to 433 and 498 to 475 ms). The same in a new process, and on one core,
+  gave nothing beyond the noise. Not taken there.
+- Left for files and folders nobody touched, at each save: one look at each source and output (`vouched`, about 90 ms of CPU on large), one listing of each folder and
+  one look at each asked path (`read_graph`, about 80 ms), and what `read_program` does with files it knows (about 220 ms). The first two are shares of the 640 ms above, and are what
+  makes it right to leave a file alone: what the system tells can be lost or late, and network folders say nothing.
+- Random edits found two faults that tests of one build cannot: declaration maps lost when an output was built over (#419), and a stray file kept in a folder
+  that the build itself had made (#433). Both came out once some builds began without their output.
+- Timing two programs in watch mode: the one that ran in that folder before starts from what it knew, so its peak memory is lower. Empty the cache of both first.
 
 ## Roblox's declarations
 
