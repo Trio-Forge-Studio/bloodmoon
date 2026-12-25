@@ -1,9 +1,10 @@
-// node golden/edits.mjs EXE [--watch] [--steps N] [--seed N] [--ids full|short|tiny] [--plain]
+// node golden/edits.mjs EXE [--watch] [--steps N] [--seed N] [--ids full|short|tiny] [--plain] [--versions]
 // Holds that in a project with Flamework a build after an edit leaves what roblox-ts leaves after the
 // same edits, byte for byte. (golden/rebuild.mjs holds that it means what a full build means.)
 // Makes up a project whose files import each other's types, guard them and hold services, edits two
 // copies of it at random, and has EXE build one and stock roblox-ts the other: with `incremental`,
 // each in a new process, or with --watch, each going on by itself. --plain leaves `incremental` out.
+// With --versions the project has another `@rbxts/t` than `@flamework/core`, as many have.
 //
 // Two differences are allowed, by name: after an edit to a global declaration, roblox-ts leaves the
 // files that use it as they were, and after one to what a file adds to a module with
@@ -24,6 +25,7 @@ const flag = name => args.includes(name) && args.splice(args.indexOf(name), 1).l
 const option = (name, otherwise) => (args.includes(name) ? args.splice(args.indexOf(name), 2)[1] : otherwise);
 const watches = flag("--watch");
 const isPlain = flag("--plain");
+const hasVersions = flag("--versions");
 const steps = Number(option("--steps", 40));
 const seed = Number(option("--seed", 1));
 const ids = option("--ids", ["full", "short", "tiny"][seed % 3]);
@@ -200,8 +202,12 @@ const begin = (name, now) => {
 	const plugin = { transform: "rbxts-transformer-flamework", salt: "bloodmoon", ...(ids === "full" ? {} : { idGenerationMode: ids }) };
 	Object.assign(config.compilerOptions, { plugins: [plugin] }, isPlain ? {} : { incremental: true, tsBuildInfoFile: "out/tsconfig.tsbuildinfo" });
 	put(dir, "tsconfig.json", JSON.stringify(config));
+	// Copies, as in `oracle-flamework/games.mjs`.
+	for (const [to, from] of hasVersions ? Object.entries(JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "flamework/games/versions/installed.json"), "utf8"))) : [])
+		fs.cpSync(path.join(packages, from), path.join(dir, "node_modules", to), { recursive: true, filter: f => !path.relative(path.join(packages, from), f).split(path.sep).includes("node_modules") });
 	for (const scope of fs.readdirSync(packages).filter(n => !n.startsWith("."))) {
 		for (const p of scope.startsWith("@") ? fs.readdirSync(path.join(packages, scope)).map(n => `${scope}/${n}`) : [scope]) {
+			if (fs.existsSync(path.join(dir, "node_modules", p))) continue;
 			fs.mkdirSync(path.dirname(path.join(dir, "node_modules", p)), { recursive: true });
 			fs.symlinkSync(path.join(packages, p), path.join(dir, "node_modules", p), "junction");
 		}
@@ -362,5 +368,5 @@ try {
 }
 if (bad === 0) fs.rmSync(temp, { recursive: true, force: true });
 else console.log(`the projects are in ${temp}`);
-console.log(`seed ${seed}, ids ${ids}${watches ? ", watching" : ""}${isPlain ? ", without incremental" : ""}: ${past.length} edits, ${faults} of them wrong for both, ${late} times a file that uses a global declaration or is added to was right only here`);
+console.log(`seed ${seed}, ids ${ids}${watches ? ", watching" : ""}${isPlain ? ", without incremental" : ""}${hasVersions ? ", two versions of t" : ""}: ${past.length} edits, ${faults} of them wrong for both, ${late} times a file that uses a global declaration or is added to was right only here`);
 process.exitCode = bad === 0 ? 0 : 1;

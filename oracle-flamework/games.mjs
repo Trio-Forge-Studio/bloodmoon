@@ -2,7 +2,7 @@
 // Builds the whole games of golden/flamework/games, or the ones named, with a built
 // `bloodmoon.exe`, and compares every file with `expected/`. With --refresh, stock roblox-ts and
 // Flamework's transformer write that folder. Unlike the fixtures beside them, a game has many
-// files (and packages of its own, in `packages`): its identifiers and the order of its types depend on all of them.
+// files (and packages of its own, in `packages`, or at places of their own, by `installed.json`): its identifiers and the order of its types depend on all of them.
 // Needs `node oracle-flamework/setup.mjs` once. Exits with 1 when something is different.
 import fs from "node:fs";
 import path from "node:path";
@@ -34,9 +34,15 @@ const build = (game, command, args) => {
 		fs.mkdirSync(path.dirname(to), { recursive: true });
 		fs.copyFileSync(`${golden}/${game}/${f}`, to);
 	}
+	// What a game has at other places than usual: by place in `node_modules`, where it is in the shared ones. These are copies, without
+	// the packages inside them, as a link leads to what its package finds there.
+	const own = `${dir}/installed.json`;
+	for (const [to, from] of Object.entries(fs.existsSync(own) ? JSON.parse(fs.readFileSync(own, "utf8")) : {}))
+		fs.cpSync(`${here}/node_modules/${from}`, `${dir}/node_modules/${to}`, { recursive: true, filter: f => !path.relative(`${here}/node_modules/${from}`, f).split(path.sep).includes("node_modules") });
 	for (const scope of fs.readdirSync(`${here}/node_modules`).filter(n => !n.startsWith("."))) {
 		const parts = scope.startsWith("@") ? fs.readdirSync(`${here}/node_modules/${scope}`).map(n => `${scope}/${n}`) : [scope];
 		for (const p of parts) {
+			if (fs.existsSync(`${dir}/node_modules/${p}`)) continue;
 			fs.mkdirSync(path.dirname(`${dir}/node_modules/${p}`), { recursive: true });
 			fs.symlinkSync(path.join(here, "node_modules", p), `${dir}/node_modules/${p}`, "junction");
 		}

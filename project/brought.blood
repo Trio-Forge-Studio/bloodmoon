@@ -1,0 +1,68 @@
+namespace project
+
+// What Flamework writes can import a file of a package that the program does not have. Guards ask
+// for one when the project has another `@rbxts/t` than `@flamework/core`: they take the latter's from
+// `@flamework/core/out/prelude`, which only imports it and exports it again. Such a file is put
+// behind the program too, before the files that ask for it.
+
+/// Files of packages to put behind a program, each after those it imports.
+pub struct Brought {
+    trees: Vec<syntax.Ast> = []
+    /// By tree: what its imports mean, as places in the program.
+    links: Vec<Map<str, u32>> = []
+    /// By path: its place in the program.
+    places: Map<str, u32> = Map.new()
+    /// Those whose imports are being read.
+    open: Set<str> = Set.new()
+    /// By file and module name, as in [[Program.shown]].
+    shown: Vec<(str, str)> = []
+}
+
+/// By copy of a file of a package: the one that stands for it in `p`.
+pub fn standing(p: Program) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for one in p.copies.keys_view() {
+        for other in p.copies.lookup(one) ?? [] { out.insert(other.clone(), one.clone()) }
+    }
+    out
+}
+
+/// The place of the file that was found as `to`. One that `p` lacks is read, with what it imports.
+/// `index` has the places in `p` by path, and `stands` is what [[standing]] gives. Answers
+/// nothing for a file that the program has to be read again for.
+pub fn Brought.place(mut b: Brought, p: Program, index: Map<str, u32>, stands: Map<str, str>, mut finder: Finder, to: Found) -> Option<u32> needs { std.sys.Fs } {
+    let path = stands.lookup(to.real) ?? to.real.clone()
+    if index.lookup(path) is .Some(at) { return .Some(at) }
+    if b.places.lookup(path) is .Some(at) { return .Some(at) }
+    let .Some(inside) = last_modules(path) else { return .None }
+    if !path.ends_with(".d.ts") || b.open.contains(path) { return .None }
+    // Another copy of the file, or the same one in other letters: which of them stands for both is
+    // for `read_program` to say.
+    let own = path[inside..].lower()
+    for f in p.ast.files { if is_file_of(f.path, own) { return .None } }
+    for other in b.places.keys_view() { if is_file_of(other, own) { return .None } }
+    let text = read_file(path) catch { Refused { .. } => { return .None } }
+    if !library.is_module(text) || library.refs(text).len() > 0 || says_to_all(text) { return .None }
+    let tree = syntax.parse_as(syntax.Ast.new(), path, text, .Package) catch { syntax.Syntax { .. } => { return .None } }
+    if tree.problems.len() > 0 || adds_to_others(tree, 0) { return .None }
+    let _ = b.open.insert(path.clone())
+    let links: Map<str, u32> = Map.new()
+    for one in imports(tree, 0) {
+        let .Some(next) = finder.find_in(path, one.0) else { return .None }
+        let .Some(at) = b.place(p, index, stands, mut finder, next) else { return .None }
+        links.insert(one.0.clone(), at)
+        b.shown.push(("$path\n${one.0}", next.shown.clone()))
+    }
+    let _ = b.open.remove(path)
+    let at = (p.ast.files.len() + b.trees.len()).to_u32()
+    b.trees.push(move tree)
+    b.links.push(move links)
+    b.places.insert(path.clone(), at)
+    .Some(at)
+}
+
+/// Whether `path` is the file `own` of a package, which is in small letters.
+priv fn is_file_of(path: str, own: str) -> bool {
+    let .Some(inside) = last_modules(path) else { return false }
+    path[inside..].lower() == own
+}
