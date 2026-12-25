@@ -9,8 +9,6 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
     let full = a.nodes[id].full
     let end = a.nodes[id].end
     w.before(full)
-    w.know(full, a.nodes[id].start)
-    w.quiet(a, id)
     let outer = w.around
     w.around = (full, end)
     let kept = std.mem.replace(mut w.kept, .All)
@@ -32,6 +30,7 @@ priv fn Writer.indexed(mut w: Writer, a: syntax.Ast, id: u32) {
 }
 
 pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
+    let is_value = std.mem.replace(mut w.is_value, false)
     match a.nodes[id].data {
         .TName { name, args } => {
             let sym = w.used_by(id)
@@ -42,14 +41,22 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             let own = a.file_of(id) == w.file
             if own { w.need(a, sym) }
             w.put_at(own, a.nodes[id].start, if own || w.means_same(a, id, .Type) { name } else { w.name_of(a, w.c.b.of[id], .Type) })
+            if own && args.len() > 0 { w.after(syntax.name_end(w.src, a.nodes[id].start.to_u64()).to_u32()) }
             w.type_args(a, args)
         }
         .TQualified { space, name, args } => {
             if a.file_of(id) == w.file || w.c.b.of[id] == check.NO_SYM || w.means_same(a, first_name(a, space), .Space) {
                 if a.file_of(id) == w.file { w.need_entity(a, space) }
-                w.echo(a, space)
-                w.put(".")
-                w.put_dotted(a, space, name)
+                let own = a.file_of(id) == w.file
+                let past = a.nodes[space].end
+                if own && is_value {
+                    w.access(a, space)
+                    w.after(w.access_dot(past, name))
+                } else {
+                    w.dotted(a, space)
+                    let end = w.dot(own, past, name)
+                    if own { w.after(end) }
+                }
             } else {
                 w.put(w.name_of(a, w.c.b.of[id], .Type))
             }
@@ -61,7 +68,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TTuple(items) => w.tuple(a, id, items)
         .TElem { name, ty, opt, rest } => {
-            if name != "" { w.elem_name(a, id, name, rest, opt) } else if rest { w.put("...") }
+            if name != "" { w.elem_name(a, id, name, rest, opt, a.nodes[ty].full) } else if rest { w.put("...") }
             w.written(a, ty)
             if name == "" && opt { w.put("?") }
         }
@@ -76,7 +83,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .TNew { func, is_abstract } => {
             if is_abstract {
-                w.put_at(a.file_of(id) == w.file, a.nodes[id].start, "abstract")
+                let _ = w.piece(a.file_of(id) == w.file, a.nodes[id].full, "abstract")
                 w.put(" ")
             }
             w.put("new ")
@@ -87,14 +94,18 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.params.truncate(outer)
         }
         .TObject(members) => {
-            // TypeScript drops the comments in an empty one.
-            if members.len() == 0 && a.file_of(id) == w.file { w.know(a.nodes[id].start, a.nodes[id].end) }
             if members.len() == 0 { w.put("{}") } else { w.members(a, members) }
         }
         .TLit(expr) => {
             // TypeScript writes the text of another file's strings its own way.
             if a.file_of(id) != w.file && a.text(expr).starts_with("'") { w.refuse("a type of another file has a string in single quotes") }
-            w.echo(a, expr)
+            if a.nodes[expr].data is .Unary { expr: number, .. } && a.file_of(id) == w.file {
+                w.put_at(true, a.nodes[id].start, "-")
+                w.before(a.nodes[number].full)
+                w.echo(a, number)
+            } else {
+                w.echo(a, expr)
+            }
         }
         .TKeyof(ty) => {
             w.put("keyof ")
@@ -118,7 +129,9 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             }
             w.put("typeof ")
             w.need_entity(a, expr)
-            w.echo(a, expr)
+            if a.file_of(id) == w.file { w.before(a.nodes[expr].full) }
+            w.dotted(a, expr)
+            if a.file_of(id) == w.file { w.after(a.nodes[expr].end) }
             w.type_args(a, args)
         }
         .TThis => w.put("this")
@@ -162,6 +175,7 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
                     w.after(a.nodes[items[i]].full)
                 }
                 w.written(a, items[i])
+                if a.file_of(id) == w.file { w.before(a.nodes[items[i]].end) }
                 if w.maps && a.file_of(id) == w.file { w.mark_next(a.nodes[items[i]].end) }
                 w.put("}${texts[i + 1]}")
             }
@@ -171,13 +185,15 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             if a.file_of(id) != w.file { w.refuse("a type of another file has an `import()`") }
             if is_typeof { w.put("typeof ") }
             w.put("import(")
+            w.before(a.nodes[path].full)
             w.start(a, path)
             w.spec(a, path)
             w.stop(a, path)
+            w.after(a.nodes[path].end)
             w.put(")")
             for name in names {
                 w.put(".")
-                w.echo(a, name)
+                let _ = w.whole_node(a, name)
             }
             let again = !w.copies || w.has_other_name(a, path)
             w.inside += 1
@@ -185,16 +201,15 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
             w.inside -= 1
         }
         .TPred { name, ty } => {
-            w.put_at(a.file_of(id) == w.file, a.nodes[id].start, name)
+            let _ = w.piece(a.file_of(id) == w.file, a.nodes[id].full, name)
             w.put(" is ")
             w.written(a, ty)
         }
         .TAsserts { name, ty } => {
-            let from = a.nodes[id].start
-            let own = w.maps && a.file_of(id) == w.file
-            w.put_at(own, from, "asserts")
+            let own = a.file_of(id) == w.file
+            let end = w.piece(own, a.nodes[id].full, "asserts")
             w.put(" ")
-            w.put_at(own, if own { after_space(w.src, from + 7).to_u32() } else { 0 }, name)
+            let _ = w.piece(own, end, name)
             if ty is .Some(t) {
                 w.put(" is ")
                 w.written(a, t)
@@ -207,43 +222,12 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         }
         .Extends { expr, type_args } => {
             w.need_entity(a, expr)
-            w.echo(a, expr)
+            w.access(a, expr)
+            if a.file_of(id) == w.file { w.after(a.nodes[expr].end) }
             w.type_args(a, type_args)
         }
         _ => w.refuse("it has a type Bloodmoon does not know how to write")
     }
-}
-
-/// TypeScript keeps comments wherever they are. Bloodmoon does not look for those between the
-/// words and the names in a type, only for those around the types it is made of.
-priv fn Writer.quiet(mut w: Writer, a: syntax.Ast, id: u32) {
-    // Those between the members of these are found where they are written.
-    if a.nodes[id].data is .TObject(_) | .TFunc(_) | .TNew { .. } | .TLit(_) { return }
-    let last = a.nodes[id].start
-    // Up to its first part there are only marks, or a word that TypeScript has no comments after.
-    let is_known = a.nodes[id].data is .TUnion(_) | .TInter(_) | .TTuple(_) | .TKeyof(_) | .TReadonly(_) | .TParen(_) | .TElem { name: "", .. }
-    if a.nodes[id].data is .TMapped { .. } {
-        is_known = true
-        // What is before `readonly`, or before `[` where TypeScript drops it.
-        last = after_space(w.src, last + 1).to_u32()
-        w.know(a.nodes[id].start, last)
-    }
-    let is_first = true
-    for i in a.children(id) {
-        let from = if a.is_type(i) { a.nodes[i].full } else { a.nodes[i].start }
-        if a.nodes[id].data is .TTpl { .. } { from = last }
-        // There is one more place in a mapped type, between `readonly` and `[`.
-        if is_known && !(is_first && a.nodes[id].data is .TMapped { .. } && w.has_doc(last, from)) {
-            w.know(last, from)
-        } else if w.has_doc(last, from) {
-            w.refuse("it has a comment inside a type")
-        }
-        is_first = false
-        last = a.nodes[i].end
-        is_known = a.is_type(i)
-    }
-    if a.nodes[id].data is .TTpl { .. } | .TImport { .. } { return }
-    if is_known { w.know(last, a.nodes[id].end) } else if w.has_doc(last, a.nodes[id].end) { w.refuse("it has a comment inside a type") }
 }
 
 pub fn Writer.type_args(mut w: Writer, a: syntax.Ast, args: Vec<u32>) {
@@ -296,12 +280,6 @@ priv fn Writer.type_args_of(mut w: Writer, a: syntax.Ast, args: Vec<u32>, again:
     w.put(">")
 }
 
-pub fn Writer.type_list(mut w: Writer, a: syntax.Ast, before: str, ids: [u32]) {
-    if ids.len() == 0 { return }
-    w.put(before)
-    w.type_list_by(a, ids, ", ")
-}
-
 priv fn Writer.type_list_by(mut w: Writer, a: syntax.Ast, ids: [u32], between: str) {
     for i in 0..ids.len() {
         w.step(a, ids, i, between)
@@ -343,19 +321,15 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     let text = a.text(id)
     let own = a.file_of(id) == w.file
     if w.is_made { w.put("{ ") } else { w.open_block() }
-    if own && readonly != syntax.Change.Keep { w.before(a.nodes[id].start + 1) }
-    let sign = if own { after_space(w.src, a.nodes[id].start + 1).to_u32() } else { 0 }
     match readonly {
         .Keep => {}
-        .Add => if text[1..].trim_start().starts_with("+") {
-            w.put_at(own, sign, "+")
-            w.put("readonly ")
-        } else {
-            w.put_at(own, sign, "readonly")
-            w.put(" ")
+        .Add => {
+            let first = if own { w.src[after_space(w.src, a.nodes[id].start + 1)..].starts_with("+") } else { text[1..].trim_start().starts_with("+") }
+            let _ = w.piece(own, a.nodes[id].start + 1, if first { "+" } else { "readonly" })
+            w.put(if first { "readonly " } else { " " })
         }
         .Remove => {
-            w.put_at(own, sign, "-")
+            let _ = w.piece(own, a.nodes[id].start + 1, "-")
             w.put("readonly ")
         }
     }
@@ -363,7 +337,6 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     let outer = w.around
     if own {
         w.before(a.nodes[param].full)
-        w.know_param(a, param)
         w.around = (a.nodes[param].full, a.nodes[param].end)
         w.start(a, param)
     }
@@ -383,24 +356,17 @@ priv fn Writer.mapped(mut w: Writer, a: syntax.Ast, id: u32, param: u32, renamed
     let past = renamed ?? bound ?? param
     let from = a.nodes[past].end - a.nodes[id].start
     let to = if ty is .Some(t) { a.nodes[t].start - a.nodes[id].start } else { text.len().to_u32() }
-    if own {
-        // What follows `]` on its line is left out.
-        let close = after_space(w.src, a.nodes[past].end).to_u32() + 1
-        let mark = after_space(w.src, close).to_u32()
-        if close < mark && !w.src[close..mark].contains("\n") { w.know(close, mark) }
-    }
     // What follows the `]`.
-    let mark = if w.maps && own { after_space(w.src, after_space(w.src, a.nodes[past].end).to_u32() + 1).to_u32() } else { 0 }
+    let close = if own { after_space(w.src, a.nodes[past].end).to_u32() + 1 } else { 0 }
     match opt {
         .Keep => {}
-        .Add => if text[from..to].contains("+") {
-            w.put_at(own, mark, "+")
-            w.put("?")
-        } else {
-            w.put_at(own, mark, "?")
+        .Add => {
+            let first = if own { w.src[after_space(w.src, close)..].starts_with("+") } else { text[from..to].contains("+") }
+            let _ = w.piece(own, close, if first { "+" } else { "?" })
+            if first { w.put("?") }
         }
         .Remove => {
-            w.put_at(own, mark, "-")
+            let _ = w.piece(own, close, "-")
             w.put("?")
         }
     }
@@ -421,17 +387,19 @@ pub fn Writer.type_params(mut w: Writer, a: syntax.Ast, ids: [u32]) {
     w.put(">")
 }
 
-/// TypeScript leaves out the comments of a type parameter that are not beside its parts.
-priv fn Writer.know_param(mut w: Writer, a: syntax.Ast, id: u32) {
-    let .TypeParam { name, bound, fallback, .. } = a.nodes[id].data else { return }
-    w.know(a.nodes[id].full, a.nodes[id].start)
-    if w.has_doc(a.nodes[id].start, a.nodes[name].start) { w.refuse("it has a comment inside a type") }
-    let last = a.nodes[name].end
-    if bound is .Some(b) {
-        w.know(last, a.nodes[b].full)
-        last = a.nodes[b].end
+/// The words before the name of a type parameter.
+priv fn param_words(a: syntax.Ast, id: u32, name: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    let text = a.files[a.file_of(id)].text
+    let at = a.nodes[id].start.to_u64()
+    while at < a.nodes[name].start.to_u64() {
+        let from = at
+        while syntax.is_word_part(text.byte(at)) { at += 1 }
+        if at == from { break }
+        out.push(text[from..at].clone())
+        at = after_space(text, at.to_u32())
     }
-    if fallback is .Some(f) { w.know(last, a.nodes[f].full) }
+    out
 }
 
 priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
@@ -440,20 +408,16 @@ priv fn Writer.type_param(mut w: Writer, a: syntax.Ast, id: u32) {
     let outer = w.around
     if own {
         w.before(a.nodes[id].full)
-        w.know_param(a, id)
         w.around = (a.nodes[id].full, a.nodes[id].end)
         w.start(a, id)
     }
     // `const`, `in` and `out`.
-    let before = a.files[a.file_of(id)].text[a.nodes[id].start..a.nodes[name].start].clone()
-    let at = a.nodes[id].start
-    for word in before.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") {
-        if word != "" {
-            w.put_at(own, at, word)
-            w.put(" ")
-        }
-        at += word.len().to_u32() + 1
+    let past = a.nodes[id].full
+    for x in param_words(a, id, name) {
+        past = w.piece(own, past, x)
+        w.put(" ")
     }
+    if own && past != a.nodes[id].full { w.before(past) }
     let shown = if w.copies { "" } else { w.shown_param(w.c.name_sym(a, id)) }
     if shown != "" && shown != a.text(name) { w.put(shown) } else { w.name(a, name) }
     if bound is .Some(b) {
@@ -492,23 +456,13 @@ pub fn Writer.members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
         if own { w.trail(a.nodes[m].end) }
         w.end_line()
     }
-    w.know_members(a, members)
     w.close_block()
-}
-
-/// TypeScript leaves out the comments on the line of `{`, and those before `}`.
-pub fn Writer.know_members(mut w: Writer, a: syntax.Ast, members: Vec<u32>) {
-    if members.len() == 0 || a.file_of(members[0]) != w.file { return }
-    for m in members { w.know(a.nodes[m].full, a.nodes[m].start) }
-    w.know(w.past(a.nodes[members[members.len() - 1]].end), w.around.1)
 }
 
 /// The name of a member. One that has to be worked out is refused.
 pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
     if w.copies && a.nodes[key].data is .Computed(expr) && is_entity(a, expr) {
-        w.put("[")
-        w.echo(a, expr)
-        w.put("]")
+        w.computed(a, expr)
         return
     }
     if a.nodes[key].data is .Computed(expr) && is_entity(a, expr) {
@@ -516,27 +470,50 @@ pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
         if w.c.t.kinds[ty] is .UniqueSym { .. } | .StrLit { .. } | .NumLit { .. } | .EnumLit { .. } {
             w.need_entity(a, expr)
             w.start(a, key)
-            w.put("[")
-            w.echo(a, expr)
-            w.put("]")
+            w.computed(a, expr)
             w.stop(a, key)
             return
         }
     }
     if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_)) { w.refuse("the name of a member has to be worked out") }
-    w.echo(a, key)
+    if a.nodes[key].data is .Computed(expr) && a.file_of(key) == w.file {
+        w.start(a, key)
+        w.computed(a, expr)
+        w.stop(a, key)
+    } else {
+        w.echo(a, key)
+    }
+}
+
+/// `[expr]`, the name of a member.
+pub fn Writer.computed(mut w: Writer, a: syntax.Ast, expr: u32) {
+    let own = a.file_of(expr) == w.file
+    w.put("[")
+    if own { w.before(a.nodes[expr].full) }
+    w.access(a, expr)
+    if own { w.after(a.nodes[expr].end) }
+    w.put("]")
+}
+
+/// The name of a member, and the comments around it. `opt` when a `?` follows.
+pub fn Writer.member_key(mut w: Writer, a: syntax.Ast, key: u32, opt: bool) {
+    let own = a.file_of(key) == w.file
+    let end = a.nodes[key].end
+    if own { w.before(a.nodes[key].full) }
+    w.key(a, key)
+    if own { w.after(end) }
+    if opt { let _ = w.piece(own, end, "?") }
 }
 
 priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
+    let own = a.file_of(m) == w.file
     match a.nodes[m].data {
         .MField { key, opt, readonly, ty } => {
             if readonly {
-                w.put_at(a.file_of(m) == w.file, a.nodes[m].start, "readonly")
+                let _ = w.piece(own, a.nodes[m].full, "readonly")
                 w.put(" ")
             }
-            w.key(a, key)
-            if a.file_of(m) == w.file { w.after(a.nodes[key].end) }
-            if opt { w.put_after(a, key, "?") }
+            w.member_key(a, key, opt)
             if ty is .Some(t) {
                 w.put(": ")
                 w.written(a, t)
@@ -546,9 +523,7 @@ priv fn Writer.member(mut w: Writer, a: syntax.Ast, m: u32) {
             w.put(";")
         }
         .MMethod { key, opt, func } => {
-            w.key(a, key)
-            if a.file_of(m) == w.file { w.after(a.nodes[key].end) }
-            if opt { w.put_after(a, key, "?") }
+            w.member_key(a, key, opt)
             w.signature(a, func)
             w.put(";")
         }
@@ -575,27 +550,24 @@ pub fn Writer.index_member(mut w: Writer, a: syntax.Ast, m: u32) {
     let before = text[0..open].clone()
     let from = a.nodes[m].start
     let own = a.file_of(m) == w.file
-    for word in before.split(" ") {
-        if word.trim() == "readonly" || word.trim() == "static" {
-            w.put_at(own, from + (before.find(word.trim()) ?? 0).to_u32(), word.trim())
-            w.put(" ")
-        }
+    if own { w.put_words(w.words_of(a, m, from + open.to_u32())) } else if before.contains("readonly") { w.put("readonly ") }
+    if own {
+        w.index_param(a, from + open.to_u32(), key)
+        w.put(": ")
+    } else {
+        let close = text[open..].find(":") ?? 1
+        w.put("[${text[open + 1..open + close].trim()}: ")
+        w.written(a, key)
+        w.put("]: ")
     }
-    let close = text[open..].find(":") ?? 1
-    if own && !text[open..open + close].contains("\n") { w.know(from + open.to_u32(), from + (open + close).to_u32()) }
-    w.put("[")
-    w.put_at(own, if own { after_space(w.src, from + open.to_u32() + 1).to_u32() } else { 0 }, text[open + 1..open + close].trim())
-    w.put(": ")
-    w.written(a, key)
-    w.put("]: ")
     w.written(a, value)
     w.put(";")
 }
 
 /// `get key(): T;` or `set key(value: T);`, after its modifiers.
 priv fn Writer.accessor(mut w: Writer, a: syntax.Ast, key: u32, func: u32, is_get: bool) {
-    w.put(if is_get { "get " } else { "set " })
-    w.key(a, key)
+    w.accessor_word(a, a.parent(key), key, is_get)
+    w.member_key(a, key, false)
     if is_get { w.signature(a, func) } else { w.head(a, func) }
     w.put(";")
 }
@@ -635,8 +607,24 @@ pub fn Writer.head_for(mut w: Writer, a: syntax.Ast, func: u32, this_ty: Option<
         if !(a.nodes[name].data is .This) { at += 1 }
     }
     if !w.is_plain { w.finish(a, params) }
-    if ret is .Some(r) && params.len() > 0 && a.file_of(func) == w.file { w.know(a.nodes[params[params.len() - 1]].end, a.nodes[r].full) }
+    if w.copies && params.len() == 0 {
+        let open = w.past_open(a, func)
+        w.after(open)
+        w.before(open)
+    }
     w.put(")")
+}
+
+/// Where the `(` of a function ends.
+priv fn Writer.past_open(w: Writer, a: syntax.Ast, func: u32) -> u32 {
+    let .Func { name, type_params, .. } = a.nodes[func].data else { return 0 }
+    let from = match a.nodes[a.parent(func)].data {
+        .MMethod { key, .. } | .MAccessor { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => a.nodes[key].end
+        _ => if name is .Some(n) { a.nodes[n].end } else { a.nodes[func].start }
+    }
+    let at = after_space(w.src, w.past_params(a, a.list(type_params), from))
+    while at < w.src.len() && w.src.byte(at) != '(' { at = after_space(w.src, at.to_u32() + 1) }
+    at.to_u32() + 1
 }
 
 /// How many of `params` have something after them that must be given, or must be themselves.
@@ -657,7 +645,6 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     let outer = w.around
     if own {
         w.before(full)
-        w.know(full, a.nodes[p].start)
         w.around = (full, end)
     }
     // Its type is as it was written.
@@ -665,14 +652,18 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     let maps = w.maps
     if kept is .Types { w.maps = false }
     if own { w.start(a, p) }
-    if rest { w.put_at(own, a.nodes[p].start, "...") }
+    let whole_param = own && kept is .All
+    if rest { let _ = w.piece(own, full, "...") }
     if !(kept is .All) { w.maps = false }
+    if whole_param { w.before(a.nodes[name].full) }
+    w.kept = kept
     w.binding(a, name)
+    w.kept = .All
     if own && !w.is_made { w.after(a.nodes[name].end) }
     if w.copies && ty is .None {
-        if opt { w.put("?") }
+        if opt { let _ = w.piece(whole_param, a.nodes[name].end, "?") }
     } else {
-        if opt { w.put_after(a, name, "?") } else if init is .Some(_) && !must { w.put("?") }
+        if opt { let _ = w.piece(whole_param, a.nodes[name].end, "?") } else if init is .Some(_) && !must { w.put("?") }
         w.put(": ")
         w.maps = maps
         // A default before a parameter that has to be given leaves `undefined` to pass.
@@ -760,18 +751,31 @@ pub fn Writer.binding(mut w: Writer, a: syntax.Ast, name: u32) {
 
 priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
     for i in 0..items.len() {
-        if i > 0 { w.put(", ") }
+        let own = a.file_of(items[i]) == w.file && !w.is_plain && w.kept is .All
+        let full = a.nodes[items[i]].full
+        if own { w.step(a, items, i, ", ") } else if i > 0 { w.put(", ") }
         let .PatItem { key, name, rest, .. } = a.nodes[items[i]].data else { continue }
+        let outer = w.around
+        if own {
+            w.before(full)
+            w.around = (full, a.nodes[items[i]].end)
+        }
         w.start(a, items[i])
-        if rest { w.put_at(a.file_of(items[i]) == w.file, a.nodes[items[i]].start, "...") }
+        if rest { let _ = w.piece(own, full, "...") }
         if key is .Some(k) {
             w.key(a, k)
+            if own { w.after(a.nodes[k].end) }
             w.put(": ")
         }
+        if own { w.before(a.nodes[name].full) }
         w.binding(a, name)
+        if own { w.after(a.nodes[name].end) }
         w.stop(a, items[i])
+        w.around = outer
+        if own { w.after(a.nodes[items[i]].end) }
     }
-    if items.len() > 0 && ends_in_comma(a, items[items.len() - 1]) { w.put(",") }
+    if items.len() == 0 { return }
+    if a.file_of(items[0]) == w.file && !w.is_plain && w.kept is .All { w.finish_names(a, items, true) } else if ends_in_comma(a, items[items.len() - 1]) { w.put(",") }
 }
 
 /// Whether a comma follows the last item of a list. TypeScript keeps the one of a pattern.

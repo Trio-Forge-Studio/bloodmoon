@@ -27,10 +27,12 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
         .Func { kind: .Arrow | .Expr, .. } => {
             let outer = w.enter_params(a, id)
             let kept = std.mem.replace(mut w.kept, .Params)
+            w.sigs.push(id)
             w.head(a, id)
             w.kept = kept
             w.put(" => ")
             w.answer(a, id)
+            w.sigs.truncate(w.sigs.len() - 1)
             w.params.truncate(outer)
         }
         .As { expr, ty } => {
@@ -40,7 +42,7 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             }
             w.written(a, ty)
         }
-        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.echo(a, id) } else { w.put("number") }
+        .Unary { op: .Minus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.negative(a, id, expr) } else { w.put("number") }
         .Unary { op: .Plus, expr } if a.nodes[expr].data is .Num(_) => if exact { w.remade(a, expr, number_of(a, expr)) } else { w.put("number") }
         // TypeScript makes numbers and strings anew.
         .Num(_) => if exact { w.remade(a, id, number_of(a, id)) } else { w.put("number") }
@@ -50,17 +52,33 @@ priv fn Writer.said_by(mut w: Writer, a: syntax.Ast, id: u32, exact: bool) -> bo
             if exact { return false }
             w.put("string")
         }
-        .True | .False => if exact { w.echo(a, id) } else { w.put("boolean") }
+        .True | .False => if exact { w.remade(a, id, a.text(id).clone()) } else { w.put("boolean") }
         _ => { return false }
     }
     true
 }
 
-/// Writes the literal `id` as `text`, which is what TypeScript makes of it.
+/// Writes the literal `id` as `text`, which is what TypeScript makes of it, with the comments
+/// around it.
 priv fn Writer.remade(mut w: Writer, a: syntax.Ast, id: u32, text: str) {
+    let own = a.file_of(id) == w.file
+    if own { w.before(a.nodes[id].full) }
     w.start(a, id)
     w.put(text)
     w.stop(a, id)
+    if own { w.after(a.nodes[id].end) }
+}
+
+/// Writes the negative number `id`, whose digits are `expr`.
+priv fn Writer.negative(mut w: Writer, a: syntax.Ast, id: u32, expr: u32) {
+    let own = a.file_of(id) == w.file
+    if own { w.before(a.nodes[id].full) }
+    w.start(a, id)
+    w.put("-")
+    if own { w.before(a.nodes[expr].full) }
+    w.echo(a, expr)
+    w.stop(a, id)
+    if own { w.after(a.nodes[id].end) }
 }
 
 priv fn number_of(a: syntax.Ast, id: u32) -> str { if a.nodes[id].data is .Num(text) { syntax.plain_number(text) } else { "" } }
@@ -524,13 +542,7 @@ priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
             w.end_line()
         }
         for i in check.shape_indexes(shape) {
-            let label = w.c.t.labels[i.label].clone()
-            w.put("${if i.readonly { "readonly " } else { "" }}[${if label == "" { "x" } else { label }}: ")
-            w.of_type(a, i.key)
-            w.put("]: ")
-            w.of_type(a, i.ty)
-            w.put(";")
-            w.end_line()
+            if !w.named_index(a, i) { w.index_signature(a, i) }
         }
         for i in 0..shape.props.len() { w.undone_property(a, shape.props[i], at, i) }
         w.close_block()
@@ -636,10 +648,25 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let name = w.made_key(a, p)
     let mark = if p.opt { "?" } else { "" }
     if is_method {
-        for sig in w.c.calls_of(a, p.ty) {
+        let sigs = w.c.calls_of(a, p.ty)
+        for i in 0..sigs.len() {
+            let d = a.parent(w.c.t.sigs[sigs[i]].node)
+            let own = a.file_of(d) == w.file && a.nodes[d].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }
+            let maps = std.mem.replace(mut w.maps, false)
+            if own && i > 0 { w.lead(a.nodes[d].full, a.nodes[d].start) }
+            w.maps = maps
+            // A method of an object ends before the comma, and one with a body with that.
+            let end = if own && w.src.byte(a.nodes[d].end.to_u64() - 1) != '}' && !(a.nodes[d].data is .MethodDef { .. }) { w.past(a.nodes[d].end) } else { a.nodes[d].end }
+            let outer = w.around
+            w.around = if own { (a.nodes[d].full, end) } else { NOWHERE }
             w.put("$name$mark")
-            w.made_sig(a, sig, ": ")
+            w.made_sig(a, sigs[i], ": ")
             w.put(";")
+            maps = std.mem.replace(mut w.maps, false)
+            w.around = NOWHERE
+            if own { w.after(end) }
+            w.maps = maps
+            w.around = outer
             w.end_line()
         }
         return
@@ -665,65 +692,51 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
 priv fn free_key(name: str) -> str {
     if is_word(name) { return name.clone() }
     if check.is_numeric(name) { return if name.starts_with("-") { "[$name]" } else { name.clone() } }
-    quoted(name, false)
+    quoted(name, true)
+}
+
+/// The name of a property whose source has it in quotes.
+priv fn string_key(name: str, single: bool) -> str {
+    if is_word(name) { return name.clone() }
+    let text = quoted(name, true)
+    if !single { return text }
+    let inner = text[1..text.len() - 1].clone().replace("\\\"", "\"").replace("'", "\\'")
+    "'$inner'"
 }
 
 /// The name of a property that a type nobody wrote has.
 priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
-        .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
-        _ if p.decl == 0 => { return free_key(p.name) }
-        .Index { index, .. } if !is_word(p.name) && a.text(index).starts_with("'") => {
-            if p.name.contains("'") || a.text(index) != "'${p.name}'" { w.refuse("the name of a property has escapes") }
-            return "'${p.name}'"
+        .MethodDef { key, .. } | .MMethod { key, .. } | .CMethod { key, .. } => {
+            // Without quotes it would be a signature to call with `new`.
+            if p.name == "new" && !p.mapped && !p.copied { return "\"new\"" }
+            key
         }
-        .Member { .. } | .Index { .. } => { return free_key(p.name) }
-        _ => { return p.name.clone() }
+        .Prop { key, .. } | .MField { key, .. } | .CField { key, .. } | .Accessor { key, .. } => key
+        .Index { index, .. } => { return if w.c.t.is_stringy(w.c.node_ty[index]) { string_key(p.name, a.text(index).starts_with("'")) } else { free_key(p.name) } }
+        .PatItem { .. } | .Member { .. } => { return free_key(p.name) }
+        _ => { return if p.decl == 0 { free_key(p.name) } else { p.name.clone() } }
     }
     match a.nodes[key].data {
         .Ident(name) => name.clone()
         .Num(text) => syntax.plain_number(text)
-        .Str(raw) => {
-            let value = check.cooked(raw)
-            if is_word(value) { return value }
-            if a.text(key).starts_with("'") {
-                if value.contains("'") || value != raw { w.refuse("the name of a property has escapes") }
-                return "'$value'"
-            }
-            quoted(value, false)
-        }
-        .Computed(expr) if is_entity(a, expr) => {
+        .Str(raw) => string_key(check.cooked(raw), a.text(key).starts_with("'"))
+        .Computed(expr) => {
             let ty = w.c.expr(a, expr, .None)
-            match w.c.t.kinds[ty].clone() {
-                .StrLit { value, .. } => if is_word(value) { value.clone() } else { quoted(value, false) }
-                .NumLit { text, .. } if !text.starts_with("-") => text.clone()
-                .UniqueSym { .. } => {
-                    if a.file_of(key) != w.file && a.text(expr).starts_with("Symbol.") { return "[${a.text(expr)}]" }
-                    if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
-                    w.need_entity(a, expr)
-                    "[${a.text(expr)}]"
-                }
-                _ => {
-                    w.refuse("the name of a property has to be worked out")
-                    p.name.clone()
-                }
+            if w.c.t.kinds[ty] is .UniqueSym { .. } {
+                if a.file_of(key) != w.file && a.text(expr).starts_with("Symbol.") { return "[${a.text(expr)}]" }
+                if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
+                w.need_entity(a, expr)
+                return "[${a.text(expr)}]"
             }
+            if w.c.t.is_stringy(ty) { string_key(p.name, false) } else { free_key(p.name) }
         }
-        _ => {
-            w.refuse("the name of a property has to be worked out")
-            p.name.clone()
-        }
+        _ => p.name.clone()
     }
 }
 
-pub fn is_word(text: str) -> bool {
-    if text == "" || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
-    for i in 0..text.len() {
-        if !syntax.is_word_part(text.byte(i)) { return false }
-    }
-    true
-}
+/// Whether a text is a name that needs no quotes.
+pub fn is_word(text: str) -> bool { text != "" && !text.contains("\\") && syntax.name_end(text, 0) == text.len() }
 
 /// Writes the text of a type with one more `undefined`, as the last thing of a property.
 priv fn Writer.and_undefined(mut w: Writer, a: syntax.Ast, id: u32) {
@@ -789,6 +802,7 @@ priv fn says_this(a: syntax.Ast, func: u32) -> bool {
 /// Writes a signature, with `mark` before what it returns.
 priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
     let func = w.c.t.sigs[sig].node
+    w.sigs.push(func)
     // What a constructor gives is not in its text.
     let own = w.is_own(sig) && !(a.nodes[func].data is .Func { kind: .Ctor, .. })
     let outer = if own { w.enter_params(a, func) } else { w.params.len() }
@@ -813,6 +827,7 @@ priv fn Writer.made_sig(mut w: Writer, a: syntax.Ast, sig: u32, mark: str) {
         w.open.truncate(w.open.len() - 1)
     }
     w.params.truncate(outer)
+    w.sigs.truncate(w.sigs.len() - 1)
 }
 
 /// Notes a type parameter of what is being written. TypeScript numbers one whose name another one

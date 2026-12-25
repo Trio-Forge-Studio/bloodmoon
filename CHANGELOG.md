@@ -2,6 +2,9 @@
 
 ## 0.1.0-alpha.4
 
+- With `declaration`, the declaration files keep comments wherever roblox-ts keeps them, also between the words of a line. Classes
+  with members such as `[name] = 1`, whose name is only known when the program runs, get declarations; until now they were
+  refused. An object with such a property is written `[name]: number`, as by roblox-ts, and no longer `[x: string]: number`.
 - `bloodmoon lint`: the `no-unsafe-…` rules now say when a type is lost to an error, such as a name that nobody declares,
   instead of calling it an `any`. They look at tuples with items that may be left out as the real rules do, and
   `no-unnecessary-type-assertion` knows what the `...rest` in `({ a, ...rest } = x as T)` takes.
