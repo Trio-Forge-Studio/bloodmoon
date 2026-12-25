@@ -31,9 +31,18 @@ either.
 
 1. A pull request with the version in `package.blood` and `main.blood`, and what is new under
    `## VERSION` in `CHANGELOG.md`.
-2. When it is on `main` and the checks of `main` are green:
+2. Has it got slower since the last release? When it is on `main`: `gh workflow run packages.yml --ref main`, which publishes
+   nothing, and when that run is done, on a Linux machine with little else to do:
+   `node benchmark/since.mjs --run RUN`. It builds three games with that program and with the one on npm, in turns, on one core, and takes
+   a few minutes. GitHub's machines are too noisy for it.
+   - Exit 0, not slower: go on.
+   - Exit 1, slower by more than 3 %: find the cause and repair it. Or the coordinator accepts it, and the figure goes under
+     `## VERSION` in `CHANGELOG.md`.
+   - Exit 3, it cannot tell: that is no yes. Run it again when less runs on the machine.
+   - A line `MORE MEMORY` stops nothing, but should have a reason.
+3. When the checks of `main` are green:
    `gh workflow run release.yml --ref main -f version=VERSION`.
-3. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
+4. When npm has it, deploy the site from a commit of `main` with that version: `npm ci`, `npm run build` and `npx wrangler deploy` in `site/`. Its pages
    describe the version on npm, so it goes online after a release and not after each merge.
 
 `release.yml` looks whether that commit may go out (`release.mjs check`), builds and tries the four
