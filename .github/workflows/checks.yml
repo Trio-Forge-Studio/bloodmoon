@@ -4,8 +4,8 @@
 # of a stranger's, so it only reads the repository, and has no secret to give away. Keep it on
 # `pull_request`, never `pull_request_target`.
 #
-# A draft only gets the first job, since GitHub runs 20 jobs at once for all of us. The others come
-# when it is marked ready, or by hand for any branch: `gh workflow run checks.yml --ref BRANCH`.
+# A pull request only gets the first job, since GitHub runs 20 jobs at once for all of us. The others
+# come in the merge queue, or by hand for any branch: `gh workflow run checks.yml --ref BRANCH`.
 #
 # The programs they build are artifacts of the run for a day: `gh run download RUN -n
 # bloodmoon-linux`, or `-n bloodmoon-windows`. Never run that of a stranger's pull request.
@@ -13,7 +13,6 @@ name: Checks
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   # A pull request in the merge queue, on top of main and of those before it.
   merge_group:
   push:
@@ -23,10 +22,12 @@ on:
 permissions:
   contents: read
 
-# A newer push of a branch stops what still runs for the one before. Every commit on main is
-# checked to its end, and so is each entry of the merge queue, which has a ref of its own.
+# A newer push of a branch stops what still runs for the one before, and so does a run by hand. The
+# branch of a stranger has the name of its pull request, not its own, which could be that of one of
+# ours. Every commit on main is checked to its end, and so is each entry of the merge queue, which has a
+# ref of its own.
 concurrency:
-  group: checks-${{ github.ref }}${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  group: checks-${{ github.event.pull_request.head.repo.full_name == github.repository && format('refs/heads/{0}', github.head_ref) || github.ref }}${{ github.ref == 'refs/heads/main' && github.sha || '' }}
   cancel-in-progress: true
 
 env:
@@ -39,7 +40,7 @@ env:
   LUNE_SHA256: 5a0ea32c3e13e5e3b1dc415c2056bcfe44258b3a811dcd473c50e3b437d10f72
 
 # The rule on main asks for these jobs by their names: change a name there first. A job that is left
-# out counts as passed, so it goes by another name for a draft.
+# out counts as passed: so a pull request may enter the queue without the last two, which run there.
 jobs:
   blood:
     name: blood check, lint, test
@@ -73,8 +74,8 @@ jobs:
       - run: node golden/run.mjs
 
   same:
-    name: ${{ github.event.pull_request.draft && 'later' || 'same as roblox-ts' }}
-    if: ${{ !github.event.pull_request.draft }}
+    name: same as roblox-ts
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -106,13 +107,13 @@ jobs:
       - run: node benchmark/check.mjs
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       # Types made in another order put the members of a union in another order. Every commit on main
-      # keeps how many are right in each fixture, and a pull request is held against the main that it
+      # keeps how many are right in each fixture, and an entry of the queue is held against the main that it
       # is merged with or, while that is still being checked, the one before. Only main writes this
       # cache, and GitHub gives main nothing that a pull request has written, whatever that does.
       - name: Which main to compare with
         id: main
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: echo "commit=$(git rev-parse ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'HEAD^1' || 'HEAD' }})" >> "$GITHUB_OUTPUT"
+        run: echo "commit=$(git rev-parse ${{ github.event_name == 'merge_group' && 'HEAD^1' || 'HEAD' }})" >> "$GITHUB_OUTPUT"
       - name: Find the order of its types
         id: order
         if: ${{ !cancelled() && steps.build.outcome == 'success' && github.ref != 'refs/heads/main' }}
@@ -141,8 +142,8 @@ jobs:
           key: order-${{ steps.main.outputs.commit }}
 
   windows:
-    name: ${{ github.event.pull_request.draft && 'later' || 'Windows' }}
-    if: ${{ !github.event.pull_request.draft }}
+    name: Windows
+    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
