@@ -302,11 +302,13 @@ pub fn Checker.keep_alias(mut c: Checker, a: syntax.Ast, from: u32, out: u32, pa
         return out
     }
     if !c.t.can_be_named(out) { return out }
+    // One that shows without some of its arguments is a type of its own.
+    let short = c.is_short(a, old)
     if c.first_alias(a, out) is .Some(first) && first.0.sym != old.sym {
         // It has the name of the alias that is written as it, and the other gives a type of its own.
         if !c.t.names.contains(out) { c.t.names.insert(out, first.0) }
         if first.1 { return out }
-    } else if c.t.names.contains(out) {
+    } else if c.t.names.lookup(out) is .Some(own) && !(short && own.sym == old.sym) {
         return out
     }
     let given = c.subst_all(a, old.args, params, args)
@@ -337,6 +339,7 @@ pub fn Checker.keep_alias(mut c: Checker, a: syntax.Ast, from: u32, out: u32, pa
             if c.t.is_common(out) && !(c.t.kinds[out] is .Union(_) | .Inter(_)) { return out }
         }
     }
+    if short { return c.called_with(out, old.sym, given) }
     let named = c.t.named_as(out, old.name, given, old.sym)
     c.keep_place(out, named)
     named
@@ -344,7 +347,7 @@ pub fn Checker.keep_alias(mut c: Checker, a: syntax.Ast, from: u32, out: u32, pa
 
 /// `named`, which is `ty` with a name, is written where that is: a type that grows each time is
 /// known by its place.
-priv fn Checker.keep_place(mut c: Checker, ty: u32, named: u32) {
+pub fn Checker.keep_place(mut c: Checker, ty: u32, named: u32) {
     if ty == named { return }
     if c.ops.written_as.lookup(ty) is .Some(node) { c.ops.written_as.insert(named, node) }
 }
