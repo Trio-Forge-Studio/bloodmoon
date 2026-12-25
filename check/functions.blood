@@ -83,8 +83,10 @@ pub struct Functions {
     pub circled: Map<u32, Vec<u32>> = Map.new()
     /// By parameter: what is wrong with its default when no context says what the parameter is.
     pub held_back: Map<u32, Vec<Diag>> = Map.new()
-    /// By parameter that is a pattern: what its context says it is, before anything was inferred.
+    /// By parameter: what its context says it is, before anything was inferred.
     pub slots: Map<u32, u32> = Map.new()
+    /// Parameters whose default is not read yet, as a context may say what they are.
+    pub unread_defaults: Set<u32> = Set.new()
     /// By object literal: the type its context wants, and its own.
     pub literal_want: Map<u32, u32> = Map.new()
     pub literal_ty: Map<u32, u32> = Map.new()
@@ -324,7 +326,7 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
         if ty is .Some(t) {
             declared = c.type_node(a, t)
         } else if init is .Some(e) {
-            declared = c.open_default(a, func, p, name, e)
+            if has_context(a, func) { let _ = c.f.unread_defaults.insert(p) } else { declared = c.open_default(a, func, p, name, e) }
         } else if rest && a.nodes[name].data is .Ident(_) && !has_context(a, func) {
             declared = c.array_of(ANY)
         } else if !rest && !has_context(a, func) {
@@ -521,7 +523,12 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
             }
         }
         let .Some(g) = given else {
-            if init is .Some(_) {
+            if init is .Some(e) {
+                if c.f.unread_defaults.remove(p) {
+                    let own_ty = c.open_default(a, id, p, name, e)
+                    c.t.sigs[own].params[at - 1].ty = own_ty
+                    next.params[at - 1].ty = own_ty
+                }
                 if c.i.mode & INFERRING == 0 { c.tell_circled(p) }
                 continue
             }
@@ -539,7 +546,7 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
         let _ = c.f.circled.remove(p)
         let _ = c.f.held_back.remove(p)
         let is_pattern = a.nodes[name].data is .ObjPat(_) | .ArrPat(_)
-        if is_pattern { c.f.slots.insert(p, g) }
+        c.f.slots.insert(p, g)
         if called is .Some(_) {
             next.params[at - 1].ty = g
             continue
@@ -1106,6 +1113,7 @@ priv fn Checker.bind_params(mut c: Checker, a: syntax.Ast, sig: u32) {
         if init is .Some(e) {
             // A pattern is compared with what its context says, also where that names what is inferred.
             let slot = if ty is .Some(_) { Option<u32>.Some(held) } else { c.f.slots.lookup(p) }
+            if slot is .Some(_) && a.nodes[name].data is .Ident(_) { slot = .Some(held) }
             let given = c.expr(a, e, .Some(slot ?? held))
             // A signature may not have one at all.
             let is_real = a.nodes[c.t.sigs[sig].node].data is .Func { body: .Some(_), .. }
