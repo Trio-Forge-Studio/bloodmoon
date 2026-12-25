@@ -395,7 +395,8 @@ same, also in its spaces.
   and `Infinity`, unless they are the library's. Roblox has none of them, so they are the program's own, and
   without its type `a` may get another. None for `const a: number = 2` and the like either: without its type
   `a` is 2 and no `number`, and `a === 1` is an error. None for `let a: undefined = undefined`, which would be
-  `any`.
+  `any`. None for the parameter of a function that something takes, as in `use((n: number = 1) => n)`: without its type `n`
+  has the one that `use` asks for, which may be `any`.
 - `@typescript-eslint/no-wrapper-object-types`: none for `String` and `Number`. A condition on a `string` also asks
   whether it is empty, one on a `number` whether it is 0, and one on a `String` or a `Number` neither, so that the
   code would do something else. None for a type of the program's own that it declares for all files.
