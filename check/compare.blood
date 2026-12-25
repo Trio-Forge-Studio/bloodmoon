@@ -5,9 +5,6 @@ namespace check
 // where it is declared, and what it is made of (`CompareTypes`). Nothing of the checker asks for it yet: its own unions are in
 // the order their members are made in. `node oracle/order.mjs --seven --compare` holds it to TypeScript.
 
-/// Where a symbol is declared: the number of the file in the program, and the place in it.
-type Place = Option<(u64, u32)>
-
 /// `TypeFlags`, as numbers: the first thing types are sorted by.
 priv fn Types.rank(t: Types, id: u32) -> u64 {
     if id == BOOL { return 134217984 }
@@ -49,7 +46,7 @@ priv struct Orders {
 }
 
 /// `ids` in the order of TypeScript 7.
-pub fn Checker.in_order(c: Checker, a: syntax.Ast, ids: Vec<u32>) -> Vec<u32> {
+pub fn Checker.as_seven(c: Checker, a: syntax.Ast, ids: Vec<u32>) -> Vec<u32> {
     let files: Vec<u64> = Vec.filled(a.files.len(), 0)
     let program = a.in_program()
     for i in 0..program.len() { files[program[i]] = i }
@@ -61,13 +58,17 @@ priv fn Checker.sorted_by_kind(c: Checker, a: syntax.Ast, ids: Vec<u32>, mut o: 
     let out: Vec<u32> = []
     for id in ids {
         let at = out.len()
-        while at > 0 && c.compare(a, id, out[at - 1], mut o) == .Less { at -= 1 }
-        out.insert(at, id)
+        out.push(id)
+        while at > 0 && c.sort_two(a, id, out[at - 1], mut o) == .Less {
+            out[at] = out[at - 1]
+            at -= 1
+        }
+        out[at] = id
     }
     out
 }
 
-/// The members of the union `id` in order. `named` takes those that it was made of, where some have names.
+/// The members of the union `id` in order.
 priv fn Checker.members_in_order(c: Checker, a: syntax.Ast, id: u32, items: Vec<u32>, mut o: Orders) -> Vec<u32> {
     if o.lists.lookup(id) is .Some(known) { return known }
     let out = c.sorted_by_kind(a, items, mut o)
@@ -75,15 +76,16 @@ priv fn Checker.members_in_order(c: Checker, a: syntax.Ast, id: u32, items: Vec<
     out
 }
 
-priv fn Checker.place_of(c: Checker, a: syntax.Ast, node: u32, o: Orders) -> Place { .Some((o.files[a.file_of(node)], a.nodes[node].start)) }
+/// Where a node stands: the number of its file in the program, and the place in it.
+priv fn Checker.place_of(c: Checker, a: syntax.Ast, node: u32, o: Orders) -> Option<(u64, u32)> { .Some((o.files[a.file_of(node)], a.nodes[node].start)) }
 
-priv fn Checker.symbol_place(c: Checker, a: syntax.Ast, sym: u32, o: Orders) -> Place {
+priv fn Checker.symbol_place(c: Checker, a: syntax.Ast, sym: u32, o: Orders) -> Option<(u64, u32)> {
     if sym.to_u64() >= c.b.syms.len() || c.b.syms[sym].decls.len() == 0 { return .None }
     c.place_of(a, c.b.syms[sym].decls[0], o)
 }
 
 /// Where the symbol of an object type is declared.
-priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32, o: Orders) -> Place {
+priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32, o: Orders) -> Option<(u64, u32)> {
     match c.t.kinds[id] {
         .Ref { sym, .. } => {
             if sym.to_u64() < c.b.syms.len() && c.b.syms[sym].decls.len() > 0 && a.nodes[c.b.syms[sym].decls[0]].data is .Alias { ty, .. } { return c.place_of(a, ty, o) }
@@ -101,7 +103,7 @@ priv fn Checker.object_place(c: Checker, a: syntax.Ast, id: u32, o: Orders) -> P
 }
 
 /// What is declared nowhere comes last.
-priv fn compare_places(x: Place, y: Place) -> Ordering {
+priv fn compare_places(x: Option<(u64, u32)>, y: Option<(u64, u32)>) -> Ordering {
     let .Some(p) = x else { return if y is .None { .Equal } else { .Greater } }
     let .Some(q) = y else { return .Less }
     if p.0 == q.0 { p.1.cmp(q.1) } else { p.0.cmp(q.0) }
@@ -123,7 +125,7 @@ priv fn Checker.sort_name(c: Checker, a: syntax.Ast, id: u32) -> Option<(str, u3
 }
 
 /// The arguments of the alias that `id` goes by.
-priv fn Checker.alias_args(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
+priv fn Checker.sort_args(c: Checker, a: syntax.Ast, id: u32) -> Vec<u32> {
     if c.t.names.get_view(id) is .Some(n) { return n.args.clone() }
     let .Ref { sym, args, .. } = c.t.kinds[id] else { return [] }
     if c.is_type_alias(a, sym) { args.clone() } else { [] }
@@ -138,7 +140,7 @@ priv fn Checker.compare_names(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
     let other = c.sort_name(a, y)
     let .Some(p) = one else { return if other is .None { .Equal } else { .Greater } }
     let .Some(q) = other else { return .Less }
-    if p.1 == q.1 && p.0 == q.0 { return c.compare_lists(a, c.alias_args(a, x), c.alias_args(a, y), mut o) }
+    if p.1 == q.1 && p.0 == q.0 { return c.compare_lists(a, c.sort_args(a, x), c.sort_args(a, y), mut o) }
     let by = p.0.cmp(q.0)
     if by != .Equal { return by }
     compare_places(c.symbol_place(a, p.1, o), c.symbol_place(a, q.1, o))
@@ -148,13 +150,13 @@ priv fn Checker.compare_names(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
 priv fn Checker.compare_lists(c: Checker, a: syntax.Ast, x: Vec<u32>, y: Vec<u32>, mut o: Orders) -> Ordering {
     if x.len() != y.len() { return x.len().cmp(y.len()) }
     for i in 0..x.len() {
-        let by = c.compare(a, x[i], y[i], mut o)
+        let by = c.sort_two(a, x[i], y[i], mut o)
         if by != .Equal { return by }
     }
     .Equal
 }
 
-priv fn Checker.compare(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
+priv fn Checker.sort_two(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: Orders) -> Ordering {
     if x == y { return .Equal }
     let by = c.t.rank(x).cmp(c.t.rank(y))
     if by != .Equal { return by }
@@ -179,11 +181,11 @@ priv fn Checker.compare_parts(c: Checker, a: syntax.Ast, x: u32, y: u32, mut o: 
         let all = c.t.enum_parts.lookup(owner) ?? []
         return at_name(all, member).cmp(at_name(all, name))
     }
-    if one is .Keyof(of) && other is .Keyof(from) { return c.compare(a, of, from, mut o) }
-    if one is .Casing { of, .. } && other is .Casing { of: from, .. } { return c.compare(a, of, from, mut o) }
+    if one is .Keyof(of) && other is .Keyof(from) { return c.sort_two(a, of, from, mut o) }
+    if one is .Casing { of, .. } && other is .Casing { of: from, .. } { return c.sort_two(a, of, from, mut o) }
     if one is .Access { object, index } && other is .Access { object: from, index: by } {
-        let first = c.compare(a, object, from, mut o)
-        return if first == .Equal { c.compare(a, index, by, mut o) } else { first }
+        let first = c.sort_two(a, object, from, mut o)
+        return if first == .Equal { c.sort_two(a, index, by, mut o) } else { first }
     }
     if one is .Tpl { texts, types } && other is .Tpl { texts: words, types: held } {
         for i in 0..std.num.min(texts.len(), words.len()) {
@@ -270,8 +272,8 @@ priv fn at_name(all: Vec<(str, EnumValue)>, name: str) -> u64 {
 }
 
 priv fn compare_numbers(x: str, y: str) -> Ordering {
-    let one = std.num.parse_f64(x) catch { _ => { return x.cmp(y) } }
-    let other = std.num.parse_f64(y) catch { _ => { return x.cmp(y) } }
+    let one = std.num.parse_f64(x) ?? 0.0
+    let other = std.num.parse_f64(y) ?? 0.0
     if one < other { .Less } else if one > other { .Greater } else { .Equal }
 }
 
@@ -284,7 +286,7 @@ priv fn compare_bigs(x: str, y: str) -> Ordering {
 }
 
 /// The members of the type of `x` in `src`, in order.
-priv fn ordered(src: str) -> str fails { syntax.Syntax } {
+priv fn as_sorted(src: str) -> str fails { syntax.Syntax } {
     let a = syntax.parse_file(syntax.Ast.new(), "t.ts", src)?
     let c = check(a)
     for i in 0..a.nodes.len() {
@@ -292,7 +294,7 @@ priv fn ordered(src: str) -> str fails { syntax.Syntax } {
         if a.text(name) != "x" { continue }
         let ty = c.node_ty[name]
         let words: Vec<str> = []
-        for m in c.in_order(a, c.t.parts(ty)) { words.push(c.t.show(m)) }
+        for m in c.as_seven(a, c.t.parts(ty)) { words.push(c.t.show(m)) }
         return std.text.join(words, " ")
     }
     "no x"
@@ -300,13 +302,13 @@ priv fn ordered(src: str) -> str fails { syntax.Syntax } {
 
 test "types stand in the order of TypeScript 7, whatever was made first" {
     // Literals by value, and kinds by their number.
-    assert ordered("const x = 7 as 10 | 7 | 'b' | 'a' | -1 | undefined | null | true;")? == "undefined null \"a\" \"b\" -1 7 10 true"
+    assert as_sorted("const x = 7 as 10 | 7 | 'b' | 'a' | -1 | undefined | null | true;")? == "undefined null \"a\" \"b\" -1 7 10 true"
     // Interfaces by name, and before what has none.
-    assert ordered("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const x: { q: 1 } | Zed | Bee;")? == "Bee Zed { q: 1; }"
+    assert as_sorted("interface Zed { z: 1 }\ninterface Bee { b: 1 }\ndeclare const x: { q: 1 } | Zed | Bee;")? == "Bee Zed { q: 1; }"
     // Members of an enum as they are declared.
-    assert ordered("enum E { Z, A }\ndeclare const x: E.A | 'a' | E.Z;")? == "\"a\" E.Z E.A"
+    assert as_sorted("enum E { Z, A }\ndeclare const x: E.A | 'a' | E.Z;")? == "\"a\" E.Z E.A"
     // Objects where they are written.
-    assert ordered("type A = [{ second: 1 }];\ndeclare const x: { third: 1 } | A[0];")? == "{ second: 1; } { third: 1; }"
+    assert as_sorted("type A = [{ second: 1 }];\ndeclare const x: { third: 1 } | A[0];")? == "{ second: 1; } { third: 1; }"
     // Tuples by their length, then by what they hold.
-    assert ordered("declare const x: ['b', 'a'] | ['b'] | ['a'];")? == "[\"a\"] [\"b\"] [\"b\", \"a\"]"
+    assert as_sorted("declare const x: ['b', 'a'] | ['b'] | ['a'];")? == "[\"a\"] [\"b\"] [\"b\", \"a\"]"
 }
