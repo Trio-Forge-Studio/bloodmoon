@@ -156,6 +156,16 @@ Rojo waits 50 ms after a file has changed, and needs 73 to 120 ms from the writt
 which outputs it is writing and has them in memory. `node oracle-rojo/speed.mjs --bloodmoon PROGRAM` measures, from the saved `.ts` to
 the message on the socket, `rbxtsc -w` with `rojo serve` and `bloodmoon -w` with `rojo serve`, and `bloodmoon -w --serve`.
 
+Milliseconds on Linux, the median of 20 edits, with Rojo 7.8.1. "Written" is when the Luau is on the disk:
+
+| | 5 files, saved to sent | written to sent | 2,401 files, saved to sent | written to sent |
+| --- | ---: | ---: | ---: | ---: |
+| `rbxtsc -w` and `rojo serve` | 497 | 52 | 3,494 | 64 |
+| `bloodmoon -w` and `rojo serve` | 185 | 52 | 785 | 53 |
+| `bloodmoon -w --serve` | 137 | 1 | 754 | 7 |
+
+These were taken before the watch mode looked at fewer files, as it does since 0.1.0-alpha.3.
+
 A build that asks for none of this does none of it: no thread, no socket, no database.
 
 ## Where things are
