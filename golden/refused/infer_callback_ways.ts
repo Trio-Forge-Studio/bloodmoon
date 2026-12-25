@@ -22,7 +22,7 @@ export function f<T>(item: T, cb: T extends string ? { set: (item: T) => void; g
 export function f<T>(item: T, cb: T extends string ? { set(item: T): void; of: T } : never) { cb.set(item); const s: string = cb.of; }
 export function f<T>(item: T, cb: T extends string ? { of: T } : { of: T }) { const x: typeof n = cb.of; }
 export function f<T>(item: T, cb: T extends string ? { of: T } : { of: T }) { cb.of = item; }
-export function f<T>(item: T, cb: T extends string ? T[] : T[]) { cb.push(item); }
+export function f<T>(item: T, cb: T extends string ? T[] : T[]) { cb.push(item); } // differs: TypeScript counts the two arrays as one here, and TypeScript 7 does not
 export function f<T>(item: T, cb: T extends string ? T[] : never) { cb.push(item); cb[0] = item; const s: string = cb[0]!; }
 type On<T> = (item: T) => void; export function f<T>(item: T, cb: T extends string ? On<T> : On<T>) { cb(item); const x: typeof n = cb; }
 type On<T> = (item: T) => void; export function f<T>(item: T, cb: T extends string ? On<T> : never) { cb(item); }
