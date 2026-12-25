@@ -209,6 +209,34 @@ test "a file that changes the order of the declarations reaches every file" {
     }
 }
 
+test "a file that a declaration refers to counts once it is there" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        let lamp = "$HOME/node_modules/@rbxts/lamp"
+        let late = "interface Lamp { late: 1 }\n"
+        lay()?
+        write_at("$lamp/package.json", "{ \"types\": \"index.d.ts\" }")?
+        write_at("$lamp/index.d.ts", "export * from \"./deep\";\n")?
+        write_at("$lamp/deep.d.ts", "/// <reference path=\"./late.d.ts\" />\nexport declare const deep: 1;\ndeclare global {\n\tinterface Lamp { on: true }\n}\n")?
+        write_at("$HOME/src/c.ts", "export const twice = (k: Lamp extends { late: 1 } ? string : number) => k + k;\n")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let held = project.Held { given: .Some(shared.clone()), is_partial: true }
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k + k")
+        write_at("$lamp/late.d.ts", late)?
+        let _ = project.build_with(cmd, mut held)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k .. k")
+        // The same for another process, which only knows what the last one asked.
+        std.sys.Fs.remove("$lamp/late.d.ts")?
+        assert again(shared).text == ""
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k + k")
+        assert stands(shared)?
+        write_at("$lamp/late.d.ts", late)?
+        assert !stands(shared)?
+        assert std.sys.Fs.read_text("$HOME/out/c.luau")?.contains("k .. k")
+    }
+}
+
 test "a file that every file sees stays when others change" {
     let shared = provide { std.sys.Host } { installed()? }
     provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
