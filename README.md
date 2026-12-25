@@ -180,7 +180,8 @@ build, then memory.
   empty union. The 25 places that read the right side of an alias from the tree, and what each does when it is missing:
   - It stops the round. `type_node`, the one way to the type itself, through which these go: `named_now` (check.blood 338), a
     statement of a file (check.blood 693), `names_property` (space_order), `alias_body` for variances (variance_marks 33,
-    alias_relations). Two look at the tree themselves and need a line of their own: `damage` (broken_types 52), `lost_type` (lost 118).
+    alias_relations). Two look at the tree themselves: `damage` (broken_types 52), which
+    needs a line of its own, and `lost_type` (lost 118), which turned out never to meet one.
   - It passes over it, on purpose: the binder's visit (bind 622), which resolves nothing until something asks.
   - It cannot meet it, for that shape. It looks at one alias by its name, none of them an enum: order 45 (`LuaTuple`), keys_loop 27
     (`Extract`), async 103 (`Awaited`), rests 149 (`Omit`). It returns before when there are no type arguments or parameters:
@@ -191,6 +192,20 @@ build, then memory.
     parameter. It is neither.
   - Not in such a build: type_ids 16 and macros 185 (Flamework), inferred 530, write 310 and copied 192 (declaration files).
   A build with Flamework that leaves files alone would have to look at its two first.
+- What the first version of that gave (2026-12-25, not in a pull request). An edit reads the bodies of the enums that the project's
+  files name and of those an earlier build missed; a build that meets a missing one starts again with it.
+  - How often it starts again: 60 random edits of the medium game, each from the state right after a full build, which kept 23 of
+    668 enums. 48 started again: 34 of 42 that add a constant and a print, 4 of 7 with `print(Enum.X)`, 10 of 11 with
+    `Enum.X.GetEnumItems()`. Limit set before: about one in fifty.
+  - Why: a file's words do not show the enums that the types behind it reach. Twelve tiny programs in a new file (`new Instance`,
+    `GetService`, `IsA`, arrays) missed none; files of the game missed 2, 16, 28, 46, and one that makes sounds 645. Which step of the
+    checker asks for them was not traced.
+  - The list only grows, so one edit of that last file keeps nearly all enums for good. A list per file would still start again at the first
+    edit of most files: a full build works a type out once, for the file that asks first, so it cannot tell each file's enums.
+  - Best case, edits whose enums were all known: medium leaf 225.7 to 203.7 ms (-9.7 %, faster in 7 of 7), large leaf 447.6 to
+    426.6 ms (-4.7 %, faster in 5 of 7). Seven rounds in turns with c9631b63 on a busy machine: rough. Same output.
+  - Correct as far as it was run: 60 steps of a project made for it and 50 random edits on medium (every fifth compared) gave what a
+    full build gives. Not measured: what starting again costs, the large game's and public projects' count, the saved list.
 - The one copy of the library's nodes in an edit that reads many trees (18.7 MiB, about 11 ms of a leaf on large, 1.4 %), read in
   the code, 2026-12-25. `Loader.parse` reserves the text of the declarations / 24: 4,892,457 bytes, 203,852 nodes, 18.7 MiB at
   96 bytes a node. The program's nodes go behind them in the same table. When it is full it doubles, which copies it: once for
