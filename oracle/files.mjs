@@ -12,7 +12,6 @@
 // The exit code is 1 when the files that both have are in another order, when Bloodmoon has one that TypeScript
 // has not, or when it lacks one for no known reason. These are known, and `-v` lists them:
 //   copy    a second copy of one version of a package, in place of which TypeScript takes the first as well
-//   unused  a module of declarations that nobody imports and that declares nothing outside of itself
 //   cased   a file whose name is that of another but for the case of its letters, on Linux: an error
 //   script  JavaScript, with `allowJs`: roblox-ts makes nothing of it
 // It runs ../bloodmoon.exe, or $BLOODMOON.
@@ -38,8 +37,8 @@ const slashes = p => p.replaceAll("\\", "/");
 /** What one thrown thing says, on one line. */
 const reason = e => (e?.message || e?.diagnostics?.map(d => ts.flattenDiagnosticMessageText(d.messageText, " ")).join(" ") || String(e)).split("\n")[0];
 
-// The declarations of the library are the same for every project.
-const parsed = new Map();
+// The declarations of the library are the same for every project of golden/projects.
+const parsed = asked.length === 0 ? new Map() : undefined;
 
 /** The files of the program roblox-ts makes of the project file `config`, and whether names may differ in case. */
 function theirs(config) {
@@ -47,7 +46,7 @@ function theirs(config) {
 	const host = ts.createIncrementalCompilerHost(options);
 	const getSourceFile = host.getSourceFile;
 	host.getSourceFile = (name, version, ...rest) => {
-		if (!name.includes("/@rbxts/types/") && !name.includes("/@rbxts/compiler-types/")) return getSourceFile(name, version, ...rest);
+		if (!parsed || (!name.includes("/@rbxts/types/") && !name.includes("/@rbxts/compiler-types/"))) return getSourceFile(name, version, ...rest);
 		const key = `${name}\n${typeof version === "object" ? JSON.stringify([version.languageVersion, version.impliedNodeFormat, version.jsDocParsingMode]) : version}`;
 		if (!parsed.has(key)) parsed.set(key, getSourceFile(name, version, ...rest));
 		return parsed.get(key);
@@ -62,11 +61,6 @@ function ours(config) {
 	if (run.error) throw run.error;
 	if (run.status !== 0) return { error: (run.stderr || run.stdout || `exit ${run.status}`).trim().split("\n")[0] };
 	return { files: run.stdout.split("\n").filter(line => line !== "") };
-}
-
-/** Whether a file is a module of declarations that says nothing of what is outside of it. */
-function keepsToItself(file) {
-	return file.isDeclarationFile && ts.isExternalModule(file) && file.moduleAugmentations.length === 0 && !file.symbol?.globalExports?.size && !file.statements.some(ts.isNamespaceExportDeclaration);
 }
 
 /** What differs, a line each, and what is only told with `-v`. */
@@ -101,7 +95,6 @@ function compare(config, base) {
 		if (f.redirectInfo) known.push(`copy    ${short(f.fileName)}`);
 		else if (!mayDiffer && cased.has(f.fileName.toLowerCase())) known.push(`cased   ${short(f.fileName)}`);
 		else if (/\.[cm]?jsx?$/.test(f.fileName)) known.push(`script  ${short(f.fileName)}`);
-		else if (keepsToItself(f)) known.push(`unused  ${short(f.fileName)}`);
 		else wrong.push(`only TypeScript has ${short(f.fileName)}`);
 	}
 	for (const f of have.files) if (!names.has(f)) wrong.push(`only Bloodmoon has ${short(f)}`);
