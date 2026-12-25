@@ -75,7 +75,7 @@ test "what cannot be read is told at its place" {
     assert found_by("f(a) g(b)", "").starts_with("5-")
     assert found_by("f(a); g(b);", "") == "6-11 a pattern is one expression or one statement"
     assert found_by("$$X", "") == "0-2 it would find every expression" && found_by("($$X)", "") == "0-4 it would find every expression"
-    for (find, place) in [("f(/a/)", "2-5"), ("import a from \"a\";", "0-18"), ("class A { constructor() {} }", "10-26"), ("f(b as A[])", "7-10"), ("try { a(); } catch { }", "0-22")] {
+    for (find, place) in [("f(/a/)", "2-5"), ("import a from \"a\";", "0-18"), ("class A { static {} }", "10-19"), ("f(b as A[])", "7-10"), ("try { a(); } catch { }", "0-22")] {
         assert found_by(find, "") == "$place this kind of code is not supported in a pattern yet"
     }
     for (find, place) in [("$$$$$$.a", "0-3"), ("a.$$$$$$", "0-5"), ("$$$$$$;", "0-3"), ("-$$$$$$", "1-4"), ("const a = $$$$$$;", "10-13")] {
@@ -170,6 +170,17 @@ test "many holes in a large class that does not fit" {
         "$$A() { $$_(); } $$B() { $$_(); } $$C() { $$_(); } $$D() { $$_(); } $$E() { $$_(); } $$F() { }",
         "$$A() { $$_(); } $$B() { $$_(); } $$C() { $$_(); } $$D() { $$_(); } $$E() { m7(); } $$F() { m7(); }"
     ] { assert found_by("class $$_ { $members }", one) == "" }
+}
+
+test "a class can say its constructor and its accessors" {
+    let code = "class A { constructor() {} }\nclass B { private constructor(readonly a: C, b = 1) { super(); d(a); } }\nclass E { constructor(a: F); constructor(a: G) { b(a); } }\nclass H { x() {} }"
+    assert found_by("class $$_ { constructor() { } }", code) == "class A { constructor() {} }"
+    assert found_by("class $$N { constructor($$$$$$) { $$$$$$ } }", code) == "class A { constructor() {} } N=A\nclass B { private constructor(readonly a: C, b = 1) { super(); d(a); } } N=B loose\nclass E { constructor(a: F); constructor(a: G) { b(a); } } N=E loose"
+    assert found_by("class $$_ { constructor($$A, $$$$$$) { $$F($$A); } }", code) == "class E { constructor(a: F); constructor(a: G) { b(a); } } A=a F=b loose"
+    let both = "class A { get b() { return this.c; } }\nclass D { set b(e) { this.c = e; } }\nclass F { @g() static get b() { return 1; } }\nclass H { b() { return 1; } }"
+    assert found_by("class $$_ { get $$K() { $$$$$$ } }", both) == "class A { get b() { return this.c; } } K=b\nclass F { @g() static get b() { return 1; } } K=b loose"
+    assert found_by("class $$_ { set $$K($$V) { this.$$P = $$V; } }", both) == "class D { set b(e) { this.c = e; } } K=b V=e P=c"
+    assert found_by("class $$_ { b() { $$$$$$ } }", both) == "class H { b() { return 1; } }"
 }
 
 test "literals of a type are no expressions" {
