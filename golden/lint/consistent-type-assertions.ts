@@ -1,0 +1,58 @@
+// rules: @typescript-eslint/consistent-type-assertions
+declare const a: unknown;
+declare const n: number;
+declare const flag: boolean;
+declare function use(...args: Array<unknown>): number;
+declare class Box { constructor(value?: unknown); value: unknown }
+const kept = a as string;
+const one = <string>a;
+const two = <const>["a", "b"];
+const three = <(string | number)>a;
+const four = <{ x: number }>{ x: 1 };
+const five = <  Array<string>  >  a;
+const six = <() => void>a;
+const seven = <string>(a);
+const eight = (<string>a).size();
+const nine = <number>(n + 1);
+const ten = <number>(n << 1);
+const eleven = <unknown>(n < 1);
+const twelve = <unknown>(n === 1);
+const thirteen = <unknown>(flag ? 1 : 2);
+const fourteen = <unknown>(() => 1);
+const fifteen = <unknown>function () { return 1; };
+const sixteen = <unknown>-n;
+const seventeen = <unknown>!flag;
+const eighteen = <unknown>use(1);
+const nineteen = <unknown>new Box(1);
+const twenty = <string><unknown>n;
+const twentyOne = <string>(n as unknown);
+const twentyTwo = <unknown>(n satisfies number);
+const twentyThree = <unknown>(flag && n);
+use(<string>a);
+use((<string>a));
+use(1, <string>a, ...<Array<string>>a);
+new Box(<string>a);
+const list = [<string>a, (<string>a)];
+const object = { x: <string>a, [<string>a]: 1 };
+const sum = 1 + <number>a;
+const minus = -<number>a;
+const same = <number>a === 1;
+const less = <number>a < 1;
+const both = flag && <boolean>a;
+const either = <boolean>a || flag;
+const or = <number | undefined>a ?? 1;
+const picked = <boolean>a ? n : 1;
+const nested = flag ? <string>a : <string>a;
+const text = `${<string>a}`;
+const at = object[<"x">"x"];
+const arrow = () => <string>a;
+const made = () => <Box>{};
+const sure = <string>a!;
+const checked = <string>a satisfies string;
+function given(x = <string>a): string { return <string>x; }
+function told(): unknown { return <string>a; }
+for (const x of <Array<string>>a) print(x);
+if (<boolean>a) print(1);
+while (<boolean>a) print(1);
+throw <string>a;
+export default <string>a;
