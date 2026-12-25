@@ -18,6 +18,8 @@ pub struct Room {
     /// Writes the namespaces that names are in, but for those of `within`.
     placed: bool = false
     within: str = ""
+    /// The type parameters that the `extends` being written infers.
+    infers: Vec<(u32, Option<u32>)> = []
 }
 
 const ROOM: u64 = 160
@@ -128,7 +130,13 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
         .NumLit { text, .. } => plain(text, mut room)
         .BigLit { text, .. } => plain("${text}n", mut room)
         .BoolLit { value, .. } => plain("$value", mut room)
-        .Param { name, .. } => t.applied(name, [], mut room)
+        .Param { name, .. } => {
+            let .Some(at) = room.infers.find_index({ i => i.0 == id }) else { return t.applied(name, [], mut room) }
+            room.used += name.len() + 6
+            let .Some(limit) = room.infers[at].1 else { return "infer $name" }
+            room.used += 9
+            "infer $name extends ${t.show_at(limit, mut room)}"
+        }
         .Union(all) => {
             let pieces = t.union_pieces(id, all, room.whole)
             if pieces.len() == 0 { return plain("never", mut room) }
@@ -174,7 +182,9 @@ priv fn Types.text_of(t: Types, id: u32, mut room: Room) -> str {
             let .Some(p) = t.split.lookup(id) else { return "a conditional type" }
             let check = t.show_at(p.check, mut room)
             if t.is_function_text(p.check, check, room.whole) || t.is_choice_text(p.check, check, room.whole) { check = "($check)" }
+            let around = std.mem.replace(mut room.infers, p.infers.clone())
             let bound = t.show_at(p.bound, mut room)
+            room.infers = move around
             if t.is_choice_text(p.bound, bound, room.whole) { bound = "($bound)" }
             let yes = t.show_at(p.yes, mut room)
             let no = t.show_at(p.no, mut room)
