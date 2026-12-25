@@ -2,50 +2,50 @@ namespace lint
 
 // Patterns: a piece of TypeScript with holes, as a project's own rules have it. Our parser reads one as any
 // other code, for `$NAME`, `$_` and `$$$` are names to it. White space, comments, quotes and parentheses
-// around an expression do not count.
-
-/// What has to stand at one place of the code. The places inside it are among [[Shape.wants]].
-priv enum Want {
-    /// `$NAME`, or `$_` when it has no number.
-    Hole { hole: Option<u64> }
-    Name { name: str }
-    Member { object: u64, name: Called, opt: bool }
-    /// `more` for a `$$$` behind `args`.
-    Call { callee: u64, args: Vec<u64>, more: bool, opt: bool }
-    New { callee: u64, args: Vec<u64>, more: bool }
-    Text { said: str }
-    Number { text: str }
-    /// An expression that is a statement of its own.
-    Statement { expr: u64 }
-}
-
-/// The name behind a dot.
-priv enum Called {
-    Word { name: str }
-    Hole { hole: Option<u64> }
-}
-
-/// The kind of node that a pattern begins with, so that most nodes are compared with no pattern.
-@derive(Copy, Eq)
-pub enum Start { Name, Member, Call, New, Text, Number, Statement }
-
-/// All of them.
-pub const STARTS: [Start; 7] = [.Name, .Member, .Call, .New, .Text, .Number, .Statement]
+// around an expression do not count. `lint/shape_parts.blood` lists what the nodes are made of.
 
 pub struct Shape {
-    priv wants: Vec<Want> = []
-    priv root: u64 = 0
-    /// The names of its holes, without the `$`.
-    pub holes: Vec<str> = []
-    /// Those that stand for an expression somewhere, and not only for a name behind a dot.
+    /// The pattern as code.
+    priv a: syntax.Ast
+    priv root: u32
+    /// By node of that code: whether it is a hole.
+    priv marks: Vec<Mark>
+}
+
+/// What a name in a pattern is.
+@derive(Copy, Eq)
+priv enum Mark {
+    Word
+    /// `$_`
+    Any
+    /// `$$$`, or what consists of it alone, such as a parameter with that name.
+    Rest
+    /// `$NAME`, by its place among [[Holes.names]].
+    Hole { at: u64 }
+}
+
+/// The holes that the patterns of one rule have together.
+pub struct Holes {
+    /// Without the `$`.
+    pub names: Vec<str> = []
+    /// Those that stand for an expression somewhere, and not only for a name that something is given.
     pub values: Vec<bool> = []
 }
 
-/// What stands for a hole: an expression, or only the name behind the dot of the member access `id`.
+/// What stands for a hole: a node, or only the name behind the dot of the member access `id`.
 @derive(Copy)
 pub struct Held {
     pub id: u32
     pub is_name: bool
+}
+
+/// How a pattern fits.
+pub struct Fit {
+    pub held: Vec<Option<Held>>
+    /// What stands for the last `$$$` that took something or nothing: from the first byte to the last.
+    pub rest: Option<(u32, u32)> = .None
+    /// Whether the code says something more that the pattern leaves out, such as type arguments.
+    pub loose: bool = false
 }
 
 /// Why a text is no pattern, and which bytes of it are wrong.
@@ -54,6 +54,8 @@ pub struct Misread {
     pub end: u64
     pub why: str
 }
+
+const REST: str = "$$$$$$"
 
 /// The name of the hole that `word` is, without the `$`: `_` when nobody asks about it.
 priv fn hole_name(word: str) -> Option<str> {
@@ -67,113 +69,133 @@ priv fn hole_name(word: str) -> Option<str> {
 
 // ---- Reading a pattern ----
 
-/// Reads the pattern `text`: a statement when it ends with a semicolon, else an expression.
-pub fn shape_of(text: str) -> Shape fails { Misread } {
-    let a = syntax.parse_file(syntax.Ast.new(), "pattern.ts", text) catch { syntax.Syntax { at, text: why } => fail Misread { start: at.to_u64(), end: at.to_u64(), why: why.clone() } }
-    if a.problems.len() > 0 { fail Misread { start: a.problems[0].start.to_u64(), end: a.problems[0].end.to_u64(), why: a.problems[0].text.clone() } }
+/// Reads the pattern `text`: an expression, or a statement. An expression with a semicolon behind it is a
+/// statement too.
+pub fn shape_of(text: str, mut holes: Holes) -> Shape fails { Misread } {
+    // An object, where a statement would be a block.
+    let is_object = text.trim().starts_with("{") && text.trim().ends_with("}")
+    let lead: u64 = if is_object { 1 } else { 0 }
+    let a = syntax.parse_file(syntax.Ast.new(), "pattern.ts", if is_object { "($text\n)" } else { text.clone() }) catch { syntax.Syntax { at, text: why } => fail pattern_fault(at, at, why, lead, text) }
+    if a.problems.len() > 0 { fail pattern_fault(a.problems[0].start, a.problems[0].end, a.problems[0].text, lead, text) }
     let stmts = a.children(a.files[0].root)
     if stmts.len() == 0 { fail Misread { start: 0, end: 0, why: "it is empty" } }
-    if stmts.len() > 1 { fail wrong_piece(a, stmts[1], "a pattern is one expression or one statement") }
-    let .Eval(expr) = a.nodes[stmts[0]].data else { fail unsupported(a, stmts[0]) }
-    let out = Shape {}
-    let at = out.read(a, expr)?
-    if a.text(stmts[0]).ends_with(";") {
-        out.wants.push(.Statement(at))
-        at = out.wants.len() - 1
-    } else if out.wants[at] is .Hole(_) {
-        fail wrong_piece(a, expr, "it would find every expression")
-    }
-    out.root = at
+    if stmts.len() > 1 { fail pattern_fault(a.nodes[stmts[1]].start, a.nodes[stmts[1]].end, "a pattern is one expression or one statement", lead, text) }
+    let root = stmts[0]
+    if a.nodes[root].data is .Eval(expr) && (is_object || !a.text(root).ends_with(";")) { root = bare(a, expr) }
+    let out = Shape { marks: Vec.filled(a.nodes.len(), .Word), a: move a, root }
+    out.read(root, false, mut holes) catch { Misread { start, end, why } => fail pattern_fault(start.to_u32(), end.to_u32(), why, lead, text) }
+    if out.marks[root] == Mark.Rest { fail Misread { start: 0, end: text.len(), why: "$REST can only stand in a list" } }
+    // The hole behind a dot is only the name.
+    if out.marks[root] != Mark.Word && !(out.a.nodes[root].data is .Member { .. }) { fail Misread { start: 0, end: text.len(), why: "it would find every expression" } }
     out
 }
 
-priv fn wrong_piece(a: syntax.Ast, id: u32, why: str) -> Misread { Misread { start: a.nodes[id].start.to_u64(), end: a.nodes[id].end.to_u64(), why: why.clone() } }
-
-priv fn unsupported(a: syntax.Ast, id: u32) -> Misread { wrong_piece(a, id, "this kind of code is not supported in a pattern yet") }
-
-/// Adds what the expression `id` of a pattern wants, and gives its place.
-priv fn Shape.read(mut s: Shape, a: syntax.Ast, id: u32) -> u64 fails { Misread } {
-    let at = bare(a, id)
-    let want: Want = match a.nodes[at].data {
-        .Ident(name) => {
-            if name.starts_with("$$$$$$") { fail wrong_piece(a, at, if name == "$$$$$$" { "$$$$$$ can only be the last argument" } else { "$$$$$$ has no name" }) }
-            if hole_name(name) is .Some(hole) { .Hole(s.hole(hole, true)) } else { .Name(name.clone()) }
-        }
-        .Member { object, name, opt } => {
-            if name.starts_with("$$$$$$") { fail wrong_piece(a, at, "$$$$$$ can only be the last argument") }
-            let from = s.read(a, object)?
-            let called: Called = if hole_name(name) is .Some(hole) { .Hole(s.hole(hole, false)) } else { .Word(name.clone()) }
-            .Member { object: from, name: move called, opt }
-        }
-        .Call { callee, type_args, args, opt } => {
-            if type_args.len() > 0 { fail unsupported(a, type_args[0]) }
-            let from = s.read(a, callee)?
-            let (listed, more) = s.read_args(a, args)?
-            .Call { callee: from, args: move listed, more, opt }
-        }
-        .New { callee, type_args, args } => {
-            if type_args.len() > 0 { fail unsupported(a, type_args[0]) }
-            let from = s.read(a, callee)?
-            let (listed, more) = s.read_args(a, args)?
-            .New { callee: from, args: move listed, more }
-        }
-        .Str(raw) | .TplText(raw) => .Text(syntax.cooked(raw))
-        .Num(text) => .Number(text.clone())
-        _ => fail unsupported(a, at)
-    }
-    s.wants.push(move want)
-    s.wants.len() - 1
+/// A fault in a pattern that was read with `lead` more bytes before it.
+priv fn pattern_fault(start: u32, end: u32, why: str, lead: u64, text: str) -> Misread {
+    let from = std.num.min(std.num.max(start.to_u64(), lead) - lead, text.len())
+    Misread { start: from, end: std.num.min(std.num.max(end.to_u64(), lead) - lead, text.len()), why: why.clone() }
 }
 
-/// The places of the arguments `args`, and whether a `$$$` ends them.
-priv fn Shape.read_args(mut s: Shape, a: syntax.Ast, args: Vec<u32>) -> (Vec<u64>, bool) fails { Misread } {
-    let out: Vec<u64> = []
-    for i in 0..args.len() {
-        if is_named(a, args[i], "$$$$$$") && i + 1 == args.len() { return (move out, true) }
-        out.push(s.read(a, args[i])?)
+priv fn Shape.fault(s: Shape, id: u32, why: str) -> Misread { Misread { start: s.a.nodes[id].start.to_u64(), end: s.a.nodes[id].end.to_u64(), why: why.clone() } }
+
+/// Marks the holes from the node `id` of the pattern on, and refuses what no pattern can have. `is_name` when the
+/// node gives a name to something.
+priv fn Shape.read(mut s: Shape, id: u32, is_name: bool, mut holes: Holes) fails { Misread } {
+    let at = bare(s.a, id)
+    if word_of(s.a, at) is .Some(word) {
+        s.marks[at] = s.mark(at, word, !is_name && s.a.nodes[at].data is .Ident(_), mut holes)?
+        return
     }
-    (move out, false)
+    if s.a.nodes[at].data is .Member { object, name, .. } {
+        s.read_one(object, false, mut holes)?
+        s.marks[at] = s.mark(at, name, false, mut holes)?
+        if s.marks[at] == Mark.Rest { fail s.fault(at, "$REST can only stand in a list") }
+        return
+    }
+    if kind_of(s.a, at) is .None { fail s.fault(at, "this kind of code is not supported in a pattern yet") }
+    for part in shape_parts(s.a, at) {
+        match part {
+            .One(inner) => s.read_one(inner, false, mut holes)?
+            .Name(inner) => s.read_one(inner, true, mut holes)?
+            .Maybe(inner) | .Extra(inner) => { if inner is .Some(one) { s.read_one(one, false, mut holes)? } }
+            .Title(inner) => { if inner is .Some(one) { s.read_one(one, true, mut holes)? } }
+            .List(items) | .Extras(items) | .Members(items) | .Props(items) => {
+                let rests: u64 = 0
+                for item in items {
+                    if !is_rest(s.a, item) {
+                        s.read(item, false, mut holes)?
+                        continue
+                    }
+                    s.marks[item] = .Rest
+                    rests += 1
+                    if rests > 1 { fail s.fault(item, "one list can only have one $REST") }
+                }
+            }
+            .Lacks(inner) => fail s.fault(inner, "this kind of code is not supported in a pattern yet")
+            .Said(_) | .Flag(_) => {}
+        }
+    }
 }
 
-/// The number of the hole `name`, unless it is one that nobody asks about.
-priv fn Shape.hole(mut s: Shape, name: str, is_value: bool) -> Option<u64> {
-    if name == "_" { return .None }
-    let at = s.holes.find_index({ h => h == name }) ?? s.holes.len()
-    if at == s.holes.len() {
-        s.holes.push(name.clone())
-        s.values.push(false)
-    }
-    if is_value { s.values[at] = true }
-    .Some(at)
+/// [[Shape.read]] for a place where one thing stands.
+priv fn Shape.read_one(mut s: Shape, id: u32, is_name: bool, mut holes: Holes) fails { Misread } {
+    s.read(id, is_name, mut holes)?
+    if s.marks[bare(s.a, id)] == Mark.Rest { fail s.fault(id, "$REST can only stand in a list") }
 }
+
+/// Whether the item `id` of a list is only a `$$$`.
+priv fn is_rest(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Ident(name) => name == REST
+        .Eval(inner) | .Short(inner) => is_rest(a, inner)
+        .Param { name, ty: .None, init: .None, rest: false, .. } => is_rest(a, name)
+        .CField { key, ty: .None, init: .None, .. } => is_rest(a, key)
+        _ => false
+    }
+}
+
+/// The name that the node `id` is, of a value or a type.
+priv fn word_of(a: syntax.Ast, id: u32) -> Option<str> {
+    match a.nodes[id].data {
+        .Ident(name) => .Some(name.clone())
+        .TName { name, args } => if args.len() == 0 { .Some(name.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+priv fn Shape.mark(s: Shape, id: u32, word: str, is_value: bool, mut holes: Holes) -> Mark fails { Misread } {
+    if word == REST { return .Rest }
+    if word.starts_with(REST) { fail s.fault(id, "$REST has no name") }
+    let .Some(name) = hole_name(word) else { return .Word }
+    if name == "_" { return .Any }
+    let at = holes.names.find_index({ h => h == name }) ?? holes.names.len()
+    if at == holes.names.len() {
+        holes.names.push(name.clone())
+        holes.values.push(false)
+    }
+    if is_value { holes.values[at] = true }
+    .Hole(at)
+}
+
+/// Whether the pattern is a statement, and not an expression.
+pub fn Shape.is_statement(s: Shape) -> bool { s.a.nodes[s.a.parent(s.root)].data is .File(_) }
+
+/// How many `$$$` it has.
+pub fn Shape.rests(s: Shape) -> u64 { s.a.nodes.count { n => n.data is .Ident(name) && name == REST } }
 
 // ---- Comparing it with code ----
 
-/// What the pattern begins with. It is never a hole alone.
-pub fn Shape.start(s: Shape) -> Start {
-    match s.wants[s.root] {
-        .Member { .. } => .Member
-        .Call { .. } => .Call
-        .New { .. } => .New
-        .Text(_) => .Text
-        .Number(_) => .Number
-        .Statement(_) => .Statement
-        .Name(_) | .Hole(_) => .Name
-    }
-}
+/// What the pattern begins with, which [[start_of]] tells of a node.
+pub fn Shape.start(s: Shape) -> u64 { kind_of(s.a, s.root) ?? 0 }
 
-/// Which patterns the node `id` can fit, by what they begin with.
-pub fn start_of(a: syntax.Ast, id: u32) -> Option<Start> {
-    match a.nodes[id].data {
-        .Ident(_) => .Some(.Name)
-        .Member { .. } => if is_member(a, id) { .Some(.Member) } else { .None }
-        .Call { .. } => .Some(.Call)
-        .New { .. } => .Some(.New)
-        .Str(_) | .TplText(_) => if is_value(a, id) { .Some(.Text) } else { .None }
-        .Num(_) => if is_value(a, id) { .Some(.Number) } else { .None }
-        .Eval(_) => .Some(.Statement)
-        _ => .None
+/// Which patterns the node `id` can fit, by what they begin with. Nothing for what is no expression or statement.
+pub fn start_of(a: syntax.Ast, id: u32) -> Option<u64> {
+    let is_there = match a.nodes[id].data {
+        .Member { .. } => is_member(a, id)
+        .Str(_) | .TplText(_) | .Num(_) | .True | .False | .Null | .Unary { .. } | .This => is_value(a, id)
+        _ => true
     }
+    if is_there { kind_of(a, id) } else { .None }
 }
 
 /// Whether the literal `id` is an expression: not a type, the name of a module or the key of a member.
@@ -190,66 +212,150 @@ priv fn is_value(a: syntax.Ast, id: u32) -> bool {
         .Prop { key, .. } | .MethodDef { key, .. } | .EnumMember { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key != at
         .MField { .. } | .MMethod { .. } | .MAccessor { .. } => false
         .PatItem { key, .. } => key != .Some(at)
+        .Param { name, .. } => name != at
         _ => true
     }
 }
 
-/// What stands for each hole when the pattern fits the node `id`, whose kind [[start_of]] told.
-pub fn Shape.fits(s: Shape, a: syntax.Ast, id: u32) -> Option<Vec<Option<Held>>> {
-    let held: Vec<Option<Held>> = Vec.filled(s.holes.len(), .None)
-    if s.fit(a, s.root, id, mut held) { .Some(move held) } else { .None }
+/// How the pattern fits the node `id`, when holes stand for something already as `known` has it: one for each hole.
+pub fn Shape.fits(s: Shape, a: syntax.Ast, id: u32, known: Vec<Option<Held>>) -> Option<Fit> {
+    if kind_of(a, id) != kind_of(s.a, s.root) { return .None }
+    let f = Fit { held: known.clone() }
+    if s.fit(a, s.root, id, mut f) { .Some(move f) } else { .None }
 }
 
-priv fn Shape.fit(s: Shape, a: syntax.Ast, want: u64, id: u32, mut held: Vec<Option<Held>>) -> bool {
+priv fn Shape.fit(s: Shape, a: syntax.Ast, want: u32, id: u32, mut f: Fit) -> bool {
+    let w = bare(s.a, want)
     let at = bare(a, id)
-    match s.wants[want] {
-        // `...list` is no expression, but any number of them.
-        .Hole(hole) => !(a.nodes[at].data is .Spread(_)) && hold(a, hole, Held { id: at, is_name: false }, mut held)
-        .Name(name) => is_named(a, at, name)
+    let is_member = s.a.nodes[w].data is .Member { .. }
+    if !is_member && s.marks[w] != Mark.Word {
+        // `...list` is no expression, but any number of them, and the body of a function may be none either.
+        return !(a.nodes[at].data is .Spread(_) | .Hole | .Block(_)) && hold(a, s.marks[w], Held { id: at, is_name: false }, mut f)
+    }
+    match s.a.nodes[w].data {
+        .Ident(name) => { return is_named(a, at, name) }
+        .Str(_) | .TplText(_) => { return text_value(a, at) is .Some(said) && text_value(s.a, w) == .Some(said.clone()) }
+        .Num(text) => { return a.nodes[at].data is .Num(given) && same_number(text, given) }
         .Member { object, name, opt } => {
             let .Member { object: from, name: given, opt: skips } = a.nodes[at].data else { return false }
             if opt != skips { return false }
-            let is_called = match name {
-                .Word(word) => word == given
-                .Hole(hole) => hold(a, hole, Held { id: at, is_name: true }, mut held)
-            }
-            is_called && s.fit(a, object, from, mut held)
+            let is_called = if s.marks[w] == Mark.Word { name == given } else { hold(a, s.marks[w], Held { id: at, is_name: true }, mut f) }
+            return is_called && s.fit(a, object, from, mut f)
         }
-        .Call { callee, args, more, opt } => {
-            let .Call { callee: from, args: given, opt: skips, .. } = a.nodes[at].data else { return false }
-            opt == skips && s.fit(a, callee, from, mut held) && s.fit_all(a, args, more, given, mut held)
-        }
-        .New { callee, args, more } => {
-            let .New { callee: from, args: given, .. } = a.nodes[at].data else { return false }
-            s.fit(a, callee, from, mut held) && s.fit_all(a, args, more, given, mut held)
-        }
-        .Text(said) => text_value(a, at) == .Some(said.clone())
-        .Number(text) => a.nodes[at].data is .Num(given) && same_number(text, given)
-        .Statement(expr) => {
-            let .Eval(given) = a.nodes[at].data else { return false }
-            s.fit(a, expr, given, mut held)
-        }
+        _ => {}
     }
-}
-
-priv fn Shape.fit_all(s: Shape, a: syntax.Ast, wants: Vec<u64>, more: bool, given: Vec<u32>, mut held: Vec<Option<Held>>) -> bool {
-    if given.len() < wants.len() || (!more && given.len() > wants.len()) { return false }
-    for i in 0..wants.len() {
-        if !s.fit(a, wants[i], given[i], mut held) { return false }
+    if kind_of(s.a, w) != kind_of(a, at) { return false }
+    let wanted = shape_parts(s.a, w)
+    let given = shape_parts(a, at)
+    if wanted.len() != given.len() { return false }
+    for i in 0..wanted.len() {
+        if !s.fit_part(a, wanted[i], given[i], mut f) { return false }
     }
     true
 }
 
-/// Whether `now` can stand for `hole`: always, unless other code stands for it already.
-priv fn hold(a: syntax.Ast, hole: Option<u64>, now: Held, mut held: Vec<Option<Held>>) -> bool {
-    let .Some(at) = hole else { return true }
-    let .Some(before) = held[at] else {
-        held[at] = .Some(now)
+priv fn Shape.fit_part(s: Shape, a: syntax.Ast, wanted: ShapePart, given: ShapePart, mut f: Fit) -> bool {
+    match wanted {
+        .One(w) | .Name(w) => match given {
+            .One(id) | .Name(id) => s.fit(a, w, id, mut f)
+            _ => false
+        }
+        .Maybe(w) => {
+            let .Maybe(id) = given else { return false }
+            let .Some(one) = w else { return id is .None }
+            id is .Some(other) && s.fit(a, one, other, mut f)
+        }
+        .Extra(w) => {
+            let .Extra(id) = given else { return false }
+            let .Some(one) = w else {
+                if id is .Some(_) { f.loose = true }
+                return true
+            }
+            id is .Some(other) && s.fit(a, one, other, mut f)
+        }
+        .Title(w) => {
+            let .Title(id) = given else { return false }
+            let .Some(one) = w else {
+                if id is .Some(_) { f.loose = true }
+                return true
+            }
+            let .Some(other) = id else { return s.marks[one] == Mark.Any }
+            s.fit(a, one, other, mut f)
+        }
+        .List(w) => given is .List(ids) && s.fit_list(a, w, ids, mut f)
+        .Extras(w) => {
+            let .Extras(ids) = given else { return false }
+            if w.len() > 0 { return s.fit_list(a, w, ids, mut f) }
+            if ids.len() > 0 { f.loose = true }
+            true
+        }
+        .Members(w) => given is .Members(ids) && s.fit_some(a, w, ids, true, mut f)
+        .Props(w) => given is .Props(ids) && s.fit_some(a, w, ids, false, mut f)
+        .Said(text) => given is .Said(other) && text == other
+        .Flag(on) => {
+            let .Flag(is_on) = given else { return false }
+            if is_on && !on { f.loose = true }
+            is_on || !on
+        }
+        .Lacks(_) => false
+    }
+}
+
+/// Whether the items `given` fit the list `wants`, whose `$$$` takes those that are left.
+priv fn Shape.fit_list(s: Shape, a: syntax.Ast, wants: Vec<u32>, given: Vec<u32>, mut f: Fit) -> bool {
+    let rest = wants.find_index { w => s.marks[w] == Mark.Rest }
+    let .Some(before) = rest else {
+        if wants.len() != given.len() { return false }
+        for i in 0..wants.len() {
+            if !s.fit(a, wants[i], given[i], mut f) { return false }
+        }
+        return true
+    }
+    let behind = wants.len() - before - 1
+    if given.len() < before + behind { return false }
+    for i in 0..before {
+        if !s.fit(a, wants[i], given[i], mut f) { return false }
+    }
+    let on = given.len() - behind
+    for i in 0..behind {
+        if !s.fit(a, wants[before + 1 + i], given[on + i], mut f) { return false }
+    }
+    f.rest = .Some(if on > before { (a.nodes[given[before]].start, a.nodes[given[on - 1]].end) } else { (0, 0) })
+    true
+}
+
+/// Whether each of `wants` has one of `given` that fits it, in any order. Others may be there when there is a
+/// `$$$`, or when the list `is_open`.
+priv fn Shape.fit_some(s: Shape, a: syntax.Ast, wants: Vec<u32>, given: Vec<u32>, is_open: bool, mut f: Fit) -> bool {
+    let has_rest = wants.any { w => s.marks[w] == Mark.Rest }
+    let taken: Vec<u32> = []
+    for w in wants {
+        if s.marks[w] == Mark.Rest { continue }
+        let is_found = for id in given {
+            if taken.contains(id) { continue }
+            let now = Fit { held: f.held.clone(), rest: f.rest, loose: f.loose }
+            if !s.fit(a, w, id, mut now) { continue }
+            f = move now
+            taken.push(id)
+            break true
+        } else { false }
+        if !is_found { return false }
+    }
+    if taken.len() == given.len() { return true }
+    f.loose = true
+    has_rest || is_open
+}
+
+/// Whether `now` can stand for the hole `mark`: always, unless other code stands for it already.
+priv fn hold(a: syntax.Ast, mark: Mark, now: Held, mut f: Fit) -> bool {
+    let .Hole(at) = mark else { return true }
+    let .Some(before) = f.held[at] else {
+        f.held[at] = .Some(now)
         return true
     }
     if !now.is_name && !before.is_name { return same_tree(a, now.id, before.id) }
     // An expression has a type, and a name behind a dot has none.
-    if before.is_name { held[at] = .Some(now) }
+    if before.is_name { f.held[at] = .Some(now) }
     now.text(a) == before.text(a)
 }
 

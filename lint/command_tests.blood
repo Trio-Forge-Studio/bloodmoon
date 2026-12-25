@@ -175,3 +175,40 @@ test "a fix is taken back in a project whose own rules have types" {
         }
     }
 }
+
+test "a fix of an own rule that brings a type error is taken back" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        set_up("\"recommended\": false, \"own\": { \"game/count\": { \"find\": \"size($$X)\", \"fix\": \"label($$X)\", \"message\": \"Use label.\" } }")?
+        let a = "declare function size(this: void, what: string): number;\ndeclare function label(this: void, what: string): string;\nexport const n: number = size(\"a\");\n"
+        put("src/a.ts", a)?
+        let done = run(Asked { dir: "/work/game", fix: true })?
+        assert std.sys.Fs.read_text("/work/game/src/a.ts")? == a
+        assert [f.text.clone() for f in done.found] == ["Use label."]
+        assert done.notes.len() == 1 && done.notes[0].contains("src/a.ts: the fixes in this file were taken back") && done.notes[0].contains("They came from: game/count.")
+    }
+}
+
+test "the examples of own rules are tried" {
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.PoolTasks } {
+        put("src/b.ts", "export interface Coin { worth: number }\nexport declare const coin: Coin;\n")?
+        let rule = "{ \"find\": \"drop($$X)\", \"types\": { \"$$X\": \"import('./src/b').Coin\" }, \"fix\": \"keep($$X)\", \"message\": \"$$X is a coin.\", \"files\": \"src/none\", EXAMPLES }"
+        let text = "import { coin } from '@shared/b'; drop(coin);"
+        for (examples, wanted) in [
+            ("\"valid\": [\"drop(1);\"], \"invalid\": [\"$text\", { \"code\": \"$text\", \"fixed\": \"${text.replace("drop", "keep")}\" }]", ""),
+            ("\"valid\": [\"drop(1);\", \"$text\"]", "finds something in this \"valid\" example: coin is a coin."),
+            ("\"invalid\": [\"drop(1);\"]", "finds nothing in this \"invalid\" example"),
+            ("\"invalid\": [{ \"code\": \"$text\", \"fixed\": \"$text\" }]", "the fix makes this of the example: "),
+            ("\"valid\": [\"drop(\"]", "this example cannot be read: ")
+        ] {
+            let _ = settings_say("\"own\": { \"game/no-coin\": ${rule.replace("EXAMPLES", examples)} }", "export {};\n")?
+            let place = project.project_file("/work/game")?
+            let told = settings.find("/work/game")?
+            let (wrong, all_well) = tried(config_of(told)?, told, place)?
+            if wanted == "" {
+                assert wrong.len() == 0 && all_well == "3 examples are as they should be."
+            } else {
+                assert wrong.len() == 1 && wrong[0].starts_with("/work/game/bloodmoon.json:1:") && wrong[0].contains(": error: game/no-coin: ") && wrong[0].contains(wanted)
+            }
+        }
+    }
+}

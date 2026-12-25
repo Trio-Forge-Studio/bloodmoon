@@ -1,6 +1,6 @@
 namespace lint
 
-const USAGE: str = "usage: bloodmoon lint [-p DIR] [FILE...] [--fix] [--json]\n\n  -p, --project DIR  the project, instead of the one of the current folder\n  FILE               look only at these files or folders of the project\n  --fix              repair what can be repaired, and tell of the rest\n  --json             print the problems as a JSON array\n\nThe rules are set in the section \"lint\" of bloodmoon.json: https://bloodmoon-rbx.dev/docs/lint/\n"
+const USAGE: str = "usage: bloodmoon lint [-p DIR] [FILE...] [--fix] [--json]\n       bloodmoon lint [-p DIR] --test-rules\n\n  -p, --project DIR  the project, instead of the one of the current folder\n  FILE               look only at these files or folders of the project\n  --fix              repair what can be repaired, and tell of the rest\n  --json             print the problems as a JSON array\n  --test-rules       try the examples of the project's own rules instead\n\nThe rules are set in the section \"lint\" of bloodmoon.json: https://bloodmoon-rbx.dev/docs/lint/\n"
 
 /// What the command line asks for.
 priv struct Asked {
@@ -8,6 +8,7 @@ priv struct Asked {
     paths: Vec<str> = []
     fix: bool = false
     json: bool = false
+    tests: bool = false
 }
 
 priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
@@ -20,6 +21,8 @@ priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
             out.fix = true
         } else if arg == "--json" {
             out.json = true
+        } else if arg == "--test-rules" {
+            out.tests = true
         } else if arg == "-p" || arg == "--project" {
             if i == args.len() { fail Unclear { text: "$arg needs a folder" } }
             out.dir = args[i].clone()
@@ -30,6 +33,7 @@ priv fn asked(args: Vec<str>) -> Asked fails { Unclear } {
             out.paths.push(arg)
         }
     }
+    if out.tests && (out.fix || out.json || out.paths.len() > 0) { fail Unclear { text: "--test-rules goes with no file and no other option but -p" } }
     out
 }
 
@@ -42,6 +46,7 @@ pub fn command(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.F
     } }
     if want.json { style = .Json }
     try {
+        if want.tests { return try_rules(want.dir)? }
         let done = run(want)?
         // Without a problem there is nothing to say, but JSON is always a whole value.
         let text = if done.found.len() == 0 && style != report.Style.Json { "" } else { report.write_named(done.files, done.found, style) }
@@ -51,6 +56,15 @@ pub fn command(args: Vec<str>, move style: report.Style) -> u8 needs { std.sys.F
         settings.Bad { text } => broken(text)
         project.Refused { text, files, problems, .. } => broken(if problems.len() == 0 { text.clone() } else { report.write(files, problems, .Plain) })
     }
+}
+
+/// `bloodmoon lint --test-rules`: 1 when an example of a rule is not as the settings have it.
+priv fn try_rules(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { settings.Bad, project.Refused } {
+    let place = project.project_file(dir)?
+    let told = settings.find(rojo.parent(place))?
+    let (wrong, all_well) = tried(config_of(told)?, told, place)?
+    if wrong.len() == 0 { return tell("$all_well\n", 0) }
+    tell("${std.text.join(wrong, "\n")}\n", 1)
 }
 
 priv fn broken(text: str) -> u8 needs { std.sys.Stdio } {
@@ -88,7 +102,7 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
     let dir = rojo.parent(place)
     let told = settings.find(dir)?
     let config = config_of(told)?
-    let aside = config.types_file(dir)
+    let aside: Vec<(str, str)> = if config.types_file(dir) is .Some(one) { [one.clone()] } else { [] }
     let fixing = Fixing {}
     let notes: Vec<str> = []
     let round: u64 = 0
@@ -97,7 +111,7 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
         if round == 0 { config.scopes = scopes_of(read.type_roots, read.aliases) }
         let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
         // The types that the project's own rules ask for stand in a file that nobody sees.
-        let hidden: Option<u64> = if aside is .Some(one) { a.files.find_index({ f => f.path == one.0 }) } else { .None }
+        let hidden: Option<u64> = if aside.len() > 0 { a.files.find_index({ f => f.path == aside[0].0 }) } else { .None }
         let own = [i for i in 0..a.files.len() if hidden != .Some(i) && is_own(a.files[i].path, read.dir, read.files)]
         let places = [i for i in own if is_meant(a.files[i].path, only) && !config.leaves(a.files[i].path)]
         let checked = places.clone()
@@ -122,6 +136,12 @@ priv fn run_with(want: Asked, mend: |str, str, Vec<Finding>| -> Option<str>) -> 
             if want.fix && !fixing.is_over && round < ROUNDS && mend(a.files[i].path, a.files[i].text, seen) is .Some(text) {
                 fixing.note(a.files[i].path, text.clone(), without_held(seen))
                 is_fixed = true
+            }
+            if want.fix && !fixing.is_over && round < ROUNDS && config.own.any({ r => r.fix is .Some(_) }) {
+                for name in breaking(a.files[i].path, a.files[i].text, without_held(seen)) {
+                    let note = "${shown_from(here, a.files[i].path)}: the fix of $name leaves code that does not parse, so it was not made"
+                    if config.own_index(name) is .Some(_) && !notes.contains(note) { notes.push(note) }
+                }
             }
             for f in seen { found.push(report.Named { file: i, start: f.start, end: f.end, name: f.name.clone(), is_warning: f.level == Level.Warn, text: f.text.clone() }) }
         }
