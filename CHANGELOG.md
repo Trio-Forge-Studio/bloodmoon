@@ -11,6 +11,7 @@
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
   Bloodmoon may need that one to be read.
+- It follows `strictFunctionTypes` in `tsconfig.json` also when it is off.
 - `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
   every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
   `string | number | string`. Both have a fix, the first one only towards `x as T`.
