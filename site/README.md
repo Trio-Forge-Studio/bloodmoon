@@ -71,7 +71,7 @@ the tests. For Flamework, keep the file name the identifiers were made from (`se
 comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
 
 A few pieces are typed in, since no fixture has them: configuration files, commands, and short code in
-`packages`, `flamework`, `react`, `tests`, `transformers` and `build-and-watch`. Run them again when you
+`packages`, `flamework`, `react`, `transformers` and `build-and-watch`. Run them again when you
 change them.
 
 ### At each release
@@ -80,7 +80,6 @@ The pages describe the last release, not `main`. The foot of each page names it,
 Read these again before a release goes out:
 
 - `limits`, and "Not yet" in `flamework` and `configuration`: what is missing.
-- `tests`: it names a commit and a version by hand.
 - `command-line`: a command that is new.
 - `first-game`: follow it once in an empty folder, word for word.
 
