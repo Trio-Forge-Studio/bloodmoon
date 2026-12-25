@@ -378,6 +378,26 @@ Modules load in the order of the imports and of `export ... from`, so look at th
 An option that is a regular expression means what it does in JavaScript, with the flag `u`. What our engine cannot do is
 refused: `(?=...)`, `(?<=...)`, `(?!...)` around more than one character, `\1` and `\p{...}`.
 
+## What `--fix` promises
+
+`--fix` brings no new type error, anywhere in the project. After its changes, and before it writes a file, it checks the
+whole project again, also when only some files were asked for. Where an error is there that was not there before, it
+takes back what it did in that file. When it did nothing there, it takes back the nearest file it changed among those
+that the file imports. When there is none, it takes back everything. It says so, with the error and the rules that had
+something to fix in the file:
+
+```
+src/a.ts: the fixes in this file were taken back, since they would bring an error of types in src/b.ts: TS2322: Type 'string' is not assignable to type 'number'. They came from: curly, prefer-const. With the right one of these off, --fix makes the others.
+```
+
+The problems are still reported. Errors that were there before stay, and hold nothing back. When a fix gives one of them
+another text, it counts as new.
+
+This is about type errors alone. `--fix` does not look for:
+
+- what roblox-ts refuses in code without a type error, which the next build tells;
+- code that behaves otherwise. Some fixes mean to change that, such as `wait()` to `task.wait()`.
+
 ## Fixes that are held back
 
 Two rules report as ESLint does, but `--fix` leaves the code to you, on purpose. In public projects their fixes
@@ -427,7 +447,9 @@ same, also in its spaces.
   the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
   `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
   interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
-  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own. None for `LuaTuple<[boolean, any]>`, nor
+  for `LuaTuple<[boolean, T]>` where `T` is a type parameter, which may be given an `any`: roblox-ts refuses
+  `const [a, b] = get()` where `get` returns a list with an `any`, and takes a tuple with one.
 - `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
 - `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or one that
   `declare global` gives other parameters, or where the file has another `task`.
