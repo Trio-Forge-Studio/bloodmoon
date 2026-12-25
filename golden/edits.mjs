@@ -61,7 +61,7 @@ const aType = m => {
 	const shapes = older(m).map(o => `S${o.id}`);
 	const plain = () => pick(["number", "string", "boolean", "Vector3", "string[]", "Map<string, number>"]);
 	const shape = () => (shapes.length === 0 ? plain() : `${pick(shapes)}${pick(["", "", "[]", " | number", " | undefined"])}`);
-	return pick([plain, someWords, someWords, shape, shape, () => (chance(3) ? pick(["LateShape", "AmbientShape"]) : plain())])();
+	return pick([plain, someWords, someWords, shape, shape, () => (chance(2) ? pick(["LateShape", "AmbientShape"]) : plain())])();
 };
 const field = m => ({ name: `f${next++}`, type: aType(m), isOptional: chance(5) });
 const module = () => {
@@ -271,12 +271,18 @@ class Side {
 	end() { if (!this.isOver) this.process.kill(); }
 }
 
-/** By file that differs: why it may not. `full` gives what a full build of roblox-ts leaves. */
-const compare = (a, b, isLate, full, n = 0) => {
+/**
+ * By file that differs: why it may not. `full` gives what a full build of roblox-ts leaves. With `isNew`
+ * something every file sees changed, or what is added to a module: what both have can be out of date then.
+ */
+const compare = (a, b, isLate, full, n = 0, isNew = false) => {
 	const wrong = [];
 	let late = 0;
 	for (const f of new Set([...a.keys(), ...b.keys()])) {
-		if (a.get(f) === b.get(f)) continue;
+		if (a.get(f) === b.get(f)) {
+			if (isNew && (usesGlobal(f) || isAddedTo(f)) && settled(a.get(f)) !== settled(full().get(f) ?? "")) wrong.push([f, "what it sees without an import changed, and EXE left it as roblox-ts does"]);
+			continue;
+		}
 		if (!a.has(f) || !b.has(f)) { wrong.push([f, a.has(f) ? "only EXE leaves it" : "EXE does not leave it"]); continue; }
 		if ((isLate && usesGlobal(f)) || (n > 0 && isAddedTo(f))) {
 			const whole = settled(full().get(f) ?? "");
@@ -301,14 +307,17 @@ let bad = 0, late = 0, faults = 0;
 let before;
 // Whether a global declaration changed since roblox-ts last made everything.
 let isLate = false;
+// Whether one did since the code was last right, or an addition to a module.
+let isNew = false;
 try {
 	for (let n = 0; n <= steps && bad === 0; n++) {
-		const was = JSON.stringify(globals);
+		const was = JSON.stringify(globals), wasAdded = JSON.stringify(addition);
 		if (n > 0) past.push(edit());
 		addedTo.add(addition.to);
 		now = source();
 		const [one, other] = await Promise.all(sides.map(s => s.build(now)));
-		if (JSON.stringify(globals) !== was) isLate = true;
+		if (JSON.stringify(globals) !== was) isLate = isNew = true;
+		if (JSON.stringify(addition) !== wasAdded) isNew = true;
 		const fail = why => {
 			bad++;
 			console.log(`step ${n} of seed ${seed}: ${why}\n  ${past.slice(-6).join("\n  ")}`);
@@ -338,7 +347,8 @@ try {
 			continue;
 		}
 		before = [a, b];
-		const [wrong, more] = compare(a, b, isLate, full, n);
+		const [wrong, more] = compare(a, b, isLate, full, n, isNew);
+		isNew = false;
 		late += more;
 		if (wrong.length > 0) fail(wrong.map(([f, why]) => `${f}: ${why}`).join("\n  "));
 	}
