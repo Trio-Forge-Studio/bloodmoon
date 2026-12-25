@@ -21,9 +21,9 @@ const dir = path.join(temp, "project");
 const at = await serve(packages);
 
 /** Runs npm in the project. The registry answers meanwhile, so it cannot be waited for in one go. */
-const npm = args =>
+const npm = (args, more = {}) =>
 	new Promise((done, fail) => {
-		const env = { ...process.env, npm_config_registry: at.url, npm_config_cache: path.join(temp, "cache"), npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false" };
+		const env = { ...process.env, npm_config_registry: at.url, npm_config_cache: path.join(temp, "cache"), npm_config_audit: "false", npm_config_fund: "false", npm_config_update_notifier: "false", ...more };
 		const child = spawn(`npm ${args}`, { cwd: dir, env, shell: true });
 		let said = "";
 		for (const from of [child.stdout, child.stderr]) from.on("data", text => (said += text));
@@ -42,6 +42,17 @@ try {
 	const files = fs.readdirSync(made, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.relative(made, path.join(e.parentPath, e.name)));
 	for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8"), fs.readFileSync(path.join(made, f), "utf8"), f);
 	console.log(`try: ${files.length} files are those of roblox-ts`);
+
+	// A second program of that name on PATH, as from `npm install --global`: the last build is still known for its own.
+	const other = path.join(temp, "other");
+	fs.mkdirSync(other);
+	for (const name of ["bloodmoon", "bloodmoon.exe"]) fs.writeFileSync(path.join(other, name), "", { mode: 0o755 });
+	const kept = path.join(dir, "node_modules/.cache/bloodmoon");
+	fs.rmSync(kept, { recursive: true, force: true });
+	const said = await npm("exec --no -- bloodmoon", { PATH: `${process.env.PATH}${path.delimiter}${other}` });
+	assert.doesNotMatch(said, /warning/);
+	assert.ok(fs.existsSync(kept) && fs.readdirSync(kept).length > 0, "a build is kept for the next");
+	console.log("try: a build is kept beside another bloodmoon on PATH");
 
 	// `bloodmoon test` finds the program that lies beside its own, also through npm's link.
 	const jest = path.join(dir, "node_modules/@rbxts/jest-globals");
