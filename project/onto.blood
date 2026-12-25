@@ -1,0 +1,106 @@
+namespace project
+
+// After Flamework, the checker that read the source goes on with the files that have a new text,
+// and with all that import them, however far. They are put behind the program as further files
+// (`check/more.blood`), so nothing else is read, bound or checked again. Whatever does not
+// fit that is read again as a whole.
+
+/// What a transformer left alone of a program, for the checker that read it to go on from.
+pub struct Untouched {
+    checker: check.Checker
+    /// The files that changed, and those that import one of them.
+    reached: Set<u64>
+    /// By path: the Luau of the others.
+    pub early: Map<str, str>
+}
+
+/// Makes the Luau of `order`, the files `turns` names, when `left` has what `changed` leaves of `p`.
+/// `p` then has the new files in place of the old ones in `p.order`. When it answers nothing, `p` is
+/// what it was.
+pub fn go_on(mut p: Program, move left: Untouched, c: Config, mut finder: Finder, turns: Vec<str>, changed: Map<str, str>, router: Router, options: Options, w: Steps, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Fs, std.sys.Clock } {
+    if !left.checker.takes_more() { return .None }
+    let from = p.ast.files.len()
+    let order = p.order.clone()
+    let shown = p.shown.clone()
+    if !p.add(c, mut finder, left.reached, changed) { return .None }
+    let to = router.clone()
+    to.shown = p.shown.clone()
+    let out = lower_added(p, move left, from, in_turn(p, turns), to, options, w, mut took)
+    if out is .None {
+        p.ast.keep_files(from)
+        p.order = move order
+        p.shown = move shown
+        p.before = 0
+    }
+    out
+}
+
+priv fn lower_added(p: Program, move left: Untouched, from: u64, order: Vec<u64>, router: Router, options: Options, s: Steps, mut took: Map<str, u64>) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
+    let w = s.stopwatch(p)
+    w.take_up(p, took)
+    let checker = move left.checker
+    if from < p.ast.files.len() {
+        checker.take_more(p.ast, from)
+        let rest = order.filter { i => i >= from }
+        for i in rest {
+            let begun = w.now()
+            checker.check_file(p.ast, i)
+            w.stop(i, begun)
+        }
+        checker.complete_from(p.ast, rest, p.ast.files[from].first)
+        if checker.diags.len() > 0 { return .None }
+    }
+    let out = lower_others(p, move checker, order, left.early, router, options, w)
+    for i in order { w.keep(p, i, mut took) }
+    out
+}
+
+/// Puts the files at `reached` behind all others, with their new text, and has `p.order` name those.
+/// Answers whether that can be: they are modules that show nothing to files that do not import them,
+/// and what they import is there. Otherwise `p` stays as it is.
+priv fn Program.add(mut p: Program, c: Config, mut finder: Finder, reached: Set<u64>, changed: Map<str, str>) -> bool needs { std.sys.Fs } {
+    let from = p.ast.files.len()
+    let own = p.order.filter { i => reached.contains(i) }
+    if own.len() != reached.len() { return false }
+    // By old file: the new one.
+    let now: Map<u64, u32> = Map.new()
+    for n in 0..own.len() { now.insert(own[n], (from + n).to_u32()) }
+    let index: Map<str, u32> = Map.new()
+    for i in 0..from { index.insert(p.ast.files[i].path.clone(), i.to_u32()) }
+    let trees: Vec<syntax.Ast> = []
+    let links: Vec<Map<str, u32>> = []
+    let shown: Vec<(str, str)> = []
+    for i in own {
+        let path = p.ast.files[i].path.clone()
+        let text = changed.lookup(path) ?? p.ast.files[i].text.clone()
+        let tree = syntax.parse_as(syntax.Ast.new(), path, text, .Module) catch { syntax.Syntax { .. } => { return false } }
+        if tree.problems.len() > 0 || adds_to_others(tree, 0) { return false }
+        jsx_makers(c, mut tree.files[0])
+        let to: Map<str, u32> = Map.new()
+        for name in p.ast.files[i].links.keys_view() {
+            if p.ast.files[i].links.lookup(name) is .Some(at) { to.insert(name.clone(), now.lookup(at.to_u64()) ?? at) }
+        }
+        for one in imports(tree, 0) {
+            if to.contains(one.0) { continue }
+            let .Some(found) = finder.find_in(path, one.0) else { continue }
+            let .Some(at) = index.lookup(found.real) else { return false }
+            to.insert(one.0.clone(), now.lookup(at.to_u64()) ?? at)
+            shown.push(("$path\n${one.0}", found.shown.clone()))
+        }
+        trees.push(move tree)
+        links.push(move to)
+    }
+    for n in 0..own.len() {
+        p.ast.take_file(mut trees[n], 0)
+        jsx_makers(c, mut p.ast.files[from + n])
+        set_rules(c, mut p.ast.files[from + n])
+        p.ast.files[from + n].links = std.mem.replace(mut links[n], Map.new())
+    }
+    for s in shown { p.shown.insert(s.0.clone(), s.1.clone()) }
+    p.before = from
+    p.order = [(now.lookup(i) ?? i.to_u32()).to_u64() for i in p.order]
+    true
+}
+
+/// Whether files that do not import the one at `i` can see something of it, be it in a module it adds to.
+priv fn adds_to_others(a: syntax.Ast, i: u64) -> bool { is_seen_by_all(a, i) || a.children(a.files[i].root).any { s => check.adds_to_module(a, s) } }

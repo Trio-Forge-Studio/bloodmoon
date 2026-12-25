@@ -27,6 +27,8 @@ pub struct Program {
     pub kept: Map<str, syntax.Ast> = Map.new()
     /// By file that a transformer changed: where its text comes from, when declarations have maps.
     pub origins: Map<str, Origin> = Map.new()
+    /// How many files there were before [[go_on]] put some behind them, or 0.
+    pub before: u64 = 0
     /// What the next build has to know of this one, when its sources are not all to be compiled then.
     pub built: Option<Built> = .None
 }
@@ -133,11 +135,7 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     }
     // Where elements are left as they are, or are none, a name of two parts is any name.
     if !(c.text("jsx") is "react" | "react-jsx" | "react-jsxdev") { r.ast.problems = r.ast.problems.filter { p => p.code != 2639 } }
-    for i in r.order {
-        r.ast.files[i].json_modules = c.is_on("resolveJsonModule")
-        r.ast.files[i].interop = c.is_on("esModuleInterop")
-        r.ast.files[i].rules = rules_of(c)
-    }
+    for i in r.order { set_rules(c, mut r.ast.files[i]) }
     let listed: Vec<u32> = []
     let above: Vec<Vec<u32>> = []
     if r.changed.len() == 0 {
@@ -148,6 +146,13 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
     Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+}
+
+/// Notes on a file what its project asks for.
+priv fn set_rules(c: Config, mut file: syntax.SourceFile) {
+    file.json_modules = c.is_on("resolveJsonModule")
+    file.interop = c.is_on("esModuleInterop")
+    file.rules = rules_of(c)
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {

@@ -329,6 +329,41 @@ test "of what Flamework wrote, only what a change reaches is made anew" {
     }
 }
 
+test "the checker that read the source checks what Flamework made of it" {
+    let shared = provide { std.sys.Host } { installed()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        lay()?
+        write_at("$HOME/tsconfig.json", "{ \"compilerOptions\": { $OPTIONS, \"experimentalDecorators\": true, \"plugins\": [{ \"transform\": \"rbxts-transformer-flamework\", \"salt\": \"game\" }] } }")?
+        write_at("$HOME/node_modules/rbxts-transformer-flamework/package.json", "{ \"name\": \"rbxts-transformer-flamework\", \"version\": \"1.3.2\" }")?
+        let cmd = project.command(["-p", HOME.clone()], "/work")?
+        let macro_text = "type Both<T> = T;\ninterface Id<T> { _flamework_macro_generic: [T, 'id'] }\n/** @metadata macro */\ndeclare function id<T>(id?: Id<T>): string;\n"
+        // `a.ts` changes, `b.ts` imports it and holds a class of it, `far.ts` only imports `b.ts`, and `c.ts` none.
+        let files: [(str, str); 4] = [
+            ("a", "${macro_text}export class Held { private secret = 1; read() { return this.secret; } }\nexport const name = id<Held>();\n"),
+            ("b", "import { Held } from \"./a\";\nexport class More extends Held {}\nexport const held: Held = new More();\n"),
+            ("far", "import { held, More } from \"./b\";\nexport const more: typeof held = new More();\nprint(more.read() + 1);\n"),
+            ("c", "export const c = 1;\n")
+        ]
+        for f in files { write_at("$HOME/src/${f.0}.ts", f.1)? }
+        let held = project.Held { given: .Some(shared.clone()) }
+        let _ = project.build_with(cmd, mut held)?
+        assert held.went_on
+        let first = [std.sys.Fs.read_text("$HOME/out/${f.0}.luau")? for f in files]
+        assert first[0].contains("id(\"")
+        assert first[2].contains("more:read() + 1")
+        // Something that is declared for others makes it all be read again, in a file that changes and in one that
+        // only imports it. Nothing else comes of it.
+        for (n, more) in [(0u64, "declare global { interface Seen { x: number } }\n"), (0, "declare module \"./c\" { interface Seen { x: number } }\n"), (1, "declare module \"./c\" { interface Seen { x: number } }\n")] {
+            write_at("$HOME/src/${files[n].0}.ts", "${files[n].1}$more")?
+            let other = project.Held { given: .Some(shared.clone()) }
+            let _ = project.build_with(cmd, mut other)?
+            assert !other.went_on
+            for f in 0..files.len() { assert std.sys.Fs.read_text("$HOME/out/${files[f].0}.luau")? == first[f] }
+            write_at("$HOME/src/${files[n].0}.ts", files[n].1)?
+        }
+    }
+}
+
 test "guards that differ only in the order of a union are alike" {
     let a = "f(t.union(t.literalList({ \"b)\", \"a\" }), t.number), t.interface({ x: t.literal(\"zebra\", \"apple\") }))"
     let b = "f(t.union(t.number, t.literalList({ \"a\", \"b)\" })), t.interface({ x: t.literal(\"apple\", \"zebra\") }))"

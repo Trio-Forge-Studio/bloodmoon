@@ -61,6 +61,8 @@ pub struct Bound {
     pub user: u32
     /// Where the program's own files end. Other declarations can come after them.
     pub past: u32
+    /// Where those begin that [[Checker.take_more]] added, behind everything else.
+    pub more: u32 = 4294967295
     /// By symbol: the members of an enum, or what a namespace or a file exports.
     pub members: Map<u32, Scope>
     /// By namespace declaration: the names it keeps to itself, until they are resolved.
@@ -192,7 +194,14 @@ pub fn bind(a: syntax.Ast) -> Bound {
     b.push()
     b.builtins(a)
     b.number_ambient(a)
-    for i in 0..a.files.len() {
+    b.bind_files(a, 0)
+    b
+}
+
+/// Binds the files from `from` on. Those before are bound already, but when that is 0.
+pub fn Bound.bind_files(mut b: Bound, a: syntax.Ast, from: u64) {
+    let known = b.syms.len().to_u32()
+    for i in from..a.files.len() {
         let stmts = a.children(a.files[i].root)
         if has_own_names(a, i) { b.hoist_globals(a, stmts) }
         b.enter(a, i)
@@ -208,30 +217,32 @@ pub fn bind(a: syntax.Ast) -> Bound {
         }
         b.leave(a, i)
     }
-    b.fill_global_this()
-    b.declare_ambient(a)
-    b.augment(a)
-    b.declare_umd(a)
-    b.link(a)
-    b.open_augmented()
-    b.resolve_aliases(a)
+    // What every file sees of another is there from the beginning.
+    if from == 0 {
+        b.fill_global_this()
+        b.declare_ambient(a)
+        b.augment(a)
+        b.declare_umd(a)
+    }
+    b.link(a, from, known)
+    if from == 0 { b.open_augmented() }
+    b.resolve_aliases(a, from)
     b.check_alias_clashes()
     b.settled = true
-    for i in 0..a.files.len() {
+    for i in from..a.files.len() {
         b.enter(a, i)
         b.visit_all(a, a.children(a.files[i].root))
         b.leave(a, i)
     }
     b.report_adrift(a)
     b.use_roots(a)
-    b.note_twofold(a)
-    b
+    b.note_twofold(a, from)
 }
 
 /// Notes the interfaces that share their name, now that every file has declared its own.
-priv fn Bound.note_twofold(mut b: Bound, a: syntax.Ast) {
-    let out: Set<u32> = Set.new()
-    for i in 0..a.files.len() {
+priv fn Bound.note_twofold(mut b: Bound, a: syntax.Ast, from: u64) {
+    let out = std.mem.replace(mut b.twofold, Set.new())
+    for i in from..a.files.len() {
         for name in b.files[i].types.keys_view() {
             let .Some(sym) = b.files[i].types.lookup(name) else { continue }
             if !(b.syms[sym].kind is .Interface) || b.syms[sym].name != name || a.file_of(b.syms[sym].decls[0]) != i { continue }

@@ -327,8 +327,11 @@ priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, tra
     // A transformer has the program read again.
     let again: Option<library.Loader> = if c.transformers.len() > 0 { .Some(known.1.clone()) } else { .None }
     held.left = 0
+    held.went_on = false
     let p = read_program(c, mut finder, move known.0, move known.1, Map.new(), false, move ahead, Leaving {})?
     let made = try compile_program(site, behind, translator, again, given, mut p, mut finder, mut held, mut o, mut notes, mut secrets)
+    // The next build reads the source, not what Flamework made of it.
+    if p.before > 0 { p.ast.keep_files(p.before) }
     if made is .Ok(_) && std.mem.replace(mut p.built, .None) is .Some(built) { held.built.insert(c.path.clone(), built) }
     held.keep(c.path, move p.ast, given, Map.new())
     match move made {
@@ -419,6 +422,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     let seen: Vec<str> = []
     // By path: how long those took.
     let first_took: Map<str, u64> = Map.new()
+    // What came of going on with that checker.
+    let went_on: Option<Vec<Lowered>> = .None
     // roblox-ts says it of plugins of an editor too.
     if again is .None && c.options.get_view("plugins") is .Some(v) && v is .Json(list) && list.len() > 0 { held.steps.done(notes, "running transformers..", held.steps.now()) }
     let onward = held.onward(site, p, router)
@@ -439,8 +444,14 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
         seen = seen_by_all(p.ast)
         if std.mem.replace(mut done.first, .None) is .Some(first) && wrong.is_clear() && !c.declares() && (if onward.is_on { onward.some is .None } else { !held.may_keep(c, o, p, translator) }) {
             let w = held.steps.stopwatch(p)
-            early = lower_untouched(p, move first, done.changed, router, site.options, w)
+            let left = lower_untouched(p, move first, done.changed, router, site.options, w)
             for i in p.order { w.keep(p, i, mut first_took) }
+            if move left is .Some(some) {
+                early = some.early.clone()
+                // Only these are looked at by their paths after this.
+                if onward.is_on || !held.is_partial { went_on = go_on(mut p, move some, c, mut finder, turns, done.changed, router, site.options, held.steps, mut first_took) }
+                held.went_on = went_on is .Some(_)
+            }
         }
         // Flamework has checked it already.
         if c.entry(FLAMEWORK) is .None { before = Before { ast: p.ast.clone(), order: p.order.clone() } }
@@ -449,12 +460,14 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
             changed = onward.take(p, done.changed)
             if held.is_kept { held.ongoing.insert(c.path.clone(), onward.ongoing.clone()) }
         }
-        // What was left alone does not have to be parsed again.
-        let ahead = Trees { read: trees_after(mut p.ast, given, changed) }
-        p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), move changed, false, move ahead, Leaving {})? } catch {
-            Refused { text, files, problems } => {
-                before.blame(site.options, mut wrong)?
-                fail Refused { text, files, problems }
+        if went_on is .None {
+            // What was left alone does not have to be parsed again.
+            let ahead = Trees { read: trees_after(mut p.ast, given, changed) }
+            p = try { read_program(c, mut finder, std.mem.replace(mut p.ast, syntax.Ast.new()), start.clone(), move changed, false, move ahead, Leaving {})? } catch {
+                Refused { text, files, problems } => {
+                    before.blame(site.options, mut wrong)?
+                    fail Refused { text, files, problems }
+                }
             }
         }
         if site.options.write_transformed {
@@ -478,7 +491,8 @@ priv fn compile_program(site: Site, behind: Behind, translator: rojo.Translator,
     // Not yet for declarations. What a transformer made is compared as it left it.
     let now: Option<Past> = if onward.is_on { .Some(std.mem.replace(mut onward.now, Past { world: "" })) } else if held.is_partial && !c.declares() && wrong.is_empty() { .Some(past_of(site, router, p)) } else { .None }
     held.anew = order.len()
-    let kept: Option<Vec<Lowered>> = if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
+    let has_gone_on = went_on is .Some(_)
+    let kept: Option<Vec<Lowered>> = if has_gone_on { move went_on } else if !onward.is_on && now is .Some(known) { held.remake(c.path, known, p, router, site.options, w) } else { .None }
     if kept is .None && early.len() > 0 && wrong.is_clear() { kept = lower_rest(p, order, early, seen, router, site.options, w) }
     if kept is .None && p.ast.leaves_some() { fail stop("a file without its tree is needed") }
     // Declarations name the parts of unions, in the order one checker makes them.

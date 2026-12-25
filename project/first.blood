@@ -5,16 +5,16 @@ namespace project
 // that read the source for the transform lowers it, and only the others are checked again.
 
 /// The Luau of the files of `p` that a transform left alone, with all they reach, by path.
-/// `checker` read `p` for it, and `changed` has what it changed. Empty when one of those files
-/// has something to say, which a whole compile says.
-pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch) -> Map<str, str> needs { std.sys.Clock } {
+/// `checker` read `p` for it, and `changed` has what it changed. Nothing when one of those files
+/// has something to say, which a whole compile says, or when every file sees what changed.
+pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str, str>, router: Router, options: Options, w: Stopwatch) -> Option<Untouched> needs { std.sys.Clock } {
     let out: Map<str, str> = Map.new()
     let importers: Vec<Vec<u64>> = [[] for _ in p.ast.files]
     let next: Vec<u64> = []
     for i in 0..p.ast.files.len() {
         for name in p.ast.files[i].links.keys_view() { importers[(p.ast.files[i].links.lookup(name) ?? 0).to_u64()].push(i) }
         if !changed.contains(p.ast.files[i].path) { continue }
-        if is_seen_by_all(p.ast, i) { return out }
+        if is_seen_by_all(p.ast, i) { return .None }
         next.push(i)
     }
     let reached: Set<u64> = Set.new()
@@ -26,15 +26,15 @@ pub fn lower_untouched(p: Program, move checker: check.Checker, changed: Map<str
     let found = checker.diags.clone()
     for i in p.order {
         if reached.contains(i) { continue }
-        if report.before_lowering(p.ast, i, found, options.comment_directives).len() > 0 { return Map.new() }
+        if report.before_lowering(p.ast, i, found, options.comment_directives).len() > 0 { return .None }
         let from = w.now()
         let done = lower.file(move checker, p.ast, i, router.place(p.ast, i, options))
         w.stop(i, from)
-        if done.diags.len() + done.warnings.len() > 0 { return Map.new() }
+        if done.diags.len() + done.warnings.len() > 0 { return .None }
         out.insert(p.ast.files[i].path.clone(), done.code.clone())
         checker = move done.checker
     }
-    out
+    .Some(Untouched { checker: move checker, reached: move reached, early: move out })
 }
 
 /// The files of `a` that every file sees something of, in order.
@@ -51,6 +51,12 @@ pub fn lower_rest(p: Program, order: Vec<u64>, early: Map<str, str>, seen: Vec<s
     }
     let checker = check_timed(p.ast, rest, w)
     if checker.diags.len() > 0 { return .None }
+    lower_others(p, move checker, order, early, router, options, w)
+}
+
+/// The Luau of the files of `p` in `order`: `early` has it, or `checker` lowers the file. Nothing
+/// when something is to be said of one of those.
+priv fn lower_others(p: Program, move checker: check.Checker, order: Vec<u64>, early: Map<str, str>, router: Router, options: Options, w: Stopwatch) -> Option<Vec<Lowered>> needs { std.sys.Clock } {
     let out: Vec<Lowered> = []
     for i in order {
         if early.lookup(p.ast.files[i].path) is .Some(text) {

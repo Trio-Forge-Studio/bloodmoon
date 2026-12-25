@@ -144,7 +144,10 @@ pub fn Checker.check_file(mut c: Checker, a: syntax.Ast, i: u64) {
 }
 
 /// Checks what waits for all of `files` to be checked, and gathers what is wrong.
-pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
+pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) { c.complete_from(a, files, 0) }
+
+/// The same for the nodes from `from` on, when what comes before was completed already.
+pub fn Checker.complete_from(mut c: Checker, a: syntax.Ast, files: Vec<u64>, from: u32) {
     for i in files {
         if a.files[i].origin == syntax.Origin.Module {
             c.check_unused(a, i)
@@ -153,7 +156,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
         }
     }
     // Lowering asks what the types of expressions are at the least.
-    for i in 0..c.node_ty.len() {
+    for i in from.to_u64()..c.node_ty.len() {
         let ty = c.node_ty[i]
         if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Inter(_) | .Union(_) | .Casing { .. } | .Tpl { .. } | .Mapped { .. } {
             if c.base_bound(a, ty) is .None && c.t.kinds[ty] is .Cond { .. } && c.like_array(a, ty) && c.list_bound(a, ty) is .Some(list) { c.ops.lists.insert(ty, list) }
@@ -165,15 +168,15 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
         }
     }
     for d in c.b.diags.clone() {
-        if c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
+        if d.node < from || c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
         if d.code == 2702 && c.names_property(a, d.node) { continue }
         let meant: Option<(u32, str)> = if d.code is 2304 | 18004 | 2552 { c.member_meant(a, d.node) } else { .None }
         if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
-    for d in c.fl.kept.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
-    for d in c.f.circles.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
-    for d in c.later.clone() { c.report_over(d.node, d.span, d.code, d.text.clone()) }
-    c.check_signatures(a)
+    for d in [d.clone() for d in c.fl.kept if d.node >= from] { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+    for d in [d.clone() for d in c.f.circles if d.node >= from] { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+    for d in [d.clone() for d in c.later if d.node >= from] { c.report_over(d.node, d.span, d.code, d.text.clone()) }
+    c.check_signatures(a, std.num.max(c.b.user, from))
     c.repeat_at_ends(a)
     c.diags.sort_by { x, y => x.node.cmp(y.node) }
     c.say_once(a)

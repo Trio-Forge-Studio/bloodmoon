@@ -338,27 +338,37 @@ pub fn Bound.note_lists(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
 // ---- Following names from file to file ----
 
 /// Follows every import, now that each file's exports are listed.
-pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
+pub fn Bound.link(mut b: Bound, a: syntax.Ast, from: u64, known: u32) {
     // Only a file that another asks for needs to be a whole.
     let asked: Set<u32> = Set.new()
-    for f in a.files {
+    for f in a.files[from..] {
         for name in f.links.keys_view() {
             if f.links.lookup(name) is .Some(to) { let _ = asked.insert(to) }
         }
     }
-    for from in b.imports.keys_view() {
-        if b.imports.lookup(from) is .Some(remote) && remote.file != NO_SYM { let _ = asked.insert(remote.file) }
+    for sym in b.imports.keys_view() {
+        if sym >= known && b.imports.lookup(sym) is .Some(remote) && remote.file != NO_SYM { let _ = asked.insert(remote.file) }
     }
-    for i in 0..b.exports.len() {
+    let whole: Vec<u64> = []
+    for i in 0..from {
+        // Nobody asked for it before.
+        if b.modules[i] == NO_SYM && asked.contains(i.to_u32()) {
+            b.modules[i] = b.syms.len().to_u32()
+            b.syms.push(b.module_symbol(a, i))
+            whole.push(i)
+        }
+    }
+    for i in from..b.exports.len() {
         if i < a.files.len() && !asked.contains(i.to_u32()) {
             b.modules.push(NO_SYM)
             continue
         }
         let sym = b.syms.len().to_u32()
-        b.syms.push(Symbol { name: "import(\"${b.module_name(a, i.to_u32())}\")", kind: .Module, decls: [b.module_node(a, i.to_u32())], exported: false, home: NO_SYM, assigned: false, lib: false })
+        b.syms.push(b.module_symbol(a, i))
         b.modules.push(sym)
+        whole.push(i)
     }
-    for i in 0..b.exports.len() {
+    for i in whole {
         if !b.is_module(a, i.to_u32()) || b.modules[i] == NO_SYM { continue }
         let held = Scope.new()
         for name in b.names_of(i.to_u32()) {
@@ -373,10 +383,11 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
     let all: Vec<u32> = []
     let named: Vec<Remote> = []
     for sym in b.imports.keys_view() {
+        if sym < known { continue }
         all.push(sym)
         if b.imports.lookup(sym) is .Some(from) { named.push(from.clone()) }
     }
-    for x in b.exports {
+    for x in b.exports[from..] {
         for e in x.list {
             if e.from is .Some(from) { named.push(from.clone()) }
         }
@@ -393,6 +404,11 @@ pub fn Bound.link(mut b: Bound, a: syntax.Ast) {
         let t = b.targets.lookup(clash.sym) ?? Meant {}
         if t.means(clash.what) { b.diags.push(Diag { node: clash.name, code: 2440, text: "Import declaration conflicts with local declaration of '${b.syms[clash.sym].name}'." }) }
     }
+}
+
+/// The symbol for all that the module `i` exports.
+priv fn Bound.module_symbol(b: Bound, a: syntax.Ast, i: u64) -> Symbol {
+    Symbol { name: "import(\"${b.module_name(a, i.to_u32())}\")", kind: .Module, decls: [b.module_node(a, i.to_u32())], exported: false, home: NO_SYM, assigned: false, lib: false }
 }
 
 /// Gives a symbol to a name taken from a file whose `export =` is a value. Only the checker can

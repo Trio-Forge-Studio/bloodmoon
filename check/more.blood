@@ -1,0 +1,55 @@
+namespace check
+
+// A checker that is done with a program can go on with more files, which are put behind all
+// others in the same tree. Nothing it knows changes: they are bound to what is there, and only
+// they are checked. Such a file may stand for the new text of one that came before. The old one
+// stays, and so do its types, so nobody may ask for both: whoever imports the one has to be among
+// the added files too.
+//
+// That holds for modules alone. What every file sees, and what adds to a module, is worked out
+// once at the beginning.
+
+/// Whether files can be added to the program that `c` has checked.
+pub fn Checker.takes_more(c: Checker) -> bool { c.b.ambient.len() == 0 && c.b.more == NO_NODE && c.diags.len() == 0 }
+
+/// Gets `c` ready to check the modules of `a` from `from` on, which were added since [[start]].
+pub fn Checker.take_more(mut c: Checker, a: syntax.Ast, from: u64) {
+    c.b.more = a.files[from].first
+    c.grow(a.nodes.len())
+    // What these said of the first files stays said.
+    c.b.clashes = []
+    c.b.alias_clashes = []
+    c.b.mixed = []
+    c.b.settled = false
+    c.b.lib = true
+    c.b.bind_files(a, from)
+    let g = std.mem.replace(mut c.fl.g, Graph.new())
+    c.fl.g = draw_more(a, c.b, move g, from)
+    c.fl.past_calls.append_move(Vec.filled(c.fl.g.nodes.len() - c.fl.past_calls.len(), NO_FLOW))
+}
+
+/// Gives everything that is kept by node a place for each of `nodes`.
+priv fn Checker.grow(mut c: Checker, nodes: u64) {
+    c.b.of.append_move(Vec.filled(nodes - c.b.of.len(), NO_SYM))
+    c.node_ty.append_move(Vec.filled(nodes - c.node_ty.len(), ANY))
+    c.fl.seen.append_move(Vec.filled(nodes - c.fl.seen.len(), false))
+}
+
+test "a checker goes on with the new text of a file" {
+    let a = syntax.Ast.new()
+    for (path, text) in [("a.ts", "export class A { private x = 1 }\nexport const a = new A();\n"), ("b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\n")] {
+        a = syntax.parse_file(move a, path, text)?
+    }
+    a.files[1].links.insert("./a", 0)
+    let c = check(a)
+    let before = c.diags.len()
+    a = syntax.parse_file(move a, "a.ts", "export class A { private x = 1; y = \"\" }\nexport const a = new A();\nexport const n: number = \"\";\n")?
+    a = syntax.parse_file(move a, "b.ts", "import { a, A } from \"./a\";\nexport const b: A = a;\nexport const s: string = b.y;\n")?
+    a.files[3].links.insert("./a", 2)
+    c.take_more(a, 2)
+    for i in [2u64, 3] { c.check_file(a, i) }
+    c.complete_from(a, [2, 3], a.files[2].first)
+    // What is wrong in the new text is said, and nothing of the old is taken for the new.
+    assert c.diags.len() == before + 1
+    assert c.diags[before].code == 2322 && a.file_of(c.diags[before].node) == 2
+}
