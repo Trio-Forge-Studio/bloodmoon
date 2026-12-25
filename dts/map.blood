@@ -1,0 +1,132 @@
+// Translated from TypeScript's sourcemap.ts and emitter.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace dts
+
+// Source maps: which place in a source each part of its declarations comes from.
+
+/// The files a source map names.
+pub struct Named {
+    /// The declaration file, without its folder.
+    pub file: str
+    /// The source, as the folder of the map calls it.
+    pub source: str
+    /// `sourceRoot`, with a `/` at its end.
+    pub root: str = ""
+}
+
+/// A line and what is before the place on it, in UTF-16 units.
+@derive(Copy, Eq)
+priv struct Spot { line: u64 = 0, column: u64 = 0 }
+
+@derive(Copy)
+priv struct Pair { made: Spot, from: Spot }
+
+/// What is written of a map, and what the next numbers are counted from.
+priv struct Mapping {
+    text: str = ""
+    last: Option<Pair> = .None
+    next: Option<Pair> = .None
+}
+
+const DIGITS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/// Writes how far `to` is from `from`.
+priv fn Mapping.push(mut m: Mapping, from: u64, to: u64) {
+    let left = if to >= from { (to - from) * 2 } else { (from - to) * 2 + 1 }
+    loop {
+        let digit = left % 32
+        left = left / 32
+        if left > 0 { digit += 32 }
+        m.text.push(DIGITS[digit..digit + 1])
+        if left == 0 { break }
+    }
+}
+
+priv fn Mapping.commit(mut m: Mapping) {
+    let .Some(p) = m.next else { return }
+    let last = m.last ?? Pair { made: Spot {}, from: Spot {} }
+    if m.last is .Some(_) && last.made == p.made && last.from == p.from { return }
+    let column = last.made.column
+    if last.made.line < p.made.line {
+        for _ in last.made.line..p.made.line { m.text.push(";") }
+        column = 0
+    } else if m.last is .Some(_) {
+        m.text.push(",")
+    }
+    m.push(column, p.made.column)
+    m.push(0, 0)
+    m.push(last.from.line, p.from.line)
+    m.push(last.from.column, p.from.column)
+    m.last = .Some(p)
+}
+
+/// Adds a pair. The last one for a place in the declarations counts, unless it goes back in the
+/// source.
+priv fn Mapping.add(mut m: Mapping, p: Pair) {
+    if m.next is .Some(old) {
+        let goes_back = old.from.line > p.from.line || (old.from.line == p.from.line && old.from.column > p.from.column)
+        if old.made != p.made || goes_back { m.commit() }
+    }
+    m.next = .Some(p)
+}
+
+/// Where the lines of `text` start.
+priv fn line_starts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        i += 1
+        // U+2028 and U+2029 are E2 80 A8 and A9.
+        let is_wide = c == 226 && i + 1 < text.len() && text.byte(i) == 128 && (text.byte(i + 1) == 168 || text.byte(i + 1) == 169)
+        if is_wide { i += 2 }
+        if c == '\n' || is_wide || (c == '\r' && !(i < text.len() && text.byte(i) == '\n')) { out.push(i) }
+    }
+    out
+}
+
+/// Where `at` is, given the lines of `text`.
+priv fn spot(text: str, lines: Vec<u64>, at: u64) -> Spot {
+    let low: u64 = 0
+    let high = lines.len()
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if lines[middle] <= at { low = middle } else { high = middle }
+    }
+    let column: u64 = 0
+    for i in lines[low]..at { column += syntax.utf16_units(text.byte(i)) }
+    Spot { line: low, column }
+}
+
+/// The source map of the declarations `text`, whose places in the source `src` are `marks`.
+pub fn map_of(text: str, src: str, marks: Vec<Mark>, named: Named) -> str {
+    let made = line_starts(text)
+    let from = line_starts(src)
+    let m = Mapping {}
+    for x in marks {
+        let there = spot(text, made, x.at)
+        there.column += x.ahead
+        m.add(Pair { made: there, from: spot(src, from, x.from.to_u64()) })
+    }
+    m.commit()
+    "{\"version\":3,\"file\":${std.json.encode(named.file)},\"sourceRoot\":${std.json.encode(named.root)},\"sources\":[${std.json.encode(named.source)}],\"names\":[],\"mappings\":\"${m.text}\"}"
+}
+
+/// The line that leads from declarations to their map, which is at `name` from them.
+pub fn link_to(name: str) -> str { "//# sourceMappingURL=${escaped(name)}" }
+
+/// `encodeURI`.
+priv fn escaped(name: str) -> str {
+    let out = ""
+    let digits = "0123456789ABCDEF"
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 128 && (syntax.is_word_part(c) || ";,/?:@&=+$-.!~*'()#".contains(name[i..i + 1])) {
+            out.push(name[i..i + 1])
+            continue
+        }
+        let high = (c / 16).to_u64()
+        let low = (c % 16).to_u64()
+        out.push("%${digits[high..high + 1]}${digits[low..low + 1]}")
+    }
+    out
+}
