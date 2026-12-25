@@ -64,6 +64,8 @@ pub struct Functions {
     pub skimmed: Set<u32> = Set.new()
     /// Functions being read now though nothing asks what they return.
     pub unasked: Vec<u32> = []
+    /// How many functions are being read now because their context is known, asked for or not.
+    pub ahead: u64 = 0
     /// Signatures whose bodies are being read now.
     pub running: Vec<u32> = []
     /// By generator, while what its body gives is worked out.
@@ -569,10 +571,14 @@ pub fn Checker.function(mut c: Checker, a: syntax.Ast, id: u32, wanted: Option<u
     c.f.made.insert(sig, Making { wanted: want, around, at: k, mode: c.i.mode & INFERRING })
     c.wait(id)
     // TypeScript reads what it returns as soon as its context is known, also where no call learns from it.
-    if ret is .None && model is .Some(m) {
+    // It asks nothing by that, so what is being worked out around it makes no circle. Here it would: where no
+    // call learns from it the body waits then, as in `const ref = useRef<() => void>(() => ref.current())`.
+    if ret is .None && model is .Some(m) && (k is .Some(_) || c.f.asks.len() <= c.f.asks_from + c.f.ahead) {
         let unasked = c.may_return_any(a, m)
         if unasked { c.f.unasked.push(id) }
+        c.f.ahead += 1
         let _ = c.ret_of(a, sig)
+        c.f.ahead -= 1
         if unasked { c.f.unasked.truncate(c.f.unasked.len() - 1) }
     }
     if c.f.made.get_view(sig) is .Some(made) && made.at is .Some(_) { c.f.made.insert(sig, Making { wanted: made.wanted, around: made.around }) }
@@ -801,7 +807,9 @@ pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
     if c.t.sigs[sig].put.clone() is .Some(put) {
         let raw = c.ret_of(a, put.sig)
-        let ret = c.subst(a, raw, put.params, put.args)
+        let made = c.subst_ret(a, c.t.sigs[sig].node, raw, put.params, put.args)
+        let ret = made.0
+        if made.1 is .Some(_) { c.t.sigs[sig].cut = made.1 }
         if !c.t.sigs[put.sig].pending {
             c.t.sigs[sig].ret = ret
             c.t.sigs[sig].pending = false

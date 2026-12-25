@@ -13,6 +13,8 @@ pub struct Held {
     pub is_partial: bool = false
     /// By project file: the last build of it that was right.
     pub pasts: Map<str, Past> = Map.new()
+    /// By project file: what the builds of this process keep of one with Flamework.
+    ongoing: Map<str, Ongoing> = Map.new()
     /// By project file, where roblox-ts goes on from it: what that build knew of the sources.
     pub built: Map<str, Built> = Map.new()
     /// What is known of files without reading them.
@@ -42,11 +44,22 @@ priv struct HeldLibrary {
     is_out: bool
 }
 
+/// `given` with what the project's other packages declare for every file, when they can be read.
+priv fn beside(move given: syntax.Ast, mut loader: library.Loader) -> syntax.Ast needs { std.sys.Fs } {
+    if (try loader.packages()) is .Err(_) { return given }
+    for f in loader.files {
+        if given.files.any({ known => known.path == f.path }) { continue }
+        let one = syntax.parse_as(syntax.Ast.new(), f.path, f.text, f.origin) catch { syntax.Syntax { .. } => { continue } }
+        given.take_file(mut one, 0)
+    }
+    given
+}
+
 /// The declarations for `options` of the project file at `c`, read again only when one of them,
 /// or where they are found, has changed.
 pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let loader = library.Loader.new(options.clone())
-    if h.given is .Some(given) { return (given.clone(), move loader) }
+    if h.given is .Some(given) { return (beside(given.clone(), mut loader), move loader) }
     if !h.is_kept { return (read_library(c, mut loader)?, move loader) }
     let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox ?? "", "${options.keeps_links}"], "\n")
     // One that did not come back is lost.

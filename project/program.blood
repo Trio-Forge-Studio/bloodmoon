@@ -7,6 +7,10 @@ pub struct Program {
     pub order: Vec<u64> = []
     /// The same files in the order roblox-ts compiles them. Empty once a transformer changed them.
     pub turns: Vec<u64> = []
+    /// Every file of the project and those they lead to, in TypeScript's order, and by file those
+    /// that lead to it. Empty once a transformer changed them.
+    pub listed: Vec<u32> = []
+    pub leads: Vec<Vec<u32>> = []
     /// What is wrong already.
     pub problems: Problems = Problems {}
     /// By file and module name, with a line break between: the path the module was found at.
@@ -43,6 +47,12 @@ priv struct Reader {
     index: Map<str, u32> = Map.new()
     /// Every import: the file it is in, its module name, and the file that means.
     links: Vec<Link> = []
+    /// The same of every `declare module` that adds to a module. It brings no file in.
+    additions: Vec<Link> = []
+    /// Whether what is being read is only there because its package is installed, and the files of which that
+    /// is so.
+    is_spare: bool = false
+    spare: Set<str> = Set.new()
     problems: Problems = Problems {}
     /// By file: what a transformer made of it, to read instead.
     changed: Map<str, str> = Map.new()
@@ -73,28 +83,38 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         let path = r.names.admit(f, .None)
         r.visit(path)?
     }
-    let known: u64 = 0
-    while known < r.loader.modules.len() {
-        let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known]), .None)
-        r.visit(path)?
-        known += 1
-    }
-    for path in r.loader.unread { let _ = r.names.admit(path, .None) }
     for at in 0..shared_files { r.follow_declared(at)? }
     // Declarations can import others.
     let i: u64 = 0
     let n = given
+    let known: u64 = 0
     loop {
         while i < r.later.len() {
             let path = r.later[i].clone()
             r.declarations(path)?
             i += 1
         }
-        if n >= r.loader.files.len() { break }
-        let f = r.loader.files[n].clone()
-        n += 1
-        let at = r.parse(f.path, f.text, f.origin)?
-        r.follow_declared(at)?
+        if n < r.loader.files.len() {
+            let f = r.loader.files[n].clone()
+            n += 1
+            // It is there already when it is also a file of the project.
+            if r.ast.files.any({ known => known.path == f.path }) { continue }
+            let at = r.parse(f.path, f.text, f.origin)?
+            r.follow_declared(at)?
+            continue
+        }
+        // Packages that nobody asked for so far come last: only then is it known which these are.
+        if known >= r.loader.modules.len() { break }
+        let path = r.names.admit(r.copies.one_of(r.loader.modules[known], r.loader.modules[known]), .None)
+        known += 1
+        r.is_spare = true
+        r.visit(path)?
+        r.is_spare = false
+    }
+    for one in r.additions {
+        let to = one.to.clone()
+        to.real = r.names.known(r.copies.one_of(to.real, to.shown))
+        if r.index.contains(to.real) { r.links.push(Link { from: one.from.clone(), name: one.name.clone(), to: move to }) }
     }
     for i in r.order {
         let path = r.ast.files[i].path.clone()
@@ -134,9 +154,14 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
         r.ast.files[i].interop = c.is_on("esModuleInterop")
         r.ast.files[i].rules = rules_of(c)
     }
-    let turns = if r.changed.len() == 0 { turns(r.ast, r.order, c.files, mut r.loader) } else { [] }
+    let (listed, above) = in_program(mut r.ast, r.order, c.files, c.text("jsx") != "", mut r.loader)
+    if r.changed.len() > 0 {
+        listed = []
+        above = []
+    }
+    let turns = turns_from(above, listed, r.order, c.is_direct())
     finder = move r.finder
-    Program { ast: move r.ast, order: move r.order, turns: move turns, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
+    Program { ast: move r.ast, order: move r.order, turns: move turns, listed: move listed, leads: move above, problems: move r.problems, shown: move shown, asked: move asked, unread: move r.unread, leaving: move r.leaving, copies: move r.copies.others, kept: std.mem.replace(mut r.ahead.kept, Map.new()) }
 }
 
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
@@ -181,6 +206,7 @@ priv fn Reader.parse(mut r: Reader, path: str, text: str, origin: syntax.Origin)
 /// Reads one file, after what it imports.
 priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     if !r.seen.insert(path.clone()) { return }
+    if r.is_spare { let _ = r.spare.insert(path.clone()) }
     if r.leaving.names_of(path) is .Some(names) {
         let at = r.leave(path, "", .Module, names)?
         r.follow(path, [(n.clone(), 0, 0) for n in names])?
@@ -213,6 +239,7 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
         r.follow(path, imports(apart, 0))?
         return
     }
+    if path.contains("/node_modules/") && r.is_spare { return }
     if path.contains("/node_modules/") { fail Refused { text: "$path: error: Bloodmoon does not support a package whose types are its source" } }
     if r.lenient {
         let alone = syntax.parse_file(syntax.Ast.new(), path, text) catch {
@@ -229,17 +256,30 @@ priv fn Reader.visit(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refu
     // What makes its elements may be a module it does not name.
     jsx_makers(r.options, mut r.ast.files[at])
     r.follow(path, imports(r.ast, at))?
+    r.note_additions(at)
     r.order.push(at)
 }
 
-/// The module names in file `at`, and where they are.
+/// The module names that file `at` imports, and where they are.
 priv fn imports(a: syntax.Ast, at: u64) -> Vec<(str, u32, u32)> {
     // Nobody has to be told a place in a file that is as it was in a build that was right.
     if a.is_left(at) { return [(name.clone(), 0, 0) for name in a.spec_names(at)] }
     let out: Vec<(str, u32, u32)> = []
     if a.files[at].jsx_module != "" { out.push((a.files[at].jsx_module.clone(), 0, 0)) }
-    for s in a.specs(at) { out.push((a.spec_text(s), a.nodes[s].start, a.nodes[s].end)) }
+    let asked = a.specs(at)
+    asked.truncate(asked.len() - a.additions(at).len())
+    for s in asked { out.push((a.spec_text(s), a.nodes[s].start, a.nodes[s].end)) }
     out
+}
+
+/// Keeps what file `at` adds to, until it is known which files the program has.
+priv fn Reader.note_additions(mut r: Reader, at: u64) needs { std.sys.Fs } {
+    let path = r.ast.files[at].path.clone()
+    for s in r.ast.additions(at) {
+        let name = r.ast.spec_text(s)
+        let .Some(to) = r.finder.find_in(path, name) else { continue }
+        r.additions.push(Link { from: path.clone(), name: move name, to: move to })
+    }
 }
 
 /// Finds and reads the modules the file at `path` names.
@@ -270,9 +310,20 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
             return
         }
     }
+    r.is_spare = r.spare.contains(path)
+    // Nothing that the project uses leads to it, and it says nothing to all: what cannot be read of it is left out.
+    if r.is_spare && own && !says_to_all(text) && (try syntax.parse_as(syntax.Ast.new(), path, text, .Package)) is .Err(_) {
+        r.is_spare = false
+        return
+    }
     let at = r.parse(path, text, if own { .Package } else { .Global })?
     if may_import(text) { r.follow(path, imports(r.ast, at))? }
+    r.note_additions(at)
+    r.is_spare = false
 }
+
+/// Whether a module may declare something that files see without importing it.
+priv fn says_to_all(text: str) -> bool { text.contains("declare global") || text.contains("declare module") || text.contains("export as namespace") }
 
 /// Whether a declaration file can lead to others. One without imports of its own may still name
 /// the type `import("./a").T`, or declare a module that exports from elsewhere.

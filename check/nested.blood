@@ -1,0 +1,57 @@
+namespace check
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+
+// Which comparisons go on forever: `isDeeplyNestedType`.
+
+/// Whether `ty` keeps coming back, each time as a newer type, for the `most`th time.
+pub fn Checker.nests(mut c: Checker, a: syntax.Ast, ty: u32, from: bool, most: u64) -> bool {
+    let n = if from { c.r.now.from.len() } else { c.r.now.to.len() }
+    if n < most { return false }
+    let own = c.mapped_source(a, ty)
+    if c.t.kinds[own] is .Inter(items) {
+        for i in items.clone() {
+            if c.nests(a, i, from, most) { return true }
+        }
+        return false
+    }
+    let who = c.identity(a, own)
+    // A delayed type is made after what it holds, where TypeScript makes it before.
+    let delayed = c.t.delayed.contains(own) || c.ops.written_as.contains(own)
+    let count: u64 = 0
+    let last: u32 = 0
+    for i in 0..n {
+        let other = if from { c.r.now.from[i] } else { c.r.now.to[i] }
+        let source = c.mapped_source(a, other)
+        if !c.is_one_of(a, source, who) { continue }
+        if delayed || other >= last {
+            count += 1
+            if count >= most { return true }
+        }
+        last = other
+    }
+    false
+}
+
+priv fn Checker.is_one_of(c: Checker, a: syntax.Ast, ty: u32, who: u64) -> bool {
+    let .Inter(items) = c.t.kinds[ty] else { return c.identity(a, ty) == who }
+    items.any({ i => c.is_one_of(a, i, who) })
+}
+
+/// What a mapped type takes its members from, when that is declared somewhere: `Id<Id<A>>` nests as `A`
+/// does, and not once for each `Id`. Any other type is itself.
+priv fn Checker.mapped_source(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    if !(c.t.kinds[ty] is .Mapped { .. }) { return ty }
+    if c.ops.mapped_from.lookup(ty) is .Some(known) { return known }
+    let at = ty
+    for _ in 0..100 {
+        let .Mapped { node, args } = c.t.kinds[at].clone() else { break }
+        let root = c.map_root(a, node)
+        let .Some(written) = root.from else { break }
+        if args == root.outer { break }
+        let source = c.subst(a, written, root.outer, args)
+        if !c.t.inter_parts(source).any({ p => c.t.kinds[p] is .Object(_) | .Mapped { .. } | .Ref { .. } | .Param { .. } | .ClassOf { .. } | .Space { .. } | .EnumLit { .. } }) { break }
+        at = source
+    }
+    if c.ops.open == 0 && c.ops.held.len() == 0 { c.ops.mapped_from.insert(ty, at) }
+    at
+}
