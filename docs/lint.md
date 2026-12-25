@@ -148,19 +148,9 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
 | `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
 | `@typescript-eslint/no-unsafe-function-type` | error | | | |
+| `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
-| `@typescript-eslint/prefer-as-const` | error | | yes | |
-| `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
-| `no-ex-assign` | error | | | |
-| `no-unassigned-vars` | error | | | |
-| `no-undef-init` | off | | yes | |
-| `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
-| `simple-import-sort/exports` | off | | yes | |
-| `simple-import-sort/imports` | off | | yes | `groups` |
-| `unused-imports/no-unused-imports` | off | | yes | see below |
-| `unused-imports/no-unused-vars` | off | | | see below |
-| `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
@@ -176,15 +166,23 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-empty` | error | | | `allowEmptyCatch` |
 | `no-empty-pattern` | error | | | `allowObjectPatternsAsParameters` |
 | `no-empty-static-block` | error | | | |
+| `no-ex-assign` | error | | | |
 | `no-extra-boolean-cast` | error | | yes | `enforceForInnerExpressions`, `enforceForLogicalOperands` |
 | `no-fallthrough` | error | | | `allowEmptyCase` |
 | `no-self-assign` | error | | | `props` |
 | `no-sequences` | error | | | `allowInParentheses` |
 | `no-sparse-arrays` | warn | | | |
+| `no-unassigned-vars` | error | | | |
+| `no-undef-init` | off | | yes | |
 | `no-unsafe-finally` | error | | | |
 | `no-useless-catch` | error | | | |
 | `no-void` | error | | | `allowAsStatement` |
+| `prefer-const` | error | | yes | `destructuring`, `ignoreReadBeforeAssign` |
 | `require-yield` | error | | | |
+| `simple-import-sort/exports` | off | | yes | |
+| `simple-import-sort/imports` | off | | yes | `groups` |
+| `unused-imports/no-unused-imports` | off | | yes | see below |
+| `unused-imports/no-unused-vars` | off | | | see below |
 
 The option `allowWithName` of `no-empty-object-type` is a regular expression, and is not here. Nor are
 `commentPattern` and `reportUnusedFallthroughComment` of `no-fallthrough`, and `ignoreDirectives` of

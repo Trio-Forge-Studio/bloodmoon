@@ -15,9 +15,9 @@ priv fn explicit_member_accessibility(mut l: Look, a: syntax.Ast, id: u32) {
         }
         .Ctor { .. } => {
             let at = start
-            while word_at(a, id, at) is "public" | "protected" | "private" { at = after_word(a, id, at) }
+            while word_of_node(a, id, at) is "public" | "protected" | "private" { at = after_word(a, id, at) }
             // It may be written in quotes.
-            let end = at + (if word_at(a, id, at) == "" { 13 } else { 11 })
+            let end = at + (if word_of_node(a, id, at) == "" { 13 } else { 11 })
             let wanted = l.choice("overrides.constructors", usual)
             l.check_access(a, id, Member { kind: "method definition", name: "constructor", start, name_at: at, end }, wanted)
         }
@@ -57,12 +57,12 @@ priv fn Look.check_access(mut l: Look, a: syntax.Ast, id: u32, m: Member, wanted
     // `#name` has no such modifier.
     if wanted == "off" || m.name.starts_with("#") { return }
     let at = m.start
-    while at < m.name_at && !(word_at(a, id, at) is "public" | "protected" | "private") { at = after_word(a, id, at) }
+    while at < m.name_at && !(word_of_node(a, id, at) is "public" | "protected" | "private") { at = after_word(a, id, at) }
     if at >= m.name_at {
         if wanted == "explicit" { l.report_at(m.start, m.end, "Missing accessibility modifier on ${m.kind} ${m.name}.", .None) }
         return
     }
-    if wanted != "no-public" || word_at(a, id, at) != "public" { return }
+    if wanted != "no-public" || word_of_node(a, id, at) != "public" { return }
     let fix: Option<Edit> = if at == a.nodes[id].start && joins_before(a, id, after_word(a, id, at)) { .None } else { .Some(Edit { start: at, end: past_spaces(a, id, at + 6), text: "" }) }
     l.report_at(at, at + 6, "Public accessibility modifier on ${m.kind} ${m.name}.", fix)
 }
@@ -77,7 +77,7 @@ priv fn joins_before(a: syntax.Ast, id: u32, at: u32) -> bool {
     // The `;` may stand alone.
     if syntax.byte_at(a.files[a.file_of(id)].text, a.next_mark(members[i - 1]).to_u64()) == ';' { return false }
     let first = syntax.byte_at(a.files[a.file_of(id)].text, at.to_u64())
-    first == '[' || first == '*' || word_at(a, id, at) is "in" | "instanceof"
+    first == '[' || first == '*' || word_of_node(a, id, at) is "in" | "instanceof"
 }
 
 /// Where what follows `decorators` begins, or `start` when there are none.
@@ -86,7 +86,7 @@ priv fn behind(a: syntax.Ast, decorators: Vec<u32>, start: u32) -> u32 {
 }
 
 /// The word at `at` in the file of `id`, which is empty when a mark stands there.
-pub fn word_at(a: syntax.Ast, id: u32, at: u32) -> str {
+pub fn word_of_node(a: syntax.Ast, id: u32, at: u32) -> str {
     let text = a.files[a.file_of(id)].text
     let end = at.to_u64()
     while end < text.len() && syntax.is_word_part(text.byte(end)) { end += 1 }
@@ -94,7 +94,7 @@ pub fn word_at(a: syntax.Ast, id: u32, at: u32) -> str {
 }
 
 /// Where the next word or mark begins after the one at `at`.
-pub fn after_word(a: syntax.Ast, id: u32, at: u32) -> u32 { a.next_from(id, at + std.num.max(word_at(a, id, at).len(), 1).to_u32()) }
+pub fn after_word(a: syntax.Ast, id: u32, at: u32) -> u32 { a.next_from(id, at + std.num.max(word_of_node(a, id, at).len(), 1).to_u32()) }
 
 /// The first byte from `at` on that is not blank. A comment may begin there.
 pub fn past_spaces(a: syntax.Ast, id: u32, at: u32) -> u32 {
