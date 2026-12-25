@@ -22,13 +22,15 @@
 - The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
   correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
   ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
-- `typeof Narrow` is taken where `typeof Wide` is wanted when what their constructors take fits either way, as for methods.
-  With Bloodmoon this was a type error.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
+- `typeof Narrow` is taken where `typeof Wide` is wanted when what their constructors take fits either way, as for methods.
+  With Bloodmoon this was a type error.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
   `players-already-there`.
+- Their patterns can say what a class `extends` and `implements`. One more rule to copy uses it, `component-outlived`: a
+  component of Flamework that listens to a service and may go on doing so when it is destroyed.
 
 ## 0.1.0-alpha.3
 
