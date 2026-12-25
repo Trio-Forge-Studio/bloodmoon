@@ -40,11 +40,16 @@ pub fn read(path: str) -> Settings needs { std.sys.Fs } fails { Bad } {
     parse(path, text)?
 }
 
+/// What to say of `text`, the file at `path`, which is no JSON.
+priv fn not_json(path: str, text: str) -> str {
+    if rojo.loose_json_error(text) is .Some((line, column, why)) { "$path:$line:$column: error: $why" } else { "$path: error: not a JSON file" }
+}
+
 /// The settings in `text`, which is that of the file at `path`.
 pub fn parse(path: str, text: str) -> Settings fails { Bad } {
     let plain = project.plain_json(text)
     if plain.trim() == "" { plain = "{}" }
-    let whole = std.json.Value.parse(plain) catch { std.json.Bad { .. } => fail Bad { text: "$path: error: not a JSON file" } }
+    let whole = std.json.Value.parse(plain) catch { std.json.Bad { .. } => fail Bad { text: not_json(path, text) } }
     let .Object { keys, .. } = whole else { fail Bad { text: "$path: error: expected an object with a section for each tool" } }
     for i in 0..keys.len() {
         let key = keys[i].clone()
@@ -89,7 +94,8 @@ test "what the file cannot hold is said" {
     assert why("[]") == "b.json: error: expected an object with a section for each tool"
     assert why("{ \"lnt\": {} }") == "b.json: error: unknown section \"lnt\", expected lint, format, test"
     assert why("{ \"lint\": true }") == "b.json: error: \"lint\" is not an object"
-    assert why("{") == "b.json: error: not a JSON file"
+    assert why("{") == "b.json:1:2: error: Expected property name or '}'"
+    assert why("{ // mine\n  \"lint\": {}\n  \"test\": {}\n}") == "b.json:3:3: error: Expected ',' or '}' after property value"
 }
 
 test "the nearest file counts" {

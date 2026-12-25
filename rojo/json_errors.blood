@@ -1,0 +1,302 @@
+namespace rojo
+
+// What V8's `JSON.parse` says of text that is not JSON, which roblox-ts passes on. Where it names
+// no place, line and column stand behind it here.
+
+/// Why a project file cannot be read.
+pub struct NotJson {
+    pub path: str
+    pub why: str
+}
+
+/// The value in the file at `path`, which holds `text`.
+pub fn read_json(path: str, text: str) -> std.json.Value fails { NotJson } {
+    std.json.Value.parse(text) catch { std.json.Bad { .. } => fail NotJson { path: path.clone(), why: json_error(text) ?? "not JSON" } }
+}
+
+/// The error of `JSON.parse(text)`, if it has one.
+pub fn json_error(text: str) -> Option<str> {
+    let f = Finder.of(text, false)
+    let .Some(e) = f.first() else { return .None }
+    let (line, column) = f.place(e.at)
+    .Some(if e.is_token { "SyntaxError: ${e.why} (line $line column $column)" } else { "SyntaxError: ${e.why} in JSON at position ${e.at} (line $line column $column)" })
+}
+
+/// Line, column and reason of the first mistake in JSON that may hold comments, and commas behind
+/// the last of a list.
+pub fn loose_json_error(text: str) -> Option<(u64, u64, str)> {
+    let f = Finder.of(text, true)
+    let .Some(e) = f.first() else { return .None }
+    let (line, column) = f.place(e.at)
+    .Some((line, column, e.why.clone()))
+}
+
+priv struct Wrong {
+    why: str
+    at: u64
+    /// Said of a token, for which V8 names no place.
+    is_token: bool = false
+}
+
+/// Goes through JSON up to the first mistake. Places count as JavaScript counts them.
+priv struct Finder {
+    text: Vec<u32>
+    at: u64 = 0
+    /// Whether comments and commas at the end are fine.
+    is_loose: bool = false
+}
+
+priv fn Finder.of(text: str, is_loose: bool) -> Finder {
+    let units: Vec<u32> = []
+    for char in text.chars() {
+        let c: u32 = char
+        if c < 0x10000 {
+            units.push(c)
+        } else {
+            units.push(0xD800 + (c - 0x10000) / 0x400)
+            units.push(0xDC00 + (c - 0x10000) % 0x400)
+        }
+    }
+    // The mark that some editors begin a file with is no mistake there.
+    if is_loose && units.len() > 0 && units[0] == 0xFEFF { units[0] = 32 }
+    Finder { text: move units, is_loose }
+}
+
+priv fn Finder.first(mut f: Finder) -> Option<Wrong> {
+    try {
+        f.value()?
+        f.space()
+        if f.at < f.text.len() { f.stop("Unexpected non-whitespace character after JSON")? }
+        .None
+    } catch {
+        Wrong { why, at, is_token } => .Some(Wrong { why, at, is_token })
+    }
+}
+
+/// What stands at `at`, or 0 at the end.
+priv fn Finder.now(f: Finder) -> u32 { if f.at < f.text.len() { f.text[f.at] } else { 0 } }
+
+priv fn Finder.is_digit(f: Finder) -> bool {
+    let c = f.now()
+    c >= 48 && c <= 57
+}
+
+priv fn Finder.is_hex(f: Finder) -> bool {
+    let c = f.now()
+    f.is_digit() || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+}
+
+priv fn Finder.space(mut f: Finder) {
+    loop {
+        while f.now() is 32 | 9 | 10 | 13 { f.at += 1 }
+        if !f.is_loose || f.now() != 47 || f.at + 1 >= f.text.len() { return }
+        let kind = f.text[f.at + 1]
+        if kind == 47 {
+            while f.at < f.text.len() && f.now() != 10 { f.at += 1 }
+        } else if kind == 42 {
+            f.at += 2
+            while f.at < f.text.len() && !(f.now() == 42 && f.at + 1 < f.text.len() && f.text[f.at + 1] == 47) { f.at += 1 }
+            f.at = std.num.min(f.at + 2, f.text.len())
+        } else {
+            return
+        }
+    }
+}
+
+/// Goes on past `c`, if it is next.
+priv fn Finder.eat(mut f: Finder, c: u8) -> bool {
+    f.space()
+    if f.now() != c.to_u32() { return false }
+    f.at += 1
+    true
+}
+
+/// The line and the column of `at`, from 1.
+priv fn Finder.place(f: Finder, at: u64) -> (u64, u64) {
+    let line: u64 = 1
+    let start: u64 = 0
+    for i in 0..at {
+        if f.text[i] == 10 || (f.text[i] == 13 && (i + 1 == at || f.text[i + 1] != 10)) {
+            line += 1
+            start = i + 1
+        }
+    }
+    (line, at - start + 1)
+}
+
+priv fn Finder.stop(f: Finder, why: str) fails { Wrong } { fail Wrong { why: why.clone(), at: f.at } }
+
+/// The text from `from` to `to`.
+priv fn Finder.part(f: Finder, from: u64, to: u64) -> str {
+    let out = ""
+    let i = from
+    while i < to {
+        let c = f.text[i]
+        if c >= 0xD800 && c < 0xDC00 && i + 1 < to {
+            c = 0x10000 + (c - 0xD800) * 0x400 + f.text[i + 1] - 0xDC00
+            i += 1
+        }
+        out.push(char_text(c))
+        i += 1
+    }
+    out
+}
+
+priv fn char_text(c: u32) -> str {
+    let out = ""
+    std.text.push_char(mut out, std.text.Char.check(c) ?? std.text.Char(0xFFFD))
+    out
+}
+
+/// Refuses what is next, which nothing can begin with.
+priv fn Finder.unexpected(f: Finder) fails { Wrong } {
+    let n = f.text.len()
+    if f.at >= n { fail Wrong { why: "Unexpected end of JSON input", at: f.at, is_token: true } }
+    if f.is_digit() || f.now() == 45 { f.stop("Unexpected number")? }
+    if f.now() == 34 { f.stop("Unexpected string")? }
+    let whole = f.part(0, n)
+    if whole is "undefined" | "NaN" | "Infinity" { fail Wrong { why: "\"$whole\" is not valid JSON", at: f.at, is_token: true } }
+    let around = "\"$whole\""
+    if n > 20 {
+        let from = if f.at < 10 { 0 } else { f.at - 10 }
+        let to = if f.at >= 10 && f.at + 10 >= n { n } else { f.at + 10 }
+        around = "${if from == 0 && f.at < 10 { "" } else { "..." }}\"${f.part(from, to)}\"${if f.at >= 10 && f.at + 10 >= n { "" } else { "..." }}"
+    }
+    fail Wrong { why: "Unexpected token '${char_text(f.now())}', $around is not valid JSON", at: f.at, is_token: true }
+}
+
+priv fn Finder.value(mut f: Finder) fails { Wrong } {
+    f.space()
+    if f.now() == 34 { return f.string()? }
+    if f.is_digit() || f.now() == 45 { return f.number()? }
+    if f.eat('{') { return f.object()? }
+    if f.eat('[') { return f.array()? }
+    let word = if f.now() == 116 { "true" } else if f.now() == 102 { "false" } else if f.now() == 110 { "null" } else { "" }
+    if word == "" { f.unexpected()? }
+    for i in 0..word.len() {
+        if f.now() != word.byte(i).to_u32() { f.unexpected()? }
+        f.at += 1
+    }
+}
+
+priv fn Finder.object(mut f: Finder) fails { Wrong } {
+    if f.eat('}') { return }
+    let why = "Expected property name or '}'"
+    loop {
+        f.space()
+        if f.now() != 34 { f.stop(why)? }
+        f.string()?
+        if !f.eat(':') { f.stop("Expected ':' after property name")? }
+        f.value()?
+        if !f.eat(',') { break }
+        if f.is_loose && f.eat('}') { return }
+        why = "Expected double-quoted property name"
+    }
+    if !f.eat('}') { f.stop("Expected ',' or '}' after property value")? }
+}
+
+priv fn Finder.array(mut f: Finder) fails { Wrong } {
+    if f.eat(']') { return }
+    f.value()?
+    while f.eat(',') {
+        if f.is_loose && f.eat(']') { return }
+        f.value()?
+    }
+    if !f.eat(']') { f.stop("Expected ',' or ']' after array element")? }
+}
+
+priv fn Finder.string(mut f: Finder) fails { Wrong } {
+    f.at += 1
+    loop {
+        if f.at >= f.text.len() { f.stop("Unterminated string")? }
+        let c = f.now()
+        if c < 32 { f.stop("Bad control character in string literal")? }
+        f.at += 1
+        if c == 34 { return }
+        if c != 92 { continue }
+        if f.at >= f.text.len() { f.unexpected()? }
+        let kind = f.now()
+        if kind == 117 {
+            for _ in 0..4 {
+                f.at += 1
+                if !f.is_hex() { f.stop("Bad Unicode escape")? }
+            }
+        } else if !(kind is 34 | 92 | 47 | 98 | 102 | 110 | 114 | 116) {
+            f.stop("Bad escaped character")?
+        }
+        f.at += 1
+    }
+}
+
+priv fn Finder.number(mut f: Finder) fails { Wrong } {
+    if f.now() == 45 {
+        f.at += 1
+        if !f.is_digit() { f.stop("No number after minus sign")? }
+    }
+    if f.now() == 48 {
+        f.at += 1
+        if f.is_digit() { f.stop("Unexpected number")? }
+    }
+    while f.is_digit() { f.at += 1 }
+    if f.now() == 46 {
+        f.at += 1
+        if !f.is_digit() { f.stop("Unterminated fractional number")? }
+        while f.is_digit() { f.at += 1 }
+    }
+    if f.now() is 69 | 101 {
+        f.at += 1
+        if f.now() is 43 | 45 { f.at += 1 }
+        if !f.is_digit() { f.stop("Exponent part is missing a number")? }
+        while f.is_digit() { f.at += 1 }
+    }
+}
+
+test "text that is not JSON is told as V8 tells it, and where" {
+    let cases = [
+        ("{\n \"a\": 1\n \"b\": 2}", "SyntaxError: Expected ',' or '}' after property value in JSON at position 11 (line 3 column 2)"),
+        ("{\"a\":1,}", "SyntaxError: Expected double-quoted property name in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":1", "SyntaxError: Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)"),
+        ("{a:1}", "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"),
+        ("{\"a\" 1}", "SyntaxError: Expected ':' after property name in JSON at position 5 (line 1 column 6)"),
+        ("{\"a\":}", "SyntaxError: Unexpected token '}', \"{\"a\":}\" is not valid JSON"),
+        ("[1 2]", "SyntaxError: Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)"),
+        ("[1,]", "SyntaxError: Unexpected token ']', \"[1,]\" is not valid JSON"),
+        ("", "SyntaxError: Unexpected end of JSON input"),
+        ("{\"a\":1} x", "SyntaxError: Unexpected non-whitespace character after JSON at position 8 (line 1 column 9)"),
+        ("// c\n{}", "SyntaxError: Unexpected token '/', \"// c\n{}\" is not valid JSON"),
+        ("{\"a\":tru}", "SyntaxError: Unexpected token '}', \"{\"a\":tru}\" is not valid JSON"),
+        ("{\"a\":\"x\ny\"}", "SyntaxError: Bad control character in string literal in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":\"x", "SyntaxError: Unterminated string in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":\"\\q\"}", "SyntaxError: Bad escaped character in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":\"\\u12G4\"}", "SyntaxError: Bad Unicode escape in JSON at position 10 (line 1 column 11)"),
+        ("{\"a\":-}", "SyntaxError: No number after minus sign in JSON at position 6 (line 1 column 7)"),
+        ("{\"a\":-01}", "SyntaxError: Unexpected number in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":1.}", "SyntaxError: Unterminated fractional number in JSON at position 7 (line 1 column 8)"),
+        ("{\"a\":1e}", "SyntaxError: Exponent part is missing a number in JSON at position 7 (line 1 column 8)"),
+        ("{'a':1}", "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"),
+        ("{\"a\":\"é😀\", é}", "SyntaxError: Expected double-quoted property name in JSON at position 12 (line 1 column 13)"),
+        ("{\"a\":\"\\", "SyntaxError: Unexpected end of JSON input"),
+        ("{\"a\":1\r\n\"b\"}", "SyntaxError: Expected ',' or '}' after property value in JSON at position 8 (line 2 column 1)"),
+        ("{\"a\":t1}", "SyntaxError: Unexpected number in JSON at position 6 (line 1 column 7)"),
+        ("{\"a\":t\"}", "SyntaxError: Unexpected string in JSON at position 6 (line 1 column 7)"),
+        ("NaN", "SyntaxError: \"NaN\" is not valid JSON"),
+        ("{\"a\":[1,2,3,4], \"b\": x, \"c\": 1}", "SyntaxError: Unexpected token 'x', ...\",4], \"b\": x, \"c\": 1}\" is not valid JSON"),
+        ("{\"aaaaaaaaaaaaaaaaaa\":x}", "SyntaxError: Unexpected token 'x', ...\"aaaaaaaa\":x}\" is not valid JSON"),
+        ("{x \"aaaaaaaaaaaaaaaaaaa\"}", "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)"),
+        ("x{\"aaaaaaaaaaaaaaaaaaa\"}", "SyntaxError: Unexpected token 'x', \"x{\"aaaaaaa\"... is not valid JSON")
+    ]
+    for c in cases {
+        let .Some(said) = json_error(c.0) else { fail NotJson { path: c.0.clone(), why: "nothing" } }
+        // What has no place there has one here.
+        let own = if c.1.contains(" at position ") { said.clone() } else { said[0..std.num.min(said.len(), c.1.len())].clone() }
+        if own != c.1 || !said.ends_with(")") { fail NotJson { path: said.clone(), why: c.1.clone() } }
+    }
+    assert json_error("{\"a\":[1,-2.5e+3,\"\\u00e9\\n\"],\"b\":{},\"c\":[],\"d\":null}") is .None
+    assert json_error("[1,\n x]") == .Some("SyntaxError: Unexpected token 'x', \"[1,\n x]\" is not valid JSON (line 2 column 2)")
+}
+
+test "settings may hold comments and a comma too many, and nothing else" {
+    assert loose_json_error("{ // a\n \"b\": [1, /* c\n */ 2,], }") is .None
+    assert loose_json_error("{ /* a\n */ \"b\": 1\n \"c\": 2 }") == .Some((3, 2, "Expected ',' or '}' after property value"))
+    assert loose_json_error("{ \"b\": // c\n}") is .Some(e) && e.0 == 2 && e.1 == 1
+}
