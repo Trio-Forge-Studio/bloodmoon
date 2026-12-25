@@ -1,0 +1,73 @@
+// The results of the benchmark that the site shows, read from benchmark/results/*.json while building:
+// a full build of the medium game with roblox-ts, rbxts-rs and Bloodmoon, without and with Flamework.
+// Each variant comes from the newest run that has all three, and is left out unless every build
+// finished and Bloodmoon's output was the same as roblox-ts's for every file.
+import { listRepo, readRepo } from "./golden";
+
+export interface Stat {
+	median: number;
+	min: number;
+	max: number;
+}
+export interface Scenario {
+	complete?: boolean;
+	right?: boolean;
+	wall: Stat;
+	rss: Stat;
+	check?: { identical: number; different: number; missing: number };
+}
+export interface Results {
+	started: string;
+	settings: { runs: number };
+	versions: Record<string, { label: string }>;
+	sizes: Record<string, { files?: Record<string, number>; variants: Record<string, Record<string, { scenarios?: Record<string, Scenario> }>> }>;
+}
+
+/** The benchmark's names: the size, the compiler held as the reference, and Bloodmoon. */
+export const size = "medium";
+const them = "roblox-ts-dev";
+export const us = "bloodmoon";
+/** The other native compiler, and what builds Flamework with it: version 2, where the others have 1. */
+const shown = [
+	{ variant: "plain", label: "Without Flamework", other: { variant: "plain", id: "rbxts-rs" } },
+	{ variant: "flamework-v1", label: "With Flamework", other: { variant: "flamework-v2", id: "flamework-rs" } },
+];
+
+export const runs = listRepo("benchmark/results")
+	.filter((f) => f.endsWith(".json"))
+	.map((f) => JSON.parse(readRepo(`benchmark/results/${f}`)) as Results)
+	.sort((a, b) => b.started.localeCompare(a.started));
+
+export const usable = (s?: Scenario) => s !== undefined && s.complete !== false && s.right !== false && !!s.wall && !!s.rss;
+export const same = (s?: Scenario) => usable(s) && s!.check?.different === 0 && s!.check?.missing === 0;
+export const scenario = (run: Results, of: string, variant: string, id: string, name: string) =>
+	run.sizes?.[of]?.variants?.[variant]?.[id]?.scenarios?.[name];
+
+/** A row of the landing page. `full` and `again` have roblox-ts, the other native compiler and Bloodmoon, in this order. */
+export interface Row {
+	variant: string;
+	label: string;
+	files?: number;
+	full: Scenario[];
+	/** A build again with nothing changed, when all three have it. */
+	again?: Scenario[];
+	run: Results;
+}
+
+export const rows: Row[] = shown.flatMap(({ variant, label, other }) => {
+	for (const run of runs) {
+		const all = (name: string) => [
+			scenario(run, size, variant, them, name),
+			scenario(run, size, other.variant, other.id, name),
+			scenario(run, size, variant, us, name),
+		];
+		const [full, noop] = [all("full"), all("noop")];
+		if (!full.every(usable) || !same(full[2])) continue;
+		return [{ variant, label, files: run.sizes[size].files?.[variant], full: full as Scenario[], again: noop.every(usable) && same(noop[2]) ? (noop as Scenario[]) : undefined, run }];
+	}
+	return [];
+});
+
+export const seconds = (s: number) => `${s < 0.1 ? s.toFixed(2) : s.toFixed(1)} s`;
+export const range = (s: Scenario) => `${s.wall.min.toFixed(1)} to ${seconds(s.wall.max)}`;
+export const day = (r: Results) => new Date(r.started).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

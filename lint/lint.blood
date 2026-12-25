@@ -93,6 +93,19 @@ pub fn repaired(path: str, text: str, found: Vec<Finding>) -> Option<str> {
     fixed(text, kept)
 }
 
+/// The rules whose fixes [[repaired]] leaves out.
+pub fn breaking(path: str, text: str, found: Vec<Finding>) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(all) = fixed(text, found) else { return out }
+    let known = mistakes(path, text)
+    if mistakes(path, all) <= known { return out }
+    for f in found {
+        if f.fix is .None || out.contains(f.name) { continue }
+        if fixed(text, [f.clone()]) is .Some(now) && mistakes(path, now) > known { out.push(f.name.clone()) }
+    }
+    out
+}
+
 /// How many mistakes of syntax `text` has.
 priv fn mistakes(path: str, text: str) -> u64 {
     let a = syntax.parse_file(syntax.Ast.new(), path, text) catch { syntax.Syntax { .. } => { return std.u64.MAX } }
@@ -113,7 +126,10 @@ test "a fix that breaks the file is left out, and the others are made" {
     let text = "f(a.b, c, d);\n"
     let bad = edit(2, 5, "(a")
     assert repaired("a.ts", text, [edit(7, 8, "x"), bad.clone(), edit(10, 11, "y")]) == .Some("f(a.b, x, y);\n")
-    assert repaired("a.ts", text, [bad]) is .None
+    assert repaired("a.ts", text, [bad.clone()]) is .None
+    let named = bad.clone()
+    named.name = "game/a"
+    assert breaking("a.ts", text, [edit(7, 8, "x"), named]) == ["game/a"] && breaking("a.ts", text, [edit(7, 8, "x")]).len() == 0
     assert repaired("a.ts", text, [edit(7, 8, "x")]) == .Some("f(a.b, x, d);\n")
     // Two that are only right together.
     assert repaired("a.ts", text, [edit(2, 2, "("), edit(11, 11, ")")]) == .Some("f((a.b, c, d));\n")
