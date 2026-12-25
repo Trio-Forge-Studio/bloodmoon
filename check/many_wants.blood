@@ -4,7 +4,8 @@ namespace check
 // another big union. TypeScript tries each member with each, which came to 168416 types for one
 // call of a public project, and then goes through all of them for each property. But a literal only
 // asks them for the names it has, and for what it leaves out. Members that say the same of
-// those are the same to it, so one of each is tried.
+// those are the same to it, so one of each is tried. What two of them both have counts too: where it
+// cannot be both, nothing can be the two at once, and the literal is not told from others by it.
 
 /// From how many types on it is worth looking who says the same.
 const MANY: u64 = 256
@@ -33,6 +34,9 @@ pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wan
         sides.push((move closed, move open))
     }
     for name in c.lacked_by_some(a, sides) {
+        if !names.contains(name) { names.push(name.clone()) }
+    }
+    for name in c.may_clash(a, sides) {
         if !names.contains(name) { names.push(name.clone()) }
     }
     let known: Map<u32, str> = Map.new()
@@ -155,6 +159,51 @@ priv fn Checker.lacked_by_some(mut c: Checker, a: syntax.Ast, sides: Vec<(Vec<u3
         }
     }
     out
+}
+
+/// The names that may make one of the intersections `never`: those that two of its members have, where one
+/// asks for it and one holds single values only.
+priv fn Checker.may_clash(mut c: Checker, a: syntax.Ast, sides: Vec<(Vec<u32>, Vec<Vec<u32>>)>) -> Vec<str> {
+    let out: Vec<str> = []
+    // By union: its names, and whether one of its members asks for it.
+    let found: Map<Vec<u32>, Map<str, bool>> = Map.new()
+    for side in sides {
+        let groups: Vec<Vec<u32>> = side.1.clone()
+        for m in side.0 { groups.push([m]) }
+        // By name: in how many of them it is, and whether it is asked for.
+        let homes: Map<str, (u64, bool)> = Map.new()
+        for group in groups {
+            if !found.contains(group) {
+                let held: Map<str, bool> = Map.new()
+                for m in group {
+                    for p in c.prop_names(a, m) { held.insert(p.name.clone(), !p.opt || (held.lookup(p.name) ?? false)) }
+                }
+                found.insert(group.clone(), held)
+            }
+            let held = found.lookup(group) ?? Map.new()
+            for name in held.keys_view() {
+                let old = homes.lookup(name) ?? (0, false)
+                homes.insert(name.clone(), (old.0 + 1, old.1 || (held.lookup(name) ?? false)))
+            }
+        }
+        for name in homes.keys_view() {
+            let all = homes.lookup(name) ?? (0, false)
+            if all.0 < 2 || !all.1 || out.contains(name) { continue }
+            if groups.any({ g => c.holds_single(a, g, name) }) { out.push(name.clone()) }
+        }
+    }
+    out
+}
+
+/// Whether some type of `group` has a property `name` that holds single values only.
+priv fn Checker.holds_single(mut c: Checker, a: syntax.Ast, group: Vec<u32>, name: str) -> bool {
+    for m in group {
+        if c.prop(a, m, name) is .Some(p) {
+            let ty = c.read_type(p)
+            if c.holds_units(ty) { return true }
+        }
+    }
+    false
 }
 
 /// What `ty` says of `names`, as a text that is the same for types that say the same. One that is no
