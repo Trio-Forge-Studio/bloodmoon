@@ -1,7 +1,7 @@
 // node golden/public.mjs [--fetch] [--save] [--no-build] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
-// everything that differs. Their code stays in `oracle/public/`, which git ignores: the list has
+// everything that differs. Their code stays in `oracle/.public/`, which git ignores: the list has
 // the exact commit and the license of each, and which set it came in with: the sets are counted
 // apart, so that the count of the first stays comparable. `--exe` names a Bloodmoon to run
 // without building one, `--set` runs one set alone. `--fetch` only gets the projects and their
@@ -31,6 +31,9 @@
 // TypeScript of the project, without which it crashes. A project with one that Bloodmoon does
 // not have is not run. One of many places has in `config` the file
 // that one of them is compiled with.
+// One that is a package of a repository of several has its folder in `dir`, and in `before` those of the packages it uses, which
+// roblox-ts builds first. They are linked, as their own tools do, and `blood` refuses a checkout with links in it but in a
+// folder whose name begins with a dot.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -39,8 +42,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 const here = import.meta.dirname;
 const root = path.dirname(here);
 // Both compilers name files by their real path, and roblox-ts tells its libraries by it.
-fs.mkdirSync(path.join(root, "oracle/public"), { recursive: true });
-const store = fs.realpathSync.native(path.join(root, "oracle/public"));
+fs.mkdirSync(path.join(root, "oracle/.public"), { recursive: true });
+const store = fs.realpathSync.native(path.join(root, "oracle/.public"));
 const args = process.argv.slice(2);
 const option = name => args.find(a => a.startsWith(`--${name}=`))?.split("=")[1];
 const exe = option("exe") ?? path.join(root, process.platform === "win32" ? "bloodmoon.exe" : "bloodmoon");
@@ -61,9 +64,16 @@ const walk = dir => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: t
 	.map(e => path.relative(dir, path.join(e.parentPath, e.name)).replaceAll("\\", "/"))
 	.sort();
 
-/// The versions that a workspace of pnpm lists by name, for its `catalog:` ones.
-const catalogs = file => {
+/// The versions that a workspace of pnpm or Bun lists by name, for its `catalog:` ones.
+const catalogs = dir => {
 	const found = new Map();
+	// Bun keeps them in the first `package.json`, beside the workspaces or in them.
+	const first = path.join(dir, "package.json");
+	const { catalog, catalogs: named, workspaces } = fs.existsSync(first) ? json(first) : {};
+	for (const [list, all] of [["default", catalog], ["default", workspaces?.catalog], ...Object.entries(named ?? {}), ...Object.entries(workspaces?.catalogs ?? {})]) {
+		for (const [name, version] of Object.entries(all ?? {})) found.set(`${list} ${name}`, version);
+	}
+	const file = path.join(dir, "pnpm-workspace.yaml");
 	let list;
 	for (const l of fs.existsSync(file) ? fs.readFileSync(file, "utf8").split(/\r?\n/) : []) {
 		if (/^\S/.test(l)) list = /^catalogs?:/.test(l) ? l.startsWith("catalogs") ? "" : "default" : undefined;
@@ -92,13 +102,50 @@ const fetchProject = p => {
 	git("fetch", "--quiet", "--depth", "1", `https://github.com/${p.repo}.git`, p.commit);
 	git("checkout", "--quiet", "FETCH_HEAD");
 	fs.rmSync(path.join(dir, ".git"), { recursive: true, force: true });
+	// Packages that came with the repository could stand where roblox-ts looks for a transformer.
+	for (const e of fs.readdirSync(dir, { recursive: true, withFileTypes: true })) if (e.name === "node_modules") fs.rmSync(path.join(e.parentPath, e.name), { recursive: true, force: true });
+	const listed = catalogs(dir);
+	const local = new Map(walk(dir).filter(f => /(^|\/)package\.json$/.test(f)).map(f => [json(path.join(dir, f)).name, path.join(dir, path.dirname(f))]));
+	for (const sub of p.before ?? []) {
+		install({ dir: sub }, dir, listed, local);
+		onlyKnown(path.join(dir, sub, "tsconfig.json"));
+		const made = spawnSync("node", [stock, "build", "-p", path.join(dir, sub)], { cwd: path.join(dir, sub), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+		if (made.status !== 0) throw new Error(`roblox-ts refuses its package ${sub}: ${plain(`${made.stdout}${made.stderr}`).trim().split("\n")[0].slice(0, 300)}`);
+	}
+	install(p, dir, listed, local);
+	fs.writeFileSync(done, wants);
+	return dir;
+};
+
+/// A name that stays inside `node_modules`.
+const PACKAGE = /^(@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*$/i;
+
+/// Stops a project whose configuration, or one it extends, names a transformer we do not have:
+/// roblox-ts would run it.
+const onlyKnown = file => {
+	const read = ts.readConfigFile(file, ts.sys.readFile);
+	const options = ts.parseJsonConfigFileContent(read.config ?? {}, ts.sys, path.dirname(file), undefined, file).options;
+	for (const { transform } of options.plugins ?? []) {
+		if (transform !== undefined && transform !== "rbxts-transformer-flamework" && !BUILT_IN.includes(transform)) throw new Error(`it needs the transformer ${transform}`);
+	}
+};
+
+/// Installs what the code of one package of a project needs. Those of the same repository, whose
+/// folders `local` has, are linked, as pnpm does.
+const install = (p, dir, listed, local) => {
 	const file = path.join(dir, p.dir ?? "", "package.json");
 	const own = json(file);
 	const needs = {};
-	const listed = catalogs(path.join(dir, "pnpm-workspace.yaml"));
+	const linked = [];
 	for (const [name, given] of Object.entries({ ...own.devDependencies, ...own.peerDependencies, ...own.dependencies })) {
 		const version = given.startsWith("catalog:") ? listed.get(`${given.slice(8) || "default"} ${name}`) ?? given : given;
-		if (BUILT_IN.includes(name) || TOOL.test(name) || /^(workspace|file|link):/.test(version)) continue;
+		if (BUILT_IN.includes(name) || TOOL.test(name)) continue;
+		if (/^(workspace|file|link):/.test(version)) {
+			// roblox-ts would run one that a configuration names.
+			if (/transform/.test(name)) throw new Error(`it needs the transformer ${name}`);
+			if (/^workspace:/.test(version) && local.has(name) && PACKAGE.test(name) && !(name in pinned)) linked.push(name);
+			continue;
+		}
 		needs[name] = /^(@flamework\/|rbxts-transformer-flamework)/.test(name) ? flamework[name] ?? version : version;
 	}
 	const { "roblox-ts": compiler, ...types } = pinned;
@@ -113,7 +160,16 @@ const fetchProject = p => {
 	}
 	fs.writeFileSync(file, JSON.stringify({ name: own.name, version: own.version, private: true, main: own.main, types: own.types, typings: own.typings, dependencies: needs, overrides: types }, null, "\t"));
 	for (const lock of ["package-lock.json", "pnpm-lock.yaml", "yarn.lock", ".npmrc", "pnpm-workspace.yaml"]) fs.rmSync(path.join(path.dirname(file), lock), { force: true });
-	execFileSync(NPM[0], [...NPM.slice(1), "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--legacy-peer-deps", "--loglevel=error", `--before=${DAY}`], { cwd: path.dirname(file), stdio: ["ignore", "ignore", "inherit"] });
+	// Or npm would look for the workspace around the package, and install all of it.
+	execFileSync(NPM[0], [...NPM.slice(1), "install", "--workspaces=false", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--legacy-peer-deps", "--loglevel=error", `--before=${DAY}`], { cwd: path.dirname(file), stdio: ["ignore", "ignore", "inherit"] });
+	for (const name of linked) {
+		const at = path.join(path.dirname(file), "node_modules", name);
+		fs.mkdirSync(path.dirname(at), { recursive: true });
+		fs.rmSync(at, { recursive: true, force: true });
+		// Relative, so that a project can be copied. Windows only has absolute ones without rights of their own.
+		const to = local.get(name);
+		fs.symlinkSync(process.platform === "win32" ? to : path.relative(path.dirname(at), to), at, "junction");
+	}
 	for (const name of built) {
 		const from = path.join(root, "oracle-transformers/node_modules");
 		if (!fs.existsSync(path.join(from, name))) execFileSync("node", [path.join(root, "oracle-transformers/setup.mjs")], { stdio: ["ignore", "ignore", "inherit"] });
@@ -132,8 +188,6 @@ const fetchProject = p => {
 	if (!fs.existsSync(options)) throw new Error("it has no tsconfig.json at its root");
 	const text = fs.readFileSync(options, "utf8");
 	if (!text.includes('"moduleDetection"') && !/"extends"/.test(text)) fs.writeFileSync(options, text.replace(/"compilerOptions"\s*:\s*\{/, '$& "moduleDetection": "force",'));
-	fs.writeFileSync(done, wants);
-	return dir;
 };
 
 const ts = createRequire(stock)("typescript");
@@ -356,8 +410,7 @@ const judge = p => {
 	const dir = path.dirname(file);
 	const config = { outDir: "out", name: p.config ? path.basename(file) : "" };
 	const text = fs.readFileSync(file, "utf8");
-	const other = [...text.replace(/^\s*\/\/.*$/gm, "").matchAll(/"transform"\s*:\s*"([^"]+)"/g)].map(m => m[1]).find(t => t !== "rbxts-transformer-flamework" && !BUILT_IN.includes(t));
-	if (other) throw new Error(`it needs the transformer ${other}`);
+	onlyKnown(file);
 	const out = text.match(/"outDir"\s*:\s*"([^"]+)"/);
 	if (out) config.outDir = out[1];
 	const hides = salted(file);
