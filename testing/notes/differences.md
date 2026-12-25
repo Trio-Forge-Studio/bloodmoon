@@ -48,5 +48,5 @@ places where it does not, that we know of. What the stand-ins for Roblox itself 
 ## Time
 
 The time of a test is not real: `task.wait(5)` takes none. `os.clock()` moves only a little while code runs, so a test
-of how fast something is says nothing here. A loop that never waits and never ends cannot be stopped by a timeout,
-here or on Roblox.
+of how fast something is says nothing here. A loop that never waits and never ends is stopped after ten real seconds, as
+on Roblox. Its test fails with the line, and the others go on.

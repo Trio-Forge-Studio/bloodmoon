@@ -86,7 +86,7 @@ pub fn run(args: Vec<str>, style: report.Style) -> u8 needs { std.sys.Fs, std.sy
     }
 }
 
-priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks } fails { project.Refused, std.sys.IoError } {
+priv fn run_all(wish: Wish, style: report.Style, began: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Random, std.sys.Process, std.tasks.Tasks, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let d = derive(wish.words, ".")?
     let built = project.build_again(d.words(), d.home, style, project.own_stamp(), .None)
     if built.text != "" { std.sys.Stdio.eprintln(built.text) }
@@ -108,7 +108,7 @@ pub fn Derived.words(d: Derived) -> Vec<str> { ["-p", d.config.clone(), "--rojo"
 pub fn none_found(texts: Vec<str>) -> str { "error bloodmoon: no spec files, whose names end in .spec.ts or .test.ts${if texts.is_empty() { "" } else { ", with that in their path" }}" }
 
 /// Runs the specs, compiled already, and says how each went.
-pub fn run_specs(d: Derived, specs: Vec<str>, name: str, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { project.Refused, std.sys.IoError } {
+pub fn run_specs(d: Derived, specs: Vec<str>, name: str, style: report.Style) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
     let done: Vec<FileDone> = []
     let here: Vec<str> = []
     for luau in specs {
@@ -116,27 +116,35 @@ pub fn run_specs(d: Derived, specs: Vec<str>, name: str, style: report.Style) ->
         if asks_for_roblox(text_at(path) ?? "") { done.push(FileDone { path, luau: luau.clone(), is_for_roblox: true }) } else { here.push(luau.clone()) }
     }
     let stray = ""
-    if here.len() > 0 { done.append_move(run_in_lune(d, here, name, mut stray)?) }
+    if here.len() > 0 { done.append_move(run_here(d, here, name, mut stray)?) }
     for f in done { std.sys.Stdio.write_out(file_text(f, d.home, style == report.Style.Color))? }
     if stray != "" { std.sys.Stdio.eprintln(stray.trim_end()) }
     if done.len() < specs.len() { std.sys.Stdio.eprintln("error bloodmoon: the run ended before ${specs.len() - done.len()} of the spec files were done") }
     done
 }
 
-/// Runs the specs in Lune.
-priv fn run_in_lune(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { project.Refused, std.sys.IoError } {
-    let own = std.sys.Env.var("BLOODMOON_TESTING") ?? "testing/luau"
-    if !rojo.is_file("$own/host.luau") {
-        fail project.Refused { text: "error bloodmoon: `bloodmoon test` is still being built. For now it needs Lune, and BLOODMOON_TESTING has to name the folder testing/luau of Bloodmoon's repository" }
-    }
+/// The program that runs Luau. It comes along with this one, and lies beside it.
+priv fn luau_program() -> str needs { std.sys.Fs, std.sys.Env, std.os.Libc } fails { project.Refused } {
+    // Where Bloodmoon is built by hand, it is elsewhere.
+    if std.sys.Env.var("BLOODMOON_LUAU") is .Some(path) { return path }
+    let own = std.os.self_path() catch { std.os.Errno { .. } => fail project.Refused { text: "error bloodmoon: cannot find out where Bloodmoon itself is" } }
+    // npm starts it through a link, which has nothing beside it.
+    let path = rojo.join(rojo.parent(project.real_path(own)), if std.os.target() is .Windows { "bloodmoon-luau.exe" } else { "bloodmoon-luau" })
+    if !rojo.is_file(path) { fail project.Refused { text: "error bloodmoon: $path is missing. It runs the tests, and comes along with Bloodmoon: install Bloodmoon again" } }
+    path
+}
+
+/// Runs the specs in Roblox's Luau.
+priv fn run_here(d: Derived, specs: Vec<str>, name: str, mut stray: str) -> Vec<FileDone> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { project.Refused, std.sys.IoError } {
+    let program = luau_program()?
     let fields: Vec<(str, str)> = [("project", text(d.rojo)), ("specs", texts(specs))]
     if name != "" { fields.push(("name", text(name))) }
     let job = rojo.join(d.dir, "job.json")
     project.put_file(job, std.bytes.of_str(object(fields)))?
-    let cmd = std.sys.command(std.sys.Env.var("LUNE") ?? "lune")
-    for a in ["run", "$own/host.luau", job] { std.sys.arg(mut cmd, a) }
+    let cmd = std.sys.command(program)
+    for a in ["own/host.luau", job] { std.sys.arg(mut cmd, a) }
     let said = std.sys.Process.run_status(cmd) catch {
-        std.sys.IoError { .. } => fail project.Refused { text: "error bloodmoon: cannot start lune, which runs the tests: put it on the PATH, or name it in LUNE" }
+        std.sys.IoError { .. } => fail project.Refused { text: "error bloodmoon: cannot start $program, which runs the tests" }
     }
     let done = read_results(said.stdout, mut stray)
     stray.push(said.stderr)

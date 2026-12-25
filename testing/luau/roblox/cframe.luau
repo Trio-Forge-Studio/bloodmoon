@@ -9,7 +9,11 @@ local vectors = require("./vector")
 
 local raw_of, expect, number, float = value.raw, value.expect, value.number, value.float
 local vector3, V3 = vectors.vector3, vectors.V3
-local create, dot = vector.create, vector.dot
+local create = vector.create
+-- Roblox's sum is never -0. That of Luau is or is not, after how it was compiled.
+local function dot(a: vector, b: vector): number
+	return vector.dot(a, b) + 0
+end
 
 type Raw = { at: vector, x: vector, y: vector, z: vector }
 

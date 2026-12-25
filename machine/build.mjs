@@ -1,8 +1,8 @@
 // node machine/build.mjs [OUT]
 //
-// Compiles Luau and `shim.cpp` into one library in `machine/lib`, which `blood build` and `blood test` in this folder
-// link; with OUT also builds the program `bloodmoon-luau`, as OUT. What did not change is not compiled again, so
-// `machine/lib` is worth keeping between two runs on a build machine.
+// Compiles Luau, `shim.cpp` and the files of `testing/luau` into one library in `machine/lib`, which `blood build` and
+// `blood test` in this folder link; with OUT also builds the program `bloodmoon-luau`, as OUT. What did not change is
+// not compiled again, so `machine/lib` is worth keeping between two runs on a build machine.
 //
 // Blood could compile the C++ itself, but not so that the program runs on any machine of its system, without a C++
 // library beside it; and it would compile most of it again on every build.
@@ -14,6 +14,7 @@ import path from "node:path";
 
 const here = import.meta.dirname;
 const lib = path.join(here, "lib");
+const luau = path.join(here, "../testing/luau");
 const isWindows = process.platform === "win32";
 const PARTS = ["VM", "Compiler", "Ast", "Bytecode", "Common"];
 
@@ -43,7 +44,48 @@ else flags.push("-fPIC", "-fvisibility=hidden");
 const files = dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.join(e.parentPath, e.name)).sort();
 fs.mkdirSync(lib, { recursive: true });
 
-const sources = [...PARTS.flatMap(p => files(path.join(here, "luau", p, "src"))).filter(f => f.endsWith(".cpp")), path.join(here, "shim.cpp")];
+// The Luau of `testing/luau`, for `Luau.file`: names and texts in turn. Without its tests.
+const literal = bytes => {
+	let out = "";
+	for (const b of bytes) {
+		if (b === 10) out += '\\n"\n"';
+		// A question mark too, as two of them mean something in C++.
+		else if (b < 32 || b > 126 || '"\\?'.includes(String.fromCharCode(b))) out += `\\${b.toString(8).padStart(3, "0")}`;
+		else out += String.fromCharCode(b);
+	}
+	return `"${out}"`;
+};
+const parts = [];
+for (const f of files(luau)) {
+	const name = path.relative(luau, f).replaceAll("\\", "/");
+	if (!name.endsWith(".luau") || name.startsWith("tests/")) continue;
+	// Git may have written it with the line ends of Windows.
+	const bytes = fs.readFileSync(f).filter(b => b !== 13);
+	parts.push(`{${Buffer.byteLength(name)}, ${literal(Buffer.from(name))}}`, `{${bytes.length}, ${literal(bytes)}}`);
+}
+const texts = path.join(lib, "files.cpp");
+const text = `// Made by machine/build.mjs from testing/luau.
+#include <cstddef>
+#include <cstring>
+
+static const struct { size_t size; const char* text; } parts[] = {
+${parts.join(",\n")}
+};
+
+// Copies the name of a file, or its text for the number after, as much as there is room for. The answer is the whole
+// size, and 0 after the last.
+extern "C" size_t bm_luau_file(unsigned number, char* out, size_t room)
+{
+    if (number >= sizeof(parts) / sizeof(parts[0]))
+        return 0;
+    if (size_t size = parts[number].size < room ? parts[number].size : room)
+        memcpy(out, parts[number].text, size);
+    return parts[number].size;
+}
+`;
+if (!fs.existsSync(texts) || fs.readFileSync(texts, "utf8") !== text) fs.writeFileSync(texts, text);
+
+const sources = [...PARTS.flatMap(p => files(path.join(here, "luau", p, "src"))).filter(f => f.endsWith(".cpp")), path.join(here, "shim.cpp"), texts];
 // An object is named after all that it is made of. The headers change only with the version of Luau.
 const digest = parts => parts.reduce((h, p) => h.update(p).update("\0"), createHash("sha256")).digest("hex").slice(0, 32);
 const common = digest([ask("--version"), ...flags, ...files(path.join(here, "luau")).filter(f => f.endsWith(".h")).map(f => fs.readFileSync(f))]);

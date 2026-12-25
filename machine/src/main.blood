@@ -1,27 +1,75 @@
 namespace machine
 
-/// What the specs of one run may use together before the test that fills it is stopped.
+/// What the programs of one run may use together before the one that fills it is stopped.
 const MOST: u64 = 2_000_000_000
 
-/// `bloodmoon-luau FOLDER JOB`: runs `FOLDER/host.luau`, which finds the folder under `host.read("folder")` and what
-/// the file JOB says under `host.read("job")`. What it tells goes to the output; when it fails, why goes to the errors.
+/// Runs the script, and gives it and what it asks for a `require` as in Roblox: by a path from the file that asks,
+/// "./name", "../name" or, in an `init.luau`, "@self/name". Each file runs once.
+const START: str = """
+local loaded: { [string]: { any } } = {}
+local function whole(path: string): string
+	local parts = {}
+	for _, part in string.split(path, "/") do
+		local last = parts[#parts]
+		if part == ".." and last and last ~= ".." and last ~= "" then
+			table.remove(parts)
+		elseif part ~= "." then
+			table.insert(parts, part)
+		end
+	end
+	return if #parts == 0 then "." else table.concat(parts, "/")
+end
+local function run(file: string, path: string, text: string): any
+	local env = setmetatable({}, { __index = _G }) :: any
+	function env.require(name: string): any
+		local inner = string.match(name, "^@self/(.*)")
+		local wanted = whole(if inner then path .. "/" .. inner else path .. "/../" .. name)
+		if not loaded[wanted] then
+			local found = wanted .. ".luau"
+			local source = host.read(found)
+			if not source then
+				found = wanted .. "/init.luau"
+				source = host.read(found)
+			end
+			if not source then
+				error(`there is no {wanted}.luau`, 2)
+			end
+			loaded[wanted] = { run(found, wanted, source) }
+		end
+		return loaded[wanted][1]
+	end
+	local work, why = host.load(host.compile(text), "@" .. file, env)
+	if not work then
+		error(why, 0)
+	end
+	return work()
+end
+local file = host.read("script")
+local text = host.read(file)
+if not text then
+	error(`cannot read {file}`, 0)
+end
+run(file, (string.gsub(file, "%.luau$", "")), text)
+"""
+
+/// `bloodmoon-luau SCRIPT [TEXT-FILE]`: runs the Luau file SCRIPT, which finds its own path under `host.read("script")` and
+/// what the other file says under `host.read("job")`. `own/host.luau` is the one of `testing/luau`, which is in the program. What it tells goes to the output; when it fails, why goes to the errors.
 ///
 /// It is a program apart from `bloodmoon`, so that only who changes it needs to build Luau.
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
     let args = std.os.args()
-    if args.len() != 2 {
-        std.sys.Stdio.eprintln("bloodmoon-luau FOLDER JOB: runs FOLDER/host.luau. `bloodmoon test` starts it.")
+    if args.len() < 1 || args.len() > 2 {
+        std.sys.Stdio.eprintln("bloodmoon-luau SCRIPT [JOB]: runs a Luau file. `bloodmoon test` starts it.")
         return 2
     }
-    let path = std.path.join(args[0], "host.luau")
-    let source = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
-    let job = std.text.from_utf8_lossy(std.sys.Fs.read(args[1])?)
+    let job = if args.len() == 2 { std.text.from_utf8_lossy(std.sys.Fs.read(args[1])?) } else { "" }
     provide { Luau } {
         let m = Machine.open(MOST)
         m.seal()
-        m.give("folder", args[0])
+        m.give("script", if std.os.target() is .Windows { args[0].replace("\\", "/") } else { args[0].clone() })
         m.give("job", job)
-        let end = match try m.load("@$path", source) {
+        m.give_own()
+        let end = match try m.load("=start", START) {
             .Ok(p) => m.run(p, 0.0)
             .Err(e) => End.Failed(e.text)
         }

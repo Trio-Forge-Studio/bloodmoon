@@ -1,5 +1,5 @@
--- `coroutine` for a program under test. The machine's own may put a text of its own in the place of what was
--- thrown, and a thread that `task.spawn` runs has nobody who could be given the error.
+-- `coroutine` for a program under test. It keeps where an error was thrown, and a thread that `task.spawn` runs has
+-- nobody else who could be given the error.
 -- `report(thrown, trace)` gets the errors of threads that nobody resumed with `coroutine.resume`.
 return function(report: (any, string) -> ())
 	-- What each thread that failed has thrown.

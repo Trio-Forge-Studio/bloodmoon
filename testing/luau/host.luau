@@ -1,54 +1,21 @@
--- Runs spec files in Lune. The only file here that knows Lune: another machine gets a file like it.
+-- Runs spec files in `bloodmoon-luau`, whose `host` gives files and loads Luau: `machine/src/machine.blood` says what is
+-- in it. This is the only file here that knows it.
 --
---   lune run host.luau JOB.json
+--   bloodmoon-luau host.luau JOB.json
 --
 -- The job: { project = the Rojo project file, specs = { Luau files }, name = text a test's name must have?,
--- seconds = how long a test may take? }. For each spec it prints lines of JSON: one per test, then one for
--- the file. The Luau of the program under test is only loaded here, never changed.
---
--- Functions of Lune that wait, as those of `fs` do, are only called before the first spec: called from a thread
--- of the program under test, one of them can leave that thread asleep for ever.
-local datetime = require("@lune/datetime")
-local fs = require("@lune/fs")
-local luau = require("@lune/luau")
-local process = require("@lune/process")
-local serde = require("@lune/serde")
-local stdio = require("@lune/stdio")
-local task = require("@lune/task")
+-- seconds = how long a test may take?, pause = how many real seconds may pass without a wait? }. For each spec it tells
+-- lines of JSON: one per test, then one for the file. The Luau of the program under test is only loaded here, never changed.
+local failure = require("./failure")
+local json = require("./roblox/json")
+local make_world = require("./roblox")
+local spec = require("./spec")
+local machine = host
 
--- Where a function of a script that Lune loaded comes from: `[string "/a/b"]`.
-local OWN = string.match(string.gsub(debug.info(1, "s") :: string, '^%[string "(.*)"%]$', "%1"), "^(.*)[/\\]") or "."
+local job = json.decode(machine.read("job"))
+-- As in Roblox, which ends a script that runs that long without waiting.
+local PAUSE = job.pause or 10
 
--- Our own modules are loaded here and not by Lune's `require`, which compiles them to machine code: that takes much
--- longer than a run of tests gets back from it.
-local own: { [string]: any } = {}
-local function own_module(path: string): any
-	if own[path] == nil then
-		local file, dir = path .. ".luau", string.match(path, "^(.*)/") :: string
-		if not fs.isFile(file) then
-			file, dir = path .. "/init.luau", path
-		end
-		local code = luau.compile("local require = ...; " .. fs.readFile(file), { optimizationLevel = 2, debugLevel = 1 })
-		own[path] = luau.load(code, { debugName = "=" .. path, codegenEnabled = false })(function(name: string): any
-			local self = string.match(name, "^@self/(.*)")
-			return own_module(if self then `{dir}/{self}` else `{string.match(path, "^(.*)/")}/{string.match(name, "^%./(.*)")}`)
-		end)
-	end
-	return own[path]
-end
-
-local make_core = own_module(OWN .. "/core")
-local failure = own_module(OWN .. "/failure")
-local make_expect = own_module(OWN .. "/expect").make
-local make_chain = own_module(OWN .. "/chain").make
-local make_coroutine = own_module(OWN .. "/coroutines")
-local make_mock = own_module(OWN .. "/mock").make
-local make_modules = own_module(OWN .. "/modules").make
-local make_show = own_module(OWN .. "/show").make
-local make_timers = own_module(OWN .. "/timers").make
-local make_world = own_module(OWN .. "/roblox")
-
-local job = serde.decode("json", fs.readFile(process.args[1]))
 -- What Luau itself gives every script. The rest is the world's, or an error.
 local LANGUAGE: { [string]: any } = {
 	assert = assert, error = error, getfenv = getfenv, getmetatable = getmetatable, ipairs = ipairs, newproxy = newproxy,
@@ -72,12 +39,26 @@ local MODULE_FILES = { "init.luau", "init.lua", "init.server.luau", "init.server
 
 local IGNORED = { ".ts", ".tsx", ".js", ".md", ".map", ".rbxm", ".rbxmx", ".yml", ".yaml", ".png", ".txt" }
 
-local function join(dir: string, name: string): string
-	return if string.sub(name, 1, 1) == "/" or string.match(name, "^%a:") then name else dir .. "/" .. name
+-- The only two functions that make a path. It always has `/`, which Windows takes too.
+local is_windows = string.match(job.project, "^%a:") or string.match(job.project, "^\\\\")
+local function slashed(path: string): string
+	return if is_windows then (string.gsub(path, "\\", "/")) else path
 end
-
-local function say(event: any)
-	stdio.write(serde.encode("json", event) .. "\n")
+local function join(dir: string, name: string): string
+	name = slashed(name)
+	if string.sub(name, 1, 1) == "/" or string.match(name, "^%a:") then
+		return name
+	end
+	-- Without `..`, as people read these paths in messages.
+	for _, part in string.split(name, "/") do
+		local above, last = string.match(dir, "^(.-)/?([^/]+)$")
+		if part == ".." and last and last ~= ".." and last ~= "." then
+			dir = if above == "" and string.sub(dir, 1, 1) ~= "/" then "." else above
+		elseif part ~= "." and part ~= "" then
+			dir = if dir == "." then part else dir .. "/" .. part
+		end
+	end
+	return dir
 end
 
 -- What Rojo makes of a file: its name without the extensions, and the class.
@@ -100,55 +81,71 @@ local function script_of(file: string): (string?, string?)
 	return nil, nil
 end
 
--- What Rojo makes nothing of here. To ask whether a path is a file takes long, and packages have thousands of these.
-local function is_nothing(file: string): boolean
-	return string.match(file, "%.%a+$") ~= nil and table.find(IGNORED, string.match(file, "%.%a+$") :: string) ~= nil
+-- Read when a spec first asks for it, and once. `false` is none.
+local texts: { [string]: string | false } = {}
+local function text_at(path: string): string?
+	if texts[path] == nil then
+		texts[path] = machine.read(path) or false
+	end
+	return texts[path] or nil
 end
 
 -- Folders are the same for every spec file, so each is read once.
 local listed: { [string]: any } = {}
 local read_project: (path: string) -> any
+local file_node: (path: string, file: string, name: string?) -> any
+-- What roblox-ts puts beside a program, and whether a folder has an `init.spec`. Looked for here, as to ask a world for
+-- them makes instances of all it has.
+local runtime_source: string? = nil
+local has_around = false
 
--- `is_file`: its name says so already.
-local function node_at(path: string, name: string?, is_file: boolean?): any
-	local own = string.match(path, "([^/]+)/*$") :: string
-	if is_file or fs.isFile(path) then
-		if string.sub(path, -13) == ".project.json" then
-			return read_project(path)
-		end
-		local stem, class = script_of(own)
-		return if class then { name = name or stem, class = class, source = path, children = {} } else nil
-	elseif not fs.isDir(path) then
+local function folder_node(path: string, own: string): any
+	if listed[path] then
+		return listed[path]
+	end
+	local names = machine.list(path)
+	if not names then
 		return nil
 	end
-	local known = listed[path]
-	if not known then
-		local files = fs.readDir(path)
-		if table.find(files, "default.project.json") then
-			known = read_project(path .. "/default.project.json")
-		else
-			known = { name = own, class = "Folder", children = {} }
-			table.sort(files)
-			for _, file in MODULE_FILES do
-				if table.find(files, file) then
-					local _, class = script_of(file)
-					known.class, known.source = class, path .. "/" .. file
-					break
-				end
-			end
-			for _, file in files do
-				if path .. "/" .. file ~= known.source and not is_nothing(file) then
-					table.insert(known.children, node_at(path .. "/" .. file, nil, script_of(file) ~= nil))
-				end
+	local node: any
+	if table.find(names, "default.project.json") then
+		node = read_project(join(path, "default.project.json"))
+	else
+		node = { name = own, class = "Folder", children = {} }
+		local itself: string? = nil
+		for _, file in MODULE_FILES do
+			if table.find(names, file) then
+				local _, class = script_of(file)
+				itself, node.class, node.source = file, class, join(path, file)
+				break
 			end
 		end
-		listed[path] = known
+		for _, name in names do
+			if string.sub(name, -1) == "/" then
+				local folder = string.sub(name, 1, -2)
+				table.insert(node.children, folder_node(join(path, folder), folder))
+			elseif name ~= itself then
+				table.insert(node.children, file_node(join(path, name), name))
+			end
+		end
 	end
-	if name and name ~= known.name then
-		known = table.clone(known)
-		known.name = name
+	listed[path] = node
+	return node
+end
+
+function file_node(path: string, file: string, name: string?): any
+	if string.sub(file, -13) == ".project.json" then
+		return read_project(path)
 	end
-	return known
+	local stem, class = script_of(file)
+	if not class then
+		return nil
+	end
+	if string.match(file, "^RuntimeLib%.luau?$") then
+		runtime_source = runtime_source or path
+	end
+	has_around = has_around or stem == "init.spec"
+	return { name = name or stem, class = class, source = path, children = {} }
 end
 
 local function node_of(tree: any, name: string, dir: string, in_game: boolean?): any
@@ -156,7 +153,15 @@ local function node_of(tree: any, name: string, dir: string, in_game: boolean?):
 	if type(at) == "table" then
 		at = at.optional
 	end
-	local found = if at then node_at(join(dir, at), name) else nil
+	local found = nil
+	if at then
+		local path = join(dir, at)
+		local own = string.match(path, "([^/]+)$") or path
+		found = folder_node(path, own)
+		if not found and text_at(path) then
+			found = file_node(path, own, name)
+		end
+	end
 	local node = {
 		name = name,
 		-- Right under the game, a name alone stands for the service.
@@ -173,110 +178,34 @@ local function node_of(tree: any, name: string, dir: string, in_game: boolean?):
 end
 
 function read_project(path: string): any
-	local project = serde.decode("json", fs.readFile(path))
+	local text = text_at(path)
+	if not text then
+		error(`cannot read {path}`, 0)
+	end
+	local ok, project = pcall(json.decode, text)
+	if not ok or type(project) ~= "table" or type(project.tree) ~= "table" then
+		error(`{path} is no Rojo project`, 0)
+	end
 	return node_of(project.tree, project.name or "project", string.match(path, "^(.*)/[^/]*$") or ".")
 end
 
-local tree = read_project(job.project)
-
--- Jest itself is replaced by the modules beside this one, and what else its packages have is of no use to a spec.
-local function is_jest(path: string): boolean
-	return string.find(path, "/@rbxts/jest%-globals/") ~= nil or string.find(path, "/@rbxts%-js/jest%-globals/") ~= nil
-end
-local function is_part_of_jest(path: string): boolean
-	return string.find(path, "/@rbxts/jest[^/]*/") ~= nil or string.find(path, "/@rbxts%-js/jest[^/]*/") ~= nil
-end
-
--- All that a spec may load, read before any runs. One after the other takes ten times as long.
-local texts: { [string]: string } = {}
--- What roblox-ts puts beside a program, and whether a folder has an `init.spec`. Looked for here, as to ask a world for
--- them makes instances of all it has.
-local runtime_source: string? = nil
-local has_around = false
-do
-	local wanted = {}
-	local function collect(node: any)
-		if node.source and not is_part_of_jest(node.source) then
-			table.insert(wanted, node.source)
-			if string.find(node.source, "/RuntimeLib%.luau?$") then
-				runtime_source = runtime_source or node.source
-			end
-			has_around = has_around or node.name == "init.spec"
-		end
-		for _, child in node.children do
-			collect(child)
-		end
-	end
-	collect(tree)
-	local at, busy = 0, 16
-	for _ = 1, busy do
-		task.spawn(function()
-			while at < #wanted do
-				at += 1
-				local path = wanted[at]
-				-- One that cannot be read is only wrong for the spec that asks for it.
-				local ok, text = pcall(fs.readFile, path)
-				texts[path] = if ok then text else nil :: any
-			end
-			busy -= 1
-		end)
-	end
-	while busy > 0 do
-		task.wait()
-	end
-end
+local tree = read_project(slashed(job.project))
 
 -- Compiled when it is first asked for, and once, though every spec file loads its modules anew.
 local compiled: { [string]: any } = {}
-local function code_of(path: string, name: string): any
-	local code = compiled[path]
-	if not code then
-		if is_part_of_jest(path) then
-			local package = string.match(path, "(@rbxts[%w%-]*/jest[^/]*)/")
-			error(`{package} is a part of Jest, which \`bloodmoon test\` replaces: a spec can only import @rbxts/jest-globals`, 0)
-		elseif not texts[path] then
-			error(`cannot read {path}`, 0)
-		end
-		-- On the first line, so that every line keeps its number.
-		local ok, made = pcall(luau.compile, "local script = ...; " .. texts[path], { optimizationLevel = 1, debugLevel = 2 })
-		if not ok then
-			-- "syntax error: 12: Expected ...", and Lune's own traceback.
-			local line, why = string.match(tostring(made), "^syntax error: (%d+): ([^\n]*)")
-			local text = if line then `{name}:{line}: {why}` else tostring(made)
-			failure.raise(text, nil, nil, `{name}:{line or 1}`)
-		end
-		code = made
-		compiled[path] = code
-	end
-	return code
-end
 
--- What the spec that runs has loaded: by the name a script has in Roblox, which errors and tracebacks use, the
--- file it was read from. With `--watch`, a spec runs again when one of them has changed.
-local names: { [string]: string } = {}
-
--- `jest.useFakeTimers().mock(...)`: those of `jest` that give `jest` itself.
-local RETURNS_ITSELF: { [string]: boolean } = {}
-for _, name in { "mock", "doMock", "setMock", "unmock", "dontMock", "resetModules", "isolateModules", "useFakeTimers", "useRealTimers" } do
-	RETURNS_ITSELF[name] = true
-end
-
-local function run_spec(path: string)
-	local began = os.clock()
-	names = {}
+local function place_of(path: string): spec.Place
 	local output: { any } = {}
 	local world = make_world({
 		-- As a place that is open in Studio and does not play, which is where most specs run: both sides at once.
 		is_server = true,
 		is_client = true,
-		now = function(): number
-			return datetime.now().unixTimestampMillis / 1000
-		end,
+		now = os.time,
 		print = function(kind: string, text: string)
 			table.insert(output, { kind = kind, text = text })
 		end,
 	})
-	local root = world.build(tree)
+	world.build(tree)
 	local env = world.env
 	for name, value in LANGUAGE do
 		if rawget(env, name) == nil then
@@ -284,182 +213,89 @@ local function run_spec(path: string)
 		end
 	end
 
-	local host: any = {
-		typeof = world.typeof,
-		-- The real one, as the program's may be faked.
-		task = env.task,
-		now = os.clock,
-		wait_for = world.wait_for,
-		seconds = job.seconds,
+	-- The program runs in coroutines, and the machine stops them when they take too long. Such a one can never go on, so
+	-- the test has failed. Asking also begins the next stretch without a wait.
+	local is_stopped = false
+	local function look()
+		local why, trace = machine.limit(PAUSE)
+		if why then
+			is_stopped = true
+			local message = if why == "took too long"
+				then `Stopped after {PAUSE} seconds without a wait. Is there a loop that never ends?`
+				else `Stopped, as it {why}. Is there a loop that never ends?`
+			world.on_error(failure.new(message), trace or "")
+		end
+	end
+	-- As it is now, for a program may be given another one.
+	local task = env.task
+	return {
 		env = env,
+		typeof = world.typeof,
+		task = {
+			spawn = function(work: any, ...: any): any
+				look()
+				is_stopped = false
+				local thread = task.spawn(work, ...)
+				look()
+				return thread
+			end,
+		},
+		now = os.clock,
+		wait_for = function(done: () -> boolean, seconds: number): any
+			local how = world.wait_for(function()
+				look()
+				return is_stopped or done()
+			end, seconds)
+			machine.limit(0)
+			return how
+		end,
+		waiting = world.waiting,
+		say = function(event: any)
+			machine.tell(json.encode(event) .. "\n")
+		end,
+		printed = function(): { any }
+			local all = output
+			output = {}
+			return all
+		end,
+		listen = function(thrown_aside: (any, string) -> ())
+			world.on_error = thrown_aside
+		end,
+		module_of = function(): any
+			return world.find_source(slashed(path))
+		end,
+		file_of = world.source_of,
+		text_of = function(module: any): string?
+			local source = world.source_of(module)
+			return if source then text_at(source) else nil
+		end,
+		load = function(module: any, name: string): any
+			local source = world.source_of(module)
+			if not source then
+				error(`{name} has no source to load`, 0)
+			end
+			local text = text_at(source)
+			if not text then
+				error(`cannot read {source}`, 0)
+			end
+			if string.sub(source, -5) == ".json" then
+				return function()
+					return json.decode(text)
+				end
+			end
+			-- On the first line, so that every line keeps its number.
+			compiled[source] = compiled[source] or machine.compile("local script = ...; " .. text)
+			local run, why = machine.load(compiled[source], "=" .. name, env)
+			if not run then
+				failure.raise(why, nil, nil, string.match(why, "^(.-:%d+): ") or `{name}:1`)
+			end
+			return run
+		end,
+		runtime = runtime_source and world.find_source(runtime_source),
+		has_around = has_around,
 	}
-	local timers = make_timers(host)
-	host.waiting = function(): { string }
-		local waits = world.waiting()
-		for _, reason in timers.waiting() do
-			table.insert(waits, reason)
-		end
-		return waits
-	end
-	host.show = make_show(host).line
-	local expected = make_expect(host)
-	host.expect = expected
-	local chain = make_chain(host)
-	host.chain = chain
-	local core = make_core(host)
-	local mocks = make_mock(host)
-	local failures = core.failures
-	world.on_error = core.thrown_aside
-	env.coroutine = make_coroutine(core.thrown_aside)
-
-	local for_jest = table.clone(core.jest)
-	for_jest.expect = expected.expect
-	for_jest.jest = mocks.jest
-	for name, value in core.testez do
-		env[name] = value
-	end
-	env.expect = chain.expect
-
-	local uses_jest = false
-	host.is_module = function(value: any): boolean
-		return world.typeof(value) == "Instance" and value:IsA("ModuleScript")
-	end
-	host.replaced = function(module: any): any
-		local source = world.source_of(module)
-		if source and is_jest(source) then
-			uses_jest = true
-			return for_jest
-		end
-		return nil
-	end
-	host.load = function(module: any): any
-		local source, name = world.source_of(module), module:GetFullName()
-		if not source then
-			error(`{name} has no source to load`, 0)
-		end
-		names[name] = source
-		if string.sub(source, -5) == ".json" then
-			return function()
-				return serde.decode("json", texts[source])
-			end
-		end
-		return luau.load(code_of(source, name), { debugName = "=" .. name, environment = env, injectGlobals = false })
-	end
-	host.failure_of = core.failure_of
-	local modules = make_modules(host)
-	env.require = modules.require
-	for _, family in { timers.jest, modules.jest } do
-		for name, run in family do
-			mocks.jest[name] = if RETURNS_ITSELF[name]
-				then function(...)
-					run(...)
-					return mocks.jest
-				end
-				else run
-		end
-	end
-
-	local function runtime_library(): any
-		local module = runtime_source and world.find_source(runtime_source)
-		return if module then env.require(module) else nil
-	end
-	-- The library whose promises the program uses, for `mockResolvedValue`.
-	function host.promise(): any
-		local runtime = runtime_library()
-		return if runtime then runtime.Promise else nil
-	end
-
-	-- The files of TestEZ for a whole folder: `init.spec`, whose hooks are around all specs in it. The outermost first.
-	local function load_around(module: any)
-		local folder = if module.Name == "init.spec" then module.Parent.Parent else module.Parent
-		local found = {}
-		while has_around and folder and folder ~= root do
-			local init = folder:FindFirstChild("init.spec")
-			local source = init and world.source_of(init)
-			if source and not string.find(texts[source] or "", "jest-globals", 1, true) then
-				table.insert(found, 1, init)
-			end
-			folder = folder.Parent
-		end
-		for _, init in found do
-			local value = env.require(init)
-			if type(value) == "function" then
-				core.around(value)
-			end
-		end
-	end
-
-	local function load_spec(module: any)
-		-- The code of a package asks `_G` for the runtime library, where `TS.import` leaves it for each module it
-		-- loads. Nothing imported the spec, so it is left there before.
-		if string.find(texts[path] or "", "_G[script]", 1, true) then
-			local runtime = runtime_library()
-			if not runtime then
-				error("the runtime library of roblox-ts is not in the Rojo project: there is no include/RuntimeLib.lua", 0)
-			end
-			env._G[module] = runtime
-		end
-		load_around(module)
-		local value = env.require(module)
-		if type(value) == "function" then
-			-- TestEZ: a spec gives a function that declares its tests, `export = () => { ... }`.
-			value()
-		elseif not uses_jest and core.count() == 0 then
-			error("there are no tests in this file: it neither imports @rbxts/jest-globals, nor exports a function as TestEZ wants", 0)
-		end
-		if uses_jest and core.count() == 0 then
-			error("Your test suite must contain at least one test.", 0)
-		end
-	end
-
-	local function add(message: string)
-		table.insert(failures, core.failure_of(message))
-	end
-	local module = world.find_source(path)
-	host.spec = module
-	if not module then
-		add("the Rojo project has no place for this file")
-	else
-		local is_loaded, wrong = false, nil
-		env.task.spawn(function()
-			local ok, why = xpcall(load_spec, core.failure_of, module)
-			wrong = if ok then nil else why
-			is_loaded = true
-		end)
-		local how = world.wait_for(function()
-			return is_loaded
-		end, 30)
-		if how ~= "done" then
-			local waits = host.waiting()
-			add(if how == "stuck"
-				then `the file never ends loading. {if #waits > 0 then `It waits for {table.concat(waits, ", ")}, and nothing` else "Nothing"} that is left can still go on.`
-				else "the file takes more than 30 seconds to load")
-		elseif wrong then
-			table.insert(failures, wrong)
-		elseif core.can_run() then
-			core.run(function(result: any)
-				result.kind = "test"
-				result.file = path
-				result.output = output
-				output = {}
-				say(result)
-			end, if job.name
-				then function(at: { string }): boolean
-					return string.find(table.concat(at, " "), job.name, 1, true) ~= nil
-				end
-				else nil)
-		end
-	end
-	mocks.reset()
-	say({ kind = "file", file = path, seconds = os.clock() - began, failures = failures, output = output, names = names })
 end
 
 for _, path in job.specs do
-	-- A fault of ours in one file must not take the others with it.
-	local ok, why = xpcall(run_spec, function(thrown)
-		return { kind = "failure", message = `bloodmoon test itself failed: {tostring(thrown)}`, trace = debug.traceback() }
-	end, path)
-	if not ok then
-		say({ kind = "file", file = path, seconds = 0, failures = { why }, output = {}, names = names })
-	end
+	spec.run(place_of(path), job, path)
 end

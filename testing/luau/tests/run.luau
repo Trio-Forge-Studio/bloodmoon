@@ -1,13 +1,11 @@
--- Runs the tests of the Luau of `bloodmoon test`: `lune run testing/luau/tests/run.luau [TEXT]`.
+-- Runs the tests of the Luau of `bloodmoon test`: `bloodmoon-luau testing/luau/tests/run.luau [FILE]`, where FILE holds a
+-- text that the names of the tests must have. `machine/README.md` says how to build that program.
 -- Every `*_tests.luau` beside this file gives a table of name -> function, which raises when it fails.
-local fs = require("@lune/fs")
-local process = require("@lune/process")
-
-local only = process.args[1]
-local here = string.match(string.gsub(debug.info(1, "s"), '^%[string "(.*)"%]$', "%1"), "^(.*)[/\\]") or "."
+local only = string.match(host.read("job"), "^%s*(.-)%s*$") :: string
+local here = string.match(host.read("script"), "^(.*)/") or "."
 
 local files = {}
-for _, name in fs.readDir(here) do
+for _, name in host.list(here) do
 	local module = string.match(name, "^(.*_tests)%.luau$")
 	if module then
 		table.insert(files, module)
@@ -20,12 +18,12 @@ for _, file in files do
 	local loaded, tests = pcall(require, "./" .. file)
 	if not loaded then
 		failed += 1
-		print(`FAILED {file}: {tests}`)
+		host.tell(`FAILED {file}: {tests}\n`)
 		continue
 	end
 	local names = {}
 	for name in tests do
-		if not only or string.find(`{file} {name}`, only, 1, true) then
+		if string.find(`{file} {name}`, only, 1, true) then
 			table.insert(names, name)
 		end
 	end
@@ -38,9 +36,11 @@ for _, file in files do
 			passed += 1
 		else
 			failed += 1
-			print(`FAILED {file}: {name}\n{problem}\n`)
+			host.tell(`FAILED {file}: {name}\n{problem}\n\n`)
 		end
 	end
 end
-print(`{passed} passed, {failed} failed`)
-process.exit(if failed > 0 or passed == 0 then 1 else 0)
+host.tell(`{passed} passed, {failed} failed\n`)
+if failed > 0 or passed == 0 then
+	error("not all is well", 0)
+end
