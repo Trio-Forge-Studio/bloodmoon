@@ -6,6 +6,9 @@
   with roblox-ts. Until now some fields of one kind could change places when the type is made of unions, `Omit` or `Pick`, and a
   side built by roblox-ts misread them. Build both sides again. Data in such a layout that a game saved with an earlier
   Bloodmoon may need that one to be read.
+- `bloodmoon lint` has two more rules of typescript-eslint, both off until you name them: `consistent-type-assertions` wants
+  every `<T>x` as `x as T`, or the other way round, and `no-duplicate-type-constituents` finds a type that is there twice, as in
+  `string | number | string`. Both have a fix, the first one only towards `x as T`.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.

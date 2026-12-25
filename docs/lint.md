@@ -280,11 +280,13 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
 | `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
 | `@typescript-eslint/ban-ts-comment` | error | | | see below |
+| `@typescript-eslint/consistent-type-assertions` | off | | with `as` | `arrayLiteralTypeAssertions`, `assertionStyle`, `objectLiteralTypeAssertions` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
 | `@typescript-eslint/no-array-constructor` | error | | yes | |
 | `@typescript-eslint/no-duplicate-enum-values` | error | | | |
+| `@typescript-eslint/no-duplicate-type-constituents` | off | yes | yes | `ignoreIntersections`, `ignoreUnions` |
 | `@typescript-eslint/no-empty-function` | off | | | `allow` |
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
@@ -435,6 +437,8 @@ In `[a as T] = x` the real one takes `T` for something that is written to, and c
 it. Here that is a use.
 
 `@typescript-eslint/array-type` takes `array`, `array-simple` or `generic` for both options.
+`@typescript-eslint/consistent-type-assertions` takes `as`, `angle-bracket` or `never` as `assertionStyle`, and `allow`,
+`allow-as-parameter` or `never` for the other two, which say nothing beside `never`: there the real one refuses them.
 `@typescript-eslint/explicit-member-accessibility` takes `explicit`, `no-public` or `off` as `accessibility`, and an object
 `overrides` with one of these for `accessors`, `constructors`, `methods`, `parameterProperties` and `properties`. Its
 `ignoredMethodNames` is refused here. `@typescript-eslint/explicit-function-return-type` takes
@@ -521,6 +525,10 @@ same, also in its spaces.
   `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
 - `@typescript-eslint/array-type`: `keyof(A | B)[]` becomes `keyof Array<A | B>`, not `keyofArray<A | B>`, and
   `[ReadonlyArray<A>?]` becomes `[(readonly A[])?]`. None where the file has another `Array` or `ReadonlyArray`.
+- `@typescript-eslint/consistent-type-assertions`: `<A>a | b` becomes `(a as A) | b`, not `a as A | b`, where `A | b` is a type. So
+  does `<A>a & b`, and `<A>a ? -b : c`, where TypeScript takes the `?` for a part of the type. `<A>{ b: 1 }` where a statement
+  begins becomes `({ b: 1 } as A)`, not a block, and `return<A>a` becomes `return a as A`, not `returna as A`. None when a
+  comment stands in `<A>` or around what follows it.
 - `@typescript-eslint/consistent-type-imports`: `import a, { B }from "c"` becomes an `import a from "c"`, not
   `import afrom "c"`. None when a comment `//` stands between `a` and its comma.
 - `@typescript-eslint/explicit-member-accessibility`: none where the member would go on with the field before it, as
