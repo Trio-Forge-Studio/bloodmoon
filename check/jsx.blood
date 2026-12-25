@@ -107,18 +107,16 @@ pub fn Checker.jsx_name(mut c: Checker, a: syntax.Ast, id: u32, holder: str) -> 
 priv fn Checker.jsx_element(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, type_args: [u32], attrs: Vec<u32>, children: Vec<u32>) {
     let given: Vec<u32> = []
     for t in type_args { given.push(c.type_node(a, t)) }
+    if a.tags_of(id) is .Some(tags) && tags.closing is .Some(end) && syntax.names_intrinsic(end.name) {
+        let _ = c.jsx_by_name(a, id, end.name, (end.start, end.end))
+    }
     if a.nodes[tag].data is .JsxName(name) {
         c.jsx_intrinsic(a, id, tag, name, attrs, children)
-        if given.len() > 0 { c.jsx_type_args(a, type_args, 0) }
+        if given.len() > 0 { c.report_over(id, .Some(type_args_span(a, type_args.to_vec())), 2558, "Expected 0 type arguments, but got ${given.len()}.") }
         return
     }
     let ty = c.expr(a, tag, .None)
     c.jsx_component(a, id, tag, ty, given, attrs, children)
-}
-
-priv fn Checker.jsx_type_args(mut c: Checker, a: syntax.Ast, given: [u32], wanted: u64) {
-    let span = (a.nodes[given[0]].start, a.nodes[given[given.len() - 1]].end)
-    c.report_over(given[0], .Some(span), 2558, "Expected $wanted type arguments, but got ${given.len()}.")
 }
 
 /// Checks a fragment, which is an element of the component its factory names.
@@ -256,9 +254,6 @@ priv fn Checker.jsx_by_name(mut c: Checker, a: syntax.Ast, id: u32, name: str, s
 /// Checks an element named in `JSX.IntrinsicElements`.
 priv fn Checker.jsx_intrinsic(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, name: str, attrs: Vec<u32>, children: Vec<u32>) {
     let props = c.jsx_by_name(a, id, name, c.jsx_opening(a, id))
-    if a.tags_of(id) is .Some(tags) && tags.closing is .Some(end) && syntax.is_intrinsic_tag(end.name) {
-        let _ = c.jsx_by_name(a, id, end.name, (end.start, end.end))
-    }
     let context: Option<u32> = .None
     if props is .Some(p) { context = .Some(c.jsx_context(a, id, c.jsx_maker(a, id, p), p, .None)) }
     let made = c.jsx_attributes(a, id, attrs, children, context)
@@ -333,7 +328,7 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
     let formal = c.t.sigs[sig].type_params.clone()
     let from = c.diags.len()
     let chosen = sig
-    let own = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { .Some(c.param_at(a, sig, 0) ?? UNKNOWN) }
+    let own: Option<u32> = if is_class { c.jsx_class_props(a, id, sig, attrs) } else { .Some(c.param_at(a, sig, 0) ?? UNKNOWN) }
     let ret = c.ret_of(a, sig)
     let instance: Option<u32> = if is_class { .Some(ret) } else { .None }
     let slot = if own is .Some(props) { c.jsx_context(a, id, ty, props, instance) } else { UNKNOWN }
@@ -346,8 +341,13 @@ priv fn Checker.try_jsx(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, ty: u3
         } else {
             let _ = c.types_given(a, sig, given, type_arg_nodes(a, id))
         }
-        // TypeScript then reads the attributes no more.
-        if c.diags.len() > from { return (ret, Tried { chosen, wrong: c.diags.slice(from, c.diags.len()) }) }
+        if c.diags.len() > from {
+            // TypeScript then asks nothing of the attributes, and does not even read those of an
+            // element that closes itself.
+            let wrong = c.diags.slice(from, c.diags.len())
+            if a.tags_of(id) is .Some(_) { let _ = c.jsx_attributes(a, id, attrs, children, .None) }
+            return (ret, Tried { chosen, wrong: move wrong })
+        }
     } else if formal.len() > 0 {
         let actual = c.infer_jsx(a, id, sig, slot, attrs, children)
         slot = c.subst(a, slot, formal, actual)
@@ -575,8 +575,10 @@ priv fn Checker.jsx_fits(mut c: Checker, a: syntax.Ast, id: u32, tag: u32, attrs
         if found { return }
     }
     for part in c.t.parts(made.ty) {
-        if c.is_fresh(part) && c.excess_prop(a, .Assign, part, target) is .Some(p) {
-            let meant = c.discriminated_or_all(a, part, target)
+        if c.is_fresh(part) && c.excess_in(a, .Assign, part, target) is .Some((p, wanted)) {
+            // One that is known has the wrong type for what the others say.
+            if wanted is .Some(_) { return c.blame(a, tag, part, target, 2322) }
+            let meant = c.plain_ref(c.discriminated_or_all(a, part, target))
             let have = c.shown(a, made.ty)
             c.at_tag(a, if p.name == made.children { tag } else { p.decl }, 2322, "Type '$have' is not assignable to type '${c.shown(a, target)}'.\n  Property '${p.name}' does not exist on type '${c.shown(a, meant)}'.${c.jsx_meant(a, p.name, meant)}")
             return

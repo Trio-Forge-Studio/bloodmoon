@@ -47,3 +47,9 @@ declare class Two<A extends { a: string }, B = {}> { a: A }⏎print(<Two<{ a: nu
 print(<\u0062ox></box>, <\u{62}ox-a />, <box-\u0061 />);
 const kit = { part: () => 1 };⏎print(<kit.\u0070art />, <kit.part \u0061 a-\u0062={1} c:\u0061="" />);
 print(<box></b\u006fx>);
+declare function Two<A extends { a: string }, B>(props: A & B): React.Element;⏎print(<Two<{ a: string }> a={missing} b={(x) => x}></Two>);
+declare function Two<A extends { a: string }, B>(props: A & B): React.Element;⏎print(<Two<{ a: string } /* , */ , > a={missing} b={(x) => x}>{lost}</Two>);
+declare function Two<A extends { a: string }, B = {}>(props: A & B): React.Element;⏎print(<Two<{ a: number }> a={missing} b={(x) => x} />);
+declare function Two<A extends { a: string }, B = {}>(props: A & B): React.Element;⏎print(<Two<{ a: number }> a={missing} b={(x) => x}>{lost}</Two>);
+declare function Two<A extends { a: string }, B = {}>(props: A & B): React.Element;⏎print(<Two<Lost> a={missing} />);
+const kit = { part: (props: {}) => 1 };⏎print(<kit.part></kit.part>, <kit.other></kit.other>);

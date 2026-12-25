@@ -248,16 +248,9 @@ pub fn Checker.blame(mut c: Checker, a: syntax.Ast, at: u32, given: u32, wanted:
         }
     } else if c.t.is_union(given) && c.unfit_part(a, given, target) is .Some(first) {
         // The first member that does not fit may be a literal with too much.
-        if c.is_fresh(first) && c.excess_prop(a, .Assign, first, target) is .Some(p) {
-            let known = c.discriminated_or_all(a, first, target)
-            let before = c.diags.len()
-            if !c.knows_prop(a, known, p.name) { c.report_unknown(a, p, known) }
-            for i in before..c.diags.len() {
-                c.diags[i].code = code
-                c.diags[i].text = "Type '$from' is not assignable to type '$to'.\n  ${c.diags[i].text}"
-            }
-            if c.diags.len() > before { return }
-        }
+        if c.blame_beneath(a, first, target, from, to, code) { return }
+    } else if c.t.kinds[target] is .Access { object, index } && c.takes_at(a, object, index) is .Some(slot) {
+        if c.blame_beneath(a, given, slot, from, to, code) { return }
     }
     let why = c.why_not(a, given, target, code)
     c.report(at, why.0, why.1.clone())
@@ -331,10 +324,26 @@ pub fn Checker.discriminated_or_all(mut c: Checker, a: syntax.Ast, given: u32, w
     c.discriminated(a, .Assign, given, wanted) ?? c.without_primitives(wanted)
 }
 
+/// Reports what the literal `given` has too much for `slot`, which is why `from` does not fit
+/// `to`. Answers whether there is such a thing.
+priv fn Checker.blame_beneath(mut c: Checker, a: syntax.Ast, given: u32, slot: u32, from: str, to: str, code: u32) -> bool {
+    if !c.is_fresh(given) { return false }
+    let .Some(p) = c.excess_prop(a, .Assign, given, slot) else { return false }
+    let known = c.discriminated_or_all(a, given, slot)
+    let before = c.diags.len()
+    if !c.knows_prop(a, known, p.name) { c.report_unknown(a, p, known) }
+    let head = if code == 2345 { "Argument of type '$from' is not assignable to parameter of type '$to'." } else { "Type '$from' is not assignable to type '$to'." }
+    for i in before..c.diags.len() {
+        c.diags[i].code = code
+        c.diags[i].text = "$head\n  ${c.diags[i].text}"
+    }
+    c.diags.len() > before
+}
+
 /// Reports a property of a literal that `known` has no place for.
 priv fn Checker.report_unknown(mut c: Checker, a: syntax.Ast, p: Prop, known: u32) {
     let parts: Vec<u32> = [x for x in c.t.parts(known) if c.wants_known(x)]
-    let to = c.t.union(parts)
+    let to = c.plain_ref(c.t.union(parts))
     let key = match a.nodes[p.decl].data {
         .Prop { key, .. } | .MethodDef { key, .. } => key
         .Short(name) => name
