@@ -120,12 +120,13 @@ if (large) {
 	const warned = i => `\nexport const zw${i} = (a: string | undefined, b: number) => (a ? 1 : b ? 2 : 3);\n`;
 	const silent = i => `\n// @ts-ignore\nexport const zs${i}: string = ${i};\n`;
 	const unused = i => `\n// @ts-expect-error\nexport const ze${i} = ${i};\n`;
-	const truthy = ["--logTruthyChanges"];
+	const words = ["--logTruthyChanges", "--allowCommentDirectives"];
 	const kinds = {
 		"type errors all over": [[spread(24), type]],
 		"type errors in the last part": [[spread(9, 0.8), type]],
 		"type errors, some silenced, and comments that silence nothing": [[spread(24), type], [spread(17), silent], [spread(13), unused]],
 		"only silenced type errors": [[spread(24), silent]],
+		"a comment that silences nothing in the last part": [[spread(24), silent], [spread(1, 0.9), unused]],
 		"errors of roblox-ts all over": [[spread(24), luau]],
 		"errors of roblox-ts in the last part": [[spread(9, 0.8), luau]],
 		"warnings all over": [[spread(24), warned]],
@@ -141,7 +142,7 @@ if (large) {
 				fs.appendFileSync(f, text(i));
 			});
 		}
-		await compare(`the large program: ${name}`, name, dir, truthy);
+		await compare(`the large program: ${name}`, name, dir, words);
 		for (const [f, text] of old) fs.writeFileSync(f, text);
 	}
 }
