@@ -223,4 +223,4 @@ declare const methodAny: Method<string | number>;
 { class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): ["a" | 2 | true] { return p; } }
 { class Dog { bark() { return 1; } } class Cat { meow() { return 2; } } function f<T extends Dog | Cat>(p: [T]): [1 | 2] { return p; } }
 { const f = (o: object, d: defined): undefined => { const x: defined = o; const y: {} = o; const z: object = d; print(x, y, z); return o; }; }
-{ const f = (o: object): undefined => { const x: Weak = o; const y: { a: number } = o; const z: Dict = o; print(x, y, z); return o; }; } // wording: how a type is shown
+{ const f = (o: object): undefined => { const x: Weak = o; const y: { a: number } = o; const z: Dict = o; print(x, y, z); return o; }; }
