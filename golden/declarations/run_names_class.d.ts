@@ -177,4 +177,12 @@ export declare const m4: {
     z: number;
     b: number;
 };
+export declare class X7 {
+    static readonly [count /** behind */]: 2;
+    /** before */
+    [some] /** after */: number;
+}
+export declare function local(): {
+    [some]: number;
+};
 export {};

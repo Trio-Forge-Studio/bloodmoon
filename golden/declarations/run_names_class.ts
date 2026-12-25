@@ -44,3 +44,9 @@ export const m1 = new C();
 export const m2 = new Q("").m;
 export const m3 = (some: string) => (x: number) => ({ [some]: x, [other]: x });
 export const m4 = { ...m1, z: 1 };
+export class X7 {
+    /** before */
+    [some] /** after */ = 1;
+    static readonly [ /** in */ count /** behind */ ] = 2;
+}
+export function local() { { const some = "" as string; if (some) { return { [some]: 1 }; } } var other = "" as string; return { [other]: 2 }; }

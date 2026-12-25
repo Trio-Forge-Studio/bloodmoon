@@ -57,9 +57,12 @@ pub fn Writer.run_named_members(mut w: Writer, a: syntax.Ast, s: u32, sym: u32) 
                 if n.is_known { continue }
                 let .Computed(expr) = a.nodes[bracketed_key(a, n.member)].data else { continue }
                 w.put("$mark${if i.readonly { "readonly " } else { "" }}")
-                w.start(a, bracketed_key(a, n.member))
+                let key = bracketed_key(a, n.member)
+                w.before(a.nodes[key].full)
+                w.start(a, key)
                 w.computed(a, expr)
-                w.stop(a, bracketed_key(a, n.member))
+                w.stop(a, key)
+                w.after(a.nodes[key].end)
                 w.run_named_type(a, n)
                 w.end_line()
             }
@@ -125,7 +128,7 @@ priv fn Writer.seen(mut w: Writer, a: syntax.Ast, id: u32) -> Option<u32> {
         if param_called(a, w.sigs[i], name) is .Some(p) { return if is_declaring(a, w.sigs[i]) { .Some(w.c.b.of[p]) } else { .None } }
     }
     let real = w.used_by(id)
-    let func = func_at(a, w.at)
+    let func: Option<u32> = if w.is_field { .None } else { func_at(a, w.at) }
     if func is .Some(f) {
         if param_called(a, f, name) is .Some(p) { return .Some(w.c.b.of[p]) }
         if real != check.NO_SYM && w.is_local_of(a, real, f) { return .None }
@@ -186,8 +189,21 @@ priv fn called_in(a: syntax.Ast, id: u32, name: str) -> Option<u32> {
     }
 }
 
-/// Whether the body of `func` declares `sym` itself.
+/// Whether the body of `func` declares `sym` itself, and no block or loop in it.
 priv fn Writer.is_local_of(w: Writer, a: syntax.Ast, sym: u32, func: u32) -> bool {
     if w.c.b.syms[sym].decls.len() == 0 { return false }
-    a.nodes[func].data is .Func { body: .Some(b), .. } && home_of(a, w.c.b.syms[sym].decls[0]) == b
+    let .Func { body: .Some(b), .. } = a.nodes[func].data else { return false }
+    let at = w.c.b.syms[sym].decls[0]
+    // A `var` belongs to the function, wherever in it that is.
+    let is_var = false
+    while a.parent(at) != at && at != b {
+        match a.nodes[at].data {
+            .Func { kind, .. } if at != w.c.b.syms[sym].decls[0] || !(kind is .Decl) => { return false }
+            .Var { kind: .Var, .. } => { is_var = true }
+            .Block(_) | .For { .. } | .ForOf { .. } if !is_var => { return false }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+    at == b
 }
