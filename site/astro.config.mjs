@@ -14,6 +14,12 @@ export default defineConfig({
 	site,
 	trailingSlash: "always",
 	build: { format: "directory" },
+	// Pages that moved. Each is a small page of its own in dist/, which sends the reader on.
+	redirects: {
+		"/docs/": "/docs/introduction/",
+		"/docs/first-project/": "/docs/first-game/",
+		"/docs/rojo/": "/docs/studio/",
+	},
 	image: { service: { entrypoint: "astro/assets/services/noop" } },
 	integrations: [
 		starlight({
@@ -71,33 +77,54 @@ export default defineConfig({
 			},
 			sidebar: [
 				{
-					label: "Getting started",
+					label: "Start",
 					items: [
-						page("Introduction", "introduction"),
+						page("What Bloodmoon is", "introduction"),
 						page("Install", "installation"),
-						page("Your first project", "first-project"),
-						page("Moving from roblox-ts", "from-roblox-ts"),
+						page("Your first game", "first-game"),
+						page("Move an existing game", "from-roblox-ts"),
 					],
 				},
 				{
-					label: "Guides",
+					label: "Every day",
+					items: [
+						page("Build and watch", "build-and-watch"),
+						page("See it in Studio", "studio"),
+						page("Test your code", "test"),
+						page("Find mistakes", "lint"),
+						page("Format your code", "format"),
+						page("Packages from npm", "packages"),
+						page("Flamework", "flamework"),
+						page("UI with React", "react"),
+						page("Places, models and sourcemaps", "places"),
+						page("Build on GitHub Actions", "github-actions"),
+					],
+				},
+				{
+					label: "Understand",
 					items: [
 						page("How TypeScript becomes Luau", "typescript-to-luau"),
-						page("Rojo projects", "rojo"),
-						page("Flamework", "flamework"),
-						page("Transformers", "transformers"),
+						page("What is different, what is missing", "limits"),
+						page("How fast it is", "speed"),
 					],
 				},
 				{
-					label: "Reference",
+					label: "Look up",
 					items: [
 						page("Command line", "command-line"),
 						page("Configuration", "configuration"),
 						page("Error messages", "errors"),
-						page("Differences and limits", "limits"),
+						page("Transformers", "transformers"),
 					],
 				},
-				page("Contributing", "contributing"),
+				{
+					label: "Help",
+					items: [
+						page("Common problems", "problems"),
+						page("Report a difference", "report"),
+						page("Contributing", "contributing"),
+					],
+				},
 			],
 		}),
 		noPlumbing(),

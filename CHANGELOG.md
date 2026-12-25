@@ -4,7 +4,8 @@
 
 - The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,
   `allowJs`, `checkJs`, `preserveSymlinks` and `noUncheckedSideEffectImports`, and every value of `jsx`, each as roblox-ts does.
-  `declarationMap` is followed too, but in some maps a place in an import differs from roblox-ts.
+  `declarationMap` is followed too, but the maps can differ from roblox-ts's. With Flamework, lines in them can be off, in
+  other places than roblox-ts's, which are off too.
   An import may name a package of `typeRoots` without its scope: `"react"` for `"@rbxts/react"`.
 - Its type checks are closer to TypeScript's in many places. So more correct programs compile, and some wrong ones that
   0.1.0-alpha.1 let through are refused, as by roblox-ts.
