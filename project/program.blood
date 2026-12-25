@@ -129,6 +129,8 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     for w in r.names.wrong {
         if r.options.is_off("forceConsistentCasingInFileNames") { break }
         if w.at is .Some(at) {
+            // As with its references, nobody hears of it in a declaration file.
+            if at.path.ends_with(".d.ts") { continue }
             let text = if r.index.lookup(at.path) is .Some(i) { r.ast.files[i].text.clone() } else { r.held.lookup(at.path) ?? "" }
             r.problems.at(at.path, text, at.start, at.end, w.code, w.why)
         } else {
@@ -168,8 +170,17 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
 priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Refused } {
     try { std.sys.Fs.read_text(path)? } catch {
         std.sys.IoError { .. } => fail Refused { text: "error TS6053: File '$path' not found." }
-        std.Malformed { .. } => fail Refused { text: "$path: error: not UTF-8" }
+        std.Malformed { .. } => {
+            // roblox-ts reads any encoding, and only asks for the errors of source files.
+            if path.ends_with(".d.ts") && library.read_declarations(path) is .Some(text) { text } else { fail Refused { text: "$path: error: not UTF-8" } }
+        }
     }
+}
+
+/// Whether the file at `path` holds JSON.
+priv fn is_json(path: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) ?? { return false }
+    (try std.json.Value.parse(text)) is .Ok(_)
 }
 
 /// Adds the file at `path` without its tree. Its text may be missing when it has no references.
@@ -289,6 +300,8 @@ priv fn Reader.note_additions(mut r: Reader, at: u64) needs { std.sys.Fs } {
 priv fn Reader.follow(mut r: Reader, path: str, names: Vec<(str, u32, u32)>) needs { std.sys.Fs } fails { Refused } {
     for one in names {
         let .Some(to) = r.finder.find_in(path, one.0) else { continue }
+        // What nobody uses does not have to be right.
+        if r.is_spare && to.real.ends_with(".json") && !is_json(to.real) { continue }
         to.real = r.names.admit(r.copies.one_of(to.real, to.shown), .Some(Mention { path: path.clone(), start: one.1, end: one.2 }))
         r.links.push(Link { from: path.clone(), name: one.0.clone(), to: to.clone() })
         r.visit(to.real)?
