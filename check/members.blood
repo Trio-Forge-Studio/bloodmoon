@@ -282,20 +282,17 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     }
     // `class P extends Model<P>`, where a base of `Model<T>` has the keys of `T`: those that `P`
     // itself declares, as its bases are being worked out for them.
-    if c.ops.climbing.contains(sym) { return [] }
+    if c.ops.climbing.contains(sym) && args == c.formal(a, sym) { return [] }
     if !c.bases.contains(sym) {
         // A base may be read while the bases themselves are worked out.
         c.bases.insert(sym, [])
         let types = c.straight_bases(a, sym)
         c.bases.insert(sym, types.clone())
-        // `is_lib_type` follows them all the way up.
-        let _ = c.ops.climbing.insert(sym)
         for t in types {
-            if c.t.kinds[t] is .Ref { sym: up, args: given, .. } { let _ = c.bases_of(a, up, given.clone()) }
             if c.t.row_of(t) is .Some(row) { c.t.rows.insert(sym, row) }
         }
-        let _ = c.ops.climbing.remove(sym)
     }
+    c.climb_up(a, sym)
     let .Some(raw) = c.bases.get_view(sym) else { return [] }
     if raw.len() == 0 { return [] }
     let closed = true
@@ -304,8 +301,23 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     if closed { return held }
     if c.ops.placed_bases.lookup((sym, args.clone())) is .Some(known) { return known }
     let out = c.subst_all(a, held, c.formal(a, sym), args)
+    // They may have been asked for meanwhile.
+    if c.ops.placed_bases.lookup((sym, args.clone())) is .Some(known) { return known }
     c.ops.placed_bases.insert((sym, args.clone()), out.clone())
     out
+}
+
+/// Works out the bases of `sym` all the way up, once: `is_lib_type` only looks them up.
+priv fn Checker.climb_up(mut c: Checker, a: syntax.Ast, sym: u32) {
+    let bases = c.bases.lookup(sym) ?? []
+    // There are none yet while they are being worked out.
+    if bases.len() == 0 || !c.ops.climbed.insert(sym) { return }
+    let _ = c.ops.climbing.insert(sym)
+    for t in bases {
+        let kind = c.t.kinds[t].clone()
+        if kind is .Ref { sym: up, args, .. } { let _ = c.bases_of(a, up, args) }
+    }
+    let _ = c.ops.climbing.remove(sym)
 }
 
 /// What the interfaces declared as `sym` extend, before their arguments are known.
