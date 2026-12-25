@@ -90,7 +90,8 @@ release (`npm/README.md`) say when, and what to do then.
 
 - **With `--usual-cores`** both start without `--cores` and may use every core, and the time that passes is compared, not the CPU time.
   This shows what a new default does to people's builds; one core shows whether the code got slower. The CPU time is said beside it and fails
-  nothing. Each answer names which of the two it is.
+  nothing. Each answer names which of the two it is. It also says when several cores cost the new program more than 2 times the CPU time or
+  1.5 times the memory it takes with `--cores 1`, by one such build in every fourth turn. That fails nothing either.
 - **What is compared** is the mean of the faster half of the builds. Other work only ever adds to a build, so the slower half says more of the machine.
 - **The range beside each figure** says how sure it is: 97 of 100 draws from the same builds lie in it.
 - **The old program takes part twice**, under two names, so each run shows what the machine makes up.
