@@ -8,10 +8,29 @@ pub fn Checker.in_test(mut c: Checker, a: syntax.Ast, left: u32, x: u32, right: 
     c.private_in(a, left, held)
     if !c.assignable(a, held, NON_PRIMITIVE) {
         c.report(right, 2322, c.why_not(a, held, NON_PRIMITIVE, 2322).1.clone())
-    } else if c.fits_primitives(a, held) {
-        c.report(right, 2638, "Type '${c.shown(a, held)}' may represent a primitive value, which is not permitted as the right operand of the 'in' operator.")
+    } else if c.fits_primitives(a, y) || (c.t.parts(y).contains(DEFINED) && c.was_unknown(a, right)) {
+        c.report(right, 2638, "Type '${c.shown(a, y)}' may represent a primitive value, which is not permitted as the right operand of the 'in' operator.")
     }
     BOOL
+}
+
+/// Whether `id` is declared `unknown`, so that the `{}` a test leaves of it may be text or a
+/// number. A `{}` that is written may be that too, but TypeScript takes it.
+priv fn Checker.was_unknown(mut c: Checker, a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[id].data {
+        .Paren(expr) | .NonNull(expr) => c.was_unknown(a, expr)
+        .Ident(_) => {
+            let sym = c.b.of[id]
+            if sym == NO_SYM { return false }
+            if c.symbol_type(a, sym) == UNKNOWN { return true }
+            if !c.is_const(sym) { return false }
+            // A constant has what the test left of the value it was given.
+            let decl = c.b.syms[sym].decls[0]
+            if a.nodes[decl].data is .Decl { name, ty: .None, init: .Some(init), .. } && a.nodes[name].data is .Ident(_) { c.was_unknown(a, init) } else { false }
+        }
+        .Member { object, name, .. } => c.holds(a, c.node_ty[object], name) == Option<u32>.Some(UNKNOWN)
+        _ => false
+    }
 }
 
 /// Whether `ty` is an intersection such as `T & {}`, which text and numbers may fit too.

@@ -21,7 +21,7 @@ act as an index signature. A declared class can be a function as well. A functio
 that assignments next to it declare, as `f.count = 0`. As with roblox-ts, that stops when it runs: Luau cannot index a function.
 
 Projects compile with `-p DIR` and the options of `rbxtsc`: `tsconfig.json` with `extends`, also of what a package exports, `paths`,
-`rootDirs` and `rbxts`, imports from the sources and from packages, also through links, Rojo project
+`rootDirs` and `rbxts`, imports from the sources and from packages, also through links (which `preserveSymlinks` keeps), Rojo project
 files with their nested ones, games, models and packages, network boundaries, `include`, and the files
 that are copied or removed. Nothing but `include` is written when the code is wrong. As in roblox-ts,
 the types of Roblox are known by where they are: those that a link or a folder further up brings in
@@ -48,6 +48,7 @@ Files import and export in every form: lists, names that are strings, `export de
 and the properties of what it gives, `import x = require()`, `import()`, JSON files, and variables
 that change. `import("x").T` and `typeof import("x")` work as types. `declare global` in a module, or in one the program imports or refers to, adds to the names and
 interfaces every file sees. `declare module "x"` in a module adds to what the module `x` of the project or of a package exports.
+In a declaration file that is no module it says all that `x` exports, whatever file the name leads to, as `@rbxts/services/plugin` does.
 
 Types are worked out as TypeScript 5.9.3 does: conditional types with `infer`, and what their check
 says of a branch, type parameters that narrow as the union they are bounded by, mapped types,
@@ -130,6 +131,8 @@ Bloodmoon refuses those.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
+- Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
+  `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 
 ## What does not yet
 
@@ -144,7 +147,7 @@ Bloodmoon refuses those.
   `verbatimModuleSyntax` and the other options `project/options.blood` lists.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`), and those of an exported function
   declaration where `declaration` writes a `.d.ts` file.
-- `declare module` for a module that has no file, an exported `let` in a namespace written `module A`, and a declared class or
+- Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.
 - `jsx` other than `react`, and `jsxImportSource`. `jsxFactory`, `jsxFragmentFactory`,
   `reactNamespace` and the `@jsx` and `@jsxFrag` comments work. As in roblox-ts, a fragment that
@@ -223,8 +226,8 @@ asks more of a value than Luau does. In `--json` each entry has a `category`, `e
 
 After a syntax error the parser goes on where TypeScript's would, and reports each one the file has.
 Names may be written with escapes (`\u0061`), and what a merge left behind (`<<<<<<<`) is an error of its own.
-What is inside a regular expression is not looked at, and `import(…)` with a second argument and `import … with`
-say less than TypeScript does: roblox-ts takes none of them.
+What is inside a regular expression is not looked at. `import(…)` with a second argument and `import … with`
+are refused, as roblox-ts has no types for them.
 A `using` declaration is refused, as the types of roblox-ts have no `Disposable`; `for (using x of list)` is not.
 A type error says why, in TypeScript's words: which property is missing, where two types part, and
 what each overload of a call has against its arguments.

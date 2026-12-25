@@ -26,6 +26,8 @@ pub struct Parser {
     pub notes: Vec<Problem> = []
     /// The lists being read, from the outermost.
     pub lists: Vec<List> = []
+    /// Which of those are the statements of a namespace or of `global`.
+    pub spaces: Vec<u64> = []
     /// The last token an item was read at, and how many times in a row.
     pub stuck_at: u64 = 0
     pub stuck: u64 = 0
@@ -87,6 +89,7 @@ pub fn parse_scanned(move ast: Ast, path: str, text: str, origin: Origin, move t
     if stopped is .None && p.ast.too_deep(first, root) is .Some(id) { fail Syntax { at: p.ast.nodes[id].start, text: TOO_DEEP.clone() } }
     let file = SourceFile { path: path.clone(), text: std.mem.take(mut p.src), root, first, lists, origin, directives, partial: stopped is .Some(_), broken, syntax_errors }
     if tsx { jsx_pragmas(mut file)? }
+    if p.ast.keeps_tokens { p.ast.tokens = std.mem.take(mut p.toks) }
     p.ast.files.push(move file)
     p.ast.problems.append_move(std.mem.take(mut p.problems))
     p.ast
@@ -268,12 +271,16 @@ pub fn Parser.binding_or(mut p: Parser, code: u32, text: str) -> u32 fails { Syn
                     if !p.comma(at) { break }
                     continue
                 }
-                let name = p.new_name(0, "")
-                if p.eat(.Colon) {
-                    name = p.binding()?
-                    p.late(p.ast.nodes[name].start, p.ast.nodes[name].end, 2566, "A rest element cannot have a property name.")
+                // `...a: b` is refused once it is read.
+                let named = p.peek(1) == Tok.Colon
+                let given: Option<u32> = .None
+                if named {
+                    given = .Some(p.prop_key()?)
+                    p.expect(.Colon, ":")
                 }
-                items.push(p.finish(at, .PatItem { key: .None, name, init: .None, rest: true }))
+                let name = if named { p.binding()? } else { p.new_name(0, "") }
+                let init: Option<u32> = if p.eat(.Eq) { .Some(p.assign()?) } else { .None }
+                items.push(p.finish(at, .PatItem { key: given, name, init, rest: true }))
             } else {
                 let plain = p.can_name(0)
                 let key = p.prop_key()?
@@ -426,12 +433,18 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     }
     if p.at_word("export") {
         if p.export_form()? is .Some(form) {
-            if marks.len() > 0 { p.late(p.toks[from].start, p.toks[from].end, 1120, "An export assignment cannot have modifiers.") }
+            p.no_marks_on_export(from, marks, 1120)
             return form
         }
         p.pos += 1
-        if p.eat_word("default") { return p.export_default(from, move decorators)? }
-        if p.export_statement(from)? is .Some(done) { return done }
+        if p.eat_word("default") {
+            p.no_marks_on_export(from, marks, 1120)
+            return p.export_default(from, move decorators)?
+        }
+        if p.export_statement(from)? is .Some(done) {
+            p.no_marks_on_export(from, marks, 1193)
+            return done
+        }
     }
     let on: Marked = if p.at_class() {
         .Class
@@ -442,7 +455,7 @@ pub fn Parser.modified(mut p: Parser, from: u64, move decorators: Vec<u32>) -> u
     } else {
         .Other
     }
-    p.check_marks(marks, on, (0, 0), false)
+    if !p.no_marks_in_block(marks, on) { p.check_marks(marks, on, (0, 0), false) }
     if on == Marked.Class { return p.class_like(from, move decorators, mods, false)? }
     if !p.at_word("let") && !p.starts_declaration() {
         p.error_behind(1146, "Declaration expected.")
@@ -1013,17 +1026,6 @@ pub fn Parser.args(mut p: Parser) -> Vec<u32> fails { Syntax } {
     out
 }
 
-/// The type arguments of a `new`, when the `<` here is not a comparison.
-priv fn Parser.new_type_args(mut p: Parser) -> Vec<u32> {
-    let start = p.mark()
-    let given = p.value_type_args() ?? []
-    if given.len() > 0 && (p.at(.TplWhole) || p.at(.TplHead)) {
-        p.go_back(start)
-        return []
-    }
-    given
-}
-
 priv fn unary_text(op: UnaryOp) -> str {
     match op {
         .Not => "!"
@@ -1070,6 +1072,12 @@ pub fn Parser.opens_generic(p: Parser) -> bool {
 
 pub fn Parser.postfix(mut p: Parser) -> u32 fails { Syntax } {
     let left = p.primary()?
+    p.postfix_of(left)?
+}
+
+/// What goes on from `first`: `.b`, `[c]`, `(d)`.
+pub fn Parser.postfix_of(mut p: Parser, first: u32) -> u32 fails { Syntax } {
+    let left = first
     loop {
         match p.tok() {
             .Dot => {
@@ -1341,7 +1349,11 @@ pub fn Parser.primary(mut p: Parser) -> u32 fails { Syntax } {
         }
         let callee = p.new_callee()?
         if p.at(.QuestionDot) { p.error(1209, "Invalid optional chain from new expression. Did you mean to call '${p.src[p.ast.nodes[callee].start..p.ast.nodes[callee].end]}()'?") }
-        let type_args = if p.at(.Lt) { p.new_type_args() } else { [] }
+        let type_args: Vec<u32> = []
+        if p.ast.nodes[callee].data is .Applied { expr, type_args: given } {
+            type_args = given.clone()
+            callee = expr
+        }
         let args = if p.at(.LParen) { p.args()? } else { [] }
         return p.finish(from, .New { callee, type_args: move type_args, args: move args })
     }

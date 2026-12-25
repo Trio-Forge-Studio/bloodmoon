@@ -1,0 +1,156 @@
+namespace testing
+
+// A test build is a build of a project of our own, under `node_modules/.cache/bloodmoon`. It extends the
+// user's `tsconfig.json`, and its Rojo project is the user's with the output folder replaced. So their
+// output is never touched, and all a build knows of doing less when little changed holds here too.
+
+/// The project that a test build compiles.
+pub struct Derived {
+    /// Its folder.
+    pub dir: str
+    pub config: str
+    pub rojo: str
+    /// The folder of the user's project, which paths in a report start from.
+    pub home: str
+    /// The user's Rojo project, if there is one.
+    pub routes: Option<str>
+    /// What it is built as. Never a package, whose output has no runtime library.
+    pub kind: str
+}
+
+/// The nearest folder around `dir` that has packages.
+priv fn packages_of(dir: str) -> Option<str> needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        if rojo.is_dir(rojo.join(at, "node_modules")) { return .Some(rojo.join(at, "node_modules")) }
+        let up = rojo.above(at)
+        if up == at || up == "." { return .None }
+        at = up
+    }
+}
+
+/// Whether the project file or one it extends says which files it has.
+priv fn lists_files(c: project.Config) -> bool needs { std.sys.Fs } fails { project.Refused } {
+    for s in c.sources {
+        let v = project.read_json(s)?
+        if v.get_view("include") is .Some(_) || v.get_view("files") is .Some(_) { return true }
+    }
+    false
+}
+
+// JSON is put together as text here.
+
+/// An object of values that are JSON already.
+priv fn object(fields: Vec<(str, str)>) -> str { "{${std.text.join(["${text(f.0)}:${f.1}" for f in fields], ",")}}" }
+
+priv fn text(s: str) -> str { std.json.Value.Str(s.clone()).encode() }
+
+priv fn texts(items: Vec<str>) -> str { "[${std.text.join([text(i) for i in items], ",")}]" }
+
+/// Where paths of the user's Rojo project lead from ours.
+priv struct Moved {
+    /// The folder of their Rojo project.
+    from: str
+    /// Ours, and what stands in it for the output and for the runtime library.
+    dir: str
+    out: str
+    include: str
+}
+
+priv fn Moved.path(m: Moved, given: str) -> str {
+    let at = rojo.join(m.from, given)
+    for pair in [(m.out.clone(), "out"), (m.include.clone(), "include")] {
+        if rojo.key(at) == rojo.key(pair.0) { return pair.1.clone() }
+        if rojo.is_under(at, pair.0) { return rojo.join(pair.1, rojo.relative(pair.0, at)) }
+    }
+    rojo.relative(m.dir, at)
+}
+
+/// A part of the tree of a Rojo project, with its `$path`s led anew.
+priv fn Moved.tree(m: Moved, v: std.json.Value) -> str {
+    let .Object { keys, values } = v else { return v.encode() }
+    let out: Vec<(str, str)> = []
+    for i in 0..keys.len() {
+        if keys[i] != "$$path" {
+            out.push((keys[i].clone(), m.tree(values[i])))
+        } else if values[i].as_str() is .Some(path) {
+            out.push(("$$path", text(m.path(path))))
+        } else if values[i].get_view("optional") is .Some(path) {
+            out.push(("$$path", object([("optional", text(m.path(path.as_str() ?? "")))])))
+        }
+    }
+    object(out)
+}
+
+/// The user's Rojo project for a test build, and what it is built as. That of a library often has only its output, and
+/// no place for the runtime library: then, as without any, it is `plain_game`.
+priv fn Moved.project(m: Moved, given: Option<std.json.Value>, modules: str) -> (str, str) {
+    if given is .Some(v) {
+        let text = m.tree(v)
+        if text.contains(":\"include\"") || text.contains(":\"include/") {
+            let is_game = v.get_view("tree") is .Some(tree) && tree.get_view("$$className") is .Some(class) && class.as_str() == Option<str>.Some("DataModel")
+            return (text, if is_game { "game" } else { "model" })
+        }
+    }
+    (plain_game(modules, m.dir), "game")
+}
+
+/// A game with the packages there are and what the project compiles to.
+priv fn plain_game(modules: str, dir: str) -> str {
+    let packages: Vec<(str, str)> = [("$$className", text("Folder"))]
+    for scope in ["@rbxts", "@rbxts-js", "@flamework"] {
+        packages.push((scope.clone(), object([("$$path", object([("optional", text(rojo.relative(dir, rojo.join(modules, scope))))]))])))
+    }
+    let include = object([("$$path", text("include")), ("node_modules", object(packages))])
+    let shared = object([("$$className", text("ReplicatedStorage")), ("rbxts_include", include), ("TS", object([("$$path", text("out"))]))])
+    object([("name", text("tests")), ("tree", object([("$$className", text("DataModel")), ("ReplicatedStorage", shared)]))])
+}
+
+/// Writes the project that stands for the one `words` name, from the folder `here`.
+pub fn derive(words: Vec<str>, here: str) -> Derived needs { std.sys.Fs } fails { project.Refused, std.sys.IoError } {
+    let cmd = project.command(words, here)?
+    let config = project.find_config(cmd)?
+    let c = project.load(config)?
+    let given = project.options_of(c.rbxts, cmd.given)?
+    let .Some(modules) = packages_of(c.dir) else { fail project.Refused { text: "error bloodmoon: no node_modules around ${c.dir}" } }
+    let dir = rojo.join(modules, ".cache/bloodmoon/test-${std.hash.xxh64(std.bytes.of_str(config), 0)}")
+    let out = c.text("outDir")
+    let options: Vec<(str, str)> = [("outDir", text("out"))]
+    // Of no use here, and a project with declarations is always built in full.
+    for name in ["declaration", "composite", "incremental", "declarationMap"] { options.push((name.clone(), "false")) }
+    let own: Vec<(str, str)> = [("extends", text(config)), ("compilerOptions", object(options))]
+    if !lists_files(c)? {
+        own.push(("include", texts([rojo.join(c.dir, "**/*")])))
+        own.push(("exclude", texts([rojo.join(c.dir, "node_modules"), out.clone()])))
+    }
+    let routes: Option<str> = if given.rojo != "" { .Some(rojo.join(c.dir, given.rojo)) } else if rojo.is_file(rojo.join(c.dir, "test.project.json")) {
+        .Some(rojo.join(c.dir, "test.project.json"))
+    } else {
+        rojo.find_config(c.dir)?.0
+    }
+    let include = if given.include_path != "" { rojo.join(c.dir, given.include_path) } else { rojo.join(c.dir, "include") }
+    let at = Moved { from: if routes is .Some(path) { rojo.parent(path) } else { c.dir.clone() }, dir: dir.clone(), out: out.clone(), include }
+    let (game, kind) = at.project(if routes is .Some(path) { .Some(project.read_json(path)?) } else { .None }, modules)
+    let made = Derived { config: rojo.join(dir, "tsconfig.json"), rojo: rojo.join(dir, "default.project.json"), dir: move dir, home: c.dir.clone(), routes: routes.clone(), kind }
+    project.put_file(made.config, std.bytes.of_str(object(own)))?
+    project.put_file(made.rojo, std.bytes.of_str(game))?
+    made
+}
+
+test "a Rojo project is led to the output of the test build" {
+    let m = Moved { from: "/g", dir: "/g/node_modules/.cache/t", out: "/g/out", include: "/g/include" }
+    assert m.path("out") == "out" && m.path("./out/shared") == "out/shared" && m.path("include") == "include"
+    assert m.path("node_modules/@rbxts") == "../../@rbxts" && m.path("assets/a.rbxm") == "../../../assets/a.rbxm"
+    let was = std.json.Value.parse("{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"b\"}}}")?
+    assert m.tree(was) == "{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"out/a\"},\"B\":{\"$$path\":{\"optional\":\"../../../b\"}}}"
+}
+
+test "a library is tested as a game, and a plugin as the model it is" {
+    let m = Moved { from: "/g", dir: "/g/node_modules/.cache/t", out: "/g/out", include: "/g/include" }
+    let library = m.project(.Some(std.json.Value.parse("{\"name\":\"a\",\"tree\":{\"$$path\":\"out/\"}}")?), "/g/node_modules")
+    assert library.1 == "game" && library.0.contains("\"rbxts_include\":{\"$$path\":\"include\"") && library == m.project(.None, "/g/node_modules")
+    let plugin = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$path\":\"out\",\"include\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
+    assert plugin.1 == "model" && plugin.0.starts_with("{\"tree\":{\"$$path\":\"out\"")
+    let game = m.project(.Some(std.json.Value.parse("{\"tree\":{\"$$className\":\"DataModel\",\"A\":{\"$$path\":\"include\"}}}")?), "/g/node_modules")
+    assert game.1 == "game" && !game.0.contains("rbxts_include")
+}

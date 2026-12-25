@@ -111,8 +111,17 @@ pub fn Checker.is_spreadable(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
 /// `ty` without the properties named by `taken`. A class keeps its methods to itself.
 priv fn Checker.without(mut c: Checker, a: syntax.Ast, node: u32, ty: u32, taken: u32) -> u32 {
     if c.is_generic_object(a, ty) || c.is_generic_index(a, taken) {
-        if taken == NEVER { return ty }
-        return c.omit(a, node, ty, taken)
+        // The methods of a class stay behind as well.
+        let left: Vec<u32> = [taken]
+        for p in c.all_props(a, c.base_bound(a, ty) ?? ty) {
+            if access_of(a, p.decl) != syntax.Access.Public { continue }
+            // TypeScript makes the keys of all of them, which gives the union its order.
+            let key = c.key_type(p)
+            if !spreads(a, p.decl) { left.push(key) }
+        }
+        let keys = c.t.union(left)
+        if keys == NEVER { return ty }
+        return c.omit(a, node, ty, keys)
     }
     let shape = Shape {}
     for p in c.all_props(a, ty) {

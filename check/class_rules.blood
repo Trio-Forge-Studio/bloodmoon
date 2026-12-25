@@ -26,7 +26,8 @@ pub fn Checker.class_rules(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
         if text == "Object" && !mods.declared { c.report(n, 2725, "Class name cannot be 'Object' when targeting ES5 and above with module CommonJS.") }
     }
     for m in members { c.member_marks(a, id, m) }
-    c.duplicates(a, members, is_ambient(a, id))
+    c.duplicates(a, members, is_ambient(a, id), c.is_merged_type(a, sym))
+    c.merged_methods(a, sym, id)
     c.shared_names(a, sym, members)
     if base is .Some(b) {
         c.check_mixin(a, class_label(a, id), sym)
@@ -202,7 +203,7 @@ priv fn Checker.no_class_params(mut c: Checker, a: syntax.Ast, whole: u32, id: u
 // ---- Several of one name ----
 
 /// The body of a member that is a function.
-priv fn body_of(a: syntax.Ast, m: u32) -> Option<u32> {
+fn body_of(a: syntax.Ast, m: u32) -> Option<u32> {
     match a.nodes[m].data {
         .CMethod { func, .. } | .Ctor { func, .. } | .Accessor { func, .. } => if a.nodes[func].data is .Func { body, .. } { body } else { .None }
         _ => .None
@@ -221,7 +222,7 @@ pub fn Checker.full_name(mut c: Checker, a: syntax.Ast, m: u32) -> str {
     if is_static(a, m) { "static $name" } else { name }
 }
 
-priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, declared: bool) {
+priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, declared: bool, merged: bool) {
     let names: Vec<str> = []
     for m in members { names.push(c.full_name(a, m)) }
     for i in 0..members.len() {
@@ -236,7 +237,7 @@ priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, dec
         for j in i..members.len() {
             if names[j] == names[i] && a.nodes[members[j]].data is .CMethod { .. } | .Ctor { .. } { group.push(members[j]) }
         }
-        c.overloaded(a, group, declared)
+        c.overloaded(a, group, declared, merged && !is_static(a, members[i]) && !(a.nodes[members[i]].data is .Ctor { .. }))
     }
     c.repeated(a, members)
     c.private_members(a, members)
@@ -245,10 +246,9 @@ priv fn Checker.duplicates(mut c: Checker, a: syntax.Ast, members: Vec<u32>, dec
     }
 }
 
-priv fn is_optional(a: syntax.Ast, m: u32) -> bool { a.nodes[m].data is .CMethod { opt: true, .. } }
-
-/// Checks the declarations of one method, or of the constructor.
-priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, declared: bool) {
+/// Checks the declarations of one method, or of the constructor. Where the class is `merged` with
+/// an interface, `merged_methods` compares them.
+priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, declared: bool, merged: bool) {
     let whole: Vec<u32> = []
     for m in group {
         if has_code_in(a, m) { whole.push(m) }
@@ -259,13 +259,9 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
             if is_ctor { c.report(m, 2392, "Multiple constructor implementations are not allowed.") } else { c.report(key_of(a, m) ?? m, 2393, "Duplicate function implementation.") }
         }
     }
-    if group.len() == whole.len() || group.len() == 1 { return }
+    if group.len() == whole.len() || group.len() == 1 || merged { return }
     let model = if whole.len() > 0 { whole[0] } else { group[0] }
-    for m in group {
-        if access_of_any(a, m) != access_of_any(a, model) { c.report(key_of(a, m) ?? m, 2385, "Overload signatures must all be public, private or protected.") }
-        if is_optional(a, m) != is_optional(a, model) { c.report(key_of(a, m) ?? m, 2386, "Overload signatures must all be optional or required.") }
-        if is_abstract(a, m) != is_abstract(a, model) { c.report(key_of(a, m) ?? m, 2512, "Overload signatures must all be abstract or non-abstract.") }
-    }
+    for m in group { c.unlike_overload(a, m, model) }
     if whole.len() == 0 || declared { return }
     let mine = c.func_sig(a, whole[0])
     for m in group {
@@ -277,11 +273,11 @@ priv fn Checker.overloaded(mut c: Checker, a: syntax.Ast, group: Vec<u32>, decla
     }
 }
 
-priv fn access_of_any(a: syntax.Ast, m: u32) -> syntax.Access { if a.nodes[m].data is .Ctor { mods, .. } { mods.access } else { access_of(a, m) } }
+fn access_of_any(a: syntax.Ast, m: u32) -> syntax.Access { if a.nodes[m].data is .Ctor { mods, .. } { mods.access } else { access_of(a, m) } }
 
-priv fn Checker.func_sig(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
+fn Checker.func_sig(mut c: Checker, a: syntax.Ast, m: u32) -> u32 {
     match a.nodes[m].data {
-        .CMethod { func, .. } | .Ctor { func, .. } | .Accessor { func, .. } => c.signature(a, func)
+        .CMethod { func, .. } | .MMethod { func, .. } | .Ctor { func, .. } | .Accessor { func, .. } => c.signature(a, func)
         _ => 0
     }
 }
@@ -416,7 +412,7 @@ priv fn Checker.blame_member(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, b
     let wanted = c.read_type(p)
     if c.assignable(a, given, wanted) { return }
     blamed = true
-    c.report(key, 2416, "Property '${if p.key != 0 { c.t.prop_name(p) } else { p.name }}' in type '${c.class_name(a, sym)}' is not assignable to the same property in base type '${c.shown(a, base)}'.${c.beneath(a, given, wanted, true)}")
+    c.report(key, 2416, "Property '${a.text(key)}' in type '${c.class_name(a, sym)}' is not assignable to the same property in base type '${c.shown(a, base)}'.${c.beneath(a, given, wanted, true)}")
 }
 
 /// Why the declaration `have` of the property `name` cannot stand for `want`, given who may use them.

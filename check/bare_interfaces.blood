@@ -1,0 +1,67 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// An interface or a class that adds nothing to the one type it extends: TypeScript compares that
+// type in its place. `interface Fonts extends Partial<Record<Name, Font>> {}` fits an index
+// signature so, as what it extends was not declared as an interface.
+
+/// The type that is compared where `ty` is given: TypeScript's
+/// `getSingleBaseForNonAugmentingSubtype`, all the way up.
+pub fn Checker.compared_base(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let now = ty
+    for _ in 0..100 {
+        let .Some(next) = c.lone_base(a, now) else { break }
+        now = next
+    }
+    now
+}
+
+priv fn Checker.lone_base(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32> {
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return .None }
+    if !(c.b.syms[sym].kind is .Interface | .Class) { return .None }
+    // Type parameters are members too, in TypeScript's tables.
+    if c.params_of(a, sym).len() > 0 { return .None }
+    for d in c.b.syms[sym].decls {
+        match a.nodes[d].data {
+            .Interface { members, .. } => {
+                if members.len() > 0 { return .None }
+            }
+            .Class { members, base, .. } => {
+                if members.any({ m => !is_static(a, m) }) { return .None }
+                // `extends mix(A)` may be more than it says.
+                if base is .Some(from) && a.nodes[from].data is .Extends { expr, .. } && !(a.nodes[expr].data is .Ident(_) | .Member { .. }) { return .None }
+            }
+            _ => {}
+        }
+    }
+    if !c.has_own_this(a, sym, 0) { return .None }
+    let bases = c.bases_of(a, sym, args)
+    if bases.len() == 1 && bases[0] != ty { .Some(bases[0]) } else { .None }
+}
+
+/// Whether TypeScript gives the interface or class `sym` a `this` of its own. One without, made
+/// of nothing but others without, is only ever compared as itself.
+priv fn Checker.has_own_this(mut c: Checker, a: syntax.Ast, sym: u32, depth: u64) -> bool {
+    if depth > 50 || c.formal(a, sym).len() > 0 { return true }
+    for d in c.b.syms[sym].decls.clone() {
+        let .Interface { bases, .. } = a.nodes[d].data else { return true }
+        let named: Set<u32> = Set.new()
+        let this = false
+        let all = false
+        c.uses(a, d, mut named, mut this, mut all)
+        if this { return true }
+        for b in a.list(bases).to_vec() {
+            let up = c.b.of[b]
+            if up == NO_SYM || !(c.b.syms[up].kind is .Interface) || c.has_own_this(a, up, depth + 1) { return true }
+        }
+    }
+    false
+}
+
+/// Whether the members of `ty` count as those of an index signature where types are compared.
+/// What is inferred from it does not ask what it extends.
+pub fn Checker.opens_compared(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let base = c.compared_base(a, ty)
+    c.has_open_index(base)
+}

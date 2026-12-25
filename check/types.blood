@@ -249,6 +249,8 @@ pub const WILD: u32 = 27
 pub struct Types {
     /// Whether an intersection of unions came to more types than TypeScript holds.
     pub crowded: bool
+    /// Set while `K & "a" | K & "b"` is not to be put together to `K` again.
+    pub cuts_stay: bool = false
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
@@ -306,6 +308,8 @@ pub struct Types {
     pub origins: Map<u32, Vec<u32>>
     /// By symbol of a type that showed: the namespaces it is in, as `A.B.`.
     pub homes: Map<u32, str> = Map.new()
+    /// By symbol: the name its file exports it by, when that is another one.
+    pub exported_as: Map<u32, str> = Map.new()
     /// The names of keys in index signatures. The first is for those without.
     pub labels: Vec<str>
     /// By type, as far as it was asked: whether type parameters are in it.
@@ -606,7 +610,7 @@ pub fn Types.is_numeric(t: Types, id: u32) -> bool {
 pub fn Types.is_boolish(t: Types, id: u32) -> bool { t.kinds[id] is .BoolLit { .. } }
 
 pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
-    if ids.len() != 2 { return t.union_of(ids) }
+    if ids.len() != 2 || t.cuts_stay { return t.union_of(ids) }
     let pair = (ids[0], ids[1])
     if t.pairs.lookup(pair) is .Some(known) { return known }
     let whole = t.union_of(ids)
@@ -624,26 +628,33 @@ pub fn Types.union(mut t: Types, ids: Vec<u32>) -> u32 {
 pub fn Types.union_kept(mut t: Types, ids: Vec<u32>) -> u32 {
     let least = t.union(ids)
     if least == ANY || least == UNKNOWN || t.kinds[least] is .Any { return least }
-    let flat: Vec<u32> = []
-    for id in ids {
-        for p in t.parts(id) {
-            if !flat.contains(p) { flat.push(p) }
-        }
-    }
+    let flat = t.distinct_parts(ids)
     if flat.len() == t.parts(least).len() { return least }
-    flat.sort()
     let key = list_key("u:", flat)
     t.intern(move key, .Union(move flat))
 }
 
-priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
+/// The parts of `ids`, each once and in order of their numbers. Unions multiplied out have
+/// thousands of parts, too many to look for each in all those before it.
+pub fn Types.distinct_parts(t: Types, ids: Vec<u32>) -> Vec<u32> {
     let flat: Vec<u32> = []
-    let any: u32 = NEVER
     for id in ids {
-        for p in t.parts(id) {
-            if t.kinds[p] is .Any { any = if any == NEVER || any == p { p } else { ANY } }
-            if !flat.contains(p) { flat.push(p) }
+        match t.kinds[id] {
+            .Union(items) => flat.append_copy(items)
+            .Never => {}
+            _ => flat.push(id)
         }
+    }
+    flat.sort()
+    flat.dedup()
+    flat
+}
+
+priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
+    let flat = t.distinct_parts(ids)
+    let any: u32 = NEVER
+    for p in flat {
+        if t.kinds[p] is .Any { any = if any == NEVER || any == p { p } else { ANY } }
     }
     if any != NEVER { return if flat.len() == 1 { any } else if flat.contains(WILD) { WILD } else { ANY } }
     if flat.contains(UNKNOWN) { return UNKNOWN }
@@ -667,7 +678,7 @@ priv fn Types.union_of(mut t: Types, ids: Vec<u32>) -> u32 {
         }
         if !drop { kept.push(p) }
     }
-    t.join_covered(mut kept)
+    if !t.cuts_stay { t.join_covered(mut kept) }
     if kept.len() == 0 { return NEVER }
     if kept.len() == 1 { return kept[0] }
     // Fresh or not, both booleans together are `boolean`.
@@ -727,10 +738,16 @@ priv fn Types.bound_parts(t: Types, id: u32, mut out: Vec<u32>, depth: u64) -> b
     true
 }
 
-/// Whether `ids` also holds the regular form of the fresh literal `id`.
+/// Whether `ids`, in order, also holds the regular form of the fresh literal `id`.
 pub fn Types.repeats(t: Types, ids: Vec<u32>, id: u32) -> bool {
     let plain = t.regular_part(id)
-    plain != id && ids.contains(plain)
+    plain != id && sorted_has(ids, plain)
+}
+
+/// Whether the sorted list `xs` holds `x`.
+pub fn sorted_has(xs: Vec<u32>, x: u32) -> bool {
+    let _ = xs.binary_search(x) catch { NotFound { .. } => { return false } }
+    true
 }
 
 /// The regular form of a literal, which must already exist unless it is a boolean.

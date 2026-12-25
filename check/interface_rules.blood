@@ -6,7 +6,7 @@ namespace check
 // that its properties fit its index signatures.
 
 /// The key a member of an interface, an object type or a class is declared by.
-priv fn declared_key(a: syntax.Ast, m: u32) -> Option<u32> {
+fn declared_key(a: syntax.Ast, m: u32) -> Option<u32> {
     match a.nodes[m].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } => .Some(key)
         .Param { name, .. } => .Some(name)
@@ -25,6 +25,8 @@ pub fn Checker.interface_rules(mut c: Checker, a: syntax.Ast, id: u32, name: u32
     let round = c.goes_round(a, sym, name)
     if first && !round && c.extends_right(a, sym, name) { c.check_indexes(a, id, sym, c.instance_of(a, sym)) }
     c.check_bases(a, sym)
+    if !c.is_merged_type(a, sym) { c.optional_alike(a, members) }
+    c.merged_methods(a, sym, id)
     c.twice_written(a, members)
     for m in members { c.untyped_setter(a, members, m) }
     c.same_everywhere(a, sym, members)
@@ -36,6 +38,7 @@ pub fn Checker.object_type_rules(mut c: Checker, a: syntax.Ast, id: u32, members
     let ty = c.type_node(a, id)
     let .Ref { sym, .. } = c.t.kinds[ty] else { return }
     c.check_indexes(a, id, sym, ty)
+    c.optional_alike(a, members)
     c.twice_written(a, members)
     for m in members { c.untyped_setter(a, members, m) }
     c.same_everywhere(a, sym, members)
@@ -264,7 +267,6 @@ priv fn Checker.optional_alike(mut c: Checker, a: syntax.Ast, members: Vec<u32>)
 
 /// Reports the properties one declaration writes twice.
 priv fn Checker.twice_written(mut c: Checker, a: syntax.Ast, members: Vec<u32>) {
-    c.optional_alike(a, members)
     let seen: Map<str, u32> = Map.new()
     for m in members {
         let .MField { key, .. } = a.nodes[m].data else { continue }
@@ -279,7 +281,7 @@ priv fn Checker.twice_written(mut c: Checker, a: syntax.Ast, members: Vec<u32>) 
 }
 
 /// Whether the member `m` may add to what `old` declares.
-priv fn may_join(a: syntax.Ast, old: u32, m: u32) -> bool {
+fn may_join(a: syntax.Ast, old: u32, m: u32) -> bool {
     match a.nodes[m].data {
         .MMethod { .. } => a.nodes[old].data is .MMethod { .. } | .CMethod { .. }
         .MAccessor { is_get, .. } => a.nodes[old].data is .MAccessor { is_get: other, .. } && other != is_get
@@ -330,7 +332,7 @@ priv fn Checker.same_everywhere(mut c: Checker, a: syntax.Ast, sym: u32, members
         }
         // Only what `readonly` says counts: a getter alone is none.
         let fixed = p.readonly && !(a.nodes[model].data is .MAccessor { .. } | .Accessor { .. })
-        if p.opt != opt || fixed != readonly || !(access_of(a, model) is .Public) {
+        if is_marked(a, model) != opt || fixed != readonly || !(access_of(a, model) is .Public) {
             c.unlike(a, key)
             // Nothing else looks at the side of the class.
             if a.nodes[model].data is .CField { key: other, .. } { c.unlike(a, other) }
@@ -393,6 +395,7 @@ priv fn Checker.twice_indexed(mut c: Checker, a: syntax.Ast, nodes: Vec<u32>) {
     let found: Map<u32, Vec<u32>> = Map.new()
     for n in nodes {
         let .MIndex { key, .. } = a.nodes[n].data else { continue }
+        if a.is_absent_type(key) { continue }
         for k in c.t.parts(c.type_node(a, key)) {
             let all = found.lookup(k) ?? []
             all.push(n)
@@ -418,7 +421,7 @@ priv fn Checker.own_index(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, by: 
     if a.nodes[id].data is .Class { members, .. } { nodes.append_copy(members) }
     for n in nodes {
         let .MIndex { key, .. } = a.nodes[n].data else { continue }
-        if is_static(a, n) { continue }
+        if is_static(a, n) || a.is_absent_type(key) { continue }
         if c.t.parts(c.type_node(a, key)).contains(by) { return .Some(n) }
     }
     .None

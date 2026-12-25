@@ -1,0 +1,115 @@
+namespace bloodmoon
+
+// Each statement of interest names the line it is on, and `--markLines` has to say the same of its
+// Luau, whatever the transformers put in, moved or took away above it.
+const LINED: str = "// Before everything.
+
+import { OnStart, Service } from \"@flamework/core\";
+import { $$dbg, $$print } from \"rbxts-transform-debug\";
+import { guard, id } from \"../shared/macros\";
+
+export interface Order {
+	name: string;
+	count?: number;
+}
+
+print(\"line 12\", id<
+	Order
+>());
+print(\"line 15\");
+
+// Before the class.
+@Service({
+	order: 1,
+})
+export class Shop implements OnStart {
+	public onStart() {
+		print(\"line 23\");
+		$$print(\"line 24\");
+		const isOrder = guard<Order>();
+		print(\"line 26\", isOrder);
+	}
+}
+
+// Before what the next one puts in: a function of several lines.
+print(\"line 31\", $$dbg(
+	1,
+));
+print(\"line 34\");
+for (const word of [\"a\"]) {
+	// Within a statement.
+	print(\"line 37\", id<Shop>(), word);
+}
+print(\"line 39\");
+"
+
+/// The numbers that `code` has after `line `, each with that of the mark it comes after.
+priv fn told_lines(code: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let marked: u64 = 0
+    for line in code.lines() {
+        let text = line.trim()
+        if text.starts_with("--${lower.MARK}") { marked = number_at(text, lower.MARK.len() + 2) }
+        if (try text.find("\"line ")) is .Ok(at) { out.push((number_at(text, at + 6), marked)) }
+    }
+    out
+}
+
+priv fn number_at(text: str, from: u64) -> u64 {
+    let to = from
+    while to < text.len() && text.byte(to) >= '0' && text.byte(to) <= '9' { to += 1 }
+    std.num.parse_u64(text[from..to]) ?? 0
+}
+
+priv fn made_of(done: Outcome, path: str) -> str {
+    for f in done.made {
+        if f.0 == path { return f.1.clone() }
+    }
+    ""
+}
+
+priv fn lined_project() -> Fixture needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, NotInstalled } {
+    Fixture { files: listing("golden/projects/debug_flamework/project")?, args: "", shared: installed()? }
+}
+
+test "a line is that of the source, also after Flamework and rbxts-transform-debug" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fixture = lined_project()?
+        let plain = fixture.build([("src/server/lined.ts", LINED)])?
+        assert plain.wrong == ""
+        let done = fixture.build([("src/server/lined.ts", LINED), ("args.txt", "--markLines")])?
+        assert done.wrong == ""
+        let code = made_of(done, "out/server/lined.luau")
+        let told = told_lines(code)
+        assert told == [(n, n) for n in [12u64, 15, 23, 24, 26, 31, 34, 37, 39]]
+        // What was put in for a statement is on the line of that statement.
+        assert code.contains("--${lower.MARK}31\nlocal debug_1 = ")
+        assert unmarked(code) == made_of(plain, "out/server/lined.luau")
+    }
+}
+
+test "a line is that of the source after rbxts-transform-debug alone" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let fixture = lined_project()?
+        let options = "{ \"extends\": \"./tsconfig.base.json\", \"compilerOptions\": { \"rootDir\": \"src\", \"outDir\": \"out\", \"plugins\": [{ \"transform\": \"rbxts-transform-debug\" }] } }"
+        let text = "import { $$dbg, $$print } from \"rbxts-transform-debug\";\n\n$$print(\"line 3\", $$dbg(\n\t1));\n$$print(\"line 5\");\n"
+        let done = fixture.build([("tsconfig.json", options), ("src/server/lined.ts", text), ("args.txt", "--markLines")])?
+        assert done.wrong == ""
+        assert told_lines(made_of(done, "out/server/lined.luau")) == [(3u64, 3u64), (5, 5)]
+    }
+}
+
+test "a file whose lines move is made again, also when a transformer makes the same text of it" {
+    let fixture = provide { std.sys.Host } { lined_project()? }
+    provide { std.sys.MemFs, std.sys.Env.Empty, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        assert fixture.build_in("/work/project", [])?.wrong == ""
+        let cmd = project.command(["--markLines"], "/work/project")?
+        let held = project.Held { given: .Some(fixture.shared.clone()), is_partial: true }
+        // The text of a macro before its value is not kept.
+        for step in [("", 3u64), ("\n", 4), ("\n\n", 5)] {
+            put("/work/project/src/server/lined.ts", "import { $$dbg } from \"rbxts-transform-debug\";\n$$dbg(${step.0}1);\nprint(\"line 3\");\n")?
+            let _ = project.build_with(cmd, mut held)?
+            assert told_lines(std.sys.Fs.read_text("/work/project/out/server/lined.luau")?) == [(3u64, step.1)]
+        }
+    }
+}

@@ -6,7 +6,7 @@ function a<T>(o: T, k: keyof T) { return k in o; }
 // ---
 function b<T>(o: T & {}) { return "a" in o; }
 // ---
-function c(o: unknown) { return o && "a" in o; } // missed: `unknown` that was tested is not told apart from a written `{}` yet
+function c(o: unknown) { return o && "a" in o; }
 // ---
 function d(o: {}) { return "a" in o; }
 // ---
@@ -28,7 +28,7 @@ function l(o: string | { a: 1 }, k: { b: 1 }) { return k in o; }
 // ---
 function m(o: {} | undefined) { return o && "a" in o; }
 // ---
-function n(o: unknown) { if (o !== undefined) return "a" in o; } // differs: `unknown` that was tested is not told apart from a written `{}` yet
+function n(o: unknown) { if (o !== undefined) return "a" in o; }
 // ---
 type Many<T> = T & { _many: T }; type R1<T> = [T] extends [string] ? ["a", 1] : [T] extends [Set<infer V>] ? ["set", R1<V>] : ["b", 2]; function a<T>(m: Many<R1<T>>) { const x: { q: 1 } = m[1]; }
 // ---

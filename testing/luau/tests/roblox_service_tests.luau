@@ -1,0 +1,352 @@
+-- HttpService, Players, Humanoid, input, tweens, render steps, and deferred signals.
+
+local help = require("./roblox_world")
+
+local same, near, list, raises, run, world = help.same, help.near, help.list, help.raises, help.run, help.world
+local tests = {}
+
+tests["the place was never published"] = function()
+	local game = world().env.game
+	same(game.PlaceId, 0)
+	same(game.GameId, 0)
+	same(game.JobId, "")
+end
+
+-- HttpService -----------------------------------------------------------------------------------------------------
+
+tests["a GUID has the form of version 4 and comes once"] = function()
+	local http = world().env.game:GetService("HttpService")
+	local bare, form = http:GenerateGUID(false), "%x%x%x%x"
+	local wanted = `^{form}{form}%-{form}%-4%x%x%x%-[89ab]%x%x%x%-{form}{form}{form}$`
+	same(string.match(bare, wanted), bare)
+	same(string.lower(bare), bare)
+	same(#http:GenerateGUID(), 38)
+	same(string.sub(http:GenerateGUID(true), 1, 1), "\{")
+	same(http:GenerateGUID(false) ~= bare, true)
+	-- The next run of the tests has the same.
+	same(world().env.game:GetService("HttpService"):GenerateGUID(false), bare)
+end
+
+tests["JSON goes there and back"] = function()
+	local http = world().env.game:GetService("HttpService")
+	same(http:JSONEncode({ 1, "a\n", true }), '[1,"a\\n",true]')
+	same(http:JSONEncode({}), "[]")
+	same(http:JSONEncode({ a = { b = 1.5 } }), '{"a":{"b":1.5}}')
+	local back = http:JSONDecode('{"a":[1,null,3],"b":"\\u00e9","c":-1e2}')
+	same(back.a[3], 3)
+	same(back.b, "é")
+	same(back.c, -100)
+	raises(function()
+		http:JSONDecode("{")
+	end, "Can't parse JSON")
+	raises(function()
+		local loop: any = {}
+		loop.loop = loop
+		http:JSONEncode(loop)
+	end, "cyclic")
+end
+
+tests["UrlEncode is that of the documentation"] = function()
+	same(
+		world().env.game:GetService("HttpService"):UrlEncode("https://www.roblox.com/discover#/"),
+		"https%3A%2F%2Fwww%2Eroblox%2Ecom%2Fdiscover%23%2F"
+	)
+end
+
+tests["nothing goes to the network"] = function()
+	raises(function()
+		world().env.game:GetService("HttpService"):GetAsync("x")
+	end, "HttpService:GetAsync does not exist in bloodmoon test")
+end
+
+-- Players ---------------------------------------------------------------------------------------------------------
+
+tests["a server has the players the test adds"] = function()
+	local w = world()
+	local service, seen = w.env.game:GetService("Players"), {}
+	same(service.LocalPlayer, nil)
+	same(#service:GetPlayers(), 0)
+	service.PlayerAdded:Connect(function(player)
+		table.insert(seen, `+{player}{player.Parent}`)
+	end)
+	service.PlayerRemoving:Connect(function(player)
+		table.insert(seen, `-{player}{player.Parent}`)
+	end)
+	local ann = w.add_player("Ann", 12)
+	w.add_player("Bob")
+	list(service:GetPlayers(), "Ann Bob")
+	same(service.NumPlayers, 2)
+	same(service:GetPlayerByUserId(12), ann)
+	same(service:GetPlayerByUserId(13), nil)
+	same(ann.DisplayName, "Ann")
+	same(ann.PlayerGui.ClassName, "PlayerGui")
+	ann:Kick("no")
+	list(service:GetPlayers(), "Bob")
+	list(seen, "+AnnPlayers +BobPlayers -AnnPlayers")
+end
+
+tests["a client is itself a player"] = function()
+	local service = world(true).env.game:GetService("Players")
+	same(service.LocalPlayer.Name, "Player1")
+	same(service:GetPlayers()[1], service.LocalPlayer)
+	same(service.LocalPlayer:WaitForChild("PlayerScripts").ClassName, "PlayerScripts")
+	same(service.LocalPlayer.Character, nil)
+end
+
+tests["a character comes and goes"] = function()
+	local w = world()
+	local player, seen, model = w.add_player("Ann"), {}, w.env.Instance.new("Model")
+	player.CharacterAdded:Connect(function(it)
+		table.insert(seen, `+{it}`)
+	end)
+	player.CharacterRemoving:Connect(function(it)
+		table.insert(seen, `-{it}`)
+	end)
+	player.Character = model
+	same(w.env.game:GetService("Players"):GetPlayerFromCharacter(model), player)
+	player.Character = nil
+	list(seen, "+Model -Model")
+end
+
+tests["FireClient takes a player"] = function()
+	local w = world()
+	w.env.Instance.new("RemoteEvent"):FireClient(w.add_player("Ann"), 1)
+end
+
+tests["a humanoid loses its health"] = function()
+	local env = world().env
+	local model, seen = env.Instance.new("Model"), {}
+	local human = env.Instance.new("Humanoid")
+	human.Parent, model.Parent = model, env.workspace
+	human.HealthChanged:Connect(function(now)
+		table.insert(seen, now)
+	end)
+	same(human.Health, 100)
+	human:TakeDamage(30)
+	human.Health = 500
+	human.Health = -5
+	human.Health = 10
+	human.Health = 0
+	list(seen, "70 100 0 10 0")
+end
+
+-- Input -----------------------------------------------------------------------------------------------------------
+
+tests["nobody touches the mouse until the test says so"] = function()
+	local w = world(true)
+	local input, seen = w.env.game:GetService("UserInputService"), {}
+	same(input:IsKeyDown(w.env.Enum.KeyCode.A), false)
+	same(input:GetMouseLocation(), w.env.Vector2.zero)
+	same(input.KeyboardEnabled, true)
+	same(input.TouchEnabled, false)
+	input.InputBegan:Connect(function(object, taken)
+		table.insert(seen, `{object.KeyCode.Name} {taken}`)
+	end)
+	local key = w.create("InputObject")
+	key.KeyCode = w.env.Enum.KeyCode.A
+	w.fire(input, "InputBegan", key, false)
+	list(seen, "A false")
+	raises(function()
+		w.fire(input, "IsKeyDown")
+	end, "IsKeyDown is not an event")
+	raises(function()
+		input:GetDeviceRotation()
+	end, "UserInputService:GetDeviceRotation does not exist in bloodmoon test")
+end
+
+tests["an item of an enum answers to its old name"] = function()
+	local enum = world().env.Enum
+	same(enum.KeyCode.Unknown, enum.KeyCode.None)
+	same(enum.KeyCode.Unknown.Name, "None")
+end
+
+-- Tweens ----------------------------------------------------------------------------------------------------------
+
+tests["GetValue has the usual curves"] = function()
+	local env = world().env
+	local service, styles, ways = env.game:GetService("TweenService"), env.Enum.EasingStyle, env.Enum.EasingDirection
+	near(service:GetValue(0.5, styles.Linear, ways.In), 0.5)
+	near(service:GetValue(0.5, styles.Quad, ways.In), 0.25)
+	near(service:GetValue(0.5, styles.Quad, ways.Out), 0.75)
+	near(service:GetValue(0.25, styles.Quad, ways.InOut), 0.125)
+	near(service:GetValue(0.5, styles.Sine, ways.In), 1 - math.sqrt(0.5))
+	near(service:GetValue(0.5, styles.Bounce, ways.Out), 0.765625)
+	for _, style in styles:GetEnumItems() do
+		if style.Name ~= "Bezier" and style.Name ~= "Spring" then
+			for _, way in ways:GetEnumItems() do
+				same(service:GetValue(-1, style, way), 0)
+				same(service:GetValue(2, style, way), 1)
+				-- No jump at the ends or in the middle.
+				near(service:GetValue(1e-6, style, way), 0, 2e-3)
+				near(service:GetValue(1 - 1e-6, style, way), 1, 2e-3)
+				near(service:GetValue(0.499999, style, way), service:GetValue(0.500001, style, way), 3e-3)
+			end
+		end
+	end
+end
+
+tests["a tween goes to its goal with the clock"] = function()
+	local w = world()
+	local env = w.env
+	local part, seen = env.Instance.new("Part"), {}
+	local info = env.TweenInfo.new(1, env.Enum.EasingStyle.Linear)
+	local tween = env.game:GetService("TweenService"):Create(part, info, { Transparency = 1 })
+	tween.Completed:Connect(function(state)
+		table.insert(seen, state.Name)
+	end)
+	same(tween.PlaybackState.Name, "Begin")
+	same(
+		run(w, function()
+			tween:Play()
+			same(tween.PlaybackState.Name, "Playing")
+			env.task.wait(0.5)
+			near(part.Transparency, 0.5, 1e-4)
+			tween.Completed:Wait()
+			near(env.time(), 1, 1e-6)
+		end),
+		"done"
+	)
+	same(part.Transparency, 1)
+	same(tween.PlaybackState.Name, "Completed")
+	list(seen, "Completed")
+end
+
+tests["it pauses, goes on, and cancels"] = function()
+	local w = world()
+	local env = w.env
+	local part, seen = env.Instance.new("Part"), {}
+	local info = env.TweenInfo.new(1, env.Enum.EasingStyle.Linear)
+	local tween = env.game:GetService("TweenService"):Create(part, info, { Transparency = 1 })
+	tween.Completed:Connect(function(state)
+		table.insert(seen, state.Name)
+	end)
+	run(w, function()
+		tween:Play()
+		env.task.wait(0.5)
+		tween:Pause()
+		env.task.wait(3)
+		near(part.Transparency, 0.5, 1e-4)
+		tween:Play()
+		env.task.wait(0.25)
+		near(part.Transparency, 0.75, 1e-4)
+		tween:Cancel()
+		env.task.wait(1)
+		near(part.Transparency, 0.75, 1e-4)
+	end)
+	list(seen, "Cancelled")
+end
+
+tests["repeats and turns back"] = function()
+	local w = world()
+	local env = w.env
+	local part = env.Instance.new("Part")
+	local info = env.TweenInfo.new(1, env.Enum.EasingStyle.Linear, env.Enum.EasingDirection.In, 1, true)
+	local tween = env.game:GetService("TweenService"):Create(part, info, { Position = env.Vector3.new(8, 0, 0) })
+	run(w, function()
+		tween:Play()
+		env.task.wait(1.5)
+		near(part.Position.X, 4, 1e-3)
+		env.task.wait(1)
+		near(part.Position.X, 4, 1e-3)
+		tween.Completed:Wait()
+		near(env.time(), 4, 1e-6)
+	end)
+	same(part.Position.X, 0)
+end
+
+tests["the later tween of a property takes it"] = function()
+	local w = world()
+	local env = w.env
+	local part, service, info = env.Instance.new("Part"), env.game:GetService("TweenService"), env.TweenInfo.new(1)
+	local first = service:Create(part, info, { Transparency = 1 })
+	local other = service:Create(part, info, { Reflectance = 1 })
+	first:Play()
+	other:Play()
+	service:Create(part, info, { Transparency = 0.5 }):Play()
+	same(first.PlaybackState.Name, "Cancelled")
+	same(other.PlaybackState.Name, "Playing")
+end
+
+tests["a tween without end is no reason to wait"] = function()
+	local w = world()
+	local env = w.env
+	local info = env.TweenInfo.new(1, "Linear", "In", -1)
+	env.game:GetService("TweenService"):Create(env.Instance.new("Part"), info, { Transparency = 1 }):Play()
+	same(
+		run(w, function()
+			coroutine.yield()
+		end, 5),
+		"stuck"
+	)
+end
+
+tests["Create refuses what cannot be"] = function()
+	local env = world().env
+	local service, info, part = env.game:GetService("TweenService"), env.TweenInfo.new(1), env.Instance.new("Part")
+	raises(function()
+		service:Create(part, info, { Nothing = 1 })
+	end, "TweenService:Create no property named 'Nothing' for object 'Part'")
+	raises(function()
+		service:Create(part, info, { Position = 1 })
+	end, "TweenService:Create property named 'Position' cannot be tweened due to type mismatch (property is a 'Vector3', but given type is 'number')")
+end
+
+-- Render steps ----------------------------------------------------------------------------------------------------
+
+tests["render steps go by priority, before PreRender"] = function()
+	local w = world(true)
+	local service, seen = w.env.game:GetService("RunService"), {}
+	local function say(text)
+		return function()
+			table.insert(seen, text)
+		end
+	end
+	service.PreRender:Connect(say("event"))
+	service:BindToRenderStep("late", 300, say("late"))
+	service:BindToRenderStep("early", w.env.Enum.RenderPriority.Input, say("early"))
+	run(w, function()
+		service.Heartbeat:Wait()
+		service:UnbindFromRenderStep("late")
+		service:UnbindFromRenderStep("nobody")
+		service.Heartbeat:Wait()
+	end)
+	list(seen, "early late event early event")
+	raises(function()
+		world().env.game:GetService("RunService"):BindToRenderStep("x", 1, print)
+	end, "BindToRenderStep can only be called from the client")
+end
+
+-- Deferred signals ------------------------------------------------------------------------------------------------
+
+tests["a deferred world calls later"] = function()
+	for behavior, wanted in { Immediate = "heard fired", Deferred = "fired heard" } do
+		local w = world(false, { signal_behavior = behavior })
+		local event, seen = w.env.Instance.new("BindableEvent"), {}
+		event.Event:Connect(function()
+			table.insert(seen, "heard")
+		end)
+		run(w, function()
+			event:Fire()
+			table.insert(seen, "fired")
+			w.env.task.wait()
+		end)
+		list(seen, wanted)
+	end
+end
+
+tests["a remote keeps its early words in a deferred world too"] = function()
+	local w = world(false, { is_client = true, signal_behavior = "Deferred" })
+	local event, seen = w.env.Instance.new("RemoteEvent"), {}
+	run(w, function()
+		event:FireServer("early")
+		w.env.task.wait()
+		event.OnServerEvent:Connect(function(_, text)
+			table.insert(seen, text)
+		end)
+		event:FireServer("late")
+		w.env.task.wait()
+	end)
+	list(seen, "early late")
+end
+
+return tests

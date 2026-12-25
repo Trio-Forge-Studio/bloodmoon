@@ -168,8 +168,8 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
     }
     let judged = from == BOOL || c.t.is_primitive(from) || c.t.is_object(from) || c.t.kinds[from] is .Inter(_)
     if !part && judged && c.r.told != Rel.Compare && !(c.is_fresh(from) && c.excess_prop(a, .Assign, from, to) is .Some(_)) && (c.t.is_object(to) || c.t.kinds[to] is .Inter(_)) && c.nothing_shared(a, from, to) {
-        let given = c.shown_near(a, from)
-        let wanted = c.shown_near(a, to)
+        let given = c.shown_near(a, c.compared_base(a, from))
+        let wanted = c.shown_near(a, c.compared_base(a, to))
         let calls = c.calls_of(a, from)
         if calls.len() > 0 && c.fits_told(a, c.ret_of(a, calls[0]), to) { return c.add_line(a, mut say, 2560, "Value of type '$given' has no properties in common with type '$wanted'. Did you mean to call it?") }
         return c.add_line(a, mut say, 2559, "Type '$given' has no properties in common with type '$wanted'.")
@@ -183,7 +183,7 @@ priv fn Checker.tell(mut c: Checker, a: syntax.Ast, mut say: Say, given: u32, wa
             // The pair has its own message all the same.
             say.hide -= 1
         } else {
-            c.tell_inside(a, mut say, from, to)
+            c.tell_inside(a, mut say, c.compared_base(a, from), c.compared_base(a, to))
         }
     }
     say.depth -= 1
@@ -297,7 +297,11 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     if target is .Keyof(of) {
         // By what the type is bounded by, whose keys are listed one by one.
         if source is .Keyof(_) { return }
-        if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN { c.tell(a, mut say, from, c.keyof_now(a, limit), 2322) }
+        if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
+            // `S extends { [K in keyof S]: string }` has the keys of `S`.
+            let keys = c.keyof_now(a, limit)
+            if keys != to { c.tell(a, mut say, from, keys, 2322) }
+        }
         return
     }
     if target is .Union(_) {
@@ -434,13 +438,16 @@ priv fn Checker.tell_args(mut c: Checker, a: syntax.Ast, mut say: Say, args: Vec
     }
 }
 
+/// Whether `key` is a string in brackets.
+priv fn has_text(a: syntax.Ast, key: u32) -> bool { a.nodes[key].data is .Computed(e) && a.nodes[e].data is .Str(_) }
+
 /// The name of a property in a message: with its quotes, when its declaration has any.
 priv fn Checker.said_name(c: Checker, a: syntax.Ast, p: Prop) -> str {
     let key: Option<u32> = match a.nodes[p.decl].data {
         .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .Prop { key, .. } | .MethodDef { key, .. } => .Some(key)
         _ => .None
     }
-    if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_))) { a.text(k) } else { c.t.prop_name(p) }
+    if key is .Some(k) && (a.nodes[k].data is .Str(_) || (p.key != 0 && a.nodes[k].data is .Computed(_)) || has_text(a, k)) { a.text(k) } else { c.t.prop_name(p) }
 }
 
 /// Says which properties are missing. Whether any is.

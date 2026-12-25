@@ -307,7 +307,10 @@ pub fn Checker.symbol_named(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, na
         return ANY
     }
     if c.b.syms[sym].kind is .Enum | .ConstEnum | .EnumMember {
-        if given.len() > 0 { c.report(id, 2315, "Type '$name' is not generic.") }
+        if given.len() > 0 {
+            c.report(id, 2315, "Type '$name' is not generic.")
+            return ANY
+        }
         return if c.b.syms[sym].kind is .EnumMember { c.t.regular(c.enum_member_type(a, sym)) } else { c.enum_type(a, sym) }
     }
     let params = c.params_of(a, sym)
@@ -479,6 +482,7 @@ pub fn Checker.declare_names(mut c: Checker, a: syntax.Ast, root: u32) {
 /// Checks a declaration: its names get their types, and its value must fit the one written.
 pub fn Checker.declaration(mut c: Checker, a: syntax.Ast, id: u32) {
     if !c.declared.contains(id) { c.declare_names(a, id) }
+    c.read_skimmed(a, id)
     let .Decl { name, ty: .Some(_), init: .Some(e), .. } = a.nodes[id].data else { return }
     let declared = c.node_ty[name]
     let given = c.expr(a, e, .Some(declared))
@@ -648,6 +652,7 @@ pub fn Checker.statement(mut c: Checker, a: syntax.Ast, id: u32) {
             }
             c.check_sent(a, expr, there, 2763)
             if a.nodes[init].data is .Var { .. } {
+                c.no_key_pattern(a, id)
                 c.statement(a, init)
             } else {
                 c.assign_part(a, init, init, .None, elem, .None)
@@ -698,8 +703,8 @@ pub fn Checker.switch_statement(mut c: Checker, a: syntax.Ast, expr: u32, cases:
         if cond is .Some(e) {
             let ty = c.expr(a, e, .None)
             if !is_undefined(ty) && ty != NULL && !c.related(a, .Compare, subject, ty) && !c.related(a, .Compare, ty, subject) {
-                let why = c.explain_compared(a, ty, subject, 2678)
-                c.report(e, 2678, why.1.clone())
+                let why = c.explain_compared(a, ty, subject, 2322)
+                c.report(e, why.0, why.1.clone())
             }
         }
         c.statements(a, stmts)
@@ -983,6 +988,7 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
             }
             return UNDEFINED
         }
+        if c.shared_item(a, base, text) is .Some(ty) { return c.maybe_at(a, id, ty) }
         if c.t.is_union(base) && c.all_tuples(base) {
             return c.item_of_any(a, base, index, text)
         }
@@ -1316,6 +1322,13 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
                 return false
             }
+            if a.nodes[target].data is .Member { object, .. } {
+                let base = c.non_null(c.node_ty[object])
+                if c.t.is_union(base) && c.mixed_member(a, base, name) is .Some(p) && p.readonly {
+                    c.report_name(a, target, 2540, "Cannot assign to '$name' because it is a read-only property.")
+                    return false
+                }
+            }
             return c.signature_writable(a, target)
         }
         .Index { object, .. } => {
@@ -1329,9 +1342,7 @@ pub fn Checker.writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
                 return false
             }
             if !c.signature_writable(a, target) { return false }
-            let quiet = c.diags.len()
-            c.index_writable(a, target)
-            return c.diags.len() == quiet
+            return c.index_writable(a, target)
         }
         _ => {}
     }

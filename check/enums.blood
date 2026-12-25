@@ -349,6 +349,21 @@ priv fn shown_member(owner: str, name: str) -> str {
     if plain { "$owner.$name" } else { "(typeof $owner)[${quoted(name)}]" }
 }
 
+/// The name a member's type has in its enum: `A` for `E.A`.
+pub fn Checker.name_in_enum(c: Checker, a: syntax.Ast, ty: u32) -> Option<str> {
+    let .EnumLit { owner, member, .. } = c.t.kinds[ty] else { return .None }
+    let whole = c.b.syms[owner].name.clone()
+    for d in c.b.syms[owner].decls {
+        let .Enum { members, .. } = a.nodes[d].data else { continue }
+        for m in members {
+            let .EnumMember { key, .. } = a.nodes[m].data else { continue }
+            let sym = c.b.of[key]
+            if sym != NO_SYM && shown_member(whole, c.b.syms[sym].name) == member { return .Some(c.b.syms[sym].name.clone()) }
+        }
+    }
+    .None
+}
+
 /// The type of a member read as a value.
 pub fn Checker.enum_member_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     let owner = c.b.of[a.children(enum_of(a, c.b.syms[sym].decls[0]))[0]]
@@ -477,7 +492,10 @@ pub fn Checker.check_enum(mut c: Checker, a: syntax.Ast, id: u32) {
         let given = c.expr(a, value, .None)
         if is_const_enum(a, id) || is_ambient(a, m) || !(c.enum_value(a, m) is .Unknown) { continue }
         if !c.assignable(a, given, NUM) {
-            c.report(value, 18033, "Type '${c.shown(a, c.base_literal(given))}' is not assignable to type 'number' as required for computed enum member values.")
+            let base = c.base_literal(given)
+            let why = c.explain(a, base, NUM, 2322).1
+            let more = why.find("\n") ?? why.len()
+            c.report(value, 18033, "Type '${c.shown(a, base)}' is not assignable to type 'number' as required for computed enum member values.${why[more..]}")
         }
     }
     // Only one declaration of a merged enum may count from 0.

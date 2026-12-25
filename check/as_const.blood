@@ -39,13 +39,15 @@ pub fn seal(mut shape: Shape, constant: bool) {
     shape.readonly_str = constant
 }
 
-/// The type of the key a property is written with, when that is a number or a symbol.
+/// The type of the key a property is written with, when that is a number, a symbol or a member
+/// of an enum.
 pub fn Checker.written_key(mut c: Checker, a: syntax.Ast, prop: u32) -> u32 {
     let .Prop { key, .. } | .MethodDef { key, .. } = a.nodes[prop].data else { return 0 }
     c.key_written(a, key)
 }
 
-/// The type of the name `key`, once read, when that is a number or a symbol; otherwise 0.
+/// The type of the name `key`, once read, when that is a number, a symbol or a member of an
+/// enum; otherwise 0.
 pub fn Checker.key_written(mut c: Checker, a: syntax.Ast, key: u32) -> u32 {
     if a.nodes[key].data is .Num(text) { return c.t.num_lit(syntax.plain_number(text), false) }
     let .Computed(by) = a.nodes[key].data else { return 0 }
@@ -102,12 +104,15 @@ priv fn Checker.is_primitive(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
     true
 }
 
-/// Reports a write to `x[key]` when that names a property that is read-only.
-pub fn Checker.index_writable(mut c: Checker, a: syntax.Ast, target: u32) {
-    let .Index { object, index, .. } = a.nodes[target].data else { return }
+/// Reports a write to `x[key]` when that names a property that is read-only, and answers whether
+/// it is not.
+pub fn Checker.index_writable(mut c: Checker, a: syntax.Ast, target: u32) -> bool {
+    let .Index { object, index, .. } = a.nodes[target].data else { return true }
     let base = c.non_null(c.node_ty[object])
-    if base == ANY || c.t.kinds[base] is .Space { .. } { return }
-    if c.key_from(c.node_ty[index]) is .Some(key) && c.prop(a, base, key.0) is .Some(p) && p.readonly {
+    if base == ANY || c.t.kinds[base] is .Space { .. } { return true }
+    if c.mixed_prop(a, base, c.node_ty[index]) is .Some(p) && p.readonly {
         c.report_name(a, target, 2540, "Cannot assign to '${c.t.prop_name(p)}' because it is a read-only property.")
+        return false
     }
+    true
 }

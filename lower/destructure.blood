@@ -157,23 +157,39 @@ pub fn declared_names(a: syntax.Ast, name: u32) -> Vec<u32> {
 pub fn is_pattern(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Array(_) | .Object(_) }
 
 /// Refuses the pattern `left` of an assignment when it is a list with something of type `any`
-/// in it. roblox-ts reads the literal as a value there, whatever is assigned to it.
+/// in it, or an object with a `...` of that type. roblox-ts reads the literal as a value there,
+/// whatever is assigned to it.
 pub fn Lower.no_any_target(mut l: Lower, a: syntax.Ast, left: u32) {
+    if l.spreads_any(a, left) {
+        l.refuse(left, rbxts.NO_ANY)
+        return
+    }
     let .Array(items) = a.nodes[left].data else { return }
     for item in items {
         let at = a.skip_down(item)
         let ty = match a.nodes[at].data {
-            .Array(_) | .Object(_) | .Hole => continue
+            .Object(_) => if l.spreads_any(a, at) { check.ANY } else { continue }
+            .Array(_) | .Hole => continue
             .Spread(rest) => if l.type_of(a, rest) == check.ANY { check.ANY } else { l.c.element_type(a, l.type_of(a, rest)) ?? check.UNKNOWN }
             .Assign { op: .Set, right, .. } => l.type_of(a, right)
             _ => l.type_of(a, at)
         }
-        // A variable without a type is not `any` yet, but next to something else it counts as that.
-        if ty == check.ANY && (items.len() > 1 || !l.c.is_auto_target(a, at)) {
+        // The `any` of a variable without a type is one of its own until it is joined with others.
+        let own = if a.nodes[at].data is .Spread(rest) { a.skip_down(rest) } else { at }
+        if ty == check.ANY && (items.len() > 1 || !l.c.is_auto_target(a, own)) {
             l.refuse(left, rbxts.NO_ANY)
             return
         }
     }
+}
+
+/// Whether `id` is an object pattern with a `...` that takes `any`, which makes all of it `any`.
+priv fn Lower.spreads_any(mut l: Lower, a: syntax.Ast, id: u32) -> bool {
+    let .Object(props) = a.nodes[id].data else { return false }
+    for p in props {
+        if a.nodes[p].data is .Spread(rest) && !is_pattern(a, a.skip_down(rest)) && l.type_of(a, rest) == check.ANY { return true }
+    }
+    false
 }
 
 /// Lowers `left = right`, where `left` is a pattern. Answers the value on the right.

@@ -1,0 +1,135 @@
+namespace format
+
+// Imports, exports and namespaces; see `convert.blood`.
+
+/// Statements that import or export and declare nothing, and what stands in their braces.
+pub fn Conv.module_part(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Import { spec, name, space, items, type_only, .. } => {
+            let kids: Vec<u32> = []
+            if name is .Some(given) {
+                let local = c.kid(a, .Local, given)?
+                let made = c.make(a, .ImportDefaultSpecifier, place(a, given), [local])
+                kids.push(c.put(.Specifiers, made))
+            }
+            if space is .Some(given) {
+                let local = c.kid(a, .Local, given)?
+                // From the `*` of `* as name`.
+                let made = c.make(a, .ImportNamespaceSpecifier, (a.tokens[tok_from(a, a.nodes[given].start) - 2].start, a.nodes[given].end), [local])
+                kids.push(c.put(.Specifiers, made))
+            }
+            c.each(a, .Specifiers, items, mut kids)?
+            no_attributes(a, spec)?
+            kids.push(c.kid(a, .Source, spec)?)
+            let made = c.make(a, .ImportDeclaration, at, kids)
+            c.flag(made, TYPE_ONLY, type_only)
+            made
+        }
+        .Specifier { name, from, type_only } => {
+            let imports = a.nodes[a.parent(id)].data is .Import { .. }
+            let other = from ?? name
+            let first = c.kid(a, if imports { .Imported } else { .Local }, other)?
+            let second = c.kid(a, if imports { .Local } else { .Exported }, name)?
+            let made = c.make(a, if imports { Kind.ImportSpecifier } else { Kind.ExportSpecifier }, at, [first, second])
+            c.flag(made, TYPE_ONLY, type_only)
+            made
+        }
+        .ExportList { items, spec, type_only } => {
+            let kids: Vec<u32> = []
+            c.each(a, .Specifiers, items, mut kids)?
+            if spec is .Some(path) { no_attributes(a, path)? }
+            kids.push(c.maybe(a, .Source, spec)?)
+            let made = c.make(a, .ExportNamedDeclaration, at, kids)
+            c.flag(made, TYPE_ONLY, type_only)
+            made
+        }
+        .ExportAll { spec, name, type_only } => {
+            no_attributes(a, spec)?
+            let to = c.maybe(a, .Exported, name)?
+            let source = c.kid(a, .Source, spec)?
+            let made = c.make(a, .ExportAllDeclaration, at, [to, source])
+            c.flag(made, TYPE_ONLY, type_only)
+            made
+        }
+        .ExportDefault(expr) => {
+            let kid = c.kid(a, .Declaration, expr)?
+            c.make(a, .ExportDefaultDeclaration, at, [kid])
+        }
+        .ExportEquals(expr) => {
+            let kid = c.kid(a, .Expression, expr)?
+            c.make(a, .TSExportAssignment, at, [kid])
+        }
+        .ExportAs(name) => {
+            let kid = c.kid(a, .Id, name)?
+            c.make(a, .TSNamespaceExportDeclaration, at, [kid])
+        }
+        .Global(body) => {
+            let first = tok_from(a, at.0)
+            let declared = tok_is(a, first, "declare")
+            if declared { first += 1 }
+            let name = c.named(a, .Identifier, span(a, first))
+            let _ = c.put(.Id, name)
+            let inner = c.module_block(a, body)?
+            let made = c.make(a, .TSModuleDeclaration, at, [name, inner])
+            c.call_it(made, span(a, first))
+            c.flag(made, DECLARE, declared)
+            made
+        }
+        _ => { fail lost(at.0) }
+    }
+}
+
+/// Refuses what follows the path of a module: `with { type: "json" }`, which the parser leaves out.
+pub fn no_attributes(a: syntax.Ast, path: u32) fails { Unsupported } {
+    let next = tok_from(a, a.nodes[path].end)
+    if tok_is(a, next, "with") || (tok_is(a, next, "assert") && !a.tokens[next].newline) || (a.tokens[next].tok == syntax.Tok.Comma && a.tokens[next + 1].tok != syntax.Tok.RParen) { fail Unsupported { at: a.tokens[next].start, text: "Bloodmoon does not format import attributes yet" } }
+}
+
+priv fn Conv.module_block(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let .Block(stmts) = a.nodes[id].data else { fail lost(a.nodes[id].start) }
+    // `declare module "x";` has none.
+    if a.nodes[id].start == a.nodes[id].end { return 0 }
+    let kids = c.body(a, stmts, true)?
+    let made = c.make(a, .TSModuleBlock, place(a, id), kids)
+    c.put(.Body, made)
+}
+
+/// `namespace A.B { ... }`, `import a = A.B` or `import a = require("b")`.
+pub fn Conv.module_declaration(mut c: Conv, a: syntax.Ast, id: u32, at: (u32, u32)) -> u32 fails { Unsupported } {
+    match a.nodes[id].data {
+        .Namespace { name, body, mods } => {
+            let to = c.node(a, name)?
+            let inner = body
+            while a.nodes[inner].data is .Namespace { name: next, body: deeper, .. } {
+                let _ = c.put(.Left, to)
+                let right = c.kid(a, .Right, next)?
+                to = c.make(a, .TSQualifiedName, (c.tree.start(to), c.tree.end(right)), [to, right])
+                inner = deeper
+            }
+            let _ = c.put(.Id, to)
+            let block = c.module_block(a, inner)?
+            let made = c.make(a, .TSModuleDeclaration, at, [to, block])
+            c.call_it(made, span(a, tok_from(a, at.0) + if mods.declared { 1 } else { 0 }))
+            made
+        }
+        .ImportAlias { name, target, .. } => {
+            let to = c.kid(a, .Id, name)?
+            let of = c.entity(a, target)?
+            let _ = c.put(.ModuleReference, of)
+            c.make(a, .TSImportEqualsDeclaration, at, [to, of])
+        }
+        .ImportRequire { name, spec, type_only, .. } => {
+            let to = c.kid(a, .Id, name)?
+            let path = c.kid(a, .Expression, spec)?
+            // From `require` to the `)`.
+            let word = tok_from(a, a.nodes[spec].start) - 2
+            let of = c.make(a, .TSExternalModuleReference, (a.tokens[word].start, a.tokens[word + 3].end), [path])
+            let _ = c.put(.ModuleReference, of)
+            let made = c.make(a, .TSImportEqualsDeclaration, at, [to, of])
+            c.flag(made, TYPE_ONLY, type_only)
+            made
+        }
+        _ => { fail lost(at.0) }
+    }
+}

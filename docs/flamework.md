@@ -80,13 +80,14 @@ another name if `t` is taken.
 | Unions | `boolean` first, then types, whole Roblox enums, and one `t.literal`; `t.optional` around it |
 | `T[]`, tuples, `Map`, `Set`, `Promise` | `t.array`, `t.strictArray`, `t.map`, `t.set`, `Promise.is` |
 | Roblox data types; instances | `t.Vector3`; `t.instanceIsA("Part")`, with `t.children` for what an intersection adds |
-| Object types | `t.interface({…})`, without `unknown` and `never` properties; index signatures `t.map` |
+| Object types | `t.interface({…})`, without `unknown`, `never` and `unique symbol` properties; index signatures `t.map` |
 | Intersections | `t.intersection`, or the primitive in one like `string & { _brand: never }` |
 | Type parameters | Their constraint's |
 
 `union`, `literal` and `intersection` of more than two become `unionList([…])` and so on.
-Classes, `object`, `null`, `never`, template literals and several index signatures are
-refused. `optimizations.guardGenerationDedupLimit` moves repeated guards to variables.
+Symbols are left out of a union. Classes, `object`, `null`, `never`, other symbols, template
+literals and several index signatures are refused. `optimizations.guardGenerationDedupLimit`
+moves repeated guards to variables.
 
 A union's members come in the order TypeScript created their types, not the order written. An
 enum's are made when something first uses it, which Bloodmoon does not track, so it refuses one
@@ -108,7 +109,9 @@ One that starts with `$` needs `"$rbxpackmode$": true`, as some packages have it
 `@flamework/core` itself that option also changes what is imported, and it is refused there.
 `HASH` is Hashids of how many identifiers came before, plus one, so it depends on the order
 in which the whole program asks: every class first, then the rest file by file. Primitives
-and literals are `$p:string`, `$pn:12` and `$ps:text`. A package's identifiers come from its
+and literals are `$p:string`, `$pn:12` and `$ps:text`. A mapped type, an object type or literal, and a
+function type have no name: theirs is `$p:error` in the file that writes them, so `Partial<T>` and `Record<K, V>` all share one.
+That of an object made with a spread is refused for now. A package's identifiers come from its
 own `flamework.build`.
 
 **Classes.** One that has a Flamework decorator (its type has `_flamework_Decorator`), or

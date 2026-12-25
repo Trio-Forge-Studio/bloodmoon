@@ -1,0 +1,250 @@
+namespace format
+
+// `.prettierignore` and `.gitignore`, as the package `ignore` 7.0.14 reads them.
+
+/// The rules of an ignore file.
+pub struct IgnoreRules {
+    priv rules: Vec<IgnoreRule>
+    /// What was found out about folders.
+    priv folders: Map<str, bool>
+}
+
+priv struct IgnoreRule {
+    regex: Regex
+    /// Begins with `!`.
+    is_kept: bool
+}
+
+pub fn IgnoreRules.new(text: str) -> IgnoreRules fails { BadGlob } {
+    let rules: Vec<IgnoreRule> = []
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if ignore_rule(line)? is .Some(rule) { rules.push(IgnoreRule { regex: rule.regex.clone(), is_kept: rule.is_kept }) }
+    }
+    IgnoreRules { rules: move rules, folders: Map.new() }
+}
+
+/// Whether a path is ignored. It is relative to the folder of the file, and has `/` between its
+/// parts. What stands in an ignored folder is ignored, whatever other rules say.
+pub fn IgnoreRules.ignores(mut r: IgnoreRules, path: str) -> bool {
+    for i in 0..path.len() {
+        if path.byte(i) != '/' || i + 1 == path.len() { continue }
+        let folder = path[..i + 1].clone()
+        let known = r.folders.lookup(folder)
+        let is_ignored = known ?? r.last_word(folder)
+        if known is .None { r.folders.insert(folder, is_ignored) }
+        if is_ignored { return true }
+    }
+    r.last_word(path)
+}
+
+/// What the last rule that matches says.
+priv fn IgnoreRules.last_word(r: IgnoreRules, path: str) -> bool {
+    let i = r.rules.len()
+    while i > 0 {
+        i -= 1
+        if r.rules[i].regex.test(path) { return !r.rules[i].is_kept }
+    }
+    false
+}
+
+priv fn ignore_rule(line: str) -> Option<IgnoreRule> fails { BadGlob } {
+    if line == "" { return .None }
+    // One backslash at the end is an error, and git drops such a rule.
+    if line == "\\" || (line.ends_with("\\") && line.byte(line.len() - 2) != '\\') { return .None }
+    let body = if line.starts_with("\u{FEFF}") { line[3..].clone() } else { line.clone() }
+    if body.starts_with("#") { return .None }
+    let is_kept = body.starts_with("!")
+    if is_kept { body = body[1..].clone() }
+    body = without_end(body)
+    if body == "" { return .None }
+    if body.starts_with(r"\!") || body.starts_with(r"\#") { body = body[1..].clone() }
+    let source = ignore_source(body)?
+    let regex = Regex.new(source, true) catch { BadRegex { .. } => fail BadGlob { why: "`$line` is not supported" } }
+    .Some(IgnoreRule { regex, is_kept })
+}
+
+/// Without the spaces at the end, but for one that a backslash keeps.
+priv fn without_end(body: str) -> str {
+    let end = body.len()
+    while end > 0 && body.byte(end - 1) == '\r' { end -= 1 }
+    let line_end = end
+    while end > 0 && body.byte(end - 1) == ' ' { end -= 1 }
+    let last: u8 = if body == "" { 0 } else { body.byte(body.len() - 1) }
+    if (last != ' ' && last != '\r') || end == line_end { return body[..if last == '\r' { end } else { body.len() }].clone() }
+    let slashes: u64 = 0
+    while slashes < end && body.byte(end - slashes - 1) == '\\' { slashes += 1 }
+    if slashes % 2 == 1 { "${body[..end - 1]} " } else { body[..end].clone() }
+}
+
+@derive(Copy, Eq)
+priv enum IgnorePart { Text, Slash, Star, Globstar, Question }
+
+/// The expression for the pattern of a rule.
+priv fn ignore_source(pattern: str) -> str fails { BadGlob } {
+    let body = if is_only_stars(pattern) { "**" } else { pattern.clone() }
+    let parts: Vec<IgnorePart> = []
+    let texts: Vec<str> = []
+    let i: u64 = 0
+    while i < body.len() {
+        let c = body.byte(i)
+        let text = ""
+        let part: IgnorePart = .Text
+        if c == '\\' {
+            if i + 1 >= body.len() || (body.byte(i + 1) == '/' && i + 2 == body.len()) { return "[]" }
+            let next = std.text.decode_char(body, i + 1)
+            text = regex_text(body[i + 1..i + 1 + next.len].clone())
+            i += 1 + next.len
+        } else if c == '[' {
+            let set = ignore_set(body, i)?
+            if set.1 == 0 { return "[]" }
+            text = set.0.clone()
+            i = set.1
+        } else if c == '/' {
+            part = .Slash
+            i += 1
+        } else if c == '?' {
+            part = .Question
+            i += 1
+        } else if c == '*' {
+            let from = i
+            while i < body.len() && body.byte(i) == '*' { i += 1 }
+            let is_alone = (from == 0 || (parts.len() > 0 && parts[parts.len() - 1] == .Slash)) && (i == body.len() || body.byte(i) == '/')
+            part = if is_alone && i - from > 1 { .Globstar } else { .Star }
+        } else {
+            let from = i
+            while i < body.len() && !is_ignore_sign(body.byte(i)) { i += 1 }
+            text = regex_text(body[from..i].clone())
+        }
+        parts.push(part)
+        texts.push(text)
+    }
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let is_anchored = parts[0] == .Slash
+    if is_anchored { at = 1 }
+    if at + 1 < parts.len() && parts[at] == .Globstar && parts[at + 1] == .Slash {
+        while at + 1 < parts.len() && parts[at] == .Globstar && parts[at + 1] == .Slash { at += 2 }
+        out.push_str(r"^(?:.*\/)?")
+    } else {
+        // A slash that is not the last character ties the pattern to the folder of the file.
+        out.push_str(if is_anchored || (body.find("/") ?? body.len()) + 1 < body.len() { "^" } else { r"(?:^|\/)" })
+    }
+    let has_end = false
+    while at < parts.len() {
+        let is_last = at + 1 == parts.len()
+        match parts[at] {
+            .Text => out.push_str(texts[at])
+            .Question => out.push_str("[^/]")
+            .Slash => {
+                if !is_last && parts[at + 1] == .Globstar && !(is_anchored && at == 0) {
+                    at += 1
+                    if at + 1 == parts.len() {
+                        out.push_str(r"\/.+(?=$|\/$)")
+                        has_end = true
+                    } else {
+                        out.push_str(if at + 2 == parts.len() { r"(?:\/[^\/]+)+" } else { r"(?:\/[^\/]+)*" })
+                    }
+                } else {
+                    out.push_str(r"\/")
+                    if is_last {
+                        out.push_str("$")
+                        has_end = true
+                    }
+                }
+            }
+            .Star | .Globstar => {
+                let is_after_slash = at > 0 && !(is_anchored && at == 1) && (parts[at - 1] == .Slash || texts[at - 1].ends_with(r"\/"))
+                if !is_last || parts[at] == .Globstar || !is_after_slash { out.push_str("[^/]*") } else { out.push_str("[^/]+") }
+                if is_last {
+                    out.push_str(r"(?=$|\/$)")
+                    has_end = true
+                }
+            }
+        }
+        at += 1
+    }
+    if !has_end { out.push_str(r"(?=$|\/$)") }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn is_ignore_sign(c: u8) -> bool { c == '\\' || c == '[' || c == '/' || c == '?' || c == '*' }
+
+/// `/**`, which is `**`.
+priv fn is_only_stars(text: str) -> bool {
+    for i in 1..text.len() {
+        if text.byte(i) != '*' { return false }
+    }
+    text.len() > 2 && text.byte(0) == '/'
+}
+
+/// The expression for the `[...]` at `start`, and the place after it, which is 0 when the pattern
+/// matches nothing because of it.
+priv fn ignore_set(text: str, start: u64) -> (str, u64) fails { BadGlob } {
+    let i = start + 1
+    let is_negated = i < text.len() && (text.byte(i) == '!' || text.byte(i) == '^')
+    if is_negated { i += 1 }
+    let body = ""
+    // The character a `-` could begin a range from.
+    let before: Option<u32> = .None
+    while true {
+        if i >= text.len() { return ("", 0) }
+        let c = text.byte(i)
+        let is_range = c == '-' && before.is_some() && i + 1 < text.len() && text.byte(i + 1) != ']'
+        if is_range { i += 1 }
+        if text.byte(i) == '[' && !is_range && i + 1 < text.len() && text.byte(i + 1) == ':' {
+            let end = i + 2
+            while end < text.len() && text.byte(end) != ']' { end += 1 }
+            if end == text.len() { return ("", 0) }
+            if end > i + 2 && text.byte(end - 1) == ':' {
+                let .Some(members) = posix_members(text[i + 2..end - 1].clone()) else { return ("", 0) }
+                body.push(members)
+                before = .None
+                i = end + 1
+            } else {
+                body.push(r"\[")
+                before = .Some('[')
+                i += 1
+            }
+        } else {
+            if text.byte(i) == '\\' { i += 1 }
+            if i >= text.len() { return ("", 0) }
+            let next = std.text.decode_char(text, i)
+            let member: u32 = next.c
+            i += next.len
+            if member >= 0x10000 { fail BadGlob { why: "a character of `$text` is not supported between `[` and `]`" } }
+            if !is_range {
+                body.push(set_member(member))
+                before = .Some(member)
+            } else {
+                if (before ?? 0) <= member { body.push("-${set_member(member)}") }
+                before = .None
+            }
+        }
+        if i < text.len() && text.byte(i) == ']' { break }
+    }
+    (if is_negated { "[^\\/$body]" } else { "(?!\\/)[$body]" }, i + 1)
+}
+
+priv fn set_member(c: u32) -> str {
+    let text = std.text.from_scalar(c)
+    if c == '\\' || c == ']' || c == '^' || c == '-' || c == '[' { "\\$text" } else { text }
+}
+
+/// The members of `[:alpha:]` and the like, as git has them.
+priv fn posix_members(name: str) -> Option<str> {
+    match name {
+        "alnum" => .Some("0-9A-Za-z")
+        "alpha" => .Some("A-Za-z")
+        "blank" => .Some(r" \t")
+        "cntrl" => .Some(r"\x00-\x1f\x7f")
+        "digit" => .Some("0-9")
+        "graph" => .Some("!-.0-~")
+        "lower" => .Some("a-z")
+        "print" => .Some(" -.0-~")
+        "punct" => .Some(r"!-.:-@\[-`{-~")
+        "space" => .Some(r" \t\n\r")
+        "upper" => .Some("A-Z")
+        "xdigit" => .Some("0-9A-Fa-f")
+        _ => .None
+    }
+}

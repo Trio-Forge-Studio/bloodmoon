@@ -1,0 +1,388 @@
+namespace format
+
+// Comments: Prettier's `src/main/comments`, and `language-js/utilities/comments.js`.
+
+@derive(Copy, Eq)
+pub enum Place { Dangling, Leading, Trailing }
+
+@derive(Copy, Eq)
+pub struct Comment {
+    pub start: u32
+    pub end: u32
+    /// `/* */`, not `//`.
+    pub block: bool
+    pub place: Place = .Dangling
+    /// Prettier's `marker` of a dangling comment: the part of a class it stands before, or
+    /// `Body` for one before the `=>` of an arrow function.
+    pub marker: Key = .None
+    /// `// prettier-ignore` that a printer has taken care of already; Prettier's `unignore`.
+    pub unignored: bool = false
+}
+
+/// What `Tree.has_comment` asks for.
+pub const LEADING: u32 = 0x2
+pub const TRAILING: u32 = 0x4
+pub const DANGLING: u32 = 0x8
+pub const BLOCK: u32 = 0x10
+pub const LINES: u32 = 0x20
+pub const IGNORE: u32 = 0x40
+pub const FIRST: u32 = 0x80
+pub const LAST: u32 = 0x100
+
+/// Finds the comments of a file between its tokens. Anything else that is there is an error.
+pub fn gather(a: syntax.Ast) -> Vec<Comment> fails { Unsupported } {
+    let out: Vec<Comment> = []
+    let text = a.files[a.files.len() - 1].text
+    let s: [u8] = text
+    let from: u64 = 0
+    for token in a.tokens {
+        let i = from
+        let to = token.start.to_u64()
+        // JSX text and templates are tokens of their own, so all between two is trivia.
+        while i < to {
+            if s[i] != '/' {
+                if s[i] > ' ' && s[i] < 128 { fail lost(i.to_u32()) }
+                i += 1
+                continue
+            }
+            let end = if syntax.byte_at(s, i + 1) == '*' { skip_block_comment(s, i.to_i64()) } else { skip_line_comment(s, i.to_i64()) }
+            if end <= i.to_i64() || end > to.to_i64() { fail lost(i.to_u32()) }
+            add_comment(mut out, text, Comment { start: i.to_u32(), end: end.to_u32(), block: s[i + 1] == '*' })
+            i = end.to_u64()
+        }
+        from = token.end.to_u64()
+    }
+    out
+}
+
+/// Two comments of JSDoc that touch are one, as in Prettier's `merge-nestled-jsdoc-comments.js`.
+priv fn add_comment(mut out: Vec<Comment>, text: str, comment: Comment) {
+    if comment.block && out.len() > 0 {
+        let last = out[out.len() - 1]
+        if last.block && last.end == comment.start && is_indentable(text, last) && is_indentable(text, comment) {
+            out[out.len() - 1].end = comment.end
+            return
+        }
+    }
+    out.push(comment)
+}
+
+/// Whether every line of a block comment starts with a `*`, so that it can be indented anew.
+pub fn is_indentable(text: str, comment: Comment) -> bool {
+    if !comment.block { return false }
+    let s: [u8] = text
+    let end = comment.end.to_u64() - 1
+    let lines: u32 = 0
+    let i = comment.start.to_u64() + 1
+    loop {
+        let at = i
+        while at < end && s[at] <= ' ' && s[at] != '\n' { at += 1 }
+        if at >= end || s[at] != '*' { return false }
+        i = std.bytes.find_byte2(s, at, end, '\n', '\n')
+        if i >= end { return lines > 0 }
+        lines += 1
+        i += 1
+    }
+}
+
+// ---- Asking for comments ----
+
+/// The comments of a node, as indices into `t.notes`.
+@inline
+pub fn Tree.comments(t: Tree, id: u32) -> [u32] { t.attached[t.nodes[id].comments] }
+
+/// The text of a comment between its marks.
+pub fn Tree.comment_value(t: Tree, comment: u32) -> str {
+    let c = t.notes[comment]
+    t.text[c.start + 2..if c.block { c.end - 2 } else { c.end }]
+}
+
+pub fn Tree.is_ignore_comment(t: Tree, comment: u32) -> bool { !t.notes[comment].unignored && trim_start(trim_end(t.comment_value(comment))) == "prettier-ignore" }
+
+/// Whether the comment `list[i]` is one that `flags` ask for.
+pub fn Tree.comment_is(t: Tree, list: [u32], i: u64, flags: u32) -> bool {
+    let c = t.notes[list[i]]
+    if flags & LEADING != 0 && c.place != Place.Leading { return false }
+    if flags & TRAILING != 0 && c.place != Place.Trailing { return false }
+    if flags & DANGLING != 0 && c.place != Place.Dangling { return false }
+    if flags & BLOCK != 0 && !c.block { return false }
+    if flags & LINES != 0 && c.block { return false }
+    if flags & FIRST != 0 && i != 0 { return false }
+    if flags & LAST != 0 && i + 1 != list.len() { return false }
+    flags & IGNORE == 0 || t.is_ignore_comment(list[i])
+}
+
+/// `hasComment(node, flags)`. With 0, whether it has any.
+pub fn Tree.has_comment(t: Tree, id: u32, flags: u32) -> bool {
+    if t.nodes[id].comments == 0 { return false }
+    let list = t.comments(id)
+    for i in 0..list.len() {
+        if t.comment_is(list, i, flags) { return true }
+    }
+    false
+}
+
+/// `getComments(node, flags)`.
+pub fn Tree.get_comments(t: Tree, id: u32, flags: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let list = t.comments(id)
+    for i in 0..list.len() {
+        if t.comment_is(list, i, flags) { out.push(list[i]) }
+    }
+    out
+}
+
+/// `hasNodeIgnoreComment`
+pub fn Tree.has_ignore_comment(t: Tree, id: u32) -> bool { t.has(id, IGNORED) || t.has_comment(id, IGNORE) }
+
+/// Whether a line break follows a leading comment of `id`, `hasLeadingOwnLineComment`.
+pub fn Tree.has_leading_own_line_comment(t: Tree, id: u32) -> bool {
+    if t.kind(id) is .JSXElement | .JSXFragment { return t.has_ignore_comment(id) }
+    for c in t.comments(id) {
+        if t.notes[c].place == Place.Leading && has_newline(t.text, t.notes[c].end) { return true }
+    }
+    false
+}
+
+/// Whether the last dangling comment is a line one, after which nothing can stand.
+pub fn Tree.needs_hardline_after_dangling(t: Tree, id: u32) -> bool {
+    let list = t.get_comments(id, DANGLING)
+    list.len() > 0 && !t.notes[list[list.len() - 1]].block
+}
+
+// ---- Placing them ----
+
+pub fn Tree.add_comment(mut t: Tree, id: u32, comment: u32, place: Place) {
+    t.notes[comment].place = place
+    if t.nodes[id].comments == 0 {
+        t.nodes[id].comments = t.attached.len().to_u32()
+        t.attached.push([])
+    }
+    t.attached[t.nodes[id].comments].push(comment)
+}
+
+/// Where a comment is among the nodes; 0 for none. `enclosing` is 0 straight in the file.
+@derive(Copy)
+pub struct Around {
+    pub comment: u32
+    pub enclosing: u32 = 0
+    pub preceding: u32 = 0
+    pub following: u32 = 0
+    pub is_last: bool = false
+}
+
+/// How a comment stands on its lines.
+@derive(Copy, Eq)
+pub enum Standing { OwnLine, EndOfLine, Remaining }
+
+/// The children of a node that comments can go to, in the order of the source; made once.
+priv struct Sorted {
+    lists: Vec<Vec<u32>>
+    by_node: Map<u32, u32>
+}
+
+/// Gives every comment to a node: `attachComments`.
+pub fn Tree.attach(mut t: Tree, move comments: Vec<Comment>) {
+    t.notes = move comments
+    if t.notes.len() == 0 { return }
+    t.strip_comments()
+    let sorted = Sorted { lists: [], by_node: Map.new() }
+    let around: Vec<Around> = []
+    for i in 0..t.notes.len() {
+        let found = t.locate(i.to_u32(), mut sorted)
+        found.is_last = i + 1 == t.notes.len()
+        around.push(found)
+    }
+    let ties: Vec<Around> = []
+    for i in 0..around.len() {
+        let at = around[i]
+        let comment = at.comment
+        let standing: Standing = if t.on_own_line(around, i) { .OwnLine } else if t.at_end_of_line(around, i) { .EndOfLine } else { .Remaining }
+        if t.handle_comment(at, standing) { continue }
+        match standing {
+            .OwnLine => {
+                if at.following != 0 { t.add_comment(at.following, comment, .Leading) } else if at.preceding != 0 { t.add_comment(at.preceding, comment, .Trailing) } else { t.add_comment(at.enclosing_or(t.root), comment, .Dangling) }
+            }
+            .EndOfLine => {
+                if at.preceding != 0 { t.add_comment(at.preceding, comment, .Trailing) } else if at.following != 0 { t.add_comment(at.following, comment, .Leading) } else { t.add_comment(at.enclosing_or(t.root), comment, .Dangling) }
+            }
+            .Remaining => {
+                if at.preceding != 0 && at.following != 0 {
+                    if ties.len() > 0 && ties[ties.len() - 1].following != at.following { t.break_ties(mut ties) }
+                    ties.push(at)
+                } else if at.preceding != 0 {
+                    t.add_comment(at.preceding, comment, .Trailing)
+                } else if at.following != 0 {
+                    t.add_comment(at.following, comment, .Leading)
+                } else {
+                    t.add_comment(at.enclosing_or(t.root), comment, .Dangling)
+                }
+            }
+        }
+    }
+    t.break_ties(mut ties)
+}
+
+priv fn Around.enclosing_or(at: Around, root: u32) -> u32 { if at.enclosing != 0 { at.enclosing } else { root } }
+
+/// The children of `id` that comments can go to, and those of the ones they cannot.
+priv fn Tree.gather_children(t: Tree, id: u32, mut out: Vec<u32>) {
+    for kid in t.children(id) {
+        if t.kind(kid) == Kind.Hole { continue }
+        if t.can_attach(kid) { out.push(kid) } else { t.gather_children(kid, mut out) }
+    }
+}
+
+/// `decorateComment`
+priv fn Tree.locate(t: Tree, comment: u32, mut sorted: Sorted) -> Around {
+    let start = t.notes[comment].start
+    let end = t.notes[comment].end
+    let node = t.root
+    let enclosing: u32 = 0
+    loop {
+        if !sorted.by_node.contains(node) {
+            let kids: Vec<u32> = []
+            t.gather_children(node, mut kids)
+            kids.sort_by({ a, b =>
+                let first = t.start(a).cmp(t.start(b))
+                if first == Ordering.Equal { t.end(a).cmp(t.end(b)) } else { first }
+            })
+            sorted.by_node.insert(node, sorted.lists.len().to_u32())
+            sorted.lists.push(move kids)
+        }
+        let kids: [u32] = sorted.lists[sorted.by_node.lookup(node) ?? 0]
+        let preceding: u32 = 0
+        let following: u32 = 0
+        let inside: u32 = 0
+        let left: u64 = 0
+        let right = kids.len()
+        while left < right {
+            let middle = (left + right) / 2
+            let kid = kids[middle]
+            if t.start(kid) <= start && end <= t.end(kid) {
+                inside = kid
+                break
+            }
+            if t.end(kid) <= start {
+                preceding = kid
+                left = middle + 1
+            } else {
+                following = kid
+                right = middle
+            }
+        }
+        if inside != 0 {
+            node = inside
+            enclosing = inside
+            continue
+        }
+        // Comments of one `${}` do not go to another.
+        if enclosing != 0 && t.kind(enclosing) == Kind.TemplateLiteral {
+            let at = t.quasi_index(enclosing, start)
+            if preceding != 0 && t.quasi_index(enclosing, t.start(preceding)) != at { preceding = 0 }
+            if following != 0 && t.quasi_index(enclosing, t.start(following)) != at { following = 0 }
+        }
+        return Around { comment, enclosing, preceding, following }
+    }
+}
+
+/// `findExpressionIndexForComment`
+priv fn Tree.quasi_index(t: Tree, template: u32, start: u32) -> u64 {
+    let quasis = t.all(template, .Quasis)
+    for i in 1..quasis.len() {
+        if start.to_i64() - 1 < t.start(quasis[i]).to_i64() { return i - 1 }
+    }
+    0
+}
+
+priv fn is_blank_line(s: [u8], from: u32, to: u32) -> bool {
+    for i in from..to {
+        let c = s[i]
+        if c == '\n' || c > ' ' { return false }
+    }
+    true
+}
+
+priv fn Tree.on_own_line(t: Tree, around: [Around], at: u64) -> bool {
+    let start = t.notes[around[at].comment].start
+    if around[at].preceding != 0 {
+        let i = at
+        while i > 0 {
+            i -= 1
+            let before = t.notes[around[i].comment]
+            if around[i].preceding != around[at].preceding || !is_blank_line(t.text, before.end, start) { break }
+            start = before.start
+        }
+    }
+    has_newline_before(t.text, start)
+}
+
+priv fn Tree.at_end_of_line(t: Tree, around: [Around], at: u64) -> bool {
+    let end = t.notes[around[at].comment].end
+    if around[at].following != 0 {
+        for i in at + 1..around.len() {
+            let after = t.notes[around[i].comment]
+            if around[i].following != around[at].following || !is_blank_line(t.text, end, after.start) { break }
+            end = after.end
+        }
+    }
+    has_newline(t.text, end)
+}
+
+priv fn Tree.break_ties(mut t: Tree, mut ties: Vec<Around>) {
+    if ties.len() == 0 { return }
+    let preceding = ties[0].preceding
+    let following = ties[0].following
+    let gap_end = t.start(following)
+    let first = ties.len()
+    while first > 0 {
+        let comment = t.notes[ties[first - 1].comment]
+        let clear = true
+        for i in comment.end..gap_end {
+            let c = t.text.byte(i.to_u64())
+            if c > ' ' && c != '(' { clear = false }
+        }
+        if !clear { break }
+        gap_end = comment.start
+        first -= 1
+    }
+    for i in 0..ties.len() {
+        if i < first { t.add_comment(preceding, ties[i].comment, .Trailing) } else { t.add_comment(following, ties[i].comment, .Leading) }
+    }
+    // Comments are numbered in the order of the source.
+    t.sort_comments(preceding)
+    t.sort_comments(following)
+    ties.clear()
+}
+
+priv fn Tree.sort_comments(mut t: Tree, id: u32) {
+    let list = t.nodes[id].comments
+    if list != 0 { t.attached[list].sort() }
+}
+
+// ---- Where comments cannot go: `comments/can-attach-comment.js` ----
+
+priv fn Tree.can_attach(t: Tree, id: u32) -> bool {
+    let kind = t.kind(id)
+    let parent = t.parent(id)
+    let up = t.kind(parent)
+    let key = t.key(id)
+    match kind {
+        .TemplateElement | .TSEmptyBodyFunctionExpression | .ChainExpression => { return false }
+        // `class A { a() // comment` and then the body.
+        .FunctionExpression => {
+            if up == Kind.MethodDefinition && t.all(id, .Params).len() == 0 && t.kid(id, .ReturnType) == 0 && t.kid(id, .Body) != 0 { return false }
+        }
+        .EmptyStatement => { return t.is_meaningful_empty(id) }
+        .TSTypeAnnotation => { if up == Kind.TSPropertySignature { return false } }
+        // `x as const`
+        .TSTypeReference => { if key == Key.TypeAnnotation && t.is_as_const(parent) { return false } }
+        .Identifier => { if key == Key.TypeName && t.key(parent) == Key.TypeAnnotation && t.is_as_const(t.parent(parent)) { return false } }
+        _ => {}
+    }
+    // Names that are written once but stand for two nodes.
+    if key == Key.Key && up == Kind.Property && t.has(parent, SHORTHAND) && !t.is_method(parent) { return false }
+    if key == Key.Local && up == Kind.ImportSpecifier && t.is_shorthand_specifier(parent) { return false }
+    if key == Key.Exported && up == Kind.ExportSpecifier && t.is_shorthand_specifier(parent) { return false }
+    true
+}

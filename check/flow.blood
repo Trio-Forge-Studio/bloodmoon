@@ -1,7 +1,8 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // The type a reference has where it stands, read backwards from there over the graph.
-// This follows `getFlowTypeOfReference` in TypeScript 5.5.3's checker, one function each.
+// This follows `getFlowTypeOfReference` in TypeScript 5.9.3's checker, one function each.
 
 /// What working out narrowed types keeps between questions.
 pub struct FlowState {
@@ -46,6 +47,8 @@ pub struct FlowState {
     pub seen: Vec<bool>
     /// Problems of declarations, which are typed once, whoever asks first.
     pub kept: Vec<Diag>
+    /// The item of a list whose type is asked for, which is no reference anywhere else.
+    pub item: u32 = NO_NODE
     priv depth: u64
     priv inlined: u64
 }
@@ -145,6 +148,11 @@ pub fn Checker.flow_wanted(mut c: Checker, a: syntax.Ast, reference: u32, declar
 
 /// What names `reference` among the questions asked of a loop.
 priv fn Checker.path_key(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    if id == c.fl.item {
+        let .Some(base) = c.path_key(a, c.read_off(a, id)) else { return .None }
+        let .Some(name) = c.accessed_name(a, id) else { return .None }
+        return .Some("$base.$name")
+    }
     match a.nodes[id].data {
         .Ident(_) => if c.b.of[id] == NO_SYM { .None } else { .Some("${c.b.of[id]}") }
         .This => .Some("this")
@@ -173,6 +181,7 @@ priv fn Checker.fixed_index(c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
 
 /// The property an access reads, a pattern's item takes or a parameter stands for.
 pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<str> {
+    if id == c.fl.item { return place_in_list(a, id) }
     match a.nodes[id].data {
         .Member { name, .. } => .Some(name.clone())
         .Index { index, .. } => match a.nodes[index].data {
@@ -192,6 +201,7 @@ pub fn Checker.accessed_name(mut c: Checker, a: syntax.Ast, id: u32) -> Option<s
         .Prop { key, .. } => c.key_name(a, key)
         .Short(name) | .ShortInit { name, .. } => c.key_name(a, name)
         .Param { .. } => param_place(a, id)
+        .Array(_) | .Object(_) | .Assign { .. } => place_in_list(a, id)
         _ => .None
     }
 }
@@ -315,6 +325,11 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
         .Binary { op, right, .. } => { return op == syntax.Op.Comma && c.matches(a, source, right) }
         _ => {}
     }
+    if source == c.fl.item {
+        if !(a.nodes[target].data is .Member { .. } | .Index { .. }) { return false }
+        let mine = c.accessed_name(a, source)
+        return mine is .Some(_) && mine == c.accessed_name(a, target) && c.matches(a, c.read_off(a, source), chain_object(a, target))
+    }
     match a.nodes[source].data {
         .Ident(_) => {
             let sym = c.b.of[source]
@@ -352,8 +367,8 @@ pub fn Checker.matches(mut c: Checker, a: syntax.Ast, source: u32, target: u32) 
 /// Whether `source` is a path from `target`: assigning `a` changes `a.b`.
 pub fn Checker.is_under(mut c: Checker, a: syntax.Ast, source: u32, target: u32) -> bool {
     let at = source
-    while reads_from(a, at) {
-        at = chain_object(a, at)
+    while at == c.fl.item || reads_from(a, at) {
+        at = c.read_off(a, at)
         if c.matches(a, at, target) { return true }
     }
     false
@@ -437,7 +452,7 @@ pub fn Checker.type_at(mut c: Checker, q: Query, a: syntax.Ast, from: u32) -> An
                 .Some(found)
             }
             .Start => {
-                let bare = !(a.nodes[q.reference].data is .CField { .. }) && !reads_from(a, q.reference)
+                let bare = !(a.nodes[q.reference].data is .CField { .. }) && q.reference != c.fl.item && !reads_from(a, q.reference)
                 let own_this = a.nodes[q.reference].data is .This && node != NO_NODE && !(a.nodes[node].data is .Func { kind: .Arrow, .. })
                 if node != NO_NODE && node != q.container && bare && !own_this {
                     prev = c.fl.g.at[node]
@@ -573,7 +588,7 @@ priv fn Checker.at_condition(mut c: Checker, q: Query, a: syntax.Ast, node: u32,
 /// `narrow` for the condition at a point. Every reference after a test walks past it, so what
 /// it says of a variable is kept, once the types in the test can no longer change.
 priv fn Checker.tested_type(mut c: Checker, q: Query, a: syntax.Ast, ty: u32, node: u32, holds: bool) -> u32 {
-    let sym = if a.nodes[q.reference].data is .Ident(_) { c.b.of[q.reference] } else { NO_SYM }
+    let sym = if a.nodes[q.reference].data is .Ident(_) && q.reference != c.fl.item { c.b.of[q.reference] } else { NO_SYM }
     if sym == NO_SYM { return c.narrow(q, a, ty, node, holds) }
     if c.fl.tested.get_view(node) is .Some(known) {
         for i in 0..known.len() {
@@ -1029,6 +1044,7 @@ pub fn Checker.held_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u
 pub fn Checker.item_type(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> u32 {
     let kind = c.t.kinds[ty].clone()
     if kind is .Union(items) {
+        if c.shared_item(a, ty, name) is .Some(item) { return c.maybe(item) }
         let out: Vec<u32> = []
         for i in items { out.push(c.item_type(a, i, name)) }
         return c.t.union(out)

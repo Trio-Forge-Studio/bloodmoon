@@ -1,0 +1,277 @@
+namespace format
+
+// Which files the command formats: what `src/cli/expand-patterns.js` of Prettier makes of its
+// arguments with fast-glob 3.3.3, and which of them the ignore files leave out.
+
+/// The ignore files that count.
+pub struct Ignored { priv files: Vec<IgnoreFile> = [] }
+
+priv struct IgnoreFile {
+    /// The paths of the rules begin here.
+    folder: str
+    rules: IgnoreRules
+}
+
+const NO_RULES: str = ""
+
+/// Reads the ignore files at whole paths. One that is not there has no rules, but in every one
+/// `node_modules` is ignored.
+pub fn Ignored.read(folder: str, paths: Vec<str>) -> Ignored needs { std.sys.Fs } fails { BadSettings } {
+    let out = Ignored {}
+    for path in paths {
+        let shown = rojo.relative(folder, path)
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => NO_RULES
+            std.sys.IoError { kind, .. } => fail BadSettings { text: "$shown: error: cannot be read: ${kind.message()}" }
+            std.Malformed { .. } => fail BadSettings { text: "$shown: error: is not UTF-8" }
+        }
+        let rules = IgnoreRules.new("$text\nnode_modules") catch { BadGlob { why } => fail BadSettings { text: "$shown: error: $why" } }
+        out.files.push(IgnoreFile { folder: rojo.above(path), rules })
+    }
+    out
+}
+
+/// Whether one of them leaves out the file at a whole path, or the folder with `is_folder`.
+pub fn Ignored.has(mut g: Ignored, path: str, is_folder: bool) -> bool {
+    for f in mut g.files {
+        let name = rojo.relative(f.folder, path)
+        if name == "" { continue }
+        if f.rules.ignores(if is_folder { "$name/" } else { name }) { return true }
+    }
+    false
+}
+
+pub struct FoundFiles {
+    /// Whole paths, each once.
+    pub files: Vec<str> = []
+    /// What was asked for and cannot be had.
+    pub errors: Vec<str> = []
+}
+
+/// Whether Bloodmoon formats a file with this name.
+pub fn is_ours(path: str) -> bool { path.ends_with(".ts") || path.ends_with(".tsx") }
+
+/// Folders nobody wants to have formatted.
+priv fn is_skipped(name: str) -> bool { name is ".git" | ".sl" | ".svn" | ".hg" | ".jj" | "node_modules" }
+
+priv struct Walk {
+    /// The working folder.
+    folder: str
+    /// What `!glob` leaves out: files, and folders with all that is in them.
+    not_files: Vec<Glob> = []
+    not_folders: Vec<Glob> = []
+    /// What a file has to match, or nothing for every file.
+    wanted: Vec<Glob> = []
+    /// How deep the search goes.
+    depth: u64 = 0
+    files: Vec<str> = []
+    /// Something was found, even if it is not ours.
+    has_any: bool = false
+    errors: Vec<str> = []
+}
+
+/// The files that the words of the command line name. Paths are relative to `folder`.
+pub fn find_files(folder: str, words: Vec<str>, mut ignored: Ignored) -> FoundFiles needs { std.sys.Fs } {
+    let out = FoundFiles {}
+    let w = Walk { folder: folder.clone() }
+    let globs: Vec<str> = []
+    // First what leaves something out, wherever it stands.
+    let has_word = false
+    for word in words {
+        let path = rojo.join(folder, word)
+        if is_in_skipped(rojo.relative(folder, path)) { continue }
+        has_word = true
+        if !word.starts_with("!") || kind_at(path) is .Some(_) {
+            globs.push(word.clone())
+            continue
+        }
+        let text = word[1..].clone()
+        for one in expand_braces(text, false) catch { BadGlob { why } => {
+            out.errors.push("error: The glob \"$word\" cannot be used: $why")
+            continue
+        } } {
+            if one == "" { continue }
+            match try Glob.new(without_double_slashes(one), true) {
+                .Err(e) => out.errors.push("error: The glob \"$word\" cannot be used: ${e.why}")
+                .Ok(glob) => {
+                    if one.ends_with("/**") || !is_dynamic(rojo.base_name(one)) { w.not_folders.push(glob.clone()) }
+                    w.not_files.push(glob.clone())
+                }
+            }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for word in globs {
+        w.files = []
+        w.errors = []
+        w.has_any = false
+        let path = rojo.join(folder, word)
+        let name = rojo.relative(folder, path)
+        match kind_at(path) {
+            .Some(.Symlink) => out.errors.push("error: Explicitly specified pattern \"$word\" is a symbolic link.")
+            .Some(.File) => {
+                if w.leaves_out(name) {
+                    out.errors.push("error: Explicitly specified file was ignored due to negative glob patterns: \"$word\".")
+                } else if is_ours(path) || ignored.has(path, false) {
+                    w.files.push(path)
+                } else {
+                    out.errors.push("error: Bloodmoon formats .ts and .tsx files only, not \"$word\".")
+                }
+            }
+            .Some(.Dir) => {
+                w.wanted = []
+                w.depth = std.u64.MAX
+                w.enter(path, mut ignored)
+                if !w.has_any && w.errors.len() == 0 { out.errors.push("error: No supported files were found in the directory: \"$word\".") }
+            }
+            _ => {
+                w.search(word, mut ignored)
+                if !w.has_any && w.errors.len() == 0 { out.errors.push("error: No files matching the pattern were found: \"$word\".") }
+            }
+        }
+        out.errors.append_cloned(w.errors)
+        w.files.sort_by { x, y => compare_names(x, y) }
+        for file in w.files { if seen.insert(file.clone()) { out.files.push(file.clone()) } }
+    }
+    if (!has_word || globs.len() == 0) && out.errors.len() == 0 { out.errors.push("error: No matching files. Patterns: ${std.text.join(words, " ")}") }
+    out
+}
+
+/// What stands at a path, without going through a link.
+priv fn kind_at(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    match try std.sys.Fs.stat(path) {
+        .Ok(stat) => .Some(stat.kind)
+        .Err(_) => .None
+    }
+}
+
+priv fn is_in_skipped(path: str) -> bool {
+    for part in path.split("/") { if is_skipped(part) { return true } }
+    false
+}
+
+priv fn Walk.leaves_out(w: Walk, name: str) -> bool {
+    for g in w.not_files { if g.fits(name) { return true } }
+    false
+}
+
+/// Looks for what a glob names.
+priv fn Walk.search(mut w: Walk, word: str, mut ignored: Ignored) needs { std.sys.Fs } {
+    let texts = expand_braces(word, false) catch { BadGlob { why } => {
+        w.errors.push("error: The glob \"$word\" cannot be used: $why")
+        return
+    } }
+    for given in texts {
+        let text = without_double_slashes(given)
+        while text.starts_with("./") { text = text[2..].clone() }
+        if !is_dynamic(text) {
+            let path = rojo.join(w.folder, text)
+            if kind_at(path) is .Some(.File) && !is_in_skipped(text) && !w.leaves_out(text) { w.add(path) }
+            continue
+        }
+        let glob = Glob.new(text, true) catch { BadGlob { why } => {
+            w.errors.push("error: The glob \"$word\" cannot be used: $why")
+            return
+        } }
+        // The search begins in the folder before the first part with a sign in it.
+        let parts = text.split("/")
+        let fixed: u64 = 0
+        while fixed + 1 < parts.len() && !is_dynamic(parts[fixed]) { fixed += 1 }
+        let start = std.text.join(parts.slice(0, fixed), "/")
+        if text.starts_with("/") && start == "" { start = "/" }
+        w.depth = if text.contains("**") { std.u64.MAX } else { parts.len() - fixed }
+        w.wanted = [glob]
+        let folder = rojo.join(w.folder, start)
+        if kind_at(folder) is .Some(.Dir) { w.enter(folder, mut ignored) }
+    }
+}
+
+/// Goes through a folder.
+priv fn Walk.enter(mut w: Walk, folder: str, mut ignored: Ignored) needs { std.sys.Fs } {
+    if w.depth == 0 { return }
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { kind, .. } => {
+        w.errors.push("error: Unable to expand directory: \"${rojo.relative(w.folder, folder)}\". ${kind.message()}")
+        return
+    } }
+    for entry in entries {
+        let path = rojo.join(folder, entry.name)
+        let name = rojo.relative(w.folder, path)
+        if entry.kind is .Dir {
+            if is_skipped(entry.name) { continue }
+            let is_out = false
+            for g in w.not_folders { is_out = is_out || g.fits(name) }
+            if is_out { continue }
+            if ignored.has(path, true) {
+                // Prettier looks into it and drops what it finds.
+                w.has_any = true
+                continue
+            }
+            w.depth -= 1
+            w.enter(path, mut ignored)
+            w.depth += 1
+        } else if entry.kind is .File {
+            let is_wanted = w.wanted.len() == 0
+            for g in w.wanted { is_wanted = is_wanted || g.fits(if w.is_absolute_search() { path } else { name }) }
+            if !is_wanted || w.leaves_out(name) { continue }
+            w.add(path)
+        }
+    }
+}
+
+priv fn Walk.add(mut w: Walk, path: str) {
+    w.has_any = true
+    if is_ours(path) { w.files.push(path.clone()) }
+}
+
+/// Whether the glob begins at the top.
+priv fn Walk.is_absolute_search(w: Walk) -> bool { w.wanted.len() > 0 && rojo.is_absolute(w.wanted[0].text) }
+
+/// `a//b` as `a/b`
+priv fn without_double_slashes(text: str) -> str {
+    let out = text.clone()
+    while out.contains("//") { out = out.replace("//", "/") }
+    out
+}
+
+/// Whether fast-glob takes a text for more than the name of one file.
+priv fn is_dynamic(text: str) -> bool {
+    if text.starts_with("!") || text.contains("*") || text.contains("?") || text.contains("\\") { return true }
+    let open = text.find("[") ?? text.len()
+    let has_set = open < text.len() && (text.rfind("]") ?? 0) > open
+    has_set || text.contains("@(")
+}
+
+/// The order of `localeCompare`: signs, digits, then letters, and small ones first when nothing
+/// else tells two names apart.
+pub fn compare_names(a: str, b: str) -> Ordering {
+    let i: u64 = 0
+    let j: u64 = 0
+    let tie: Ordering = .Equal
+    while i < a.len() && j < b.len() {
+        let x = std.text.decode_char(a, i)
+        let y = std.text.decode_char(b, j)
+        i += x.len
+        j += y.len
+        let left = place_of(x.c)
+        let right = place_of(y.c)
+        if left < right { return .Less }
+        if left > right { return .Greater }
+        if tie is .Equal && x.c != y.c { tie = if x.c > y.c { .Less } else { .Greater } }
+    }
+    if i < a.len() { return .Greater }
+    if j < b.len() { return .Less }
+    tie
+}
+
+/// The signs of ASCII in the order of Unicode's collation.
+const SIGN_ORDER: str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$$"
+
+priv fn place_of(c: u32) -> u32 {
+    if c < 128 {
+        let b = c.to_u8()
+        if std.text.is_ascii_digit(b) { return 100 + c }
+        if std.text.is_ascii_alpha(b) { return 200 + std.text.ascii_lower(b).to_u32() }
+        return (SIGN_ORDER.find(std.text.from_scalar(c)) ?? 0).to_u32()
+    }
+    1000 + c
+}

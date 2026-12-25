@@ -2,7 +2,8 @@
 // Compares Bloodmoon with stock roblox-ts over a whole table of cases, both the Luau and what is
 // refused, by place and code. Each case is a function on a line of its own, many to a file.
 //   TABLE         `places` (every kind of value in every kind of place) or `unions` (a value of
-//                 two kinds in every use of either)
+//                 two kinds in every use of either) or `names` (members of one name that meet
+//                 in a type, without end)
 //   --deep        for `places`: a place in a place, drawn by chance, without end
 //   --from N, --count N   which files of the table, --seconds N how long at most
 //   --keep N      how many cases to show of a difference
@@ -61,7 +62,7 @@ function byFunction(code) {
 
 /** Compares `files`, and again without the cases that one of the two refuses, until both take the rest. */
 function check(files) {
-	for (let left = files, round = 0; left.length > 0 && round < 16; round++) {
+	for (let left = files, round = 0; left.length > 0 && round < 48; round++) {
 		const texts = left.map(write);
 		const theirs = compile(texts, { ext: ".tsx", modules: MODULES });
 		const ours = each(texts, { ext: ".tsx", modules: MODULES });
@@ -91,7 +92,8 @@ function check(files) {
 			}
 			const first = file.head.split("\n").length;
 			const stock = x.code === undefined ? theirProblems(texts[i], x.problems) : [];
-			// Of each union TypeScript says only once that it cannot be gone through.
+			// Of each union TypeScript says only once that it cannot be gone through. It takes a type written
+			// twice for two, where Bloodmoon goes by what it is.
 			const mine = (y.refused === undefined ? [] : ourProblems(y.refused)).filter(p => p.code !== "TS2488" || stock.some(q => q.line === p.line && q.column === p.column));
 			if (y.refused !== undefined && ourProblems(y.refused).length === 0) return say("UNREAD", y.refused.slice(0, 200), file.name);
 			// Whoever finds type errors stops there, and says nothing of roblox-ts's own.
@@ -103,6 +105,7 @@ function check(files) {
 				if (typed[0] !== typed[1] && !said.flat().some(p => p.code.startsWith("TS"))) continue;
 				drop.add(line - first);
 				if (said[1].length > 0 && said[1].every(p => p.code === "TS2488") && said[0].every(p => !p.code.startsWith("TS"))) continue;
+				said[0] = said[0].filter(p => p.code !== "TS2488" || mine.some(q => q.line === line && q.column === p.column) || !(y.refused ?? "").includes("TS2488"));
 				const [a, b] = said.map(list => list.map(p => `${p.column} ${p.code}`).sort().join(", "));
 				if (a === b || values.code) continue;
 				// Only what the other does not say.
@@ -121,7 +124,7 @@ function check(files) {
 			next.push({ ...file, uses: file.uses.filter((_, j) => !drop.has(j)) });
 		});
 		left = next.filter(file => file.uses.length > 0);
-		if (round === 15 && left.length > 0) console.log(`not settled: ${left.map(file => file.name).join(", ")}`);
+		if (round === 47 && left.length > 0) console.log(`not settled: ${left.map(file => file.name).join(", ")}`);
 	}
 }
 

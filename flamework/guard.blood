@@ -116,7 +116,9 @@ pub fn Pass.guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refused } 
             let .Some(limit) = bound else { fail Refused { text: "could not find constraint of type parameter" } }
             return w.guard(a, limit)?
         }
-        .BigInt | .BigLit { .. } | .Symbol | .UniqueSym { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Casing { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
+        .Symbol => fail w.unknown(ty)
+        .UniqueSym { .. } => fail Refused { text: "An unknown type was encountered: unique symbol" }
+        .BigInt | .BigLit { .. } | .Keyof(_) | .Access { .. } | .Cond { .. } | .Mapped { .. } | .Casing { .. } => fail Refused { text: "Bloodmoon does not support ${w.c.t.show(ty)} in a guard yet" }
         .Tpl { .. } => fail Refused { text: "Flamework encountered a template literal which is unsupported: ${w.c.t.show(ty)}" }
         .Tuple { items, form } => {
             let made: Vec<str> = []
@@ -202,12 +204,13 @@ pub fn Pass.add_indexes(mut w: Pass, a: syntax.Ast, from: u32, mut out: Vec<(u32
     }
 }
 
-/// `"name": guard` for each property. An interface leaves out what nothing can be checked of.
+/// `"name": guard` for each property. An interface leaves out what nothing can be checked of,
+/// and the unique symbols that only mark it, as `Boolean` has one.
 pub fn Pass.fields(mut w: Pass, a: syntax.Ast, props: Vec<check.Prop>, is_interface: bool) -> str fails { Refused } {
     let out: Vec<str> = []
     for p in props {
         let ty = w.c.read_type(p)
-        if is_interface && (ty == check.UNKNOWN || ty == check.NEVER) { continue }
+        if is_interface && (ty == check.UNKNOWN || ty == check.NEVER || w.c.t.kinds[ty] is .UniqueSym { .. }) { continue }
         out.push("${literal(p.name)}: ${w.guard(a, ty)?}")
     }
     std.text.join(out, ", ")
@@ -224,6 +227,8 @@ pub fn Pass.union_guard(mut w: Pass, a: syntax.Ast, ty: u32) -> str fails { Refu
     let whole = parts.contains(check.TRUE) && parts.contains(check.FALSE)
     if whole { made.push("$t[\"boolean\"]") }
     for p in parts {
+        // Luau has no symbols.
+        if w.c.t.is_symbol(p) { continue }
         if whole && w.c.t.kinds[p] is .BoolLit { .. } { continue }
         if p == check.UNDEFINED || p == check.VOID {
             optional = true
@@ -253,7 +258,7 @@ pub fn Pass.intersection_guard(mut w: Pass, a: syntax.Ast, ty: u32, items: Vec<u
     }
     for i in items {
         // Nothing is two primitives at once: the rest only brands it.
-        if w.c.t.kinds[i] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Void | .Undefined | .Null | .NonPrimitive { return w.guard(a, i)? }
+        if w.c.t.kinds[i] is .Str | .Num | .StrLit { .. } | .NumLit { .. } | .BoolLit { .. } | .Symbol | .UniqueSym { .. } | .Void | .Undefined | .Null | .NonPrimitive { return w.guard(a, i)? }
     }
     let made: Vec<str> = []
     for i in items { made.push(w.guard(a, i)?) }

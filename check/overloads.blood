@@ -2,6 +2,14 @@ namespace check
 
 // Whether the declarations of one function go together.
 
+/// Whether a function counts as exported: what a namespace only declares does without the word, unless
+/// the namespace has an export list.
+priv fn is_given_out(a: syntax.Ast, d: u32, exported: bool) -> bool {
+    let body = a.parent(d)
+    if exported || !(a.nodes[a.parent(body)].data is .Namespace { .. }) || !is_ambient(a, body) { return exported }
+    a.nodes[body].data is .Block(stmts) && !has_list(a, stmts)
+}
+
 /// Checks the declarations of the function `sym` once, at its first, `id`.
 pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32) {
     let decls = c.b.syms[sym].decls.clone()
@@ -14,7 +22,7 @@ pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32)
     for d in decls {
         let .Func { mods, .. } = a.nodes[d].data else { continue }
         if mods.declared { declared += 1 }
-        if mods.exported { exported += 1 }
+        if is_given_out(a, d, mods.exported) { exported += 1 }
         let first = whole is .None
         let has_code = !lacks_code(a, d)
         if has_code && !first {
@@ -35,7 +43,7 @@ pub fn Checker.check_overloads(mut c: Checker, a: syntax.Ast, id: u32, sym: u32)
         for d in decls {
             let .Func { mods, .. } = a.nodes[d].data else { continue }
             let .Func { mods: wanted, .. } = a.nodes[model].data else { continue }
-            if exported % n != 0 && mods.exported != wanted.exported {
+            if exported % n != 0 && is_given_out(a, d, mods.exported) != is_given_out(a, model, wanted.exported) {
                 c.report(name_of(a, d), 2383, "Overload signatures must all be exported or non-exported.")
             } else if declared % n != 0 && mods.declared != wanted.declared {
                 c.report(name_of(a, d), 2384, "Overload signatures must all be ambient or non-ambient.")

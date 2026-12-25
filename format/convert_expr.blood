@@ -1,0 +1,317 @@
+namespace format
+
+// Expressions; see `convert.blood`.
+
+pub fn Conv.expression(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Ident(name) if name.starts_with("#") => {
+            let made = c.make(a, .PrivateIdentifier, at, [])
+            c.call_it(made, (at.0 + 1, at.1))
+            made
+        }
+        .Ident(_) => c.named(a, .Identifier, at)
+        .This => c.make(a, .ThisExpression, at, [])
+        .Super => c.make(a, .Super, at, [])
+        .Num(text) => c.make(a, if text.ends_with("n") { Kind.BigIntLiteral } else { Kind.NumericLiteral }, at, [])
+        .Str(_) => c.make(a, .StringLiteral, at, [])
+        .True | .False => c.named(a, .BooleanLiteral, at)
+        .Null => c.make(a, .NullLiteral, at, [])
+        .TplText(_) | .Tpl { .. } => c.template(a, id)?
+        .Tagged { tag, type_args, tpl } => {
+            let to = c.kid(a, .Tag, tag)?
+            let types = c.type_args(a, .TypeArguments, type_args)?
+            let quasi = c.kid(a, .Quasi, tpl)?
+            c.make(a, .TaggedTemplateExpression, at, [to, types, quasi])
+        }
+        .Array(items) => {
+            let kids: Vec<u32> = []
+            c.each(a, .Elements, items, mut kids)?
+            c.make(a, .ArrayExpression, at, kids)
+        }
+        .Object(props) => {
+            let kids: Vec<u32> = []
+            c.each(a, .Properties, props, mut kids)?
+            c.make(a, .ObjectExpression, at, kids)
+        }
+        .Prop { key, value } => {
+            if a.is_getter(id) is .Some(_) && a.nodes[value].data is .Refused { kids, .. } { return c.method(a, id, key, kids[0], .Property)? }
+            c.property(a, id, key, .Some(value), false)?
+        }
+        .Short(name) => c.property(a, id, name, .None, false)?
+        .MethodDef { key, func } => c.method(a, id, key, func, .Property)?
+        .Spread(expr) => {
+            let kid = c.kid(a, .Argument, expr)?
+            c.make(a, .SpreadElement, at, [kid])
+        }
+        .Computed(expr) => c.node(a, expr)?
+        .Hole => c.make(a, .Hole, at, [])
+        .Member { object, opt, .. } => {
+            let of = c.link(a, .Object, object)?
+            let to = c.name_after(a, a.nodes[object].end)
+            let _ = c.put(.Property, to)
+            let made = c.make(a, .MemberExpression, at, [of.0, to])
+            c.flag(made, OPTIONAL, opt)
+            c.chained(a, made, of.1 || opt)
+        }
+        .Index { object, index, opt } => {
+            let of = c.link(a, .Object, object)?
+            let to = c.kid(a, .Property, index)?
+            let made = c.make(a, .MemberExpression, at, [of.0, to])
+            c.flag(made, OPTIONAL, opt)
+            c.flag(made, COMPUTED, true)
+            c.chained(a, made, of.1 || opt)
+        }
+        .NonNull(expr) => {
+            let of = c.link(a, .Expression, expr)?
+            let made = c.make(a, .TSNonNullExpression, at, [of.0])
+            c.chained(a, made, of.1)
+        }
+        .Call { callee, type_args, args, opt } => {
+            let of = c.link(a, .Callee, callee)?
+            let kids: Vec<u32> = [of.0, c.type_args(a, .TypeArguments, type_args)?]
+            c.each(a, .Arguments, args, mut kids)?
+            let made = c.make(a, .CallExpression, at, kids)
+            c.flag(made, OPTIONAL, opt)
+            c.chained(a, made, of.1 || opt)
+        }
+        .New { callee, type_args, args } => {
+            let to = c.kid(a, .Callee, callee)?
+            let kids: Vec<u32> = [to, c.type_args(a, .TypeArguments, type_args)?]
+            c.each(a, .Arguments, args, mut kids)?
+            c.make(a, .NewExpression, at, kids)
+        }
+        .ImportCall(args) => {
+            if args.len() == 0 || args.len() > 2 { fail lost(at.0) }
+            let source = c.kid(a, .Source, args[0])?
+            let options = if args.len() > 1 { c.kid(a, .Options, args[1])? } else { 0 }
+            c.make(a, .ImportExpression, at, [source, options])
+        }
+        .Func { kind, name, mods, .. } => {
+            let kids: Vec<u32> = [c.maybe(a, .Id, name)?]
+            c.function_parts(a, id, mut kids)?
+            let made = c.make(a, if kind == syntax.FuncKind.Arrow { Kind.ArrowFunctionExpression } else { Kind.FunctionExpression }, at, kids)
+            c.flag(made, ASYNC, mods.is_async)
+            c.flag(made, GENERATOR, mods.is_gen)
+            made
+        }
+        .Unary { op, expr } => {
+            let kid = c.kid(a, .Argument, expr)?
+            if op == syntax.UnaryOp.Await { return c.make(a, .AwaitExpression, at, [kid]) }
+            let made = c.make(a, .UnaryExpression, at, [kid])
+            c.call_it(made, span(a, tok_from(a, at.0)))
+            c.flag(made, PREFIX, true)
+            made
+        }
+        .Yield { expr, all } => {
+            let kid = c.maybe(a, .Argument, expr)?
+            let made = c.make(a, .YieldExpression, at, [kid])
+            c.flag(made, GENERATOR, all)
+            made
+        }
+        .Step { expr, prefix, .. } => {
+            let kid = c.kid(a, .Argument, expr)?
+            let made = c.make(a, .UpdateExpression, at, [kid])
+            c.call_it(made, if prefix { (at.0, at.0 + 2) } else { (at.1 - 2, at.1) })
+            c.flag(made, PREFIX, prefix)
+            made
+        }
+        .Binary { op, left, right } => c.binary(a, id, op, left, right)?
+        .Assign { left, right, .. } => {
+            let to = c.target(a, left)?
+            let _ = c.put(.Left, to)
+            let value = c.kid(a, .Right, right)?
+            let made = c.make(a, .AssignmentExpression, at, [to, value])
+            c.call_it(made, operator(a, left, right))
+            made
+        }
+        .Cond { cond, yes, no } => {
+            let test_ = c.kid(a, .Test, cond)?
+            let then = c.kid(a, .Consequent, yes)?
+            let other = c.kid(a, .Alternate, no)?
+            c.make(a, .ConditionalExpression, at, [test_, then, other])
+        }
+        .Paren(expr) => c.node(a, expr)?
+        .As { expr, ty } => {
+            let of = c.kid(a, .Expression, expr)?
+            let to = c.kid(a, .TypeAnnotation, ty)?
+            // `<T>expr` is kept as `expr as T`.
+            c.make(a, if a.nodes[ty].start < a.nodes[expr].start { Kind.TSTypeAssertion } else { Kind.TSAsExpression }, at, [of, to])
+        }
+        .Satisfies { expr, ty } => {
+            let of = c.kid(a, .Expression, expr)?
+            let to = c.kid(a, .TypeAnnotation, ty)?
+            c.make(a, .TSSatisfiesExpression, at, [of, to])
+        }
+        .Applied { expr, type_args } => {
+            let of = c.kid(a, .Expression, expr)?
+            let types = c.type_args(a, .TypeArguments, type_args)?
+            c.make(a, .TSInstantiationExpression, at, [of, types])
+        }
+        _ => { fail lost(at.0) }
+    }
+}
+
+/// The name behind the `.` or `?.` that comes after `from`.
+pub fn Conv.name_after(mut c: Conv, a: syntax.Ast, from: u32) -> u32 {
+    let i = tok_from(a, from) + 1
+    if a.tokens[i].tok != syntax.Tok.Hash { return c.named(a, .Identifier, span(a, i)) }
+    let made = c.make(a, .PrivateIdentifier, (a.tokens[i].start, a.tokens[i + 1].end), [])
+    c.call_it(made, span(a, i + 1))
+    made
+}
+
+/// What a member, a call or a `!` is of. `.1` is whether an optional chain goes on.
+priv fn Conv.link(mut c: Conv, a: syntax.Ast, key: Key, id: u32) -> (u32, bool) fails { Unsupported } {
+    let made = c.node(a, id)?
+    let linked = c.tree.kind(made) == Kind.ChainExpression && !(a.nodes[id].data is .Paren(_))
+    if linked { made = c.tree.kid(made, .Expression) }
+    (c.put(key, made), linked)
+}
+
+/// Wraps the last link of an optional chain.
+priv fn Conv.chained(mut c: Conv, a: syntax.Ast, id: u32, chain: bool) -> u32 {
+    if !chain { return id }
+    let _ = c.put(.Expression, id)
+    c.make(a, .ChainExpression, (c.tree.start(id), c.tree.end(id)), [id])
+}
+
+/// Where the operator between two operands is written, which may be several tokens.
+priv fn operator(a: syntax.Ast, left: u32, right: u32) -> (u32, u32) {
+    let first = tok_from(a, a.nodes[left].end)
+    let last = first
+    while a.tokens[last + 1].start < a.nodes[right].start && a.tokens[last + 1].start == a.tokens[last].end {
+        // Only angles are scanned apart: what follows another operator is the operand's own.
+        let before = a.tokens[last].tok
+        if before != syntax.Tok.Gt && before != syntax.Tok.Lt { break }
+        let next = a.tokens[last + 1].tok
+        if next != syntax.Tok.Gt && next != syntax.Tok.Lt && next != syntax.Tok.Eq { break }
+        last += 1
+    }
+    (a.tokens[first].start, a.tokens[last].end)
+}
+
+priv fn Conv.binary(mut c: Conv, a: syntax.Ast, id: u32, op: syntax.Op, left: u32, right: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    if op == syntax.Op.Comma {
+        // `a, b, c` is one sequence.
+        let items: Vec<u32> = [right]
+        let first = left
+        while a.nodes[first].data is .Binary { op: .Comma, left: before, right: last } {
+            items.push(last)
+            first = before
+        }
+        items.push(first)
+        let kids: Vec<u32> = []
+        let i = items.len()
+        while i > 0 {
+            i -= 1
+            kids.push(c.kid(a, .Expressions, items[i])?)
+        }
+        return c.make(a, .SequenceExpression, at, kids)
+    }
+    let from = c.kid(a, .Left, left)?
+    let to = c.kid(a, .Right, right)?
+    let word = operator(a, left, right)
+    if !(op is .Or | .And | .Nullish) {
+        let made = c.make(a, .BinaryExpression, at, [from, to])
+        c.call_it(made, word)
+        return made
+    }
+    c.logical(a, at, word, from, to)
+}
+
+/// Turns `a && (b && c)` into `(a && b) && c`.
+priv fn Conv.logical(mut c: Conv, a: syntax.Ast, at: (u32, u32), word: (u32, u32), left: u32, right: u32) -> u32 {
+    let text = c.tree.text[word.0..word.1].clone()
+    if c.tree.kind(right) == Kind.LogicalExpression && c.tree.name(right) == text {
+        let middle = c.tree.kid(right, .Left)
+        let last = c.tree.kid(right, .Right)
+        let _ = c.put(.Right, middle)
+        let first = c.logical(a, (c.tree.start(left), c.tree.end(middle)), word, left, middle)
+        let _ = c.put(.Left, first)
+        return c.logical(a, at, word, first, last)
+    }
+    let made = c.make(a, .LogicalExpression, at, [left, right])
+    c.call_it(made, word)
+    made
+}
+
+/// `` `a${b}c` ``.
+priv fn Conv.template(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    let kids: Vec<u32> = [c.template_text(a, tok_from(a, at.0))]
+    if a.nodes[id].data is .Tpl { exprs, .. } {
+        for expr in exprs { kids.push(c.template_text(a, tok_from(a, a.nodes[expr].end))) }
+        c.each(a, .Expressions, exprs, mut kids)?
+    }
+    c.make(a, .TemplateLiteral, at, kids)
+}
+
+/// The text of a template that token `i` holds.
+pub fn Conv.template_text(mut c: Conv, a: syntax.Ast, i: u64) -> u32 {
+    let tail = a.tokens[i].tok is .TplWhole | .TplTail
+    let made = c.make(a, .TemplateElement, (a.tokens[i].start + 1, a.tokens[i].end - if tail { 1 } else { 2 }), [])
+    c.flag(made, TAIL, tail)
+    c.put(.Quasis, made)
+}
+
+/// An entry of an object literal, or of the pattern one stands for when `target`. Without a
+/// `value` it is shorthand.
+priv fn Conv.property(mut c: Conv, a: syntax.Ast, id: u32, key: u32, value: Option<u32>, target: bool) -> u32 fails { Unsupported } {
+    let of = c.kid(a, .Key, key)?
+    let from = value ?? key
+    let to = if target { c.target(a, from)? } else { c.node(a, from)? }
+    let _ = c.put(.Value, to)
+    let made = c.make(a, .Property, place(a, id), [of, to])
+    c.flag(made, SHORTHAND, value is .None)
+    c.flag(made, COMPUTED, is_computed(a, key))
+    made
+}
+
+/// What is assigned to, where an array or object literal is a pattern.
+pub fn Conv.target(mut c: Conv, a: syntax.Ast, id: u32) -> u32 fails { Unsupported } {
+    let at = place(a, id)
+    match a.nodes[id].data {
+        .Array(items) => {
+            let kids: Vec<u32> = []
+            for item in items {
+                let made = c.target(a, item)?
+                kids.push(c.put(.Elements, made))
+            }
+            c.make(a, .ArrayPattern, at, kids)
+        }
+        .Object(props) => {
+            let kids: Vec<u32> = []
+            for prop in props {
+                let made = c.target(a, prop)?
+                kids.push(c.put(.Properties, made))
+            }
+            c.make(a, .ObjectPattern, at, kids)
+        }
+        .Prop { key, value } => c.property(a, id, key, .Some(value), true)?
+        .Short(name) => c.property(a, id, name, .None, true)?
+        .ShortInit { name, init } => {
+            let of = c.kid(a, .Key, name)?
+            let to = c.kid(a, .Left, name)?
+            let value = c.kid(a, .Right, init)?
+            let whole = c.make(a, .AssignmentPattern, at, [to, value])
+            let _ = c.put(.Value, whole)
+            let made = c.make(a, .Property, at, [of, whole])
+            c.flag(made, SHORTHAND, true)
+            made
+        }
+        .Spread(expr) => {
+            let to = c.target(a, expr)?
+            let _ = c.put(.Argument, to)
+            c.make(a, .RestElement, at, [to])
+        }
+        .Assign { left, right, .. } => {
+            let to = c.target(a, left)?
+            let _ = c.put(.Left, to)
+            let value = c.kid(a, .Right, right)?
+            c.make(a, .AssignmentPattern, at, [to, value])
+        }
+        _ => c.node(a, id)?
+    }
+}

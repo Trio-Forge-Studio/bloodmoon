@@ -16,6 +16,7 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
     if p.at(.Str) {
         p.check_unmodified(from, mods)
         let spec = p.literal()
+        p.import_attributes(false)
         p.end_statement()
         return p.finish(from, .Import { spec, name: .None, space: .None, items: [], type_only: false, bare: true })
     }
@@ -44,7 +45,7 @@ pub fn Parser.import_statement(mut p: Parser, from: u64, mods: Mods) -> u32 fail
             items = p.specifiers(true)?
         }
     }
-    let spec = p.from_clause()?
+    let spec = p.from_clause(type_only)?
     p.finish(from, .Import { spec, name, space, items: move items, type_only, bare: false })
 }
 
@@ -57,10 +58,10 @@ pub fn Parser.module_path(mut p: Parser) -> u32 fails { Syntax } {
 }
 
 /// `from "x"` and the end of the statement.
-priv fn Parser.from_clause(mut p: Parser) -> u32 fails { Syntax } {
+priv fn Parser.from_clause(mut p: Parser, type_only: bool) -> u32 fails { Syntax } {
     p.expect_word("from")
     let spec = p.module_path()?
-    if (p.at_word("with") || p.at_word("assert")) && !p.newline() { fail p.refuse("roblox-ts does not support import attributes") }
+    p.import_attributes(type_only)
     p.end_statement()
     spec
 }
@@ -111,13 +112,13 @@ pub fn Parser.export_statement(mut p: Parser, from: u64) -> Option<u32> fails { 
     if type_only { p.pos += 1 }
     if p.eat(.Star) {
         let name: Option<u32> = if p.eat_word("as") { .Some(p.module_name()?) } else { .None }
-        let spec = p.from_clause()?
+        let spec = p.from_clause(type_only)?
         return .Some(p.finish(from, .ExportAll { spec, name, type_only }))
     }
     if p.at(.LBrace) {
         let items = p.specifiers(false)?
         if p.at_word("from") {
-            let spec = p.from_clause()?
+            let spec = p.from_clause(type_only)?
             return .Some(p.finish(from, .ExportList { items: move items, spec: .Some(spec), type_only }))
         }
         p.end_statement()
@@ -161,17 +162,20 @@ pub fn Parser.import_call(mut p: Parser) -> u32 fails { Syntax } {
     }
     let typed = p.at(.Lt)
     if typed {
-        let _ = p.value_type_args()
+        let type_args = p.value_type_args() ?? []
         if !p.at(.LParen) {
             p.late(p.toks[from].start, p.behind(), 1326, WITH_TYPES)
-            return p.unported(from, "", [])
+            // Their names are looked up all the same.
+            let none = p.missing()
+            let held = p.finish(from, .Applied { expr: none, type_args: move type_args })
+            return p.unported(from, "", [held])
         }
     }
     let args = p.args()?
     if typed { p.late(p.toks[from].start, p.behind(), 1326, WITH_TYPES) }
     let last = p.toks[p.pos - 2]
     if args.len() > 0 && last.tok == Tok.Comma { p.late(last.start, last.end, 1009, "Trailing comma not allowed.") }
-    if args.len() > 0 && p.ast.nodes[args[0]].data is .Spread(_) { p.late(p.ast.nodes[args[0]].start, p.ast.nodes[args[0]].end, 1325, "Argument of dynamic import cannot be spread element.") }
+    if args.len() == 1 && p.ast.nodes[args[0]].data is .Spread(_) { p.late(p.ast.nodes[args[0]].start, p.ast.nodes[args[0]].end, 1325, "Argument of dynamic import cannot be spread element.") }
     p.finish(from, .ImportCall(move args))
 }
 
@@ -180,10 +184,12 @@ pub fn Parser.import_call(mut p: Parser) -> u32 fails { Syntax } {
 pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
     let out: Vec<u32> = []
     for s in a.children(a.files[at].root) {
-        match a.nodes[s].data {
-            .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } => out.push(spec)
-            .ExportList { spec: .Some(spec), .. } => out.push(spec)
-            _ => {}
+        if a.spec_of(s) is .Some(spec) { out.push(spec) }
+        if !a.declares_module(s) { continue }
+        // What a module declared for every file imports. A relative name is an error there.
+        let .Namespace { body, .. } = a.nodes[s].data else { continue }
+        for inner in a.children(body) {
+            if a.spec_of(inner) is .Some(spec) && !is_place(a.spec_text(spec)) { out.push(spec) }
         }
     }
     for id in a.files[at].first..a.files[at].root {
@@ -202,6 +208,28 @@ pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
         }
     }
     out
+}
+
+/// The module name of a statement that imports, or exports from elsewhere.
+priv fn Ast.spec_of(a: Ast, s: u32) -> Option<u32> {
+    match a.nodes[s].data {
+        .Import { spec, .. } | .ImportRequire { spec, .. } | .ExportAll { spec, .. } => .Some(spec)
+        .ExportList { spec, .. } => spec
+        _ => .None
+    }
+}
+
+/// Whether `s`, at the top of a file of global declarations, is `declare module "x" { ... }`.
+priv fn Ast.declares_module(a: Ast, s: u32) -> bool {
+    a.nodes[s].data is .Namespace { name, .. } && a.nodes[name].data is .Str(_) && !(a.files[a.file_of(s)].origin is .Module | .Package)
+}
+
+/// Whether file `at` declares modules for every file.
+pub fn Ast.declares_modules(a: Ast, at: u64) -> bool { a.children(a.files[at].root).any({ s => a.declares_module(s) }) }
+
+/// Whether a module name says where a file is, and not what it is called.
+pub fn is_place(name: str) -> bool {
+    name == "." || name == ".." || name.starts_with("./") || name.starts_with("../") || name.starts_with("/") || (name.len() > 2 && name.byte(1) == ':' && name.byte(2) is '/' | '\\')
 }
 
 /// The strings of the calls `$getModuleTree("x")` in file `at`. They read nothing into the program.

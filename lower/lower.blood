@@ -570,9 +570,10 @@ priv fn in_param(a: syntax.Ast, id: u32) -> bool {
 /// Declares a variable early when `id` reads it before its declaration.
 pub fn Lower.hoist_use(mut l: Lower, a: syntax.Ast, id: u32, sym: u32) {
     if l.hoisted.contains(sym) || l.c.b.syms[sym].kind is .Param | .Caught { return }
-    let statement = l.c.b.syms[sym].decls[0]
+    let moved = l.c.b.moved_spaces.lookup(sym)
+    let statement = moved ?? l.c.b.syms[sym].decls[0]
     if a.nodes[statement].data is .Class { is_expr: true, .. } { return }
-    while !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .Import { .. } | .ImportRequire { .. } | .File(_)) { statement = a.parent(statement) }
+    while moved is .None && !(a.nodes[statement].data is .Var { .. } | .Func { kind: .Decl, .. } | .Class { is_expr: false, .. } | .Enum { .. } | .Namespace { .. } | .ImportAlias { .. } | .Import { .. } | .ImportRequire { .. } | .File(_)) { statement = a.parent(statement) }
     let block = a.parent(statement)
     if a.nodes[block].data is .ForOf { .. } {
         // A default can make a function that reads a name the loop declares after it.
@@ -930,6 +931,12 @@ pub fn Lower.params(mut l: Lower, a: syntax.Ast, func: u32, mut body: Vec<luau.S
 pub fn Lower.default(mut l: Lower, a: syntax.Ast, mut out: Vec<luau.Stmt>, id: luau.Expr, init: u32) {
     let body: Vec<luau.Stmt> = []
     let value = l.expr(a, mut body, init)
+    if a.nodes[init].data is .Ident(text) && a.nodes[a.parent(init)].data is .ShortInit { name, .. } {
+        // roblox-ts looks up the `b` of `{ a = b }` as if it were the `a`, which leaves it as it is
+        // written, unless `a` is exported.
+        let place = l.expr(a, mut body, name)
+        if !place.is_id() { value = move place } else if !value.is_id() { value = luau.name(text) }
+    }
     body.push(.Assign { target: id.clone(), op: "=", value: move value })
     out.push(.If { cond: luau.binary(id.clone(), "==", .Nil), yes: move body, no: [], chained: false })
 }

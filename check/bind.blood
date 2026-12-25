@@ -88,6 +88,10 @@ pub struct Bound {
     pub listed: Set<u32> = Set.new()
     /// Each statement that adds to a module, and the file it adds to.
     pub augmented: Vec<(u32, u32)> = []
+    /// The modules that files of global declarations declare, by name; see [[Bound.number_ambient]].
+    pub ambient: Map<str, u32> = Map.new()
+    /// Each such declaration, and the module it is of.
+    pub outside: Vec<(u32, u32)> = []
     pub clashes: Vec<Clash> = []
     /// The same for `import A = N.B`, by its statement.
     pub alias_clashes: Vec<Clash> = []
@@ -116,6 +120,8 @@ pub struct Bound {
     /// By function: the assignments that declare its properties, and the function of each.
     pub expandos: Map<u32, Vec<u32>> = Map.new()
     pub expando_of: Map<u32, u32> = Map.new()
+    /// By namespace: the statement that TypeScript takes for its declaration in place of its own.
+    pub moved_spaces: Map<u32, u32> = Map.new()
     /// Empty scopes to use again.
     priv spare: Vec<Scope> = []
     priv lib: bool
@@ -180,6 +186,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
     }
     b.push()
     b.builtins(a)
+    b.number_ambient(a)
     for i in 0..a.files.len() {
         let stmts = a.children(a.files[i].root)
         if has_own_names(a, i) { b.hoist_globals(a, stmts) }
@@ -188,7 +195,8 @@ pub fn bind(a: syntax.Ast) -> Bound {
         if has_own_names(a, i) {
             b.declare_imports(a, stmts)
             b.note_lists(a, stmts)
-            b.exports.push(b.list_exports(a, i, stmts))
+            // A declaration file that exports nothing by a list exports everything.
+            b.exports.push(b.list_exports(a, stmts, a.files[i].origin is .Package && !lists_exports(a, stmts)))
             if a.files[i].origin == syntax.Origin.Module && !a.files[i].path.ends_with(".d.ts") { b.check_reserved(a, stmts) }
         } else {
             b.exports.push(Exports {})
@@ -196,6 +204,7 @@ pub fn bind(a: syntax.Ast) -> Bound {
         b.leave(a, i)
     }
     b.fill_global_this()
+    b.declare_ambient(a)
     b.augment(a)
     b.declare_umd(a)
     b.link(a)
@@ -276,6 +285,10 @@ pub fn Bound.declare(mut b: Bound, a: syntax.Ast, name: u32, decl: u32, kind: Sy
     if b.held(text, what) is .Some(sym) {
         let merges = b.syms[sym].kind == kind && kind is .Interface | .Func
         if !merges && b.syms[sym].kind is .Class && kind is .Interface { merges = true }
+        if !merges && kind is .Interface | .Alias && b.syms[sym].kind is .Interface | .Alias | .Class {
+            b.clash_type(a, name, decl, sym, exported)
+            return b.stand_alone(name, decl, text, kind)
+        }
         if kind is .TypeParam {
             b.report(name, 2300, "Duplicate identifier '$text'.")
         } else if !merges && !b.after_namespace(a, name, decl, sym) { b.clash(a, name, decl, sym) }
@@ -618,6 +631,7 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
         .Assign { left, right, .. } => {
             b.visit(a, left)
             b.note_expando(a, id)
+            b.note_moved_spaces(a, id)
             b.visit(a, right)
             b.strict_name(a, a.skip_down(left))
             b.write(a, left)

@@ -1,0 +1,137 @@
+namespace testing
+
+// From a line of Luau to the line of TypeScript it was made of. The Luau of a test build has a comment
+// before each statement that says it (`lower/marks.blood`).
+
+pub struct Origin {
+    pub path: str
+    pub line: u64
+}
+
+/// The scripts a run named in its errors, each read when it is first asked for.
+pub struct Scripts {
+    /// The Luau file, by the name the script has in Roblox.
+    pub files: Map<str, str> = Map.new()
+    texts: Map<str, str> = Map.new()
+}
+
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == '\t' { n += 1 }
+    n
+}
+
+/// The mark in a line of Luau: the line of TypeScript, and the file when it says that too.
+priv fn mark_in(line: str) -> Option<(u64, str)> {
+    let start = "--${lower.MARK}"
+    let at = line.trim()
+    if !at.starts_with(start) { return .None }
+    let rest = at[start.len()..]
+    let cut = rest.find(" ") ?? rest.len()
+    let number = std.num.parse_u64(rest[0..cut]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some((number, if cut < rest.len() { rest[cut + 1..].clone() } else { "" }))
+}
+
+/// Where line `number` of some marked Luau comes from.
+pub fn origin_in(luau: str, number: u64) -> Option<Origin> {
+    let lines = luau.lines()
+    if number == 0 || number > lines.len() { return .None }
+    let path = ""
+    for l in lines {
+        if mark_in(l) is .Some(m) && m.1 != "" {
+            path = m.1.clone()
+            break
+        }
+    }
+    // A function inside a statement has marks of its own. What follows it is less indented.
+    let depth = indent_of(lines[number - 1])
+    let i = number
+    while i > 0 {
+        i -= 1
+        if mark_in(lines[i]) is .Some(m) && indent_of(lines[i]) <= depth { return if path == "" { .None } else { .Some(Origin { path, line: m.0 }) } }
+    }
+    .None
+}
+
+/// What the file at `path` holds, when it is there and is text.
+pub fn text_at(path: str) -> Option<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { return .None } }
+    .Some(text)
+}
+
+/// Where line `number` of the script `name` comes from: its Luau file when no TypeScript made it.
+pub fn Scripts.origin(mut s: Scripts, name: str, number: u64) -> Option<Origin> needs { std.sys.Fs } {
+    let .Some(file) = s.files.lookup(name) else { return .None }
+    if !s.texts.contains(file) {
+        s.texts.insert(file.clone(), text_at(file) ?? "")
+    }
+    let .Some(text) = s.texts.get_view(file) else { return .None }
+    if origin_in(text, number) is .Some(found) { .Some(found.clone()) } else { .Some(Origin { path: file.clone(), line: number }) }
+}
+
+/// `NAME:LINE` at the start of a line of a traceback.
+priv fn frame(line: str) -> Option<(str, u64)> {
+    let at = line.trim()
+    let end = at.find(" function ") ?? at.len()
+    let colon = end
+    while colon > 0 && at.byte(colon - 1) != ':' { colon -= 1 }
+    if colon == 0 { return .None }
+    let number = std.num.parse_u64(at[colon..end]) catch { std.Malformed { .. } | std.Overflow { .. } => { return .None } }
+    .Some((at[0..colon - 1].clone(), number))
+}
+
+/// The places a traceback goes through, the innermost first, without those of the test library.
+pub fn Scripts.stack(mut s: Scripts, trace: str) -> Vec<Origin> needs { std.sys.Fs } {
+    let out: Vec<Origin> = []
+    for line in trace.lines() {
+        if frame(line) is .Some(f) && s.origin(f.0, f.1) is .Some(o) { out.push(o.clone()) }
+    }
+    out
+}
+
+/// A message with each `NAME:LINE:` of a script written as the place in TypeScript.
+pub fn Scripts.led_back(mut s: Scripts, message: str) -> str needs { std.sys.Fs } {
+    let out = message.clone()
+    let names = [name.clone() for name in s.files.keys_view()]
+    for name in names {
+        let from: u64 = 0
+        loop {
+            let at = out.find_from("$name:", from) ?? out.len()
+            if at == out.len() { break }
+            let start = at + name.len() + 1
+            let end = start
+            while end < out.len() && syntax.is_digit(out.byte(end)) { end += 1 }
+            from = end
+            // The rest of a longer name is not this one.
+            if at > 0 && !(out.byte(at - 1) is ' ' | '\n' | '(' | '"' | '\t') { continue }
+            let number = std.num.parse_u64(out[start..end]) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+            if s.origin(name, number) is .Some(o) {
+                let place = "${o.path}:${o.line}"
+                out = "${out[0..at]}$place${out[end..]}"
+                from = at + place.len()
+            }
+        }
+    }
+    out
+}
+
+test "a line of Luau leads to the statement it is part of" {
+    let luau = "-- Compiled\n--@line 1 /p/a.ts\nlocal x = 1\n--@line 3\ndescribe(\"a\", function()\n\t--@line 4\n\tlocal y = 2\n\t--@line 5\n\texpect(y):toBe(x)\nend, more())\n--@line 9\nlast()\n"
+    let lines = [if origin_in(luau, n) is .Some(o) { o.line } else { 0 } for n in 1..=12]
+    assert lines == [0, 1, 1, 3, 3, 4, 4, 5, 5, 3, 9, 9]
+    assert origin_in(luau, 3) is .Some(o) && o.path == "/p/a.ts"
+    assert origin_in("local a", 1) is .None
+}
+
+test "a traceback names its places from the inside out" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/o")?
+        std.sys.write_text("/o/a.luau", "--@line 1 /p/a.ts\nf()\n--@line 7\ng()\n")?
+        let s = Scripts {}
+        s.files.insert("ReplicatedStorage.TS.a", "/o/a.luau")
+        s.files.insert("ReplicatedStorage.lib", "/o/lib.luau")
+        let found = s.stack("/tmp/core:14 function pass\nReplicatedStorage.TS.a:4 function f\nReplicatedStorage.lib:3\n[C] function xpcall\n")
+        assert ["${o.path}:${o.line}" for o in found] == ["/p/a.ts:7", "/o/lib.luau:3"]
+        assert s.led_back("ReplicatedStorage.TS.a:2: no ReplicatedStorage.TS.a.b:2") == "/p/a.ts:1: no ReplicatedStorage.TS.a.b:2"
+    }
+}

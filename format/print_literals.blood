@@ -1,0 +1,463 @@
+namespace format
+
+// Names, literals, keys, members and templates.
+
+/// `printNumber`
+pub fn number_text(raw: str) -> str {
+    if raw.len() == 1 { return raw.clone() }
+    let text = raw.lower()
+    if text.starts_with("0x") || text.starts_with("0b") || text.starts_with("0o") {
+        // Only the last two changes can find something: a `.` there is none.
+        return text
+    }
+    // The parts before and after the `e`.
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) != 'e' { at += 1 }
+    let mantissa = text[0..at].clone()
+    let exponent = if at < text.len() { text[at + 1..].clone() } else { "" }
+    if exponent != "" && is_plain_mantissa(mantissa) {
+        let minus = exponent.starts_with("-")
+        if minus || exponent.starts_with("+") { exponent = exponent[1..].clone() }
+        let zeros: u64 = 0
+        while zeros + 1 < exponent.len() && exponent.byte(zeros) == '0' { zeros += 1 }
+        exponent = exponent[zeros..].clone()
+        if exponent == "0" { exponent = "" } else if minus { exponent = "-$exponent" }
+    }
+    if mantissa.starts_with(".") { mantissa = "0$mantissa" }
+    // Zeros at the end of the part behind the point, of which one stays, and a point with nothing
+    // behind it.
+    let point: u64 = 0
+    while point < mantissa.len() && mantissa.byte(point) != '.' { point += 1 }
+    if point < mantissa.len() && !mantissa[point..].contains("_") {
+        let end = mantissa.len()
+        while end > point + 2 && mantissa.byte(end - 1) == '0' { end -= 1 }
+        if end == point + 1 { end = point }
+        mantissa = mantissa[0..end].clone()
+    }
+    if exponent == "" { mantissa } else { "${mantissa}e$exponent" }
+}
+
+priv fn is_plain_mantissa(s: str) -> bool {
+    let bytes: [u8] = s
+    for c in bytes {
+        if !((c >= '0' && c <= '9') || c == '.') { return false }
+    }
+    s != ""
+}
+
+/// `getPreferredQuote`: the quote that needs less escapes in `text`.
+pub fn preferred_quote(text: str, single: bool) -> u8 {
+    let singles: u64 = 0
+    let doubles: u64 = 0
+    let bytes: [u8] = text
+    for c in bytes {
+        if c == '\'' { singles += 1 }
+        if c == '"' { doubles += 1 }
+    }
+    if single { if singles > doubles { '"' } else { '\'' } } else if doubles > singles { '\'' } else { '"' }
+}
+
+/// `printString`: a literal with the quotes of the options.
+pub fn string_text(raw: str, single: bool) -> str {
+    let inner = raw[1..raw.len() - 1]
+    let quote = preferred_quote(inner, single)
+    if raw.byte(0) == quote { return raw.clone() }
+    quoted(inner, quote)
+}
+
+/// `makeString`
+pub fn quoted(inner: str, quote: u8) -> str {
+    let other: u8 = if quote == '"' { '\'' } else { '"' }
+    let out = std.bytes.Bytes.new()
+    out.push_byte(quote)
+    let i: u64 = 0
+    while i < inner.len() {
+        let c = inner.byte(i)
+        if c == '\\' && i + 1 < inner.len() {
+            let next = inner.byte(i + 1)
+            if next != other { out.push_byte(c) }
+            out.push_byte(next)
+            i += 2
+            continue
+        }
+        if c == quote { out.push_byte('\\') }
+        out.push_byte(c)
+        i += 1
+    }
+    out.push_byte(quote)
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn Printer.literal(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let raw = t.raw(id)
+    match t.kind(id) {
+        .RegExpLiteral => {
+            let pattern = t.regex_pattern(id)
+            let flags: Vec<u8> = []
+            let bytes: [u8] = raw[pattern.len() + 2..]
+            for c in bytes { flags.push(c) }
+            flags.sort()
+            let text = "/$pattern/"
+            for c in flags { text.push_byte(c & 127) }
+            p.s(text)
+        }
+        .BigIntLiteral => p.s(raw.lower())
+        .NumericLiteral => p.s(number_text(raw.clone()))
+        .StringLiteral => {
+            let up = t.parent(id)
+            if t.key(id) == Key.Expression && t.has(up, DIRECTIVE) {
+                let inner = raw[1..raw.len() - 1]
+                if inner == "use strict" || !(inner.contains("\"") || inner.contains("'")) {
+                    let quote = if p.o.single_quote { "'" } else { "\"" }
+                    return p.s("$quote$inner$quote")
+                }
+                return p.s(raw)
+            }
+            p.verbatim(string_text(raw.clone(), p.o.single_quote))
+        }
+        _ => p.s(raw)
+    }
+}
+
+pub fn Printer.identifier(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let name = p.s(plain_name(t.name(id).clone()))
+    let optional = p.optional_token(t, id)
+    let definite = p.definite_token(t, id)
+    p.cat([name, optional, definite, p.typed(t, id, .TypeAnnotation)?])
+}
+
+/// A name with its escapes read, as in `\u0061bc`.
+pub fn plain_name(name: str) -> str { if name.contains("\\") { syntax.unescaped_name(name) } else { name.clone() } }
+
+/// `printOptionalToken`
+pub fn Printer.optional_token(mut p: Printer, t: Tree, id: u32) -> u32 {
+    if !t.has(id, OPTIONAL) || (t.kind(id) == Kind.Identifier && t.key(id) == Key.Key) { return EMPTY }
+    if t.kind(id) == Kind.CallExpression || (t.kind(id) == Kind.MemberExpression && t.has(id, COMPUTED)) { p.s("?.") } else { p.s("?") }
+}
+
+pub fn Printer.definite_token(mut p: Printer, t: Tree, id: u32) -> u32 {
+    let up = t.parent(id)
+    let definite = t.has(id, DEFINITE) || (t.key(id) == Key.Id && t.kind(up) == Kind.VariableDeclarator && t.has(up, DEFINITE))
+    if definite && t.kind(id) != Kind.VariableDeclarator { p.s("!") } else { EMPTY }
+}
+
+pub fn Printer.word(mut p: Printer, t: Tree, id: u32, flag: u32, word: str) -> u32 { if t.has(id, flag) { p.s(word) } else { EMPTY } }
+
+// ---- Keys ----
+
+priv fn Tree.key_of(t: Tree, id: u32) -> u32 { t.kid(id, if t.kind(id) == Kind.TSEnumMember { Key.Id } else { Key.Key }) }
+
+/// `isKeySafeToUnquote`
+priv fn Tree.can_unquote(t: Tree, id: u32) -> bool {
+    let key = t.key_of(id)
+    if t.kind(key) != Kind.StringLiteral || t.kind(id) == Kind.PropertyDefinition { return false }
+    let raw = t.raw(key)
+    let name = raw[1..raw.len() - 1]
+    is_es5_name(name) && !(t.kind(id) == Kind.TSMethodSignature && name == "new")
+}
+
+/// `hasSiblingsRequireQuoted`
+priv fn Tree.siblings_need_quotes(t: Tree, id: u32) -> bool {
+    for other in t.all(t.parent(id), t.key(id)) {
+        if t.has(other, COMPUTED) { continue }
+        if t.kind(t.key_of(other)) == Kind.StringLiteral && !t.can_unquote(other) { return true }
+    }
+    false
+}
+
+/// `printKey`
+pub fn Printer.key(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let key = t.key_of(id)
+    if t.has(id, COMPUTED) && t.kind(id) != Kind.TSEnumMember { return p.cat([p.s("["), p.print(t, key)?, p.s("]")]) }
+    let consistent = p.o.quote_props == QuoteProps.Consistent
+    if consistent && t.kind(key) == Kind.Identifier && t.siblings_need_quotes(id) {
+        let quote = if p.o.single_quote { "'" } else { "\"" }
+        let doc = p.s("$quote${t.name(key)}$quote")
+        return p.with_comments(t, key, doc)
+    }
+    if p.o.quote_props != QuoteProps.Preserve && t.can_unquote(id) && (!consistent || !t.siblings_need_quotes(id)) {
+        let raw = t.raw(key)
+        let doc = p.s(raw[1..raw.len() - 1])
+        return p.with_comments(t, key, doc)
+    }
+    p.print(t, key)?
+}
+
+pub fn Printer.property(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    if t.has(id, SHORTHAND) { return p.print(t, t.kid(id, .Value))? }
+    let key = p.key(t, id)?
+    let colon = p.s(":")
+    p.assignment(t, id, key, colon, .Value)?
+}
+
+// ---- Members ----
+
+pub fn Printer.member(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let object = t.kid(id, .Object)
+    let property = t.kid(id, .Property)
+    let object_doc = p.print(t, object)?
+    let lookup = p.member_lookup(t, id)?
+    let outer = t.parent(id)
+    while t.kind(outer) is .MemberExpression | .TSNonNullExpression { outer = t.parent(outer) }
+    let unwrapped = t.parent(id)
+    while t.kind(unwrapped) is .ChainExpression | .TSNonNullExpression { unwrapped = t.parent(unwrapped) }
+    let inline = t.has(id, COMPUTED) || (t.kind(object) == Kind.Identifier && t.kind(property) == Kind.Identifier && t.kind(unwrapped) != Kind.MemberExpression)
+    if !inline && t.kind(outer) == Kind.AssignmentExpression && t.kind(t.kid(outer, .Left)) != Kind.Identifier { inline = true }
+    if !inline && t.is_in_new_callee(id) { inline = true }
+    if !inline && t.kind(unwrapped) is .AssignmentExpression | .VariableDeclarator {
+        let base = t.strip_chain(object)
+        inline = (t.kind(base) == Kind.CallExpression && t.all(base, .Arguments).len() > 0) || p.d.label_of(object_doc).is_some()
+    }
+    if !inline { lookup = p.group(p.indent(p.cat([SOFTLINE, lookup]))) }
+    let made = p.cat([object_doc, LINE_SUFFIX_BOUNDARY, lookup])
+    p.relabel(object_doc, made)
+}
+
+/// `shouldInlineNewExpressionCallee`
+priv fn Tree.is_in_new_callee(t: Tree, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = t.parent(at)
+        match t.kind(up) {
+            .MemberExpression => { if t.key(at) != Key.Object { return false } }
+            .TSNonNullExpression => {}
+            .NewExpression => { return t.key(at) == Key.Callee }
+            _ => { return false }
+        }
+        at = up
+    }
+}
+
+/// `printMemberLookup`: `.b`, `?.b` or `[b]`.
+pub fn Printer.member_lookup(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let property = t.kid(id, .Property)
+    let doc = p.print(t, property)?
+    let optional = p.optional_token(t, id)
+    if !t.has(id, COMPUTED) { return p.cat([optional, p.s("."), doc]) }
+    if t.kind(property) == Kind.NumericLiteral { return p.cat([optional, p.s("["), doc, p.s("]")]) }
+    p.group(p.cat([optional, p.s("["), p.indent(p.cat([SOFTLINE, doc])), SOFTLINE, p.s("]")]))
+}
+
+// ---- Templates ----
+
+/// The language Prettier formats a template as, or "".
+priv fn Tree.embedded_language(t: Tree, id: u32) -> str {
+    let up = t.parent(id)
+    for place in [id, up] {
+        if place == up && !(t.is_as_const(up) || t.kind(up) == Kind.ExpressionStatement) { continue }
+        for c in t.get_comments(place, BLOCK | LEADING) {
+            if t.comment_value(c) == " GraphQL " { return "GraphQL" }
+            if t.comment_value(c) == " HTML " { return "HTML" }
+        }
+    }
+    if t.kind(up) == Kind.TaggedTemplateExpression && t.key(id) == Key.Quasi {
+        let tag = t.kid(up, .Tag)
+        if t.kind(tag) == Kind.Identifier {
+            match t.name(tag) {
+                "css" => { return "CSS" }
+                "gql" | "graphql" => { return "GraphQL" }
+                "html" => { return "HTML" }
+                "md" | "markdown" => { if t.all(id, .Quasis).len() == 1 { return "Markdown" } }
+                _ => {}
+            }
+        }
+        if t.is_path(tag, "css.global") || t.is_path(tag, "css.resolve") || t.is_styled(tag) { return "CSS" }
+        if t.kind(tag) == Kind.MemberExpression && t.raw(t.kid(tag, .Object)) == "graphql" && t.raw(t.kid(tag, .Property)) == "experimental" { return "GraphQL" }
+    }
+    if t.kind(up) == Kind.CallExpression && t.kind(t.kid(up, .Callee)) == Kind.Identifier && t.name(t.kid(up, .Callee)) == "graphql" { return "GraphQL" }
+    let property = if t.kind(up) == Kind.ArrayExpression { t.parent(up) } else { up }
+    if t.is_object_property(property) && !t.has(property, COMPUTED) && t.key(t.parent(property)) == Key.Arguments {
+        // `@Component({ template: `...`, styles: [`...`] })` of Angular
+        let call = t.parent(t.parent(property))
+        if t.kind(t.parent(call)) == Kind.Decorator && t.raw(t.kid(call, .Callee)) == "Component" {
+            if t.raw(t.kid(property, .Key)) == "styles" { return "CSS" }
+            if t.raw(t.kid(property, .Key)) == "template" && property == up { return "HTML" }
+        }
+    }
+    if t.kind(up) == Kind.JSXExpressionContainer {
+        let around = t.parent(up)
+        if t.kind(around) == Kind.JSXAttribute && t.raw(t.kid(around, .Name)) == "css" { return "CSS" }
+        if t.kind(around) == Kind.JSXElement && t.raw(t.kid(t.kid(around, .OpeningElement), .Name)) == "style" {
+            for attribute in t.all(t.kid(around, .OpeningElement), .Attributes) {
+                if t.kind(attribute) == Kind.JSXAttribute && t.raw(t.kid(attribute, .Name)) == "jsx" { return "CSS" }
+            }
+        }
+    }
+    ""
+}
+
+/// `isStyledComponents`
+priv fn Tree.is_styled(t: Tree, tag: u32) -> bool {
+    match t.kind(tag) {
+        .MemberExpression => t.is_styled_base(tag)
+        .CallExpression => {
+            let callee = t.kid(tag, .Callee)
+            if t.is_path(callee, "styled") { return true }
+            if t.kind(callee) != Kind.MemberExpression { return false }
+            let object = t.kid(callee, .Object)
+            if t.kind(object) == Kind.MemberExpression { return t.is_styled_base(object) }
+            t.kind(object) == Kind.CallExpression && t.is_path(t.kid(object, .Callee), "styled")
+        }
+        _ => false
+    }
+}
+
+/// `styled.a` or `Name.extend`.
+priv fn Tree.is_styled_base(t: Tree, id: u32) -> bool {
+    let object = t.kid(id, .Object)
+    if t.is_path(object, "styled") { return true }
+    let property = t.kid(id, .Property)
+    if t.kind(object) != Kind.Identifier || t.kind(property) != Kind.Identifier || t.name(property) != "extend" { return false }
+    let first = t.name(object).byte(0)
+    first >= 'A' && first <= 'Z'
+}
+
+pub fn Printer.template(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let quasis = t.all(id, .Quasis)
+    if p.o.embedded && t.kind(id) == Kind.TemplateLiteral {
+        let language = t.embedded_language(id)
+        if language != "" {
+            if quasis.len() == 1 && trim_start(t.raw(quasis[0])) == "" { return p.s("``") }
+            fail not_yet(t, id, "$language in a template")
+        }
+    }
+    if t.is_test_table(id) { return p.test_table(t, id)? }
+    let expressions = p.template_expressions(t, id, 0)?
+    let parts: Vec<u32> = [LINE_SUFFIX_BOUNDARY, p.s("`")]
+    for i in 0..quasis.len() {
+        parts.push(p.print(t, quasis[i])?)
+        if i < expressions.len() { parts.push(expressions[i]) }
+    }
+    parts.push(p.s("`"))
+    p.cat(parts)
+}
+
+/// `printTemplateExpressions`; each is indented by `least` at least.
+priv fn Printer.template_expressions(mut p: Printer, t: Tree, id: u32, least: u64) -> Vec<u32> fails { Stop } {
+    let quasis = t.all(id, .Quasis)
+    let expressions = t.all(id, if t.kind(id) == Kind.TSTemplateLiteralType { Key.Types } else { Key.Expressions })
+    let parts: Vec<u32> = []
+    // How far the line of the text before was indented, which is kept for a text of one line.
+    let size: u64 = 0
+    for i in 0..expressions.len() {
+        let raw = t.raw(quasis[i])
+        if raw.contains("\n") { size = indent_size(raw, p.o.tab_width) }
+        parts.push(p.template_expression(t, expressions[i], t.end(quasis[i]), t.start(quasis[i + 1]), std.num.max(size, least), raw.ends_with("\n"))?)
+    }
+    parts
+}
+
+/// `printJestEachTemplateLiteral`: a table, whose columns are made as wide as their cells.
+priv fn Printer.test_table(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let quasis = t.all(id, .Quasis)
+    p.in_table = true
+    let docs = p.template_expressions(t, id, p.o.tab_width)?
+    p.in_table = false
+    let rows: Vec<Vec<str>> = [[]]
+    let head = "${trim_start(trim_end(t.raw(quasis[0])))}"
+    for cell in head.split("|") { rows[0].push("${trim_start(trim_end(cell))}") }
+    rows.push([])
+    for i in 0..docs.len() {
+        let cell = p.d.print(docs[i], Page { width: 1 << 40, tab_width: p.o.tab_width, use_tabs: p.o.use_tabs })
+        let last = rows.len() - 1
+        rows[last].push(cell)
+        if t.raw(quasis[i + 1]).contains("\n") { rows.push([]) }
+    }
+    let widths: Vec<u64> = []
+    for row in rows {
+        let broken = is_broken_row(row)
+        for i in 0..row.len() {
+            if i == widths.len() { widths.push(0) }
+            if !broken { widths[i] = std.num.max(widths[i], width(row[i])) }
+        }
+    }
+    let lines: Vec<u32> = []
+    for row in rows {
+        if row.len() == 0 { continue }
+        let broken = is_broken_row(row)
+        let cells: Vec<u32> = []
+        for i in 0..row.len() { cells.push(p.s(if broken { row[i].clone() } else { "${row[i]}${" ".repeat(widths[i] - width(row[i]))}" })) }
+        lines.push(p.d.join(p.s(" | "), cells))
+    }
+    let table = p.d.join(HARDLINE, lines)
+    p.cat([LINE_SUFFIX_BOUNDARY, p.s("`"), p.indent(p.cat([HARDLINE, table])), HARDLINE, p.s("`")])
+}
+
+priv fn is_broken_row(row: [str]) -> bool {
+    for cell in row {
+        if cell.contains("\n") { return true }
+    }
+    false
+}
+
+/// `getIndentSize`: of the last line of `text`.
+priv fn indent_size(text: str, tab_width: u64) -> u64 {
+    let from = text.len()
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    let size: u64 = 0
+    while from < text.len() {
+        let c = text.byte(from)
+        if c == '\t' { size = size + tab_width - size % tab_width } else if c == ' ' { size += 1 } else { break }
+        from += 1
+    }
+    size
+}
+
+/// `${}` with what is in it, which stands between `from` and `to`.
+priv fn Printer.template_expression(mut p: Printer, t: Tree, id: u32, from: u32, to: u32, size: u64, at_line_start: bool) -> u32 fails { Stop } {
+    let doc = p.print(t, id)?
+    let broken = has_newline_in(t.text, from, to)
+    if !broken {
+        // One that was on a single line stays there, unless something in it has to break.
+        let text = p.d.print(doc, Page { width: 1 << 40, tab_width: p.o.tab_width, use_tabs: p.o.use_tabs, newline: "\n" })
+        if text.contains("\n") { broken = true } else { doc = p.s(text) }
+    }
+    if broken {
+        let kind = t.kind(id)
+        if t.has_comment(id, 0) || kind is .Identifier | .ConditionalExpression | .SequenceExpression || kind.is_binary_cast() || kind.is_binaryish() || t.kind(t.strip_chain(id)) == Kind.MemberExpression {
+            doc = p.cat([p.indent(p.cat([SOFTLINE, doc])), SOFTLINE])
+        }
+    }
+    if size == 0 && at_line_start {
+        doc = p.d.dedent_to_root(doc)
+    } else if size > 0 {
+        for _ in 0..size / p.o.tab_width { doc = p.indent(doc) }
+        doc = p.d.dedent_to_root(p.d.align(size % p.o.tab_width, doc))
+    }
+    p.group(p.cat([p.s("$${"), doc, LINE_SUFFIX_BOUNDARY, p.s("}")]))
+}
+
+pub fn Printer.tagged_template(mut p: Printer, t: Tree, id: u32) -> u32 fails { Stop } {
+    let quasi = t.kid(id, .Quasi)
+    let types = t.kid(id, .TypeArguments)
+    let tag = t.kid(id, .Tag)
+    let quasi_doc = p.print(t, quasi)?
+    let space = EMPTY
+    let comments = t.get_comments(quasi, LEADING)
+    if comments.len() > 0 {
+        let from = t.end(if types != 0 { types } else { tag })
+        space = if has_newline_in(t.text, from, t.notes[comments[0]].start) { SOFTLINE } else { p.s(" ") }
+    }
+    p.cat([p.print(t, tag)?, p.print(t, types)?, space, LINE_SUFFIX_BOUNDARY, quasi_doc])
+}
+
+/// `isJestEachTemplateLiteral`, for one with a head.
+pub fn Tree.is_test_table(t: Tree, id: u32) -> bool {
+    let up = t.parent(id)
+    if t.kind(up) != Kind.TaggedTemplateExpression { return false }
+    let tag = t.kid(up, .Tag)
+    if t.kind(tag) != Kind.MemberExpression || t.raw(t.kid(tag, .Property)) != "each" { return false }
+    let of = t.kid(tag, .Object)
+    if t.kind(of) == Kind.MemberExpression {
+        if !(t.raw(t.kid(of, .Property)) is "only" | "skip") { return false }
+        of = t.kid(of, .Object)
+    }
+    if t.kind(of) != Kind.Identifier || !(t.name(of) is "describe" | "it" | "test" | "fdescribe" | "fit" | "ftest" | "xdescribe" | "xit" | "xtest") { return false }
+    trim_start(t.raw(t.all(id, .Quasis)[0])) != ""
+}
+
+test "numbers and strings as Prettier writes them" {
+    assert number_text("1.0") == "1.0" && number_text("1.00") == "1.0" && number_text("1.50") == "1.5" && number_text(".5") == "0.5" && number_text("5.") == "5" && number_text("0XABCDEF") == "0xabcdef"
+    assert number_text("1E+05") == "1e5" && number_text("1e-00") == "1" && number_text("1.0e10") == "1.0e10" && number_text("0") == "0" && number_text("100") == "100" && number_text("1_0.50") == "1_0.5"
+    assert string_text("'a'", false) == "\"a\"" && string_text("'a\"b'", false) == "'a\"b'" && string_text("'it\\'s'", false) == "\"it's\""
+}
