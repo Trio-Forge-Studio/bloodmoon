@@ -1,0 +1,196 @@
+namespace check
+
+// Which pairs of two big unions nothing can be, as far as a literal asked to be both must know
+// (`many_wants.blood`): of the types that say the same to it, one pair that something can be and one
+// that nothing can be, where there are such.
+
+/// Types that say the same of the names of a literal: one of each that differ in what may clash, and what
+/// each has under those names.
+struct Alike {
+    types: Vec<u32>
+    held: Vec<Vec<Option<Prop>>>
+}
+
+/// For each union of `groups`, which are met with each other, a union of as few of its members as show all
+/// that they say of `names`, together with whether anything can be them.
+pub fn Checker.few_members(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>, names: Vec<str>, mut known: Map<u32, str>) -> Vec<u32> {
+    let clashing = c.may_clash(a, groups)
+    if clashing.len() > 0 && groups.len() != 2 {
+        // With three at once, each type they may clash by is told apart.
+        return [c.union_of_each(a, g, names, clashing, mut known) for g in groups]
+    }
+    if clashing.len() == 0 { return [c.union_of_each(a, g, names, [], mut known) for g in groups] }
+    let left = c.by_say(a, groups[0], names, clashing, mut known)
+    let right = c.by_say(a, groups[1], names, clashing, mut known)
+    let lefts: Vec<u32> = []
+    let rights: Vec<u32> = []
+    for x in left {
+        for y in right {
+            let first = c.clashes(a, x.held[0], y.held[0])
+            keep(mut lefts, x.types[0])
+            keep(mut rights, y.types[0])
+            if c.other_pair(a, x, y, !first) is .Some(pair) {
+                keep(mut lefts, x.types[pair.0])
+                keep(mut rights, y.types[pair.1])
+            }
+        }
+    }
+    [c.t.union(lefts), c.t.union(rights)]
+}
+
+/// Something that is the same for types that clash with the same others by `name`.
+pub fn Checker.clash_key(mut c: Checker, a: syntax.Ast, types: Vec<u32>, name: str) -> str {
+    let out = ""
+    for ty in types {
+        for m in c.t.parts(ty) {
+            out.push(held_text(a, [c.held_by(a, m, name)]))
+        }
+        out.push(";")
+    }
+    out
+}
+
+/// The names that may make one of the intersections of `groups` `never`: those that two of them have, where
+/// one asks for it and one holds single values only, or where one is private.
+pub fn Checker.may_clash(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>) -> Vec<str> {
+    // By name: in how many of them it is, and whether it is asked for or private.
+    let homes: Map<str, (u64, bool, bool)> = Map.new()
+    for group in groups {
+        let here: Map<str, (bool, bool)> = Map.new()
+        for m in group {
+            if c.t.is_primitive(m) || c.t.kinds[m] is .NonPrimitive { continue }
+            for p in c.prop_names(a, m) {
+                let old = here.lookup(p.name) ?? (false, false)
+                here.insert(p.name.clone(), (old.0 || !p.opt, old.1 || access_of(a, p.decl) is .Private))
+            }
+        }
+        for name in here.keys_view() {
+            let one = here.lookup(name) ?? (false, false)
+            let old = homes.lookup(name) ?? (0, false, false)
+            homes.insert(name.clone(), (old.0 + 1, old.1 || one.0, old.2 || one.1))
+        }
+    }
+    let out: Vec<str> = []
+    for name in homes.keys_view() {
+        let all = homes.lookup(name) ?? (0, false, false)
+        if all.0 < 2 { continue }
+        if all.2 || (all.1 && c.any_single(a, groups, name)) { out.push(name.clone()) }
+    }
+    out
+}
+
+/// Whether some type of `groups` has a property `name` that holds single values only.
+priv fn Checker.any_single(mut c: Checker, a: syntax.Ast, groups: Vec<Vec<u32>>, name: str) -> bool {
+    for group in groups {
+        for m in group {
+            if c.held_by(a, m, name) is .Some(p) {
+                if c.holds_units(p.ty) { return true }
+            }
+        }
+    }
+    false
+}
+
+/// The property `name` of `ty`, with the type it is read as, unless `ty` is a primitive.
+priv fn Checker.held_by(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+    if c.t.is_primitive(ty) || c.t.kinds[ty] is .NonPrimitive { return .None }
+    let .Some(found) = c.prop(a, ty, name) else { return .None }
+    let p = found.clone()
+    p.ty = c.read_type(p)
+    .Some(p)
+}
+
+/// One of each of the members of `group` that say the same of `names` and `clashing`, as a union.
+priv fn Checker.union_of_each(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, mut known: Map<u32, str>) -> u32 {
+    let told: Set<str> = Set.new()
+    let few: Vec<u32> = []
+    for m in group {
+        let said = c.said_of(a, m, names, mut known)
+        if clashing.len() > 0 { said.push(held_text(a, [c.held_by(a, m, n) for n in clashing])) }
+        if told.insert(move said) { few.push(m) }
+    }
+    c.t.union(few)
+}
+
+/// The members of `group` by what they say of `names`.
+priv fn Checker.by_say(mut c: Checker, a: syntax.Ast, group: Vec<u32>, names: Vec<str>, clashing: Vec<str>, mut known: Map<u32, str>) -> Vec<Alike> {
+    let at: Map<str, u64> = Map.new()
+    let told: Set<str> = Set.new()
+    let out: Vec<Alike> = []
+    for m in group {
+        let said = c.said_of(a, m, names, mut known)
+        let held: Vec<Option<Prop>> = [c.held_by(a, m, n) for n in clashing]
+        if !told.insert("$said|${held_text(a, held)}") { continue }
+        if at.lookup(said) is .Some(i) {
+            out[i].types.push(m)
+            out[i].held.push(move held)
+        } else {
+            at.insert(move said, out.len())
+            out.push(Alike { types: [m], held: [move held] })
+        }
+    }
+    out
+}
+
+/// What `held` is, as a text that is the same for types that clash with the same others.
+priv fn held_text(a: syntax.Ast, held: Vec<Option<Prop>>) -> str {
+    let out = ""
+    for one in held {
+        if one is .Some(p) {
+            let mark = if p.opt { "?" } else { "" }
+            let place = if access_of(a, p.decl) is .Private { "@${p.decl}" } else { "" }
+            out.push("${p.ty}$mark$place,")
+        } else {
+            out.push("-,")
+        }
+    }
+    out
+}
+
+/// A pair of one of `x` and one of `y` that nothing can be, or that something can be.
+priv fn Checker.other_pair(mut c: Checker, a: syntax.Ast, x: Alike, y: Alike, never: bool) -> Option<(u64, u64)> {
+    if !never {
+        // Two that hold the same are quickly found, and nothing keeps those apart.
+        let places: Map<str, u64> = Map.new()
+        for j in 0..y.held.len() { places.insert(held_text(a, y.held[j]), j) }
+        for i in 0..x.held.len() {
+            if places.lookup(held_text(a, x.held[i])) is .Some(j) {
+                if !c.clashes(a, x.held[i], y.held[j]) { return .Some((i, j)) }
+            }
+        }
+    }
+    for i in 0..x.held.len() {
+        for j in 0..y.held.len() {
+            if c.clashes(a, x.held[i], y.held[j]) == never { return .Some((i, j)) }
+        }
+    }
+    .None
+}
+
+/// Whether nothing can have both the properties `x` and those of `y`, as `clash_of` finds it.
+priv fn Checker.clashes(mut c: Checker, a: syntax.Ast, x: Vec<Option<Prop>>, y: Vec<Option<Prop>>) -> bool {
+    for i in 0..x.len() {
+        let .Some(p) = x[i] else { continue }
+        let .Some(q) = y[i] else { continue }
+        if p.decl != q.decl && (access_of(a, p.decl) is .Private || access_of(a, q.decl) is .Private) { return true }
+        if (p.opt && q.opt) || p.ty == q.ty || p.ty == NEVER || q.ty == NEVER { continue }
+        if !c.holds_units(p.ty) && !c.holds_units(q.ty) { continue }
+        if c.t.are_apart(p.ty, q.ty) || c.t.intersection([p.ty, q.ty]) == NEVER { return true }
+    }
+    false
+}
+
+/// Whether both are texts, or numbers, that differ.
+priv fn Types.are_apart(t: Types, x: u32, y: u32) -> bool {
+    if t.kinds[x] is .StrLit { value: one, .. } {
+        if t.kinds[y] is .StrLit { value: other, .. } { return one != other }
+    }
+    if t.kinds[x] is .NumLit { text: one, .. } {
+        if t.kinds[y] is .NumLit { text: other, .. } { return one != other }
+    }
+    false
+}
+
+priv fn keep(mut all: Vec<u32>, one: u32) {
+    if !all.contains(one) { all.push(one) }
+}

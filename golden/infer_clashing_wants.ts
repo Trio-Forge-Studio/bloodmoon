@@ -26,9 +26,27 @@ function many<const T extends Left<Size>>(what: T & Either<T>): T {
 }
 const fourth = many({ kind: "y", d: 1, c: (v) => print(v + 4) });
 
+// Things that are told apart by a name of their own, as the members of an enum are, on both sides: nothing can
+// be two of them, and something can be the same one twice.
+type Item<K> = K extends unknown ? { readonly id: K; readonly owner: "items" } : never;
+type Bound<K> = Item<K> | { key: Item<K>; change?: (by: number) => void } | { up?: Item<K>; down?: Item<K>; key?: never; told?: (by: string) => void };
+type Fits<B> = { [N in keyof B]: B[N] extends string ? B[N] : Bound<Size> };
+function binds<const B extends Record<string, Bound<Size>>>(all: B & Fits<B>): B {
+	return all;
+}
+const item = <const K extends Size>(id: K) => ({ id, owner: "items" }) as Extract<Item<Size>, { id: K }>;
+const bound = binds({
+	jump: item(3),
+	move: { key: item(4), change: (by) => print(by + 5) },
+	turn: { up: item(5), down: item(6), told: (by) => print(by.upper()) },
+});
+
 export function run() {
 	first.c(1);
 	second.c(1);
 	third.c(1);
 	fourth.c(1);
+	bound.move.change(1);
+	bound.turn.told("told");
+	print(bound.jump.id, bound.turn.up.id);
 }

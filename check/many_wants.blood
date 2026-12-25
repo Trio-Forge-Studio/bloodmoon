@@ -5,10 +5,17 @@ namespace check
 // call of a public project, and then goes through all of them for each property. But a literal only
 // asks them for the names it has, and for what it leaves out. Members that say the same of
 // those are the same to it, so one of each is tried. What two of them both have counts too: where it
-// cannot be both, nothing can be the two at once, and the literal is not told from others by it.
+// cannot be both, nothing can be the two at once, and the literal is not told from others by it
+// (`many_clashes.blood`).
 
 /// From how many types on it is worth looking who says the same.
 const MANY: u64 = 256
+
+/// One intersection as its members: those that are one type, and the big unions its open ones are bound by.
+struct Side {
+    closed: Vec<u32>
+    open: Vec<Vec<u32>>
+}
 
 /// What `members_wanted` gives, or as much of it as the literal with `props` can tell apart.
 pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wanted: u32, as_sig: bool) -> u32 {
@@ -16,13 +23,12 @@ pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wan
     if !c.has_waiting(given) || !c.crosses_many(a, given) { return c.members_wanted(a, wanted, as_sig) }
     let .Some(written) = names_written(a, props) else { return c.members_wanted(a, wanted, as_sig) }
     let names = written.clone()
-    // The members of each intersection, and the big unions its open ones are bound by.
-    let sides: Vec<(Vec<u32>, Vec<Vec<u32>>)> = []
+    let sides: Vec<Side> = []
     let others: Vec<u32> = []
     for p in c.t.parts(given) {
         let kind = c.t.kinds[p].clone()
         let .Inter(members) = kind else {
-            others.push(p)
+            others.push(c.apparent_want(a, p))
             continue
         }
         let closed: Vec<u32> = []
@@ -31,49 +37,47 @@ pub fn Checker.literal_wants(mut c: Checker, a: syntax.Ast, props: Vec<u32>, wan
             let known = c.apparent_member(a, m)
             if c.t.is_union(known) { open.push(c.t.parts(known)) } else { closed.push(known) }
         }
-        sides.push((move closed, move open))
+        sides.push(Side { closed: move closed, open: move open })
     }
-    for name in c.lacked_by_some(a, sides) {
-        if !names.contains(name) { names.push(name.clone()) }
+    loop {
+        let types = others.clone()
+        for ty in c.few_of(a, sides, names) { types.push(ty) }
+        let out = c.t.union(types)
+        // That the literal leaves out a name which all of them have tells something too. All of these few have
+        // each name that all of them have, so none is missed.
+        let real = c.reduced(a, out)
+        let more = [n.clone() for n in c.optional_names(a, real) if !names.contains(n)]
+        if more.len() == 0 { return out }
+        for n in more { names.push(n.clone()) }
     }
-    for name in c.may_clash(a, sides) {
-        if !names.contains(name) { names.push(name.clone()) }
-    }
+}
+
+/// The intersections `sides` with one of each of the types that say the same of `names`.
+priv fn Checker.few_of(mut c: Checker, a: syntax.Ast, sides: Vec<Side>, names: Vec<str>) -> Vec<u32> {
     let known: Map<u32, str> = Map.new()
-    let kept: Map<Vec<u32>, u32> = Map.new()
+    let kept: Map<Vec<Vec<u32>>, Vec<u32>> = Map.new()
     let seen: Set<str> = Set.new()
     let out: Vec<u32> = []
     for side in sides {
+        let groups: Vec<Vec<u32>> = side.open.clone()
+        for m in side.closed { groups.push([m]) }
+        if !kept.contains(groups) {
+            let few = c.few_members(a, groups, names, mut known)
+            kept.insert(groups.clone(), few)
+        }
+        let whole = kept.lookup(groups) ?? []
         let key = ""
-        for m in side.0 {
-            let said = c.said_of(a, m, names, mut known)
-            key.push("$said&")
-        }
-        for union in side.1 {
-            let first = kept.lookup(union)
-            if first is .None {
-                let told: Set<str> = Set.new()
-                let few: Vec<u32> = []
-                for m in union {
-                    let said = c.said_of(a, m, names, mut known)
-                    if told.insert(move said) { few.push(m) }
-                }
-                let all = c.t.union(few)
-                first = .Some(all)
-                kept.insert(union.clone(), all)
+        for i in 0..whole.len() {
+            // A member that is one type says what it says; which one it is does not count.
+            if i < side.open.len() { key.push("${whole[i]};") } else {
+                let said = c.said_of(a, whole[i], names, mut known)
+                key.push("$said&")
             }
-            let .Some(id) = first else { continue }
-            key.push("$id;")
         }
-        if !seen.insert(move key) { continue }
-        let whole = side.0.clone()
-        for union in side.1 {
-            if kept.lookup(union) is .Some(id) { whole.push(id) }
-        }
-        out.push(c.t.intersection(whole))
+        for name in c.may_clash(a, groups) { key.push("!$name${c.clash_key(a, whole, name)}") }
+        if seen.insert(move key) { out.push(c.t.intersection(whole)) }
     }
-    for p in others { out.push(c.apparent_want(a, p)) }
-    c.t.union(out)
+    out
 }
 
 /// Whether the intersections in `given` come to more than `MANY` types.
@@ -124,91 +128,9 @@ priv fn has_this(a: syntax.Ast, node: u32) -> bool {
     a.children(node).any { n => has_this(a, n) }
 }
 
-/// The names that all of the intersections have, and some of them only as optional ones: that a literal
-/// leaves one of them out tells something too.
-priv fn Checker.lacked_by_some(mut c: Checker, a: syntax.Ast, sides: Vec<(Vec<u32>, Vec<Vec<u32>>)>) -> Vec<str> {
-    let out: Vec<str> = []
-    if sides.len() == 0 { return out }
-    let tried: Set<str> = Set.new()
-    let heads = sides[0].0.clone()
-    for union in sides[0].1 { heads.push(union[0]) }
-    for head in heads {
-        for p in c.prop_names(a, head) {
-            if !tried.insert(p.name.clone()) { continue }
-            let opt = false
-            let all = for side in sides {
-                let has = false
-                for m in side.0 {
-                    if c.has_prop(a, m, p.name) is .Some(q) {
-                        has = true
-                        opt = opt || q.opt
-                    }
-                }
-                for union in side.1 {
-                    let every = true
-                    for m in union {
-                        if c.has_prop(a, m, p.name) is .Some(q) { opt = opt || q.opt } else { every = false }
-                    }
-                    has = has || every
-                }
-                if !has { break false }
-            } else {
-                true
-            }
-            if all && opt { out.push(p.name.clone()) }
-        }
-    }
-    out
-}
-
-/// The names that may make one of the intersections `never`: those that two of its members have, where one
-/// asks for it and one holds single values only.
-priv fn Checker.may_clash(mut c: Checker, a: syntax.Ast, sides: Vec<(Vec<u32>, Vec<Vec<u32>>)>) -> Vec<str> {
-    let out: Vec<str> = []
-    // By union: its names, and whether one of its members asks for it.
-    let found: Map<Vec<u32>, Map<str, bool>> = Map.new()
-    for side in sides {
-        let groups: Vec<Vec<u32>> = side.1.clone()
-        for m in side.0 { groups.push([m]) }
-        // By name: in how many of them it is, and whether it is asked for.
-        let homes: Map<str, (u64, bool)> = Map.new()
-        for group in groups {
-            if !found.contains(group) {
-                let held: Map<str, bool> = Map.new()
-                for m in group {
-                    for p in c.prop_names(a, m) { held.insert(p.name.clone(), !p.opt || (held.lookup(p.name) ?? false)) }
-                }
-                found.insert(group.clone(), held)
-            }
-            let held = found.lookup(group) ?? Map.new()
-            for name in held.keys_view() {
-                let old = homes.lookup(name) ?? (0, false)
-                homes.insert(name.clone(), (old.0 + 1, old.1 || (held.lookup(name) ?? false)))
-            }
-        }
-        for name in homes.keys_view() {
-            let all = homes.lookup(name) ?? (0, false)
-            if all.0 < 2 || !all.1 || out.contains(name) { continue }
-            if groups.any({ g => c.holds_single(a, g, name) }) { out.push(name.clone()) }
-        }
-    }
-    out
-}
-
-/// Whether some type of `group` has a property `name` that holds single values only.
-priv fn Checker.holds_single(mut c: Checker, a: syntax.Ast, group: Vec<u32>, name: str) -> bool {
-    for m in group {
-        if c.prop(a, m, name) is .Some(p) {
-            let ty = c.read_type(p)
-            if c.holds_units(ty) { return true }
-        }
-    }
-    false
-}
-
 /// What `ty` says of `names`, as a text that is the same for types that say the same. One that is no
 /// plain object says something of its own.
-priv fn Checker.said_of(mut c: Checker, a: syntax.Ast, ty: u32, names: Vec<str>, mut known: Map<u32, str>) -> str {
+pub fn Checker.said_of(mut c: Checker, a: syntax.Ast, ty: u32, names: Vec<str>, mut known: Map<u32, str>) -> str {
     if known.lookup(ty) is .Some(said) { return said }
     let out = "#$ty"
     if c.t.kinds[ty] is .Ref { .. } | .Object(_) && !c.t.is_hollow(ty) && !c.is_list(ty) && ty != ANY_FUNC {
