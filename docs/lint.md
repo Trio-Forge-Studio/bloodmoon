@@ -447,7 +447,7 @@ loop or in a callback, and one that is called outside of a component. It goes by
 `memo` or `forwardRef`. It works for `@rbxts/react`, and for `@rbxts/roact` with `@rbxts/roact-hooked` or
 `@rbxts/roact-hooks`. Of hooks that a component gets as a parameter, as in `hooks.useState(0)`, it says nothing.
 
-What it says is not the same as the real rule in these places, because the real one is made for React in a browser:
+What it says is not the same as the real rule in these places. The first four are for Roblox:
 
 - What is imported from `@rbxts/matter`, `@rbxts/matter-hooks` or `@rbxts/fabric` is no hook of React. `useEvent` of Matter
   is made to be called in a system, also in a loop.
