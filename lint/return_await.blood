@@ -1,0 +1,79 @@
+namespace lint
+
+/// `@typescript-eslint/return-await`: whether an `async` function waits for the promise it returns. In a
+/// `try` it matters: without, the `catch` never sees the promise fail.
+priv fn return_await(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Func { kind: .Arrow, body: .Some(body), mods, .. } => {
+            if l.leaving && mods.is_async && !(a.nodes[body].data is .Block(_)) { l.check_returned(a, mut c, body) }
+        }
+        .Return(.Some(value)) => {
+            if l.leaving { return }
+            if function_around(a, id) is .Some(func) && a.nodes[func].data is .Func { mods, .. } && mods.is_async { l.check_returned(a, mut c, value) }
+        }
+        _ => {}
+    }
+}
+
+priv fn Look.check_returned(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let at = bare(a, id)
+    if a.nodes[at].data is .Cond { yes, no, .. } {
+        l.check_returned(a, mut c, no)
+        l.check_returned(a, mut c, yes)
+        return
+    }
+    let value = at
+    let is_waited = false
+    if a.nodes[at].data is .Unary { op: .Await, expr } {
+        value = bare(a, expr)
+        is_waited = true
+    }
+    let .Some(ty) = type_at(c, a, value) else { return }
+    let kind = waits(mut c, a, ty)
+    if kind != Waits.Always {
+        if is_waited && kind == Waits.Never { l.report(a, at, "Returning an awaited value that is not a promise is not allowed.", without_await(a, at)) }
+        return
+    }
+    let is_caught = is_failure_seen(a, at)
+    let is_never = l.has_word("never")
+    // Where it is caught the fix changes what the code does, so ESLint only suggests it.
+    if !is_waited {
+        if l.has_word("always") || (is_caught && !is_never) { l.report(a, at, "Returning an awaited promise is required in this context.", if is_caught { .None } else { with_await(a, at) }) }
+    } else if is_never || !(is_caught || l.has_word("always") || l.has_word("error-handling-correctness-only")) {
+        l.report(a, at, "Returning an awaited promise is not allowed in this context.", if is_caught { .None } else { without_await(a, at) })
+    }
+}
+
+/// Whether something in the same function does more when the promise returned at `id` fails: a `catch`, or a
+/// `finally` behind it.
+priv fn is_failure_seen(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        if up == at || a.nodes[up].data is .Func { .. } { return false }
+        if a.nodes[up].data is .Try { body, handler, last } {
+            if at == body || (handler == .Some(at) && last is .Some(_)) { return true }
+        }
+        at = up
+    }
+}
+
+/// The fix that waits for `id`. A number or a `new` without parentheses can do without some of its own.
+priv fn with_await(a: syntax.Ast, id: u32) -> Option<Edit> {
+    let start = a.nodes[id].start
+    let is_whole = a.nodes[id].data is .Num(_) | .New { .. } | .Unary { .. } || !is_loose(a, id)
+    .Some(if is_whole { Edit { start, end: start, text: "await " } } else { Edit { start, end: a.nodes[id].end, text: "await (${a.text(id)})" } })
+}
+
+/// The fix that takes away the word `await`, and the blanks behind it. None where a comment would then
+/// leave a `return` alone on its line.
+priv fn without_await(a: syntax.Ast, id: u32) -> Option<Edit> {
+    let start = a.nodes[id].start
+    let whole = a.files[a.file_of(id)].text
+    let next = a.next_from(id, start + 5)
+    let gap = whole[start + 5..next]
+    let end = start + 5 + gap.len().to_u32() - gap.trim_start().len().to_u32()
+    if gap.trim_start().contains("\n") { return .None }
+    if begins_wrong(a, id, whole[next..].clone()) { return .Some(Edit { start, end: a.nodes[id].end, text: "${whole[end..next]}(${whole[next..a.nodes[id].end]})" }) }
+    .Some(Edit { start, end, text: "" })
+}

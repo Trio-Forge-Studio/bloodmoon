@@ -1,0 +1,78 @@
+namespace lint
+
+/// `@typescript-eslint/no-unsafe-argument`: an `any` given to a function that asks for something else.
+priv fn no_unsafe_argument(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    let args: Vec<u32> = []
+    let called: u32 = 0
+    // The texts of a template are the first argument of its tag.
+    let next: u64 = 0
+    match a.nodes[id].data {
+        .Call { callee, args: given, .. } | .New { callee, args: given, .. } => {
+            args = given.clone()
+            called = callee
+        }
+        .Tagged { tag, tpl, .. } => {
+            let .Tpl { exprs, .. } = a.nodes[tpl].data else { return }
+            args = exprs.clone()
+            called = tag
+            next = 1
+        }
+        _ => { return }
+    }
+    if args.len() == 0 || type_at(c, a, bare(a, called)) == .Some(check.ANY) { return }
+    let .Some(sig) = signature_of(c, id) else { return }
+    let places = places_of(mut c, a, sig)
+    for arg in args {
+        let at = bare(a, arg)
+        if a.nodes[at].data is .Spread(list) {
+            let .Some(ty) = type_at(c, a, bare(a, list)) else { continue }
+            if ty == check.ANY { l.report(a, at, "Unsafe spread of an `any` type.", .None) }
+            if is_list_of(c, ty, check.ANY) { l.report(a, at, "Unsafe spread of an `${c.shown(a, ty)}` array type.", .None) }
+            let .Tuple { items, form } = c.t.kinds[ty].clone() else { continue }
+            for one in items {
+                let place = places.at(next)
+                next += 1
+                if place is .Some(to) && is_unsafe_for(mut c, a, one, to, .None) {
+                    l.report(a, at, "Unsafe spread of a tuple type. The argument is of type `${c.shown(a, one)}` and is assigned to a parameter of type `${c.shown(a, to)}`.", .None)
+                }
+            }
+            if c.t.forms[form].flags.any({ f => f == check.Elem.Rest || f == check.Elem.Variadic }) { places.is_past = true }
+            continue
+        }
+        let place = places.at(next)
+        next += 1
+        let .Some(to) = place else { continue }
+        let .Some(ty) = type_at(c, a, at) else { continue }
+        if is_unsafe_for(mut c, a, ty, to, .Some(at)) { l.report(a, at, "Unsafe argument of type `${c.shown(a, ty)}` assigned to a parameter of type `${c.shown(a, to)}`.", .None) }
+    }
+}
+
+/// What a signature takes, one by one.
+priv struct Places {
+    types: Vec<u32> = []
+    /// What the last parameter takes when it is `...rest`: one type for all, or one for each.
+    rest: Vec<u32> = []
+    /// Whether a spread list stands before, so that only the rest is left.
+    is_past: bool = false
+}
+
+priv fn places_of(mut c: check.Checker, a: syntax.Ast, sig: u32) -> Places {
+    let out = Places {}
+    for p in c.t.sigs[sig].params.clone() {
+        if !p.rest {
+            out.types.push(if p.opt && !p.filled { c.t.union([p.ty, check.UNDEFINED]) } else { p.ty })
+            continue
+        }
+        let whole = constrained(mut c, a, p.ty)
+        if c.t.kinds[whole] is .Tuple { items, .. } { out.rest = items.clone() } else { out.rest = [c.element_type(a, whole) ?? whole] }
+    }
+    out
+}
+
+/// What is asked of the argument `i`. The last of a tuple stands for all that comes behind it.
+priv fn Places.at(p: Places, i: u64) -> Option<u32> {
+    if i < p.types.len() && !p.is_past { return .Some(p.types[i]) }
+    if p.rest.len() == 0 { return .None }
+    let last = p.rest.len() - 1
+    .Some(p.rest[if p.is_past { last } else { std.num.min(i - p.types.len(), last) }])
+}

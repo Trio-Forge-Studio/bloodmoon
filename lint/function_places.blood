@@ -108,3 +108,56 @@ pub fn function_name(a: syntax.Ast, id: u32) -> str {
     if name is .Some(own) { out.push(" '${a.text(own)}'") }
     out
 }
+
+/// What typescript-eslint marks of the function `id`: all up to its parameters, or the arrow.
+pub fn function_head(a: syntax.Ast, id: u32) -> (u32, u32) {
+    let .Func { kind, body, .. } = a.nodes[id].data else { return (a.nodes[id].start, a.nodes[id].end) }
+    let owner = around(a, id)
+    match a.nodes[owner].data {
+        .CMethod { decorators, .. } | .CField { decorators, .. } => {
+            let start = if decorators.len() > 0 { a.next_mark(decorators[decorators.len() - 1]) } else { a.nodes[owner].start }
+            (start, before_params(a, id))
+        }
+        .MethodDef { .. } | .Prop { .. } => (a.nodes[owner].start, before_params(a, id))
+        _ => {
+            if kind == syntax.FuncKind.Arrow && body is .Some(own) { return (a.nodes[own].full - 2, a.nodes[own].full) }
+            (function_start(a, id), before_params(a, id))
+        }
+    }
+}
+
+/// The parenthesis before the parameters of `id`, or the only parameter of an arrow function without any.
+priv fn before_params(a: syntax.Ast, id: u32) -> u32 {
+    if a.nodes[id].data is .Func { kind: .Arrow, params, .. } && params.len() == 1 {
+        let start = a.nodes[params[0]].start
+        let whole = a.files[a.file_of(id)].text
+        if !whole[a.nodes[id].start..start].contains("(") { return start }
+    }
+    opening(a, id)
+}
+
+/// [[function_name]], also with the name of the variable that takes the function, as typescript-eslint has it.
+pub fn known_name(a: syntax.Ast, id: u32) -> str {
+    let out = function_name(a, id)
+    if out.contains("'") || out.contains("#") { return out }
+    let up = around(a, id)
+    let name: Option<str> = match a.nodes[up].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .CMethod { key, .. } | .CField { key, .. } => if a.nodes[key].data is .Computed(expr) { joined_text(a, expr) } else { .None }
+        .Decl { name, .. } | .Param { name, .. } | .PatItem { name, .. } | .ShortInit { name, .. } | .Assign { left: name, .. } => name_in(a, name)
+        .ExportDefault(_) => .Some("default")
+        _ => if a.nodes[id].data is .Func { mods, .. } && mods.is_default { .Some("default") } else { .None }
+    }
+    if name is .Some(own) { "$out '$own'" } else { out }
+}
+
+priv fn name_in(a: syntax.Ast, id: u32) -> Option<str> { if a.nodes[bare(a, id)].data is .Ident(name) { .Some(name.clone()) } else { .None } }
+
+/// The text that `"a" + 1` comes to.
+priv fn joined_text(a: syntax.Ast, id: u32) -> Option<str> {
+    let at = bare(a, id)
+    let .Binary { op: .Add, left, right } = a.nodes[at].data else { return literal_name(a, at) }
+    if a.nodes[bare(a, left)].data is .Num(_) && a.nodes[bare(a, right)].data is .Num(_) { return .None }
+    let .Some(first) = joined_text(a, left) else { return .None }
+    let .Some(second) = joined_text(a, right) else { return .None }
+    .Some("$first$second")
+}

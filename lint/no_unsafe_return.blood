@@ -1,0 +1,69 @@
+namespace lint
+
+/// `@typescript-eslint/no-unsafe-return`: an `any` that a function returns.
+priv fn no_unsafe_return(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32) {
+    match a.nodes[id].data {
+        .Func { kind: .Arrow, body: .Some(body), .. } => { if !(a.nodes[body].data is .Block(_)) { l.check_result(a, mut c, id, bare(a, body), bare(a, body)) } }
+        .Return(.Some(value)) => { if function_around(a, id) is .Some(func) { l.check_result(a, mut c, func, bare(a, value), id) } }
+        _ => {}
+    }
+}
+
+/// Where the `any` in a type is, if there is one.
+@derive(Copy, Eq)
+priv enum AnyIn { Nothing, All, List, Promise }
+
+priv fn any_in(mut c: check.Checker, a: syntax.Ast, ty: u32) -> AnyIn {
+    if ty == check.ANY { return .All }
+    if is_list_of(c, ty, check.ANY) { return .List }
+    for part in c.t.parts(ty) {
+        if c.promised(a, part) is .Some(_) && c.unpromised(a, part) == check.ANY { return .Promise }
+    }
+    .Nothing
+}
+
+/// Reports `place` when `value`, which `func` returns, has an `any` that its callers do not see.
+priv fn Look.check_result(mut l: Look, a: syntax.Ast, mut c: check.Checker, func: u32, value: u32, place: u32) {
+    let .Func { ret, mods, .. } = a.nodes[func].data else { return }
+    let .Some(ty) = type_at(c, a, value) else { return }
+    let rets = returns_of(mut c, a, func)
+    // A type that says so makes an `any` intended.
+    if ret is .Some(_) {
+        for one in rets {
+            if one == ty || one == check.ANY || one == check.UNKNOWN { return }
+            if !mods.is_async { continue }
+            let settled = c.unpromised(a, one)
+            if settled == c.unpromised(a, ty) || settled == check.ANY || settled == check.UNKNOWN { return }
+        }
+    }
+    let found = any_in(mut c, a, ty)
+    if found == AnyIn.Nothing {
+        if rets.len() == 0 || !is_unsafe_for(mut c, a, ty, rets[0], .Some(value)) { return }
+        l.report(a, place, "Unsafe return of type `${c.shown(a, ty)}` from function with return type `${c.shown(a, rets[0])}`.", .None)
+        return
+    }
+    for one in rets {
+        let is_told = match found {
+            .All => one == check.UNKNOWN
+            .List => is_list_of(c, one, check.UNKNOWN)
+            _ => c.unpromised(a, one) == check.UNKNOWN
+        }
+        if is_told { return }
+    }
+    if found == AnyIn.Promise && !mods.is_async { return }
+    let shown = match found { .All => "any", .List => "any[]", _ => "Promise<any>" }
+    l.report(a, place, "Unsafe return of a value of type `$shown`.", .None)
+}
+
+/// What the callers of `func` get, by each signature of what its place asks for, or else by its own.
+priv fn returns_of(mut c: check.Checker, a: syntax.Ast, func: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let asked: Option<u32> = if is_method(a, func) || a.nodes[func].data is .Func { kind: .Decl, .. } { .None } else { given_to(mut c, a, func) }
+    if asked is .Some(ty) {
+        for part in c.t.parts(ty) {
+            for sig in c.calls_of(a, part) { out.push(c.ret_of(a, sig)) }
+        }
+        return out
+    }
+    [c.ret_of(a, c.signature(a, func))]
+}

@@ -483,3 +483,33 @@ test "sorted imports and exports do not run into what follows" {
         ])
     }
 }
+
+test "an assertion stays where the code counts on it" {
+    provide { std.sys.Host } {
+        let head = "declare const n: number;\ndeclare const maybe: number | undefined;\ndeclare const loose: boolean;\ndeclare function same<V>(v: V): V;\ndeclare function use(...args: Array<unknown>): number;\nexport function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/no-unnecessary-type-assertion", head, [
+            left("let a: number | undefined = maybe!;"),
+            left("a = maybe as number;"),
+            left("use(same({ a: n as number | undefined }));"),
+            left("const d = use as (...args: Array<unknown>) => number\n(n > 1 ? use : use)(1);"),
+            left("let f = (loose ? \"a\" : \"b\") as \"a\" | \"b\";"),
+            pair("use(loose === (loose ?? n > 1) as unknown as boolean);", "use(loose === (loose ?? n > 1));"),
+            pair("const g = (loose ?? n > 1) as unknown as boolean;", "const g = loose ?? n > 1;"),
+            pair("if (n!in [1]) use(1);", "if (n in [1]) use(1);"),
+            pair("if (loose) return<number>n;", "if (loose) return n;"),
+            pair("use(maybe as number);", "use(maybe);")
+        ])
+    }
+}
+
+test "a return keeps what it returns without await" {
+    provide { std.sys.Host } {
+        let head = "declare const p: Promise<number>;\ndeclare const a: boolean;\nexport async function all() {"
+        assert repairs(bloodmoon.installed()?, "@typescript-eslint/return-await", head, [
+            left("if (a) return await // why\np;"),
+            pair("if (a) return await\np;", "if (a) return p;"),
+            pair("if (a) return await /* why */ p;", "if (a) return /* why */ p;"),
+            pair("return await p;", "return p;")
+        ])
+    }
+}

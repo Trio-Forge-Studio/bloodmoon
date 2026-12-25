@@ -153,6 +153,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 |---|---|---|---|---|
 | `@typescript-eslint/adjacent-overload-signatures` | off | | | `ignoreAccessors` |
 | `@typescript-eslint/array-type` | off | | yes | `default`, `readonly` |
+| `@typescript-eslint/await-thenable` | off | yes | | `allowMixedPromiseArrays` |
 | `@typescript-eslint/consistent-type-imports` | off | | yes | `disallowTypeAnnotations`, `fixStyle`, `prefer` |
 | `@typescript-eslint/explicit-function-return-type` | off | | | see below |
 | `@typescript-eslint/explicit-member-accessibility` | off | | with `no-public` | `accessibility`, `overrides` |
@@ -161,19 +162,30 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `@typescript-eslint/no-empty-object-type` | error | | | `allowInterfaces`, `allowObjectTypes` |
 | `@typescript-eslint/no-explicit-any` | error | | with `fixToUnknown` | `fixToUnknown`, `ignoreRestArgs` |
 | `@typescript-eslint/no-extra-non-null-assertion` | error | | yes | |
+| `@typescript-eslint/no-floating-promises` | off | yes | | `checkThenables`, `ignoreIIFE`, `ignoreVoid` |
 | `@typescript-eslint/no-inferrable-types` | off | | yes | `ignoreParameters`, `ignoreProperties` |
 | `@typescript-eslint/no-misused-new` | error | | | |
+| `@typescript-eslint/no-misused-promises` | off | yes | | `checksConditionals`, `checksSpreads`, `checksVoidReturn` |
 | `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
 | `@typescript-eslint/no-non-null-assertion` | off | | | |
 | `@typescript-eslint/no-this-alias` | error | | | `allowDestructuring` |
+| `@typescript-eslint/no-unnecessary-type-assertion` | off | yes | yes | |
 | `@typescript-eslint/no-unnecessary-type-constraint` | error | | | |
+| `@typescript-eslint/no-unsafe-argument` | off | yes | | |
+| `@typescript-eslint/no-unsafe-assignment` | off | yes | | |
 | `@typescript-eslint/no-unsafe-declaration-merging` | error | | | |
 | `@typescript-eslint/no-unsafe-function-type` | error | | | |
+| `@typescript-eslint/no-unsafe-member-access` | off | yes | | `allowOptionalChaining` |
+| `@typescript-eslint/no-unsafe-return` | off | yes | | |
 | `@typescript-eslint/no-unused-expressions` | error | | | `allowShortCircuit`, `allowTaggedTemplates`, `allowTernary`, `enforceForJSX` |
 | `@typescript-eslint/no-unused-vars` | error | | | see below |
 | `@typescript-eslint/no-wrapper-object-types` | error | | yes | |
 | `@typescript-eslint/prefer-as-const` | error | | yes | |
 | `@typescript-eslint/prefer-namespace-keyword` | error | | yes | |
+| `@typescript-eslint/require-await` | off | yes | | |
+| `@typescript-eslint/restrict-plus-operands` | off | yes | | `allowAny`, `allowBoolean`, `allowNullish`, `allowNumberAndString`, `allowRegExp`, `skipCompoundAssignments` |
+| `@typescript-eslint/restrict-template-expressions` | off | yes | | `allowAny`, `allowArray`, `allowBoolean`, `allowNever`, `allowNullish`, `allowNumber`, `allowRegExp` |
+| `@typescript-eslint/return-await` | off | yes | yes | `"in-try-catch"`, `"always"`, `"never"` or `"error-handling-correctness-only"` |
 | `curly` | off | | yes | `"all"`, `"multi"`, `"multi-line"` or `"multi-or-nest"`, and `"consistent"` |
 | `for-direction` | error | | | |
 | `no-async-promise-executor` | error | | | |
@@ -210,6 +222,19 @@ The option `allowWithName` of `no-empty-object-type` is a regular expression, an
 `no-unused-expressions`. ESLint says nothing of a `case` that falls through in a `switch` that is never
 reached; here the rule does not look at that.
 
+`checksVoidReturn` of `no-misused-promises` is `false`, or an object that switches off a part of it: `arguments`,
+`attributes`, `inheritedMethods`, `properties`, `returns` or `variables`. The real `checksConditionals` takes an
+object too, with `flagUnions`; here it is only true or false. Nor are the lists of types and functions that are
+fine whatever they do: `allowForKnownSafeCalls` and `allowForKnownSafePromises` of `no-floating-promises`, `allow`
+of `restrict-template-expressions` and `typesToIgnore` of `no-unnecessary-type-assertion`, nor
+`checkLiteralConstAssertions` of the last.
+
+`no-floating-promises` asks for `void save()` where nobody waits on purpose, and `no-void`, which is on, says no to
+it. A project with both needs `"no-void": ["error", { "allowAsStatement": true }]`.
+
+The compiler refuses to read a member of an `any` itself, linter or not. What `no-unsafe-member-access` adds is the
+writing of one: `loose.a = 1`.
+
 ## Where the real rule is wrong for Roblox
 
 These rules do here what the real ones do, which are made for JavaScript in a browser. Switch them off where
@@ -219,6 +244,10 @@ they are in the way.
   gives another number.
 - `no-self-assign` says that `part.CFrame = part.CFrame` does nothing. Setting a property of an instance may do
   something, even to what it already is. With `{ "props": false }` the rule leaves properties alone.
+- `no-floating-promises` does not know `andThen`, so that it reports `p.andThen(f, onError)`, which does look after
+  the failure. `p.then(f, onError)` is the same and passes, as does `p.andThen(f).catch(onError)`.
+- `restrict-template-expressions` takes `${part}` and `${position}` for text like `[object Object]`. In Luau it is
+  the name of the instance, and the numbers of the `Vector3`. `${tostring(position)}` passes.
 
 `@typescript-eslint/no-this-alias` has one more option there, `allowedNames`, which is refused here. The compiler
 refuses the usual name for it, `self`.
@@ -318,6 +347,14 @@ same, also in its spaces.
 - `curly`: none for braces around only a type, an interface or an enum. TypeScript wants the first two in a
   block, and an enum would be declared for the code around. None for `if (a) { ; }` either: `if (a) ;` is an
   error.
+- `@typescript-eslint/no-unnecessary-type-assertion`: none for `let a: number | undefined = b!`, nor with `as` or
+  where `a` is assigned: from there on `a` is a `number`, and without the `!` it is not. None in what a generic call
+  is given, as in `state({ a: 1 as number | undefined })`, whose type may follow from it. None for
+  `let a = (b ? "x" : "y") as "x" | "y"`, which would be any `string`. None where the next line would belong to it,
+  as in `const a = b as F` with `(c)` below. `a === (b ?? c) as unknown as T` becomes `a === (b ?? c)`, not
+  `a === b ?? c`. `return<T>a` becomes `return a`, and `a!in b` becomes `a in b`.
+- `@typescript-eslint/return-await`: none for `return await // why` with the value on the next line. Without the
+  `await` the `return` would be alone, and give nothing.
 - All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
