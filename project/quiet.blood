@@ -4,14 +4,16 @@ namespace project
 // there only if it says something to files that do not import it. The others are read for that, and for what
 // they lead to, but need no tree. They keep their place among the files: what they lead to first comes there.
 
-/// The modules that `text`, the declaration file of a module, asks for, in the order [[syntax.Ast.spec_names]] has
-/// them. None when it says something to all, or when that is not sure.
+/// The modules that the declaration file `text` asks for, in the order [[syntax.Ast.spec_names]] has them. None when
+/// it says something to all, as what is no module does, or when that is not sure.
 priv fn quiet_names(text: str) -> Option<Vec<str>> {
     let toks = syntax.scan(text) catch { syntax.Syntax { .. } => { return .None } }
     let out: Vec<str> = []
     // Those of `import("x")` come after those of statements.
     let inside: Vec<str> = []
     let depth: u64 = 0
+    // As in [[library.is_module]], which would read it all again.
+    let is_module = false
     for i in 0..toks.len() {
         match toks[i].tok {
             .LBrace => {
@@ -22,6 +24,8 @@ priv fn quiet_names(text: str) -> Option<Vec<str>> {
                 if depth > 0 { depth -= 1 }
             }
             .Word => {
+                let starts = i == 0 || toks[i - 1].tok is .Semi | .RBrace || toks[i].newline
+                if depth == 0 && starts && (is_token(text, toks[i], "export") || is_token(text, toks[i], "import")) { is_module = true }
                 if i > 0 && is_token(text, toks[i], "namespace") && is_token(text, toks[i - 1], "as") { return .None }
             }
             .Str if i > 0 => {
@@ -39,6 +43,7 @@ priv fn quiet_names(text: str) -> Option<Vec<str>> {
             _ => {}
         }
     }
+    if !is_module { return .None }
     out.append_move(move inside)
     .Some(out)
 }
@@ -87,6 +92,7 @@ test "a quiet module says what it asks for as its tree does" {
 test "a module that says something to all is not quiet" {
     for text in [
         "export {};\ndeclare global {\n\tconst a: 1;\n}\n", "export {};\ndeclare  /* x */ global\n{\n}\n", "export {};\nglobal {}\n", "export {};\ndeclare module './b' {}\n",
-        "export {};\ndeclare module\n\"b\";\n", "export const a: 1;\nexport as namespace A;\n", "export * from './\\x61';\n", "export const a = 'x;\n"
+        "export {};\ndeclare module\n\"b\";\n", "export const a: 1;\nexport as namespace A;\n", "export * from './\\x61';\n", "export const a = 'x;\n",
+        "declare const a: 1;\n", "interface A { export: 1 }\n", ""
     ] { assert quiet_names(text) is .None }
 }

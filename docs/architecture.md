@@ -117,6 +117,14 @@ read it through `c.want_for(a, wanted, as_sig)` or `c.members_wanted(a, wanted, 
 worked out once and kept in `c.i.calls`, unless a loop around it is still being worked out
 (`c.unsure()`); `forget_inside` drops it when the function around it gets other parameters.
 
+### Packages that nobody imports
+
+TypeScript has every package of `typeRoots` in the program, with all it leads to. A module that no file of the
+project leads to shows there only if it speaks to all files, with `declare global` or the like. The other such modules
+are read for that and for what they lead to, and are in `ast.files` with neither tree nor names (`project/quiet.blood`).
+One gets its tree after all once a file with a tree asks for it or adds to it. With `declaration` all have
+their trees, since an inferred type may be named by any of them.
+
 ### Building again
 
 `project.build_again` in `project/stands.blood` does nothing when nothing changed since the last

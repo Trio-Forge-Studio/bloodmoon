@@ -342,7 +342,6 @@ priv fn Reader.follow_declared(mut r: Reader, at: u64) needs { std.sys.Fs } fail
 
 priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails { Refused } {
     let text = r.held.lookup(path) ?? ""
-    let own = library.is_module(text)
     // The library's own files may be there already.
     if r.index.contains(path) { return }
     if r.given.lookup(path) is .Some(at) {
@@ -351,7 +350,7 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
     }
     r.is_spare = r.spare.contains(path)
     // With `declaration`, a type can be named by any module that exports it.
-    if r.is_spare && own && !r.options.declares() && !r.wanted.contains(path) && quiet_names(text) is .Some(names) {
+    if r.is_spare && !r.options.declares() && !r.wanted.contains(path) && quiet_names(text) is .Some(names) {
         r.quiet.insert(path.clone(), names.clone())
         r.is_quiet = true
         r.follow(path, [(n.clone(), 0, 0) for n in names])?
@@ -359,20 +358,15 @@ priv fn Reader.declarations(mut r: Reader, path: str) needs { std.sys.Fs } fails
         r.is_spare = false
         return
     }
-    r.open(path, text, own)?
+    r.open(path, text, library.is_module(text))?
 }
 
 /// Adds the declaration file at `path` with its tree, and follows what it asks for.
 pub fn Reader.open(mut r: Reader, path: str, text: str, own: bool) needs { std.sys.Fs } fails { Refused } {
     // Nothing that the project uses leads to it, and it says nothing to all: what cannot be read of it is left out.
-    if r.is_spare && own && !says_to_all(text) && r.leaving.is_for(path, text) is .None {
-        let alone = try syntax.parse_as(syntax.Ast.new(), path, text, .Package)
-        if move alone is .Ok(tree) {
-            r.ahead.read.insert(path.clone(), move tree)
-        } else {
-            r.is_spare = false
-            return
-        }
+    if r.is_spare && own && !says_to_all(text) && (try syntax.parse_as(syntax.Ast.new(), path, text, .Package)) is .Err(_) {
+        r.is_spare = false
+        return
     }
     let at = r.parse(path, text, if own { .Package } else { .Global })?
     if may_import(text) { r.follow(path, imports(r.ast, at))? }
