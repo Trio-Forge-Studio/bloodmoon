@@ -70,6 +70,8 @@ program writes are checked whether it uses them or not: the bounds of their argu
 they ask for, and the order of a tuple's elements. Interfaces must fit what they extend, their
 declarations must agree, and properties must fit the index signatures beside them. Generic functions
 and classes can be passed on (`compose(identity, list)` is generic itself), and `A extends [unknown, ...unknown[]]` gives a tuple.
+With `skipLibCheck` a declaration file may name types that are not there. Values of such a type can be used for anything, as
+in roblox-ts, which only refuses those of type `any` itself, and declarations keep the name.
 
 Destructuring takes apart all of those in declarations, parameters, assignments and loop heads,
 with `...rest` over lists and objects, except a value of type `any` with `[...]`, on which roblox-ts
