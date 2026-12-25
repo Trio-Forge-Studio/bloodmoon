@@ -13,6 +13,7 @@
   order roblox-ts has it: that of `include` or `files`, with what a file imports or references before it, and the packages of
   `typeRoots` last. The order decides which overload a call takes. Until now the project's own always won, also where
   roblox-ts takes the package's, and then a method that gives a `LuaTuple` in one of them came out as other Luau.
+  This is the known fault of 0.1.0-alpha.3.
 - `declare var` may name a variable that is declared already, with the same type.
 
 ## 0.1.0-alpha.3
