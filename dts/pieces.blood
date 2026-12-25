@@ -63,12 +63,17 @@ pub fn Writer.dot(mut w: Writer, own: bool, end: u32, name: str) -> u32 {
 pub fn Writer.access(mut w: Writer, a: syntax.Ast, id: u32) {
     let .Member { object, name, .. } = a.nodes[id].data else { return w.echo(a, id) }
     if a.file_of(id) != w.file { return w.echo(a, id) }
-    let depth = w.depth
-    let end = a.nodes[object].end
-    let dot = after_space(w.src, end).to_u32()
-    let next = after_space(w.src, dot + 1).to_u32()
     w.start(a, id)
     w.access(a, object)
+    let _ = w.access_dot(a.nodes[object].end, name)
+    w.stop(a, id)
+}
+
+/// Writes `.name` after what ends at `end`, on the lines they are on. Answers where it ends.
+pub fn Writer.access_dot(mut w: Writer, end: u32, name: str) -> u32 {
+    let depth = w.depth
+    let dot = after_space(w.src, end).to_u32()
+    let next = after_space(w.src, dot + 1).to_u32()
     w.after(end)
     if w.src[end..dot].contains("\n") {
         w.end_line()
@@ -82,9 +87,9 @@ pub fn Writer.access(mut w: Writer, a: syntax.Ast, id: u32) {
         w.end_line()
         w.depth += 1
     }
-    let _ = w.lead_piece(true, dot + 1, name)
+    let past = w.lead_piece(true, dot + 1, name)
     w.depth = depth
-    w.stop(a, id)
+    past
 }
 
 /// Writes ` = ` after what ends at `end`. TypeScript takes the next mark in the source for the `=`
@@ -109,7 +114,12 @@ pub fn Writer.clause(mut w: Writer, a: syntax.Ast, word: str, ids: [u32], from: 
         w.know(from, after_space(w.src, from).to_u32())
     }
     w.mark_clause(a, ids, word.len().to_u32())
-    w.type_list(a, " $word ", ids)
+    w.put(" $word ")
+    for i in 0..ids.len() {
+        w.step(a, ids, i, ", ")
+        w.is_value = true
+        w.written(a, ids[i])
+    }
 }
 
 /// Where a list of type parameters has ended, after its `>`, or `from` when there are none.

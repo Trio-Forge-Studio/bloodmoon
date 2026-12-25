@@ -168,10 +168,8 @@ Bloodmoon refuses those.
 
 ## What does not yet
 
-- In declarations: names in brackets that are not a constant or a symbol, and comments between the
-  words of a type. Write the type out.
-- In projects: comments between the words of the types in a `.d.ts` file that `declaration` puts in the
-  output, `import *` and `import()` of an `export =` that can be called with
+- In declarations: names in brackets that are not a constant or a symbol. Write the type out.
+- In projects: `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
   `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that

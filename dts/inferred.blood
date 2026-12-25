@@ -620,10 +620,24 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let name = w.made_key(a, p)
     let mark = if p.opt { "?" } else { "" }
     if is_method {
-        for sig in w.c.calls_of(a, p.ty) {
+        let sigs = w.c.calls_of(a, p.ty)
+        for i in 0..sigs.len() {
+            let d = a.parent(w.c.t.sigs[sigs[i]].node)
+            let own = a.file_of(d) == w.file && a.nodes[d].data is .MethodDef { .. } | .MMethod { .. } | .CMethod { .. }
+            let maps = std.mem.replace(mut w.maps, false)
+            if own && i > 0 { w.lead(a.nodes[d].full, a.nodes[d].start) }
+            w.maps = maps
+            // A method of an object ends before the comma, and one with a body with that.
+            let end = if own && w.src.byte(a.nodes[d].end.to_u64() - 1) != '}' && !(a.nodes[d].data is .MethodDef { .. }) { w.past(a.nodes[d].end) } else { a.nodes[d].end }
+            let outer = w.around
+            w.around = if own { (a.nodes[d].full, end) } else { NOWHERE }
             w.put("$name$mark")
-            w.made_sig(a, sig, ": ")
+            w.made_sig(a, sigs[i], ": ")
             w.put(";")
+            w.around = outer
+            maps = std.mem.replace(mut w.maps, false)
+            if own { w.after(end) }
+            w.maps = maps
             w.end_line()
         }
         return

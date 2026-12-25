@@ -23,6 +23,7 @@ pub fn Writer.written(mut w: Writer, a: syntax.Ast, id: u32) {
 }
 
 pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
+    let is_value = std.mem.replace(mut w.is_value, false)
     match a.nodes[id].data {
         .TName { name, args } => {
             let sym = w.used_by(id)
@@ -39,10 +40,16 @@ pub fn Writer.written_alone(mut w: Writer, a: syntax.Ast, id: u32) {
         .TQualified { space, name, args } => {
             if a.file_of(id) == w.file || w.c.b.of[id] == check.NO_SYM || w.means_same(a, first_name(a, space), .Space) {
                 if a.file_of(id) == w.file { w.need_entity(a, space) }
-                w.dotted(a, space)
                 let own = a.file_of(id) == w.file
-                let end = w.dot(own, a.nodes[space].end, name)
-                if own { w.after(end) }
+                let past = a.nodes[space].end
+                if own && is_value {
+                    w.access(a, space)
+                    w.after(w.access_dot(past, name))
+                } else {
+                    w.dotted(a, space)
+                    let end = w.dot(own, past, name)
+                    if own { w.after(end) }
+                }
             } else {
                 w.put(w.name_of(a, w.c.b.of[id], .Type))
             }
@@ -278,12 +285,6 @@ priv fn Writer.type_args_of(mut w: Writer, a: syntax.Ast, args: Vec<u32>, again:
     w.put(">")
 }
 
-pub fn Writer.type_list(mut w: Writer, a: syntax.Ast, before: str, ids: [u32]) {
-    if ids.len() == 0 { return }
-    w.put(before)
-    w.type_list_by(a, ids, ", ")
-}
-
 priv fn Writer.type_list_by(mut w: Writer, a: syntax.Ast, ids: [u32], between: str) {
     for i in 0..ids.len() {
         w.step(a, ids, i, between)
@@ -502,7 +503,13 @@ pub fn Writer.key(mut w: Writer, a: syntax.Ast, key: u32) {
         }
     }
     if a.nodes[key].data is .Computed(expr) && !(a.nodes[expr].data is .Str(_) | .TplText(_) | .Num(_)) { w.refuse("the name of a member has to be worked out") }
-    w.echo(a, key)
+    if a.nodes[key].data is .Computed(expr) && a.file_of(key) == w.file {
+        w.start(a, key)
+        w.computed(a, expr)
+        w.stop(a, key)
+    } else {
+        w.echo(a, key)
+    }
 }
 
 /// `[expr]`, the name of a member.
@@ -659,7 +666,7 @@ priv fn Writer.param(mut w: Writer, a: syntax.Ast, func: u32, p: u32, _: u64, mu
     if kept is .Types { w.maps = false }
     if own { w.start(a, p) }
     let whole_param = own && kept is .All
-    if rest { let _ = w.piece(whole_param, full, "...") }
+    if rest { let _ = w.piece(own, full, "...") }
     if !(kept is .All) { w.maps = false }
     if whole_param { w.before(a.nodes[name].full) }
     w.binding(a, name)
@@ -779,8 +786,8 @@ priv fn Writer.binding_items(mut w: Writer, a: syntax.Ast, items: Vec<u32>) {
         w.around = outer
         if own { w.after(a.nodes[items[i]].end) }
     }
-    if items.len() > 0 && a.file_of(items[0]) == w.file && !w.is_plain && w.kept is .All { w.finish(a, items) }
-    if items.len() > 0 && ends_in_comma(a, items[items.len() - 1]) { w.put(",") }
+    if items.len() == 0 { return }
+    if a.file_of(items[0]) == w.file && !w.is_plain && w.kept is .All { w.finish_names(a, items, true) } else if ends_in_comma(a, items[items.len() - 1]) { w.put(",") }
 }
 
 /// Whether a comma follows the last item of a list. TypeScript keeps the one of a pattern.
