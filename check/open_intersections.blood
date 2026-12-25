@@ -1,0 +1,33 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
+namespace check
+
+// A type parameter in an intersection counts as what it is bounded by, and text or a number as its
+// interface: a `T & { a: string }` has the keys of `{ a: string }`, so that it fits a `Record<string, string>`.
+
+/// What an intersection of `items` counts as. `.None` when that is no other type.
+pub fn Checker.known_of(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> Option<u32> {
+    if !items.any({ i => c.is_open_part(i) || c.t.is_primitive(i) || i == NON_PRIMITIVE }) { return .None }
+    let known: Vec<u32> = []
+    for i in items {
+        let least = if c.is_open_part(i) { c.base_bound(a, i) ?? UNKNOWN } else { i }
+        if least == NON_PRIMITIVE { least = DEFINED }
+        known.push(if c.t.is_primitive(least) && !c.is_nullish(least) && least != VOID { c.apparent(a, least) } else { least })
+    }
+    .Some(c.t.intersection(known))
+}
+
+/// The same for the type `ty`, where that is an object.
+pub fn Checker.known_object(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let kind = c.t.kinds[ty].clone()
+    let .Inter(items) = kind else { return ty }
+    let .Some(all) = c.known_of(a, items) else { return ty }
+    if c.t.is_object(all) || c.t.kinds[all] is .Inter(_) { all } else { ty }
+}
+
+/// Whether nothing is known of what the intersection `ty` holds.
+pub fn Checker.is_unknown_inside(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    let .Inter(items) = kind else { return false }
+    let .Some(all) = c.known_of(a, items) else { return false }
+    c.t.kinds[all] is .Unknown | .Never | .Undefined | .Null | .Void
+}
