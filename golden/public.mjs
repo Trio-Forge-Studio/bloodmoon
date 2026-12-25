@@ -1,4 +1,4 @@
-// node golden/public.mjs [--fetch] [--save] [--no-build] [--one-core] [--exe=PATH] [--set=N] [NAME]
+// node golden/public.mjs [--fetch] [--save] [--no-build] [--one-core] [--no-watch] [--exe=PATH] [--set=N] [NAME]
 // Compiles the public projects that `public.json` lists with stock roblox-ts and with Bloodmoon,
 // and says which come out the same. With a NAME, only the projects whose repository has it, with
 // everything that differs. Their code stays in `oracle/.public/`, which git ignores: the list has
@@ -18,7 +18,10 @@
 //
 // All of that is with one core. One build more, from nothing, is with four, for which Bloodmoon splits also a
 // small program into groups. It has to give the same files, messages, order of messages and exit code as with
-// one, or it fails. `--one-core` leaves it out. No time is taken of it.
+// one, or it fails. The builds over an earlier one are done with four cores as well, and the project is watched with
+// four: from nothing, with a line more in one file, without it again, and with a type changed that many files import.
+// Each time the output has to be what a build from nothing writes, or what roblox-ts leaves when it watches the
+// same. `--one-core` leaves all of this out, `--no-watch` the watching. No time is taken of it.
 //
 // It fails as well when Bloodmoon takes longer than roblox-ts for a project, or three times as long as
 // `public_times.txt` has it, which `--save` writes too. Both compilers run one after the other, so
@@ -43,7 +46,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 
 const here = import.meta.dirname;
 const root = path.dirname(here);
@@ -310,32 +313,61 @@ const compile = (name, command, dir, config, top, hides) => {
 /// What a compiler says without a place in the code, one line each.
 const placeless = text => plain(text).split(/\r?\n/).flatMap(l => (/:\d+:\d+(:| -) error /.test(l) ? [] : l.match(/\berror( TS[^:]*)?: .*$/)?.[0] ?? []));
 
+/// What a build that said `text` leaves of a project: what it says, and its files.
+const leaves = (ok, text, dir, config, top, hides) => {
+	const book = [dir, top].map(d => path.join(d, "flamework.build")).find(f => fs.existsSync(f));
+	const names = hides && book ? Object.entries(json(book).stringHashes ?? {}) : [];
+	const files = new Map();
+	for (const o of [config.outDir, "include"]) for (const f of walk(path.join(dir, o))) {
+		if (isInfo(f)) continue;
+		const text = fs.readFileSync(path.join(dir, o, f), "utf8").replace(/\r\n/g, "\n");
+		files.set(`${o}/${f}`, (hides && /\.luau?$/.test(f) ? unhidden(text, names) : text).replace(FRESH, "<fresh>"));
+	}
+	const [placed, others] = [problems(text, top), placeless(text)];
+	return {
+		ok, files,
+		said: [ok ? "ends well" : "fails", ...[...placed.map(e => `${place(e)}: ${e.text}`), ...others].sort()].join("\n"),
+		// The words of the two compilers may differ where their codes and places do not.
+		codes: JSON.stringify([ok, placed.map(place).sort(), others.map(l => l.match(/TS\d+/)?.[0] ?? "").sort()]),
+	};
+};
+
+/// The three files that most others import of those that export an object type, each with its text when that type has a
+/// member more. What the file itself is compiled to stays as it was then, and the files that import it may not.
+const typesOfMany = (dir, sources) => {
+	const stem = f => f.replace(/(\.d)?\.tsx?$/, "").replace(/(^|\/)index$/, "");
+	const users = new Map(sources.map(f => [f, 0]));
+	const named = new Map(sources.map(f => [stem(f), f]));
+	for (const f of sources) {
+		const text = fs.readFileSync(path.join(dir, f), "utf8");
+		for (const from of new Set([...text.matchAll(/\bfrom\s+["']([^"']+)["']/g)].map(m => m[1]))) {
+			// A name that is not relative goes through `baseUrl` or `paths`: the end of it is enough here.
+			const to = from.startsWith(".") ? path.posix.join(path.posix.dirname(f), from).replace(/\/$/, "") : from;
+			const hit = named.get(to) ?? (from.startsWith(".") ? undefined : [...named].find(([s]) => s.endsWith(`/${to}`))?.[1]);
+			if (hit && hit !== f) users.set(hit, users.get(hit) + 1);
+		}
+	}
+	const found = [];
+	for (const [f, n] of [...users].sort((a, b) => b[1] - a[1])) {
+		if (!n || found.length === 3) break;
+		const text = fs.readFileSync(path.join(dir, f), "utf8");
+		const changed = text.replace(/^export (interface \w+( extends [\w., ]+)?|type \w+ =) \{(?=\r?\n)/m, "$&\n\tbloodmoonWasHere?: string;");
+		if (changed !== text) found.push({ file: f, text: changed });
+	}
+	return found;
+};
+
 /// Builds a project from nothing, and then again over what that left: as it is, with a new folder in it,
-/// and with a line more in one file, which is `file` if given. Gives each of these steps as what a build from
+/// with a line more in one file, and with a type changed that many files import. Where `like` is given, the steps of
+/// another compiler, both are in the same files. Gives each of these steps as what a build from
 /// nothing leaves, `wanted`, and what this one did, `given`.
-const rebuild = (command, dir, config, top, hides, file) => {
+const rebuild = (command, dir, config, top, hides, like) => {
 	const outs = [config.outDir, "include"];
 	const added = path.join(dir, ".bloodmoon.new");
 	const build = () => {
 		const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 		if (done.error) return { broke: true, said: `breaks off: ${done.error.code}`, files: new Map() };
-		const text = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-		const ok = done.status === 0;
-		const book = [dir, top].map(d => path.join(d, "flamework.build")).find(f => fs.existsSync(f));
-		const names = hides && book ? Object.entries(json(book).stringHashes ?? {}) : [];
-		const files = new Map();
-		for (const o of outs) for (const f of walk(path.join(dir, o))) {
-			if (isInfo(f)) continue;
-			const text = fs.readFileSync(path.join(dir, o, f), "utf8").replace(/\r\n/g, "\n");
-			files.set(`${o}/${f}`, (hides && /\.luau?$/.test(f) ? unhidden(text, names) : text).replace(FRESH, "<fresh>"));
-		}
-		const [placed, others] = [problems(text, top), placeless(text)];
-		return {
-			ok, files,
-			said: [ok ? "ends well" : "fails", ...[...placed.map(e => `${place(e)}: ${e.text}`), ...others].sort()].join("\n"),
-			// The words of the two compilers may differ where their codes and places do not.
-			codes: JSON.stringify([ok, placed.map(place).sort(), others.map(l => l.match(/TS\d+/)?.[0] ?? "").sort()]),
-		};
+		return leaves(done.status === 0, `${done.stdout ?? ""}\n${done.stderr ?? ""}`, dir, config, top, hides);
 	};
 	const steps = [];
 	let edited, before;
@@ -347,11 +379,11 @@ const rebuild = (command, dir, config, top, hides, file) => {
 		fs.mkdirSync(added, { recursive: true });
 		fs.writeFileSync(path.join(added, "note.txt"), "new\n");
 		steps.push({ how: "built with a new folder", wanted: nothing, given: build() });
-		let tries = [file];
-		if (!file) {
+		const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
+		let tries = [like?.find(s => s.file)?.file].filter(f => f);
+		if (!like) {
 			// One that is surely compiled: a file of the output is named after it.
 			const stems = [...nothing.files.keys()].filter(f => f.startsWith(`${config.outDir}/`) && /\.luau?$/.test(f)).map(f => f.slice(config.outDir.length + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
-			const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
 			const fit = sources.filter(f => {
 				const stem = f.replace(/(\.(client|server))?\.tsx?$/, "");
 				if (nothing.ok && !stems.some(s => s && (stem === s || stem.endsWith(`/${s}`)))) return false;
@@ -364,7 +396,7 @@ const rebuild = (command, dir, config, top, hides, file) => {
 		for (const [n, f] of tries.entries()) {
 			edited = path.join(dir, f);
 			before = fs.readFileSync(edited);
-			fs.appendFileSync(edited, '\nexport const bloodmoonWasHere = "again";\n');
+			fs.appendFileSync(edited, LINE);
 			const given = build();
 			empty(dir, config, top, hides);
 			const wanted = build();
@@ -380,6 +412,22 @@ const rebuild = (command, dir, config, top, hides, file) => {
 			if (nothing.ok && ![...wanted.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${f} of ${config.repo} is not in the output`);
 			break;
 		}
+		const types = like ? [like.find(s => s.type)?.type].filter(t => t) : typesOfMany(dir, sources);
+		for (const [n, type] of types.entries()) {
+			empty(dir, config, top, hides);
+			build();
+			edited = path.join(dir, type.file);
+			before = fs.readFileSync(edited);
+			fs.writeFileSync(edited, type.text);
+			const given = build();
+			empty(dir, config, top, hides);
+			const wanted = build();
+			undo();
+			// The member can be an error, and then nothing is written. Another type tells more.
+			if (nothing.ok && !wanted.ok && !given.ok && n + 1 < types.length) continue;
+			steps.push({ how: "built after a type changed", wanted, given, type });
+			break;
+		}
 	} finally {
 		undo();
 		fs.rmSync(added, { recursive: true, force: true });
@@ -388,24 +436,100 @@ const rebuild = (command, dir, config, top, hides, file) => {
 	return steps;
 };
 
-/// What a build of Bloodmoon over an earlier one leaves that neither a build from nothing leaves nor
-/// roblox-ts after the same steps, each as the kind of difference and the file.
-const again = (dir, config, top, hides) => {
-	const differs = ({ wanted, given }) => wanted.said !== given.said || wanted.files.size !== given.files.size || [...wanted.files].some(([f, text]) => given.files.get(f) !== text);
-	const ours = rebuild(withCores(1), dir, config, top, hides);
-	if (!ours.some(differs)) return [];
-	const right = rebuild(["node", stock, "build"], dir, config, top, hides, ours.find(s => s.file)?.file);
-	const broke = right.some(s => s.wanted.broke || s.given.broke);
+const LINE = '\nexport const bloodmoonWasHere = "again";\n';
+
+/// Watches a project from nothing, adds a line to a file of it, takes it out again, and changes a type that many files
+/// import. Gives these as `rebuild` does. `steps` are those of `rebuild`: they have the files, and what builds from nothing leave.
+const watched = async (command, dir, config, top, hides, steps) => {
+	const [nothing, edit, retyped] = [steps[0].wanted, steps.find(s => s.file), steps.find(s => s.type)];
+	const found = [];
+	empty(dir, config, top, hides);
+	const child = spawn(command[0], [...command.slice(1), "-w", "-p", path.join(dir, config.name)], { cwd: top });
+	let said = "";
+	let over = false;
+	for (const from of [child.stdout, child.stderr]) from.setEncoding("utf8").on("data", d => { said += d; });
+	const ended = new Promise(done => child.on("error", done).on("exit", done)).then(() => { over = true; });
+	const count = words => (said.match(words) ?? []).length;
+	const begun = () => count(/Starting compilation in watch mode|File change detected/g);
+	/// Waits for a build that is not one of the first `before`, and until none follows it: a file can be seen half written.
+	const rest = async before => {
+		let since = 0;
+		for (const start = Date.now(); Date.now() - start < 60_000 && !over; await new Promise(go => setTimeout(go, 20))) {
+			const n = begun();
+			if (n <= before || count(/Found \d+ error/g) !== n) since = 0;
+			else if (!since) since = Date.now();
+			else if (Date.now() - since > 400) return true;
+		}
+		return false;
+	};
+	const step = async (how, wanted, change) => {
+		const [before, from] = [begun(), said.length];
+		change?.();
+		if (await rest(before)) {
+			const text = said.slice(from);
+			found.push({ how, wanted, given: leaves(/Found 0 errors(?![\s\S]*Found \d)/.test(plain(text)), text, dir, config, top, hides) });
+			return true;
+		}
+		found.push({ how, wanted, given: { broke: true, said: over ? `ends by itself: ${plain(said).trim().split("\n").at(-1)}` : "no build comes to an end", files: new Map() } });
+		return false;
+	};
+	const kept = new Map([edit?.file, retyped?.type.file].filter(f => f).map(f => [path.join(dir, f), fs.readFileSync(path.join(dir, f))]));
+	try {
+		if (!(await step("watched", nothing))) return found;
+		if (edit) {
+			const edited = path.join(dir, edit.file);
+			if (!(await step("watched, after an edit", edit.wanted, () => fs.appendFileSync(edited, LINE)))) return found;
+			if (!(await step("watched, after the edit is taken back", nothing, () => fs.writeFileSync(edited, kept.get(edited))))) return found;
+		}
+		if (retyped) await step("watched, after a type changed", retyped.wanted, () => fs.writeFileSync(path.join(dir, retyped.type.file), retyped.type.text));
+	} finally {
+		child.kill();
+		const late = setTimeout(() => child.kill("SIGKILL"), 5000);
+		await ended;
+		clearTimeout(late);
+		for (const from of [child.stdout, child.stderr]) from.destroy();
+		for (const [f, text] of kept) fs.writeFileSync(f, text);
+		empty(dir, config, top, hides);
+	}
+	return found;
+};
+
+const differs = ({ wanted, given }) => wanted.said !== given.said || wanted.files.size !== given.files.size || [...wanted.files].some(([f, text]) => given.files.get(f) !== text);
+
+/// What Bloodmoon's steps leave that neither a build from nothing leaves nor roblox-ts after the same steps, `right`,
+/// each as the kind of difference and the file.
+const odd = (ours, right) => {
 	const found = [];
 	for (const { how, wanted, given } of ours) {
-		const theirs = broke ? undefined : right.find(s => s.how === how)?.given;
+		// roblox-ts can break off in watch mode, where a transformer fails on a program with errors.
+		const step = right.find(s => s.how === how)?.given;
+		const theirs = step?.broke ? undefined : step;
+		// Who refuses a program writes nothing, and what was there before stays.
+		const left = !theirs && !wanted.ok && !given.ok && !given.broke ? ours[0].wanted : wanted;
 		const short = said => said.split("\n").slice(0, 3).join(" | ");
 		if (wanted.said !== given.said && (!theirs || theirs.codes !== given.codes)) found.push([`${how}: other errors`, `from nothing: ${short(wanted.said)}\n    then:         ${short(given.said)}${theirs ? `\n    roblox-ts:    ${short(theirs.said)}` : ""}`]);
-		for (const f of new Set([...wanted.files.keys(), ...given.files.keys()])) {
-			const [a, b] = [wanted, given].map(s => s.files.get(f));
+		if (given.broke) continue;
+		for (const f of new Set([...left.files.keys(), ...given.files.keys()])) {
+			const [a, b] = [left, given].map(s => s.files.get(f));
 			if (a === b || (theirs && theirs.files.get(f) === b)) continue;
 			found.push([`${how}: ${b === undefined ? "missing" : a === undefined ? "extra" : "different"} ${path.extname(f)}`, f]);
 		}
+	}
+	return found;
+};
+
+/// What is wrong with builds over an earlier one, with one core and with four, and with watching with four.
+const again = async (dir, config, top, hides) => {
+	const theirs = ["node", stock, "build"];
+	let right;
+	const found = [];
+	for (const cores of args.includes("--one-core") ? [1] : [1, 4]) {
+		const ours = rebuild(withCores(cores), dir, config, top, hides);
+		const named = list => found.push(...list.map(([why, where]) => [cores === 1 ? why : `4 cores, ${why}`, where]));
+		if (ours.some(differs)) named(odd(ours, (right ??= rebuild(theirs, dir, config, top, hides, ours))));
+		if (cores === 1 || args.includes("--no-watch") || ours[0].wanted.broke) continue;
+		const seen = await watched(withCores(cores), dir, config, top, hides, ours);
+		if (seen.some(differs)) named(odd(seen, await watched(theirs, dir, config, top, hides, ours)));
 	}
 	return found;
 };
@@ -465,7 +589,7 @@ const slowness = (repo, now) => {
 	if (now.ours - now.stock > 1000) return `${(now.ours / now.stock).toFixed(1)} times as long as roblox-ts`;
 };
 
-const judge = p => {
+const judge = async p => {
 	const top = fetchProject(p);
 	const home = path.join(top, p.dir ?? "");
 	const file = path.join(home, p.config ?? "tsconfig.json");
@@ -497,7 +621,7 @@ const judge = p => {
 	let ours = byUs();
 	// A busy machine may have been why.
 	if (ours.timeout) ours = byUs();
-	const stale = ours.timeout ? [] : again(dir, config, home, hides);
+	const stale = ours.timeout ? [] : await again(dir, config, home, hides);
 	const split = args.includes("--one-core") || ours.timeout ? [] : unlike(ours, compile("cores", withCores(4), dir, config, home, hides), hides);
 	const now = { ours: ours.took, stock: right.took };
 	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now); n++) {
@@ -578,7 +702,7 @@ if (fs.readFileSync(exe).includes("blood failure at: ")) throw new Error(`${exe}
 const results = [];
 for (const p of chosen) {
 	try {
-		results.push(judge(p));
+		results.push(await judge(p));
 	} catch (e) {
 		results.push({ p, is: "not run", causes: new Map(), detail: [], why: String(e.message ?? e).split("\n")[0] });
 	}
