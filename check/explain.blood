@@ -435,10 +435,13 @@ priv fn Checker.in_order_shown(c: Checker, items: Vec<u32>) -> Vec<u32> {
 }
 
 priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, source: Kind, to: u32, target: Kind) {
+    if c.told_by_args(a, from, to) is .Some(pair) && pair.how.len() == pair.args.len() && !asks_members(pair.how, pair.wanted) && !pair.how.any({ v => v & 7 == 0 }) {
+        return c.tell_args(a, mut say, pair.args, pair.wanted, pair.how)
+    }
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
-        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & UNRELIABLE != 0 || v & 7 == 0 })
+        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & (UNRELIABLE | UNMEASURABLE) != 0 || v & 7 == 0 })
         if !inside {
             c.tell_args(a, mut say, args, wanted, how)
             return
@@ -658,6 +661,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
         if s == t { continue }
         let inner: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(s)) }
         let outer: Option<u32> = if callback { .None } else { c.lone_sig(a, c.non_null(t)) }
+        if outer is .Some(_) && (c.was_open(a, mine, i) || c.was_open(a, want, i)) { outer = .None }
         if inner is .Some(p) && outer is .Some(q) && c.guard_of(a, p) is .None && c.guard_of(a, q) is .None && c.is_nullish(s) == c.is_nullish(t) {
             if c.sig_fits(a, q, p, true, !strict) { continue }
             c.tell_sig(a, mut say, q, p, false, true, !strict)
