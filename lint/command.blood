@@ -63,6 +63,9 @@ priv fn tell(text: str, status: u8) -> u8 needs { std.sys.Stdio } {
     status
 }
 
+// An `infer` outside of a condition. To TypeScript this is a type error, so ESLint reads the file.
+const STRAY_INFER: u32 = 1338
+
 priv struct Done {
     files: Vec<syntax.SourceFile>
     found: Vec<report.Named>
@@ -82,7 +85,11 @@ priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock,
     let round: u64 = 0
     loop {
         let read = project.read_sources(want.dir, changed.clone())?
-        if config is .None { config = .Some(config_of(settings.find(read.dir)?)?) }
+        if config is .None {
+            let first = config_of(settings.find(read.dir)?)?
+            first.scopes = scopes_of(read.type_roots, read.aliases)
+            config = .Some(move first)
+        }
         let rules = config ?? usual()
         let a = std.mem.replace(mut read.program.ast, syntax.Ast.new())
         let places = [i for i in 0..a.files.len() if is_meant(a.files[i].path, read.dir, read.files, only) && !rules.leaves(a.files[i].path)]
@@ -93,13 +100,13 @@ priv fn run(want: Asked) -> Done needs { std.sys.Fs, std.sys.Env, std.sys.Clock,
         let is_fixed = false
         for i in places {
             // The rules would guess at what a broken file means.
-            let broken = [p.clone() for p in a.problems if p.file == i]
+            let broken = [p.clone() for p in a.problems if p.file == i && p.code != STRAY_INFER]
             if broken.len() > 0 {
                 for p in broken { found.push(report.Named { file: i, start: p.start, end: p.end, name: report.code_name(p.code), is_warning: false, text: p.text.clone() }) }
                 continue
             }
             let own = file(a, mut c, i, rules)
-            if want.fix && round < ROUNDS && fixed(a.files[i].text, own) is .Some(text) {
+            if want.fix && round < ROUNDS && repaired(a.files[i].path, a.files[i].text, own) is .Some(text) {
                 changed.insert(a.files[i].path.clone(), text.clone())
                 is_fixed = true
             }

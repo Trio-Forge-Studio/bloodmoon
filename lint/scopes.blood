@@ -1,0 +1,192 @@
+namespace lint
+
+// Who declares a name, as the scopes of typescript-eslint have it. Types and values of one name are
+// one there, so an interface and a namespace called alike share it.
+
+priv fn is_named(a: syntax.Ast, id: u32, name: str) -> bool { a.nodes[id].data is .Ident(given) && given == name }
+
+/// Adds the names that the pattern `id` declares, in order.
+priv fn pattern_names(a: syntax.Ast, id: u32, mut out: Vec<u32>) {
+    match a.nodes[id].data {
+        .Ident(_) => out.push(id)
+        .ObjPat(items) | .ArrPat(items) => {
+            for i in items { pattern_names(a, i, mut out) }
+        }
+        .PatItem { name, .. } => pattern_names(a, name, mut out)
+        _ => {}
+    }
+}
+
+priv fn pattern_has(a: syntax.Ast, id: u32, name: str) -> bool {
+    let names: Vec<u32> = []
+    pattern_names(a, id, mut names)
+    names.any { n => is_named(a, n, name) }
+}
+
+/// The node that makes the scope the node `id` stands in. A function's block is in the scope of its
+/// parameters, and that of a namespace is the namespace.
+pub fn scope_of(a: syntax.Ast, id: u32) -> u32 {
+    let at = a.parent(id)
+    loop {
+        match a.nodes[at].data {
+            .File(_) | .Func { .. } | .Namespace { .. } | .Global(_) | .StaticBlock(_) | .Switch { .. } | .For { .. } | .ForOf { .. } | .Catch { .. } | .Class { .. } => { return at }
+            .Block(_) => {
+                if !(a.nodes[a.parent(at)].data is .Func { .. } | .Namespace { .. } | .Global(_) | .StaticBlock(_)) { return at }
+            }
+            _ => {}
+        }
+        at = a.parent(at)
+    }
+}
+
+/// What declares `name` in the scope that the node `scope` makes, in order: statements, parameters
+/// and type parameters.
+pub fn declared_in(a: syntax.Ast, scope: u32, name: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    match a.nodes[scope].data {
+        .File(stmts) => statements(a, stmts, name, true, mut out)
+        .Block(stmts) => statements(a, stmts, name, false, mut out)
+        .StaticBlock(body) | .Global(body) => within_block(a, body, name, mut out)
+        .Namespace { body, .. } => within_block(a, body, name, mut out)
+        .Func { type_params, params, body, .. } => {
+            for p in a.list(type_params) {
+                if a.nodes[p].data is .TypeParam { name: own, .. } && is_named(a, own, name) { out.push(p) }
+            }
+            for p in params {
+                if a.nodes[p].data is .Param { name: own, .. } && pattern_has(a, own, name) { out.push(p) }
+            }
+            if body is .Some(block) { within_block(a, block, name, mut out) }
+        }
+        .Switch { cases, .. } => {
+            for c in cases {
+                if a.nodes[c].data is .Case { stmts, .. } { statements(a, stmts, name, false, mut out) }
+            }
+        }
+        .For { init: .Some(init), .. } => statements(a, [init], name, false, mut out)
+        .ForOf { init, .. } => statements(a, [init], name, false, mut out)
+        .Catch { decl: .Some(decl), .. } => {
+            if a.nodes[decl].data is .Decl { name: own, .. } && pattern_has(a, own, name) { out.push(decl) }
+        }
+        .Class { name: .Some(own), .. } => {
+            if is_named(a, own, name) { out.push(scope) }
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The same for the body of what `var` belongs to.
+priv fn within_block(a: syntax.Ast, body: u32, name: str, mut out: Vec<u32>) {
+    if a.nodes[body].data is .Block(stmts) { statements(a, stmts, name, true, mut out) }
+}
+
+/// The same for a list of statements. `hoists` says whether `var` belongs to it, from inside of loops
+/// and blocks too.
+priv fn statements(a: syntax.Ast, stmts: [u32], name: str, hoists: bool, mut out: Vec<u32>) {
+    for s in stmts {
+        let own: Option<u32> = match a.nodes[s].data {
+            .Var { kind, .. } => {
+                if kind != syntax.VarKind.Var && var_has(a, s, name) { out.push(s) }
+                .None
+            }
+            .Func { name: given, .. } | .Class { name: given, .. } => given
+            .Enum { name: given, .. } | .Interface { name: given, .. } | .Alias { name: given, .. } | .ImportAlias { name: given, .. } | .ImportRequire { name: given, .. } => .Some(given)
+            // `namespace A.B` declares neither of them, to typescript-eslint.
+            .Namespace { name: given, body, .. } => if a.nodes[body].data is .Namespace { .. } { .None } else { .Some(given) }
+            .Import { .. } => {
+                if import_names(a, s).any({ n => is_named(a, n, name) }) { out.push(s) }
+                .None
+            }
+            _ => .None
+        }
+        if own is .Some(n) && is_named(a, n, name) { out.push(s) }
+        if hoists { add_vars(a, s, name, mut out) }
+    }
+}
+
+/// The names an import declares, in order.
+priv fn import_names(a: syntax.Ast, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let .Import { name, space, items, .. } = a.nodes[id].data else { return out }
+    if name is .Some(n) { out.push(n) }
+    if space is .Some(n) { out.push(n) }
+    for i in items {
+        if a.nodes[i].data is .Specifier { name: n, .. } { out.push(n) }
+    }
+    out
+}
+
+priv fn var_has(a: syntax.Ast, id: u32, name: str) -> bool {
+    let .Var { decls, .. } = a.nodes[id].data else { return false }
+    decls.any { d => a.nodes[d].data is .Decl { name: own, .. } && pattern_has(a, own, name) }
+}
+
+/// Adds each `var` of `name` in the statement `id`.
+priv fn add_vars(a: syntax.Ast, id: u32, name: str, mut out: Vec<u32>) {
+    match a.nodes[id].data {
+        .Var { kind, .. } => {
+            if kind == syntax.VarKind.Var && var_has(a, id, name) { out.push(id) }
+        }
+        .If { .. } | .While { .. } | .Do { .. } | .For { .. } | .ForOf { .. } | .Block(_) | .Switch { .. } | .Case { .. } | .Try { .. } | .Catch { .. } | .Refused { .. } => {
+            for kid in a.children(id) { add_vars(a, kid, name, mut out) }
+        }
+        _ => {}
+    }
+}
+
+/// Whether something in the function `func`, whose name is `name`, uses that name: for the function, or
+/// for what it declares under the same name in its own scope. Giving that a value counts too.
+pub fn uses_own(a: syntax.Ast, func: u32, name: str) -> bool {
+    // A type is never the function.
+    let has_type = declared_in(a, func, name).len() > 0
+    let left: Vec<u32> = a.children(func)
+    while (try left.pop()).ok() is .Some(id) {
+        let is_use = match a.nodes[id].data {
+            .Ident(given) => given == name && (reads(a, id) || is_given(a, id))
+            .TName { name: given, .. } => has_type && given == name
+            _ => false
+        }
+        if is_use && declarer(a, id, name, func) == func { return true }
+        a.add_children(id, mut left)
+    }
+    false
+}
+
+/// The scope that declares `name` for the node `id`, from the inside out, as far as `last`.
+priv fn declarer(a: syntax.Ast, id: u32, name: str, last: u32) -> u32 {
+    let at = scope_of(a, id)
+    while at != last {
+        if a.nodes[at].data is .Func { kind: .Expr, name: .Some(own), .. } && is_named(a, own, name) { return at }
+        if declared_in(a, at, name).len() > 0 { return at }
+        at = scope_of(a, at)
+    }
+    at
+}
+
+/// Whether the name `id` stands for a value or a type, and neither declares one nor is a key.
+priv fn reads(a: syntax.Ast, id: u32) -> bool {
+    match a.nodes[a.parent(id)].data {
+        .Prop { key, .. } | .MethodDef { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .MAccessor { key, .. } | .EnumMember { key, .. } => key != id
+        .Decl { name, .. } | .Param { name, .. } | .TypeParam { name, .. } | .Enum { name, .. } | .Interface { name, .. } | .Alias { name, .. } | .Namespace { name, .. } | .ImportAlias { name, .. } => name != id
+        .Func { name, .. } | .Class { name, .. } => name != Option<u32>.Some(id)
+        .PatItem { init, .. } => init == Option<u32>.Some(id)
+        _ => true
+    }
+}
+
+/// Whether the name `id`, which a pattern declares, gets a value there.
+priv fn is_given(a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = a.parent(at)
+        match a.nodes[up].data {
+            .PatItem { name, init, .. } | .Param { name, init, .. } | .Decl { name, init, .. } => {
+                if name != at { return false }
+                if init is .Some(_) { return true }
+            }
+            .ObjPat(_) | .ArrPat(_) => {}
+            _ => { return false }
+        }
+        at = up
+    }
+}

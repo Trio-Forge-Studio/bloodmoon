@@ -37,9 +37,15 @@ file counts. It may hold comments. Without it, the rules below are as their colu
 
 - `rules`: `off`, `warn` or `error` (or 0, 1, 2) for each rule, or a list of that and an object of
   options, as in ESLint. Rules have the names they have there. One that is not here changes nothing: the
-  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`).
+  linter says so, unless the compiler refuses what it is about anyway (`lint/needless.blood`). An option
+  that a rule does not have here is refused.
 - `ignores`: files and folders to leave alone, from the folder of `bloodmoon.json`.
-- `recommended`: with `false`, only the rules that `rules` names run.
+- `recommended`: with `false`, only the rules that `rules` names run. Else the others are as in the
+  configuration the project generator writes: `eslint:recommended`, typescript-eslint's `recommended` and
+  the plugin's `recommended`, one over the other (`lint/presets.blood`).
+
+Several problems at one place come in ESLint's order: about the node outside first, and about one node in
+the order in which these presets, then `rules`, then a comment first name the rules.
 
 ## Comments
 
@@ -53,26 +59,131 @@ wait(); // eslint-disable-line roblox-ts/prefer-task-library
 /* eslint roblox-ts/no-null: "off" */   // for the whole file
 ```
 
-What they say of rules that are not here is no mistake. ESLint can also report comments that silence
+`bloodmoon-disable`, `bloodmoon-enable`, `bloodmoon-disable-line` and `bloodmoon-disable-next-line` mean the same.
+They are for projects that run ESLint too: it complains of names it does not know in its own comments,
+and does not look at these.
+
+What comments say of rules that are not here is no mistake. ESLint can also report comments that silence
 nothing; that is not here yet.
 
-## Rules
+## Rules of eslint-plugin-roblox-ts
 
 From [eslint-plugin-roblox-ts](https://github.com/roblox-ts/eslint-plugin-roblox-ts) 1.5.0. Same rule,
-same place, same text and same fix (but that a text which names `eslint.config` names `bloodmoon.json`): `node oracle-lint/refresh.mjs` writes what the real one says of the
-files in `golden/lint`, and the tests compare.
+same place and same text, but that a text which names `eslint.config` names `bloodmoon.json`. Same fix too,
+but for [those listed below](#where-our-fix-is-not-the-plugins). `node oracle-lint/refresh.mjs` writes what
+the real one says of the files in `golden/lint`, and the tests compare.
 
 | Rule | Usually | Types | Fix |
 |---|---|---|---|
 | `roblox-ts/lua-truthiness` | error | yes | |
+| `roblox-ts/misleading-lua-tuple-checks` | error | yes | yes |
+| `roblox-ts/no-any` | error | | with `fixToUnknown` |
+| `roblox-ts/no-array-pairs` | error | yes | |
+| `roblox-ts/no-enum-merging` | off, refused | | |
+| `roblox-ts/no-export-assignment-let` | off, refused | | |
+| `roblox-ts/no-for-in` | error | | yes |
+| `roblox-ts/no-function-expression-name` | error | | yes |
+| `roblox-ts/no-get-set` | off, refused | | |
+| `roblox-ts/no-implicit-self` | error | | yes |
+| `roblox-ts/no-invalid-identifier` | off, refused | | |
+| `roblox-ts/no-namespace-merging` | off, refused | | |
 | `roblox-ts/no-null` | error | | yes |
+| `roblox-ts/no-object-math` | error | yes | yes |
+| `roblox-ts/no-post-fix-new` | error | yes | yes |
+| `roblox-ts/no-preceding-spread-element` | off, refused | | |
+| `roblox-ts/no-private-identifier` | error | | yes |
+| `roblox-ts/no-undeclared-scope` | off, refused | | |
+| `roblox-ts/no-unsupported-syntax` | off, refused | | |
+| `roblox-ts/no-user-defined-lua-tuple` | error | | yes |
+| `roblox-ts/no-value-typeof` | off, refused | | |
+| `roblox-ts/prefer-get-players` | error | with `validateType` | yes |
 | `roblox-ts/prefer-task-library` | error | | yes |
+| `roblox-ts/size-method` | error | yes | yes |
+
+"Refused" means that the compiler refuses what the rule is about, with or without the linter, and that
+the rule has no fix to add to that. The plugin has these on. Here they wait until the settings name them.
+Of undeclared scopes the compiler lets imports pass that leave no Luau, such as `import type`. It also takes
+`[a, ...b] = list`, which `no-unsupported-syntax` is against, and a namespace of types beside a value of its
+name, which `no-namespace-merging` and `no-enum-merging` are against.
+
+Options, as in the plugin but for `fixToUnknown`:
+
+- `roblox-ts/no-any`: `{ "fixToUnknown": true }` to have the fix. The plugin has it without being asked, but
+  `unknown` leaves code that does not compile wherever such a value is used.
+- `roblox-ts/no-user-defined-lua-tuple`: `{ "shouldFix": false }` to have no fix, and
+  `{ "allowTupleMacro": true }` to allow `$tuple`.
+- `roblox-ts/prefer-get-players`: `{ "validateType": true }`, to go by the type and not by the name `Players`.
+
+Other differences:
+
+- `(X?.new)()` makes the plugin's `no-post-fix-new` fail. Here nothing is said of it.
+- `no-object-math` goes by the name of a type. The plugin also takes the name of a function or method for
+  one, as in `function UDim() {}` and then `UDim + 1`. Here nothing is said of that.
+
+## General rules
+
+Those of [ESLint](https://github.com/eslint/eslint) 10.17.0 and
+[typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0 that are here, held to the
+real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
+
+| Rule | Usually | Types | Fix | Options |
+|---|---|---|---|---|
+| `@typescript-eslint/no-non-null-asserted-optional-chain` | error | | | |
+| `@typescript-eslint/prefer-as-const` | error | | yes | |
+
+## Where our fix is not the plugin's
+
+The problem has the same rule, place and text here too. Only the fix is another, where the plugin's would
+break the code or change what it means: ours writes it right, or there is none. Everywhere else it is the
+same, also in its spaces.
+
+- `misleading-lua-tuple-checks`: after a line that ends without a semicolon, `x = get()` becomes
+  `;[x] = get()`, and `a as T && b` becomes `;(a as T)[0] && b`. `(x) = get()` becomes `[x] = get()`, not
+  `([x]) = get()`. None for a type of the program's own called `LuaTuple` that is no array.
+- `no-any`: none without `fixToUnknown`, and none where `unknown` does not do for `any`: in the parameters of a
+  function type, as in `(...args: any[]) => void`, for `any` in `T[any]`, `[K in any]`, `Record<any, T>` and
+  `any extends T ? A : B`, and for a cast to `any` in a place that asks for a type.
+- `no-for-in`: `for ((k) in (o))` becomes `for ((k) of (o))`, not `for ((k of o))`, and `for (k in a, b)` becomes
+  `for (k of (a, b))`. Comments between the two stay.
+- `no-function-expression-name`: none for a function that uses its own name, such as one that calls itself.
+  `function*name() {}` becomes `function*() {}`, not `function() {}`.
+- `no-implicit-self`: none for `a:(b)()`, `a:new B()` and `a:"b".c()`, where no name follows the colon. A comment
+  beside the colon stays.
+- `no-object-math`: `2 * (a + b)` becomes `(a + b).mul(2)`, not `a + b.mul(2))`. `(2) * a` becomes `a.mul(2)`,
+  `a * (2 + n)` becomes `a.mul(2 + n)`, `-(a + b)` becomes `(a + b).mul(-1)`, `await p + a` becomes
+  `(await p).add(a)`, `a + (f(), b)` becomes `a.add((f(), b))`, and `(a) /* + */ + (b)` becomes `(a).add(b)`.
+  None for a type of the program's own called `Vector3` or the like.
+- `no-post-fix-new`: `(X.new)()` becomes `new X()`, not `new X)()`. `f().X.new()` becomes `new (f().X)()`, not
+  `new f().X()`. None for `X?.new()`, `X.new?.()`, `a?.X.new()` and `super.new()`, and none where `X` has some
+  `new` after all, such as `{ new: any }`.
+- `no-private-identifier`: none for a name that an interface called like the class has too, and none for `#new`
+  and `#__index`, which the compiler keeps to itself.
+- `no-user-defined-lua-tuple`: `(a) as LuaTuple<[T]>` becomes `(a)`, not `(a`, and stays where `a` is not known to
+  fit without the cast. `$tuple((a, b))` becomes `[(a, b)]`, and comments in the parentheses stay. None where
+  the type tells what other code returns: in `() => LuaTuple<[T]>`, `type A = LuaTuple<[T]>`,
+  `IterableFunction<LuaTuple<[T]>>` and `f<LuaTuple<[T]>>()`, on an overload, in a class that implements an
+  interface, and on a function that is an argument or in an object. `$tuple` has a fix only when the function
+  around it has one. None for a `LuaTuple` or `$tuple` of the program's own.
+- `prefer-get-players`: none for a `Players` that is not known to have `GetPlayers`.
+- `prefer-task-library`: none where `wait`, `delay` or `spawn` is a function of the program's own, or where the
+  file has another `task`.
+- `size-method`: `(a ?? b).length` becomes `(a ?? b).size()`, not `a ?? b.size()`, and `a?.length` becomes
+  `a?.size()`, not `a.size()`. None where no call can stand, as in `a.length = 0` and `(map.size as F)()`.
+- `@typescript-eslint/prefer-as-const`: `"a" as ("a")` becomes `"a" as const`, not `"a" as (const)`, and
+  `"a" as"a"` becomes `"a" as const`, not `"a" asconst`.
+- All of the plugin's: `return(a).length` becomes `return a.size()`, not `returna.size()`.
 
 ## Adding a rule
 
 1. Write `golden/lint/NAME.ts` with what the rule should and should not say, and run
-   `node oracle-lint/refresh.mjs NAME`.
-2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in
-   `lint/rules.blood`. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask
-   of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
+   `node oracle-lint/refresh.mjs NAME`. The first line names rules that are not `roblox-ts/NAME`, with their
+   options: `// rules: prefer-const, roblox-ts/prefer-get-players [{ "validateType": true }]`.
+   Where the rule's fix is wrong, put the case in a fixture that says `// fixes differ: WHY` below its first
+   line, what ours writes in `lint/repairs_tests.blood`, and a line in the section above.
+2. Give it a file of its own in `lint/`, with a function that looks at one node, and its lines in the file
+   of its group: `lint/roblox_rules.blood`, `lint/written_types.blood`. `lint/rules.blood` lists the groups
+   and says what is known of a rule. Its usual level comes from the presets. `lint/found.blood` has what it
+   reports with, `lint/types.blood` what it can ask of types. ESLint's tree has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
+4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
+   `golden/public.json`: rule, place and text of every problem.

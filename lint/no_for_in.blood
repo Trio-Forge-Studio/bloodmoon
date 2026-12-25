@@ -1,0 +1,30 @@
+namespace lint
+
+/// `roblox-ts/no-for-in`: `for (const key in object)`. The plugin writes ` of ` over all that stands
+/// between the two, also over a parenthesis or a comment. There only the word itself is changed.
+priv fn no_for_in(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Refused { why, kids } = a.nodes[id].data else { return }
+    if why != rbxts.NO_FOR_IN_STATEMENT { return }
+    let .ForOf { init, .. } = a.nodes[kids[1]].data else { return }
+    l.report(a, id, "For-in loops are forbidden because it always types the iterator variable as `string`. Use for-of or array.forEach instead.", of_for_in(a, init, kids[0]))
+}
+
+priv fn of_for_in(a: syntax.Ast, init: u32, object: u32) -> Option<Edit> {
+    // `for (async of x)` is no loop, and what `for (var a = 1 in x)` gives first has no place in one.
+    if is_named(a, init, "async") { return .None }
+    if a.nodes[init].data is .Var { decls, .. } && decls.any({ d => a.nodes[d].data is .Decl { init: .Some(_), .. } }) { return .None }
+    let left = a.nodes[init].end
+    let right = a.nodes[object].start
+    // `of` takes one expression, and `in` a list.
+    let is_list = a.nodes[object].data is .Binary { op: .Comma, .. }
+    if bare(a, init) == init && bare(a, object) == object && !is_list && !has_comment(a, object, left, right) {
+        return .Some(Edit { start: left, end: right, text: " of " })
+    }
+    let word = a.next_mark(init)
+    let edits: Vec<Edit> = [Edit { start: word, end: word + 2, text: "of" }]
+    if is_list {
+        edits.push(Edit { start: right, end: right, text: "(" })
+        edits.push(Edit { start: a.nodes[object].end, end: a.nodes[object].end, text: ")" })
+    }
+    joined(a.files[a.file_of(init)].text, move edits)
+}

@@ -1,11 +1,18 @@
 namespace lint
 
 /// `roblox-ts/prefer-task-library`: calls of the old `wait`, `delay` and `spawn`. The plugin goes
-/// by the name alone, also when the file has a function of its own called so.
-priv fn prefer_task_library(mut l: Look, a: syntax.Ast, id: u32) {
+/// by the name alone, also when the file has a function of its own called so. There it has no fix.
+priv fn prefer_task_library(mut l: Look, a: syntax.Ast, c: check.Checker, id: u32) {
     let .Call { callee, .. } = a.nodes[id].data else { return }
     let at = bare(a, callee)
     let .Ident(name) = a.nodes[at].data else { return }
     if name != "delay" && name != "spawn" && name != "wait" { return }
-    l.report(a, at, "Use task.$name() instead of $name() for better performance.", instead(a, at, "task.$name"))
+    let sym = c.b.of[at]
+    let is_library = sym != check.NO_SYM && c.b.syms[sym].lib && !has_own_task(c, a, l.file)
+    l.report(a, at, "Use task.$name() instead of $name() for better performance.", if is_library { instead(a, at, "task.$name") } else { .None })
+}
+
+/// Whether the file at `file` declares or imports a `task`, wherever it does.
+priv fn has_own_task(c: check.Checker, a: syntax.Ast, file: u64) -> bool {
+    c.b.syms.any { s => !s.lib && s.name == "task" && !(s.kind is .Interface | .Alias | .TypeParam | .EnumMember) && s.decls.len() > 0 && a.file_of(s.decls[0]) == file }
 }

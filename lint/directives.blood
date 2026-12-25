@@ -1,6 +1,7 @@
 namespace lint
 
-// Comments that switch rules off, as ESLint reads them.
+// Comments that switch rules off, as ESLint reads them. `bloodmoon-disable` and its kin mean the same as
+// `eslint-disable`: ESLint does not look at them, so it cannot complain of rules only we have.
 
 /// Rules are off from one place on, or on again.
 priv struct Switch {
@@ -27,14 +28,15 @@ pub struct Directives {
 pub fn directives_of(a: syntax.Ast, file: u64) -> Directives {
     let text = a.files[file].text
     // Most files have none, and finding every comment is work.
-    if !text.contains("eslint") { return Directives {} }
+    if !text.contains("eslint") && !text.contains("bloodmoon-") { return Directives {} }
     read_directives(text, comments_of(a, file))
 }
 
 priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives {
     let d = Directives {}
     for c in comments {
-        let (label, value) = said(c.text)
+        let (written, value) = said(c.text)
+        let label = if written.starts_with("bloodmoon-") { "eslint-${written["bloodmoon-".len()..]}" } else { written.clone() }
         let one_line = label == "eslint-disable-line" || label == "eslint-disable-next-line"
         if !label.starts_with("eslint") || (!c.block && !one_line) { continue }
         let from = syntax.line_col(text, c.start)
@@ -46,7 +48,7 @@ priv fn read_directives(text: str, comments: Vec<syntax.Comment>) -> Directives 
             "eslint-disable-line" | "eslint-disable-next-line" => {
                 let here = label == "eslint-disable-line"
                 if here && from.0 != to.0 {
-                    d.wrong.push((c.start, comment_end(c), "eslint-disable-line comment should not span multiple lines."))
+                    d.wrong.push((c.start, comment_end(c), "$written comment should not span multiple lines."))
                     continue
                 }
                 let line = if here { from.0 } else { to.0 + 1 }
@@ -100,32 +102,37 @@ priv fn unquoted(s: str) -> str {
 /// complains of it, but it may speak of a rule that is not here.
 priv fn levels_in(value: str) -> Vec<(str, std.json.Value)> {
     let out: Vec<(str, std.json.Value)> = []
-    // Commas and colons inside brackets and quotes belong to a value.
+    for part in split_list(value) {
+        let .Some(at) = (try part.find(":")).ok() else { continue }
+        let given = part[at + 1..].trim()
+        // A bare word is a text.
+        let shown = if given.starts_with("[") { given.replace("'", "\"") } else if given == "0" || given == "1" || given == "2" { given.clone() } else { "\"${unquoted(given)}\"" }
+        let read = std.json.Value.parse(shown) catch { std.json.Bad { .. } => std.json.Value.Null }
+        if !read.is_null() { out.push((unquoted(part[0..at].trim()), read.clone())) }
+    }
+    out
+}
+
+/// The parts of a list with commas between them. Commas inside brackets and quotes belong to a part.
+priv fn split_list(list: str) -> Vec<str> {
+    let out: Vec<str> = []
     let depth: u64 = 0
     let quote: u8 = 0
     let from: u64 = 0
-    let colon: Option<u64> = .None
-    for i in 0..=value.len() {
-        let c: u8 = if i < value.len() { value.byte(i) } else { ',' }
-        if i < value.len() && quote != 0 {
+    for i in 0..list.len() {
+        let c = list.byte(i)
+        if quote != 0 {
             if c == quote { quote = 0 }
             continue
         }
         if c == '"' || c == '\'' { quote = c }
         if c == '[' || c == '{' { depth += 1 }
         if (c == ']' || c == '}') && depth > 0 { depth -= 1 }
-        if c == ':' && depth == 0 && colon is .None { colon = .Some(i) }
-        if c != ',' || (depth > 0 && i < value.len()) { continue }
-        if colon is .Some(at) {
-            let given = value[at + 1..i].trim()
-            // A bare word is a text.
-            let shown = if given.starts_with("[") { given.replace("'", "\"") } else if given == "0" || given == "1" || given == "2" { given.clone() } else { "\"${unquoted(given)}\"" }
-            let read = std.json.Value.parse(shown) catch { std.json.Bad { .. } => std.json.Value.Null }
-            if !read.is_null() { out.push((unquoted(value[from..at].trim()), read.clone())) }
-        }
+        if c != ',' || depth > 0 { continue }
+        out.push(list[from..i].trim().clone())
         from = i + 1
-        colon = .None
     }
+    out.push(list[from..].trim().clone())
     out
 }
 
@@ -159,6 +166,13 @@ test "only those of one line work after two slashes" {
     assert !reading("// eslint-disable\na").silences("x", 2, 1) && !reading("/** eslint-disable */\na").silences("x", 2, 1)
     assert reading("// eslint-disable-next-line\na").silences("x", 2, 1)
     assert reading("/* eslint-disable-line\n */ a").wrong.len() == 1
+}
+
+test "ours mean what ESLint's mean" {
+    let d = reading("a // bloodmoon-disable-line x\n// bloodmoon-disable-next-line x\nb\n/* bloodmoon-disable y -- why */ c\n/* eslint-enable y */ d")
+    assert d.silences("x", 1, 1) && !d.silences("x", 2, 1) && d.silences("x", 3, 1)
+    assert d.silences("y", 4, 40) && !d.silences("y", 5, 30)
+    assert reading("/* bloodmoon-disable-line\n */ a").wrong[0].2 == "bloodmoon-disable-line comment should not span multiple lines."
 }
 
 test "a comment can set the level of rules" {

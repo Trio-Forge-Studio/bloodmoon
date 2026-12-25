@@ -33,8 +33,64 @@ pub fn constrained(mut c: check.Checker, a: syntax.Ast, ty: u32) -> u32 {
     if waits { c.base_bound(a, ty) ?? ty } else { ty }
 }
 
-/// Whether `ty` is an object type without a single member, such as `{}`.
+/// The constrained type of the expression `id`, without the parentheses around it.
+pub fn type_of(mut c: check.Checker, a: syntax.Ast, id: u32) -> Option<u32> {
+    let .Some(ty) = type_at(c, a, bare(a, id)) else { return .None }
+    .Some(constrained(mut c, a, ty))
+}
+
+/// Whether `ty` is one of the library types `names` or is built on one: every member of a union, and
+/// some part of an intersection. This is typescript-eslint's `isBuiltinSymbolLike`.
+pub fn is_builtin(mut c: check.Checker, a: syntax.Ast, ty: u32, names: [str]) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) => {
+            for i in items {
+                if !is_builtin(mut c, a, i, names) { return false }
+            }
+            true
+        }
+        .Inter(items) => {
+            for i in items {
+                if is_builtin(mut c, a, i, names) { return true }
+            }
+            false
+        }
+        .Param { bound, .. } => if bound is .Some(b) { is_builtin(mut c, a, b, names) } else { false }
+        .Ref { sym, args, .. } => {
+            if c.b.syms[sym].lib && project.one_of(names, c.b.syms[sym].name) { return true }
+            if c.b.syms[sym].kind is .Class {
+                let .Some(base) = c.class_base(a, sym) else { return false }
+                return base.instance != ty && is_builtin(mut c, a, base.instance, names)
+            }
+            for base in c.bases_of(a, sym, args) {
+                if is_builtin(mut c, a, base, names) { return true }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+/// Whether `ty`, or a part of it, can go where a `ReadonlyArray` is wanted. Not `any`, nor a type
+/// parameter nothing is known of. This is the plugin's `isArrayType`.
+pub fn is_array_like(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
+    let kind = c.t.kinds[ty].clone()
+    match kind {
+        .Union(items) | .Inter(items) => {
+            for i in items {
+                if is_array_like(mut c, a, i) { return true }
+            }
+            false
+        }
+        .Any | .Unknown | .Param { .. } | .Access { .. } | .Undefined | .Null | .Later { .. } => false
+        _ => c.readonly_sym != check.NO_SYM && c.assignable(a, ty, c.t.reference(c.readonly_sym, "ReadonlyArray", [check.ANY]))
+    }
+}
+
+/// Whether `ty` is an object type without a single member, such as `{}`. As in the plugin, an index
+/// signature is a member when its key is `string` or `number` itself, not a tagged one.
 pub fn is_empty_object(mut c: check.Checker, a: syntax.Ast, ty: u32) -> bool {
     if !(c.t.kinds[ty] is .Object(_) | .Ref { .. } | .Mapped { .. }) { return false }
-    c.all_props(a, ty).len() == 0 && c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0 && c.indexes_of(a, ty).len() == 0
+    c.all_props(a, ty).len() == 0 && c.calls_of(a, ty).len() == 0 && c.news_of(a, ty).len() == 0 && !c.indexes_of(a, ty).any({ i => i.key == check.STR || i.key == check.NUM })
 }
