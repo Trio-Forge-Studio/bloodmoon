@@ -9,10 +9,8 @@ local function told()
 	}
 	local name = "outer"
 	local called = "inner"
-	local seven = 7
-	return table.concat({ tall.height, wide.width, name, called, 5, seven }, " ")
+	return table.concat({ tall.height, wide.width, name, called }, " ")
 end
 return {
 	told = told,
-	Shape = Shape,
 }
