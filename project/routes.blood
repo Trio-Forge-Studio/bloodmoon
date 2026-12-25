@@ -64,8 +64,11 @@ priv fn Router.behind_link(r: Router, path: str) -> Option<str> {
     }
 }
 
-/// How the file at `from` reaches the module found at `path`. `lazy` is for `import()`.
-pub fn Router.route(r: Router, from: str, path: str, lazy: bool) -> lower.Route {
+/// Where the Luau of a file goes, and where that is in Roblox, when the Rojo project says so.
+priv struct Source { out: str, at: Option<Vec<str>> }
+
+/// How the file whose Luau is `from` reaches the module found at `path`. `lazy` is for `import()`.
+priv fn Router.route(r: Router, from: Source, path: str, lazy: bool) -> lower.Route {
     if r.others.lookup(rojo.key(path)) is .Some(out) {
         let .Some(place) = r.resolver.place(out) else { return wrong(r.no_data(out, false)) }
         return r.in_project(from, out, place, lazy)
@@ -106,10 +109,9 @@ pub fn Router.route(r: Router, from: str, path: str, lazy: bool) -> lower.Route 
     r.in_project(from, out, place, lazy)
 }
 
-priv fn Router.in_project(r: Router, from: str, out: str, place: Vec<str>, lazy: bool) -> lower.Route {
+priv fn Router.in_project(r: Router, from: Source, out: str, place: Vec<str>, lazy: bool) -> lower.Route {
     if rojo.script_kind(out) != rojo.Script.Module { return wrong(rbxts.NO_NON_MODULE_IMPORT) }
-    let source = r.translator.output(from)
-    let .Some(here) = r.resolver.place(source) else { return .Wrong { text: r.no_data(source, false), whole_file: true } }
+    let .Some(here) = from.at else { return .Wrong { text: r.no_data(from.out, false), whole_file: true } }
     if r.kind == Kind.Game {
         if !lazy && r.resolver.network(place) == rojo.Network.Server && r.resolver.network(here) != rojo.Network.Server {
             return wrong(rbxts.NO_SERVER_IMPORT)
@@ -137,6 +139,8 @@ priv fn Router.no_data(r: Router, path: str, is_package: bool) -> str { rbxts.no
 pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options) -> lower.Place {
     let from = a.files[at].path.clone()
     let out = r.translator.output(from)
+    // Every import of the file begins there.
+    let source = Source { out: out.clone(), at: r.resolver.place(out) }
     let p = lower.Place {
         runtime: .Package, is_module: rojo.script_kind(out) == rojo.Script.Module, logs_truthy: o.log_truthy,
         is_printed: r.is_printed, cuts_end: r.cuts_end, no_comments: r.no_comments, optimized_loops: o.optimized_loops,
@@ -144,10 +148,10 @@ pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options) -> lower.Plac
     }
     if r.kind == Kind.Game {
         p.runtime = .Game(r.runtime.clone())
-        p.is_first = r.resolver.place(out) is .Some(here) && here.len() > 0 && here[0] == "ReplicatedFirst"
+        p.is_first = source.at is .Some(here) && here.len() > 0 && here[0] == "ReplicatedFirst"
     }
     if r.kind == Kind.Model {
-        if r.resolver.place(out) is .Some(here) {
+        if source.at is .Some(here) {
             let path: Vec<str> = [if s == rojo.PARENT { "Parent" } else { s.clone() } for s in rojo.steps(here, r.runtime)]
             p.runtime = .Model(move path)
         } else {
@@ -156,9 +160,9 @@ pub fn Router.place(r: Router, a: syntax.Ast, at: u64, o: Options) -> lower.Plac
     }
     for name in a.files[at].links.keys_view() {
         let .Some(to) = r.shown.lookup("$from\n$name") else { continue }
-        let route = r.route(from, to, false)
+        let route = r.route(source, to, false)
         // Only what is refused may be allowed to `import()`.
-        if route is .Wrong { .. } { p.lazy.insert(name.clone(), r.route(from, to, true)) }
+        if route is .Wrong { .. } { p.lazy.insert(name.clone(), r.route(source, to, true)) }
         p.routes.insert(name.clone(), move route)
     }
     p
