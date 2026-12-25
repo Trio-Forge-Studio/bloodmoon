@@ -10,9 +10,11 @@
 // when a project that `public.txt` has as the same no longer is, and when any comes out with
 // different Luau, which is worse than a refusal.
 //
-// Bloodmoon then builds each project twice more into the same folder: once with nothing changed, and
-// once with a line more in one file, which is taken out again. Each has to leave the files and the
-// errors that a build from nothing gives, none missing and none too many. One that does not fails too.
+// Bloodmoon then builds each project three times more into the same folder: with nothing changed, with a
+// new folder beside the sources, and with a line more in one file, which is taken out again. Each has to
+// leave the files and the errors that a build from nothing gives, none missing and none too many. Where
+// one does not, roblox-ts does the same steps, and what it leaves there too is right: a build that fails
+// takes nothing away, and one can fail for what the last one wrote. What is left fails too.
 //
 // It fails as well when Bloodmoon takes longer than roblox-ts for a project, or three times as long as
 // `public_times.txt` has it, which `--save` writes too. Both compilers run one after the other, so
@@ -299,73 +301,105 @@ const compile = (name, command, dir, config, top, hides) => {
 	return { ok: done.status === 0, said, found: problems(said, top), took, kept, noted, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
-/// Builds a project of which `first` is Bloodmoon's build from nothing twice more over what that left:
-/// as it is, and with a line more in one file. Gives what is then not as a build from nothing leaves it,
-/// each as the kind of difference and the file.
-const again = (dir, config, top, hides, first) => {
+/// What a compiler says without a place in the code, one line each.
+const placeless = text => plain(text).split(/\r?\n/).flatMap(l => (/:\d+:\d+(:| -) error /.test(l) ? [] : l.match(/\berror( TS[^:]*)?: .*$/)?.[0] ?? []));
+
+/// Builds a project from nothing, and then again over what that left: as it is, with a new folder in it,
+/// and with a line more in one file, which is `file` if given. Gives each of these steps as what a build from
+/// nothing leaves, `wanted`, and what this one did, `given`.
+const rebuild = (command, dir, config, top, hides, file) => {
 	const outs = [config.outDir, "include"];
-	const spare = `${first.kept}.spare`;
-	fs.rmSync(spare, { recursive: true, force: true });
-	fs.cpSync(first.kept, spare, { recursive: true });
-	// Moved and not copied: these are the very files that build wrote, as in a project of somebody.
-	for (const o of outs) {
-		const from = path.join(first.kept, path.basename(o));
-		if (fs.existsSync(from)) fs.renameSync(from, path.join(dir, o));
-	}
-	const state = (ok, found) => {
+	const added = path.join(dir, ".bloodmoon.new");
+	const build = () => {
+		const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+		if (done.error) return { broke: true, said: `breaks off: ${done.error.code}`, files: new Map() };
+		const text = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
+		const ok = done.status === 0;
 		const book = [dir, top].map(d => path.join(d, "flamework.build")).find(f => fs.existsSync(f));
 		const names = hides && book ? Object.entries(json(book).stringHashes ?? {}) : [];
 		const files = new Map();
 		for (const o of outs) for (const f of walk(path.join(dir, o))) {
-			const text = fs.readFileSync(path.join(dir, o, f), "utf8");
+			if (isInfo(f)) continue;
+			const text = fs.readFileSync(path.join(dir, o, f), "utf8").replace(/\r\n/g, "\n");
 			files.set(`${o}/${f}`, (hides && /\.luau?$/.test(f) ? unhidden(text, names) : text).replace(FRESH, "<fresh>"));
 		}
-		return { said: [ok ? "ends well" : "fails", ...found.map(e => `${place(e)}: ${e.text}`).sort()].join("\n"), files };
+		const [placed, others] = [problems(text, top), placeless(text)];
+		return {
+			ok, files,
+			said: [ok ? "ends well" : "fails", ...[...placed.map(e => `${place(e)}: ${e.text}`), ...others].sort()].join("\n"),
+			// The words of the two compilers may differ where their codes and places do not.
+			codes: JSON.stringify([ok, placed.map(place).sort(), others.map(l => l.match(/TS\d+/)?.[0] ?? "").sort()]),
+		};
 	};
-	const build = () => {
-		const done = spawnSync(exe, ["-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
-		if (done.error) return { said: `breaks off: ${done.error.code}`, files: new Map() };
-		return state(done.status === 0, problems(`${done.stdout ?? ""}\n${done.stderr ?? ""}`, top));
-	};
-	const found = [];
-	const compare = (how, wanted, given) => {
-		if (wanted.said !== given.said) found.push([`${how}: other errors`, `from nothing: ${wanted.said.split("\n").slice(0, 3).join(" | ")}\n    built again:  ${given.said.split("\n").slice(0, 3).join(" | ")}`]);
-		for (const [f, text] of wanted.files) {
-			if (!given.files.has(f)) found.push([`${how}: missing ${path.extname(f)}`, f]);
-			else if (given.files.get(f) !== text) found.push([`${how}: different ${path.extname(f)}`, f]);
-		}
-		for (const f of given.files.keys()) if (!wanted.files.has(f)) found.push([`${how}: extra ${path.extname(f)}`, f]);
-	};
+	const steps = [];
 	let edited, before;
+	const undo = () => { if (edited) fs.writeFileSync(edited, before); edited = undefined; };
 	try {
-		const nothing = state(first.ok, first.found);
-		compare("built again", nothing, build());
-		// One that is surely compiled: a file of the output is named after it.
-		const stems = [...nothing.files.keys()].filter(f => /\.luau?$/.test(f)).map(f => f.slice(f.indexOf("/") + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
-		const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
-		const fit = sources.filter(f => {
-			const stem = f.replace(/(\.(client|server))?\.tsx?$/, "");
-			if (first.ok && !stems.some(s => s && (stem === s || stem.endsWith(`/${s}`)))) return false;
-			const text = fs.readFileSync(path.join(dir, f), "utf8");
-			return /^export (const|function|class|interface|type) /m.test(text) && !/^export =/m.test(text);
-		});
-		if (!fit.length) console.log("  no file to add a line to");
-		else {
-			edited = path.join(dir, fit[fit.length >> 1]);
+		empty(dir, config, top, hides);
+		const nothing = build();
+		steps.push({ how: "built again", wanted: nothing, given: build() });
+		fs.mkdirSync(added, { recursive: true });
+		fs.writeFileSync(path.join(added, "note.txt"), "new\n");
+		steps.push({ how: "built with a new folder", wanted: nothing, given: build() });
+		let tries = [file];
+		if (!file) {
+			// One that is surely compiled: a file of the output is named after it.
+			const stems = [...nothing.files.keys()].filter(f => /\.luau?$/.test(f)).map(f => f.slice(f.indexOf("/") + 1).replace(/(\.(client|server))?\.luau?$/, "").replace(/(^|\/)init$/, "$1index"));
+			const sources = walk(dir).filter(f => /\.tsx?$/.test(f) && !/\.d\.ts$|(^|\/)(node_modules|\.[^/]*)\//.test(f) && !outs.some(o => f.startsWith(`${o}/`)));
+			const fit = sources.filter(f => {
+				const stem = f.replace(/(\.(client|server))?\.tsx?$/, "");
+				if (nothing.ok && !stems.some(s => s && (stem === s || stem.endsWith(`/${s}`)))) return false;
+				const text = fs.readFileSync(path.join(dir, f), "utf8");
+				return /^export (const|function|class|interface|type) /m.test(text) && !/^export =/m.test(text);
+			});
+			tries = [...new Set([2, 1, 3].map(n => fit[(fit.length * n) >> 2]).filter(f => f))];
+			if (!tries.length) console.log("  no file to add a line to");
+		}
+		for (const [n, f] of tries.entries()) {
+			edited = path.join(dir, f);
 			before = fs.readFileSync(edited);
 			fs.appendFileSync(edited, '\nexport const bloodmoonWasHere = "again";\n');
-			const after = build();
+			const given = build();
 			empty(dir, config, top, hides);
-			const fresh = build();
-			compare("built after an edit", fresh, after);
+			const wanted = build();
+			undo();
+			// The line can break a project that uses all that a file exports. Another file tells more.
+			if (nothing.ok && !wanted.ok && !given.ok && n + 1 < tries.length) {
+				empty(dir, config, top, hides);
+				build();
+				continue;
+			}
+			steps.push({ how: "built after an edit", wanted, given, file: f });
 			// An edit that shows nowhere would test nothing.
-			if (first.ok && ![...fresh.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${fit[fit.length >> 1]} is not in the output`);
+			if (nothing.ok && ![...wanted.files.values()].some(text => text.includes("bloodmoonWasHere"))) console.log(`  the line added to ${f} is not in the output`);
+			break;
 		}
 	} finally {
-		if (edited) fs.writeFileSync(edited, before);
+		undo();
+		fs.rmSync(added, { recursive: true, force: true });
 		empty(dir, config, top, hides);
-		fs.rmSync(first.kept, { recursive: true, force: true });
-		fs.renameSync(spare, first.kept);
+	}
+	return steps;
+};
+
+/// What a build of Bloodmoon over an earlier one leaves that neither a build from nothing leaves nor
+/// roblox-ts after the same steps, each as the kind of difference and the file.
+const again = (dir, config, top, hides) => {
+	const differs = ({ wanted, given }) => wanted.said !== given.said || wanted.files.size !== given.files.size || [...wanted.files].some(([f, text]) => given.files.get(f) !== text);
+	const ours = rebuild([exe], dir, config, top, hides);
+	if (!ours.some(differs)) return [];
+	const right = rebuild(["node", stock, "build"], dir, config, top, hides, ours.find(s => s.file)?.file);
+	const broke = right.some(s => s.wanted.broke || s.given.broke);
+	const found = [];
+	for (const { how, wanted, given } of ours) {
+		const theirs = broke ? undefined : right.find(s => s.how === how)?.given;
+		const short = said => said.split("\n").slice(0, 3).join(" | ");
+		if (wanted.said !== given.said && (!theirs || theirs.codes !== given.codes)) found.push([`${how}: other errors`, `from nothing: ${short(wanted.said)}\n    then:         ${short(given.said)}${theirs ? `\n    roblox-ts:    ${short(theirs.said)}` : ""}`]);
+		for (const f of new Set([...wanted.files.keys(), ...given.files.keys()])) {
+			const [a, b] = [wanted, given].map(s => s.files.get(f));
+			if (a === b || (theirs && theirs.files.get(f) === b)) continue;
+			found.push([`${how}: ${b === undefined ? "missing" : a === undefined ? "extra" : "different"} ${path.extname(f)}`, f]);
+		}
 	}
 	return found;
 };
@@ -435,7 +469,7 @@ const judge = p => {
 	let ours = byUs();
 	// A busy machine may have been why.
 	if (ours.timeout) ours = byUs();
-	const stale = ours.timeout ? [] : again(dir, config, home, hides, ours);
+	const stale = ours.timeout ? [] : again(dir, config, home, hides);
 	const now = { ours: ours.took, stock: right.took };
 	for (let n = 0; n < 2 && !ours.timeout && slowness(p.repo, now); n++) {
 		now.stock = Math.min(now.stock, compile("again", ["node", stock, "build"], dir, config, home, hides).took);
