@@ -13,3 +13,13 @@ declare const own: unique symbol;
 export const byOwn = { [own]: 1 };
 export type Two<A> = { [K in keyof A]: A[K] };
 export const clsAcc = { a: 1 } as { a: number; get g(): number; set g(v: number) };
+export interface Held {
+	get l(): Array<number>;
+	set l(v: Array<number>);
+	get r(): Array<string>;
+	set w(v: Array<1>);
+	get two(): (number);
+	set two(v: number);
+}
+export declare const held: Held;
+export const heldType = {} as { get l(): Array<number>; set l(v: Array<number>); get r(): Array<string>; set w(v: Array<1>) };

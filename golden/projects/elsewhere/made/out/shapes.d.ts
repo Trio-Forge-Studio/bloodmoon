@@ -39,4 +39,19 @@ export declare const clsAcc: {
     get g(): number;
     set g(v: number): any;
 };
+export interface Held {
+    get l(): Array<number>;
+    set l(v: Array<number>);
+    get r(): Array<string>;
+    set w(v: Array<1>);
+    get two(): (number);
+    set two(v: number);
+}
+export declare const held: Held;
+export declare const heldType: {
+    get l(): Array<number>;
+    set l(v: Array<number>): any;
+    get r(): Array<string>;
+    set w(v: Array<1>): any;
+};
 export {};

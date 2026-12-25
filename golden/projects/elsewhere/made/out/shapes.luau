@@ -35,6 +35,7 @@ local byOwn = {
 local clsAcc = {
 	a = 1,
 }
+local heldType = {}
 return {
 	mk = mk,
 	hid = hid,
@@ -43,4 +44,5 @@ return {
 	Cs = Cs,
 	byOwn = byOwn,
 	clsAcc = clsAcc,
+	heldType = heldType,
 }
