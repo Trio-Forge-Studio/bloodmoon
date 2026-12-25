@@ -31,7 +31,7 @@ const f = onEither([1], (v: number) => f()); const g = onEither([1], { run: (v) 
 const f = onKnown((v) => f()); const g = onKnown((v: number) => g()); const n: number = f; const m: number = g;
 const f = onPromise((v: number) => f()); const n: number = f;
 const f = two((n) => f()); const g = two(1, (n) => g()); const n: number = f; const m: string = g;
-const g = other(1, (n) => g); const m: string = g; // differs: what the call gives depends on the overload
+const g = other(1, (n) => g); const m: string = g;
 const f = map([1], (v: number) => { on([v], () => f.size()); return v; }); const n: number = f;
 const f = map([1], (v) => on([v], () => f.size())); const n: number = f;
 const f = wrap((v: number) => f(1)); const n: number = f;

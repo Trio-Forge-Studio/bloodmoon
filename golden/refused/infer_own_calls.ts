@@ -22,7 +22,7 @@ const b = () => run({ next: () => b() }); const n: never = b();
 class C { m() { const next = () => this.m(); return run({ next }); } } const n: never = new C().m();
 class C { m() { return later(() => this.m()); } } const n: never = new C().m();
 class C { t = later(() => { this.t; }); } const n: never = new C().t;
-function b() { const next = () => b(); return sure(next); } const n: never = b(); // missed: `next` gives a string where a number is asked for, which TypeScript does not tell
+function b() { const next = () => b(); return sure(next); } const n: never = b(); // differs: `next` gives a string where a number is asked for, which TypeScript does not tell
 function b() { return sure(() => b()); } const n: never = b();
 function b() { const next = () => b(); return new Job(next); } const n: never = b();
 function b() { return new Job(() => b()); } const n: never = b();

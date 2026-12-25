@@ -4,11 +4,12 @@ namespace check
 // A call hides what was asked for before it: `const t = wrap(() => t)` reads the value of `t` once more
 // for the `t` in the callback, and that one finds the circle. Whichever ends first says what the type is.
 
-/// The type of the variable that `root` declares, whose value is being read already, behind a call.
-pub fn Checker.asked_again(mut c: Checker, a: syntax.Ast, root: u32) -> Option<u32> {
+/// The type of what `decl` declares in the declaration `root`, whose value is being read already,
+/// behind a call.
+pub fn Checker.asked_again(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32, root: u32) -> Option<u32> {
     let .Decl { name, ty: .None, init: .Some(e), .. } = a.nodes[root].data else { return .None }
-    let .Ident(_) = a.nodes[name].data else { return .None }
     let .Var { kind, .. } = a.nodes[a.parent(root)].data else { return .None }
+    if decl != root { return c.part_again(a, sym, decl, name, e) }
     let before = c.begin_once()
     let given = c.initial(a, name, e)
     c.end_once(a, root, before)
@@ -18,5 +19,25 @@ pub fn Checker.asked_again(mut c: Checker, a: syntax.Ast, root: u32) -> Option<u
         ty = c.t.any_symbol(c.widened(a, if kind is .Const { own } else { c.t.widen(own) }))
     }
     c.f.ended.insert(root, ty)
+    .Some(ty)
+}
+
+/// The same for one name of the pattern `whole`, which takes `e` apart.
+priv fn Checker.part_again(mut c: Checker, a: syntax.Ast, sym: u32, decl: u32, whole: u32, e: u32) -> Option<u32> {
+    if a.parent(decl) != whole { return .None }
+    if !c.ask(decl) {
+        c.self_typed(sym)
+        return .Some(ANY)
+    }
+    let before = c.begin_once()
+    let given = c.expr(a, e, c.source_want(a, whole, e))
+    c.end_once(a, decl, before)
+    if !c.answered() {
+        c.self_typed(sym)
+        return .Some(ANY)
+    }
+    let known = std.mem.replace(mut c.node_ty[whole], given)
+    let ty = c.part_type(a, sym, decl)
+    c.node_ty[whole] = known
     .Some(ty)
 }
