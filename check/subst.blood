@@ -531,7 +531,7 @@ pub fn Checker.is_aliased(c: Checker, a: syntax.Ast, id: u32) -> bool {
     if !(a.nodes[at].data is .Alias { .. }) { return false }
     match a.nodes[id].data {
         .TArray(_) | .TTuple(_) | .TReadonly(_) => true
-        .TName { .. } | .TQualified { .. } => c.b.of[id] != NO_SYM && a.nodes[c.b.syms[c.b.of[id]].decls[0]].data is .Interface { .. } | .Class { .. }
+        .TName { .. } | .TQualified { .. } => c.names_members(a, id) || names_function(a, c.b, id)
         _ => false
     }
 }
@@ -612,7 +612,8 @@ priv fn Checker.fill_one(mut c: Checker, a: syntax.Ast, id: u32) {
     c.ops.nested -= 1
     c.ops.depth = depth
     c.t.kinds[id] = c.t.kinds[ty].clone()
-    if !c.t.names.contains(id) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
+    // One that an alias is declared as gets the name of that alias.
+    if !c.t.names.contains(id) && !c.is_aliased(a, held.0) && c.t.names.lookup(ty) is .Some(name) { c.t.names.insert(id, name.clone()) }
     if !c.ops.again.contains(id) { c.ops.known.insert(id, ty) }
     c.ops.written_as.insert(ty, held.0)
 }
@@ -717,12 +718,30 @@ pub fn Checker.written(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
 /// Whether the name at `id` stands for a type with members, whose arguments may wait.
 pub fn Checker.names_members(c: Checker, a: syntax.Ast, id: u32) -> bool {
     let sym = c.b.of[id]
-    if sym == NO_SYM || a.children(id).len() == 0 { return false }
+    if sym == NO_SYM { return false }
+    match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } if args.len() > 0 => {}
+        _ => { return false }
+    }
     match a.nodes[c.b.syms[sym].decls[0]].data {
         .Interface { .. } | .Class { .. } => true
         .Alias { ty, .. } => a.nodes[ty].data is .TObject(_)
         _ => false
     }
+}
+
+/// Whether the name at `id` stands for a function type, with arguments.
+pub fn names_function(a: syntax.Ast, b: Bound, id: u32) -> bool {
+    let sym = b.of[id]
+    let is_given = match a.nodes[id].data {
+        .TName { args, .. } | .TQualified { args, .. } => args.len() > 0
+        _ => false
+    }
+    if sym == NO_SYM || !is_given { return false }
+    let .Alias { ty, .. } = a.nodes[b.syms[sym].decls[0]].data else { return false }
+    let at = ty
+    while a.nodes[at].data is .TParen(inner) { at = inner }
+    a.nodes[at].data is .TFunc(_) | .TNew { .. }
 }
 
 /// Delays the type at `id`, for the type parameters around it as they stand.

@@ -1,0 +1,68 @@
+// rules: no-unsafe-optional-chaining
+declare const a: any;
+(a?.b).c;
+(a?.b)();
+(a?.b)["c"];
+(a?.b)[a?.c];
+(a?.b)?.c;
+(a?.b)?.();
+a?.b.c;
+a?.b.c();
+a?.b!.c;
+(a?.b!).c;
+(a?.b)!.c;
+(a?.b as any).c;
+(a?.b.c).d;
+((a?.b)).c.d;
+(a?.()).b;
+(a?.b.c()).d();
+(a.b).c;
+(a?.b || a).c;
+(a || a?.b).c;
+(a ?? a?.b).c;
+(a?.b ?? a).c;
+(a?.b && a).c;
+(a && a?.b).c;
+(a && (a?.b || a?.c)).d;
+(a, a?.b).c;
+(a?.b, a).c;
+(a ? a?.b : a?.c).d;
+(a?.b ? a : a).d;
+(await a?.b).c;
+(!a?.b).c;
+new (a?.b)();
+new (a?.b.c)(1);
+(a?.b)`c`;
+[...a?.b];
+print(...a?.b, ...(a?.c || []));
+({ ...a?.b });
+for (const x of a?.b) print(x);
+for (const x in a?.b) print(x);
+const { c } = a?.b;
+const [d] = a?.b;
+const e = a?.b;
+const { f } = a?.b ?? {};
+let g;
+({ g } = a?.b);
+[g] = a?.b;
+g = a?.b;
+[{ g } = a?.b] = [];
+({ h: { g } = a?.b } = a);
+({ h: g = a?.b } = a);
+const { h: { i } = a?.b, j = a?.b } = a;
+export const k = ({ l } = a?.b, m = a?.b) => [l, m];
+export class N extends (a?.b) {}
+export class O extends a?.b {}
+export const P = class extends (a?.b ?? a) {};
+"q" in a?.b;
+a instanceof a?.b;
+a?.b in a;
+a?.b instanceof a;
+a?.b + 1;
+-a?.b;
+export function* r() {
+	yield* a?.b;
+	yield a?.b;
+}
+export type S = typeof a.b;
+print(c, d, e, f, <a {...a?.b} />);

@@ -71,7 +71,8 @@ with `...rest` over lists and objects, except a value of type `any` with `[...]`
 crashes.
 A literal that is taken apart at once may hold only what its pattern names, an empty pattern asks
 as much of its value as another, and a default sees only the parameters before its own.
-A parameter that is a pattern without a type has the type its defaults say.
+A parameter that is a pattern without a type has the type its defaults say. In a callback it has the one its
+context says, which its default must fit.
 After `const [ok, value] = f()`, a test of `ok` narrows `value` as in TypeScript.
 Parameters that come from one of several lists narrow one another the same way: `(kind, value) => …`.
 What a pattern takes from a variable has the type its property is known to have there: `if (o.name) { const { name } = o; … }`.

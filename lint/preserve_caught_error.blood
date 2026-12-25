@@ -1,0 +1,111 @@
+namespace lint
+
+/// `preserve-caught-error`: a new `Error` that a `catch` throws without the one it caught as its `cause`.
+priv fn preserve_caught_error(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Throw(thrown) = a.nodes[id].data else { return }
+    let .Some(at) = catch_around(a, id) else { return }
+    let .Catch { decl, .. } = a.nodes[at].data else { return }
+    let given = bare(a, thrown)
+    let .Some(place) = l.place_of_options(a, given) else { return }
+    let args: Vec<u32> = match a.nodes[given].data {
+        .Call { args, .. } | .New { args, .. } => args.clone()
+        _ => { return }
+    }
+    let caught = ""
+    if decl is .Some(d) && a.nodes[d].data is .Decl { name, .. } {
+        let .Ident(own) = a.nodes[name].data else {
+            l.report(a, at, "Re-throws cannot preserve the caught error as a part of it is being lost due to destructuring.", .None)
+            return
+        }
+        caught = own.clone()
+    } else {
+        if l.flag("requireCatchParameter", false) {
+            l.report(a, id, "The caught error is not accessible because the catch clause lacks the error parameter. Start referencing the caught error using the catch parameter.", .None)
+        }
+        return
+    }
+    match cause_in(a, args, place) {
+        .Unknown => {}
+        .Missing => l.report(a, id, "There is no `cause` attached to the symptom error being thrown.", .None)
+        .Given { start, end, value } => {
+            if !(value is .Some(it) && is_named(a, it, caught)) {
+                l.report_at(start, end, "The symptom error is being thrown with an incorrect `cause`.", .None)
+                return
+            }
+            l.learn_names(a)
+            let means = l.names.seen_from(l.names.scope_at(a, id), caught)
+            let is_caught = means is .Some(name) && l.names.scopes[l.names.names[name].scope].node == at
+            if !is_caught { l.report(a, id, "The caught error is being attached as `cause`, but is shadowed by a closer scoped redeclaration.", .None) }
+        }
+    }
+}
+
+/// The `catch` that `id` is in, without a function between them.
+priv fn catch_around(a: syntax.Ast, id: u32) -> Option<u32> {
+    let at = id
+    loop {
+        match a.nodes[at].data {
+            .Catch { .. } => { return .Some(at) }
+            .Func { .. } | .StaticBlock(_) => { return .None }
+            _ => {}
+        }
+        let up = a.parent(at)
+        if up == at { return .None }
+        at = up
+    }
+}
+
+/// Which argument of the call `id` takes the `cause`, when it makes an error.
+priv fn Look.place_of_options(mut l: Look, a: syntax.Ast, id: u32) -> Option<u64> {
+    let made = match a.nodes[id].data {
+        .Call { callee, .. } => if a.in_chain(id) { return .None } else { bare(a, callee) }
+        .New { callee, .. } => bare(a, callee)
+        _ => { return .None }
+    }
+    let name = match a.nodes[made].data {
+        .Ident(name) => {
+            let is_error = syntax.one_of(["Error", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError", "AggregateError"], name)
+            if is_error && l.is_from_outside(a, made) { return .Some(if name == "AggregateError" { 2 } else { 1 }) }
+            name.clone()
+        }
+        .Member { name, .. } => name.clone()
+        _ => { return .None }
+    }
+    if l.lists("errorClassNames", name) { .Some(1) } else { .None }
+}
+
+/// What the arguments of an error say of its `cause`.
+priv enum Cause {
+    /// Only the program knows.
+    Unknown
+    Missing
+    /// `value` when it is an expression, and not a method.
+    Given { start: u32, end: u32, value: Option<u32> }
+}
+
+priv fn cause_in(a: syntax.Ast, args: Vec<u32>, place: u64) -> Cause {
+    for i in 0..std.num.min(args.len(), place + 1) {
+        if a.nodes[args[i]].data is .Spread(_) { return .Unknown }
+    }
+    if place >= args.len() { return .Missing }
+    let .Object(props) = a.nodes[bare(a, args[place])].data else { return .Unknown }
+    let out = Cause.Missing
+    for p in props {
+        let (key, value) = match a.nodes[p].data {
+            .Spread(_) => { return .Unknown }
+            .Prop { key, value } => (key, value)
+            .MethodDef { key, func } => (key, func)
+            .Short(name) => (name, name)
+            _ => { continue }
+        }
+        if property_name(a, key) != Option<str>.Some("cause") { continue }
+        let at = bare(a, value)
+        out = match a.nodes[at].data {
+            // A method begins behind its name.
+            .Func { .. } if a.nodes[p].data is .MethodDef { .. } => Cause.Given { start: function_start(a, at), end: a.nodes[at].end, value: .None }
+            .Refused { kids, .. } if a.is_getter(p) is .Some(_) && kids.len() == 1 => Cause.Given { start: function_start(a, kids[0]), end: a.nodes[kids[0]].end, value: .None }
+            _ => Cause.Given { start: a.nodes[at].start, end: a.nodes[at].end, value: .Some(at) }
+        }
+    }
+    out
+}

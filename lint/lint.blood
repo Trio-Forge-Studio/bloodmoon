@@ -4,14 +4,17 @@ namespace lint
 /// comment silences is left out. `c` has checked the file, if it is a module.
 pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> Vec<Finding> {
     let said = directives_of(a, file)
-    let rules = config.rules_for(said)
+    // Where a comment silences all, ESLint may have something there that is off here, or that is not looked for:
+    // those rules look too, and nobody hears of what they find.
+    let is_asked = config.unused != Level.Off && said.names_none()
+    let rules = config.rules_for(said, is_asked)
     let checked = a.files[file].origin == syntax.Origin.Module
-    let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) }) }
+    let reach = Reach { lacks: config.lacks || said.sets.any({ s => is_elsewhere(s.0) }) || (is_asked && hides_from_compiler(a, file)) }
     if !checked {
         reach.skipped = [r.rule.about().name.clone() for r in rules if r.rule.about().typed]
         rules.retain { r => !r.rule.about().typed }
     }
-    reach.on = [r.rule.about().name.clone() for r in rules]
+    reach.on = [r.rule.about().name.clone() for r in rules if r.level != Level.Off]
     rules.sort_by { x, y => x.rule.about().weight.cmp(y.rule.about().weight) }
     let late = [r.rule.about().late for r in rules]
     let twice = [r.rule.about().twice for r in rules]
@@ -44,7 +47,7 @@ pub fn file(a: syntax.Ast, mut c: check.Checker, file: u64, config: Config) -> V
     let unused: Vec<Finding> = if config.unused == Level.Off { [] } else { said.unused(text, found, config.unused, reach) }
     found.retain { f =>
         let at = syntax.line_col(text, f.start)
-        !said.silences(f.name, at.0, at.1)
+        f.level != Level.Off && !said.silences(f.name, at.0, at.1)
     }
     found.append_move(unused)
     found.sort_by { x, y => x.start.cmp(y.start) }

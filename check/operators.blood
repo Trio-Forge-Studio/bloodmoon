@@ -135,7 +135,8 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if object == ANY { return .Some(ANY) }
     let named = c.key_from(index)
     if named is .Some(n) {
-        if c.prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
+        let hidden = n.0.starts_with("#") && c.has_private(a, object, n.0)
+        if !hidden && c.prop(a, object, n.0) is .Some(p) { return .Some(c.read_type(p)) }
         // An element of a tuple past those with a place of their own.
         let tuples = c.t.parts(object).all { p => c.t.kinds[p] is .Tuple { .. } }
         if tuples && object != NEVER {
@@ -162,12 +163,11 @@ priv fn Checker.access_one(mut c: Checker, a: syntax.Ast, object: u32, index: u3
     if index == ANY { .Some(ANY) } else { .None }
 }
 
-/// Whether `object[index]` asks for a symbol where there is only a signature by string, or for the
-/// `#x` of a class, which is an error where it is written.
+/// Whether `object[index]` asks for a symbol where there is only a signature by string, which
+/// is an error where it is written.
 pub fn Checker.bars_symbol(mut c: Checker, a: syntax.Ast, object: u32, index: u32) -> bool {
     if c.is_generic(a, object) || c.is_generic_index(a, index) || object == ANY { return false }
     for p in c.t.parts(index) {
-        if c.bars_private(a, object, p) { return true }
         if !c.t.is_symbol(p) { continue }
         if c.key_from(p) is .Some(named) && c.prop(a, object, named.0) is .Some(_) { continue }
         if c.index_for(a, object, p) is .None { return true }

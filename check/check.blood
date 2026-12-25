@@ -165,6 +165,7 @@ pub fn Checker.complete(mut c: Checker, a: syntax.Ast, files: Vec<u64>) {
     }
     for d in c.b.diags.clone() {
         if c.is_lib(d.node) || c.is_unread(a, d) || c.is_unasked(a, d.node) { continue }
+        if d.code == 2702 && c.names_property(a, d.node) { continue }
         let meant: Option<(u32, str)> = if d.code is 2304 | 18004 | 2552 { c.member_meant(a, d.node) } else { .None }
         if meant is .Some(m) { c.report(d.node, m.0, m.1.clone()) } else { c.report_over(d.node, d.span, d.code, d.text.clone()) }
     }
@@ -270,7 +271,7 @@ priv fn Checker.type_of(mut c: Checker, a: syntax.Ast, id: u32) -> u32 {
 }
 
 pub fn Checker.named_type(mut c: Checker, a: syntax.Ast, id: u32, name: str, args: Vec<u32>) -> u32 {
-    if c.names_members(a, id) && c.must_delay(a, id) { return c.delay_here(a, id) }
+    if c.names_members(a, id) && c.must_delay(a, id) || names_function(a, c.b, id) && c.is_aliased(a, id) { return c.delay_here(a, id) }
     c.named_now(a, id, name, args)
 }
 
@@ -978,7 +979,8 @@ pub fn Checker.index_type(mut c: Checker, a: syntax.Ast, id: u32, base: u32, ind
         if syntax.number_value(value) is .Some(n) && syntax.number_text(n) == value && c.prop(a, base, value) is .None && c.element_type(a, base) is .Some(_) {
             return c.index_type(a, id, base, index, c.t.num_lit(value, false))
         }
-        if c.bars_private(a, base, by) || (c.function_prop(a, base, value) is .None && c.index_by_name(a, base, value) is .None) { return c.no_index(a, id, base, index, by) }
+        let hidden = value.starts_with("#") && c.has_private(a, base, value)
+        if (hidden || c.function_prop(a, base, value) is .None) && c.index_by_name(a, base, value) is .None { return c.no_index(a, id, base, index, by) }
         return c.member_type(a, id, base, value, .Some(id))
     }
     if kind is .NumLit { text, .. } {

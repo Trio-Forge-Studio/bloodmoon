@@ -1,0 +1,18 @@
+namespace lint
+
+/// `prefer-spread`: `f.apply(undefined, list)`, where `f(...list)` would do.
+priv fn prefer_spread(mut l: Look, a: syntax.Ast, id: u32) {
+    let .Call { callee, args, .. } = a.nodes[id].data else { return }
+    if args.len() != 2 || a.nodes[bare(a, args[1])].data is .Array(_) | .Spread(_) { return }
+    let at = bare(a, callee)
+    let .Some(name) = member_name(a, at) else { return }
+    let .Some(applied) = object_of(a, at) else { return }
+    if name != "apply" { return }
+    let owner = bare(a, args[0])
+    let is_same = if object_of(a, bare(a, applied)) is .Some(wanted) {
+        same_code(a, bare(a, wanted), owner)
+    } else {
+        a.nodes[owner].data is .Null | .Ident("undefined") | .Unary { op: .Void, .. }
+    }
+    if is_same { l.report(a, id, "Use the spread operator instead of '.apply()'.", .None) }
+}
