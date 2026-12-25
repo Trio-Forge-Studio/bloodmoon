@@ -172,7 +172,8 @@ priv fn Parser.step_out(mut p: Parser) {
     p.leave_tag()
 }
 
-/// Scans what comes between tags: `<`, `{` or the text before them.
+/// Scans what comes between tags: `<`, `{` or the text before them. The marker of a merge
+/// conflict, with the text before it, is an end that has a width.
 priv fn Parser.child_token(mut p: Parser) {
     p.toks.truncate(p.pos)
     p.forget(p.behind())
@@ -184,7 +185,13 @@ priv fn Parser.child_token(mut p: Parser) {
         end = start
         .Eof
     } else if first == '<' {
-        .Lt
+        end = conflict_end(p.src, start)
+        if end == start {
+            end += 1
+            .Lt
+        } else {
+            .Eof
+        }
     } else if first == '{' {
         .LBrace
     } else {
@@ -205,7 +212,14 @@ priv fn Parser.child_token(mut p: Parser) {
         }
         end = at
         blank = white && lines > 0
-        if blank { Tok.JsxBlank } else { Tok.JsxText }
+        if byte_at(p.src, at) == '<' { end = conflict_end(p.src, at) }
+        if end > at {
+            Tok.Eof
+        } else if blank {
+            Tok.JsxBlank
+        } else {
+            Tok.JsxText
+        }
     }
     p.toks.push(Token { tok, start: start.to_u32(), end: end.to_u32(), newline: false })
     for at in stray {
@@ -400,8 +414,9 @@ priv fn Parser.jsx_attrs(mut p: Parser) -> Vec<u32> fails { Syntax } {
             continue
         }
         if p.at(.Gt) || p.at(.Slash) || p.at(.Eof) { break }
-        p.error(1003, "Identifier expected.")
+        // What the scanner finds wrong with it comes first.
         p.rescan(p.behind())
+        p.error(1003, "Identifier expected.")
         if p.is_wanted() { break }
         p.tag_step()
     }
@@ -471,6 +486,7 @@ priv fn Parser.jsx_children(mut p: Parser, name: Option<str>, opening: (u32, u32
                 if child.1 is .Some(_) && child.1 == name { return (move out, true) }
             }
             _ => {
+                if p.toks[p.pos].end > p.toks[p.pos].start { return (move out, false) }
                 if name is .Some(_) {
                     p.error_at(opening.0, opening.1, 17008, "JSX element '${p.src[opening.0..opening.1]}' has no corresponding closing tag.")
                 } else {

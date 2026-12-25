@@ -65,3 +65,9 @@ print(<this />);
 print(<p>{/* nothing */}</p>, );
 print(</p>);
 print(<p x='a⏎b' z />);
+print(<n.a 32data={32} />);
+print(<n.a 32 b />, <n.a "x" c />);
+const left = <n>⏎<<<<<<< HEAD
+const left = <n>text {1}⏎<<<<<<< HEAD⏎const more = 1;⏎=======⏎const other = 1;⏎>>>>>>> there
+const left = <n><n />⏎<<<<<<< HEAD⏎const more = 1;
+const left = <><n>⏎<<<<<<< HEAD⏎const more = 1;
