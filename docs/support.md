@@ -131,6 +131,8 @@ Bloodmoon refuses those.
 - On purpose: a transformer that Bloodmoon has built in runs when `tsconfig.json` lists it, installed or
   not. roblox-ts warns when it is not, and compiles without it.
   [`transformers.md`](transformers.md#without-the-package) says what is assumed then.
+- Not decided yet: with an `@rbxts/types` that is too old for `@next`, such as 1.0.925, roblox-ts stops at
+  `MacroManager could not find method for vector.add`. Bloodmoon builds the project.
 
 ## What does not yet
 
