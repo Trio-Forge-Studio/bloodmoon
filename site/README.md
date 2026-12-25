@@ -62,9 +62,32 @@ import { Compiled, Refused } from "../../../components/docs";
 the page changes with it. When the lines can no longer be found, the build fails and says where,
 so the documentation cannot show output that is out of date.
 
+`<Mistake>` does it for the first game, `golden/projects/moon`: it puts a mistake into a file and shows
+what Bloodmoon then prints. `<RepoFile>` shows a file of the repository as it is. `<SpeedTable>` reads
+`benchmark/results`, and `<Flow>` draws the way of a file from the editor to Studio.
+
 `as` is required: it names the files as a game would have them. A reader sees game code, never
 the tests. For Flamework, keep the file name the identifiers were made from (`services@Shop`
 comes from `src/services.ts`). The `-- Compiled with roblox-ts …` line is always left out.
+
+A few pieces are typed in, since no fixture has them: configuration files, commands, and short code in
+`packages`, `flamework`, `react`, `tests`, `transformers` and `build-and-watch`. Run them again when you
+change them.
+
+### At each release
+
+The pages describe the last release, not `main`. The foot of each page names it, from `package.blood`.
+Read these again before a release goes out:
+
+- `limits`, and "Not yet" in `flamework` and `configuration`: what is missing.
+- `tests`: it names a commit and a version by hand.
+- `command-line`: a command that is new.
+- `first-game`: follow it once in an empty folder, word for word.
+
+### When a page moves
+
+Add its old address to `redirects` in `astro.config.mjs`. The build writes a small page there that sends
+the reader on, so it needs nothing from Cloudflare.
 
 ### What a page may not show
 

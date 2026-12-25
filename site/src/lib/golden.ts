@@ -256,7 +256,8 @@ export function mistake(file: string, from: string, to: string, r: Refusal): Ref
 	const lines = readRepo(file).split("\n");
 	const at = lines.findIndex((l) => l.includes(from));
 	if (at < 0) throw new Error(`${file}: no line contains ${from}`);
-	const program = lines[at].replace(from, to);
+	// A reader copies the file from the page, where a tab is two spaces.
+	const program = lines[at].replace(/\t/g, "  ").replace(from, to);
 	const [d] = r.diagnostics;
 	const wrong = r.program.slice(d.column - 1, d.column - 1 + d.length);
 	const column = program.indexOf(wrong) + 1;
