@@ -1,0 +1,42 @@
+namespace project
+
+/// A project read for a tool that looks at its code and writes no Luau, such as the linter.
+pub struct Sources {
+    pub program: Program
+    /// The folder of its project file.
+    pub dir: str
+    /// The files the project file names, declarations too.
+    pub files: Vec<str>
+}
+
+/// Reads the project in `dir`, a folder or a project file, and all it imports. No transformer
+/// changes it. `changed` has what stands for the text of some files, by path. Nothing is written.
+pub fn read_sources(dir: str, move changed: Map<str, str>) -> Sources needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+    let cmd = Command { dir: dir.clone(), is_survey: true }
+    let notes = Problems {}
+    try {
+        let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+        let last = nodes.len() - 1
+        // The projects it refers to are built, but only in memory.
+        let made: Map<str, str> = Map.new()
+        for i in 0..last {
+            if nodes[i].is_solution { continue }
+            for f in build_apart(nodes, i, made, mut notes)? {
+                if f.0.ends_with(".d.ts") { made.insert(f.0.clone(), f.1.clone()) }
+            }
+        }
+        let behind = behind_of(nodes, last)
+        let site = nodes[last].site.clone()
+        let held = Held {}
+        let known = library_of(site.config, .None, mut held)?
+        let finder = Finder.new(site.config)
+        finder.others = behind.others.clone()
+        finder.made = move made
+        let program = read_program(site.config, mut finder, move known.0, move known.1, move changed, false, Trees {}, Leaving {})?
+        Sources { program: move program, dir: site.config.dir.clone(), files: site.config.files.clone() }
+    } catch {
+        std.Malformed { .. } => fail Refused { text: "error: a file of the project is not UTF-8" }
+        std.sys.IoError { path, .. } => fail Refused { text: "error: cannot read $path" }
+        _ => ?
+    }
+}

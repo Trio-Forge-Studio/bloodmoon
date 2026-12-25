@@ -1,0 +1,69 @@
+namespace lint
+
+/// How much a rule's problems matter, as ESLint has it.
+@derive(Copy, Eq)
+pub enum Level { Off, Warn, Error }
+
+/// What a fix puts in place of the bytes `start..end`.
+pub struct Edit {
+    pub start: u32
+    pub end: u32
+    pub text: str
+}
+
+/// A problem that a rule sees.
+pub struct Finding {
+    pub start: u32
+    pub end: u32
+    /// The name of the rule, or `eslint` for what is wrong with a comment to the linter.
+    pub name: str
+    pub level: Level
+    pub text: str
+    pub fix: Option<Edit> = .None
+}
+
+/// A rule that the settings switch on, and how.
+pub struct Active {
+    pub rule: Rule
+    pub level: Level
+    /// What stands after the level in the settings: words, and an object at most.
+    pub options: Vec<std.json.Value> = []
+}
+
+/// What the rules find in one file, and the rule that is looking now.
+pub struct Look {
+    /// The place of the file among `Ast.files`.
+    pub file: u64
+    pub found: Vec<Finding> = []
+    pub rules: Vec<Active>
+    /// The place among `rules` of the one that looks.
+    pub at: u64 = 0
+}
+
+/// Reports the node `id`, as ESLint's `context.report({ node })` does.
+pub fn Look.report(mut l: Look, a: syntax.Ast, id: u32, text: str, fix: Option<Edit>) {
+    l.report_at(a.nodes[id].start, a.nodes[id].end, text, fix)
+}
+
+pub fn Look.report_at(mut l: Look, start: u32, end: u32, text: str, fix: Option<Edit>) {
+    l.found.push(Finding { start, end, name: l.rules[l.at].rule.about().name, level: l.rules[l.at].level, text: text.clone(), fix: fix.clone() })
+}
+
+/// The fix that writes `text` in place of the node `id`.
+pub fn instead(a: syntax.Ast, id: u32, text: str) -> Option<Edit> {
+    .Some(Edit { start: a.nodes[id].start, end: a.nodes[id].end, text: text.clone() })
+}
+
+/// `id` without the parentheses around it, for which ESLint has no node.
+pub fn bare(a: syntax.Ast, id: u32) -> u32 {
+    let at = id
+    while a.nodes[at].data is .Paren(expr) { at = expr }
+    at
+}
+
+/// The node around `id` that is no parenthesis, as `parent` is in ESLint.
+pub fn around(a: syntax.Ast, id: u32) -> u32 {
+    let up = a.parent(id)
+    while a.nodes[up].data is .Paren(_) { up = a.parent(up) }
+    up
+}
