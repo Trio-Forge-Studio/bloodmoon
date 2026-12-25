@@ -36,6 +36,7 @@ async function pack(name, text) {
 	const out = path.join(temp, name);
 	const program = path.join(temp, "program");
 	fs.writeFileSync(program, text);
+	for (const beside of ["bloodmoon-luau", "bloodmoon-luau.exe"]) fs.writeFileSync(path.join(temp, beside), text);
 	const { status, said } = await run(process.execPath, [path.join(here, "pack.mjs"), "--release", "--out", out, ...SYSTEMS.map(s => `${s}=${program}`)], { url: "http://127.0.0.1:9/" });
 	assert.equal(status, 0, said);
 	return out;

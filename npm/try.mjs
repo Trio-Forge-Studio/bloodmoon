@@ -39,6 +39,18 @@ try {
 	const files = fs.readdirSync(made, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => path.relative(made, path.join(e.parentPath, e.name)));
 	for (const f of files) assert.equal(fs.readFileSync(path.join(dir, f), "utf8"), fs.readFileSync(path.join(made, f), "utf8"), f);
 	console.log(`try: ${files.length} files are those of roblox-ts`);
+
+	// `bloodmoon test` finds the program that lies beside its own, also through npm's link.
+	const jest = path.join(dir, "node_modules/@rbxts/jest-globals");
+	fs.mkdirSync(jest, { recursive: true });
+	fs.writeFileSync(path.join(jest, "package.json"), JSON.stringify({ name: "@rbxts/jest-globals", version: "1.0.0", main: "init.luau", types: "index.d.ts" }));
+	fs.writeFileSync(path.join(jest, "init.luau"), "return {}\n");
+	fs.writeFileSync(path.join(jest, "index.d.ts"), "export declare function it(name: string, run: () => void): void;\nexport declare function expect(value: unknown): { toBe(this: unknown, other: unknown): void };\n");
+	const spec = sum => fs.writeFileSync(path.join(dir, "src/a.spec.ts"), `import { expect, it } from "@rbxts/jest-globals";\nit("adds", () => expect(1 + 1).toBe(${sum}));\n`);
+	spec(2);
+	console.log((await npm("exec --no -- bloodmoon test")).trim());
+	spec(3);
+	await assert.rejects(npm("exec --no -- bloodmoon test"), /src\/a\.spec\.ts:2/, "a spec that is wrong fails, and says where");
 } finally {
 	at.close();
 	fs.rmSync(temp, { recursive: true, force: true });
