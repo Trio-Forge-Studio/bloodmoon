@@ -39,7 +39,9 @@ pub const COVARIANT: u8 = 1
 pub const CONTRAVARIANT: u8 = 2
 pub const BIVARIANT: u8 = 3
 pub const INDEPENDENT: u8 = 4
-/// A mapped or conditional type was in the way, so only the members can tell.
+/// The modifiers of a mapped type were in the way: only the same argument surely fits.
+pub const UNMEASURABLE: u8 = 8
+/// A mapped type was in the way: arguments that do not fit say nothing.
 pub const UNRELIABLE: u8 = 16
 
 /// One comparison and everything it leads to.
@@ -63,8 +65,8 @@ priv struct Walk {
 
 pub struct Relating {
     priv done: Map<u64, bool> = Map.new()
-    /// Those of `done` that went through a type whose variance cannot be trusted.
-    priv loose: Set<u64> = Set.new()
+    /// What `doubt` was after those of `done` that raised it.
+    priv doubts: Map<u64, u8> = Map.new()
     priv now: Walk = Walk {}
     /// By interface or alias.
     priv variances: Map<u32, Vec<u8>> = Map.new()
@@ -73,8 +75,8 @@ pub struct Relating {
     /// How the types that `explain` tells of are compared.
     pub told: Rel = .Assign
     pub mark_names: Vec<str> = []
-    /// Set when a comparison went through a type whose variance cannot be trusted.
-    pub unreliable: bool = false
+    /// `UNMEASURABLE` and `UNRELIABLE`, once a comparison went through a type that gives reason for them.
+    pub doubt: u8 = 0
     pub in_variances: bool = false
     /// By object literal type: itself without its freshness, and widened.
     pub regulars: Map<u32, u32> = Map.new()
@@ -189,7 +191,7 @@ pub fn Checker.relate_operator(mut c: Checker, a: syntax.Ast, x: u32, y: u32, st
     let found = c.op_fits(a, x, y, state)
     let sure = std.mem.replace(mut c.r.now.partial, before)
     // `a${string}` takes `a${number}`, so what is in them does not tell.
-    if !c.r.unreliable && c.t.kinds[x] is .Tpl { .. } && c.t.kinds[y] is .Tpl { .. } && c.t.mentions(x, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.unreliable = true }
+    if c.t.kinds[x] is .Tpl { .. } && c.t.kinds[y] is .Tpl { .. } && c.t.mentions(x, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.doubt |= UNRELIABLE }
     let .Some(fits) = found else { return .None }
     .Some(if fits { sure } else { NO })
 }
@@ -444,7 +446,7 @@ pub fn Checker.some_to(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, 
 pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, sides: u8, state: u8) -> u8 {
     let key = ((rel_number(rel).to_u64() * 4 + state.to_u64()) << 58) | (x.to_u64() << 29) | y.to_u64()
     if c.r.done.lookup(key) is .Some(known) {
-        if c.r.loose.contains(key) { c.r.unreliable = true }
+        if c.r.doubts.lookup(key) is .Some(doubt) { c.r.doubt |= doubt }
         return if known { YES } else { NO }
     }
     if c.r.now.left <= 0 {
@@ -465,7 +467,7 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
         c.r.now.to.push(y)
         if c.r.now.wide & TO_SIDE == 0 && c.nests(a, y, false, 3) { c.r.now.wide |= TO_SIDE }
     }
-    let before = std.mem.replace(mut c.r.unreliable, false)
+    let before = std.mem.replace(mut c.r.doubt, 0)
     let out = if c.r.now.wide == BOTH_SIDES { MAYBE } else { c.relate_structure(a, rel, x, y, state) }
     if sides & FROM_SIDE != 0 { c.r.now.from.truncate(c.r.now.from.len() - 1) }
     if sides & TO_SIDE != 0 { c.r.now.to.truncate(c.r.now.to.len() - 1) }
@@ -473,14 +475,14 @@ pub fn Checker.relate_deep(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u
     if out == NO {
         if !c.r.now.vague {
             c.r.done.insert(key, false)
-            if c.r.unreliable { let _ = c.r.loose.insert(key) }
+            if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         c.r.now.left -= 1
         c.close(start, false)
     } else if out == YES || (c.r.now.from.len() == 0 && c.r.now.to.len() == 0) {
         c.close(start, out != UNSURE)
     }
-    c.r.unreliable = c.r.unreliable || before
+    c.r.doubt |= before
     out
 }
 
@@ -491,7 +493,7 @@ pub fn Checker.close(mut c: Checker, start: u64, held: bool) {
         let _ = c.r.now.open.remove(key)
         if held && !c.r.now.vague {
             c.r.done.insert(key, true)
-            if c.r.unreliable { let _ = c.r.loose.insert(key) }
+            if c.r.doubt != 0 { c.r.doubts.insert(key, c.r.doubt) }
         }
         if held { c.r.now.left -= 1 }
     }
@@ -644,9 +646,9 @@ pub fn Checker.relate_inside(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y:
         if out != NO { return out }
         let void_slot = false
         for i in 0..how.len() {
-            if how[i] & UNRELIABLE != 0 {
+            if how[i] & (UNMEASURABLE | UNRELIABLE) != 0 {
                 void_slot = true
-                c.r.unreliable = true
+                c.r.doubt |= how[i] & (UNMEASURABLE | UNRELIABLE)
             }
             if how[i] & 7 == COVARIANT && wanted[i] == VOID { void_slot = true }
         }
@@ -839,7 +841,7 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
     let formal = c.formal(a, sym)
     let name = c.b.syms[sym].name.clone()
     let out: Vec<u8> = []
-    let outer = c.r.unreliable
+    let outer = c.r.doubt
     // What is being worked out around this is asked anew: `Value = f(this).x` in the class itself.
     let asked = c.f.asks_from
     if !c.r.in_variances { c.f.asks_from = c.f.asks.len() }
@@ -849,7 +851,7 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
             out.push(how)
             continue
         }
-        c.r.unreliable = false
+        c.r.doubt = 0
         let wide = formal.clone()
         let narrow = formal.clone()
         let other = formal.clone()
@@ -865,12 +867,12 @@ pub fn Checker.variances_of(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u8> 
             let of_other = c.t.reference(sym, name, move other)
             if c.by_members(a, of_other, of_wide) { how = INDEPENDENT }
         }
-        if c.r.unreliable { how |= UNRELIABLE }
+        how |= c.r.doubt
         out.push(how)
     }
     c.r.in_variances = inside
     c.f.asks_from = asked
-    c.r.unreliable = outer
+    c.r.doubt = outer
     c.r.variances.insert(sym, out.clone())
     out
 }
@@ -891,6 +893,12 @@ pub fn Checker.relate_args(mut c: Checker, a: syntax.Ast, rel: Rel, sources: Vec
     for i in 0..std.num.min(sources.len(), targets.len()) {
         let s = sources[i]
         let t = targets[i]
+        if how[i] & UNMEASURABLE != 0 && how[i] & 7 != INDEPENDENT {
+            let same = if rel == Rel.Same { c.relate(a, rel, s, t, BOTH_SIDES, 0) } else if c.identical(a, s, t) { YES } else { NO }
+            out = std.num.min(out, same)
+            if out == NO { return NO }
+            continue
+        }
         let one = match how[i] & 7 {
             COVARIANT => c.relate(a, rel, s, t, BOTH_SIDES, state)
             CONTRAVARIANT => c.relate(a, rel, t, s, BOTH_SIDES, state)
