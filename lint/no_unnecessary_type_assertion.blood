@@ -30,7 +30,7 @@ priv fn Look.check_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
         }
         // `"a" | "b"` of a `? :` becomes `string` in a variable, unless something says what it is.
         let widens = c.t.is_union(given) && given != from
-        let counts = widens || is_told_by(mut c, a, value)
+        let counts = widens || changes_more(mut c, a, from, to) || is_told_by(mut c, a, value)
         l.report(a, id, NO_CHANGE, if counts { .None } else { without_type(a, id, value, ty) })
         return
     }
@@ -39,12 +39,34 @@ priv fn Look.check_cast(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u3
     if asked is .Some(wanted) && !is_const && is_accepted(mut c, a, id, value, from, to, wanted, is_any) {
         // Without it something else may be inferred for the call around, or known of the variable from here on.
         let is_told = a.nodes[around(a, id)].data is .Param { ty: .None, .. }
-        let counts = is_told || is_inferred_from(mut c, a, id) || is_told_to_class(mut c, a, id) || narrows_name(c, a, id, wanted)
+        let counts = is_told || is_inferred_from(mut c, a, id) || is_told_to_class(mut c, a, id) || narrows_name(c, a, id, wanted) || is_choice(mut c, a, id)
         l.report(a, id, ACCEPTED, if counts { .None } else { without_type(a, id, value, ty) })
         return
     }
     l.check_twice(a, mut c, id, value, to, asked)
 }
+
+/// Whether what is known of a value is another once a `from` is called a `to`, although each fits the other: `A | B` and `A`
+/// may be such where `A` has only fields that need not be there.
+priv fn changes_more(mut c: check.Checker, a: syntax.Ast, from: u32, to: u32) -> bool {
+    may_be_text(c, from) || has_another(mut c, a, from, to) || has_another(mut c, a, to, from)
+}
+
+/// Whether one of the types that `one` may be is none of those that `other` may be.
+priv fn has_another(mut c: check.Checker, a: syntax.Ast, one: u32, other: u32) -> bool {
+    if !c.t.is_union(one) && !c.t.is_union(other) { return false }
+    let theirs = c.t.parts(other)
+    for p in c.t.parts(one) {
+        let is_there = false
+        for q in theirs { if are_same(mut c, a, p, q, []) { is_there = true } }
+        if !is_there { return true }
+    }
+    false
+}
+
+/// Whether `ty` has the `{}` that is left of an `unknown` behind `if (a)`. It may be a text or a number, so TypeScript does
+/// not take `b in a`, but it takes `b in (a as object)`, also when a variable in between holds the `object`.
+priv fn may_be_text(c: check.Checker, ty: u32) -> bool { c.t.parts(ty).contains(check.DEFINED) }
 
 /// Looks at `x as unknown as T`.
 priv fn Look.check_twice(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u32, value: u32, to: u32, asked: Option<u32>) {
@@ -53,12 +75,12 @@ priv fn Look.check_twice(mut l: Look, a: syntax.Ast, mut c: check.Checker, id: u
     let .Some(given) = type_at(c, a, first) else { return }
     let from = c.t.regular(given)
     if !c.t.is_any(to) && is_unchanged(mut c, a, from, to, value) {
-        l.report(a, id, NO_CHANGE, if is_told_by(mut c, a, first) { .None } else { only(a, id, first) })
+        l.report(a, id, NO_CHANGE, if changes_more(mut c, a, from, to) || is_told_by(mut c, a, first) { .None } else { only(a, id, first) })
         return
     }
     let .Some(wanted) = asked else { return }
     let between = c.node_ty[value]
-    if (c.t.is_any(between) || between == check.UNKNOWN) && c.assignable(a, from, wanted) { l.report(a, id, ACCEPTED, if narrows_name(c, a, id, wanted) { .None } else { only(a, id, first) }) }
+    if (c.t.is_any(between) || between == check.UNKNOWN) && c.assignable(a, from, wanted) { l.report(a, id, ACCEPTED, if narrows_name(c, a, id, wanted) || is_choice(mut c, a, id) { .None } else { only(a, id, first) }) }
 }
 
 /// The expression that the assertions `id` begin with.
@@ -253,21 +275,63 @@ priv fn is_accepted(mut c: check.Checker, a: syntax.Ast, id: u32, value: u32, fr
         return false
     }
     if c.t.is_union(to) && is_nothing(a, value) { return false }
-    // TypeScript lets nothing into a pattern that has no name there.
-    if is_object_pattern(a, around(a, id)) {
-        for p in c.all_props(a, from) { if c.prop(a, wanted, p.name) is .None { return false } }
+    if object_pattern(a, around(a, id)) is .Some(place) {
+        let fits = false
+        for one in c.t.parts(wanted) { if !fits && c.assignable(a, from, one) && names_all(mut c, a, from, one, place) { fits = true } }
+        if !fits { return false }
     }
     if !have_same_arguments(c, from, wanted) && (is_hollow(mut c, a, from) || is_hollow(mut c, a, wanted)) && is_inferred_from(mut c, a, id) { return false }
     is_any || !loses_generics(mut c, a, from, wanted)
 }
 
-/// Whether `id` takes an object apart: a parameter without a type, or an assignment.
-priv fn is_object_pattern(a: syntax.Ast, id: u32) -> bool {
-    match a.nodes[id].data {
-        .Param { name, ty: .None, .. } => a.nodes[name].data is .ObjPat(_)
-        .Assign { left, .. } => a.nodes[bare(a, left)].data is .Object(_)
-        _ => false
+/// The pattern with which `id` takes an object apart: a parameter without a type, or an assignment.
+priv fn object_pattern(a: syntax.Ast, id: u32) -> Option<u32> {
+    let place = match a.nodes[id].data {
+        .Param { name, ty: .None, .. } => name
+        .Assign { left, .. } => bare(a, left)
+        _ => { return .None }
     }
+    if a.nodes[place].data is .ObjPat(_) | .Object(_) { .Some(place) } else { .None }
+}
+
+/// Whether the object pattern `place`, which takes a `wanted`, has a name for all that `from` holds, and so has each
+/// pattern in it. TypeScript lets nothing else in but what is `undefined`.
+priv fn names_all(mut c: check.Checker, a: syntax.Ast, from: u32, wanted: u32, place: u32) -> bool {
+    if c.t.is_any(from) || c.t.is_any(wanted) { return true }
+    let inner = patterns_in(mut c, a, place)
+    for each in c.t.parts(from) {
+        for p in c.all_props(a, each) { if p.ty != check.UNDEFINED && c.prop(a, wanted, p.name) is .None { return false } }
+        for one in inner {
+            let .Some(held) = c.prop(a, each, one.0) else { continue }
+            let .Some(asked) = c.prop(a, wanted, one.0) else { continue }
+            if !names_all(mut c, a, held.ty, asked.ty, one.1) { return false }
+        }
+    }
+    true
+}
+
+/// The object patterns that stand in the object pattern `place`, each with the name of what it takes. One that takes
+/// something else when there is nothing has the type of that, and counts only where that is written out.
+priv fn patterns_in(mut c: check.Checker, a: syntax.Ast, place: u32) -> Vec<(str, u32)> {
+    let items: Vec<u32> = match a.nodes[place].data {
+        .ObjPat(items) | .Object(items) => items.clone()
+        _ => []
+    }
+    let out: Vec<(str, u32)> = []
+    for i in items {
+        let (key, at, other) = match a.nodes[i].data {
+            .PatItem { key: .Some(key), name, init, rest: false } => (key, name, init)
+            .Prop { key, value } => {
+                let (left, right) = check.split_default(a, value)
+                (key, bare(a, left), right)
+            }
+            _ => { continue }
+        }
+        if !(a.nodes[at].data is .ObjPat(_) | .Object(_)) { continue }
+        if other is .Some(given) && !(a.nodes[bare(a, given)].data is .Object(_)) { continue }
+        if c.key_name(a, key) is .Some(name) { out.push((name, at)) }
+    }
+    out
 }
 
 priv fn is_nothing(a: syntax.Ast, id: u32) -> bool { a.nodes[id].data is .Null || a.nodes[id].data is .Ident(name) && name == "undefined" }
@@ -297,6 +361,26 @@ priv fn narrows_name(c: check.Checker, a: syntax.Ast, id: u32, wanted: u32) -> b
         .Assign { left, right, .. } => bare(a, right) == id && (c.t.is_union(wanted) || is_in_parts(a, bare(a, left)))
         _ => false
     }
+}
+
+/// Whether `id` is one of the values that `a ?? id` or `b ? c : id` may give, in a place that does not say what it takes.
+/// The rule then asks what `a` may be, but `a ?? b` is never the `undefined` that `a` may be.
+priv fn is_choice(mut c: check.Checker, a: syntax.Ast, id: u32) -> bool {
+    let at = id
+    loop {
+        let up = around(a, at)
+        let goes_on = match a.nodes[up].data {
+            .Binary { op, .. } => is_logical(op)
+            .Cond { cond, .. } => bare(a, cond) != at
+            _ => false
+        }
+        if !goes_on { break }
+        at = up
+    }
+    if at == id { return false }
+    if a.nodes[around(a, at)].data is .Param { ty: .None, .. } { return true }
+    let .Some(wanted) = asked_of(mut c, a, at) else { return true }
+    narrows_name(c, a, at, wanted)
 }
 
 // ---- `!` ----

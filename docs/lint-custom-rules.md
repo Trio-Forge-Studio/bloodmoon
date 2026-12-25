@@ -99,6 +99,7 @@ it can compare files, where ESLint's `no-restricted-imports` compares the text o
   (`c.assignable`). `any` never fits, or each `any` would be a finding.
 - **`inside`, `not inside`, `has`, `not has`.** The nearest node around it that the pattern fits, or any
   node in it. In a class pattern, `$$$` between members is understood: the class may have others.
+- **`elsewhere`, `not elsewhere`.** Any node of the file but what was found. Built later, [for two rules](#elsewhere).
 - **`text`.** A regular expression for the text of a hole. Blood's package `regex` has engines that do not
   go back over the text, and needs no rights, so a bad expression cannot hang the linter.
 - **`files`, `not files`.** The patterns that `ignores` has.
@@ -477,13 +478,27 @@ pattern and compares it, `lint/own_rules.blood` has the rest, and `settings/plac
 **The second step** is in `lint/shape_parts.blood`, which says what each kind of node is made of, `lint/own_fixes.blood`
 and `lint/own_examples.blood`. What was settled there:
 
-- 41 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
+- 42 kinds of nodes can stand in a pattern. One more needs a number and a line in `lint/shape_parts.blood`.
 - Where the code has more than the pattern says, such as `export`, a type or another member of a class, the pattern fits,
   but there is no fix, as it would drop that.
 - A fix is read as code when the settings are, so that a mistake in it is told before anything is looked at, and so
   that it is known where a hole needs parentheses.
 - `$$$` stands once in each list, not only at its end, so comparing never goes back.
 - Examples are files of the program that are nowhere on the disk, as the types are, read and checked all at once.
+
+### Elsewhere
+
+Three rules that Roblox projects want could not be written, as what makes the code right stands somewhere else in the file.
+`elsewhere` and `not elsewhere`, in `lint/own_elsewhere.blood`, are for these. What was settled:
+
+- The same hole is the same text, as in `inside` and `has`. "The same variable" would say nothing of `this.map`, which most
+  of the maps in question are.
+- It is always the whole file. No rule needed "only this class".
+- The file is searched once for each rule, and only when a finding passed all else. The places are kept, and each finding is
+  compared with them. Without such a rule there is nothing to search or keep.
+- A list for each condition comes with it, as `const a = …` and `this.a = …` are two patterns. A list for `find` is another
+  matter: `fix`, `types` and where the search begins hang on it.
+- A map with players as keys is still no rule to copy: whether it lives longer than a call cannot be said.
 
 ## Decided
 

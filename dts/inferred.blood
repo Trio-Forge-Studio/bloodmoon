@@ -532,7 +532,8 @@ pub fn Writer.is_enum(w: Writer, ty: u32) -> bool {
 
 /// Writes a type without a name.
 priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
-    if w.open.contains(at) {
+    let is_undone = w.c.t.shapes[at].props.len() > 0 && w.c.t.shapes[at].props[0].undone != 0 && !w.c.t.shapes[at].props[0].copied
+    if w.open.contains(at) && !is_undone {
         // One that an alias is written as is named by it, though it could not be before.
         let own = match w.c.t.kinds[ty] {
             .Ref { sym, name, .. } => if name == "" { alias_around(w.c.b, a, w.c.b.syms[sym].decls[0]) } else { sym }
@@ -579,7 +580,7 @@ priv fn Writer.object(mut w: Writer, a: syntax.Ast, ty: u32, at: u32) {
         for i in check.shape_indexes(shape) {
             if !w.named_index(a, i) { w.index_signature(a, i) }
         }
-        for p in shape.props { w.property(a, p) }
+        for i in 0..shape.props.len() { w.undone_property(a, shape.props[i], at, i) }
         w.close_block()
     }
     w.open.truncate(w.open.len() - 1)
@@ -608,11 +609,26 @@ priv fn is_named(a: syntax.Ast, func: u32) -> bool {
     a.nodes[up].data is .File(_) || (a.nodes[up].data is .Block(_) && a.nodes[a.parent(up)].data is .Namespace { .. } | .Global(_))
 }
 
+/// Writes the property `p`, the one at `i` of the shape `at`.
+priv fn Writer.undone_property(mut w: Writer, a: syntax.Ast, p: check.Prop, at: u32, i: u64) {
+    if p.undone == 0 || p.copied { return w.property(a, p) }
+    let it = check.Undone { shape: at, at: i, node: p.undone, plain: p.from_plain }
+    if check.is_elided(w.undone, it) {
+        let name = w.made_key(a, p)
+        w.put("${if p.readonly { "readonly " } else { "" }}$name${if p.opt { "?" } else { "" }}: /*elided*/ any;")
+        w.end_line()
+        return
+    }
+    w.undone.push(it)
+    w.property(a, p)
+    w.undone.truncate(w.undone.len() - 1)
+}
+
 priv fn Writer.property(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let outer = w.around
     // What a pattern says of its parameter is written nowhere as a property.
     // What a mapped type gives or a spread made anew has no comments.
-    let own = !p.mapped && !p.copied && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. })
+    let own = !p.mapped && !p.copied && p.undone == 0 && a.file_of(p.decl) == w.file && !(a.nodes[p.decl].data is .PatItem { .. })
     let is_field = a.nodes[p.decl].data is .MField { .. } | .CField { .. }
     let end = if own && is_field { w.past(a.nodes[p.decl].end) } else { a.nodes[p.decl].end }
     w.around = if own { (a.nodes[p.decl].full, end) } else { NOWHERE }
@@ -629,7 +645,7 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     let readonly = p.readonly
     let mapped = p.mapped
     // What a type maps has fields only, and so has what a spread made anew.
-    let is_made = mapped || p.copied
+    let is_made = mapped || p.copied || p.undone != 0
     let written: Option<u32> = .None
     let is_method = false
     if !(check.access_of(a, p.decl) is .Public) {
@@ -697,18 +713,18 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
     }
     if readonly { w.put("readonly ") }
     w.put("$name$mark: ")
-    if w.as_started(a, p) || w.as_declared(a, p) {
+    if p.undone == 0 && (w.as_started(a, p) || w.as_declared(a, p)) {
         w.put(";")
         return
     }
-    if written is .Some(t) && mapped && p.opt && is_optional(a, p.decl) {
+    if written is .Some(t) && mapped && p.opt && p.undone == 0 && is_optional(a, p.decl) {
         let same = w.is_same(a, t, p.ty) && !names_union(mut w.c, a, t) || w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))
         let adds = !w.c.t.is_exact() || w.c.t.has_undefined(w.c.t.without_missing(p.ty))
         if same && adds && !(w.c.t.is_any(p.ty) || p.ty == check.UNKNOWN) { return w.and_undefined(a, t) }
         if same { w.written(a, t) } else { w.optional(a, p.ty, false) }
-    } else if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
+    } else if written is .Some(t) && (w.is_same(a, t, p.ty) || p.opt && p.undone == 0 && w.is_same(a, t, w.c.t.without(p.ty, check.UNDEFINED))) {
         w.written(a, t)
-    } else if p.opt {
+    } else if p.opt && p.undone == 0 {
         w.optional(a, p.ty, false)
     } else {
         w.of_type(a, p.ty)

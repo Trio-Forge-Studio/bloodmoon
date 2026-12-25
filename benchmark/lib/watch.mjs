@@ -163,7 +163,7 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 			if (lost > 0) notes.push(`${lost} edits never reached the output`);
 			const peaks = all.flatMap(x => x.peaks);
 			const memory = { peak: Math.max(...peaks.map(p => p.sum)), summed: peaks.some(p => p.each.length > 1), peaks, partial: all.some(x => x.partial) };
-			if (all.length > 0) results.push({ compiler: c.id, edit: kind, times: all.map(x => x.times), wall: times.length ? summary(times) : undefined, check: checks.length ? worst(checks) : undefined, compared: checks.length, memory, note: notes.join("; ") || undefined });
+			if (all.length > 0) results.push({ compiler: c.id, edit: kind, times: all.map(x => x.times), wall: times.length ? summary(times) : undefined, cpu: summary(all.flatMap(x => x.cpu)), check: checks.length ? worst(checks) : undefined, compared: checks.length, memory, note: notes.join("; ") || undefined });
 		}
 	}
 	return results;
@@ -216,19 +216,21 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 		]) {
 			const those = running.filter(w => w.kinds.includes(kind));
 			if (those.length === 0) continue;
-			const mine = new Map(those.map(w => [w, { times: [], checks: [], peaks: [], lost: 0, partial: false }]));
+			const mine = new Map(those.map(w => [w, { times: [], cpu: [], checks: [], peaks: [], lost: 0, partial: false }]));
 			for (let r = 0; r < runs; r++) {
 				const n = base + r;
 				const wrote = new Map();
 				for (let i = 0; i < those.length; i++) {
 					const w = those[(i + r + round) % those.length];
 					const processes = resetPeak(w.child.pid);
+					const cpu = treeCpu(w.child.pid);
 					applyEdit(w.dir, target, n, originals[w.c.id][target], typed);
 					const t = await until(() => has(path.join(w.dir, outputOf(target)), `benchmarkEdit = ${n}`), 120);
 					if (t !== undefined) mine.get(w).times.push(t);
 					else mine.get(w).lost++;
 					await sleep(1500);
 					wrote.set(w.c.id, await settled(w.dir));
+					mine.get(w).cpu.push(treeCpu(w.child.pid) - cpu);
 					const after = treeMemory(w.child.pid);
 					mine.get(w).peaks.push({ sum: after.peak, each: after.each });
 					if (after.processes !== processes) mine.get(w).partial = true;

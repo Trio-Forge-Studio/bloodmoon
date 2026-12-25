@@ -184,7 +184,7 @@ priv fn Checker.defined_part(mut c: Checker, ty: u32) -> u32 {
 priv fn Checker.map_array(mut c: Checker, a: syntax.Ast, root: MapRoot, args: Vec<u32>, ty: u32, was_readonly: bool) -> u32 {
     let deep = c.ops.too_deep
     let elem = c.mapped_value(a, root, args, NUM, true)
-    if c.t.is_any(elem) && c.ops.too_deep > deep { return ANY }
+    if c.t.is_any(elem) && c.ops.too_deep > deep { return ERROR }
     if root.opt is .Add { elem = c.t.union([elem, c.t.missing]) }
     if c.t.is_lost(elem) { return ERROR }
     if c.t.kinds[elem] is .Later(_) { return elem }
@@ -217,7 +217,7 @@ priv fn Checker.map_tuple(mut c: Checker, a: syntax.Ast, node: u32, root: MapRoo
             types.push(c.element_type(a, list) ?? UNKNOWN)
         }
         // Nothing is left of a list with something that goes on forever in it.
-        if c.ops.too_deep > deep && c.t.is_any(types[n]) { return ANY }
+        if c.ops.too_deep > deep && c.t.is_any(types[n]) { return ERROR }
         if types[n] == ERROR { return ERROR }
         if c.t.kinds[types[n]] is .Later(_) { return types[n] }
         made.flags.push(match root.opt {
@@ -337,7 +337,8 @@ priv fn Checker.slots_of(mut c: Checker, a: syntax.Ast, ty: u32) -> u64 {
 
 /// What the keys of `from` are listed from: its bound where it waits for a type parameter.
 priv fn Checker.apparent_from(mut c: Checker, a: syntax.Ast, from: u32) -> u32 {
-    if !c.is_open(from) { return from }
+    // What holds nothing takes no part: `{ v: 1 } & ({ v: 1; a: 1 } | { v: 2 })` has an `a`.
+    if !c.is_open(from) { return c.reduced(a, from) }
     let limit = c.apparent(a, from)
     if limit == from { UNKNOWN } else { limit }
 }
@@ -523,8 +524,14 @@ pub fn Checker.mapped_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let keys = c.map_keys(a, ty)
     if root.lists && c.is_generic_index(a, keys) { return c.t.keyof(ty) }
     let out: Vec<u32> = []
-    for k in c.t.parts(keys) { out.push(c.name_for(a, root, args, k)) }
-    c.t.union(out)
+    // A name beside `string` counts for itself: the `as` may leave out only one of the two.
+    if root.lists { out.push(c.known_names(a, ty)) } else {
+        for k in c.t.parts(keys) { out.push(c.name_for(a, root, args, k)) }
+    }
+    if out.contains(STR) { out.push(NUM) }
+    let names = c.t.union(out)
+    // The same keys keep what they are called.
+    if c.t.parts(names) == c.t.parts(keys) { keys } else { names }
 }
 
 /// What a mapped type that waits names the members its keys are known to have by now.
@@ -534,6 +541,7 @@ pub fn Checker.known_names(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     let root = c.map_root(a, node)
     let .Some(f) = root.from else { return NEVER }
     let from = c.apparent_from(a, c.subst(a, f, root.outer, args))
+    if c.t.is_any(from) { return c.name_for(a, root, args, STR) }
     let out: Vec<u32> = []
     for p in c.key_names(a, from) { out.push(c.name_for(a, root, args, c.key_type(p))) }
     for i in c.indexes_of(a, from) { out.push(c.name_for(a, root, args, i.key)) }

@@ -13,23 +13,49 @@ runs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 24
-    # The installers check what they install against its SHA-256. Clang is a part of both images.
-    # A merge waits for these jobs, so a server that does not answer once is asked again.
+    # What is installed is kept in GitHub's cache, so that a server that does not answer stops no merge. Only main
+    # writes it, and GitHub gives main nothing that a pull request has written, whatever that does.
+    - name: Find Blood
+      id: kept
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/blood
+        key: blood-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    # Eight tries within ten minutes, and what has come is not fetched again.
+    - name: Download Blood
+      if: steps.kept.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        BLOOD: ${{ inputs.version }}
+      run: |
+        case $RUNNER_OS in
+          Windows) installer=install.ps1 archive=blood-$BLOOD-windows-x86_64.zip ;;
+          *) installer=install.sh archive=blood-$BLOOD-linux-x86_64.tar.gz ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/blood"
+        cd "$RUNNER_TEMP/blood"
+        get() {
+          [ -f "${1##*/}" ] ||
+            { curl -fsSL --proto '=https' --connect-timeout 30 --max-time 300 "$1" -o part && mv part "${1##*/}"; }
+        }
+        for wait in 5 15 40 60 120 180 180 0; do
+          get "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/$installer" &&
+            get "https://github.com/anomalyco/blood/releases/download/v$BLOOD/SHA256SUMS.txt" &&
+            get "https://github.com/anomalyco/blood/releases/download/v$BLOOD/$archive" && break
+          [ "$wait" != 0 ] || exit 1
+          echo "Again in $wait seconds"
+          sleep "$wait"
+        done
+    # The installers check the archive against its SHA-256, also when it comes from the cache. Clang is a part of
+    # both images.
     - name: Install Blood
       if: runner.os == 'Linux'
       shell: bash
       env:
         BLOOD: ${{ inputs.version }}
       run: |
-        install() {
-          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh" &&
-            sh "$RUNNER_TEMP/install.sh" --version "$BLOOD"
-        }
-        for wait in 5 15 45 0; do
-          install && break
-          [ "$wait" != 0 ] || exit 1
-          sleep "$wait"
-        done
+        cd "$RUNNER_TEMP/blood"
+        sh install.sh --version "$BLOOD" --archive "blood-$BLOOD-linux-x86_64.tar.gz" --checksums SHA256SUMS.txt
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
         /usr/bin/clang-18 --version
         echo "BLOOD_CC=/usr/bin/clang-18" >> "$GITHUB_ENV"
@@ -39,19 +65,17 @@ runs:
       env:
         BLOOD: ${{ inputs.version }}
       run: |
-        foreach ($wait in 5, 15, 45, 0) {
-          try {
-            Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$env:BLOOD/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP/install.ps1"
-            & "$env:RUNNER_TEMP/install.ps1" -Version $env:BLOOD -NoPathUpdate
-            break
-          } catch {
-            if ($wait -eq 0) { throw }
-            Start-Sleep $wait
-          }
-        }
+        $from = "$env:RUNNER_TEMP/blood"
+        & "$from/install.ps1" -Version $env:BLOOD -ArchivePath "$from/blood-$env:BLOOD-windows-x86_64.zip" -ChecksumsPath "$from/SHA256SUMS.txt" -NoPathUpdate
         "$env:LOCALAPPDATA/Programs/Blood/bin" >> $env:GITHUB_PATH
         & 'C:\Program Files\LLVM\bin\clang.exe' --version
         'BLOOD_CC=C:\Program Files\LLVM\bin\clang.exe' >> $env:GITHUB_ENV
+    - name: Keep Blood
+      if: github.ref == 'refs/heads/main' && steps.kept.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/blood
+        key: ${{ steps.kept.outputs.cache-primary-key }}
     - name: Fetch the packages
       shell: bash
       run: blood pkg fetch

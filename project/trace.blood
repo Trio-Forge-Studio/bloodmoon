@@ -65,6 +65,9 @@ pub struct Trace {
     has_changed: bool = false
     /// By question: answers got just before the build, for those it may ask.
     pub ahead: Map<str, (str, Vec<str>)> = Map.new()
+    /// Of files with code that the build itself wrote or removed: where they are in `asked`, and
+    /// what they held before.
+    before: Vec<(u64, str)> = []
 }
 
 
@@ -261,7 +264,10 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
             }
         }
         // What the file showed was of what it held before.
-        if now.0 != q.answer { t.asked[i].stamp = "" }
+        if now.0 != q.answer {
+            t.asked[i].stamp = ""
+            if q.ask == Ask.Text && may_be_code(q.path) { t.before.push((i, q.answer.clone())) }
+        }
         t.asked[i].answer = now.0.clone()
     }
     let written: Vec<(Ask, str)> = []
@@ -277,6 +283,16 @@ pub fn Trace.settle(mut t: Trace, cores: u64) -> bool needs { std.sys.Fs, std.ta
         if !t.at.contains("${ask.letter()}$p") { t.asked.push(Asked { ask, path: p.clone(), answer: now.0.clone() }) }
     }
     true
+}
+
+/// Whether a project can read the file at `path` as a part of it.
+priv fn may_be_code(path: str) -> bool { path.ends_with(".ts") || path.ends_with(".tsx") || path.ends_with(".json") }
+
+/// Puts back what the build found in files with code before it wrote them: a name can mean the
+/// output, so the next build may read them, or find them where there was nothing. That one then
+/// does everything, and writes the same.
+pub fn Trace.doubt_own_code(mut t: Trace) {
+    for one in t.before { t.asked[one.0].answer = one.1.clone() }
 }
 
 /// Where [[Traced]] keeps its notes.

@@ -17,12 +17,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Module, { createRequire } from "node:module";
+import { casesOf, lay, projects } from "./laid.mjs";
 
 const here = path.join(import.meta.dirname, "projects");
 const oracle = path.join(import.meta.dirname, "../oracle/node_modules");
 const cli = path.join(oracle, "roblox-ts/out/CLI/cli.js");
-const flamework = path.join(import.meta.dirname, "../oracle-flamework/node_modules/rbxts-transformer-flamework");
-const others = path.join(import.meta.dirname, "../oracle-transformers/node_modules");
 const [, , only, some] = process.argv;
 const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bloodmoon-projects-")));
 const put = (file, text) => {
@@ -101,58 +100,17 @@ class Then extends Date {
 	}
 }
 
-// The declarations of Roblox have to be in the project itself: roblox-ts knows them by their path.
+// Where the declarations of Roblox wait between two projects.
 const own = path.join(temp, "own");
-const LIBRARY = ["types", "compiler-types"];
-for (const p of LIBRARY) fs.cpSync(path.join(oracle, "@rbxts", p), path.join(own, p), { recursive: true });
+fs.mkdirSync(own);
 
 /** Builds the project with `extra` files over it. Answers what is wrong, and the files made. */
 async function build(name, extra) {
-	const inside = path.join(dir, "node_modules/@rbxts");
-	for (const p of LIBRARY) if (fs.existsSync(path.join(inside, p))) fs.renameSync(path.join(inside, p), path.join(own, p));
-	for (const f of fs.readdirSync(dir)) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
-	fs.cpSync(path.join(here, name, "project"), dir, { recursive: true });
-	if (fs.existsSync(path.join(dir, "packages"))) fs.renameSync(path.join(dir, "packages"), path.join(dir, "node_modules"));
-	fs.mkdirSync(inside, { recursive: true });
-	for (const p of LIBRARY) fs.renameSync(path.join(own, p), path.join(inside, p));
-	const configs = () => fs.readdirSync(dir).filter(f => f.endsWith(".json")).map(f => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
-	if (configs().includes("rbxts-transformer-flamework") || extra.some(([, text]) => text.includes("rbxts-transformer-flamework"))) {
-		if (!fs.existsSync(flamework)) throw new Error("run `node oracle-flamework/setup.mjs` first");
-		fs.symlinkSync(flamework, path.join(dir, "node_modules/rbxts-transformer-flamework"), "junction");
-		// It makes its program with the TypeScript of the roblox-ts it finds in the project.
-		fs.symlinkSync(path.join(oracle, "roblox-ts"), path.join(dir, "node_modules/roblox-ts"), "junction");
-		// It remembers what it read, for as long as it is loaded.
-		for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
-	}
-	// Git does not keep a folder of its own name, and a file of the other could be a real one.
-	for (const own of ["git", "env"]) {
-		if (fs.existsSync(path.join(dir, `dot-${own}`))) fs.renameSync(path.join(dir, `dot-${own}`), path.join(dir, `.${own}`));
-	}
-	const read = file => (fs.existsSync(path.join(here, name, file)) ? fs.readFileSync(path.join(here, name, file), "utf8") : "");
-	let args = read("args.txt");
-	let env = read("env.txt");
-	for (const [file, text] of extra) {
-		if (file === "args.txt") args = text;
-		else if (file === "env.txt") env = text;
-		else put(path.join(dir, file), text);
-	}
-	const links = path.join(dir, "links.txt");
-	if (fs.existsSync(links)) {
-		for (const line of fs.readFileSync(links, "utf8").split("\n").filter(line => line !== "")) {
-			const [at, to] = line.split(" ");
-			fs.mkdirSync(path.dirname(path.join(dir, at)), { recursive: true });
-			fs.symlinkSync(path.join(dir, to), path.join(dir, at), "junction");
-		}
-		fs.rmSync(links);
-	}
+	const { args, env, other, hasFlamework } = lay(dir, own, name, extra);
+	// It remembers what it read, for as long as it is loaded.
+	if (hasFlamework) for (const f of Object.keys(load.cache)) if (f.includes("rbxts-transformer-flamework")) delete load.cache[f];
 	const variables = env.split("\n").filter(line => line !== "").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]);
-	const other = configs().match(/rbxts-transform-(?:debug|env)\b/g);
-	for (const one of new Set(other)) {
-		if (!fs.existsSync(path.join(others, one))) throw new Error("run `node oracle-transformers/setup.mjs` first");
-		// What it declares is in the project, for `blood test` too.
-		fs.symlinkSync(path.join(others, one, "out"), path.join(dir, "node_modules", one, "out"), "junction");
-	}
-	if (other !== null) {
+	if (other.length > 0) {
 		// They remember what they read as well, `package.json` included.
 		for (const f of Object.keys(load.cache)) if (/rbxts-transform-|git-repo-info|dotenv/.test(f) || f.endsWith(`${path.sep}package.json`)) delete load.cache[f];
 		globalThis.Date = Then;
@@ -162,7 +120,7 @@ async function build(name, extra) {
 	delete process.env.NODE_ENV;
 	for (const [k, v] of variables) process.env[k] = v;
 	const before = files(dir);
-	const done = await rbxtsc(args.split(/\s+/).filter(a => a !== ""));
+	const done = await rbxtsc(args);
 	globalThis.Date = realDate;
 	for (const k of Object.keys(process.env)) delete process.env[k];
 	Object.assign(process.env, around);
@@ -182,7 +140,7 @@ async function build(name, extra) {
 		warned.push(`warns of ${at === undefined ? "" : `${at}:${line}: `}${told}\n`);
 	}
 	const thrown = said.match(/^\[rbxts-transform-\w+\] macro error ([^\s:]+):(\d+) - (.*)$/m);
-	if (other !== null && done.status !== 0 && wrong.size === 0) {
+	if (other.length > 0 && done.status !== 0 && wrong.size === 0) {
 		// What these refuse, they throw.
 		wrong.add(thrown === null ? "crash" : `${thrown[1]}:${thrown[2]}: ${thrown[3]}`);
 	}
@@ -205,7 +163,7 @@ async function build(name, extra) {
 const listed = text => (text === "" || text.endsWith("\n") ? text : `${text}\n`);
 const is_library = f => /(^|\/)(RuntimeLib|Promise)\.luau?$/.test(f);
 
-for (const name of fs.readdirSync(here)) {
+for (const name of projects()) {
 	if (only !== undefined && only !== name) continue;
 	const base = await build(name, []);
 	if (base.wrong.length > 0) throw new Error(`${name}: ${base.said}`);
@@ -213,21 +171,19 @@ for (const name of fs.readdirSync(here)) {
 	put(path.join(here, name, "files.txt"), [...base.made.keys()].map(f => `${f}\n`).join(""));
 	for (const [f, text] of base.made) if (!is_library(f)) put(path.join(here, name, "made", f), text);
 
-	const list = path.join(here, name, "cases.txt");
-	if (!fs.existsSync(list)) continue;
+	const cases = casesOf(name);
+	if (cases.length === 0) continue;
 	let out = "";
 	const written = path.join(here, name, "cases.out.txt");
 	const kept = new Map();
 	if (some !== undefined && fs.existsSync(written)) {
 		for (const one of fs.readFileSync(written, "utf8").split(/^=== /m).slice(1)) kept.set(one.slice(0, one.indexOf("\n") + 1), one);
 	}
-	for (const one of fs.readFileSync(list, "utf8").split(/^=== /m).slice(1)) {
-		const [title, ...rest] = one.split(/^--- /m);
+	for (const [title, extra] of cases) {
 		if (kept.has(title) && !title.includes(some)) {
 			out += `=== ${kept.get(title)}`;
 			continue;
 		}
-		const extra = rest.map(f => [f.slice(0, f.indexOf("\n")), f.slice(f.indexOf("\n") + 1)]);
 		const { wrong, warned, made, removed } = await build(name, extra);
 		out += `=== ${title}`;
 		if (wrong.length > 0) {
