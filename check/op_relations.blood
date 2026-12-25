@@ -49,7 +49,10 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         }
         .Keyof(of) => {
             if source is .Keyof(mine) && c.fits(a, of, mine) { return true }
-            if c.t.kinds[of] is .Mapped { .. } && c.is_generic_mapped(a, of) {
+            if c.t.kinds[of] is .Union(items) {
+                let keys = c.shared_keys(a, items.clone())
+                if c.surely_fits_to(a, from, keys) { return true }
+            } else if c.t.kinds[of] is .Mapped { .. } && c.is_generic_mapped(a, of) {
                 let keys = c.map_keys(a, of)
                 if c.map_name(a, of) is .Some(name) {
                     // The names it gives, where it renames.
@@ -294,8 +297,11 @@ pub fn Checker.maps_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bo
     let .Mapped { node: other, .. } = target else { return false }
     let mine = c.map_root(a, node)
     let theirs = c.map_root(a, other)
-    if (c.r.now.rel != Rel.Compare && c.whole_opt_state(a, from) > c.whole_opt_state(a, to)) || (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
+    if c.r.now.rel != Rel.Compare && c.whole_opt_state(a, from) > c.whole_opt_state(a, to) { return false }
     let have = c.map_keys(a, from)
+    // The keys do not tell how such a type changes with what it maps.
+    if c.t.mentions(have, [MARK_WIDE, MARK_NARROW, MARK_OTHER]) { c.r.doubt |= if c.whole_opt_state(a, from) < 0 { UNMEASURABLE } else { UNRELIABLE } }
+    if (mine.renamed is .Some(_)) != (theirs.renamed is .Some(_)) { return false }
     let want = c.map_keys(a, to)
     if !c.fits(a, want, have) { return false }
     let key = c.map_key(a, to)

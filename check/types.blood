@@ -60,12 +60,13 @@ pub enum Kind {
 }
 
 /// `check extends bound ? yes : no`.
-@derive(Copy)
 pub struct CondParts {
     pub check: u32
     pub bound: u32
     pub yes: u32
     pub no: u32
+    /// What `bound` infers, and by its place there the bound it writes for each.
+    pub infers: Vec<(u32, Option<u32>)> = []
 }
 
 @derive(Copy, Eq)
@@ -107,6 +108,31 @@ pub struct Prop {
     pub mapped: bool = false
     /// A spread made it anew, as a field too.
     pub copied: bool = false
+    /// The mapped type that was undone to find it, or 0. Its type is all that reading it gives:
+    /// TypeScript adds no `undefined` to one that may be left out.
+    pub undone: u32 = 0
+    /// Whether that came from a type written in place, which TypeScript goes on to show.
+    pub from_plain: bool = false
+}
+
+/// A property such as [[Prop.undone]] that is being written: the shape it is in, its place there,
+/// and what it knows of itself.
+@derive(Copy, Eq)
+pub struct Undone {
+    pub shape: u32
+    pub at: u64
+    pub node: u32
+    pub plain: bool
+}
+
+/// How deep the members that one mapped type was undone to are shown.
+const UNDONE_DEPTH: u64 = 3
+
+/// Whether TypeScript writes `...` for the type of `it`, which stands in those of `around`.
+pub fn is_elided(around: Vec<Undone>, it: Undone) -> bool {
+    let n = around.len()
+    if around.any({ x => x.shape == it.shape && x.at == it.at }) || (n > 0 && !around[n - 1].plain) { return true }
+    n >= UNDONE_DEPTH && around[n - UNDONE_DEPTH..].all({ x => x.node == it.node })
 }
 
 /// `[key: string]: ty`, or by number, symbol or template.
@@ -199,6 +225,15 @@ pub struct Sig {
     pub stub: bool = false
     /// The signatures of a union's members it stands for: it returns what any of them may.
     pub parts: Vec<u32> = []
+    /// Its return type asked for itself, and was taken for `any`.
+    pub cut: Option<Cut> = .None
+}
+
+/// Where a return type that asks for itself was being worked out: how many others were around it, and
+/// what it was made of.
+pub struct Cut {
+    pub level: u64
+    pub key: str
 }
 
 /// What `sig` has, with `args` in the place of `params`.

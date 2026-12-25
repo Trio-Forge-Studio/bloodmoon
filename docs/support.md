@@ -50,7 +50,8 @@ Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthro
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
 `noUncheckedIndexedAccess`, `noUncheckedSideEffectImports`, `exactOptionalPropertyTypes`, `emitDecoratorMetadata`, `isolatedModules`, `erasableSyntaxOnly` and `preserveConstEnums` are followed, and so are
 `strictPropertyInitialization`, `useUnknownInCatchVariables`, `allowUnreachableCode`,
-`allowUnusedLabels`, `noImplicitAny` and `useDefineForClassFields` when they are off, the last also where `target` is
+`allowUnusedLabels`, `noImplicitAny`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis`, `strictBuiltinIteratorReturn`,
+`forceConsistentCasingInFileNames` and `useDefineForClassFields` when they are off, the last also where `target` is
 before ES2022. Not yet: `verbatimModuleSyntax`. An option that is not followed is an error, never ignored.
 As with roblox-ts, `noEmit` still writes the Luau, but no `.d.ts` file of a source, `emitDeclarationOnly` changes
 nothing, and `allowJs` refuses a project that has JavaScript.
@@ -195,9 +196,8 @@ Bloodmoon refuses those.
   output, `import *` and `import()` of an `export =` that can be called with
   `esModuleInterop`, Flamework in projects that refer to each other, transformers but Flamework's, `rbxts-transform-debug`
   and `rbxts-transform-env`,
-  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Those of `strict` that
-  cannot be turned off are `strictNullChecks`, `strictFunctionTypes`, `strictBindCallApply`, `noImplicitThis` and
-  `strictBuiltinIteratorReturn`.
+  `verbatimModuleSyntax` and the other options `project/options.blood` lists. Of those of `strict`,
+  only `strictNullChecks` cannot be turned off.
 - Properties of functions whose names a constant or a symbol holds (`f[key] = 1`).
 - Importing from a module declared without a body (`declare module "x";`), an exported `let` in a namespace written `module A`, and a declared class or
   function after a namespace of its name.

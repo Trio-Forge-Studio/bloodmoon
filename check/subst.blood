@@ -57,6 +57,8 @@ pub struct Ops {
     pub bounding: Vec<(u32, bool)> = []
     /// How many circles were met in all.
     pub circled: u64 = 0
+    /// The types whose bound leads back to them.
+    pub endless: Set<u32> = Set.new()
     /// What the bound now asked for has gone through, by `identity`.
     pub gone_through: Vec<u64> = []
     /// The mapped types that name no property.
@@ -85,6 +87,8 @@ pub struct Ops {
     pub came_from: Map<u32, u32> = Map.new()
     /// By what `f<T>` without a call has: where that is written.
     pub applied_at: Map<u32, u32> = Map.new()
+    /// By mapped type: what `nests` takes it for.
+    pub mapped_from: Map<u32, u32> = Map.new()
     /// By signature, type parameters and arguments: the signature whose return type waits.
     pub puts: Map<str, u32> = Map.new()
     /// By union: what can be called on it, and what `new` can use.
@@ -130,6 +134,15 @@ pub struct Ops {
     pub simpler: Map<u32, Option<u32>> = Map.new()
     /// How often a member of a union was asked for a property.
     pub asked: u64 = 0
+    /// How often an interface was looked at to say where the names of a union come from.
+    pub climbed: u64 = 0
+    /// The tuples whose properties were all listed, and how often that was done.
+    pub tuples: Set<u32> = Set.new()
+    pub tuples_listed: u64 = 0
+    /// Whether what an interface extends leads to no circle, once that is known.
+    pub straight: Map<u32, bool> = Map.new()
+    /// How often an interface was looked at to find circles.
+    pub traced: u64 = 0
     /// How often one type was matched with another to infer from it.
     pub matched: u64 = 0
     /// By the type of a `typeof f<string>`: where that is written.
@@ -148,10 +161,25 @@ pub struct Ops {
     pub put_off: Map<u32, u32> = Map.new()
     /// How many times something was asked for while it was being worked out.
     pub looped: u64 = 0
+    /// The types whose members are being collected, where their bases are worked out.
+    pub climbs: Vec<u32> = []
     /// How many members of mapped types needed their own type.
     pub selves: u64 = 0
     /// Whether such a member is being told of.
     pub telling: bool = false
+    /// How many return types are being worked out inside one another, and the conditional types
+    /// being settled, each with how many there were around it.
+    pub returning: u64 = 0
+    /// The functions those are of.
+    pub returners: Vec<u32> = []
+    pub settling: Vec<(str, u64)> = []
+    /// Of the return type being worked out: how many there were around the one it asked for again,
+    /// if it did.
+    pub cut: u64 = 0
+    /// Those return types, by how many there are around them, that turned out to be `any`; and what
+    /// they were made of.
+    pub self_asked: Vec<u64> = []
+    pub lost_returns: Set<str> = Set.new()
     pub depth: u64 = 0
     pub count: u64 = 0
 }
@@ -167,7 +195,7 @@ const MAX_FILLED: u64 = 5000
 pub fn Checker.too_deep(mut c: Checker) -> u32 {
     c.ops.too_deep += 1
     c.report(c.site, 2589, "Type instantiation is excessively deep and possibly infinite.")
-    ANY
+    ERROR
 }
 
 /// `id` with each of `params` replaced by the argument beside it.
@@ -387,6 +415,51 @@ pub fn Checker.subst_sig(mut c: Checker, a: syntax.Ast, id: u32, params: Vec<u32
     let made = c.t.sig(move sig)
     if grows { c.ops.puts.insert(move key, made) }
     made
+}
+
+/// `subst` for what the function at `func` returns, and whether that asked for itself.
+pub fn Checker.subst_ret(mut c: Checker, a: syntax.Ast, func: u32, ret: u32, params: Vec<u32>, args: Vec<u32>) -> (u32, Option<Cut>) {
+    if c.ops.lost_returns.len() > 0 && c.ops.lost_returns.contains(return_key(ret, params, args)) { return (ANY, .None) }
+    let around = std.mem.replace(mut c.ops.cut, 0)
+    c.ops.returning += 1
+    c.ops.returners.push(func)
+    let level = c.ops.returning
+    let out = c.subst(a, ret, params, args)
+    c.ops.returning -= 1
+    c.ops.returners.truncate(c.ops.returners.len() - 1)
+    let cut = std.mem.replace(mut c.ops.cut, around)
+    if c.ops.self_asked.contains(level) {
+        c.ops.self_asked = [l for l in c.ops.self_asked if l != level]
+        c.ops.lost_returns.insert(return_key(ret, params, args))
+        return (ANY, .None)
+    }
+    if cut == 0 { return (out, .None) }
+    (out, .Some(Cut { level: cut, key: return_key(ret, params, args) }))
+}
+
+priv fn return_key(ret: u32, params: Vec<u32>, args: Vec<u32>) -> str {
+    let key = "$ret"
+    for i in 0..params.len() { key.push(",${params[i]}:${args[i]}") }
+    key
+}
+
+/// Finding what `infer` stands for asks what `sig` returns. While that is being worked out it is an
+/// error, where comparing types takes it for `any`.
+pub fn Checker.ask_return(mut c: Checker, a: syntax.Ast, sig: u32) {
+    let .Some(cut) = c.t.sigs[sig].cut.clone() else { return }
+    if c.ops.returning < cut.level || c.ops.self_asked.contains(cut.level) { return }
+    // So it is for all that were asked on the way back to it.
+    for level in cut.level..=c.ops.returning {
+        if !c.ops.self_asked.contains(level) { c.ops.self_asked.push(level) }
+        if level > cut.level { c.returns_itself(a, c.ops.returners[level - 1]) }
+    }
+    c.ops.lost_returns.insert(cut.key.clone())
+    c.ops.looped += 1
+    c.returns_itself(a, c.t.sigs[sig].node)
+}
+
+priv fn Checker.returns_itself(mut c: Checker, a: syntax.Ast, func: u32) {
+    if a.nodes[func].data is .Func { ret: .Some(ret), .. } { c.circle(ret, 2577, "Return type annotation circularly references itself.") } else { c.self_returned(a, func) }
 }
 
 // ---- Type nodes that keep the type parameters around them ----

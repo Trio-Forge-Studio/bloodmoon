@@ -346,6 +346,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     if target is .Keyof(of) {
         // By what the type is bounded by, whose keys are listed one by one.
         if source is .Keyof(_) { return }
+        if c.t.kinds[of] is .Union(items) { return c.tell(a, mut say, from, c.shared_keys(a, items.clone()), 2322) }
         if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
             // `S extends { [K in keyof S]: string }` has the keys of `S`.
             let keys = c.keyof_now(a, limit)
@@ -375,6 +376,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
         c.tell_args(a, mut say, pair.args, pair.wanted, pair.how)
         return
     }
+    if c.told_by_args(a, from, to) is .Some(pair) { return c.tell_args(a, mut say, pair.args, pair.wanted, pair.how) }
     if source is .Cond { .. } && c.simple_cond(a, from) is .Some(s) { return c.tell_inside(a, mut say, s, to) }
     if source is .Cond { .. } && target is .Cond { .. } {
         if c.unlike_branches(a, from, to) is .Some(pair) { c.tell(a, mut say, pair.0, pair.1, 2322) }
@@ -438,7 +440,7 @@ priv fn Checker.tell_structure(mut c: Checker, a: syntax.Ast, mut say: Say, from
     if source is .Ref { sym, args, name } && target is .Ref { sym: other, args: wanted, .. } && sym == other && name != "" && args.len() > 0 {
         let how = c.variances_of(a, sym)
         // TypeScript goes by the members when a parameter goes both ways, or none can tell.
-        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & UNRELIABLE != 0 || v & 7 == 0 })
+        let inside = c.r.marked.contains(from) || c.r.marked.contains(to) || how.len() != args.len() || how.any({ v => v & (UNMEASURABLE | UNRELIABLE) != 0 || v & 7 == 0 })
         if !inside {
             c.tell_args(a, mut say, args, wanted, how)
             return
@@ -525,10 +527,11 @@ priv fn Checker.lacks_props(mut c: Checker, a: syntax.Ast, mut say: Say, from: u
     if (called || built) && !is_class && c.all_props(a, from).len() == 0 && !(called && c.calls_of(a, to).len() > 0) && !(built && c.news_of(a, to).len() > 0) { return true }
     // An array lacks more than is worth saying.
     if missing.len() > 1 && (c.t.kinds[to] is .Tuple { .. } || (c.t.kinds[from] is .Tuple { .. } && !c.is_list(to))) { return true }
-    let have = c.shown_near(a, from)
-    let want = c.shown_near(a, to)
+    let have = c.shown_bare(a, from)
+    let want = c.shown_bare(a, to)
     if missing.len() == 1 {
-        let shown = c.shown_pair(a, from, to)
+        let shown = (c.shown_bare(a, from), c.shown_bare(a, to))
+        if shown.0 == shown.1 { shown = c.shown_pair(a, from, to) }
         c.add_line(a, mut say, 2741, "Property '${missing[0]}' is missing in type '${shown.0}' but required in type '${shown.1}'.")
     } else if missing.len() > 5 {
         c.add_line(a, mut say, 2740, "Type '$have' is missing the following properties from type '$want': ${std.text.join(missing.slice(0, 4), ", ")}, and ${missing.len() - 4} more.")
@@ -547,13 +550,13 @@ pub fn different(b: Bound, name: str, mine: u32, theirs: u32) -> str {
 priv fn Checker.tell_access(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, decl: u32, to: u32, p: Prop) {
     if is_private_member(a, p.decl) {
         // A property written `"#x"` is another one.
-        if !is_private_member(a, decl) { return c.add_line(a, mut say, 2741, "Property '${p.name}' is missing in type '${c.shown(a, from)}' but required in type '${c.shown(a, to)}'.") }
+        if !is_private_member(a, decl) { return c.add_line(a, mut say, 2741, "Property '${p.name}' is missing in type '${c.shown_bare(a, from)}' but required in type '${c.shown_bare(a, to)}'.") }
         return c.add_line(a, mut say, 18015, different(c.b, p.name, c.home_of(a, decl), c.home_of(a, p.decl)))
     }
     let mine = access_of(a, decl)
     let theirs = access_of(a, p.decl)
-    let have = c.shown_near(a, from)
-    let want = c.shown_near(a, to)
+    let have = c.shown_bare(a, from)
+    let want = c.shown_bare(a, to)
     if mine is .Private && theirs is .Private {
         c.add_line(a, mut say, 2442, "Types have separate declarations of a private property '${p.name}'.")
     } else if mine is .Private {
@@ -639,7 +642,7 @@ priv fn Checker.tell_sig(mut c: Checker, a: syntax.Ast, mut say: Say, have: u32,
     if !c.has_rest(want) && least > count { return c.add_line(a, mut say, 2849, "Target signature provides too few arguments. Expected $least or more, but got $count.") }
     let mine = have
     if c.t.sigs[mine].type_params.len() > 0 && c.t.sigs[mine].type_params != c.t.sigs[want].type_params { mine = c.sig_for(a, mine, want, .None) }
-    let strict = !callback && !c.is_method_sig(a, want)
+    let strict = !callback && !c.loose_params && !c.is_method_sig(a, want)
     if c.t.sigs[mine].this_ty is .Some(this) && this != VOID && c.t.sigs[want].this_ty is .Some(other) {
         if !c.fits_told(a, other, this) && (strict || !c.fits_told(a, this, other)) {
             c.tell(a, mut say, other, this, 2322)
@@ -718,8 +721,15 @@ priv fn Checker.param_name(mut c: Checker, a: syntax.Ast, sig: u32, i: u64) -> s
 priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) {
     let wanted = c.indexes_of(a, to)
     let by_text = wanted.any { i => i.key == STR }
+    // What a mapped type gives for whatever keys it will have.
+    let any_key: Option<u32> = .None
+    if by_text && c.t.kinds[from] is .Mapped { node, .. } && c.is_generic_mapped(a, from) { any_key = c.mapped_at(a, from, c.map_root(a, node).key) }
     for want in wanted {
         if by_text && c.t.is_any(want.ty) { continue }
+        if any_key is .Some(given) {
+            if c.fits_told(a, given, want.ty) { continue }
+            return c.tell(a, mut say, given, want.ty, 2322)
+        }
         let key = c.shown_near(a, want.key)
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }
