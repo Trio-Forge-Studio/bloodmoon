@@ -25,3 +25,6 @@ export class A<T> {⏎use!: (value: T) => void;⏎map<U>(f: (value: U) => T): A<
 export class A<T extends R> {⏎calls: Calls<T> = {};⏎add<P, K extends keyof P & string>(name: K, from: P): A<T & Record<K, P>> { throw 1; }⏎other<K extends string, P>(from: A<T>) { const x: A<T & Record<K, P>> = from; return x; }⏎}
 export class A<T extends R> {⏎held!: T;⏎add<P, K extends keyof P>(name: K, from: P): A<T & P> { throw 1; }⏎other<P extends R>(from: A<T & P>) { const x: A<T> = from; return x; }⏎}
 export class A<T> {⏎held!: T;⏎with<U extends T>(value: U): A<U> { throw 1; }⏎other<U>(from: A<T & U>) { const x: A<T> = from; return x; }⏎}
+export class A<T> {⏎use!: (value: T) => void;⏎and<U>(): A<T & U> { throw 1; }⏎other<X>(from: A<T>) { const x: A<T & X> = from; return x; }⏎}
+export class A<T> {⏎held!: T;⏎and<U>(): A<T & U> { throw 1; }⏎other<X>(from: A<T & X>) { const x: A<T> = from; return x; }⏎}
+type G<T> = { use: (value: T) => void; calls: Calls<T>; and<K extends string, P>(name: K): G<T & Record<K, P>> };⏎export function f<T, K extends string, P>(from: G<T>): G<T & Record<K, P>> { return from; }

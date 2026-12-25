@@ -11,13 +11,17 @@ pub fn Checker.are_makes(mut c: Checker, a: syntax.Ast, x: u32, y: u32, given: V
     for i in 0..given.len() {
         if c.t.sigs[given[i]].node != c.t.sigs[wanted[i]].node { return false }
     }
-    c.identity(a, x) == c.identity(a, y) && !c.is_as_written(x, given) && !c.is_as_written(y, wanted)
+    c.identity(a, x) == c.identity(a, y) && !c.is_as_written(a, x, given) && !c.is_as_written(a, y, wanted)
 }
 
-/// Whether an unnamed type holds its signatures as they are written.
-priv fn Checker.is_as_written(c: Checker, ty: u32, sigs: Vec<u32>) -> bool {
-    if !(c.t.kinds[ty] is .Object(_)) { return false }
-    sigs.any({ s => c.f.written.lookup(c.t.sigs[s].node) == Option<u32>.Some(s) })
+/// Whether a type without a name of its own holds its signatures as they are written.
+priv fn Checker.is_as_written(mut c: Checker, a: syntax.Ast, ty: u32, sigs: Vec<u32>) -> bool {
+    match c.t.kinds[ty].clone() {
+        .Object(_) => sigs.any({ s => c.f.written.lookup(c.t.sigs[s].node) == Option<u32>.Some(s) })
+        // `(x: A) => B` and `{ (x: A): B }`, by what they use of the type parameters around them.
+        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Alias => args.len() > 0 && args == c.formal(a, sym)
+        _ => false
+    }
 }
 
 /// Whether `args` for `params` leave `id` as it is, since each parameter in it stands for itself:
@@ -37,7 +41,10 @@ pub fn Checker.other_make(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -
     let own = c.t.sigs[want].type_params.clone()
     if own.len() == 0 || have == want || c.t.sigs[have].type_params != own { return want }
     let written = c.f.written.lookup(c.t.sigs[want].node)
-    if written != Option<u32>.Some(have) && written != Option<u32>.Some(want) { return want }
+    let is_make = written == Option<u32>.Some(have)
+    if !is_make && written != Option<u32>.Some(want) { return want }
+    let pair = have.to_u64() * 4294967296 + want.to_u64()
+    if c.ops.others.lookup(pair) is .Some(known) { return known }
     // Their limits may name one another: `<T, K extends keyof T>`.
     let limits: Vec<Option<u32>> = [c.limit_of(a, p) for p in own]
     let crossed = limits.any({ l => l is .Some(b) && c.t.mentions(b, own) })
@@ -49,15 +56,24 @@ pub fn Checker.other_make(mut c: Checker, a: syntax.Ast, have: u32, want: u32) -
     if crossed {
         for i in 0..own.len() {
             let .Param { sym, name, .. } = c.t.kinds[fresh[i]].clone() else { continue }
-            if limits[i] is .Some(b) {
-                let limit = c.subst(a, b, own, fresh)
-                c.t.kinds[fresh[i]] = .Param { sym, name, bound: .Some(limit) }
-            }
+            let limit: Option<u32> = if limits[i] is .Some(b) { .Some(c.subst(a, b, own, fresh)) } else { .None }
+            c.t.kinds[fresh[i]] = .Param { sym, name, bound: limit }
         }
         c.t.crossings = Map.new()
         for p in fresh { let _ = c.ops.bounds.remove(p) }
     }
-    let made = c.applied(a, want, own, fresh)
-    c.t.sigs[made].type_params = move fresh
+    // TypeScript's `getCanonicalSignature`: in a make those without a limit are the written ones again,
+    // though not in the limits of the others.
+    let to: Vec<u32> = [if is_make && limits[i] is .None { own[i] } else { fresh[i] } for i in 0..own.len()]
+    let made = c.applied(a, want, own, to)
+    c.t.sigs[made].type_params = move to
+    c.ops.others.insert(pair, made)
+    let _ = c.ops.canonical.insert(made)
     made
+}
+
+/// Whether the type parameters of `have` are worked out from `want` before the two are compared.
+pub fn Checker.is_fitted(c: Checker, have: u32, want: u32) -> bool {
+    let own: view Vec<u32> = c.t.sigs[have].type_params
+    own.len() > 0 && (c.ops.canonical.contains(want) || own != c.t.sigs[want].type_params)
 }
