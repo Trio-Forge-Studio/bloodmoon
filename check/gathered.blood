@@ -33,6 +33,22 @@ pub fn Checker.prop_names(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Prop> {
     out
 }
 
+/// The signatures that can be called on `ty`, or that `new` can use. Those of a class or an
+/// interface are kept, as TypeScript resolves the members of a type once, but not while something
+/// is known only halfway: bases that are still being worked out are an empty list until then, and
+/// a type parameter has no bound while that is read.
+pub fn Checker.kept_sigs(mut c: Checker, a: syntax.Ast, ty: u32, news: bool) -> Vec<u32> {
+    if !c.has_members(a, ty) { return c.sigs_of(a, ty, news, ty) }
+    let held = if news { c.ops.news.lookup(ty) } else { c.ops.calls.lookup(ty) }
+    if held is .Some(known) { return known }
+    let before = c.stir()
+    let out = c.sigs_of(a, ty, news, ty)
+    if c.ops.halfway == 0 && c.t.reading == 0 && c.is_calm(before) {
+        if news { c.ops.news.insert(ty, out.clone()) } else { c.ops.calls.insert(ty, out.clone()) }
+    }
+    out
+}
+
 /// Whether `ty` refers to a class or an interface that is read only once. One declared inside a
 /// function may be read again with other types around it.
 pub fn Checker.has_members(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
