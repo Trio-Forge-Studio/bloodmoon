@@ -76,6 +76,12 @@ of one, for reasons still to be found (`Options.hands`). `--cores N` makes N gro
 with random mistakes in it. Run it when you make the lowering or the checker remember something new
 from one file to the next.
 
+`node golden/dealt.mjs EXE` looks for the same in more ways: it deals the files of the fixtures, of
+roblox-ts's tests and of the refused cases to two, three or four groups at random, with `--deal SEED`, an
+option that nothing else uses and `--help` does not name. What it prints of a difference has the
+number that brings it back. GitHub deals in the same few ways for every pull request; before a release, run it
+with `--seed new`.
+
 ### The order of evaluation
 
 roblox-ts keeps a value in a variable only when what runs before its use could change it. To
