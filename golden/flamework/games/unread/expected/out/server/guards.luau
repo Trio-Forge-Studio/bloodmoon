@@ -10,6 +10,15 @@ local isOrder = Flamework.createGuard(t.interface({
 	})),
 	last = t.literal("apple", "fig"),
 }))
+-- Here "saw" comes before "awl", though another file adds to the interface.
+local isStall = Flamework.createGuard(t.interface({
+	crate = t.optional(t.interface({
+		tools = t.array(t.literalList({ "saw", "awl", "axe" })),
+	})),
+	last = t.literal("saw", "awl"),
+	open = t.boolean,
+}))
 return {
 	isOrder = isOrder,
+	isStall = isStall,
 }

@@ -320,6 +320,27 @@ pub fn Checker.own_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
     at
 }
 
+/// Whether the interface at `id` is one of several declarations of `sym` and TypeScript does not look at
+/// the others for it. It holds all members against bases and index signatures at the first one.
+pub fn Checker.is_apart(mut c: Checker, a: syntax.Ast, sym: u32, id: u32) -> bool {
+    if sym == NO_SYM || c.b.syms[sym].kind is .Class { return false }
+    let all = [d for d in c.b.syms[sym].decls if a.nodes[d].data is .Interface { .. }]
+    if all.len() < 2 { return false }
+    let m = c.list_members(a, sym)
+    if c.ops.members[m].calls.len() + c.ops.members[m].news.len() > 0 { return false }
+    if all[0] != id { return true }
+    let has_bases = all.any { d => if a.nodes[d].data is .Interface { bases, .. } { a.list(bases).len() > 0 } else { false } }
+    !has_bases && c.own_indexes(a, sym).len() == 0
+}
+
+/// Makes the types of those members of `sym` that one of its declarations writes.
+pub fn Checker.own_slots(mut c: Checker, a: syntax.Ast, sym: u32, members: Vec<u32>) {
+    let m = c.list_members(a, sym)
+    for i in 0..c.ops.members[m].slots.len() {
+        if c.ops.members[m].slots[i].decls.any { d => members.contains(d) } { let _ = c.member_slot(a, sym, i) }
+    }
+}
+
 /// The members the interfaces or the object type declared as `sym` write.
 pub fn Checker.listed_shape(mut c: Checker, a: syntax.Ast, sym: u32) -> Shape {
     let m = c.list_members(a, sym)
