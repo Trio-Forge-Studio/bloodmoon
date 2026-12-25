@@ -32,7 +32,7 @@ interface B<T> extends N<T> { v: string }
 interface B extends N<string> { v: string }
 interface B extends Partial<S> { a: number }
 interface B extends F { [k: string]: boolean | string | number }
-interface B extends Map<string, number> { size(): string } // wording: a method that returns `this` is blamed first
+interface B extends Map<string, number> { size(): string }
 interface B { (): number; a: string } interface E extends B { (): string }
 interface B { chain(): this; eq(o: this): boolean } interface E extends B { more: string }
 interface B { eq: (o: this) => boolean } interface E extends B { more: string }
