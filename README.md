@@ -162,9 +162,14 @@ build, then memory.
   `relate_props` typed every member of both classes before comparing any, walking the bases twice per member; tsc reads
   presence by name, then modifiers, then the target's type, then the source's, and stops at the first that fails (the
   protected `decide` of another brain). `first_unit` typed every Array method of each tuple, where tsc stops at `length`.
-  Branch `speed/lazy-props` (#252) does both as tsc does. Its first version gave 5.86 -> 5.15 s on large, but it had a
-  fault (it refused a function where a `Function` is wanted) that may have ended comparisons too early: that figure does
-  not count, the corrected version is being measured.
+  Branch `speed/lazy-props` (#252) does both as tsc does. Measured on 31457f56 with Blood 0.0.22, one core, full builds, runs taken
+  in turns, median of user and system time: large 5.191 -> 4.828 s (-7.0 %, 7 runs each, the slowest now under the quickest
+  before), medium 1.506 -> 1.417 s (-5.9 %, 9 runs each, a little overlap); same Luau and messages.
+- Its first version refused any function where a `Function` was wanted: what can be called lists none of the members of
+  `Function`, which `function_prop` asks last. `blood test`, roblox-ts's own tests, the benchmark check and the public projects
+  of that day all passed over it. A second way to ask an old question needs tests of what each fallback of the first finds.
+- With that change in, large, 6,090 samples of four builds: checking 57 %, `sigs_of` 6.4 % inclusive, `bases_of` 4.1 % (in part
+  inside the former).
 - In the checker, allocating, copying and freeing is 14.7 % of a large build and map probes 12.1 %. `bases_of` alone is
   4.4 % (three lookups, each cloning its list). Blood's Map is a swiss table with an index: several misses per probe.
 - No hardware counters on that machine (`perf_event_paranoid` 3): only long interleaved series; noise about 5 %.
