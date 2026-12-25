@@ -79,8 +79,7 @@ ESLint may find what this linter does not look for. So nothing is said of
 - a rule that is not here;
 - a rule that the compiler stands in for, "refused" in the table below, unless the settings switch it on;
 - a rule that needs types, in a file that has none, such as a declaration file;
-- a comment that names no rule, while a rule is on that is not here. That is so with `recommended` until all rules of
-  the presets are here.
+- a comment that names no rule, while `rules` switches one on that is not here.
 
 The last does not hold for `bloodmoon-disable` and its kin, nor does the second: ESLint does not look at these.
 
@@ -213,6 +212,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `no-undef-init` | off | | yes | |
 | `no-unexpected-multiline` | error | | | |
 | `no-unsafe-finally` | error | | | |
+| `no-useless-assignment` | error | | | |
 | `no-useless-catch` | error | | | |
 | `no-useless-escape` | error | | | |
 | `no-void` | error | | | `allowAsStatement` |
@@ -387,7 +387,8 @@ same, also in its spaces.
    presets. `lint/found.blood` has what it reports with, `lint/types.blood` what it can ask of types,
    `lint/asked.blood` what the place of an expression asks for, `lint/what_waits.blood` what is a promise,
    `lint/same_code.blood` whether two expressions are the same, and `Look.learn_names` who declares, reads and
-   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. ESLint's tree
+   writes each name of the file: `lint/names_of_a_file.blood` answers every question about names. `lint/flow.blood` says which
+   code can run after which. ESLint's tree
    has no parentheses: `bare` and `around` step over them.
 3. `blood test lint/golden_tests.blood`, then the table above.
 4. `node oracle-lint/public.mjs --rules NAME` compares the rule with the real one over the public projects of
