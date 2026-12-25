@@ -23,14 +23,38 @@ priv fn Checker.known_way(mut c: Checker, a: syntax.Ast, ty: u32, from: Vec<u32>
                 let out = [c.known_way(a, x, from, to, given, depth + 1) for x in items]
                 return if out == items { ty } else { c.t.union(out) }
             }
-            .Object(at) if c.t.shapes[at].calls.len() > 0 => {
+            .Object(at) if !c.has_guard(at) => {
                 let shape = c.t.shapes[at].clone()
-                let bare = shape.props.len() + shape.news.len() + shape.more_index.len() == 0 && shape.num_index.is_none() && shape.str_index.is_none()
-                if bare && !shape.calls.any({ s => c.is_own_way(s, from) }) {
-                    let before = shape.calls.clone()
-                    for s in mut shape.calls { s = c.known_way_sig(a, s, from, to, given, depth + 1) }
-                    return if shape.calls == before { ty } else { c.t.object(move shape) }
+                let same = true
+                for p in mut shape.props {
+                    let was = p.ty
+                    p.ty = c.known_way(a, was, from, to, given, depth + 1)
+                    if p.ty != was { same = false }
                 }
+                for i in mut shape.more_index {
+                    let was = i.ty
+                    i.ty = c.known_way(a, was, from, to, given, depth + 1)
+                    if i.ty != was { same = false }
+                }
+                if shape.num_index is .Some(was) {
+                    shape.num_index = .Some(c.known_way(a, was, from, to, given, depth + 1))
+                    if shape.num_index != .Some(was) { same = false }
+                }
+                if shape.str_index is .Some(was) {
+                    shape.str_index = .Some(c.known_way(a, was, from, to, given, depth + 1))
+                    if shape.str_index != .Some(was) { same = false }
+                }
+                for s in mut shape.calls {
+                    let was = s
+                    s = c.known_way_sig(a, was, from, to, given, depth + 1)
+                    if s != was { same = false }
+                }
+                for s in mut shape.news {
+                    let was = s
+                    s = c.known_way_sig(a, was, from, to, given, depth + 1)
+                    if s != was { same = false }
+                }
+                return if same { ty } else { c.t.object(move shape) }
             }
             _ => {}
         }
@@ -38,10 +62,10 @@ priv fn Checker.known_way(mut c: Checker, a: syntax.Ast, ty: u32, from: Vec<u32>
     if given { c.subst(a, ty, from, to) } else { ty }
 }
 
-/// Whether a signature has more in it than what it takes and returns.
-priv fn Checker.is_own_way(c: Checker, sig: u32, from: Vec<u32>) -> bool {
-    let s: view Sig = c.t.sigs[sig]
-    s.guard.is_some() || s.this_ty.is_some() || s.inferred || s.parts.len() > 0 || s.type_params.any { p => from.contains(p) || c.t.bound_mentions(p, from) }
+/// Whether a function in it tells what one of its parameters is, as `(x: unknown) => x is T`, or
+/// what it returns is not written.
+priv fn Checker.has_guard(c: Checker, shape: u32) -> bool {
+    c.t.shapes[shape].calls.any { s => c.t.sigs[s].guard.is_some() || c.t.sigs[s].inferred || c.t.sigs[s].parts.len() > 0 }
 }
 
 priv fn Checker.known_way_sig(mut c: Checker, a: syntax.Ast, id: u32, from: Vec<u32>, to: Vec<u32>, given: bool, depth: u64) -> u32 {
