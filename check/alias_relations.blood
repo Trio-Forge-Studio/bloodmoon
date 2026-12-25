@@ -10,20 +10,12 @@ pub struct AliasArgs {
     pub how: Vec<u8>
 }
 
-/// Whether `x` fits `y`, where both are the same alias and its arguments tell.
-pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32, state: u8) -> Option<u8> {
-    let .Some(pair) = c.told_by_args(a, x, y) else { return .None }
-    // Still being worked out.
-    if pair.how.len() != pair.args.len() { return .Some(UNSURE) }
-    let out = c.relate_args(a, rel, pair.args, pair.wanted, pair.how, state)
-    if out == NO && asks_members(pair.how, pair.wanted) { return .None }
-    .Some(out)
-}
-
-/// The arguments of two uses of one alias that stands for an object, mapped or conditional type.
-pub fn Checker.told_by_args(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> Option<AliasArgs> {
-    if !c.can_be_alias(x) || !c.can_be_alias(y) || c.r.marked.contains(x) || c.r.marked.contains(y) { return .None }
-    c.alias_pair(a, x, y)
+/// Whether `x` fits `y` because both are the same alias, with arguments that fit.
+pub fn Checker.relate_aliases(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> bool {
+    if !c.can_be_alias(x) || !c.can_be_alias(y) { return false }
+    if c.r.marked.contains(x) || c.r.marked.contains(y) { return false }
+    let .Some(pair) = c.alias_args(a, x, y) else { return false }
+    c.relate_args(a, rel, pair.args, pair.wanted, pair.how, 0) != NO
 }
 
 priv fn Checker.can_be_alias(c: Checker, ty: u32) -> bool { c.t.kinds[ty] is .Mapped { .. } | .Cond { .. } | .Object(_) | .Ref { name: "", .. } }
@@ -51,7 +43,7 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
     c.r.variances.insert(sym, [])
     let formal = c.type_param_types(a, c.params_of(a, sym))
     let body = c.alias_body(a, decl, sym, ty)
-    let outer = c.doubted()
+    let outer = c.r.unreliable
     let out: Vec<u8> = []
     for i in 0..formal.len() {
         if c.written_variance(a, formal[i]) is .Some(how) {
@@ -59,18 +51,16 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
             continue
         }
         c.r.unreliable = false
-        c.r.unmeasurable = false
         let wide = c.with_mark(a, body, formal, i, MARK_WIDE)
         let narrow = c.with_mark(a, body, formal, i, MARK_NARROW)
         let how: u8 = 0
         if c.fits_afresh(a, narrow, wide) { how |= COVARIANT }
         if c.fits_afresh(a, wide, narrow) { how |= CONTRAVARIANT }
         if how == BIVARIANT && c.fits_afresh(a, c.with_mark(a, body, formal, i, MARK_OTHER), wide) { how = INDEPENDENT }
-        out.push(how | c.doubted())
+        if c.r.unreliable { how |= UNRELIABLE }
+        out.push(how)
     }
-    c.r.unreliable = false
-    c.r.unmeasurable = false
-    c.doubt(outer)
+    c.r.unreliable = outer
     c.r.variances.insert(sym, out.clone())
     out
 }
@@ -78,10 +68,7 @@ priv fn Checker.alias_variances(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<
 priv fn Checker.with_mark(mut c: Checker, a: syntax.Ast, body: u32, formal: Vec<u32>, i: u64, mark: u32) -> u32 {
     let given = formal.clone()
     given[i] = mark
-    let out = c.subst(a, body, formal, given)
-    // It is compared by what is in it.
-    if out != body { let _ = c.r.marked.insert(out) }
-    out
+    c.subst(a, body, formal, given)
 }
 
 /// Whether `x` fits `y`, asked apart from the comparison that goes on.
