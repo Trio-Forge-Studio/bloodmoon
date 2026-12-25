@@ -35,3 +35,14 @@ export type None = [];
 export type Fixed = readonly [];
 export type Held<T> = [T] | [];
 export const nothing = (a: None, b: Fixed, c: Held<None>) => ({ a, b, c });
+
+// The type of a parameter is read with it, so the names of the class come in their own order.
+export class Box {
+	constructor(public ay?: string, public ef?: number, public el?: keyof Box, public em?: Box["ef"]) {}
+}
+export function names(x: number, b: "em" | "ay" | "ef") {
+	return x > 1 ? b : "el";
+}
+
+// A mapped type comes before the list that stands beside it.
+export const mapped = (h: string[] | { [P in "ay"]?: P }) => h;

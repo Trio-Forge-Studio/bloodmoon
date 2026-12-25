@@ -22,4 +22,15 @@ export declare const nothing: (a: None, b: Fixed, c: Held<None>) => {
     b: readonly [];
     c: Held<[]>;
 };
+export declare class Box {
+    ay?: string | undefined;
+    ef?: number | undefined;
+    el?: keyof Box | undefined;
+    em?: Box["ef"];
+    constructor(ay?: string | undefined, ef?: number | undefined, el?: keyof Box | undefined, em?: Box["ef"]);
+}
+export declare function names(x: number, b: "em" | "ay" | "ef"): "ay" | "ef" | "em" | "el";
+export declare const mapped: (h: string[] | { [P in "ay"]?: P; }) => {
+    ay?: "ay" | undefined;
+} | string[];
 export {};
