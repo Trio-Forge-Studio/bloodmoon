@@ -1,12 +1,13 @@
 # The library: design
 
-Status: proposed. Nothing here is built and nothing is released. The name `bloodmoon/…`
-and what is said under [Only what is used](#only-what-is-used) are decided; the rest can still change.
+Status: a design. Nothing here is built and nothing is released. The names and paths, and what is said under
+[Only what is used](#only-what-is-used), are decided; the rest can still change.
 
-The library comes in the package `bloodmoon`, with the compiler and always of its version. Each subject has a path, and
-a game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
+The library comes in the package `bloodmoon`, with the compiler and always of its version. What is useful everywhere comes
+straight from `bloodmoon`, and each larger subject has a path. A game holds only the functions it uses. It needs our compiler: stock roblox-ts refuses these imports.
 
 ```ts
+import { is, match } from "bloodmoon";
 import { stream } from "bloodmoon/maths/random";
 import { catmullRom } from "bloodmoon/maths/spline/catmull-rom";
 import { toServer } from "bloodmoon/networking";
@@ -20,10 +21,19 @@ We tried such paths on a small project:
 |---|---|
 | TypeScript 5.9.3 | Finds them. The setting roblox-ts requires, `"moduleResolution": "Node"`, ignores `exports`, so each path is a real file of the package |
 | VS Code, by asking its TypeScript server | Offers the import while you type. While nothing imports `bloodmoon` yet, only if the package is in `dependencies` rather than `devDependencies` |
-| Rojo 7.8.1 | Builds the place, with no change to the project file. Its script found the module when run in Lune |
+| Rojo 7.8.1 | Builds the place, both for `bloodmoon` itself and for the paths under it, with no change to the project file. Its script found both when run in Lune |
 
 The Luau goes to `include/bloodmoon/`, beside roblox-ts's `RuntimeLib`. 100 of 110 public games already have
 `include` in their Rojo project.
+
+**Where a new thing goes:**
+
+- **Straight from `bloodmoon`** when code of any subject may need it, and its name alone says what it does. It costs nothing to
+  have it there, as only what is used gets into the game.
+- **Under a path** when it belongs to a subject that somebody goes looking for, and that has several functions which belong together:
+  `bloodmoon/maths/…`, `bloodmoon/networking`.
+- There is no `bloodmoon/std` or `utils`. So there is one place to look.
+- A name in the root must be free: one that roblox-ts accepts, and that public projects do not give to functions of their own.
 
 Still open: a project built as a package has no `include`, so its library code needs another place.
 
@@ -37,10 +47,28 @@ We searched 151 public projects for what they write themselves. These are text s
 | `bloodmoon/maths/spline/<kind>` | One path for each kind of curve: `catmull-rom`, `bezier`, `rounded` | 7 projects: few |
 | `bloodmoon/maths` | `roundTo`, `moveTowards`, and `damp`, a smoothing that does not depend on the frame rate | 27 round by hand, 14 write the smoothing |
 | `bloodmoon/networking` | Messages, requests, limits | 80 use remotes |
-| `bloodmoon/check` | `is<Save>(value)`, a check written from a type | 91 check types by hand or with `t` |
-| `bloodmoon/buffer` | `pack<Save>(value)` and `unpack`, as in networking, for saves | 26 pack data |
-| `bloodmoon/match` | `$match` | 38 compare a tag with `===` |
-| `bloodmoon/text`, perhaps later | `1.2K`, `03:25` | 20 |
+
+And straight from `bloodmoon`:
+
+| Name | What it does | What we found |
+|---|---|---|
+| `is<Save>(value)` | Says whether a value has a type, and narrows it | 91 check types by hand or with `t` |
+| `match(value, cases)` | Gives one value for each case, and wants every case | 38 compare a tag with `===` |
+| `toBuffer<Save>(value)` | Packs a value into a `buffer` | 26 pack data |
+| `fromBuffer<Save>(data)` | Reads it back, or gives `undefined` | |
+| `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `f32` | Types: numbers that take fewer bytes when packed | |
+| `Between<u8, 0, 100>`, `Max<Array<T>, 20>`, `AnyNumber` | Types: limits that `is`, `fromBuffer` and networking check | |
+
+**Are these names free?** In the 151 projects:
+
+- `is`, `toBuffer`, `fromBuffer` and the limits: nobody has a function, variable or type of these names. One project imports number types such as `u8`, from a serializer.
+- `match`: 8 have a local variable of that name, mostly for a text search, which does no harm. 2 import a `match` from a pattern package, and
+  would keep that one or rename one of the two.
+- **Not `pack` and `unpack`:** roblox-ts refuses any variable or import named `unpack`, because its own Luau needs that name. `toBuffer` and
+  `fromBuffer` also say what comes out.
+
+Later perhaps `compactNumber` (`1.2K`) and `clockTime` (`03:25`), which 20 projects write themselves. Not `formatNumber` and `formatTime`, which
+are the names projects give to their own.
 
 `math.lerp` and `math.map` are in Luau already, so we add neither, though about 40 projects still write a lerp out.
 
@@ -201,7 +229,8 @@ A message is a type. Both sides import it from a shared file.
 
 ```ts
 // shared/net.ts
-import { request, toClient, toServer, type u16, type u8 } from "bloodmoon/networking";
+import type { u16, u8 } from "bloodmoon";
+import { request, toClient, toServer } from "bloodmoon/networking";
 
 export const shoot = toServer<{ target: u16; aim: Vector3 }>({ perSecond: 20 });
 export const enemies = toClient<Array<{ id: u16; position: Vector3; health: u8 }>>({ unreliable: true });
@@ -295,33 +324,32 @@ A client gets its code from the server it joins, so both normally have the same 
 was synced. The name of the remote therefore holds a short code made from all messages: if it differs, the client
 says so in the output after a few seconds, and never reads one message as another. The same source always gives the same code.
 
-## `bloodmoon/check` and `bloodmoon/buffer`
+## `is`, `toBuffer` and `fromBuffer`
 
-Networking needs both inside. Alone they are useful for whatever else comes from outside, and for saves:
+They check and pack from a type. Networking uses the same packing and the same checks underneath; there is no second one.
 
 ```ts
-import { is } from "bloodmoon/check";
-import { pack, unpack } from "bloodmoon/buffer";
+import { fromBuffer, is, toBuffer, type u16, type u8 } from "bloodmoon";
 
 interface Save { coins: u16; level: u8; items: Array<string> }
 
 const data: unknown = HttpService.JSONDecode(answer);
 if (is<Save>(data)) print(data.coins);           // data is a Save here
 
-const packed = pack<Save>(save);                 // a buffer
-const again = unpack<Save>(packed);              // Save, or undefined
+const packed = toBuffer<Save>(save);
+const again = fromBuffer<Save>(packed);          // Save, or undefined
 ```
 
-A save lives longer than its type. So `pack` writes a short code of the type in front, and `unpack` gives `undefined` when it is another
-one, never a wrong value. To change a type, keep the old one: `unpack<Save>(data) ?? upgrade(unpack<OldSave>(data))`.
+A save lives longer than its type. So `toBuffer` writes a short code of the type in front, and `fromBuffer` gives `undefined` when it is another
+one, never a wrong value. To change a type, keep the old one: `fromBuffer<Save>(data) ?? upgrade(fromBuffer<OldSave>(data))`.
 We have not tried keeping such a buffer in a DataStore yet.
 
-## `bloodmoon/match`, and the other macros
+## `match`, and the other macros
 
 `match` gives one value for each case. The compiler turns it into a plain `if`, and nothing is left to load.
 
 ```ts
-import { match } from "bloodmoon/match";
+import { match } from "bloodmoon";
 
 const speed = match(state, { idle: 0, walk: 16, run: 24 });
 const area = match(shape, "kind", {
@@ -349,7 +377,7 @@ whole library:
 
 | From the older design | Now | Why |
 |---|---|---|
-| `$match` | `match`, in `bloodmoon/match` | An import from `bloodmoon` already says that the compiler handles it, so the `$` can go |
+| `$match` | `match`, straight from `bloodmoon` | An import from `bloodmoon` already says that the compiler handles it, so the `$` can go |
 | `$native`, `$defer`, `$dbg` | Not in the first version | 2 of 151 projects ask for native code; 24 use `finally`, which does what `$defer` would |
 | `sum`, `groupBy`, `partition`, `minBy`, `maxBy` on arrays | Not in the first version | 20 projects add up with `reduce`; 2 call one of the others |
 | `--strict`, two errors for traps of Luau | Belongs to `bloodmoon lint` | They are rules about code, and need no library |
@@ -423,13 +451,12 @@ services. `Flamework.ignite()` starts every service whose file was loaded, and i
 
 ## Questions for the owner
 
-Decided already: the name `bloodmoon/…`; only the functions a game uses; a report on unused packages, and no removal.
+Decided: the name `bloodmoon`; what is general straight from it, without a `std`; `maths`, with an s; only the functions a game uses; a
+report on unused packages, and no removal.
 
-1. **Do `check` and `buffer` belong in the library?** We recommend yes. Networking needs both anyway.
-2. **`maths` or `math`?** We recommend `maths`: nobody then confuses it with Roblox's own `math`.
-3. **Should the same seed give the same draws for good?** We recommend yes. A better method later gets a new name, and worlds made from a
+1. **Should the same seed give the same draws for good?** We recommend yes. A better method later gets a new name, and worlds made from a
    seed stay as they are.
-4. **A random stream that nobody can guess ahead, now or later?** We recommend later. It costs about four times as much, and drawing on
+2. **A random stream that nobody can guess ahead, now or later?** We recommend later. It costs about four times as much, and drawing on
    the server is enough for most games.
-5. **What to build first,** once compatibility and speed allow it? We recommend random: it is the smallest, and it proves that
-   only the used functions end up in a game. Then networking with `check` and `buffer`, then splines, then `match`.
+3. **What to build first,** once compatibility and speed allow it? We recommend random: it is the smallest, and it proves that
+   only the used functions end up in a game. Then networking with `is`, `toBuffer` and `fromBuffer`, then splines, then `match`.
