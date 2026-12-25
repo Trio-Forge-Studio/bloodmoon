@@ -65,14 +65,28 @@ function files(dir) {
 
 /** `text` without the time of the build, which rbxts-transform-debug writes and the two builds do not share. */
 const untimed = (name, text) => (name.startsWith("debug") ? text?.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|\b1\d{9}(\d{3})?\b/g, "TIME") : text);
-/** What two builds of `f` by Flamework have to have alike. */
+/** What an identifier stands for, by identifier, in each of `sides` as the last build left them. */
+const known = [new Map(), new Map()];
+function learn(n, side) {
+	const text = side.get("flamework.build");
+	const build = text === undefined ? {} : JSON.parse(text);
+	const all = [...Object.entries(build.identifiers ?? {}), ...Object.entries(build.stringHashes ?? {})];
+	// One that an edit put there and that both refuse says nothing of the output that is still there.
+	if (all.length > 0) known[n] = new Map(all.map(([name, id]) => [id, name]));
+}
+const named = (text, all) => text.replace(/"((?:[^"\\]|\\.)*)"/g, (whole, id) => (all.has(id) ? `"= ${all.get(id)}"` : whole));
+/**
+ * Whether two builds of `f` by Flamework, among the files `a` and `b`, have alike what they have to. One that watches keeps
+ * the identifiers it gave, as roblox-ts does, when the settings ask for others. Then the names they stand for count.
+ */
 function alike(f, a, b) {
-	if (a === undefined || b === undefined) return a === b;
+	const [x, y] = [a.get(f), b.get(f)];
+	if (x === undefined || y === undefined) return x === y;
 	if (f === "flamework.build") {
-		const [x, y] = [a, b].map(t => JSON.parse(t));
-		return ["identifiers", "stringHashes"].every(k => Object.entries(x[k] ?? {}).every(([name, id]) => (y[k]?.[name] ?? id) === id));
+		const [old, all] = [x, y].map(t => JSON.parse(t));
+		return ["identifiers", "stringHashes"].every(k => Object.entries(all[k] ?? {}).every(([name, id]) => (watches ? old[k]?.[name] !== undefined : (old[k]?.[name] ?? id) === id)));
 	}
-	return /\.luau?$/.test(f) && settled(a) === settled(b);
+	return /\.luau?$/.test(f) && settled(named(x, known[0])) === settled(named(y, known[1]));
 }
 const plain = (dir, said) => slashes(said.replaceAll("\\\\", "/")).replaceAll(new RegExp(slashes(dir), "gi"), "DIR");
 const run = (dir, words) => {
@@ -398,12 +412,19 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 	let stood = 0;
 	let good = 0;
 	let isWrong = false;
+	const build = path.join(again, "flamework.build");
+	let left = fs.existsSync(build) ? fs.readFileSync(build) : undefined;
 	for (let n = 1; n <= (goesByCase ? 2 * cases.length : steps); n++) {
 		const [what, apply] = edit(again, first, cases, n, isWrong, told);
 		const words = !watches && below(8) === 0 ? [...usual, pick(["--json", "--noInclude", "--luau=false"])] : usual;
 		past.push(`${what}${words === usual ? "" : ` with ${words.at(-1)}`}`);
 		const changed = watches && files(again);
 		sides.forEach(apply);
+		// One that watches goes on from this file, as roblox-ts does, and refuses another version of it. A full build
+		// does not read it without `incremental`. There it stays as the last one that was right left it, or goes.
+		const settings = path.join(again, "tsconfig.json");
+		const reads = () => fs.existsSync(settings) && /"incremental": true/.test(fs.readFileSync(settings, "utf8"));
+		if (watches && left !== undefined && fs.existsSync(build) && !reads()) fs.writeFileSync(build, left);
 		if (watches) {
 			// Nobody watches packages, output and `.git`: the next build sees to them.
 			const now = files(again);
@@ -423,7 +444,8 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		const said = watches ? [await watcher.rest(), run(fresh, words)] : sides.map(side => run(side, words));
 		const compare = () => {
 			const [a, b] = sides.map(files);
-			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)) && !(name === "flamework" && alike(f, a.get(f), b.get(f))));
+			if (name === "flamework") [a, b].forEach((side, n) => learn(n, side));
+			return [...new Set([...a.keys(), ...b.keys()])].filter(f => untimed(name, a.get(f)) !== untimed(name, b.get(f)) && !(name === "flamework" && alike(f, a, b)));
 		};
 		let differs = compare();
 		// The machine may be busy with other things.
@@ -434,6 +456,7 @@ for (const name of only.length > 0 ? only : fs.readdirSync(here)) {
 		if (watches ? builds === watcher.builds : before === stamps() && !/(^|,)(,|$)/.test(before)) stood++;
 		isWrong = !said[1].startsWith("0\n");
 		if (!isWrong) good++;
+		if (!isWrong && fs.existsSync(build)) left = fs.readFileSync(build);
 		if (said[0] === said[1] && differs.length === 0) continue;
 		wrong++;
 		console.log(`${name}, step ${n} of seed ${seed}: ${differs.join(", ")}\n  ${past.slice(-6).join("\n  ")}`);
