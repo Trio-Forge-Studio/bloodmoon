@@ -35,7 +35,8 @@ With `declaration`, each file also gets its `.d.ts`: written types as they stand
 TypeScript prints them, by the aliases that made them, with `import("./file").Name` for what the file does not import, only what others can see, and imports by the path of the file they mean. A
 declaration that may come out differently is an error at its place. The `.d.ts` files among the
 sources go to the output too, printed again as TypeScript prints them, with the same change of paths.
-`stripInternal` leaves out what is marked `@internal`.
+`stripInternal` leaves out what is marked `@internal`. With `removeComments` the Luau has only
+the comments roblox-ts adds itself, and a `.d.ts` file only a `/*! */` at its top.
 
 Of the options that ask for more than `strict`, `noImplicitReturns`, `noFallthroughCasesInSwitch`,
 `noImplicitOverride`, `noPropertyAccessFromIndexSignature`, `noUnusedLocals`, `noUnusedParameters`,
