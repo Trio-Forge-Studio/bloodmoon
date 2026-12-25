@@ -248,17 +248,20 @@ priv fn Checker.inferred(mut c: Checker, a: syntax.Ast, check: u32, bound: u32, 
     out
 }
 
-/// The bound of an `infer` parameter that writes none: what all the places of its name ask for.
-pub fn Checker.implied_bounds(mut c: Checker, a: syntax.Ast, sym: u32) -> Option<u32> {
-    let found: Vec<u32> = []
-    let all = c.b.syms[sym].decls.clone()
-    for decl in all {
-        if c.implied_bound(a, decl) is .Some(b) { found.push(b) }
+/// The bound of an `infer` parameter that does not write one: what its places ask for.
+pub fn Checker.implied_bound(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+    if !(a.nodes[a.parent(decl)].data is .TInfer(_)) { return .None }
+    let sym = c.name_sym(a, decl)
+    if sym == NO_SYM || c.b.syms[sym].decls.len() < 2 { return c.bound_at(a, decl) }
+    let out: Vec<u32> = []
+    for d in c.b.syms[sym].decls.clone() {
+        if c.bound_at(a, d) is .Some(b) { out.push(b) }
     }
-    if found.len() == 0 { .None } else { .Some(c.t.intersection(found)) }
+    if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
 }
 
-priv fn Checker.implied_bound(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
+/// What the place of one `infer` asks for.
+priv fn Checker.bound_at(mut c: Checker, a: syntax.Ast, decl: u32) -> Option<u32> {
     let infer = a.parent(decl)
     if !(a.nodes[infer].data is .TInfer(_)) { return .None }
     let at = infer
@@ -362,7 +365,9 @@ priv fn Checker.known_yes(mut c: Checker, a: syntax.Ast, node: u32) -> u32 {
         bound = y
     }
     if c.t.kinds[check] is .Param { .. } | .Access { .. } && bound != UNKNOWN && bound != ANY {
-        known = c.subst(a, known, [check], [c.intersect(a, [bound, check])])
+        // The keys of a type parameter are asked of it alone.
+        let keys = c.t.keyof(check)
+        known = c.subst(a, known, [keys, check], [keys, c.intersect(a, [bound, check])])
     } else if known == root.check && root.bound != UNKNOWN && root.bound != ANY {
         // The same said of any other type.
         known = c.intersect(a, [root.bound, known])

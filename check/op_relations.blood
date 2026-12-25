@@ -50,8 +50,12 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         .Keyof(of) => {
             if source is .Keyof(mine) && c.fits(a, of, mine) { return true }
             if c.t.kinds[of] is .Mapped { .. } && c.is_generic_mapped(a, of) {
-                // The names it gives, where it renames.
-                let keys = c.map_name(a, of) ?? c.map_keys(a, of)
+                let keys = c.map_keys(a, of)
+                if c.map_name(a, of) is .Some(name) {
+                    // The names it gives, where it renames.
+                    let .Mapped { node, .. } = c.t.kinds[of] else { return false }
+                    keys = if c.map_root(a, node).lists { c.t.union([c.known_names(a, of), name]) } else { name }
+                }
                 if c.surely_fits_to(a, from, keys) { return true }
             } else if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
                 let keys = c.keyof(a, limit)
@@ -91,6 +95,7 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
             }
         }
         .Tpl { texts, types } => {
+            if source is .Tpl { texts: mine, .. } && c.r.now.rel == Rel.Compare { return !texts_apart(mine, texts) }
             if c.template_parts(a, from, texts, types) is .Some(parts) {
                 let all = for i in 0..parts.len() {
                     if !c.fits_hole(a, parts[i], types[i]) { break false }
@@ -121,8 +126,9 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
         }
         .Keyof(of) => {
             if c.fits_from(a, ANY_KEY, to) { return true }
-            if c.t.kinds[of] is .Mapped { .. } {
+            if c.t.kinds[of] is .Mapped { node, .. } {
                 let keys = c.map_keys(a, of)
+                if c.map_name(a, of) is .Some(name) { keys = if c.map_root(a, node).lists { c.known_names(a, of) } else { name } }
                 return keys != from && c.fits_from(a, keys, to)
             }
             false
@@ -143,10 +149,12 @@ priv fn Checker.waiting_fits(mut c: Checker, a: syntax.Ast, from: u32, source: K
                 return true
             }
             if target is .Cond { node: other, .. } && c.conds_fit(a, from, node, to, other) { return true }
-            if c.spread_bound(a, from) is .Some(limit) && limit != from && c.fits_from(a, limit, to) { return true }
             // It is one of the two. A cast asks only whether one of them would do.
             let either = c.either_way(a, from)
-            c.fits_from(a, either, to)
+            if c.fits_from(a, either, to) { return true }
+            // Two that wait are not alike because their parameters have the same bound.
+            if target is .Cond { .. } { return false }
+            c.spread_bound(a, from) is .Some(limit) && limit != from && c.fits_from(a, limit, to)
         }
         _ => false
     }
@@ -163,6 +171,29 @@ priv fn Checker.uses_spread(mut c: Checker, a: syntax.Ast, node: u32, root: Cond
 
 /// Two conditional types that wait: alike when they compare with the same type.
 priv fn Checker.conds_fit(mut c: Checker, a: syntax.Ast, from: u32, node: u32, to: u32, other: u32) -> bool {
+    let .Some(ways) = c.lined_up(a, from, node, to, other) else { return false }
+    let wanted = c.branches(a, to)
+    c.fits(a, ways.0, wanted.0) && c.fits(a, ways.1, wanted.1)
+}
+
+/// The branches of two conditional types that compare the same, but do not fit for all that.
+pub fn Checker.unlike_branches(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> Option<(u32, u32)> {
+    let source = c.t.kinds[from].clone()
+    let target = c.t.kinds[to].clone()
+    let .Cond { node, .. } = source else { return .None }
+    let .Cond { node: other, .. } = target else { return .None }
+    let outer = std.mem.replace(mut c.r.now, Walk { rel: c.r.told })
+    let out: Option<(u32, u32)> = .None
+    if c.lined_up(a, from, node, to, other) is .Some(ways) {
+        let wanted = c.branches(a, to)
+        if !c.fits(a, ways.0, wanted.0) { out = .Some((ways.0, wanted.0)) } else if !c.fits(a, ways.1, wanted.1) { out = .Some((ways.1, wanted.1)) }
+    }
+    c.r.now = move outer
+    out
+}
+
+/// The branches of `from` in the names of `to`, when both compare the same.
+priv fn Checker.lined_up(mut c: Checker, a: syntax.Ast, from: u32, node: u32, to: u32, other: u32) -> Option<(u32, u32)> {
     let mine = c.compared(a, from)
     let theirs = c.compared(a, to)
     let root = c.cond_root(a, node)
@@ -170,14 +201,13 @@ priv fn Checker.conds_fit(mut c: Checker, a: syntax.Ast, from: u32, node: u32, t
     let ways = c.branches(a, from)
     if root.infers.len() > 0 {
         let wanted = c.cond_root(a, other).infers.clone()
-        if wanted.len() != root.infers.len() { return false }
+        if wanted.len() != root.infers.len() { return .None }
         bound = c.subst(a, bound, root.infers, wanted)
         ways.0 = c.subst(a, ways.0, root.infers, wanted)
     }
-    if !c.identical(a, bound, theirs.1) { return false }
-    if !c.fits(a, mine.0, theirs.0) && !c.fits(a, theirs.0, mine.0) { return false }
-    let wanted_ways = c.branches(a, to)
-    c.fits(a, ways.0, wanted_ways.0) && c.fits(a, ways.1, wanted_ways.1)
+    if !c.identical(a, bound, theirs.1) { return .None }
+    if !c.fits(a, mine.0, theirs.0) && !c.fits(a, theirs.0, mine.0) { return .None }
+    .Some(ways)
 }
 
 /// What `object[index]` takes whatever its type parameters are.
@@ -212,31 +242,48 @@ priv fn Checker.fits_mapped(mut c: Checker, a: syntax.Ast, from: u32, to: u32, n
     if root.opt is .Remove { return false }
     let kind = c.t.kinds[to].clone()
     let .Mapped { args, .. } = kind else { return false }
-    let held = c.subst(a, c.map_body(a, root), root.outer, args)
-    // An `as` says itself which keys there are.
-    let named = c.map_name(a, to)
-    if named is .None && held == c.t.access(from, root.key) { return true }
-    let wanted = named ?? c.map_keys(a, to)
-    let mine = c.keyof(a, from)
-    let key = named ?? root.key
+    let each = c.map_key(a, to)
+    let held = c.mapped_value(a, root, args, each, false)
+    let name = c.map_name(a, to)
+    if name is .None && held == c.t.access(from, each) { return true }
+    let wanted = name ?? c.map_keys(a, to)
+    let mine = c.solid_keys(a, from)
+    let key = name ?? each
     if root.opt is .Add {
         // Only the keys that `from` has are compared.
         let common = c.t.intersection([wanted, mine])
         if common == NEVER { return false }
-        key = if named is .Some(_) { common } else { c.t.intersection([common, key]) }
+        key = if name is .Some(_) { common } else { c.t.intersection([common, key]) }
     } else if !c.fits(a, wanted, mine) {
         return false
     }
     let solid = c.non_null(held)
-    if named is .None && c.t.kinds[solid] is .Access { object, index } && index == root.key { return c.fits(a, from, object) }
-    // Its key is bound by the keys as they are here, not as they were written.
-    if c.t.kinds[root.key].clone() is .Param { sym, name, bound: .Some(limit) } && c.t.mentions(limit, root.outer) {
-        let here = c.t.rebound(root.key, sym, name, .Some(c.subst(a, limit, root.outer, args)))
-        key = c.subst(a, key, [root.key], [here])
-        held = c.subst(a, held, [root.key], [here])
-    }
+    if name is .None && c.t.kinds[solid] is .Access { object, index } && index == each { return c.fits(a, from, object) }
     let slot = c.access(a, from, key) ?? UNKNOWN
     c.fits(a, slot, if root.opt is .Add { c.t.union([held, c.t.missing]) } else { held })
+}
+
+/// The keys of `ty`, without those that only an index signature by text stands for.
+priv fn Checker.solid_keys(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
+    let keys = c.keyof(a, ty)
+    if !(c.t.kinds[ty] is .Ref { .. } | .Object(_) | .Mapped { .. }) { return keys }
+    let all = c.indexes_of(a, ty)
+    if all.len() == 0 { return keys }
+    let out: Vec<u32> = []
+    for p in c.key_names(a, ty) { out.push(c.key_type(p)) }
+    for i in all {
+        if i.key == NUM || i.key == SYMBOL { out.push(i.key) }
+    }
+    c.t.union(out)
+}
+
+/// Whether text that begins and ends as `x` and text that does as `y` is never the same.
+priv fn texts_apart(x: Vec<str>, y: Vec<str>) -> bool {
+    let front = x[0]
+    let other = y[0]
+    let back = x[x.len() - 1]
+    let last = y[y.len() - 1]
+    !(front.starts_with(other) || other.starts_with(front)) || !(back.ends_with(last) || last.ends_with(back))
 }
 
 /// Two mapped types whose keys are not known.
@@ -251,9 +298,10 @@ pub fn Checker.maps_fit(mut c: Checker, a: syntax.Ast, from: u32, to: u32) -> bo
     let have = c.map_keys(a, from)
     let want = c.map_keys(a, to)
     if !c.fits(a, want, have) { return false }
-    // Renamed the same way for the same key, their members compare like any others.
-    if c.map_name_at(a, from, theirs.key) is .Some(name) && c.map_name_at(a, to, theirs.key) is .Some(other_name) && !c.identical(a, name, other_name) { return false }
-    c.fits(a, c.held_at(a, from, theirs.key), c.held_at(a, to, theirs.key))
+    let key = c.map_key(a, to)
+    let given = c.map_slot(a, from, key)
+    let slot = c.map_slot(a, to, key)
+    given.0 == slot.0 && c.fits(a, given.1, slot.1)
 }
 
 /// What does not fit between two mapped types whose keys are not known: the keys, or else what
@@ -262,16 +310,16 @@ pub fn Checker.unlike_in_maps(mut c: Checker, a: syntax.Ast, from: u32, to: u32)
     let source = c.t.kinds[from].clone()
     let target = c.t.kinds[to].clone()
     let .Mapped { node, .. } = source else { return .None }
-    let .Mapped { node: other, .. } = target else { return .None }
-    let theirs = c.map_root(a, other)
-    if !c.is_generic_mapped(a, from) || c.whole_opt_state(a, from) > c.whole_opt_state(a, to) { return .None }
+    if !(target is .Mapped { .. }) { return .None }
     let _ = node
+    if !c.is_generic_mapped(a, from) || c.whole_opt_state(a, from) > c.whole_opt_state(a, to) { return .None }
     let have = c.map_keys(a, from)
     let want = c.map_keys(a, to)
     if !c.assignable(a, want, have) { return .Some((want, have)) }
-    let .Some(given) = c.mapped_at(a, from, theirs.key) else { return .None }
-    let .Some(slot) = c.mapped_at(a, to, theirs.key) else { return .None }
-    .Some((given, slot))
+    let key = c.map_key(a, to)
+    let given = c.map_slot(a, from, key)
+    let slot = c.map_slot(a, to, key)
+    if given.0 == slot.0 { .Some((given.1, slot.1)) } else { .None }
 }
 
 /// Whether two mapped types whose keys are not known are the same.
@@ -288,7 +336,7 @@ pub fn Checker.same_maps(mut c: Checker, a: syntax.Ast, x: u32, y: u32) -> bool 
 }
 
 /// What `?` does to the members of `ty`, a mapped type, or else to those it maps.
-priv fn Checker.whole_opt_state(mut c: Checker, a: syntax.Ast, ty: u32) -> i64 {
+pub fn Checker.whole_opt_state(mut c: Checker, a: syntax.Ast, ty: u32) -> i64 {
     match c.t.kinds[ty].clone() {
         .Mapped { node, args } => {
             let root = c.map_root(a, node)

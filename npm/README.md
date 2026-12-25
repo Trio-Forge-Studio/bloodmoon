@@ -4,9 +4,12 @@
 `@rofoundry/bloodmoon-linux-x64`, `@rofoundry/bloodmoon-linux-arm64` and `@rofoundry/bloodmoon-darwin-arm64`: optional
 dependencies of `bloodmoon` with the same version, of which a package manager installs only the one
 whose `os`, `cpu` and `libc` fit. No package has an install script. `include/` is inside the program.
+Beside the program lies a second one, `bloodmoon-luau`, which `bloodmoon test` starts (`machine/`). It is no
+command of the package.
 
 ```sh
 node npm/build.mjs bloodmoon.exe
+node machine/build.mjs bloodmoon-luau.exe   # pack.mjs takes it from beside the other
 node npm/pack.mjs win32-x64=bloodmoon.exe   # makes npm/out/*.tgz, with as many systems as are given
 node npm/try.mjs                            # installs them in a project, builds it, compares with roblox-ts
 ```
