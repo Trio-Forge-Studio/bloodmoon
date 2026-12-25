@@ -7,7 +7,8 @@
   `format` in `bloodmoon.json`. `--check` only names the files that are not formatted.
 - `bloodmoon lint` finds code that compiles but is probably wrong. It has the 24 rules of eslint-plugin-roblox-ts and many
   others of ESLint, typescript-eslint and two plugins for imports, under their names there, and it takes ESLint's comments.
-  `--fix` repairs what can be repaired. The settings are a section `lint` in `bloodmoon.json`.
+  `--fix` repairs a part of what it finds: look at the changes before you keep them. The settings are
+  a section `lint` in `bloodmoon.json`.
 - `bloodmoon test` runs your specs, `*.spec.ts` and `*.test.ts`, without Studio, as they are: those written for
   `@rbxts/jest-globals` and those for TestEZ. It is one command with nothing else to install, and a failure points into
   your TypeScript. `bloodmoon test units` runs only the files with that in their path, `-t adds` only the tests with that
@@ -24,6 +25,7 @@ Known limits, beside those of 0.1.0-alpha.1:
 - `bloodmoon fmt` does not take Prettier's plugins, nor config files that are code: those are an error, and no
   file is written.
 - `bloodmoon lint` does not load plugins of ESLint.
+- `bloodmoon lint --fix` has not been tried on every kind of project yet. Commit first, and build again after it.
 - `bloodmoon test` uses Roblox's own Luau, but the rest of Roblox is imitated. A test that asks for a ray cast, a path, a
   text size, a data store or the network fails and says which. There is no physics: a part stays where it is put. It
   does not run specs in Studio, nor those of `@rbxts/lunit`, and it has no snapshots and no coverage.
