@@ -92,8 +92,14 @@ priv fn Checker.find_head(mut c: Checker, a: syntax.Ast, items: Vec<u32>, name: 
 }
 
 priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> Vec<Prop> {
+    let first = c.gather(a, items[0], items[0], false)
+    let single = c.declared_once(a, items, first)
     let out: Vec<Prop> = []
-    for p in c.gather(a, items[0], items[0], false) {
+    for p in first {
+        if single.contains(p.name) {
+            out.push(p.clone())
+            continue
+        }
         let whole = p.clone()
         let shared = for other in items {
             c.ops.asked += 1
@@ -110,4 +116,47 @@ priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>) -> 
         if shared { out.push(whole) }
     }
     out
+}
+
+/// Which of `props` all of `items` have from one interface, and that no other interface they extend
+/// declares. Nearly all that five hundred classes share comes from `Instance`, four steps up from each.
+priv fn Checker.declared_once(mut c: Checker, a: syntax.Ast, items: Vec<u32>, props: Vec<Prop>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    // By interface: how many of `items` extend it, and the last of them.
+    let above: Map<u32, (u64, u64)> = Map.new()
+    for i in 0..items.len() {
+        if !c.count_above(a, items[i], i + 1, mut above) { return out }
+    }
+    // By name: how many declare it, and one that does.
+    let by: Map<str, (u64, u32)> = Map.new()
+    for p in props { by.insert(p.name.clone(), (0, NO_SYM)) }
+    for sym in above.keys_view().to_owned() {
+        let m = c.list_members(a, sym)
+        for i in 0..c.ops.members[m].slots.len() {
+            let name = c.ops.members[m].slots[i].name.clone()
+            if by.lookup(name) is .Some(known) { by.insert(name, (known.0 + 1, sym)) }
+        }
+    }
+    for p in props {
+        let (count, sym) = by.lookup(p.name) ?? (0, NO_SYM)
+        if count != 1 { continue }
+        let reached = above.lookup(sym) ?? (0, 0)
+        if reached.0 == items.len() { let _ = out.insert(p.name.clone()) }
+    }
+    out
+}
+
+/// Counts `turn` for the interface `ty` and all it extends. Answers no when something else is among them.
+priv fn Checker.count_above(mut c: Checker, a: syntax.Ast, ty: u32, turn: u64, mut above: Map<u32, (u64, u64)>) -> bool {
+    if c.is_no_infer(ty) { return false }
+    let kind = c.t.kinds[ty].clone()
+    let .Ref { sym, args, .. } = kind else { return false }
+    if c.b.syms[sym].kind is .Class { return false }
+    let known = above.lookup(sym) ?? (0, 0)
+    if known.1 == turn { return true }
+    above.insert(sym, (known.0 + 1, turn))
+    for base in c.bases_of(a, sym, args) {
+        if !c.count_above(a, base, turn, mut above) { return false }
+    }
+    true
 }

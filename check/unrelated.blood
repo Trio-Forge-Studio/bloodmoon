@@ -22,17 +22,24 @@ pub fn Checker.is_unrelated(mut c: Checker, a: syntax.Ast, source: u32, target: 
         let up = c.base_bound(a, target) ?? target
         if c.t.is_union(up) { return c.is_unrelated(a, source, up) }
     }
-    // `Instances[T]` is compared with each class in it, and each has what all of them share.
+    // `Instances[T]` is compared with each class in it, and each has what all of them share: only
+    // what holds one value can tell them apart.
     let is_part = c.t.is_union(target) && c.t.parts(target).contains(source)
+    let telling = if is_part { c.ops.telling.lookup(target) } else { .None }
+    let before = c.stir()
+    let units: Vec<Prop> = []
     // What `target` lacks is looked for only when `source` lacks something, as TypeScript does.
-    let lacks = for p in c.prop_names(a, target) {
+    let lacks = for p in telling ?? c.prop_names(a, target) {
         if p.opt { continue }
         if !is_part && c.has_prop(a, source, p.name) is .None { break true }
         let .Some(there) = c.prop(a, target, p.name) else { continue }
         if !c.t.is_unit(there.ty) { continue }
+        units.push(p.clone())
         let .Some(mine) = c.prop(a, source, p.name) else { continue }
         if mine.ty != ANY && c.t.regular(mine.ty) != c.t.regular(there.ty) { break true }
     } else {
+        // All were looked at.
+        if telling is .None && c.is_calm(before) && c.ops.lasting.lookup(target) ?? false { c.ops.telling.insert(target, move units) }
         false
     }
     if !lacks { return false }
