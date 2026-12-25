@@ -1,3 +1,4 @@
+// Translated from TypeScript's binder.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 @derive(Copy, Eq)
@@ -36,6 +37,16 @@ pub struct Symbol {
     /// Something assigns it after its declaration.
     pub assigned: bool
     pub lib: bool
+}
+
+/// What a name means where it stands.
+@derive(Copy)
+pub struct Way {
+    pub sym: u32
+    /// What has the name there: `sym`, or an alias of it.
+    pub hit: u32
+    /// Whether nothing nearer has the name. False in doubt.
+    pub is_nearest: bool
 }
 
 /// `Bound.of` for a node that names nothing.
@@ -393,15 +404,28 @@ pub fn Bound.hoist(mut b: Bound, a: syntax.Ast, stmts: Vec<u32>) {
 }
 
 pub fn Bound.find(b: Bound, name: str, what: Meaning) -> Option<u32> {
+    let .Some(found) = b.find_way(name, what) else { return .None }
+    .Some(found.sym)
+}
+
+/// As [[Bound.find]], with the declaration that leads there.
+pub fn Bound.find_way(b: Bound, name: str, what: Meaning) -> Option<Way> {
+    let is_nearest = true
     let i = b.scopes.len()
     while i > 0 {
         i -= 1
         let hit = b.scopes[i].look(name, what) ?? b.member_of(b.scopes[i].owner, name, what) ?? NO_SYM
-        if hit == NO_SYM || b.passes(hit, what) || b.is_listed_only(hit) { continue }
-        if b.facing is .Some(f) && b.is_behind(f, i, hit, what) { continue }
+        if hit == NO_SYM { continue }
+        let is_passed = b.passes(hit, what) || b.is_listed_only(hit)
+        if !is_passed && b.facing is .Some(f) { is_passed = b.is_behind(f, i, hit, what) }
+        if is_passed {
+            is_nearest = false
+            continue
+        }
         // An alias keeps its own name as a value, and stands aside for what it is not.
-        if b.through(hit, what) is .Some(sym) { return .Some(if what == Meaning.Value { hit } else { sym }) }
-        if b.is_adrift(hit) { return .Some(hit) }
+        if b.through(hit, what) is .Some(sym) { return .Some(Way { sym: if what == Meaning.Value { hit } else { sym }, hit, is_nearest }) }
+        if b.is_adrift(hit) { return .Some(Way { sym: hit, hit, is_nearest: false }) }
+        is_nearest = false
     }
     .None
 }
@@ -532,11 +556,12 @@ pub fn Bound.visit(mut b: Bound, a: syntax.Ast, id: u32) {
             b.visit_all(a, args)
             if name == "intrinsic" && b.visit_own_alias(a, id) { return }
             if is_keyword_type(name) || is_const_word(a, id) { return }
-            if b.find(name, .Type) is .Some(sym) {
+            if b.find_way(name, .Type) is .Some(found) {
+                let sym = found.sym
                 if b.is_own_param(a, sym) { return b.report(id, 2562, "Base class expressions cannot reference class type parameters.") }
                 if b.keys > 0 && b.names_key_by(a, id, sym) { return b.report(id, 2467, "A computed property name cannot reference a type parameter from its containing type.") }
                 b.of[id] = b.follow(a, id, sym, .Type)
-                b.note_through(id, name, sym)
+                b.note_through(id, name, found)
             } else if !is_intrinsic(name) {
                 b.unknown(a, id, name, true)
             }

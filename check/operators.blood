@@ -1,3 +1,4 @@
+// Translated from TypeScript's checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // `keyof T`, `T[K]`, template literal types and the intrinsic string types.
@@ -296,7 +297,7 @@ priv fn Checker.find_bound(mut c: Checker, a: syntax.Ast, ty: u32) -> Option<u32
             for i in items {
                 if c.inner_bound(a, i) is .Some(b) { out.push(b) }
             }
-            if out.len() == 0 { .None } else { .Some(c.t.intersection(out)) }
+            if out.len() == 0 { .None } else { .Some(c.t.intersected_again(ty, out)) }
         }
         .Keyof(_) => .Some(ANY_KEY)
         .Tpl { texts, types } => {
@@ -476,6 +477,7 @@ pub fn Checker.template_type(mut c: Checker, texts: Vec<str>, types: Vec<u32>) -
     let new_types: Vec<u32> = []
     let text = texts[0].clone()
     if !c.add_spans(texts, types, mut text, mut new_texts, mut new_types) { return STR }
+    text = syntax.with_pairs(text)
     if new_types.len() == 0 { return c.t.str_lit(text, false) }
     new_texts.push(move text)
     if new_texts.all({ t => t == "" }) {
@@ -506,7 +508,7 @@ priv fn Checker.add_spans(mut c: Checker, texts: Vec<str>, types: Vec<u32>, mut 
             text.push(texts[i + 1])
         } else if kind is .Param { .. } | .Access { .. } | .Cond { .. } | .Keyof(_) | .Any | .Str | .Num | .BigInt | .Casing { .. } | .Inter(_) {
             new_types.push(types[i])
-            new_texts.push(text.clone())
+            new_texts.push(syntax.with_pairs(text))
             text = texts[i + 1].clone()
         } else {
             return false
@@ -543,6 +545,12 @@ pub fn Checker.casing_type(mut c: Checker, a: syntax.Ast, how: Casing, of: u32) 
             c.t.casing(how, text)
         }
         .Any | .Str => c.t.casing(how, of)
-        _ => if c.is_generic_index(a, of) { c.t.casing(how, of) } else { of }
+        _ => {
+            if c.is_generic_index(a, of) { return c.t.casing(how, of) }
+            if !(c.t.kinds[of] is .Inter(_)) || !c.t.is_hole(of) { return of }
+            // `string & {}`, or a text with a brand.
+            let text = c.t.template(["", ""], [of])
+            c.t.casing(how, text)
+        }
     }
 }

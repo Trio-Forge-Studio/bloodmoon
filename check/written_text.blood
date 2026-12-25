@@ -1,3 +1,4 @@
+// Translated from TypeScript's utilities.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace check
 
 // Texts as TypeScript writes them in its messages: with the escapes that a file would need.
@@ -7,13 +8,29 @@ const SINGLE: u32 = 39
 const BACK: u32 = 96
 
 /// `text` between quotes, as the type of a string.
-pub fn quoted(text: str) -> str { "\"${escaped(text, DOUBLE)}\"" }
+pub fn quoted(text: str) -> str { "\"${syntax.escaped_halves(escaped(text, DOUBLE))}\"" }
 
 /// The same between `'`, which a name keeps when it was declared with them.
-pub fn single_quoted(text: str) -> str { "'${escaped(text, SINGLE)}'" }
+pub fn single_quoted(text: str) -> str { "'${syntax.escaped_halves(escaped(text, SINGLE))}'" }
 
 /// A part of a template's text, where a line break stands for itself.
-pub fn in_template(text: str) -> str { escaped(text, BACK) }
+pub fn in_template(text: str) -> str { syntax.escaped_halves(escaped(text, BACK)) }
+
+/// `text`, which has its quotes, with escapes for all that is not ASCII, as names are in types.
+pub fn in_ascii(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c < 128 {
+            std.text.push_char(mut out, c)
+        } else if c < 0x10000 {
+            out.push("\\u${std.text.fmt_hex_u64_upper(c.to_u64(), 4)}")
+        } else {
+            let (high, low) = (0xD800 + (c - 0x10000) / 1024, 0xDC00 + (c - 0x10000) % 1024)
+            out.push("\\u${std.text.fmt_hex_u64_upper(high.to_u64(), 4)}\\u${std.text.fmt_hex_u64_upper(low.to_u64(), 4)}")
+        }
+    }
+    out
+}
 
 priv fn escaped(text: str, quote: u32) -> str {
     let out = ""
@@ -55,5 +72,6 @@ pub fn is_single_quoted(a: syntax.Ast, decl: u32) -> bool {
 test "texts are escaped as TypeScript writes them" {
     assert quoted("a\"b\\c\n'") == "\"a\\\"b\\\\c\\n'\""
     assert single_quoted("i'j\"") == "'i\\'j\"'"
+    assert in_ascii(quoted("é 😀")) == "\"\\u00E9 \\uD83D\\uDE00\""
     assert in_template("a`\n$${") == "a\\`\n\\$${"
 }
