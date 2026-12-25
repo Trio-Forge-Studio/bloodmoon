@@ -113,6 +113,7 @@ priv fn say_warnings(settings: Settings) needs { std.sys.Stdio } { for text in s
 priv fn format_files(folder: str, request: Request, mut settings: Settings, mut ignored: Ignored) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
     let found = find_files(folder, request.words, mut ignored)
     for text in found.errors { std.sys.Stdio.eprintln(text) }
+    settings.plain = found.plain.clone()
     // Every option first, so that nothing is written when a config file is wrong.
     let jobs: Vec<Job> = []
     for path in found.files {
@@ -170,7 +171,7 @@ priv fn work_on(job: Job, is_check: bool) -> Outcome needs { std.sys.Fs } {
         std.sys.IoError { kind, .. } => return .Failed("${job.shown}: error: cannot be read: ${kind.message()}")
         std.Malformed { .. } => return .Failed("${job.shown}: error: is not UTF-8")
     }
-    let out = format_text(job.path, text, job.options) catch { Trouble { line, column, text: why } => return .Failed("${job.shown}:$line:$column: error: $why") }
+    let out = format_as(job.path, text, job.options, !is_check) catch { Trouble { line, column, text: why } => return .Failed("${job.shown}:$line:$column: error: $why") }
     if out == text { return .Same }
     if is_check { return .Changed }
     match try write_back(job.path, out) {
@@ -220,6 +221,8 @@ priv fn format_stdin(path: str, is_check: bool, mut settings: Settings, mut igno
 
 /// Prints a line of JSON for each file: whether it is ignored, and its options.
 priv fn show_settings(folder: str, words: Vec<str>, mut settings: Settings, mut ignored: Ignored) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    // As they are found for files that are formatted.
+    settings.plain = find_files(folder, ["."], mut ignored).plain.clone()
     for word in words {
         let path = rojo.join(folder, word)
         let is_ignored = ignored.has(path, false)

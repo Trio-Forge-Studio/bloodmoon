@@ -45,7 +45,7 @@ pub fn gather(a: syntax.Ast) -> Vec<Comment> fails { Unsupported } {
                 i += 1
                 continue
             }
-            let end = if syntax.byte_at(s, i + 1) == '*' { skip_block_comment(s, i.to_i64()) } else { skip_line_comment(s, i.to_i64()) }
+            let end = if syntax.byte_at(s, i + 1) == '*' { skip_block_comment(s, i.to_i64()) } else { line_comment_end(s, i) }
             if end <= i.to_i64() || end > to.to_i64() { fail lost(i.to_u32()) }
             add_comment(mut out, text, Comment { start: i.to_u32(), end: end.to_u32(), block: s[i + 1] == '*' })
             i = end.to_u64()
@@ -53,6 +53,14 @@ pub fn gather(a: syntax.Ast) -> Vec<Comment> fails { Unsupported } {
         from = token.end.to_u64()
     }
     out
+}
+
+/// Where the comment `//` at `at` ends, which is also before U+2028 and U+2029.
+priv fn line_comment_end(s: [u8], at: u64) -> i64 {
+    if syntax.byte_at(s, at + 1) != '/' { return at.to_i64() }
+    let end = std.bytes.find_byte2(s, at, s.len(), '\n', '\r')
+    for i in at..end { if wide_break(s, i.to_i64()) { return i.to_i64() } }
+    end.to_i64()
 }
 
 /// Two comments of JSDoc that touch are one, as in Prettier's `merge-nestled-jsdoc-comments.js`.
@@ -75,10 +83,10 @@ pub fn is_indentable(text: str, comment: Comment) -> bool {
     let lines: u32 = 0
     let i = comment.start.to_u64() + 1
     loop {
-        let at = i
-        while at < end && s[at] <= ' ' && s[at] != '\n' { at += 1 }
+        let line_end = std.bytes.find_byte2(s, i, end, '\n', '\n')
+        let at = skip_white(s, i, line_end)
         if at >= end || s[at] != '*' { return false }
-        i = std.bytes.find_byte2(s, at, end, '\n', '\n')
+        i = line_end
         if i >= end { return lines > 0 }
         lines += 1
         i += 1
@@ -296,11 +304,11 @@ priv fn Tree.quasi_index(t: Tree, template: u32, start: u32) -> u64 {
 }
 
 priv fn is_blank_line(s: [u8], from: u32, to: u32) -> bool {
-    for i in from..to {
-        let c = s[i]
-        if c == '\n' || c > ' ' { return false }
-    }
-    true
+    let i = from.to_u64()
+    let end = to.to_u64()
+    if skip_white(s, i, end) < end { return false }
+    // U+2028 and U+2029 end a line too.
+    std.bytes.find_byte2(s, i, end, '\n', '\n') == end && std.bytes.find(s, i, end, "\u{2028}") == end && std.bytes.find(s, i, end, "\u{2029}") == end
 }
 
 priv fn Tree.on_own_line(t: Tree, around: [Around], at: u64) -> bool {
@@ -337,12 +345,10 @@ priv fn Tree.break_ties(mut t: Tree, mut ties: Vec<Around>) {
     let first = ties.len()
     while first > 0 {
         let comment = t.notes[ties[first - 1].comment]
-        let clear = true
-        for i in comment.end..gap_end {
-            let c = t.text.byte(i.to_u64())
-            if c > ' ' && c != '(' { clear = false }
-        }
-        if !clear { break }
+        let end = gap_end.to_u64()
+        let i = skip_white(t.text, comment.end.to_u64(), end)
+        while i < end && t.text.byte(i) == '(' { i = skip_white(t.text, i + 1, end) }
+        if i < end { break }
         gap_end = comment.start
         first -= 1
     }
