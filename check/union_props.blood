@@ -171,60 +171,85 @@ priv fn Checker.shared_heads(mut c: Checker, a: syntax.Ast, items: Vec<u32>, fir
     out
 }
 
+/// For the interfaces above a union: from which of them each name comes. Nearly all of five hundred classes
+/// have every name from where the class above them has it, so they share one row.
+priv struct Origins {
+    /// The place of a name in each row.
+    places: Map<str, u64> = Map.new()
+    /// By name: the nearest interface that declares it, or `NO_SYM`.
+    rows: Vec<Vec<u32>> = []
+    /// By interface: its row, once it is known.
+    row_of: Map<u32, u64> = Map.new()
+}
+
 /// Which of `props` all of `items` have from interfaces, with those interfaces: each the nearest that
 /// declares it, in the order of `items`. Nearly all that five hundred classes share comes from `Instance`,
 /// four steps up from each, and from two or three that say it again.
 priv fn Checker.declarers(mut c: Checker, a: syntax.Ast, items: Vec<u32>, props: Vec<Prop>) -> Map<str, Vec<u32>> {
     let out: Map<str, Vec<u32>> = Map.new()
-    // By interface: how many of `items` extend it, and the last of them.
-    let above: Map<u32, (u64, u64)> = Map.new()
-    for i in 0..items.len() {
-        if !c.count_above(a, items[i], i + 1, mut above) { return out }
-    }
-    // By name: which interfaces declare it.
-    let by: Map<str, Vec<u32>> = Map.new()
-    for p in props { by.insert(p.name.clone(), []) }
-    for sym in above.keys_view().to_vec() { c.count_names(a, sym, mut by) }
+    let from = Origins {}
     for p in props {
-        let syms = by.lookup(p.name) ?? []
-        if syms.len() == 0 { continue }
-        if syms.len() == 1 {
-            let reached = above.lookup(syms[0]) ?? (0, 0)
-            if reached.0 == items.len() { out.insert(p.name.clone(), syms) }
-            continue
-        }
-        let nearest: Map<u32, u32> = Map.new()
+        if !from.places.contains(p.name) { from.places.insert(p.name.clone(), from.places.len()) }
+    }
+    from.rows.push(Vec.filled(from.places.len(), NO_SYM))
+    let met: Vec<u64> = []
+    for ty in items {
+        let .Some(row) = c.origins(a, ty, mut from) else { return out }
+        if !met.contains(row) { met.push(row) }
+    }
+    for name in from.places.keys_view().to_vec() {
+        let at = from.places.lookup(name) ?? 0
         let found: Vec<u32> = []
-        let all = for ty in items {
-            let from = c.nearest_of(a, ty, syms, mut nearest)
-            if from == NO_SYM { break false }
-            if !found.contains(from) { found.push(from) }
+        let all = for row in met {
+            let sym = from.rows[row][at]
+            if sym == NO_SYM { break false }
+            if !found.contains(sym) { found.push(sym) }
         } else {
             true
         }
-        if all { out.insert(p.name.clone(), found) }
+        if all { out.insert(name.clone(), found) }
     }
     out
 }
 
-/// The first of the interfaces `syms` met from the interface `ty` up, itself included. `known` keeps the
-/// answers.
-priv fn Checker.nearest_of(mut c: Checker, a: syntax.Ast, ty: u32, syms: Vec<u32>, mut known: Map<u32, u32>) -> u32 {
+/// The row of the interface `ty`: its own names, and the others from the first above it that has them.
+/// Nothing when a class or another type is among them.
+priv fn Checker.origins(mut c: Checker, a: syntax.Ast, ty: u32, mut from: Origins) -> Option<u64> {
+    if c.is_no_infer(ty) { return .None }
     let kind = c.t.kinds[ty].clone()
-    let .Ref { sym, args, .. } = kind else { return NO_SYM }
-    if syms.contains(sym) { return sym }
-    if known.lookup(sym) is .Some(from) { return from }
-    let out: u32 = NO_SYM
+    let .Ref { sym, args, .. } = kind else { return .None }
+    if from.row_of.lookup(sym) is .Some(known) { return .Some(known) }
+    if c.b.syms[sym].kind is .Class { return .None }
+    c.ops.climbed += 1
+    // The first row, in which nothing has a name, while those above are looked at.
+    from.row_of.insert(sym, 0)
+    let out: u64 = 0
     for base in c.bases_of(a, sym, args) {
-        if out == NO_SYM { out = c.nearest_of(a, base, syms, mut known) }
+        let .Some(up) = c.origins(a, base, mut from) else { return .None }
+        if out == 0 { out = up } else if up != 0 && up != out {
+            let both = from.rows[out].clone()
+            for i in 0..both.len() {
+                if both[i] == NO_SYM { both[i] = from.rows[up][i] }
+            }
+            from.rows.push(both)
+            out = from.rows.len() - 1
+        }
     }
-    known.insert(sym, out)
-    out
+    let own = c.names_among(a, sym, from.places)
+    if own.len() > 0 {
+        let row = from.rows[out].clone()
+        for i in own { row[i] = sym }
+        from.rows.push(row)
+        out = from.rows.len() - 1
+    }
+    from.row_of.insert(sym, out)
+    .Some(out)
 }
 
-/// Counts the interface `sym` for each of the names in `by` that it declares. Its members are only listed
-/// when a name has to be worked out: nothing else asks those of most classes.
-priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map<str, Vec<u32>>) {
+/// The places in `places` of the names that the interface `sym` declares. Its members are only listed when
+/// a name has to be worked out: nothing else asks those of most classes.
+priv fn Checker.names_among(mut c: Checker, a: syntax.Ast, sym: u32, places: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
     for d in c.b.syms[sym].decls.clone() {
         let .Interface { members, .. } = a.nodes[d].data else { continue }
         for m in members {
@@ -235,35 +260,15 @@ priv fn Checker.count_names(mut c: Checker, a: syntax.Ast, sym: u32, mut by: Map
                 _ => { continue }
             }
             if a.nodes[key].data is .Ident(name) {
-                count_name(name, sym, mut by)
+                if places.lookup(name) is .Some(i) { out.push(i) }
                 continue
             }
             let at = c.list_members(a, sym)
-            for i in 0..c.ops.members[at].slots.len() { count_name(c.ops.members[at].slots[i].name, sym, mut by) }
-            return
+            for i in 0..c.ops.members[at].slots.len() {
+                if places.lookup(c.ops.members[at].slots[i].name) is .Some(place) { out.push(place) }
+            }
+            return out
         }
     }
-}
-
-/// Counts the interface `sym` for `name`, once however often it is written there.
-priv fn count_name(name: str, sym: u32, mut by: Map<str, Vec<u32>>) {
-    let .Some(known) = by.lookup(name) else { return }
-    if known.contains(sym) { return }
-    known.push(sym)
-    by.insert(name.clone(), known)
-}
-
-/// Counts `turn` for the interface `ty` and all it extends. Answers no when something else is among them.
-priv fn Checker.count_above(mut c: Checker, a: syntax.Ast, ty: u32, turn: u64, mut above: Map<u32, (u64, u64)>) -> bool {
-    if c.is_no_infer(ty) { return false }
-    let kind = c.t.kinds[ty].clone()
-    let .Ref { sym, args, .. } = kind else { return false }
-    if c.b.syms[sym].kind is .Class { return false }
-    let known = above.lookup(sym) ?? (0, 0)
-    if known.1 == turn { return true }
-    above.insert(sym, (known.0 + 1, turn))
-    for base in c.bases_of(a, sym, args) {
-        if !c.count_above(a, base, turn, mut above) { return false }
-    }
-    true
+    out
 }

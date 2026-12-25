@@ -84,7 +84,29 @@ priv fn new_faults(before: Vec<Fault>, now: Vec<Fault>) -> Vec<Fault> {
     out
 }
 
-priv fn Fault.key(f: Fault) -> str { "${f.path}\n${f.code}\n${f.text}" }
+priv fn Fault.key(f: Fault) -> str { "${f.path}\n${f.code}\n${without_places(f.text)}" }
+
+/// `text` without the number in `[Symbol.123]` and `@@123`, which is how a type or a message shows a field that is named by
+/// a symbol. The number is the place of its declaration among the nodes, and every fix before that moves it.
+priv fn without_places(text: str) -> str {
+    let out = text.clone()
+    for lead in ["[Symbol.", "@@"] { out = without_numbers(out, lead) }
+    out
+}
+
+/// `text` without the digits right behind each `lead`.
+priv fn without_numbers(text: str, lead: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    while text[from..].contains(lead) {
+        let end = from + (text[from..].find(lead) ?? 0) + lead.len()
+        out.push(text[from..end])
+        from = end
+        while syntax.is_digit(syntax.byte_at(text, from)) { from += 1 }
+    }
+    out.push(text[from..])
+    out
+}
 
 /// Takes back the changes behind the errors of `now` that are new, and says so in `notes`, with paths as `here` has
 /// them. Whether there were any: then the project has to be looked at again, and has fewer changes each time.
@@ -147,4 +169,17 @@ test "an error is new when there are more of it than before" {
     assert new_faults([a.clone(), b.clone()], [b.clone()]).len() == 0
     let more = new_faults([a.clone()], [a.clone(), b.clone(), a.clone()])
     assert [f.path.clone() for f in more] == ["b.ts", "a.ts"]
+}
+
+test "the number of a symbol makes no other error" {
+    let one = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.12]: 1; [Symbol.7]: 2; }' is not assignable to type 'A'." }
+    let moved = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.345]: 1; [Symbol.340]: 2; }' is not assignable to type 'A'." }
+    let other = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.12]: 3; [Symbol.7]: 2; }' is not assignable to type 'A'." }
+    let raw = Fault { path: "a.ts", code: 2515, text: "Non-abstract class 'B' does not implement inherited abstract member @@45 from class 'A'." }
+    let raw_moved = Fault { path: "a.ts", code: 2515, text: "Non-abstract class 'B' does not implement inherited abstract member @@43 from class 'A'." }
+    let known = Fault { path: "a.ts", code: 2322, text: "Type '{ [Symbol.iterator]: 1; }' is not assignable to type 'A'." }
+    assert new_faults([one.clone()], [moved]).len() == 0
+    assert new_faults([one.clone()], [other]).len() == 1
+    assert new_faults([raw], [raw_moved]).len() == 0
+    assert without_places(known.text) == known.text && without_places("Type '1' is not 2.") == "Type '1' is not 2."
 }
