@@ -31,7 +31,10 @@ pub fn write_place(d: Derived, own: std.json.Value, job: str, to: str) -> str ne
             ours.children.push(move n)
         }
     }
-    roots[scripts].children.push(move ours)
+    // The first of its name is what `studio_start.luau` finds.
+    let all: Vec<place.Node> = [move ours]
+    all.append_move(std.mem.take(mut roots[scripts].children))
+    roots[scripts].children = move all
     let bytes = place.write_model(to, roots, mut kit) catch { place.Wrong { text } => fail project.Refused { text: "error bloodmoon: cannot make the place for Roblox Studio: $text" } }
     project.put_file(to, bytes)?
     object([(n.0.clone(), text(n.1)) for n in names])
@@ -74,4 +77,34 @@ test "scripts are kept from starting, and modules know their file" {
     assert names == [("ReplicatedStorage.TS.units", "C:/g/out/units.luau")]
     assert n.children[0].property("Disabled") is .Some(.Bool(true))
     assert n.children[1].property("Attributes") is .Some(.Attributes(all)) && all.len() == 1 && all[0].name == "BloodmoonFile"
+}
+
+test "the place of a package has it in ReplicatedStorage, and that of a game is the game" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("place é")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = project.real_path(t.path())
+        let own = std.json.Value.parse("{\"studio_start\":\"start()\",\"studio_run\":\"run()\",\"spec\":\"return 1\"}")?
+        project.put_file("$dir/src/a.spec.luau", std.bytes.of_str("return 2"))?
+        project.put_file("$dir/scripts/Bloodmoon/init.server.luau", std.bytes.of_str("main()"))?
+        let trees = [
+            ("package", "{\"$$path\":\"src\"}", "ReplicatedStorage.package.a.spec"),
+            ("game", "{\"$$className\":\"DataModel\",\"ServerScriptService\":{\"$$path\":\"scripts\"},\"ReplicatedStorage\":{\"TS\":{\"$$path\":\"src\"}}}", "ReplicatedStorage.TS.a.spec")
+        ]
+        for tree in trees {
+            let d = Derived { dir: dir.clone(), config: "", rojo: "$dir/${tree.0}.project.json", home: dir.clone(), routes: .None, kind: "model" }
+            project.put_file(d.rojo, std.bytes.of_str("{\"name\":\"${tree.0}\",\"tree\":${tree.1}}"))?
+            let names = write_place(d, own, "{}", "$dir/${tree.0}.rbxl")?
+            assert names == object([(tree.2.clone(), text("$dir/src/a.spec.luau"))])
+            let kit = place.Kit.new()
+            let roots = place.read_model("$dir/${tree.0}.rbxl", mut kit)?
+            assert position_of(roots, "ReplicatedStorage") < roots.len()
+            let scripts = position_of(roots, "ServerScriptService")
+            assert roots[scripts].property("LoadStringEnabled") is .Some(.Bool(true))
+            // Ours is the first with its name, and is all that starts.
+            assert roots[scripts].children[0].class == "Folder" && [n.name.clone() for n in roots[scripts].children[0].children] == ["studio_run", "spec"]
+            assert roots[scripts].children[0].children[0].property("Disabled") is .None | .Some(.Bool(false))
+            if tree.0 == "game" { assert roots[scripts].children[1].property("Disabled") is .Some(.Bool(true)) }
+        }
+    }
 }

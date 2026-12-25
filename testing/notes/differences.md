@@ -57,4 +57,5 @@ on Roblox. Its test fails with the line, and the others go on.
 - `RunService:IsClient()` is false: a spec runs on the server, also in Play mode.
 - A test that nothing can wake any more fails at its timeout, as nobody can know it before.
 - Modules run through `loadstring`, so `--!native` has no effect.
+- The place is what `rojo build` makes of the project: a property that only `rojo serve` sets, such as the `Position` of a part, is not set.
 - What a spec changes in a service itself, like `Workspace.Gravity`, is still so in the next file.
