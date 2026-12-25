@@ -136,6 +136,10 @@ surprising, Bloodmoon does the same, since its output is defined as roblox-ts's.
 exceptions are a few programs on which roblox-ts crashes or writes Luau that does not load;
 Bloodmoon refuses those.
 
+- To be fixed in 0.1.0-alpha.4: a project that declares another version of a method which a package already declares (its own
+  `WaitForChild` in `interface Instance`, for example) may get that version where roblox-ts takes the package's. An
+  error may be missing, and in rare cases the Luau differs. Until then, leave such a version out and cast at the call.
+  Names that the package does not have are not touched by it.
 - To be fixed: in a `.d.ts` file, a union nobody wrote can have its members in another order.
   TypeScript puts them in the order it first met each type anywhere in the program, and Bloodmoon
   still meets a few at another moment, mostly those of the `@rbxts/types` library. The members are
