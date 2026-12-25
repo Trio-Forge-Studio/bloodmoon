@@ -293,8 +293,9 @@ Other differences:
 
 Those of [ESLint](https://github.com/eslint/eslint) 10.17.0,
 [typescript-eslint](https://github.com/typescript-eslint/typescript-eslint) 8.77.0,
-[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1 and
-[eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 that are here,
+[eslint-plugin-unused-imports](https://github.com/sweepline/eslint-plugin-unused-imports) 4.4.1,
+[eslint-plugin-simple-import-sort](https://github.com/lydell/eslint-plugin-simple-import-sort) 14.0.0 and
+[eslint-plugin-react-hooks](https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks) 7.1.1 that are here,
 held to the real ones in the same way. What these only suggest in an editor is no fix, and is not shown.
 
 | Rule | Usually | Types | Fix | Options |
@@ -391,6 +392,7 @@ held to the real ones in the same way. What these only suggest in an editor is n
 | `prefer-rest-params` | error | | | |
 | `prefer-spread` | error | | | |
 | `preserve-caught-error` | error | | | `errorClassNames`, `requireCatchParameter` |
+| `react-hooks/rules-of-hooks` | off | | | see below |
 | `require-yield` | error | | | |
 | `simple-import-sort/exports` | off | | yes | |
 | `simple-import-sort/imports` | off | | yes | `groups` |
@@ -449,6 +451,31 @@ compared with something else. Only `requireDefaultForNonUnion` asks for a `defau
 
 Where a text names a union, such as `1 | "a"`, its members may stand in another order here. TypeScript puts them in the
 order in which it first met them. The compiler reads a whole file, and ESLint asks for one type after another.
+
+## Hooks of React
+
+`react-hooks/rules-of-hooks` finds a hook that not every rendering calls: in a condition, behind an early `return`, in a
+loop or in a callback, and one that is called outside of a component. It goes by names, as the real one does: `useState` and
+`React.useState` are hooks, and a function is a component when its name begins with a capital letter or when it is given to
+`memo` or `forwardRef`. It works for `@rbxts/react`, and for `@rbxts/roact` with `@rbxts/roact-hooked` or
+`@rbxts/roact-hooks`. Of hooks that a component gets as a parameter, as in `hooks.useState(0)`, it says nothing.
+
+What it says is not the same as the real rule in these places, because the real one is made for React in a browser:
+
+- What is imported from `@rbxts/matter`, `@rbxts/matter-hooks` or `@rbxts/fabric` is no hook of React. `useEvent` of Matter
+  is made to be called in a system, also in a loop.
+- In a file `*.story.ts` or `*.story.tsx`, the function `story` of an object is a component. UI Labs makes an element of it.
+- `Roact.memo` and `Roact.forwardRef` count too when `Roact` is the import of `@rbxts/react` or `@rbxts/roact`. The real one
+  only knows the name `React`.
+- `use` and `useEffectEvent` get no checks of their own, as `@rbxts/react` has neither, and `use(x)` is no hook. The option
+  `additionalHooks`, which is for `useEffectEvent`, is refused.
+- A hook that can never be reached is not called conditional. The real one may or may not say so, by how the function looks
+  before it.
+- In a function with many ways through it, the real one now and then calls a hook in a loop conditional, or says nothing of
+  it, because it counts ways and forgets some. And the question whether you called a hook after an early return may stand
+  at another hook than there.
+
+Like the real one it says nothing of `while (useA())` and of a hook behind `if (a) throw b`.
 
 ## Where the real rule is wrong for Roblox
 
