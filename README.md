@@ -366,7 +366,7 @@ build, then memory.
   9 runs: two 0.81 / 1.21 / 1.27 (219 → 279 MiB); watch mode, 8 runs: 0.80 / 1.13 / 1.29 (261 → 336 MiB). Medium, 11 full builds: two
   0.85 / 1.49 / 1.22. So two groups for large programs only: #463, a draft. The size where they begin to pay is not measured.
 - **Never compare seconds of two series on a rented machine.** The same program (3871d9f7) took 6.16 s for a full build of large in the
-  night and 2.64 s the next morning, with the same load beside it. In one series, in turns, the ratios hold: two groups
+  night and 2.64 s the next morning; other programs ran beside it both times, and what slowed the machine is not known. In one series, in turns, the ratios hold: two groups
   0.77 / 1.11 then, 0.74 / 1.07 on af283052 (4 builds each). Keep a fixed program in every series as a check.
 - How glibc hands out memory, set by environment from the start of the program, full builds of large on af283052, 6 of each in turns with the
   usual setting, **a busy machine (load 3 to 12): a first direction, the CPU is only a hint**:
