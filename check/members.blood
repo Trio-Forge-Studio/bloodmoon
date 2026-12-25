@@ -151,7 +151,8 @@ pub fn Checker.list_members(mut c: Checker, a: syntax.Ast, sym: u32) -> u64 {
                 _ => { continue }
             }
             let known = c.key_of(a, key)
-            c.closed_name(a, key, if a.nodes[d].data is .Interface { .. } { 1169 } else { 1170 })
+            // TypeScript asks nothing of the name of an accessor here.
+            if !(a.nodes[m].data is .MAccessor { .. }) { c.closed_name(a, key, if a.nodes[d].data is .Interface { .. } { 1169 } else { 1170 }) }
             let .Some(named) = known else {
                 if a.nodes[key].data is .Computed(_) {
                     c.key_kind(a, key)
@@ -319,6 +320,20 @@ pub fn Checker.bases_of(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>)
     c.subst_all(a, held, c.formal(a, sym), args)
 }
 
+/// The same, while the members of `self_ty` are collected, which has these bases itself or through
+/// others: `class A extends Model<keyof A>` asks for its own members to know what `Model` holds.
+/// As in TypeScript, it has only those written in it then.
+pub fn Checker.bases_for(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<u32> {
+    if c.ops.climbs.contains(self_ty) {
+        c.ops.looped += 1
+        return []
+    }
+    c.ops.climbs.push(self_ty)
+    let out = c.bases_of(a, sym, args)
+    c.ops.climbs.truncate(c.ops.climbs.len() - 1)
+    out
+}
+
 /// What the interfaces declared as `sym` extend, before their arguments are known.
 pub fn Checker.listed_bases(mut c: Checker, a: syntax.Ast, sym: u32) -> Vec<u32> {
     if c.ops.listed.lookup(sym) is .Some(known) { return known.clone() }
@@ -481,6 +496,12 @@ priv fn Checker.stands_for(mut c: Checker, a: syntax.Ast, ty: u32) -> u32 {
     if c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } { c.base_bound(a, ty) ?? ty } else { c.apparent(a, ty) }
 }
 
+/// Whether the part `ty` of a union waits for a type parameter and can be nothing at all, as
+/// `Extract<5, T>` where `T` is text: a member of the union is not asked of it.
+pub fn Checker.is_nothing(mut c: Checker, a: syntax.Ast, ty: u32) -> bool {
+    c.t.kinds[ty] is .Param { .. } | .Access { .. } | .Cond { .. } && c.base_bound(a, ty) is .Some(b) && b == NEVER
+}
+
 /// The property `name` of `ty`, which is not nullish.
 pub fn Checker.prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.prop_for(a, ty, name, ty) }
 
@@ -498,7 +519,7 @@ pub fn Checker.prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_
                 let raw = c.member_slot(a, sym, i)
                 return .Some(c.slot_prop(m, i, c.placed_member(a, c.ops.members[m].slots[i].decls[0], raw, sym, args, self_ty)))
             }
-            for base in c.bases_of(a, sym, args) {
+            for base in c.bases_for(a, sym, args, self_ty) {
                 if c.prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
             }
             .None
@@ -554,7 +575,7 @@ pub fn is_open(a: syntax.Ast, decl: u32) -> bool {
 pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, typed: bool) -> Vec<Prop> {
     let kind = c.t.kinds[ty].clone()
     match kind {
-        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => if typed { c.members_of(a, sym, args, self_ty) } else { c.member_heads(a, sym, args) }
+        .Ref { sym, args, .. } if c.b.syms[sym].kind is .Class => if typed { c.members_of(a, sym, args, self_ty) } else { c.member_heads(a, sym, args, self_ty) }
         .ClassOf { sym, args, .. } => if typed { c.statics_of(a, sym, args) } else { c.static_heads(a, sym) }
         .Ref { sym, args, .. } => {
             let m = c.list_members(a, sym)
@@ -570,7 +591,7 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
                 let _ = seen.insert(p.name.clone())
                 out.push(move p)
             }
-            for base in c.bases_of(a, sym, args) {
+            for base in c.bases_for(a, sym, args, self_ty) {
                 for p in c.gather(a, base, self_ty, typed) {
                     if seen.insert(p.name.clone()) { out.push(p.clone()) }
                 }
@@ -630,12 +651,12 @@ pub fn Checker.gather(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32, type
 }
 
 /// The properties of an instance of a class, without their types.
-priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>) -> Vec<Prop> {
+priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<u32>, self_ty: u32) -> Vec<Prop> {
     let out = c.t.shapes[c.own_shape(a, sym)].props.clone()
     let seen: Set<str> = Set.new()
     for p in out { let _ = seen.insert(p.name.clone()) }
-    for base in c.bases_of(a, sym, args) {
-        for p in c.gather(a, base, base, false) {
+    for base in c.bases_for(a, sym, args, self_ty) {
+        for p in c.gather(a, base, self_ty, false) {
             if seen.insert(p.name.clone()) { out.push(p.clone()) }
         }
     }
@@ -643,15 +664,17 @@ priv fn Checker.member_heads(mut c: Checker, a: syntax.Ast, sym: u32, args: Vec<
 }
 
 /// The property `name` of `ty` without its type.
-pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> {
+pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Option<Prop> { c.has_prop_for(a, ty, name, ty) }
+
+priv fn Checker.has_prop_for(mut c: Checker, a: syntax.Ast, ty: u32, name: str, self_ty: u32) -> Option<Prop> {
     let kind = c.t.kinds[ty].clone()
-    if c.no_infer_of(ty) is .Some(inner) { return c.has_prop(a, inner, name) }
+    if c.no_infer_of(ty) is .Some(inner) { return c.has_prop_for(a, inner, name, self_ty) }
     match kind {
         .Ref { sym, args, .. } if !(c.b.syms[sym].kind is .Class) => {
             let m = c.list_members(a, sym)
             if c.ops.members[m].at.lookup(name) is .Some(i) { return .Some(c.slot_prop(m, i, UNKNOWN)) }
-            for base in c.bases_of(a, sym, args) {
-                if c.has_prop(a, base, name) is .Some(p) { return .Some(p) }
+            for base in c.bases_for(a, sym, args, self_ty) {
+                if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
             }
             .None
         }
@@ -660,8 +683,8 @@ pub fn Checker.has_prop(mut c: Checker, a: syntax.Ast, ty: u32, name: str) -> Op
             for p in c.t.shapes[c.own_shape(a, sym)].props {
                 if p.name == name { return .Some(Prop { lazy: false, ..p.clone() }) }
             }
-            for base in c.bases_of(a, sym, args) {
-                if c.has_prop(a, base, name) is .Some(p) { return .Some(p) }
+            for base in c.bases_for(a, sym, args, self_ty) {
+                if c.has_prop_for(a, base, name, self_ty) is .Some(p) { return .Some(p) }
             }
             .None
         }
@@ -715,7 +738,7 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
         .Ref { sym, args, .. } => {
             let out: Vec<u32> = []
             for s in c.own_sigs(a, sym, news) { out.push(c.placed_sig(a, s, sym, args, self_ty)) }
-            for base in c.bases_of(a, sym, args) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
+            for base in c.bases_for(a, sym, args, self_ty) { out.append_copy(c.sigs_of(a, base, news, self_ty)) }
             out
         }
         .Union(items) => {
@@ -745,7 +768,9 @@ priv fn Checker.sigs_of(mut c: Checker, a: syntax.Ast, ty: u32, news: bool, self
 }
 
 /// The index signatures of `ty`.
-pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> {
+pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> { c.indexes_for(a, ty, ty) }
+
+priv fn Checker.indexes_for(mut c: Checker, a: syntax.Ast, ty: u32, self_ty: u32) -> Vec<Index> {
     let kind = c.t.kinds[ty].clone()
     match kind {
         .Object(shape) => shape_indexes(c.t.shapes[shape])
@@ -753,8 +778,8 @@ pub fn Checker.indexes_of(mut c: Checker, a: syntax.Ast, ty: u32) -> Vec<Index> 
             let out: Vec<Index> = []
             let own = if c.b.syms[sym].kind is .Class { c.class_indexes(a, sym, false) } else { c.own_indexes(a, sym) }
             for i in own { out.push(Index { key: i.key, ty: c.placed(a, i.ty, sym, args, ty), readonly: i.readonly, label: i.label }) }
-            for base in c.bases_of(a, sym, args) {
-                for i in c.indexes_of(a, base) {
+            for base in c.bases_for(a, sym, args, self_ty) {
+                for i in c.indexes_for(a, base, self_ty) {
                     if !out.any({ o => o.key == i.key }) { out.push(i) }
                 }
             }

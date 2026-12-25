@@ -21,6 +21,9 @@
 - `bloodmoon lint --fix` no longer takes its fixes back over a type error that was there before and whose text shows a symbol
   by a number, as in `[Symbol.123]`. The fixes move that number, so the error looked like a new one.
 - With `declaration`, the members of a union come in roblox-ts's order in more places.
+- The type checks are closer to TypeScript's for conditional types, mapped types and types that lead back to themselves. Some
+  correct programs that were refused compile now, such as a class whose base asks for the names of its own members. Some wrong
+  ones are refused, as by roblox-ts: two uses of a generic alias whose arguments do not fit, or a type that cannot be a key.
 - Types are read when something asks for them. Some small projects build in half the processor time or less, and most of the
   others in about the same as before.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
