@@ -9,7 +9,8 @@ pub struct Program {
     pub turns: Vec<u64> = []
     /// What is wrong already.
     pub problems: Problems = Problems {}
-    /// By file and module name, with a line break between: the path the module was found at.
+    /// By file and module name, with a line break between: the path the module was found at, where
+    /// that is not the one it goes by. [[found_at]] knows the others.
     pub shown: Map<str, str> = Map.new()
     /// By file: the string that asks for it first.
     pub asked: Map<str, u32> = Map.new()
@@ -23,6 +24,12 @@ pub struct Program {
     pub kept: Map<str, syntax.Ast> = Map.new()
     /// By file that a transformer changed: where its text comes from, when declarations have maps.
     pub origins: Map<str, Origin> = Map.new()
+}
+
+/// The path that file `at` of `a` finds the module `name` at. `shown` is that of the program.
+pub fn found_at(a: syntax.Ast, shown: Map<str, str>, at: u64, name: str) -> Option<str> {
+    if shown.len() > 0 && shown.lookup("${a.files[at].path}\n$name") is .Some(path) { return .Some(path) }
+    if a.files[at].links.lookup(name) is .Some(to) { .Some(a.files[to.to_u64()].path.clone()) } else { .None }
 }
 
 priv struct Reader {
@@ -116,8 +123,9 @@ pub fn read_program(c: Config, mut finder: Finder, move shared: syntax.Ast, move
     let asked: Map<str, u32> = Map.new()
     for l in r.links {
         let at = r.index.lookup(l.from) ?? 0
-        if r.index.lookup(l.to.real) is .Some(to) { r.ast.files[at].links.insert(l.name.clone(), to) }
-        shown.insert("${l.from}\n${l.name}", l.to.shown.clone())
+        let to = r.index.lookup(l.to.real)
+        if to is .Some(place) { r.ast.files[at].links.insert(l.name.clone(), place) }
+        if to is .None || l.to.shown != l.to.real { shown.insert("${l.from}\n${l.name}", l.to.shown.clone()) }
         if asked.contains(l.to.real) { continue }
         for s in r.ast.specs(at.to_u64()) {
             if r.ast.spec_text(s) != l.name { continue }
