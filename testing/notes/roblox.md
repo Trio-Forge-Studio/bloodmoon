@@ -95,6 +95,18 @@ On 24 December 2026, on Windows, with `studio/try.ps1`. What it said is in `stud
 - The output begins with the source of the script, so a mark that ends the run must not stand in the source as it is printed.
 - Studio takes up to 20 s to close by itself.
 
+## What React asks of Roblox
+
+Read on 25 December 2026. `@rbxts/react` 17.3.13 makes its tags from `ReflectionService:GetClasses()`.
+
+- **By default it gives a part of the classes:** those "accessible" to the script that asks. The filter's `Security` is
+  `SecurityCapabilities.fromCurrent()` when it is left out, `IsA` is `nil` and `ExcludeDisplay` is `false` [[24]].
+- Classes that cannot be made are in it: such a one only has no `Permits.New` [[24]].
+- The documentation tells of no order, and not which classes an ordinary script does not see. So the stand-in gives all it
+  knows, in the order of the alphabet, with nothing but `Name`.
+- `os.clock` counts "since an arbitrary baseline" [[25]], `elapsedTime` since Roblox was started [[26]]. Libraries take it for a large
+  number: `debounce` of `@rbxts/set-timeout` begins with a last call at 0.
+
 ## Road 2: Open Cloud (decided against)
 
 **Luau Execution** (stable) runs one script in a new server, which then ends [[1]]:
@@ -190,3 +202,6 @@ known fault strike? The cloud waits for answers on physics in Team Test servers 
 [21]: https://create.roblox.com/docs/cloud/guides/usage-place-publishing.md
 [22]: https://create.roblox.com/docs/cloud-services/data-stores.md
 [23]: https://jestjs.io/docs/configuration#testenvironment-string
+[24]: https://create.roblox.com/docs/reference/engine/classes/ReflectionService.md
+[25]: https://create.roblox.com/docs/reference/engine/libraries/os.md
+[26]: https://create.roblox.com/docs/reference/engine/globals/RobloxGlobals.md
