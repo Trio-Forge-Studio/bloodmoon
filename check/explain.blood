@@ -346,6 +346,7 @@ priv fn Checker.tell_inside(mut c: Checker, a: syntax.Ast, mut say: Say, given: 
     if target is .Keyof(of) {
         // By what the type is bounded by, whose keys are listed one by one.
         if source is .Keyof(_) { return }
+        if c.t.kinds[of] is .Union(items) { return c.tell(a, mut say, from, c.shared_keys(a, items.clone()), 2322) }
         if c.limit_of(a, of) is .Some(limit) && limit != of && limit != UNKNOWN {
             // `S extends { [K in keyof S]: string }` has the keys of `S`.
             let keys = c.keyof_now(a, limit)
@@ -719,8 +720,15 @@ priv fn Checker.param_name(c: Checker, sig: u32, i: u64) -> str {
 priv fn Checker.tell_index(mut c: Checker, a: syntax.Ast, mut say: Say, from: u32, to: u32) {
     let wanted = c.indexes_of(a, to)
     let by_text = wanted.any { i => i.key == STR }
+    // What a mapped type gives for whatever keys it will have.
+    let any_key: Option<u32> = .None
+    if by_text && c.t.kinds[from] is .Mapped { node, .. } && c.is_generic_mapped(a, from) { any_key = c.mapped_at(a, from, c.map_root(a, node).key) }
     for want in wanted {
         if by_text && c.t.is_any(want.ty) { continue }
+        if any_key is .Some(given) {
+            if c.fits_told(a, given, want.ty) { continue }
+            return c.tell(a, mut say, given, want.ty, 2322)
+        }
         let key = c.shown_near(a, want.key)
         if c.index_for(a, from, want.key) is .Some(mine) {
             if c.fits_told(a, mine.ty, want.ty) { continue }

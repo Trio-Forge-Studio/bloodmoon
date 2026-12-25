@@ -22,3 +22,13 @@ type Deep<T, N extends number, D extends 1[] = []> = N extends D["length" & keyo
 function f<K extends { a: N }, N = 1>(k?: K): N { throw k; }⏎const x: 0 = f<{ a: 2 }>();
 type O = { get [someText + "x"](): string; readonly [otherText + "x"]: 1 };⏎declare const someText: string, otherText: string;
 interface O { get [someText + "x"](): string; [otherText + "x"](): 1 }⏎declare const someText: string, otherText: string;
+function f<S extends Record<string, string>>(o: Record<keyof S | "knownName", number>, p: S) { o.knowName = 3; p.other = "x"; }
+class A { private a = 1; } class B { private a = ""; b = 1; }⏎type X<T extends A> = [T["a"], (T | B)["a"], (T | B)["b"]];⏎type Y<T extends A | B> = T["a"];⏎type Z<T extends A & { c: 1 }> = T["a"];
+type G<T> = T extends { a: [infer U] } ? U : { b: T };⏎function f<T>(o: { a: 1 }) { const x: G<T> = o; const y: [T] extends [[infer U]] ? U : { b: number } = o; }
+type G<T extends 1 | 2> = { v: T } & ({ v: 1; a: string } | { v: 2; b: string });⏎function f<T extends 1 | 2>(k: keyof G<T>, g: G<T>) { k = "v"; k = "a"; const t: "v" = k; }⏎const x: keyof G<1> = 0;
+type G<T> = { v: T } & ({ v: number; a: string } | { v: string; b: string });⏎function f<T>(k: keyof G<T>) { const t: 0 = k; }
+type G<T> = { v: T[] } & ({ v: 1[]; a: string } | { v: 2[]; b: string });⏎function f<T>(k: keyof G<T>) { const t: 0 = k; }
+type G<T> = { v: T | "x" } & ({ v: 1; a: string } | { v: 2; b: string });⏎function f<T>(k: keyof G<T>) { const t: 0 = k; }
+function f<T, U, K extends string>(x: { [key: string]: T }, y: Record<K, U>) { x = y; }
+type G<T> = T extends { a: [infer U extends string, infer V] } ? [U, V] : { b: T };⏎function f<T>(o: { a: 1 }) { const x: 0 = undefined! as T extends { a: infer U extends string } ? U : { b: T }; }
+declare const f: (hdr: string) => `${string}:\t${number}\r\n`;⏎f("x").foo;
