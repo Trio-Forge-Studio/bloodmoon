@@ -1,3 +1,4 @@
+// Translated from TypeScript's parser.ts and checker.ts (Apache 2.0, (c) Microsoft), and changed.
 namespace syntax
 
 /// Whether `import` here opens a statement rather than `import(...)`.
@@ -146,7 +147,7 @@ pub fn Parser.export_default(mut p: Parser, from: u64, move decorators: Vec<u32>
     }
     let declares = p.at_word("function") || (p.at_word("interface") && p.peek(1) is .Word && !p.toks[p.pos + 1].newline)
     if declares { return p.declaration(from, mods)? }
-    if p.at_word("class") || (p.at_word("abstract") && p.peek_word(1, "class")) { return p.class_like(from, move decorators, mods, false)? }
+    if p.at_class() { return p.class_like(from, move decorators, mods, false)? }
     let expr = p.assign()?
     p.end_statement()
     p.finish(from, .ExportDefault(expr))
@@ -196,20 +197,31 @@ pub fn Ast.specs(a: Ast, at: u64) -> Vec<u32> {
             if a.spec_of(inner) is .Some(spec) && !is_place(a.spec_text(spec)) { out.push(spec) }
         }
     }
+    // Those in the code itself come as they are written, `import("a").T<import("b").U>` too.
+    let inside: Vec<u32> = []
     for id in a.files[at].first..a.files[at].root {
         match a.nodes[id].data {
             .ImportCall(args) => {
-                if args.len() > 0 && a.nodes[args[0]].data is .Str(_) { out.push(args[0]) }
+                if args.len() > 0 && a.nodes[args[0]].data is .Str(_) { inside.push(args[0]) }
             }
-            .TImport { path, .. } => out.push(path)
+            .TImport { path, .. } => inside.push(path)
             _ => {}
         }
     }
+    inside.sort_by { x, y => a.nodes[x].start.cmp(a.nodes[y].start) }
+    out.append_move(move inside)
     // What a module adds to others comes last.
-    if a.files[at].origin is .Module | .Package {
-        for s in a.children(a.files[at].root) {
-            if a.nodes[s].data is .Namespace { name, .. } && a.nodes[name].data is .Str(_) { out.push(name) }
-        }
+    out.append_move(a.additions(at))
+    out
+}
+
+/// The names of the modules that file `at`, a module itself, adds to with `declare module "x"`. It has to
+/// be left whole to say so. These alone bring no file into the program.
+pub fn Ast.additions(a: Ast, at: u64) -> Vec<u32> {
+    if a.is_left(at) || !(a.files[at].origin is .Module | .Package) { return [] }
+    let out: Vec<u32> = []
+    for s in a.children(a.files[at].root) {
+        if a.nodes[s].data is .Namespace { name, .. } && a.nodes[name].data is .Str(_) { out.push(name) }
     }
     out
 }
@@ -287,4 +299,6 @@ test "every export parses" {
 test "the files a file asks for are listed" {
     let a = parse_file(Ast.new(), "t.ts", "import('z'); import 'a'; export * from 'b'; export { x } from 'c'; import y = require('d');")?
     assert std.text.join([a.spec_text(s) for s in a.specs(0)], " ") == "a b c d z"
+    let b = parse_file(Ast.new(), "t.ts", "import('z'); type T = import('y').A<import('x').B>; import 'a'; declare module 'c' {}")?
+    assert std.text.join([b.spec_text(s) for s in b.specs(0)], " ") == "a z y x c" && b.additions(0).len() == 1
 }

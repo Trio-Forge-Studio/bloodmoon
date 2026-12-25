@@ -33,7 +33,7 @@ type A1 = { v: A1["v"] };
 type A2<T> = T extends string ? A2<T> : A2<T>[];
 type A3 = A4 | undefined; type A4 = [A3];
 type A5 = typeof v5; declare const v5: A5[];
-type A6 = ReturnType<typeof f6>; declare function f6(): A6; // missed: the return type is read before anything asks for it
+type A6 = ReturnType<typeof f6>; declare function f6(): A6;
 type A7 = { [K in "a"]: A7 };
 type A8 = Array<A8[number]>; // differs: the index is refused in place of the arguments
 type A9 = Partial<A9>;

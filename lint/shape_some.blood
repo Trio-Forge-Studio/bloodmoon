@@ -1,0 +1,180 @@
+namespace lint
+
+// Lists whose items can be in any order: the members of a class or an object, what a class implements, and decorators.
+// An item with a hole fits many, so the first that it fits may be the one that another item needs.
+
+/// One item of a pattern's list.
+priv struct Sought {
+    want: u32
+    /// The holes in it.
+    holes: Vec<u64>
+    /// Which items of the code it fits, by their place in the list.
+    places: Vec<u64>
+}
+
+/// Whether each of `wants` has one of `given` that fits it, in any order. Others may be there when there is a
+/// `$$$`, or when the list `is_open`.
+pub fn Shape.fit_some(s: Shape, a: syntax.Ast, wants: Vec<u32>, given: Vec<u32>, is_open: bool, mut f: Fit) -> bool {
+    let items: Vec<u32> = []
+    for w in wants { if s.marks[w] != Mark.Rest { items.push(w) } }
+    let has_more = given.len() > items.len()
+    if items.len() > given.len() || (has_more && !is_open && items.len() == wants.len()) { return false }
+    let found = s.first_of_each(a, items, given, f)
+    if found is .None { found = s.some_of_each(a, items, given, f) }
+    let .Some(now) = found else { return false }
+    f = now.copied()
+    if has_more { f.loose = true }
+    true
+}
+
+priv fn Fit.copied(f: Fit) -> Fit { Fit { held: f.held.clone(), rest: f.rest, loose: f.loose } }
+
+/// How the pattern fits when each item takes the first of `given` that is left and fits it.
+priv fn Shape.first_of_each(s: Shape, a: syntax.Ast, items: Vec<u32>, given: Vec<u32>, f: Fit) -> Option<Fit> {
+    let out = f.copied()
+    let taken: Vec<u32> = []
+    for w in items {
+        let is_found = for id in given {
+            if taken.contains(id) { continue }
+            let now = out.copied()
+            if !s.fit(a, w, id, mut now) { continue }
+            out = move now
+            taken.push(id)
+            break true
+        } else { false }
+        if !is_found { return .None }
+    }
+    .Some(move out)
+}
+
+/// The same when that leads nowhere: each item takes the first that leaves one for all behind it. It is as if every way
+/// had been tried in turn, but only items that share a hole are tried so.
+priv fn Shape.some_of_each(s: Shape, a: syntax.Ast, items: Vec<u32>, given: Vec<u32>, f: Fit) -> Option<Fit> {
+    let left: Vec<Sought> = []
+    for w in items {
+        let places: Vec<u64> = []
+        for p in 0..given.len() {
+            let now = f.copied()
+            if s.fit(a, w, given[p], mut now) { places.push(p) }
+        }
+        if places.len() == 0 { return .None }
+        left.push(Sought { want: w, holes: s.holes_in(w), places: move places })
+    }
+    // Items that have nothing to do with each other are not tried together if some of them cannot fit at all.
+    for group in hole_groups(left, f) { if !s.can_all(a, group, given, f) { return .None } }
+    if !s.can_all(a, left, given, f) { return .None }
+    let out = f.copied()
+    while left.len() > 0 {
+        let is_found = for p in left[0].places {
+            let now = out.copied()
+            if !s.fit(a, left[0].want, given[p], mut now) { continue }
+            let others = s.others(a, left, 0, p, given, now)
+            if !s.can_all(a, others, given, now) { continue }
+            out = move now
+            left = move others
+            break true
+        } else { false }
+        if !is_found { return .None }
+    }
+    .Some(move out)
+}
+
+/// Whether all of `left` can have an item of their own.
+priv fn Shape.can_all(s: Shape, a: syntax.Ast, left: Vec<Sought>, given: Vec<u32>, f: Fit) -> bool {
+    if !have_own(left, given.len()) { return false }
+    // Without a hole in common, that was all there is to ask.
+    let at: Option<u64> = .None
+    for i in 0..left.len() {
+        if !shares_hole(left, i, f) { continue }
+        if at is .Some(best) && left[best].places.len() <= left[i].places.len() { continue }
+        at = .Some(i)
+    }
+    let .Some(i) = at else { return true }
+    for p in left[i].places {
+        let now = f.copied()
+        if s.fit(a, left[i].want, given[p], mut now) && s.can_all(a, s.others(a, left, i, p, given, now), given, now) { return true }
+    }
+    false
+}
+
+/// All of `left` but number `i`, once that has taken the place `p` and its holes stand for what `f` says. It ends with the
+/// first that has no place left.
+priv fn Shape.others(s: Shape, a: syntax.Ast, left: Vec<Sought>, i: u64, p: u64, given: Vec<u32>, f: Fit) -> Vec<Sought> {
+    let out: Vec<Sought> = []
+    for k in 0..left.len() {
+        if k == i { continue }
+        let asks = left[k].holes.any({ h => left[i].holes.contains(h) })
+        let places: Vec<u64> = []
+        for q in left[k].places {
+            if q == p { continue }
+            let now = f.copied()
+            if !asks || s.fit(a, left[k].want, given[q], mut now) { places.push(q) }
+        }
+        let is_lost = places.len() == 0
+        out.push(Sought { want: left[k].want, holes: left[k].holes.clone(), places: move places })
+        // That is enough to know that it leads nowhere.
+        if is_lost { break }
+    }
+    out
+}
+
+/// The holes in the node `id` of the pattern.
+priv fn Shape.holes_in(s: Shape, id: u32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let left: Vec<u32> = [id]
+    while (try left.pop()).ok() is .Some(at) {
+        if s.marks[at] is .Hole(h) { if !out.contains(h) { out.push(h) } }
+        s.a.add_children(at, mut left)
+    }
+    out
+}
+
+/// Whether number `i` has a hole that another of `left` has too, and that stands for nothing yet.
+priv fn shares_hole(left: Vec<Sought>, i: u64, f: Fit) -> bool {
+    for k in 0..left.len() { if k != i && have_hole(left[i], left[k], f) { return true } }
+    false
+}
+
+priv fn have_hole(x: Sought, y: Sought, f: Fit) -> bool { x.holes.any({ h => f.held[h] is .None && y.holes.contains(h) }) }
+
+/// Those of `left` that share holes, together, straight or through others.
+priv fn hole_groups(left: Vec<Sought>, f: Fit) -> Vec<Vec<Sought>> {
+    let out: Vec<Vec<Sought>> = []
+    for one in left {
+        let mine: Vec<Sought> = [one.clone()]
+        let apart: Vec<Vec<Sought>> = []
+        for group in out {
+            if !group.any({ other => have_hole(one, other, f) }) {
+                apart.push(group.clone())
+                continue
+            }
+            for other in group { mine.push(other.clone()) }
+        }
+        apart.push(move mine)
+        out = move apart
+    }
+    out
+}
+
+/// Whether each of `left` can have a place of its own, of `count`, when holes are no matter.
+priv fn have_own(left: Vec<Sought>, count: u64) -> bool {
+    let owners: Vec<Option<u64>> = Vec.filled(count, .None)
+    for i in 0..left.len() {
+        let seen: Vec<bool> = Vec.filled(count, false)
+        if !find_own(left, i, mut seen, mut owners) { return false }
+    }
+    true
+}
+
+/// Gives number `i` a place, for which others may move to another one of theirs.
+priv fn find_own(left: Vec<Sought>, i: u64, mut seen: Vec<bool>, mut owners: Vec<Option<u64>>) -> bool {
+    for p in left[i].places {
+        if seen[p] { continue }
+        seen[p] = true
+        let is_free = if owners[p] is .Some(owner) { find_own(left, owner, mut seen, mut owners) } else { true }
+        if !is_free { continue }
+        owners[p] = .Some(i)
+        return true
+    }
+    false
+}
