@@ -664,64 +664,50 @@ priv fn Writer.property_alone(mut w: Writer, a: syntax.Ast, p: check.Prop) {
 priv fn free_key(name: str) -> str {
     if is_word(name) { return name.clone() }
     if check.is_numeric(name) { return if name.starts_with("-") { "[$name]" } else { name.clone() } }
-    quoted(name, false)
+    quoted(name, true)
+}
+
+/// The name of a property whose source has it in quotes.
+priv fn string_key(name: str, single: bool) -> str {
+    if is_word(name) { return name.clone() }
+    let text = quoted(name, true)
+    if !single { return text }
+    let inner = text[1..text.len() - 1].clone().replace("\\\"", "\"").replace("'", "\\'")
+    "'$inner'"
 }
 
 /// The name of a property that a type nobody wrote has.
 priv fn Writer.made_key(mut w: Writer, a: syntax.Ast, p: check.Prop) -> str {
     let key = match a.nodes[p.decl].data {
-        .Prop { key, .. } | .MethodDef { key, .. } | .MField { key, .. } | .MMethod { key, .. } | .CField { key, .. } | .CMethod { key, .. } | .Accessor { key, .. } => key
-        .PatItem { .. } => { return if is_word(p.name) || check.is_numeric(p.name) { p.name.clone() } else { quoted(p.name, false) } }
-        _ if p.decl == 0 => { return free_key(p.name) }
-        .Index { index, .. } if !is_word(p.name) && a.text(index).starts_with("'") => {
-            if p.name.contains("'") || a.text(index) != "'${p.name}'" { w.refuse("the name of a property has escapes") }
-            return "'${p.name}'"
+        .MethodDef { key, .. } | .MMethod { key, .. } | .CMethod { key, .. } => {
+            // Without quotes it would be a signature to call with `new`.
+            if p.name == "new" && !p.mapped && !p.copied { return "\"new\"" }
+            key
         }
-        .Member { .. } | .Index { .. } => { return free_key(p.name) }
-        _ => { return p.name.clone() }
+        .Prop { key, .. } | .MField { key, .. } | .CField { key, .. } | .Accessor { key, .. } => key
+        .Index { index, .. } => { return if w.c.t.is_stringy(w.c.node_ty[index]) { string_key(p.name, a.text(index).starts_with("'")) } else { free_key(p.name) } }
+        .PatItem { .. } | .Member { .. } => { return free_key(p.name) }
+        _ => { return if p.decl == 0 { free_key(p.name) } else { p.name.clone() } }
     }
     match a.nodes[key].data {
         .Ident(name) => name.clone()
         .Num(text) => syntax.plain_number(text)
-        .Str(raw) => {
-            let value = check.cooked(raw)
-            if is_word(value) { return value }
-            if a.text(key).starts_with("'") {
-                if value.contains("'") || value != raw { w.refuse("the name of a property has escapes") }
-                return "'$value'"
-            }
-            quoted(value, false)
-        }
-        .Computed(expr) if is_entity(a, expr) => {
+        .Str(raw) => string_key(check.cooked(raw), a.text(key).starts_with("'"))
+        .Computed(expr) => {
             let ty = w.c.expr(a, expr, .None)
-            match w.c.t.kinds[ty].clone() {
-                .StrLit { value, .. } => if is_word(value) { value.clone() } else { quoted(value, false) }
-                .NumLit { text, .. } if !text.starts_with("-") => text.clone()
-                .UniqueSym { .. } => {
-                    if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
-                    w.need_entity(a, expr)
-                    "[${a.text(expr)}]"
-                }
-                _ => {
-                    w.refuse("the name of a property has to be worked out")
-                    p.name.clone()
-                }
+            if w.c.t.kinds[ty] is .UniqueSym { .. } {
+                if a.file_of(key) != w.file { w.refuse("the name of a property is a symbol of another file") }
+                w.need_entity(a, expr)
+                return "[${a.text(expr)}]"
             }
+            if w.c.t.is_stringy(ty) { string_key(p.name, false) } else { free_key(p.name) }
         }
-        _ => {
-            w.refuse("the name of a property has to be worked out")
-            p.name.clone()
-        }
+        _ => p.name.clone()
     }
 }
 
-pub fn is_word(text: str) -> bool {
-    if text == "" || (text.byte(0) >= '0' && text.byte(0) <= '9') { return false }
-    for i in 0..text.len() {
-        if !syntax.is_word_part(text.byte(i)) { return false }
-    }
-    true
-}
+/// Whether a text is a name that needs no quotes.
+pub fn is_word(text: str) -> bool { text != "" && !text.contains("\\") && syntax.name_end(text, 0) == text.len() }
 
 /// Writes the text of a type with one more `undefined`, as the last thing of a property.
 priv fn Writer.and_undefined(mut w: Writer, a: syntax.Ast, id: u32) {
