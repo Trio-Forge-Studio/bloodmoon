@@ -85,7 +85,7 @@ rbxts-rs is ahead, what differs in its Luau, and how far its times ranged; it fo
 
 ## Deploying
 
-Not yet: the owner decides when, and on which domain. `wrangler.jsonc` describes a Worker with
-static assets and no script. When the time comes, set `SITE_URL` to the address while building
-(it makes the social preview's link absolute), add a `routes` entry for the domain, and run
-`npx wrangler deploy`.
+The site is a Worker with static assets and no script, `bloodmoon`, at https://bloodmoon-rbx.dev:
+`wrangler.jsonc` says so. Whoever has the account builds it and runs `npx wrangler deploy` in `site/`.
+A build for another address sets `SITE_URL`, which makes the absolute links, such as that of the
+social preview.
