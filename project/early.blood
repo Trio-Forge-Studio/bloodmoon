@@ -1,0 +1,70 @@
+namespace project
+
+// With several cores the declarations of the packages are read from the moment `tsconfig.json` says
+// which: while the build still lists its files, reads the Rojo project and looks at its last output.
+// It is told what is wrong with them only where it asks for them, so what is wrong before that is
+// still what it says.
+
+/// The declarations of a project's packages, which a task beside the build reads.
+pub struct Early {
+    config: Config
+    options: library.Options
+    /// Whether what they were read from is noted, for another build to use them.
+    is_kept: bool
+    /// What came of it, once.
+    read: std.sync.Channel<Result<Fresh, Refused>>
+}
+
+/// Declarations as they were just read, and what reads more.
+pub struct Fresh {
+    ast: syntax.Ast
+    loader: library.Loader
+    /// What was asked for them. Nothing when they are not to be kept.
+    asked: Option<Vec<Asked>> = .None
+}
+
+/// What to read the packages of the project file at `path` with, before anything else is known of the
+/// project. Nothing when they cannot be read yet, or need not be.
+pub fn early_options(path: str, cmd: Command, held: Held) -> Option<(Config, library.Options)> needs { std.sys.Fs } {
+    if held.given is .Some(_) || held.has_library() { return .None }
+    let all = layers(path, []) catch { Refused { .. } => { return .None } }
+    let options = options_of(all.own, cmd.given) catch { Refused { .. } => { return .None } }
+    if options.hands() == 1 || all.problems.len() > 0 { return .None }
+    let c = Config { path: path.clone(), dir: rojo.parent(path), options: all.options.clone() }
+    // Those it refers to are built first, and it can read what they write.
+    let top = read_json(path) catch { Refused { .. } => { return .None } }
+    if top.get_view("references") is .Some(_) { return .None }
+    let .Some(about) = find_up(c.dir, "package.json") else { return .None }
+    // The runtime library is copied before the packages are looked for.
+    let include = if options.include_path == "" { rojo.join(c.dir, "include") } else { rojo.join(real_path(cmd.here), options.include_path) }
+    if c.list("typeRoots").any({ root => rojo.is_under(include, root) }) { return .None }
+    let asked = library_options(c, .Some(roblox_at(rojo.join(rojo.parent(about), "node_modules"))))
+    .Some((move c, move asked))
+}
+
+pub fn Early.new(move config: Config, move options: library.Options, is_kept: bool) -> Early {
+    Early { config: move config, options: move options, is_kept, read: std.sync.Channel.new<Result<Fresh, Refused>>(1) }
+}
+
+/// Reads them.
+pub fn Early.work(e: Early) needs { std.sys.Fs, std.tasks.Tasks } {
+    let read = try read_fresh(e.config, e.options, e.is_kept)
+    let _ = e.read.try_send(move read)
+    std.sync.Channel.close(e.read)
+}
+
+/// What came of them, for whoever needs just these. Waits until they are read.
+pub fn Early.take(e: Early, options: library.Options) -> Option<Result<Fresh, Refused>> needs { std.tasks.Tasks } {
+    if e.options != options { return .None }
+    let got = try e.read.recv()
+    match move got {
+        .Ok(read) => .Some(move read)
+        .Err(_) => .None
+    }
+}
+
+/// Once the task has ended.
+pub fn Early.end(move e: Early) {
+    let Early { read, .. } = move e
+    std.sync.Channel.release(move read)
+}

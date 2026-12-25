@@ -56,12 +56,13 @@ priv fn beside(move given: syntax.Ast, mut loader: library.Loader) -> syntax.Ast
 }
 
 /// The declarations for `options` of the project file at `c`, read again only when one of them,
-/// or where they are found, has changed.
-pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
-    let loader = library.Loader.new(options.clone())
-    if h.given is .Some(given) { return (beside(given.clone(), mut loader), move loader) }
-    if !h.is_kept { return (read_library(c, mut loader)?, move loader) }
-    let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox ?? "", "${options.keeps_links}"], "\n")
+/// or where they are found, has changed. `early` may be reading them already.
+pub fn Held.library(mut h: Held, c: Config, move options: library.Options, early: Option<view Early>) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    if h.given is .Some(given) {
+        let loader = library.Loader.new(options.clone())
+        return (beside(given.clone(), mut loader), move loader)
+    }
+    let key = std.text.join([options.dir.clone(), std.text.join(options.type_roots, "\t"), std.text.join(options.types ?? ["\t"], "\t"), options.roblox.clone() ?? "", "${options.keeps_links}"], "\n")
     // One that did not come back is lost.
     if h.libraries.any({ l => l.is_out }) { h.libraries = [l.clone() for l in h.libraries if !l.is_out] }
     for i in 0..h.libraries.len() {
@@ -70,6 +71,25 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
         return (std.mem.replace(mut h.libraries[i].ast, syntax.Ast.new()), h.libraries[i].loader.clone())
     }
     h.libraries = [l.clone() for l in h.libraries if l.key != key]
+    let begun: Option<Result<Fresh, Refused>> = if early is .Some(e) { e.take(options) } else { .None }
+    let fresh = match move begun {
+        .Some(.Ok(read)) => move read
+        .Some(.Err(why)) => fail why
+        .None => read_fresh(c, options, h.is_kept)?
+    }
+    if std.mem.replace(mut fresh.asked, .None) is .Some(asked) {
+        h.libraries.push(HeldLibrary { key: move key, asked: move asked, ast: syntax.Ast.new(), loader: fresh.loader.clone(), is_out: true })
+    }
+    (move fresh.ast, move fresh.loader)
+}
+
+/// Whether the declarations of any packages are kept.
+pub fn Held.has_library(h: Held) -> bool { h.libraries.len() > 0 }
+
+/// Reads the declarations for `options`. With `is_kept` it notes what they were read from.
+pub fn read_fresh(c: Config, options: library.Options, is_kept: bool) -> Fresh needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let loader = library.Loader.new(options.clone())
+    if !is_kept { return Fresh { ast: read_library(c, mut loader)?, loader: move loader } }
     let state = blank_trace()
     let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
     let t = trace_in(move state)
@@ -77,10 +97,8 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options) -> (s
         .Ok(tree) => tree
         .Err(why) => fail why
     }
-    if t.settle(1) {
-        h.libraries.push(HeldLibrary { key: move key, asked: std.mem.take(mut t.asked), ast: syntax.Ast.new(), loader: loader.clone(), is_out: true })
-    }
-    (move ast, move loader)
+    let is_settled = t.settle(1)
+    Fresh { ast: move ast, loader: move loader, asked: if is_settled { .Some(std.mem.take(mut t.asked)) } else { .None } }
 }
 
 /// Whether the answers that the library at `at` was read with are still the same.

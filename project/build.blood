@@ -109,7 +109,21 @@ priv fn read_rojo(site: Site) -> rojo.Resolver needs { std.sys.Fs } fails { Refu
 }
 
 priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
-    let nodes = read_graph(find_config(cmd)?, cmd, real_path(cmd.here), mut notes)?
+    let path = find_config(cmd)?
+    let ahead = early_options(path, cmd, held)
+    let .Some(with) = move ahead else { return run_from(path, cmd, .None, mut held, mut notes)? }
+    let early = Early.new(with.0.clone(), with.1.clone(), held.is_kept)
+    defer { early.end() }
+    scope {
+        let reading = fork { early.work() }
+        defer { std.tasks.Task.join_ok(move reading) }
+        run_from(path, cmd, .Some(early), mut held, mut notes)?
+    }
+}
+
+/// Builds what the project file at `path` asks for. `early` reads the packages of a lone project.
+priv fn run_from(path: str, cmd: Command, early: Option<view Early>, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+    let nodes = read_graph(path, cmd, real_path(cmd.here), mut notes)?
     held.steps = Steps { is_on: nodes[nodes.len() - 1].site.options.verbose }
     held.made = []
     for n in nodes {
@@ -127,7 +141,7 @@ priv fn run(cmd: Command, mut held: Held, mut notes: Problems) needs { std.sys.F
     for i in 0..nodes.len() {
         failed.push(nodes[i].needs_.any({ d => failed[d] }))
         if failed[i] || nodes[i].is_solution { continue }
-        run_one(nodes, i, mut held, mut notes) catch {
+        run_one(nodes, i, early, mut held, mut notes) catch {
             Refused { text, files, problems } => {
                 // What is wrong with the code of one project does not keep others from being built.
                 if nodes.len() == 1 || problems.len() == 0 { fail Refused { text, files, problems } }
@@ -172,17 +186,17 @@ priv fn build_apart(nodes: Vec<Node>, at: u64, unwritten: Map<str, str>, mut not
     let site = nodes[at].site.clone()
     let o = outputs_of(nodes, at, true)?
     let held = Held {}
-    compile(site, behind_of(nodes, at), unwritten, site.translator(), mut held, mut o, mut notes)?.files
+    compile(site, behind_of(nodes, at), unwritten, site.translator(), .None, mut held, mut o, mut notes)?.files
 }
 
 /// Builds the project at `at`, after those it refers to.
-priv fn run_one(nodes: Vec<Node>, at: u64, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
+priv fn run_one(nodes: Vec<Node>, at: u64, early: Option<view Early>, mut held: Held, mut notes: Problems) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused, std.sys.IoError, std.Malformed } {
     let site = nodes[at].site.clone()
     // roblox-ts has the paths of the others from TypeScript, which writes them with slashes.
     held.steps.say(notes, "Building project: ${if at + 1 == nodes.len() { native(site.config.path) } else { site.config.path.clone() }}")
     let o = outputs_of(nodes, at, false)?
     o.set_configs(true)?
-    let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), mut held, mut o, mut notes)? } catch {
+    let made = try { compile(site, behind_of(nodes, at), Map.new(), site.translator(), early, mut held, mut o, mut notes)? } catch {
         Refused { text, files, problems } => {
             o.set_configs(false)?
             fail Refused { text, files, problems }
@@ -213,16 +227,24 @@ pub fn Site.translator(s: Site) -> rojo.Translator {
 /// The declarations of the project's packages, and what reads more.
 ///
 /// `roblox` is where `@rbxts/types` has to be, as `library.Options` has it.
-priv fn library_of(c: Config, move roblox: Option<str>, mut held: Held) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
-    let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
-    held.library(c, library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox, keeps_links: c.is_on("preserveSymlinks") })?
+priv fn library_of(c: Config, move roblox: Option<str>, early: Option<view Early>, mut held: Held) -> (syntax.Ast, library.Loader) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    held.library(c, library_options(c, move roblox), early)?
 }
+
+/// The options of a project that say which declarations every file sees.
+pub fn library_options(c: Config, move roblox: Option<str>) -> library.Options {
+    let types: Option<Vec<str>> = if c.has("types") { .Some(c.list("types")) } else { .None }
+    library.Options { dir: c.dir.clone(), type_roots: c.list("typeRoots"), types, roblox, keeps_links: c.is_on("preserveSymlinks") }
+}
+
+/// Where `@rbxts/types` has to be, among the packages in `modules`.
+pub fn roblox_at(modules: str) -> str { rojo.join(modules, "@rbxts/types") }
 
 /// The declarations of the project's packages, what reads more, and the trees of its own files.
 /// Those that `unwritten` stands for are not read. When little changed since the last build, it
 /// says which files need no tree.
-priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
-    let roblox = rojo.join(site.modules, "@rbxts/types")
+priv fn begin_reading(site: Site, unwritten: Map<str, str>, early: Option<view Early>, mut held: Held) -> ((syntax.Ast, library.Loader), Trees, Leaving) needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+    let roblox = roblox_at(site.modules)
     let kept = held.trees_of(site.config.path)
     let leaving = Leaving {}
     let read: Map<str, syntax.Ast> = Map.new()
@@ -247,11 +269,11 @@ priv fn begin_reading(site: Site, unwritten: Map<str, str>, mut held: Held) -> (
         let tree = kept.remove(path)
         if move tree is .Some(one) { read.insert(path.clone(), move one) }
     }
-    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
+    if site.options.hands() == 1 { return (library_of(site.config, .Some(roblox), .None, mut held)?, Trees { read: move read, kept: move kept }, move leaving) }
     let own = Ahead.new([f.clone() for f in site.config.files if !unwritten.contains(f) && !read.contains(f) && !leaving.has(f)], move kept)
     let (known, found) = scope {
         let rest = fork { own.work_beside(site.options.hands()) }
-        let known = try library_of(site.config, .Some(roblox), mut held)
+        let known = try library_of(site.config, .Some(roblox), early, mut held)
         let mine = if known is .Ok(_) { own.work() } else { [] }
         let found = std.tasks.Task.join_ok(move rest)
         found.push(move mine)
@@ -277,9 +299,9 @@ priv struct Made {
 }
 
 /// Makes the Luau of every file. No problem shows what the environment has.
-priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, early: Option<view Early>, mut held: Held, mut o: Outputs, mut notes: Problems) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let secrets: Vec<str> = []
-    let made = try { compile_openly(site, behind, unwritten, translator, mut held, mut o, mut notes, mut secrets)? } catch {
+    let made = try { compile_openly(site, behind, unwritten, translator, early, mut held, mut o, mut notes, mut secrets)? } catch {
         Refused { text, files, problems, notes: more } => {
             let shown = Refused { text: move text, files: move files, problems: move problems, notes: move more }
             for s in secrets { hide(s, mut shown.files, mut shown.problems) }
@@ -290,9 +312,9 @@ priv fn compile(site: Site, behind: Behind, unwritten: Map<str, str>, translator
     made
 }
 
-priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
+priv fn compile_openly(site: Site, behind: Behind, unwritten: Map<str, str>, translator: rojo.Translator, early: Option<view Early>, mut held: Held, mut o: Outputs, mut notes: Problems, mut secrets: Vec<str>) -> Made needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Refused } {
     let c = site.config.clone()
-    let (known, ahead, leaving) = begin_reading(site, unwritten, mut held)?
+    let (known, ahead, leaving) = begin_reading(site, unwritten, early, mut held)?
     let given = known.0.files.len()
     let finder = Finder.new(c)
     finder.others = behind.others.clone()

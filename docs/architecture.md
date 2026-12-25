@@ -63,6 +63,10 @@ error can: unions list their parts in the order a checker made them. So when any
 the first group's checker goes on alone through every file, in the order one core has. Projects
 with `declaration` are not split, for the same reason.
 
+Before that, one core reads the declarations of the packages from the moment `tsconfig.json` says which
+(`project/early.blood`), while another still lists the project's files and reads the Rojo project. What is wrong
+with the packages is told where the build asks for them, so an error of the project itself still comes first.
+
 The groups follow from the files alone, never from how busy the machine is. Only a program of some
 size is split, and only on Windows: on Linux several groups took more than twice the processor time
 of one, for reasons still to be found (`Options.hands`). `--cores N` makes N groups anywhere, and
