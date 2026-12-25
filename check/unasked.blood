@@ -1,43 +1,6 @@
 namespace check
 
-// `const t = task.delay(1, () => task.cancel(t))`: what the callback returns is read with the call
-// around it, and asks for `t`, though the call does not need to know it. TypeScript reads the call
-// again then, without the callback. What the call gives is told here by what it calls.
-
-/// Whether a function passed for one that is called as `model` may return anything.
-pub fn Checker.may_return_any(mut c: Checker, a: syntax.Ast, model: u32) -> bool {
-    let ret = c.ret_of(a, model)
-    ret == VOID || c.t.is_any(ret) || c.is_top_sig(a, model)
-}
-
-/// Whether a function whose result nothing asks for is being read since `node` was asked for.
-priv fn Checker.is_unasked_since(c: Checker, node: u32) -> bool {
-    if c.f.unasked.len() == 0 { return false }
-    let since = false
-    for ask in c.f.asks[c.f.asks_from..] {
-        if since && c.f.unasked.contains(ask.node) { return true }
-        if ask.node == node { since = true }
-    }
-    false
-}
-
-/// The type of `init`, the value of what is asked for at `root`, for a function that is read in it
-/// though nothing asks what it returns.
-pub fn Checker.told_by_callee(mut c: Checker, a: syntax.Ast, root: u32, init: u32) -> Option<u32> {
-    if c.is_unasked_since(root) { c.callee_gives(a, init) } else { .None }
-}
-
-/// The same for what the function `func` returns, when that is one call.
-pub fn Checker.told_return(mut c: Checker, a: syntax.Ast, func: u32) -> Option<u32> {
-    if !c.is_unasked_since(func) || is_generator(a, func) || mods_of(a, func).is_async { return .None }
-    let .Func { body: .Some(body), .. } = a.nodes[func].data else { return .None }
-    if !(a.nodes[body].data is .Block(_)) { return c.callee_gives(a, body) }
-    let found: Vec<Option<u32>> = []
-    returned_by(a, body, mut found)
-    if found.len() != 1 || c.falls_through(a, func) { return .None }
-    let .Some(e) = found[0] else { return .None }
-    c.callee_gives(a, e)
-}
+// Declarations of which only the type is looked at, as what they hold does not matter to who asks.
 
 /// The type of `init`, the value of the declaration `decl`, as far as what it is given does not
 /// matter, when a function around it is asked what it returns: `const rest = sum(n) as number`
@@ -46,7 +9,7 @@ pub fn Checker.skimmed(mut c: Checker, a: syntax.Ast, decl: u32, init: u32) -> O
     let func = whole_func(a, decl)
     let asked = false
     while a.parent(func) != func && !asked {
-        asked = a.nodes[func].data is .Func { ret: .None, .. } && c.is_asked(func)
+        asked = a.nodes[func].data is .Func { ret: .None, .. } && c.f.asks.any({ ask => ask.node == func })
         func = whole_func(a, func)
     }
     if !asked { return .None }
@@ -63,28 +26,4 @@ pub fn Checker.read_skimmed(mut c: Checker, a: syntax.Ast, decl: u32) {
     let given = c.expr(a, e, c.source_want(a, name, e))
     c.fl.settled.insert(e, given)
     c.end_once(a, decl, before)
-}
-
-/// What the call `id` gives, whichever overload is called and whatever is passed to it.
-priv fn Checker.callee_gives(mut c: Checker, a: syntax.Ast, id: u32) -> Option<u32> {
-    let at = a.skip_down(id)
-    if a.nodes[at].data is .Ident(_) && c.b.of[at] != NO_SYM {
-        // `const t = task.delay(1, () => again()); return t;`
-        let decl = c.b.syms[c.b.of[at]].decls[0]
-        let .Decl { ty: .None, init: .Some(e), .. } = a.nodes[decl].data else { return .None }
-        return if c.is_const(c.b.of[at]) && a.nodes[a.skip_down(e)].data is .Call { .. } { c.callee_gives(a, e) } else { .None }
-    }
-    let .Call { callee, .. } = a.nodes[at].data else { return .None }
-    if is_chain(a, at) || a.nodes[a.skip_down(callee)].data is .Func { .. } { return .None }
-    let ty = c.non_null(c.value_type(a, callee, .None))
-    if c.t.is_any(ty) { return .None }
-    let gives: Option<u32> = .None
-    for sig in c.calls_of(a, ty) {
-        let formal = c.t.sigs[sig].type_params.clone()
-        let ret = c.ret_of(a, sig)
-        if c.t.sigs[sig].pending || (formal.len() > 0 && c.t.mentions(ret, formal)) { return .None }
-        if gives is .Some(other) && other != ret && !c.identical(a, other, ret) { return .None }
-        gives = .Some(ret)
-    }
-    gives
 }
