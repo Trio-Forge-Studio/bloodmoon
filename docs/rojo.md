@@ -5,7 +5,7 @@ place or a model from a project file, write a sourcemap, and keep Studio up to d
 Rojo decides. The same project gives the same instances with the same properties as Rojo 7.8.1, and
 the project files people have work as they are.
 
-This page is a plan first. What works is said under "How far it is".
+What works, and what is still a plan, is said under "How far it is".
 
 ## Commands
 
