@@ -51,7 +51,8 @@ priv fn Bound.hands_on(b: Bound, a: syntax.Ast, file: u32, name: str, mut seen: 
 pub fn Checker.as_given(mut c: Checker, id: u32, made: u32, sym: u32, given: Vec<u32>) -> u32 {
     if !c.b.uses.contains(id) && !c.b.passed.contains(id) { return made }
     let is_own = if c.t.kinds[made] is .Ref { sym: of, .. } && of == sym { true } else { c.t.names.lookup(made) is .Some(own) && own.sym == sym }
-    if !is_own || c.t.delayed.contains(made) { return made }
+    // A tuple or a list that waits for an alias which is open is not known yet.
+    if !is_own || c.t.kinds[made] is .Unknown { return made }
     c.called_with(made, sym, given)
 }
 
@@ -73,4 +74,12 @@ pub fn Checker.is_short(mut c: Checker, a: syntax.Ast, own: AliasName) -> bool {
 pub fn Checker.all_args(mut c: Checker, a: syntax.Ast, own: AliasName) -> Vec<u32> {
     if !c.is_short(a, own) { return own.args.clone() }
     c.fill_types(a, c.formal(a, own.sym), own.args)
+}
+
+/// Whether the type name at `id`, with `written` type arguments, is that of a generic alias. One whose
+/// type parameters all have defaults needs none.
+pub fn Checker.uses_generic(mut c: Checker, a: syntax.Ast, id: u32, written: u64) -> bool {
+    if written > 0 { return true }
+    let sym = c.b.of[id]
+    sym != NO_SYM && c.b.syms[sym].kind is .Alias && c.params_of(a, sym).len() > 0
 }
