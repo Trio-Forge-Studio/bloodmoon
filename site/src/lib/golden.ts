@@ -246,3 +246,20 @@ export function plain(r: Refusal, as: string = r.file): string {
 		})
 		.join("\n");
 }
+
+/**
+ * A mistake made in a file of a project fixture: its line that contains `from` has `to` there
+ * instead, and `r` is the same mistake as a refused case, which gives the code and the text.
+ * The case's place is moved to that line, so that `pretty` prints what the project's build prints.
+ */
+export function mistake(file: string, from: string, to: string, r: Refusal): Refusal {
+	const lines = readRepo(file).split("\n");
+	const at = lines.findIndex((l) => l.includes(from));
+	if (at < 0) throw new Error(`${file}: no line contains ${from}`);
+	const program = lines[at].replace(from, to);
+	const [d] = r.diagnostics;
+	const wrong = r.program.slice(d.column - 1, d.column - 1 + d.length);
+	const column = program.indexOf(wrong) + 1;
+	if (r.diagnostics.length !== 1 || column === 0) throw new Error(`${file}: ${to} is not the mistake of ${r.file}`);
+	return { ...r, prelude: `${lines.slice(0, at).join("\n")}\n`, program, diagnostics: [{ ...d, column }] };
+}
