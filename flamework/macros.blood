@@ -18,6 +18,7 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
     let .Some(sig) = w.c.node_sig.lookup(id) else { fail Refused { text: "Bloodmoon cannot tell which signature this Flamework macro uses" } }
     let doc = doc_of(a, w.c.t.sigs[sig].node)
     let from = w.edits.len()
+    w.written = type_args.clone()
     let asked: Vec<Option<Wanted>> = []
     let last: u64 = 0
     for i in 0..w.parameter_count(sig) {
@@ -42,6 +43,8 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
             }
             continue
         }
+        // The arguments before this one can hold macros of their own.
+        w.written = type_args.clone()
         let text = "${w.build(a, id, wanted)?} as never"
         if i < args.len() { w.edit(a.nodes[args[i]].start, a.nodes[args[i]].end, text.clone()) } else { added.push(text.clone()) }
     }
@@ -66,7 +69,6 @@ pub fn Pass.macro_call(mut w: Pass, a: syntax.Ast, id: u32, callee: u32, type_ar
         w.visit(a, callee)
     }
     w.place_args(a, id, args, move added, doc.asks("intrinsic-arg-shift"), from)?
-    let _ = type_args
 }
 
 /// Writes the arguments a call lacks after those it has. `shift` takes the first one away.
@@ -135,10 +137,11 @@ pub fn Pass.wanted_of_union(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wante
 
 pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> fails { Refused } {
     if w.mark(a, ty, "_flamework_macro_generic") is .Some(given) {
-        let pair = w.items_of(given)
-        if pair.len() != 2 { return .None }
-        let what = w.string_of(pair[1]) ?? fail Refused { text: "Flamework encountered invalid metadata: '${w.c.t.show(pair[1])}'" }
-        return .Some(.Generic { target: pair[0], what })
+        // A union of these asks for one thing of all their types together.
+        let .Some(target) = w.mark(a, given, "0") else { return .None }
+        let .Some(kind) = w.mark(a, given, "1") else { return .None }
+        let what = w.string_of(kind) ?? fail Refused { text: "Flamework encountered invalid metadata: '${w.c.t.show(kind)}'" }
+        return .Some(.Generic { target, what })
     }
     if w.mark(a, ty, "_flamework_macro_caller") is .Some(given) {
         let .Some(what) = w.string_of(given) else { return .None }
@@ -155,8 +158,8 @@ pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> 
     let solid = w.c.non_null(ty)
     if w.mark(a, solid, "_flamework_macro_tuple_labels") is .Some(of) {
         let .Tuple { items, form } = w.c.t.kinds[of] else { return .Some(.Nil) }
-        // It is a list of nothing or of empty names, by which tuple TypeScript made first.
-        if w.c.t.forms[form].names.len() == 0 && items.len() > 0 { fail Refused { text: "Bloodmoon does not support Flamework's `TupleLabels` of a tuple without names yet" } }
+        // One that is written has empty names, but one that TypeScript infers has none at all.
+        if w.c.t.forms[form].names.len() == 0 && items.len() > 0 && !w.is_written_tuple(a, of) { fail Refused { text: "Bloodmoon does not support Flamework's `TupleLabels` of a tuple without names yet" } }
         return .Some(.List([.Value(literal(w.c.t.forms[form].names.get_cloned(i) ?? "")) for i in 0..items.len()]))
     }
     if w.mark(a, solid, "_flamework_intrinsic") is .Some(given) {
@@ -166,6 +169,27 @@ pub fn Pass.wanted_basic(mut w: Pass, a: syntax.Ast, ty: u32) -> Option<Wanted> 
         return .Some(.Intrinsic { name, inputs: parts.slice(1, parts.len()) })
     }
     .None
+}
+
+/// Whether a type argument of the macro call is the tuple `ty`, written there or in an alias.
+priv fn Pass.is_written_tuple(mut w: Pass, a: syntax.Ast, ty: u32) -> bool {
+    for arg in w.written.clone() {
+        if w.c.type_node(a, arg) != ty { continue }
+        let at = arg
+        for _ in 0..50 {
+            match a.nodes[at].data {
+                .TTuple(_) => { return true }
+                .TParen(inner) | .TReadonly(inner) => { at = inner }
+                .TName { args, .. } if args.len() == 0 && w.c.b.of[at] != check.NO_SYM => {
+                    let decl = w.c.b.syms[w.c.b.of[at]].decls.get_cloned(0) ?? 0
+                    let .Alias { ty: body, .. } = a.nodes[decl].data else { break }
+                    at = body
+                }
+                _ => { break }
+            }
+        }
+    }
+    false
 }
 
 pub fn Pass.is_object(w: Pass, ty: u32) -> bool {
