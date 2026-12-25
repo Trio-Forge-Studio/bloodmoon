@@ -526,19 +526,26 @@ pub fn Checker.enum_use(mut c: Checker, a: syntax.Ast, id: u32, ty: u32) {
         let reads = a.nodes[up].data is .Member { object, .. } && object == id
         let indexes = a.nodes[up].data is .Index { object, .. } && object == id
         let is_export = a.nodes[up].data is .ExportDefault(_) | .ExportEquals(_) && a.nodes[id].data is .Ident(_)
-        if !is_export && !reads && !indexes && !in_type_query(a, id) && !(a.nodes[up].data is .ImportAlias { .. }) {
+        // `typeof E.A` is no property access, and only `typeof E` names the enum itself.
+        let is_fine = if in_type_query(a, id) { a.nodes[up].data is .TTypeof { .. } } else { is_export || reads || indexes || a.nodes[up].data is .ImportAlias { .. } }
+        if !is_fine {
             c.report(id, 2475, "'const' enums can only be used in property or index access expressions or the right hand side of an import declaration or export assignment or type query.")
         }
         c.check_isolated_use(a, id, c.b.syms[sym].decls[0])
+        if a.files[a.file_of(id)].rules.isolated { c.enum_ahead(a, id, sym, name) }
         if a.nodes[up].data is .Index { object, index, .. } && object == id && !(a.nodes[index].data is .Str(_) | .TplText(_)) {
             c.report(index, 2476, "A const enum member can only be accessed using a string literal.")
         }
         return
     }
+    if c.b.syms[sym].kind is .Enum { c.enum_ahead(a, id, sym, name) }
+}
+
+/// Reports the use of an enum before it is declared.
+priv fn Checker.enum_ahead(mut c: Checker, a: syntax.Ast, id: u32, sym: u32, name: str) {
     // Only its own name is asked for: not an alias, nor a variable that holds it.
     let is_own = a.nodes[id].data is .Ident(_) && c.b.of[id] == sym && !c.b.uses.contains(id)
-    if c.b.syms[sym].kind is .Enum && is_own && !in_type_query(a, id) && !c.b.syms[sym].lib {
-        let decl = c.b.syms[sym].decls[0]
-        if !is_ambient(a, decl) && !declared_before(a, decl, id) { c.report(id, 2450, "Enum '$name' used before its declaration.") }
-    }
+    if !is_own || in_type_query(a, id) || c.b.syms[sym].lib { return }
+    let decl = c.b.syms[sym].decls[0]
+    if !is_ambient(a, decl) && !declared_before(a, decl, id) { c.report(id, 2450, "Enum '$name' used before its declaration.") }
 }

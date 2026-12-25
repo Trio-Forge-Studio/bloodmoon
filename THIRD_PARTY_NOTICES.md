@@ -8,8 +8,8 @@ project's license and copyright notice follows in full.
 
 | Project | Version | License | What Bloodmoon has from it |
 |---|---|---|---|
-| [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, and its error messages |
-| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
+| [TypeScript](https://github.com/microsoft/TypeScript) | 5.9.3 | Apache 2.0 | The parser, binder and checker, translated from its source, among others `checker.ts` and `binder.ts`, the writer of declarations, from `declarations.ts` and `expressionToTypeNode.ts`, how modules are found and `tsconfig.json` is read, from `moduleNameResolver.ts`, `program.ts` and `commandLineParser.ts`, and its error messages |
+| [roblox-ts](https://github.com/roblox-ts/roblox-ts) | 3.0.0-dev-d850993 | MIT | Lowering, translated from its transformer; its diagnostics; which compiler options it asks for, from `validateCompilerOptions.ts` (`project/options.blood`); `RuntimeLib.luau`, shipped as it is; the results of its tests in `golden/conformance` |
 | [@roblox-ts/luau-ast](https://www.npmjs.com/package/@roblox-ts/luau-ast) | 2.1.2 | MIT | How roblox-ts prints Luau, which `luau/` follows |
 | [@roblox-ts/rojo-resolver](https://www.npmjs.com/package/@roblox-ts/rojo-resolver) | 1.3.0 | MIT | Where each file of a project is in Roblox (`rojo/`) |
 | [@roblox-ts/path-translator](https://www.npmjs.com/package/@roblox-ts/path-translator) | 1.1.1 | MIT | Which output file each source file becomes, which `project/` follows |
@@ -53,7 +53,7 @@ The website in `site/` has notices of its own, for its theme and its fonts: [`si
 The parts of Bloodmoon that come from TypeScript are changed. They are translated from
 TypeScript into Blood and restructured around Bloodmoon's own tree and types. They are not
 TypeScript's files, and TypeScript's authors are not responsible for them. Each such file in `check/`,
-`syntax/` and `dts/` says at its top which of TypeScript's files it comes from.
+`syntax/`, `dts/`, `project/` and `library/` says at its top which of TypeScript's files it comes from.
 
 TypeScript 5.9.3 has no `NOTICE` file. Its package ships `ThirdPartyNoticeText.txt`, which
 covers material in TypeScript from DefinitelyTyped, Unicode, the DOM and Web Background
