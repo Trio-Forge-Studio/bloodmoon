@@ -26,6 +26,8 @@
   `typeRoots` last. The order decides which overload a call takes. Until now the project's own always won, also where
   roblox-ts takes the package's, and then a method that gives a `LuaTuple` in one of them came out as other Luau.
   This is the known fault of 0.1.0-alpha.3.
+- A `declare module "./x"` that adds to a module no longer brings that module into the program: where nothing else does, it is the
+  error TS2664, as with roblox-ts.
 - `declare var` may name a variable that is declared already, with the same type.
 - Rules of a project's own can ask what stands elsewhere in the same file, with `elsewhere` and `not elsewhere`, and take a list
   of patterns for each condition. Two more [rules to copy](docs/lint-examples.md) use it: `parent-last` and
