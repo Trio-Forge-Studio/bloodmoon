@@ -42,10 +42,10 @@ const has = (file, text) => {
 	}
 };
 
-// The CPU seconds a process and every process under it have used so far, from /proc: user and
-// system time of its threads, and of the children it waited for.
+// A process and every process under it, from /proc: `ticks` is the user and system time of its threads
+// and of the children it waited for, `waited` that of those children alone.
 const TICK = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim()) || 100;
-function treeCpu(root) {
+function treeOf(root) {
 	const stats = [];
 	for (const name of fs.readdirSync("/proc")) {
 		if (!/^\d+$/.test(name)) continue;
@@ -53,7 +53,7 @@ function treeCpu(root) {
 			const text = fs.readFileSync(`/proc/${name}/stat`, "utf8");
 			// The name in brackets may hold spaces: the fields come after its last bracket.
 			const f = text.slice(text.lastIndexOf(")") + 2).split(" ");
-			stats.push({ pid: Number(name), ppid: Number(f[1]), ticks: Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14]) });
+			stats.push({ pid: Number(name), ppid: Number(f[1]), ticks: Number(f[11]) + Number(f[12]) + Number(f[13]) + Number(f[14]), waited: Number(f[13]) + Number(f[14]) });
 		} catch {}
 	}
 	const inTree = new Set([root]);
@@ -61,7 +61,40 @@ function treeCpu(root) {
 		grew = false;
 		for (const s of stats) if (!inTree.has(s.pid) && inTree.has(s.ppid)) (inTree.add(s.pid), (grew = true));
 	}
-	return stats.filter(s => inTree.has(s.pid)).reduce((n, s) => n + s.ticks, 0) / TICK;
+	return stats.filter(s => inTree.has(s.pid));
+}
+
+const treeCpu = root => treeOf(root).reduce((n, s) => n + s.ticks, 0) / TICK;
+
+// The memory of the tree, in bytes: what it holds resident now, and the peak of that since the last
+// `resetPeak`, summed over its processes. The kernel keeps the peak, so nothing is sampled while an edit
+// is timed. For a tree of one process it is exact; for more it is the sum of peaks that may have come at
+// different moments, so the tree's own is at most that, and `each` has them apart. `processes` tells whether
+// some came or went in between, whose peak is then lost.
+function treeMemory(root) {
+	const memory = { resident: 0, peak: 0, each: [], processes: "" };
+	for (const { pid, waited } of treeOf(root)) {
+		try {
+			const status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+			const field = name => Number(status.match(new RegExp(`^${name}:\\s+(\\d+) kB`, "m"))?.[1] ?? 0) * 1024;
+			const one = { name: status.match(/^Name:\s+(.*)$/m)?.[1], resident: field("VmRSS"), peak: field("VmHWM") };
+			memory.resident += one.resident;
+			memory.peak += one.peak;
+			memory.each.push(one);
+			memory.processes += `${pid}:${waited} `;
+		} catch {}
+	}
+	return memory;
+}
+
+/** Makes the peak of each process of the tree what it holds now (5: only that; see proc(5)). */
+function resetPeak(root) {
+	for (const { pid } of treeOf(root)) {
+		try {
+			fs.writeFileSync(`/proc/${pid}/clear_refs`, "5");
+		} catch {} // it ended meanwhile
+	}
+	return treeMemory(root).processes;
 }
 
 // How long a watcher is left alone to see what it costs while it waits.
@@ -119,7 +152,9 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 			const notes = [];
 			if (all.length > 1) notes.push(`${all.length} starts, median of each: ${all.map(x => (x.times.length ? summary(x.times).median.toFixed(2) : "none")).join(", ")}`);
 			if (lost > 0) notes.push(`${lost} edits never reached the output`);
-			if (all.length > 0) results.push({ compiler: c.id, edit: kind, times: all.map(x => x.times), wall: times.length ? summary(times) : undefined, check: checks.length ? worst(checks) : undefined, compared: checks.length, note: notes.join("; ") || undefined });
+			const peaks = all.flatMap(x => x.peaks);
+			const memory = { peak: Math.max(...peaks.map(p => p.sum)), summed: peaks.some(p => p.each.length > 1), peaks, partial: all.some(x => x.partial) };
+			if (all.length > 0) results.push({ compiler: c.id, edit: kind, times: all.map(x => x.times), wall: times.length ? summary(times) : undefined, check: checks.length ? worst(checks) : undefined, compared: checks.length, memory, note: notes.join("; ") || undefined });
 		}
 	}
 	return results;
@@ -161,7 +196,8 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 			const window = Number(process.hrtime.bigint() - clock) / 1e9;
 			running.forEach((w, i) => {
 				const cpu = treeCpu(w.child.pid) - before[i];
-				results.push({ compiler: w.c.id, edit: "idle", window, cpu, share: cpu / window });
+				const { resident, each } = treeMemory(w.child.pid);
+				results.push({ compiler: w.c.id, edit: "idle", window, cpu, share: cpu / window, memory: { resident, each: each.map(({ name, resident }) => ({ name, resident })) } });
 			});
 		}
 		for (const [kind, target, typed, base] of [
@@ -171,18 +207,22 @@ export async function watchRuns({ watchers, projects, variant, edits, runs, roun
 		]) {
 			const those = running.filter(w => w.kinds.includes(kind));
 			if (those.length === 0) continue;
-			const mine = new Map(those.map(w => [w, { times: [], checks: [], lost: 0 }]));
+			const mine = new Map(those.map(w => [w, { times: [], checks: [], peaks: [], lost: 0, partial: false }]));
 			for (let r = 0; r < runs; r++) {
 				const n = base + r;
 				const wrote = new Map();
 				for (let i = 0; i < those.length; i++) {
 					const w = those[(i + r + round) % those.length];
+					const processes = resetPeak(w.child.pid);
 					applyEdit(w.dir, target, n, originals[w.c.id][target], typed);
 					const t = await until(() => has(path.join(w.dir, outputOf(target)), `benchmarkEdit = ${n}`), 120);
 					if (t !== undefined) mine.get(w).times.push(t);
 					else mine.get(w).lost++;
 					await sleep(1500);
 					wrote.set(w.c.id, await settled(w.dir));
+					const after = treeMemory(w.child.pid);
+					mine.get(w).peaks.push({ sum: after.peak, each: after.each });
+					if (after.processes !== processes) mine.get(w).partial = true;
 				}
 				// A watcher is compared with its reference's watcher, after the same edits: that does not
 				// always write what a new process writes.
