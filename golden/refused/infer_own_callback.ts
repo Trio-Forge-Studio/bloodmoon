@@ -31,12 +31,12 @@ const f = onEither([1], (v: number) => f()); const g = onEither([1], { run: (v) 
 const f = onKnown((v) => f()); const g = onKnown((v: number) => g()); const n: number = f; const m: number = g;
 const f = onPromise((v: number) => f()); const n: number = f;
 const f = two((n) => f()); const g = two(1, (n) => g()); const n: number = f; const m: string = g;
-const g = other(1, (n) => g); const m: string = g; // differs: what the call gives depends on the overload
+const g = other(1, (n) => g); const m: string = g;
 const f = map([1], (v: number) => { on([v], () => f.size()); return v; }); const n: number = f;
-const f = map([1], (v) => on([v], () => f.size())); const n: number = f; // differs: what the call gives depends on a callback
-const f = wrap((v: number) => f(1)); const n: number = f; // differs: what the call gives depends on the callback
+const f = map([1], (v) => on([v], () => f.size())); const n: number = f;
+const f = wrap((v: number) => f(1)); const n: number = f;
 class K { a = on([1], (v: number) => this.a()); b = on([1], (v) => this.b()); static c = on([1], () => K.c()); } const k = new K(); const n: number = k.a; const m: number = k.b; const o: number = K.c;
-const o = { f: on([1], () => o.f()), g() { return o.f(); }, h: () => o.g() }; const n: number = o.f; // differs: a literal is not told by its calls
+const o = { f: on([1], () => o.f()), g() { return o.f(); }, h: () => o.g() }; const n: number = o.f;
 let f = on([1], () => f()); let t = task.delay(1, () => { t = task.delay(1, () => t); }); const n: number = f; const m: number = t;
 function f() { const t = task.delay(1, () => f()); return t; } const n: number = f();
 function f() { return task.delay(1, () => f()); } const g = () => on([1], (v: number) => g()); const n: number = f(); const m: number = g();

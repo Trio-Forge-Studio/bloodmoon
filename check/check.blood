@@ -473,13 +473,14 @@ pub fn Checker.symbol_type(mut c: Checker, a: syntax.Ast, sym: u32) -> u32 {
         }
         .Param { .. } => { return c.param_type(a, sym, decl, root) }
         .Decl { .. } => {
+            // Its own type or initializer asks for it.
+            if c.is_begun(root) && c.told_early(a, decl, root) is .Some(ty) { return ty }
             if c.is_asked(root) {
-                // Its own type or initializer asks for it.
-                if c.told_early(a, decl, root) is .Some(ty) { return ty }
                 let _ = c.ask(root)
                 if !(a.nodes[root].data is .Decl { ty: .Some(_), .. }) { c.self_typed(sym) }
                 return ANY
             }
+            if c.is_begun(root) && c.asked_again(a, sym, decl, root) is .Some(ty) { return ty }
             if c.busy.contains(root) {
                 c.ops.looped += 1
                 return c.part_type(a, sym, decl)
@@ -564,6 +565,7 @@ pub fn Checker.declare(mut c: Checker, a: syntax.Ast, name: u32, ty: Option<u32>
     let kept = if is_const && a.nodes[name].data is .Ident(_) { given } else { c.t.widen(given) }
     // A pattern takes apart what the literal says of itself.
     let widened = c.t.any_symbol(if a.nodes[name].data is .Ident(_) { c.widened(a, kept) } else { kept })
+    if c.f.ended.lookup(a.parent(name)) is .Some(known) { widened = known }
     c.bind_from(a, name, widened, .Some(e))
     .Some(given)
 }
