@@ -36,8 +36,11 @@
 - Projects with very large unions, or that often look up single properties of strings or numbers, take less processor time for a
   full build: 11 to 26 % less in the four public projects where we measured it.
 - Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
-- Full builds of our benchmark games take about as long as with 0.1.0-alpha.4, and still longer than with 0.1.0-alpha.3: 5 to
-  11 % on Linux, and 3 to 7 % on Windows with Flamework. We have found where most of it comes from.
+- Full builds of our benchmark games take about as long as with 0.1.0-alpha.4, and most still take longer than with
+  0.1.0-alpha.3: 4 to 11 % on Linux, and up to 7 % on Windows, where the medium game without Flamework is level again. Most of
+  them also need 5 to 7 % more memory than with 0.1.0-alpha.3. We have found where most of the lost time comes from.
+- Over the 126 public projects we count, full builds take about 4 % less processor time in all than with 0.1.0-alpha.4, and about
+  7 % less memory. No project turned out to be a tenth slower when we measured the slow ones again.
 
 A known fault, new in 0.1.0-alpha.4:
 
