@@ -27,7 +27,7 @@ pub enum Kind {
     Union { items: Vec<u32> }
     Inter { items: Vec<u32> }
     /// A type parameter.
-    Param { sym: u32, name: str, bound: Option<u32> }
+    Param { sym: u32, name: str, bound: Limit }
     /// An interface, or an alias of an object type, with its arguments.
     Ref { sym: u32, name: str, args: Vec<u32> }
     /// `form` is an id into `Types.forms`: 0 when every element is required.
@@ -158,8 +158,8 @@ pub struct Shape {
 
 pub struct SigParam {
     pub name: str
-    /// For a rest parameter, the array's type.
-    pub ty: u32
+    /// Its type, for a rest parameter the array's, or `LATE`: `Checker.param_ty` reads it.
+    pub held: u32
     pub opt: bool
     pub rest: bool
     /// It is optional for its default, which `undefined` stands for.
@@ -182,7 +182,7 @@ pub struct Sig {
     pub this_ty: Option<u32> = .None
     pub params: Vec<SigParam>
     pub ret: u32
-    /// Its return type is still to be read from its body.
+    /// Its return type is still to be read, from its body or from what it is written with.
     pub pending: bool
     /// Its return type comes from its body, even once it is known.
     pub inferred: bool = false
@@ -192,7 +192,9 @@ pub struct Sig {
     pub is_method: bool
     /// Constructs an abstract class, which only `super` may do.
     pub is_abstract: bool = false
-    /// Where its return type comes from, when that waits until something asks for it.
+    /// The type parameters in what is still `LATE` or pending, when that is written down.
+    pub uses: Vec<u32> = []
+    /// Where what waits comes from, when that is another signature.
     pub put: Option<Put> = .None
     /// Only what it returns is known.
     pub stub: bool = false
@@ -200,7 +202,7 @@ pub struct Sig {
     pub parts: Vec<u32> = []
 }
 
-/// The return type of `sig`, with `args` in the place of `params`.
+/// What `sig` has, with `args` in the place of `params`.
 pub struct Put {
     pub sig: u32
     pub params: Vec<u32>
@@ -264,8 +266,11 @@ pub struct Types {
     /// Set while `K & "a" | K & "b"` is not to be put together to `K` again.
     pub cuts_stay: bool = false
     /// By the members of an intersection of unions, and `cuts_stay`: what came of trying each with each.
-    /// Forgotten where a type parameter gets its bound, which tells when `K & "a" | K & "b"` is `K`.
+    /// The bound of a type parameter tells when `K & "a" | K & "b"` is `K`, so nothing is kept before
+    /// that is read.
     pub crossings: Map<(bool, Vec<u32>), u32> = Map.new()
+    /// How many bounds of type parameters are being read.
+    pub reading: u64 = 0
     pub kinds: Vec<Kind>
     pub shapes: Vec<Shape>
     pub sigs: Vec<Sig>
@@ -418,7 +423,7 @@ pub fn Types.sig(mut t: Types, move sig: Sig) -> u32 {
 }
 
 pub fn Types.param(mut t: Types, sym: u32, name: str, bound: Option<u32>) -> u32 {
-    t.intern("p$sym", .Param { sym, name: name.clone(), bound })
+    t.intern("p$sym", .Param { sym, name: name.clone(), bound: bound_by(bound) })
 }
 
 /// The class `sym` itself, `typeof C`.
@@ -429,44 +434,33 @@ pub fn Types.class_of(mut t: Types, sym: u32, name: str, move args: Vec<u32>) ->
 }
 
 /// The type `this` in the class or interface `sym`, whose instances are `bound`.
-pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this$sym", .Param { sym, name: "this", bound: .Some(bound) }) }
+pub fn Types.this_of(mut t: Types, sym: u32, bound: u32) -> u32 { t.intern("this$sym", .Param { sym, name: "this", bound: .By(bound) }) }
 
 /// The type parameter `sym` with another bound: a generic signature inside a type whose
 /// own arguments became known.
 pub fn Types.rebound(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    let made = t.intern("p$sym:$limit${t.outer_key(own)}", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}", .Param { sym, name: name.clone(), bound: bound_by(bound) })
     t.with_outer(own, made)
 }
 
 /// One of several type parameters whose new bounds, which `key` lists, have each other in them.
 pub fn Types.twin_param(mut t: Types, sym: u32, name: str, key: str, bound: u32) -> u32 {
-    t.intern("p$sym$key", .Param { sym, name: name.clone(), bound: .Some(bound) })
+    t.intern("p$sym$key", .Param { sym, name: name.clone(), bound: .By(bound) })
 }
 
 /// The type parameter `sym` under another name, for a function that keeps two of one name.
 pub fn Types.renamed_param(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    let made = t.intern("p$sym:$limit${t.outer_key(own)}:$name", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}:$name", .Param { sym, name: name.clone(), bound: bound_by(bound) })
     t.with_outer(own, made)
 }
 
 /// The type parameter `sym` as a call inside its own function has it.
 pub fn Types.inner_param(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>) -> u32 {
     let limit = if bound is .Some(b) { "$b" } else { "-" }
-    let made = t.intern("p$sym:$limit${t.outer_key(own)}/", .Param { sym, name: name.clone(), bound })
+    let made = t.intern("p$sym:$limit${t.outer_key(own)}/", .Param { sym, name: name.clone(), bound: bound_by(bound) })
     t.with_outer(own, made)
-}
-
-/// The type parameter `own` where those its default names stand for `to`.
-pub fn Types.with_default(mut t: Types, own: u32, sym: u32, name: str, bound: Option<u32>, move to: Vec<u32>) -> u32 {
-    let limit = if bound is .Some(b) { "$b" } else { "-" }
-    let key = "p$sym:$limit"
-    for ty in to { key.push("=$ty") }
-    let made = t.intern(move key, .Param { sym, name: name.clone(), bound })
-    let from: Vec<u32> = if t.outer.get_view(own) is .Some(o) { o.from.clone() } else { [] }
-    t.outer.insert(made, Outer { from: move from, to: move to })
-    made
 }
 
 /// The type parameter `sym` as one that neither `args` nor the signature `sig` has.
@@ -474,7 +468,7 @@ pub fn Types.free_param(mut t: Types, sym: u32, name: str, bound: Option<u32>, a
     let limit = if bound is .Some(b) { "$b" } else { "-" }
     let key = "p$sym:$limit/"
     loop {
-        let found = t.intern(key.clone(), .Param { sym, name: name.clone(), bound })
+        let found = t.intern(key.clone(), .Param { sym, name: name.clone(), bound: bound_by(bound) })
         if !t.sig_mentions(sig, [found, SURELY]) && !args.any({ x => t.mentions(x, [found, SURELY]) }) { return found }
         key.push("/")
     }
@@ -551,6 +545,17 @@ pub fn list_key(tag: str, ids: Vec<u32>) -> str {
 pub fn Types.reference(mut t: Types, sym: u32, name: str, move args: Vec<u32>) -> u32 {
     let key = list_key("r$sym:", args)
     t.intern(move key, .Ref { sym, name: name.clone(), args: move args })
+}
+
+/// The place of a reference whose arguments are still to be made.
+pub fn Types.reserve(mut t: Types, sym: u32, name: str) -> u32 { t.add(.Ref { sym, name: name.clone(), args: [] }) }
+
+/// Gives the reference `at` its arguments, unless that one was made elsewhere by now.
+pub fn Types.settle_reference(mut t: Types, at: u32, sym: u32, name: str, move args: Vec<u32>) {
+    let key = list_key("r$sym:", args)
+    if t.interned.lookup(key) is .Some(_) { return }
+    t.kinds[at] = .Ref { sym, name: name.clone(), args: move args }
+    t.interned.insert(move key, at)
 }
 
 /// A tuple whose elements are all required.
@@ -753,7 +758,7 @@ priv fn Types.cut_of(t: Types, id: u32) -> Option<(u32, u32)> {
 
 /// Collects what the type parameter `id` can be. Fails when that is not a list of literals.
 priv fn Types.bound_parts(t: Types, id: u32, mut out: Vec<u32>, depth: u64) -> bool {
-    let .Param { bound: .Some(limit), .. } = t.kinds[id] else { return false }
+    let .Param { bound: .By(limit), .. } = t.kinds[id] else { return false }
     if depth > 20 { return false }
     for p in t.parts(limit) {
         if t.kinds[p] is .Param { .. } {
@@ -869,7 +874,7 @@ pub fn Searched.has(mut s: Searched, id: u32) -> bool {
     s.steps > LONG_SEARCH && !s.types.insert(id)
 }
 
-priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> bool {
+pub fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> bool {
     if params.contains(id) || (params == [ANY_PARAM] && t.kinds[id] is .Param { .. }) { return true }
     if seen.has(id) { return false }
     // The items of a delayed reference may lead back to it.
@@ -902,15 +907,17 @@ priv fn Types.finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> 
 priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched) -> bool {
     if !seen.sigs.insert(id) { return false }
     for p in t.sigs[id].params {
-        if t.finds(p.ty, params, mut seen) { return true }
+        if p.held != LATE && t.finds(p.held, params, mut seen) { return true }
     }
     if t.sigs[id].this_ty is .Some(ty) && t.finds(ty, params, mut seen) { return true }
     for p in t.sigs[id].type_params {
-        if t.kinds[p] is .Param { bound: .Some(b), .. } && t.finds(b, params, mut seen) { return true }
+        if t.bound_finds(p, params, mut seen) { return true }
         if t.outer.get_view(p) is .Some(o) && t.any_finds(o.to, params, mut seen) { return true }
     }
-    if t.sigs[id].guard is .Some(g) && t.finds(g.ty, params, mut seen) { return true }
-    if t.sigs[id].put is .Some(put) && t.sigs[id].pending {
+    if t.sigs[id].guard is .Some(g) && g.ty != LATE && t.finds(g.ty, params, mut seen) { return true }
+    if !t.sigs[id].pending && t.finds(t.sigs[id].ret, params, mut seen) { return true }
+    if !t.sigs[id].waits() { return false }
+    if t.sigs[id].put is .Some(put) {
         if t.any_finds(put.args, params, mut seen) { return true }
         // Fewer are looked for in there, so what it finds nothing in is not remembered.
         let types = std.mem.take(mut seen.types)
@@ -918,12 +925,13 @@ priv fn Types.sig_finds(t: Types, id: u32, params: Vec<u32>, mut seen: Searched)
         seen.types = move types
         return found
     }
-    // What it returns is not known yet, so it may.
-    if t.sigs[id].pending { seen.open.push(t.sigs[id].node) }
-    (t.sigs[id].pending && !params.contains(SURELY)) || t.finds(t.sigs[id].ret, params, mut seen)
+    // What its body returns is not known yet, so it may.
+    let open = t.sigs[id].pending && (t.sigs[id].inferred || t.sigs[id].parts.len() > 0)
+    if open { seen.open.push(t.sigs[id].node) }
+    (open && !params.contains(SURELY)) || t.any_finds(t.sigs[id].uses, params, mut seen)
 }
 
-priv fn Types.any_finds(t: Types, ids: Vec<u32>, params: Vec<u32>, mut seen: Searched) -> bool {
+pub fn Types.any_finds(t: Types, ids: Vec<u32>, params: Vec<u32>, mut seen: Searched) -> bool {
     for i in ids {
         if t.finds(i, params, mut seen) { return true }
     }

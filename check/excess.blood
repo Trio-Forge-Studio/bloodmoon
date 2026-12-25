@@ -170,15 +170,31 @@ pub fn Checker.is_discriminant(mut c: Checker, a: syntax.Ast, union: u32, name: 
     let first: Option<u32> = .None
     let differs = false
     let literal = false
+    // The members met so far that a reference has, by their declaration.
+    let met: Set<u32> = Set.new()
+    let heads: Vec<(u32, Prop)> = []
     for part in c.t.parts(union) {
         if c.t.is_primitive(part) {
             c.meet_text(name)
             continue
         }
-        let .Some(p) = c.prop(a, part, name) else {
+        // TypeScript crosses what the members of an intersection have as soon as it looks for it.
+        let found = if c.t.kinds[part] is .Inter(_) { c.prop(a, part, name) } else { c.has_prop(a, part, name) }
+        let .Some(p) = found else {
             c.meet_text(name)
             continue
         }
+        if c.t.kinds[part] is .Ref { .. } {
+            // What several inherit is one member, whose type tells nothing.
+            if met.contains(p.decl) && c.is_one_member(a, p.decl) { continue }
+            let _ = met.insert(p.decl)
+        }
+        heads.push((part, p))
+    }
+    if heads.len() < 2 { return false }
+    for h in heads {
+        let whole: Option<Prop> = if c.t.kinds[h.0] is .Inter(_) { .Some(h.1.clone()) } else { c.prop(a, h.0, name) }
+        let .Some(p) = whole else { continue }
         let ty = c.read_type(p)
         if first is .Some(old) { differs = differs || old != ty } else { first = .Some(ty) }
         literal = literal || c.is_literal_type(ty) || c.t.is_pattern(ty)
@@ -198,12 +214,10 @@ pub fn Checker.is_literal_type(c: Checker, ty: u32) -> bool {
 pub fn Checker.discriminated(mut c: Checker, a: syntax.Ast, rel: Rel, x: u32, y: u32) -> Option<u32> {
     let names: Vec<str> = []
     let types: Vec<u32> = []
-    for head in c.prop_names(a, x) {
-        if !c.is_discriminant(a, y, head.name) { continue }
-        let .Some(p) = c.prop(a, x, head.name) else { continue }
-        types.push(c.read_type(p))
-        names.push(head.name.clone())
+    for p in c.prop_names(a, x) {
+        if c.is_discriminant(a, y, p.name) { names.push(p.name.clone()) }
     }
+    for name in names { types.push(if c.prop(a, x, name) is .Some(p) { c.read_type(p) } else { UNDEFINED }) }
     if names.len() == 0 { return .None }
     let left = c.keep_matching(a, rel, y, names, types)
     if left == y { .None } else { .Some(left) }
