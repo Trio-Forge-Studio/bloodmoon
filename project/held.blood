@@ -75,7 +75,7 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options, early
     let fresh = match move begun {
         .Some(.Ok(read)) => move read
         .Some(.Err(why)) => fail why
-        .None => read_fresh(c, options, h.is_kept)?
+        .None => read_fresh(c, options, h.is_kept, false)?
     }
     if std.mem.replace(mut fresh.asked, .None) is .Some(asked) {
         h.libraries.push(HeldLibrary { key: move key, asked: move asked, ast: syntax.Ast.new(), loader: fresh.loader.clone(), is_out: true })
@@ -86,12 +86,13 @@ pub fn Held.library(mut h: Held, c: Config, move options: library.Options, early
 /// Whether the declarations of any packages are kept.
 pub fn Held.has_library(h: Held) -> bool { h.libraries.len() > 0 }
 
-/// Reads the declarations for `options`. With `is_kept` it notes what they were read from.
-pub fn read_fresh(c: Config, options: library.Options, is_kept: bool) -> Fresh needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
+/// Reads the declarations for `options`. With `is_kept` it notes what they were read from, with
+/// `is_beside` a second core helps.
+pub fn read_fresh(c: Config, options: library.Options, is_kept: bool, is_beside: bool) -> Fresh needs { std.sys.Fs, std.tasks.Tasks } fails { Refused } {
     let loader = library.Loader.new(options.clone())
-    if !is_kept { return Fresh { ast: read_library(c, mut loader)?, loader: move loader } }
+    if !is_kept { return Fresh { ast: read_library(c, mut loader, is_beside)?, loader: move loader } }
     let state = blank_trace()
-    let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
+    let read = try { Result<syntax.Ast, Refused>.Ok(provide { Traced(state.share()) } { read_library(c, mut loader, is_beside)? }) } catch { Refused { text, files, problems } => Result<syntax.Ast, Refused>.Err(Refused { text, files, problems }) }
     let t = trace_in(move state)
     let ast = match move read {
         .Ok(tree) => tree

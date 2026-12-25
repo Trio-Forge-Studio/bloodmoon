@@ -1,0 +1,107 @@
+namespace library
+
+// Nearly all that Roblox's packages declare is in two files, and parsing them is most of what reading
+// packages takes. With several cores the files are cut in two, and both parts parsed at once.
+
+/// [[Loader.parse]] on two cores, for the same tree and the same error.
+pub fn Loader.parse_beside(mut l: Loader) -> syntax.Ast needs { std.tasks.Tasks } fails { Broken } {
+    let half = middle(l.files)
+    if half == l.files.len() { return l.parse()? }
+    let (first, rest) = scope {
+        let beside = fork { parse_apart(l.files, half) }
+        let first = try parse_first(l.files, half)
+        (move first, std.tasks.Task.join_ok(move beside))
+    }
+    for f in mut l.files { f.toks = [] }
+    // The error that is told is the first in the order of the files.
+    let a = move first?
+    let others = move rest?
+    for one in move others { a.take_file(mut one, 0) }
+    a
+}
+
+/// How many of `files` to parse first, so that the longer part is as short as it can be.
+priv fn middle(files: [File]) -> u64 {
+    let all: u64 = 0
+    for f in files { all += f.text.len() }
+    let best = files.len()
+    let longest = all
+    let before: u64 = 0
+    for i in 0..files.len() {
+        before += files[i].text.len()
+        let longer = if before * 2 > all { before } else { all - before }
+        if longer < longest {
+            longest = longer
+            best = i + 1
+        }
+    }
+    best
+}
+
+/// The first `count` of `files` in one tree, with room for the others.
+priv fn parse_first(files: [File], count: u64) -> syntax.Ast fails { Broken } {
+    let a = with_room(files)
+    for f in files[0..count] { a = parse_one(move a, f, f.toks.clone())? }
+    a
+}
+
+/// Those from `from` on, each in a tree of its own.
+priv fn parse_apart(files: [File], from: u64) -> Result<Vec<syntax.Ast>, Broken> {
+    try {
+        let out: Vec<syntax.Ast> = []
+        for f in files[from..files.len()] { out.push(parse_one(syntax.Ast.new(), f, f.toks.clone())?) }
+        Result<Vec<syntax.Ast>, Broken>.Ok(move out)
+    } catch { Broken { path, at, text } => Result<Vec<syntax.Ast>, Broken>.Err(Broken { path, at, text }) }
+}
+
+/// One line for every node, file and list of `a`.
+priv fn lines_of(a: syntax.Ast) -> Vec<str> {
+    let out: Vec<str> = []
+    for id in 0..a.nodes.len() {
+        let n = a.nodes[id].clone()
+        out.push("$id: ${n.full} ${n.start} ${n.end} ${n.parent} (${std.text.join(["$k" for k in a.children(id.to_u32())], " ")})")
+    }
+    for i in 0..a.files.len() { out.push("${a.files[i].path} ${a.files[i].first} ${a.files[i].root} ${a.files[i].lists} ${a.dump(i)}") }
+    out
+}
+
+test "files that are parsed in two parts give the tree and the error of parsing them in turn" {
+    let texts = [
+        "interface Array<T> { length: number; push(...items: T[]): number }\n",
+        "declare namespace Enum {\n\texport enum A { One = 1, Two }\n\tnamespace B { interface C<T extends A = A> extends D<T>, E {} }\n}\n",
+        "/// <reference path=\"a.d.ts\" />\ndeclare class Part<T, U> extends Model<T> implements A, B { readonly size: [T, U?]; at(this: Part<T, U>, n: 1 | \"two\"): n is 1 }\n",
+        "type F<T> = T extends (infer U extends string)[] ? { [K in U as `get$${K}`]?: () => U } : never;\n",
+        ""
+    ]
+    provide { std.tasks.PoolTasks } {
+        // The first is all there is, then a file more each time.
+        for count in 1..=texts.len() {
+            let files = [File { path: "/$i.d.ts", text: texts[i].clone(), origin: if i == 1 { syntax.Origin.Roblox } else { syntax.Origin.Global }, toks: if i == 2 { syntax.scan(texts[i])? } else { [] } } for i in 0..count]
+            let apart = Loader.new(Options.standard("/p"))
+            apart.files = files.clone()
+            let whole = Loader.new(Options.standard("/p"))
+            whole.files = move files
+            assert lines_of(apart.parse_beside()?) == lines_of(whole.parse()?)
+            assert apart.files.all { f => f.toks.len() == 0 }
+        }
+        // Whichever part it is in, the first file that cannot be read is told.
+        let deep = "type A = ${std.text.repeat("(", 5000)}1${std.text.repeat(")", 5000)};\n"
+        let cases: Vec<Vec<u64>> = [[0], [3], [1, 3], [0, 4], [3, 4]]
+        for wrong in cases {
+            let l = Loader.new(Options.standard("/p"))
+            l.files = [File { path: "/$i.d.ts", text: if wrong.contains(i) { deep.clone() } else { texts[i].clone() }, origin: .Global } for i in 0..texts.len()]
+            let again = Loader.new(Options.standard("/p"))
+            again.files = l.files.clone()
+            let told = try l.parse_beside()
+            let want = try again.parse()
+            assert told is .Err(a) && want is .Err(b) && a.path == "/${wrong[0]}.d.ts" && a.path == b.path && a.at == b.at && a.text == b.text
+        }
+    }
+}
+
+test "files are cut where the longer part is shortest" {
+    let cases: Vec<(Vec<u64>, u64)> = [([5, 5], 1), ([1, 1, 9, 8, 1], 3), ([9, 1, 1], 1), ([1, 1, 9], 2), ([4], 1), ([0, 0], 2)]
+    for (sizes, want) in cases {
+        assert middle([File { path: "", text: std.text.repeat("a", n), origin: .Global } for n in sizes]) == want
+    }
+}

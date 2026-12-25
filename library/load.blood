@@ -176,17 +176,25 @@ priv fn Loader.add(mut l: Loader, path: str) needs { std.sys.Fs } fails { Missin
 
 /// Parses what was found, as the first files of a program.
 pub fn Loader.parse(mut l: Loader) -> syntax.Ast fails { Broken } {
-    let a = syntax.Ast.new()
-    // Room for all of them at once: declarations take some 28 bytes of text to a node.
-    let size: u64 = 0
-    for f in l.files { size += f.text.len() }
-    a.nodes.reserve(size / 24)
+    let a = with_room(l.files)
     for f in mut l.files {
-        a = try { syntax.parse_scanned(move a, f.path, f.text, f.origin, std.mem.take(mut f.toks))? } catch {
-            syntax.Syntax { at, text } => { fail Broken { path: f.path.clone(), at: syntax.line_col(f.text, at), text } }
-        }
+        let toks = std.mem.take(mut f.toks)
+        a = parse_one(move a, f, move toks)?
     }
     a
+}
+
+/// A tree of nothing with room for all of `files` at once: declarations take some 28 bytes of text to a node.
+priv fn with_room(files: [File]) -> syntax.Ast {
+    let a = syntax.Ast.new()
+    let size: u64 = 0
+    for f in files { size += f.text.len() }
+    a.nodes.reserve(size / 24)
+    a
+}
+
+priv fn parse_one(move a: syntax.Ast, f: File, move toks: Vec<syntax.Token>) -> syntax.Ast fails { Broken } {
+    syntax.parse_scanned(move a, f.path, f.text, f.origin, move toks) catch { syntax.Syntax { at, text } => { fail Broken { path: f.path.clone(), at: syntax.line_col(f.text, at), text } } }
 }
 
 /// A declaration file Bloodmoon cannot read.
