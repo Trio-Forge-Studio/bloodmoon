@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- A trial: `bloodmoon -w --serve` is `bloodmoon -w` and `bloodmoon serve` in one program. What a build writes is sent to Studio at once,
+  without waiting for the system to tell of the files. Nobody has used it with Studio yet.
+
 ## 0.1.0-alpha.2
 
 - The compiler takes more projects as they are. In `tsconfig.json` it follows `removeComments`, `noEmit`, `emitDeclarationOnly`,

@@ -1,7 +1,9 @@
 // node oracle-rojo/live.mjs PROGRAM [NAME...]
-// Holds `PROGRAM -w --serve` to what a plugin needs of it, whatever is saved and when. After each case the
+// Holds `PROGRAM -w --serve` to what a plugin needs of it, whatever is saved and when. Before and after each case the
 // messages have to lead to the tree that the server has, and that to what `PROGRAM serve` makes of the same
-// folder; and where a case says so, one build has to have come as one message. With NAMEs only those cases.
+// folder; and where a case says so, there may be no more messages than builds. With NAMEs only those cases.
+// It runs in the merge queue, so nothing here fails because the machine is slow: what has to come is waited for as long as
+// `LONG`, and a fixed wait is only there to see something that must not come.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,9 +16,10 @@ const [given, ...names] = process.argv.slice(2);
 if (!given) throw new Error("usage: node oracle-rojo/live.mjs PROGRAM [NAME...]");
 const program = path.resolve(given);
 const oracle = path.join(import.meta.dirname, "..", "oracle");
-/** How long after the last message a case is over, and how long it may take to give the first. */
+/** How long something may take that has to come, in milliseconds: so long that only what never comes is late. */
+const LONG = 60000;
+/** How long it is looked whether something comes that must not. */
 const QUIET = 500;
-const PATIENCE = 4000;
 
 const FILES = {
 	"package.json": '{ "name": "game" }',
@@ -45,11 +48,32 @@ class Live extends Served {
 		for (const name of ["incremental", "tsBuildInfoFile", "paths", "baseUrl"]) delete own[name];
 		put(home, { ...FILES, "tsconfig.json": JSON.stringify({ compilerOptions: own, include: ["src"] }) });
 		fs.symlinkSync(path.join(oracle, "node_modules"), path.join(home, "node_modules"), "junction");
-		const s = await Live.start(program, ["-w", "--serve", "--port", "PORT", "-p", home, ...args]);
-		Object.assign(s, { home, heard: [] });
-		await s.builds(1);
-		await s.join();
-		return s;
+		for (let i = 0; ; i++) {
+			let s;
+			try {
+				s = await Live.start(program, ["-w", "--serve", "--port", "PORT", "-p", home, ...args]);
+				s.home = home;
+				await s.rest();
+				await s.join();
+				await s.same();
+				return s;
+			} catch (e) {
+				s?.process.kill();
+				// The port was free when it was looked for.
+				if (i < 5 && e.message.includes("Another program may have the port")) continue;
+				fs.rmSync(home, { recursive: true, force: true });
+				throw e;
+			}
+		}
+	}
+
+	/** Asks until there is an answer. */
+	async ask(...what) {
+		for (const until = performance.now() + LONG; ; ) {
+			const answer = await super.ask(...what);
+			if (answer.status !== 0) return answer;
+			if (performance.now() > until) throw new Error(`no answer to ${what.join(" ")}`);
+		}
 	}
 
 	put(files) {
@@ -60,11 +84,27 @@ class Live extends Served {
 		fs.rmSync(path.join(this.home, name), { recursive: true });
 	}
 
-	/** Waits until so many builds are over. */
-	async builds(n) {
-		for (let i = 0; (this.said.match(/Found \d+ error/g) ?? []).length < n; i++) {
-			if (this.isOver || i > 1000) throw new Error(`it does not build: ${this.said}`);
-			await sleep(20);
+	/** How many builds have begun. */
+	builds() {
+		return (this.said.match(/Starting compilation in watch mode|File change detected/g) ?? []).length;
+	}
+
+	/** Whether no build is on its way. */
+	isAtRest() {
+		return this.builds() > 0 && (this.said.match(/Found \d+ error/g) ?? []).length === this.builds();
+	}
+
+	rest() {
+		return this.until(() => this.isAtRest(), "it does not end its build");
+	}
+
+	/** Takes in what comes until `holds`. */
+	async until(holds, why) {
+		for (const until = performance.now() + LONG; ; await sleep(10)) {
+			this.take();
+			if (holds()) return;
+			if (this.isOver) throw new Error("it has ended");
+			if (performance.now() > until) throw new Error(why);
 		}
 	}
 
@@ -77,19 +117,32 @@ class Live extends Served {
 		const { instances, messageCursor } = await this.read();
 		this.known = instances;
 		this.cursor = messageCursor;
-		await this.listen(messageCursor, bytes => this.heard.push(decode(bytes)));
+		// What still comes from the connection before is of no matter.
+		const heard = (this.heard = []);
+		await this.listen(messageCursor, bytes => heard.push(decode(bytes)));
 	}
 
-	/** Waits until no more messages come, and does to what is known what they say. Answers how many came. */
-	async settle(patience = PATIENCE) {
-		for (let waited = 0; waited < patience && this.heard.length === 0; waited += 25) await sleep(25);
-		for (let n = -1; n !== this.heard.length; await sleep(QUIET)) n = this.heard.length;
-		const packets = this.heard.splice(0);
-		for (const { body } of packets) {
+	/** Does to what is known what the messages say that have come. */
+	take() {
+		for (const { body } of this.heard?.splice(0) ?? []) {
 			for (const m of body.messages) this.apply(m);
 			this.cursor = body.messageCursor;
+			this.told += body.messages.length;
 		}
-		return packets.reduce((n, p) => n + p.body.messages.length, 0);
+	}
+	told = 0;
+
+	/** Saves `files` and waits until what `holds` shows that all of it has come. No build may come in pieces. */
+	async edit(files, holds) {
+		await this.rest();
+		const [builds, told] = [this.builds(), this.told];
+		this.put(files);
+		await this.until(() => holds() && this.isAtRest(), "the edit is not there");
+		await sleep(QUIET);
+		await this.rest();
+		// A slow machine may have been seen between two of the files, and then there are two builds.
+		const [ran, came] = [this.builds() - builds, this.told - told];
+		expect(came >= 1 && came <= ran, `${ran} builds came as ${came} messages`);
 	}
 
 	apply({ removed, added, updated }) {
@@ -119,9 +172,21 @@ class Live extends Served {
 		}
 	}
 
-	/** Whether what is known is what the server has, and that what another reads from the same folder. */
+	/** Waits until what is known is what the server has, and that what another reads from the same folder. */
+	async same() {
+		for (const until = performance.now() + LONG; ; await sleep(100)) {
+			await this.rest();
+			try {
+				return await this.check();
+			} catch (e) {
+				if (performance.now() > until) throw e;
+			}
+		}
+	}
+
 	async check() {
 		const own = await this.read();
+		this.take();
 		const root = this.info.rootInstanceId;
 		if (!isDeepStrictEqual(tree(this.known, root), tree(own.instances, root))) throw new Error("the messages do not lead to the tree that is read");
 		if (own.messageCursor !== this.cursor) throw new Error(`cursor ${own.messageCursor} after messages up to ${this.cursor}`);
@@ -135,8 +200,13 @@ class Live extends Served {
 		}
 	}
 
-	source(name) {
-		return Object.values(this.known).find(x => x.Name === name)?.Properties.Source?.String;
+	find(name) {
+		return Object.values(this.known).find(x => x.Name === name);
+	}
+
+	/** Whether the Luau of the module `name` has `text`. */
+	has(name, text) {
+		return this.find(name)?.Properties.Source?.String.includes(text) ?? false;
 	}
 
 	stop() {
@@ -176,21 +246,15 @@ const CASES = {
 		// Where it is not, it asks for the time of every file again and again, and does not say so.
 		if (process.platform !== "linux") return;
 		const told = () => fs.readdirSync(`/proc/${s.process.pid}/fd`).filter(fd => linkOf(`/proc/${s.process.pid}/fd/${fd}`) === "anon_inode:inotify").length;
-		expect(told() === 2, `${told()} of the two that wait for files, the compiler and the server, are told by the system`);
+		await s.until(() => told() === 2, "of the two that wait for files, the compiler and the server, not both are told by the system");
 	},
 	async "one file"(s) {
-		for (let i = 2; i < 12; i++) {
-			s.put({ "src/shared/deep/c.ts": `export const c = ${i};\n` });
-			const n = await s.settle();
-			expect(n === 1, `one build came as ${n} messages`);
-			expect(s.source("c").includes(`local c = ${i}`), "the edit is not there");
-		}
+		for (let i = 2; i < 12; i++) await s.edit({ "src/shared/deep/c.ts": `export const c = ${i};\n` }, () => s.has("c", `local c = ${i}\n`));
 	},
 	async "several files at once"(s) {
 		for (let i = 2; i < 12; i++) {
-			s.put({ "src/shared/a.ts": `export const a = ${i};\n`, "src/shared/deep/c.ts": `export const c = ${i};\n`, "src/shared/deep/d.ts": `export const d = ${i};\n`, [`src/shared/new${i}.ts`]: "export {};\n" });
-			const n = await s.settle();
-			expect(n === 1, `one build came as ${n} messages`);
+			const files = { "src/shared/a.ts": `export const a = ${i};\n`, "src/shared/deep/c.ts": `export const c = ${i};\n`, "src/shared/deep/d.ts": `export const d = ${i};\n`, [`src/shared/new${i}.ts`]: "export {};\n" };
+			await s.edit(files, () => ["a", "c", "d"].every(name => s.has(name, `local ${name} = ${i}\n`)) && s.find(`new${i}`));
 		}
 	},
 	async "an edit while the last one is on its way"(s) {
@@ -199,66 +263,60 @@ const CASES = {
 				s.put({ "src/shared/a.ts": `export const a = ${wait * 10 + i};\n`, "src/shared/deep/d.ts": `export const d = ${wait * 10 + i};\n` });
 				await sleep(wait);
 			}
-			await s.settle();
-			expect(s.source("a").includes(`local a = ${wait * 10 + 5}`), "the last edit is not there");
+			await s.until(() => ["a", "d"].every(name => s.has(name, `local ${name} = ${wait * 10 + 5}\n`)), "the last edit is not there");
 		}
 	},
 	async "an error and its repair"(s) {
+		const told = s.told;
 		s.put({ "src/shared/a.ts": 'export const a: number = "x";\n' });
-		await s.builds(2);
-		expect((await s.settle(1000)) === 0, "a program with an error was sent");
-		s.put({ "src/shared/a.ts": "export const a: number = 7;\n" });
-		expect((await s.settle()) === 1, "the repair did not come as one message");
+		await s.until(() => s.said.includes("TS2322") && s.isAtRest(), "the error is not found");
+		await sleep(2 * QUIET);
+		s.take();
+		expect(s.told === told, "a program with an error was sent");
+		await s.edit({ "src/shared/a.ts": "export const a: number = 7;\n" }, () => s.has("a", "local a = 7\n"));
 	},
 	async "a file goes, a folder gets another name"(s) {
 		s.remove("src/shared/deep/d.ts");
-		await s.settle();
-		expect(!s.source("d"), "it is still there");
+		await s.until(() => !s.find("d"), "it is still there");
 		fs.renameSync(path.join(s.home, "src/shared/deep"), path.join(s.home, "src/shared/far"));
-		await s.settle();
-		expect(Object.values(s.known).some(x => x.Name === "far") && !Object.values(s.known).some(x => x.Name === "deep"), "the folder has its old name");
+		await s.until(() => s.find("far") && !s.find("deep"), "the folder has its old name");
 	},
 	async "files that are not compiled"(s) {
 		s.put({ "src/shared/a.meta.json": '{ "ignoreUnknownInstances": true }' });
-		await s.settle();
+		await s.until(() => s.find("a").Metadata?.ignoreUnknownInstances, "what is said of a file is not there");
 		s.put({ "src/shared/part.model.json": '{ "ClassName": "Part", "Children": [{ "Name": "x", "ClassName": "Folder" }] }' });
-		await s.settle();
+		await s.until(() => s.find("part"), "the model is not there");
 		// Not in the output: nobody but the system tells of it.
 		s.put({ "models/m.model.json": '{ "ClassName": "Model" }' });
-		await s.settle();
-		for (const name of ["part", "m"]) expect(Object.values(s.known).some(x => x.Name === name), `${name} is not there`);
+		await s.until(() => s.find("m"), "the model beside the output is not there");
 		s.remove("src/shared/part.model.json");
-		await s.settle();
+		await s.until(() => !s.find("part"), "the model is still there");
 	},
 	async "one connects in the middle"(s) {
 		for (let i = 0; i < 20; i++) {
 			s.put({ "src/shared/a.ts": `export const a = ${100 + i};\n`, "src/shared/deep/d.ts": `export const d = ${100 + i};\n` });
 			await sleep(i * 9);
 			s.socket.close();
-			await sleep(0);
-			s.heard = [];
 			await s.join();
-			// Whatever it missed or not, it has to end where all are.
-			await s.settle(400);
-			await sleep(i % 4 === 0 ? 300 : 0);
+			await sleep(i % 4 === 0 ? 700 : 100);
 		}
-		await s.settle(1000);
-		expect(s.source("a").includes("local a = 119"), "the last edit is not there");
+		// Whatever it missed or not, it has to end where all are.
+		await s.until(() => ["a", "d"].every(name => s.has(name, `local ${name} = 119\n`)), "the last edit is not there");
 	},
 	async "the output goes and comes back"(s) {
 		s.remove("out");
-		await s.settle();
+		await sleep(QUIET);
 		s.put({ "src/shared/a.ts": "export const a = 55;\n" });
-		await s.settle();
+		await s.until(() => s.has("a", "local a = 55\n"), "the output is not back");
 	},
 	async "Ctrl+C"(s) {
-		const over = new Promise(done => s.process.on("exit", (code, signal) => done([code, signal])));
+		const over = new Promise(done => s.process.on("exit", () => done(true)));
 		s.process.kill("SIGINT");
-		expect(await Promise.race([over, sleep(1000)]), "it goes on");
+		expect(await Promise.race([over, sleep(LONG)]), "it goes on");
 		s.isGone = true;
 	},
 	async "what cannot be done is said before anything is built"(s) {
-		const run = (...args) => spawnSync(program, ["-p", s.home, ...args], { encoding: "utf8", timeout: 10000 });
+		const run = (...args) => spawnSync(program, ["-p", s.home, ...args], { encoding: "utf8", timeout: LONG });
 		const port = String(s.port);
 		for (const [args, said] of [
 			[["-w", "--serve", "--port", port], "Another program may have the port"],
@@ -277,16 +335,17 @@ const CASES = {
 let wrong = 0;
 for (const [name, run] of Object.entries(CASES)) {
 	if (names.length > 0 && !names.includes(name)) continue;
-	const s = await Live.begin();
+	let s;
 	try {
+		s = await Live.begin();
 		await run(s);
-		if (!s.isGone) await s.check();
+		if (!s.isGone) await s.same();
 		console.log(`ok     ${name}`);
 	} catch (e) {
 		wrong++;
-		console.log(`WRONG  ${name}: ${e.message}\n${s.said.replace(/^/gm, "         ")}`);
+		console.log(`WRONG  ${name}: ${e.message}\n${(s?.said ?? "").replace(/^/gm, "         ")}`);
 	} finally {
-		s.stop();
+		s?.stop();
 	}
 }
 process.exit(wrong > 0 ? 1 : 0);

@@ -22,7 +22,7 @@ export class Served {
 		s.process = spawn(of, args.map(a => a.replace("PORT", s.port)), { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, NO_COLOR: "1" } });
 		for (const out of [s.process.stdout, s.process.stderr]) out.on("data", d => (s.said += d));
 		s.process.on("exit", () => (s.isOver = true));
-		for (let i = 0; !s.isOver && i < 400; i++) {
+		for (const until = performance.now() + 60000; !s.isOver && performance.now() < until; ) {
 			try {
 				s.info = decode((await s.ask("GET", "/api/rojo")).body);
 				return s;
