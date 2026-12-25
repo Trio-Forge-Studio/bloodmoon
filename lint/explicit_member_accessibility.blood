@@ -18,14 +18,22 @@ priv fn explicit_member_accessibility(mut l: Look, a: syntax.Ast, id: u32) {
             while word_at(a, id, at) is "public" | "protected" | "private" { at = after_word(a, id, at) }
             // It may be written in quotes.
             let end = at + (if word_at(a, id, at) == "" { 13 } else { 11 })
-            l.check_access(a, id, Member { kind: "method definition", name: "constructor", start, name_at: at, end }, l.choice("overrides.constructors", usual))
+            let wanted = l.choice("overrides.constructors", usual)
+            l.check_access(a, id, Member { kind: "method definition", name: "constructor", start, name_at: at, end }, wanted)
         }
-        .CMethod { key, decorators, .. } => l.check_access(a, id, member_of(a, "method definition", key, behind(a, decorators, start)), l.choice("overrides.methods", usual))
-        .CField { key, decorators, .. } => l.check_access(a, id, member_of(a, "class property", key, behind(a, decorators, start)), l.choice("overrides.properties", usual))
+        .CMethod { key, decorators, .. } => {
+            let wanted = l.choice("overrides.methods", usual)
+            l.check_access(a, id, member_of(a, "method definition", key, behind(a, decorators, start)), wanted)
+        }
+        .CField { key, decorators, .. } => {
+            let wanted = l.choice("overrides.properties", usual)
+            l.check_access(a, id, member_of(a, "class property", key, behind(a, decorators, start)), wanted)
+        }
         .Accessor { key, is_get, .. } => {
             // The tree does not keep the decorators of these, which roblox-ts refuses.
             if a.text(id).starts_with("@") { return }
-            l.check_access(a, id, member_of(a, if is_get { "get property accessor" } else { "set property accessor" }, key, start), l.choice("overrides.accessors", usual))
+            let wanted = l.choice("overrides.accessors", usual)
+            l.check_access(a, id, member_of(a, if is_get { "get property accessor" } else { "set property accessor" }, key, start), wanted)
         }
         _ => {}
     }
@@ -55,7 +63,7 @@ priv fn Look.check_access(mut l: Look, a: syntax.Ast, id: u32, m: Member, wanted
         return
     }
     if wanted != "no-public" || word_at(a, id, at) != "public" { return }
-    let fix: Option<Edit> = if joins_before(a, id, after_word(a, id, at)) { .None } else { .Some(Edit { start: at, end: past_spaces(a, id, at + 6), text: "" }) }
+    let fix: Option<Edit> = if at == a.nodes[id].start && joins_before(a, id, after_word(a, id, at)) { .None } else { .Some(Edit { start: at, end: past_spaces(a, id, at + 6), text: "" }) }
     l.report_at(at, at + 6, "Public accessibility modifier on ${m.kind} ${m.name}.", fix)
 }
 
@@ -64,7 +72,7 @@ priv fn Look.check_access(mut l: Look, a: syntax.Ast, id: u32, m: Member, wanted
 priv fn joins_before(a: syntax.Ast, id: u32, at: u32) -> bool {
     let .Class { members, .. } = a.nodes[a.parent(id)].data else { return false }
     let i = members.find_index({ m => m == id }) ?? 0
-    if i == 0 || at == a.nodes[id].start || a.text(members[i - 1]).ends_with(";") { return false }
+    if i == 0 || a.text(members[i - 1]).ends_with(";") { return false }
     let .CField { init: .Some(_), .. } = a.nodes[members[i - 1]].data else { return false }
     // The `;` may stand alone.
     if syntax.byte_at(a.files[a.file_of(id)].text, a.next_mark(members[i - 1]).to_u64()) == ';' { return false }
