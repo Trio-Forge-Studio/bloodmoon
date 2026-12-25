@@ -314,7 +314,8 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     }
     c.t.sigs[sig].params = move soon
     // What is written waits, and a default may ask for it by then.
-    c.t.sigs[sig].uses = c.sig_uses(a, func, formal)
+    let uses = c.sig_uses(a, func, formal)
+    c.t.sigs[sig].uses = c.t.used_place(move uses)
     c.t.sigs[sig].pending = ret is .Some(_)
     for p in params {
         let .Param { name, ty, init, opt, rest, .. } = a.nodes[p].data else { continue }
@@ -353,10 +354,10 @@ pub fn Checker.signature(mut c: Checker, a: syntax.Ast, func: u32) -> u32 {
     c.note_defaults(a, formal)
     // A default may have asked for some of it.
     for i in 0..out.len() { out[i].held = c.t.sigs[sig].params[i].held }
-    let uses = c.t.sigs[sig].uses.clone()
+    let uses = c.t.sigs[sig].uses
     let answer = c.t.sigs[sig].ret
     let pending = inferred || (ret is .Some(_) && c.t.sigs[sig].pending)
-    c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending, inferred, guard, node: func, is_method, uses: move uses }
+    c.t.sigs[sig] = Sig { type_params: move formal, this_ty, params: move out, ret: answer, pending, inferred, guard, node: func, is_method, uses }
     c.t.filling -= 1
     sig
 }
@@ -806,11 +807,15 @@ pub fn Checker.finish_bodies(mut c: Checker, a: syntax.Ast) {
 pub fn Checker.ret_of(mut c: Checker, a: syntax.Ast, sig: u32) -> u32 {
     if c.f.defaults.len() > 0 { c.returns_default(a, c.t.sigs[sig].node) }
     if !c.t.sigs[sig].pending { return c.t.sigs[sig].ret }
-    if c.t.sigs[sig].put.clone() is .Some(put) {
+    if c.t.sigs[sig].put is .Some(put) {
         let raw = c.ret_of(a, put.sig)
-        let made = c.subst_ret(a, c.t.sigs[sig].node, raw, put.params, put.args)
+        let with = c.t.fillings[put.with].clone()
+        let made = c.subst_ret(a, c.t.sigs[sig].node, raw, with.params, with.args)
         let ret = made.0
-        if made.1 is .Some(_) { c.t.sigs[sig].cut = made.1 }
+        if made.1.clone() is .Some(cut) {
+            c.t.cuts.push(move cut)
+            c.t.sigs[sig].cut = (c.t.cuts.len() - 1).to_u32()
+        }
         if !c.t.sigs[put.sig].pending {
             c.t.sigs[sig].ret = ret
             c.t.sigs[sig].pending = false
