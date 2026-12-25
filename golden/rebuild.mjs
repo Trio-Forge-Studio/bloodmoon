@@ -127,8 +127,12 @@ function runClean(dir, words) {
 	const said = run(dir, words);
 	const after = files(dir);
 	if (said.startsWith("0\n") && [...after.keys()].some(isWritten)) return said;
+	// Where it wrote after all, as the runtime library or a project that others refer to, it also
+	// took away what was left there.
+	const place = f => f.match(/^.*?(^|\/)(out|include|dist|build|runtime)\//)[0];
+	const wrote = new Set([...after.keys()].filter(isWritten).map(place));
 	for (const [f, text] of before) {
-		if (after.has(f)) continue;
+		if (after.has(f) || wrote.has(place(f))) continue;
 		fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
 		fs.writeFileSync(path.join(dir, f), text, "latin1");
 	}
