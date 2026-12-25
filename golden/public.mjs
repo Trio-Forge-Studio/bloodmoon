@@ -209,10 +209,16 @@ const problems = (text, dir) => {
 	});
 };
 
+/// The files in which TypeScript notes for `incremental` what a build was made of. Bloodmoon notes that
+/// in a place and a form of its own, so these are not compared, and `part` says so.
+const isInfo = f => f.endsWith(".tsbuildinfo");
+/// Those that lie in the project itself, not in what was kept of a build.
+const infos = dir => walk(dir).filter(f => isInfo(f) && !f.includes("node_modules") && !/^\.(stock|bloodmoon|again)/.test(f));
+
 /// Takes away what builds of a project left, so that the next is one from nothing.
 const empty = (dir, config, top, hides) => {
 	for (const o of [config.outDir, "include"]) fs.rmSync(path.join(dir, o), { recursive: true, force: true });
-	for (const f of walk(dir).filter(f => f.endsWith(".tsbuildinfo") && !f.includes("node_modules"))) fs.rmSync(path.join(dir, f));
+	for (const f of infos(dir)) fs.rmSync(path.join(dir, f));
 	// What an earlier build of ours kept would be neither the work nor the time of this one.
 	for (let d = dir; d.startsWith(top); d = path.dirname(d)) fs.rmSync(path.join(d, "node_modules/.cache/bloodmoon"), { recursive: true, force: true });
 	// Or the second would take the ids that the first made up.
@@ -228,6 +234,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const start = Date.now();
 	const done = spawnSync(command[0], [...command.slice(1), "-p", path.join(dir, config.name)], { cwd: top, encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
 	const took = Date.now() - start;
+	const noted = infos(dir).length > 0;
 	fs.mkdirSync(kept, { recursive: true });
 	for (const o of outs) if (fs.existsSync(o)) fs.renameSync(o, path.join(kept, path.basename(o)));
 	// The names Flamework hid in this build, each with the id it got.
@@ -235,7 +242,7 @@ const compile = (name, command, dir, config, top, hides) => {
 	const { stringHashes = {}, identifiers = {} } = book ? JSON.parse(fs.readFileSync(book, "utf8")) : {};
 	const hidden = Object.entries(stringHashes);
 	const said = `${done.stdout ?? ""}\n${done.stderr ?? ""}`;
-	return { ok: done.status === 0, said, found: problems(said, top), took, kept, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
+	return { ok: done.status === 0, said, found: problems(said, top), took, kept, noted, hidden, identifiers, signal: done.signal, timeout: done.error?.code === "ETIMEDOUT" };
 };
 
 /// Builds a project of which `first` is Bloodmoon's build from nothing twice more over what that left:
@@ -398,8 +405,8 @@ const judge = p => {
 		}
 		const [asked, given] = [right, ours].map(s => JSON.stringify([s.hidden.map(([name]) => name).sort(), s.identifiers]));
 		if (hides && asked !== given) add("different names in flamework.build", `flamework.build\n    roblox-ts: ${asked}\n    bloodmoon: ${given}`);
-		const wanted = walk(right.kept);
-		const made = new Set(walk(ours.kept));
+		const wanted = walk(right.kept).filter(f => !isInfo(f));
+		const made = new Set(walk(ours.kept).filter(f => !isInfo(f)));
 		r.files = wanted.filter(f => /^(?!include).*\.luau?$/.test(f)).length;
 		for (const f of wanted) {
 			if (!made.delete(f)) { add(`missing: ${path.extname(f)}`, `missing ${f}`); continue; }
@@ -497,7 +504,9 @@ const part = (n, all, worded) => {
 		}
 	}
 	const ranked = [...causes].sort((a, b) => b[1].projects - a[1].projects || b[1].times - a[1].times).map(([why, c]) => `${String(c.projects).padStart(4)} ${String(c.times).padStart(5)}  ${why}`);
-	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
+	const unnoted = all.filter(r => r.right?.noted && !r.ours.noted).length;
+	const apart = unnoted ? [`(but for the .tsbuildinfo that roblox-ts leaves in ${unnoted} of them and Bloodmoon does not)`] : [];
+	return [`Set ${n}: ${all.filter(r => good(r.is)).length} of ${all.length} projects come out the same`, ...apart, ...all.map(r => (worded || !r.why ? r.shown : `${r.is.padEnd(30)} ${r.p.repo}  roblox-ts gave nothing to compare with`)), ...(ranked.length ? ["", "What makes the others differ: projects, times, cause", ...ranked] : [])].join("\n");
 };
 const told = worded => new Map([...new Set(results.map(r => r.p.set ?? 1))].map(n => [n, part(n, results.filter(r => (r.p.set ?? 1) === n), worded)]));
 const table = path.join(here, "public.txt");
