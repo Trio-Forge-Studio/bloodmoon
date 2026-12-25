@@ -4,6 +4,7 @@
 
 - Small projects with many installed packages build faster: what a package holds that the project does not lead to is only
   looked through for what it declares to all files. alpha.4 read all of it as if it were imported.
+- Some small projects need less memory to build on Linux: 62 instead of 77 MB for one with Flamework.
 
 ## 0.1.0-alpha.4
 
