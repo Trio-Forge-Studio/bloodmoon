@@ -49,6 +49,8 @@ pub struct Settings {
     priv editors: Vec<EditorConfig> = []
     priv editor_of: Map<str, Option<u64>> = Map.new()
     priv roots: Map<str, str> = Map.new()
+    /// Folders that are known to hold none of the files `tells_options` names.
+    pub plain: Set<str> = Set.new()
 }
 
 /// The names of config files, in the order they are looked for in a folder. From `.prettierrc.js`
@@ -59,6 +61,15 @@ const CONFIG_NAMES: [str; 20] = [
     ".prettierrc.mts", "prettier.config.mts", ".prettierrc.cjs", "prettier.config.cjs", ".prettierrc.cts", "prettier.config.cts",
     ".prettierrc.toml",
 ]
+
+/// Whether a file or folder of this name can decide about the options of the files beside and under
+/// it. Some disks find a name also when it is written with other capitals.
+pub fn tells_options(name: str) -> bool {
+    let small = name.lower()
+    if small is ".editorconfig" | ".git" | ".hg" || small == settings.FILE { return true }
+    for one in CONFIG_NAMES { if one == small { return true } }
+    false
+}
 
 /// The options for the file at a whole path.
 pub fn Settings.options_for(mut s: Settings, path: str) -> Options needs { std.sys.Fs } fails { BadSettings } {
@@ -79,10 +90,11 @@ pub fn Settings.options_for(mut s: Settings, path: str) -> Options needs { std.s
 priv fn Settings.nearest(mut s: Settings, folder: str) -> Option<u64> needs { std.sys.Fs } fails { BadSettings } {
     if s.by_folder.lookup(folder) is .Some(known) { return known }
     let found: Option<u64> = .None
+    let is_plain = s.plain.contains(folder)
     let own = rojo.join(folder, settings.FILE)
-    if is_regular_file(own) && s.own_section(own)? is .Some(value) { found = .Some(s.keep(own, value)?) }
+    if !is_plain && is_regular_file(own) && s.own_section(own)? is .Some(value) { found = .Some(s.keep(own, value)?) }
     for name in CONFIG_NAMES {
-        if found is .Some(_) { break }
+        if is_plain || found is .Some(_) { break }
         let path = rojo.join(folder, name)
         if !is_regular_file(path) { continue }
         if name == "package.json" || name == "package.yaml" {
@@ -308,11 +320,11 @@ priv fn Settings.editor_options(mut s: Settings, path: str) -> Vec<GivenOption> 
 /// The nearest folder with a repository in it, or the topmost folder.
 priv fn Settings.project_root(mut s: Settings, folder: str) -> str needs { std.sys.Fs } {
     if s.roots.lookup(folder) is .Some(known) { return known }
-    let git = try std.sys.Fs.stat(rojo.join(folder, ".git"))
-    let hg = try std.sys.Fs.stat(rojo.join(folder, ".hg"))
     let is_root = false
-    if git is .Ok(stat) { is_root = !(stat.kind is .Symlink) }
-    if hg is .Ok(stat) { is_root = is_root || stat.kind is .Dir }
+    if !s.plain.contains(folder) {
+        if (try std.sys.Fs.stat(rojo.join(folder, ".git"))) is .Ok(stat) { is_root = !(stat.kind is .Symlink) }
+        if (try std.sys.Fs.stat(rojo.join(folder, ".hg"))) is .Ok(stat) { is_root = is_root || stat.kind is .Dir }
+    }
     let above = rojo.above(folder)
     let root = if is_root || above == folder { folder.clone() } else { s.project_root(above) }
     s.roots.insert(folder.clone(), root.clone())
@@ -325,7 +337,7 @@ priv fn Settings.editor_config(mut s: Settings, folder: str) -> Option<u64> need
     let path = rojo.join(folder, ".editorconfig")
     let found: Option<u64> = .None
     // One that cannot be read counts for nothing, and neither does an empty one.
-    if (try std.sys.Fs.read(path)) is .Ok(bytes) {
+    if !s.plain.contains(folder) && (try std.sys.Fs.read(path)) is .Ok(bytes) {
         if bytes.len() > 0 {
             let config = EditorConfig.new(std.text.from_utf8_lossy(bytes), folder) catch { BadGlob { why } => fail s.wrong(path, "A section of it cannot be used: $why") }
             s.editors.push(config)
